@@ -1,0 +1,6 @@
+{
+  "name": "infra-demo",
+  "version": "0.1.0",
+  "description": "Spike: infra sidebar — targets, live plans, SSO status, production approval",
+  "types": "./types/index.d.ts"
+}

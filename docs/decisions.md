@@ -1,0 +1,156 @@
+# Decision log
+
+Every design decision, newest at the bottom. Each entry records the date, the context, what was decided, why, and what else was considered. A reopened or superseded decision keeps its entry; the new decision gets its own entry pointing back.
+
+Entries 1–11 were consolidated on 20 October 2026 from discussions between Lee and Claude between 1 and 15 October. From here on, decisions are logged as they are made.
+
+---
+
+## 1. Keep the layer thin
+
+**Date:** 2026-10-01 · **Status:** agreed
+
+**Context.** terrace's predecessor, a TypeScript wrapper inside one estate's repo, had drifted into reimplementing Terragrunt: saved plan bundles for whole folders and a `deploy` command that walked the dependency graph by hand. Both failed while building a production account (see design §2). Lee: "we don't want to redo what Terragrunt does for us. It was just meant to make things safer and accessible to you via MCP / CLI."
+
+**Decision.** terrace builds the command, runs it, records it and applies policy. Terragrunt orders units and passes outputs; OpenTofu binds plans to state. terrace reimplements neither.
+
+---
+
+## 2. One command path: a unit is a folder of one
+
+**Date:** 2026-10-02 · **Status:** agreed
+
+**Context.** Lee: "my hesitation on the tooling is how it will be different for 1 item vs a folder. It should be the same really."
+
+**Decision.** Every verb runs as `terragrunt run --all <verb>` from the target directory, whether the target is one unit or a folder of many.
+
+**Considered.** Saved plans for single units and `run --all apply` for folders (proposed 1 October). Rejected because the two paths behave differently.
+
+---
+
+## 3. Every run is a shared record
+
+**Date:** 2026-10-02 · **Status:** agreed (location and format open: design §4.5)
+
+**Context.** The original reason for the tooling: when Claude ran Terraform, Lee couldn't easily watch it, and vice versa. Lee's requirements: "shared surfaces (CLI + MCP = same engine), can plan and both of us can see the results, same with apply, and applying is safe."
+
+**Decision.** Every run, from any surface, writes a record (raw log, per-unit events, summary) that every surface can follow live, built from Terragrunt's `--log-format json` and `--report-file`.
+
+---
+
+## 4. Production needs a human; MCP cannot approve
+
+**Date:** 2026-10-02 · **Status:** agreed in principle (mechanics open: design §9)
+
+**Context.** The predecessor let an agent apply production by echoing the target name back as a confirmation token. That's behavioural, not a gate.
+
+**Decision.** Where a tier needs a human, only a person approves: `y/N` at a real terminal, or Approve in the human surface. MCP plans but has no approve command. The docs recommend an agent permission rule blocking shell access to `terrace apply` and `terrace destroy`, because terrace can't stop an agent with unrestricted shell access running the binary itself.
+
+---
+
+## 5. A standalone, open-source tool
+
+**Date:** 2026-10-02 · **Status:** agreed. Private repo while it's built (2026-10-20)
+
+**Context.** Lee: "let's build this as a standalone tool … I will open source it and it can be used on any system. Do we need to think about this as not everyone lays out their infra like me."
+
+**Decision.** terrace is its own project: MIT licence, on Lee's personal GitHub (`leeovery/terrace`), private until it's ready. Lee proves it on a real multi-account Terragrunt estate, but it's not built for that estate, so nothing specific to it goes in this repo.
+
+---
+
+## 6. Go
+
+**Date:** 2026-10-02 · **Status:** agreed
+
+**Decision.** The binary is Go: engine, CLI and terminal UI, and MCP server in one.
+
+**Why.**
+- Terragrunt, OpenTofu and Terraform are Go, so libraries for their plan JSON and HCL exist already (terraform-json, hcl/v2).
+- A single static binary per platform, released through goreleaser and Homebrew.
+- An official MCP Go SDK (v1.8.0 at the time, actively maintained).
+- Bubble Tea, the standard Go terminal-UI library.
+
+**Considered.**
+- **TypeScript compiled with Bun.** It would reuse the predecessor's code and match the Claude Code mod's language, but the binaries are much larger and it's a less natural fit for infrastructure people.
+- **Rust.** No advantage here.
+
+---
+
+## 7. Discovery from Terragrunt, no layout assumptions
+
+**Date:** 2026-10-02 · **Status:** agreed
+
+**Context.** Other people's repos aren't laid out like Lee's `account/env/project/region/unit` tree.
+
+**Decision.** terrace asks Terragrunt what the repo contains (`terragrunt find --json --dependencies --dag`) and builds everything from that: the target browser, tier matching and run progress. Policy comes from config (entry 9), not from directory names.
+
+---
+
+## 8. The name: terrace
+
+**Date:** 2026-10-02 · **Status:** agreed
+
+**Context.** The first shortlist named the safety model: spotter, countersign, twokey, preflight, then belay and crosscheck. Lee rejected them: "What is this tool? It sits on top of Terragrunt, right? And below that Terraform? It's nothing without them. So should we own that in the name somehow?"
+
+**Decision.** `terrace`: terra plus a level built on top, and a terrace is a tier cut into a hillside, which is what the safety tiers add. `terrace plan …` reads well. It was free on Lee's GitHub and in Homebrew.
+
+**Constraint.** Never "Terraform" or "Terragrunt" in the name: Terraform is HashiCorp's trademark, and Terragrunt is Gruntwork's product name. The `terra-` prefix is common practice (Terratest, Terramate, Terrateam, Terrakube).
+
+**Considered.** sarge (grunts do the work, the sergeant signs off), gruntle, tgx (clashes with Telegram X).
+
+---
+
+## 9. Configuration: HCL, tiers that match units
+
+**Date:** 2026-10-03 · **Status:** agreed
+
+**Decision.** A `terrace.hcl` at the repo root, found by walking up. Tiers match units, not targets, so a folder run takes the strictest setting per verb across its units. The first matching tier wins. Each verb takes `allow`, `human` or `never`. A tier can add plan arguments. A `default` block covers units no tier matches. The account guard reads the expected account ID from the tree. Details in design §5.
+
+**Why HCL.** Anyone using terrace already writes HCL; `terragrunt hcl format` formats it; labelled blocks fit the schema; `hcl/v2` decodes it.
+
+**Considered.** YAML, for editor autocomplete through JSON Schema. Not enough to justify a second config language in an HCL repo.
+
+---
+
+## 10. Zero config is strict
+
+**Date:** 2026-10-03 · **Status:** agreed
+
+**Decision.** With no config: plan and output run anywhere; apply and destroy need a human everywhere, so MCP can do neither; there's no account pre-flight. A missing config ends up too strict, never too loose. A fresh install still gets live runs, shared records and agent plans immediately.
+
+---
+
+## 11. Two backends: Terragrunt, then plain OpenTofu/Terraform
+
+**Date:** 2026-10-03 · **Status:** agreed
+
+**Context.** Lee asked whether terrace needs Terragrunt at all, since working with plain OpenTofu/Terraform might be better. Lee's own estate does need it: generated backends and providers, the account/environment hierarchy, dependency blocks between 136 units, per-environment module versions. OpenTofu still can't run many root modules in dependency order and pass outputs between them. But plain OpenTofu/Terraform users are the bigger audience.
+
+**Decision.** The engine sits behind a backend interface from day one. Terragrunt is the first backend, proven on Lee's estate. Plain OpenTofu/Terraform is its own milestone before v1: one root per apply, with discovery by backend block or lock file. That milestone starts with a spike repo, to get a feel for how plain repos are structured. Lee keeps Terragrunt for his own estate.
+
+**Also (2026-10-03): Terragrunt Stacks.** Lee asked whether moving to Stacks would help. Probed on 1.1.6 (`spikes/stacks-probe/`): it makes little difference to terrace, which runs `terragrunt stack generate` before discovery and then treats a stack as a folder. Whether Lee's estate migrates to Stacks is that estate's decision, not terrace's.
+
+---
+
+## 12. What an approval binds to
+
+**Date:** proposed 2026-10-03, discussed 2026-10-15 · **Status:** proposed, pending Lee's word
+
+**Proposal.** Tiers that need a human apply exactly the saved plans behind the summary that was approved. Units planned against mock outputs, or against outputs that change during the run, are re-planned in rounds and approved again. Stale or expired plans (one hour by default, configurable per tier) are re-planned and approved again. Other tiers run `run --all apply`. Plan files are deleted after the apply. Full reasoning in design §7.
+
+**Lee (2026-10-15).** "That does feel like the right choice to me." Lee won't read raw plans, and wants the agent to present each apply's impact clearly (design §8). If state and the real infrastructure haven't changed, applying the saved plan or a fresh one should make no difference. Lee sees the saved plan as probably the safe and simpler choice, because it's more deterministic.
+
+**Analysis (2026-10-15).** It matters in one place: with a saved plan, the approved summary and the apply come from the same file. OpenTofu already refuses stale plans, and the plan file pins its configuration, providers and data source results. The remaining gap, real resources changing after the plan, is what the expiry covers.
+
+---
+
+## 13. The human surface, reopened
+
+**Date:** 2026-10-20 · **Status:** open
+
+**Context.** Until now the human surface was a Claude Code mod (design §4.6), spiked on 2 October. Lee raised:
+- a Mac app might suit better, with agents still driving terrace over MCP
+- people who use other agents, or no agent, get nothing from a Claude Code mod
+- a mod adds context to every session it loads into, so it would probably install per project
+
+To be settled in the fresh pass over the design.
