@@ -52,7 +52,7 @@ The build was finished unit by unit, with a fresh plan just before each apply.
 
 ## 4. Architecture
 
-### 4.1 The binary — Agreed (2026-10-02)
+### 4.1 The binary — Agreed (2026-10-02, reaffirmed 2026-10-29)
 
 One Go binary holds the engine, the CLI and terminal UI, and the MCP server (`terrace mcp`). Go because Terragrunt, OpenTofu and Terraform are Go (their plan JSON and HCL libraries exist already), it ships as a single static binary per platform, there is an official MCP Go SDK, and Bubble Tea covers the terminal UI. Details in the decision log.
 
@@ -64,12 +64,20 @@ One Go binary holds the engine, the CLI and terminal UI, and the MCP server (`te
 - **Provisional plans:** a unit planned against mock outputs is marked provisional in the summary.
 - **Parallelism:** must be controllable. Planning about 90 units at once in one account hit AWS SSO's credential rate limit (HTTP 429).
 
-### 4.3 Backends — Agreed (2026-10-03)
+### 4.3 Backends — Agreed (2026-10-03; plain backend refined 2026-10-29)
 
-The engine sits behind a backend interface from the start.
+The engine sits behind a backend interface from the start. A backend is an orchestrator, or the absence of one. terrace expects no directory structure: the backend says what a unit is.
 
-- **Terragrunt** when the target holds `terragrunt.hcl` files: folder runs, ordering and output passing as above. First milestone, proven on a real estate.
-- **Plain OpenTofu/Terraform** otherwise: runs `tofu`/`terraform` directly in a root module. Their `-json` output streams per-resource events and a change summary, enough for the run record. With no dependency information, terrace won't guess an order across roots, so each apply targets one root. Discovery is the awkward part, since plain repos have no "this is a root" marker: terrace looks for a backend block or a lock file. Its own milestone before v1, starting with a spike repo to get a feel for how plain repos are structured.
+- **Terragrunt** when the target holds `terragrunt.hcl` files. It covers folder runs, ordering and output passing, as above. It's the first milestone, proven on a real estate.
+- **Plain OpenTofu/Terraform** otherwise (decision log 14):
+  - A run is one root module. terrace runs `tofu`/`terraform` in it directly, and their `-json` output streams per-resource events and a change summary, enough for the run record.
+  - terrace never orders roots, passes outputs between them, generates backend, provider or variable config, or holds per-environment wiring. A repo that needs those needs an orchestrator, and an orchestrator is a backend.
+  - terrace doesn't run `init`. It refuses an uninitialised root and prints the command to run.
+  - There are no folders and no mock outputs, so there are no re-plan rounds.
+  - Open, for the milestone's spike:
+    - how a run identifies its environment: the path, the selected workspace, or, for roots switched by `-var-file` and `-backend-config`, the state location
+    - how terrace lists candidate roots to browse: a `backend` or `cloud` block or a lock file marks a root, with globs in config where that guess is wrong
+  - It's its own milestone before v1, starting with a spike repo.
 
 ### 4.4 Terragrunt Stacks — Agreed (2026-10-03)
 

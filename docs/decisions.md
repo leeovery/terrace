@@ -60,7 +60,7 @@ Entries 1–11 were consolidated on 20 October 2026 from discussions between Lee
 
 ## 6. Go
 
-**Date:** 2026-10-02 · **Status:** agreed
+**Date:** 2026-10-02 · **Status:** agreed; reaffirmed 2026-10-29, once terrace was standalone and Linux and outside contributors mattered more
 
 **Decision.** The binary is Go: engine, CLI and terminal UI, and MCP server in one.
 
@@ -154,3 +154,29 @@ Entries 1–11 were consolidated on 20 October 2026 from discussions between Lee
 - a mod adds context to every session it loads into, so it would probably install per project
 
 To be settled in the fresh pass over the design.
+
+---
+
+## 14. Plain OpenTofu/Terraform: one root per run, and terrace never orchestrates
+
+**Date:** 2026-10-29 · **Status:** agreed. Refines entry 11.
+
+**Context.** In the fresh pass, Lee asked whether supporting plain OpenTofu/Terraform would push terrace into recreating Terragrunt wherever Terragrunt is missing, and whether terrace expects a directory structure. Lee's own estate stays on Terragrunt for its DRY features, Stacks among them.
+
+**Decision.**
+- A plain run is one root module. terrace never orders roots, passes outputs between them, generates backend, provider or variable config, or holds per-environment wiring. A repo that needs those needs an orchestrator. Today that's the Terragrunt backend; another orchestrator, Terramate for example, would be another backend, not new behaviour in terrace.
+- terrace expects no directory structure. With Terragrunt, Terragrunt decides what a unit is. With plain, a unit is the root a run targets.
+- terrace doesn't run `init` in plain roots, because init often takes per-environment arguments. It refuses an uninitialised root and prints the command to run.
+- A plain run has no folders and no mock outputs, so it needs no re-plan rounds.
+
+**Why.** terrace's three jobs, policy, the human gate and shared runs, all work on a single root. What Terragrunt adds sits between roots and around them, and that's where terrace stops.
+
+**Considered.** Asking plain repos to put an empty `terragrunt.hcl` in each root, so terrace would only need one backend. On Terragrunt 1.1.6, Terragrunt copied the root into `.terragrunt-cache` and ran it there, which broke relative module sources such as `../../modules/thing`, the most common plain layout.
+
+**Native alternatives, checked 2026-10-29.**
+- Terraform Stacks went GA in September 2025, but deployments run only in HCP Terraform. The CLI can validate a stack locally, but deployments don't run there.
+- OpenTofu has no multi-root orchestration. Its open proposal on the subject, from May 2025, leans towards letting large single configurations stay large, with subgraphs and partitioned state, rather than coordinating many roots. It has no design yet.
+
+**Open, for the plain milestone's spike.**
+- How a plain run identifies its environment: the path, the selected workspace, or, for roots switched by `-var-file` and `-backend-config`, the state location.
+- How terrace lists candidate roots for browsing.
