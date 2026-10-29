@@ -34,6 +34,14 @@ The build was finished unit by unit, with a fresh plan just before each apply.
 
 **The lesson:** keep the layer thin. Let Terragrunt order units and pass outputs; terrace adds visibility and policy only.
 
+**Why it's still worth building (29 October 2026).** Lee's first tooling existed so he didn't have to recall the tools' verbose syntax. The MCP server was added because the agent couldn't drive a tool that needed a terminal. Both reasons matter less now that the agent drives most runs. What's left is what the agent running Terragrunt directly can't give:
+- policy that depends on which units a command touches
+- an approval the agent can't give, tied to the plan Lee reviewed
+- one live view of every run
+- the same risk flags on every plan
+
+The agent drives most runs and reports back. Lee can still browse, plan and apply from a surface.
+
 **Why standalone (2 October 2026).** The idea is useful to anyone pairing with an AI agent on infrastructure, so terrace is its own open-source project. It is used by the estate it came from, but it isn't built for it. That means it can't assume anyone's layout.
 
 ## 3. Principles

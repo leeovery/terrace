@@ -180,3 +180,21 @@ To be settled in the fresh pass over the design.
 **Open, for the plain milestone's spike.**
 - How a plain run identifies its environment: the path, the selected workspace, or, for roots switched by `-var-file` and `-backend-config`, the state location.
 - How terrace lists candidate roots for browsing.
+
+---
+
+## 15. Why terrace is still worth building
+
+**Date:** 2026-10-29 · **Status:** agreed
+
+**Context.** In the fresh pass, Lee asked what terrace adds over the agent running Terragrunt directly. Lee's first tooling, built years ago, existed so he didn't have to recall Terragrunt's and OpenTofu's verbose syntax. The MCP server came later, because the agent couldn't drive a tool that needed a terminal. Both reasons matter less now that the agent drives most runs.
+
+**Decision.** Build it. The agent drives most runs and reports back. Lee can still browse, plan and apply from a surface. Environments such as production are protected mechanically: an apply there needs Lee's approval, and the agent has no way to give it.
+
+**Why.** Four things the agent running Terragrunt directly can't give:
+- policy that depends on which units a command touches, not on the command's text
+- an approval the agent can't give, tied to the exact plan Lee reviewed
+- one live view of every run, whoever started it
+- the same risk flags on every plan, whichever agent is driving
+
+**Considered.** Blocking the agent from applying at all, with Lee running every apply himself. It keeps most of the safety for free, but loses three things: the agent's applies in tiers where they're safe, the shared live view, and the approval's tie to the reviewed plan.
