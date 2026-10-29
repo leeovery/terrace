@@ -198,3 +198,19 @@ To be settled in the fresh pass over the design.
 - the same risk flags on every plan, whichever agent is driving
 
 **Considered.** Blocking the agent from applying at all, with Lee running every apply himself. It keeps most of the safety for free, but loses three things: the agent's applies in tiers where they're safe, the shared live view, and the approval's tie to the reviewed plan.
+
+---
+
+## 16. Terragrunt only for v1
+
+**Date:** 2026-10-29 · **Status:** agreed. Replaces the plain backend's place in the plan of work (entries 11 and 14).
+
+**Context.** Lee won't use plain OpenTofu/Terraform: Terragrunt is easy to set up and encourages a better structure, especially with Stacks. A plain backend would never be tested on a real estate, and its hard parts (environments chosen by workspace or arguments, finding roots, `init`) would add config concepts for users terrace isn't serving yet.
+
+**Decision.**
+- v1 supports Terragrunt only, Stacks included.
+- Supporting Stacks mostly comes free with Terragrunt. terrace's one extra step is running `terragrunt stack generate` before discovery.
+- The engine talks to Terragrunt through one narrow internal interface: list units, plan, apply, read results. That keeps Terragrunt's CLI details in one place, and engine tests can run against a fake.
+- Plain support isn't promised. If it's ever built, entry 14's line holds: one root per run, and terrace never orchestrates.
+
+**Considered.** Plain support before v1, as entries 11 and 14 planned. Plain users who want an agent gate may be the bigger audience, but they shouldn't drive v1 of a tool built for a Terragrunt estate.

@@ -12,7 +12,7 @@ Decisions and their reasoning are logged in [`decisions.md`](decisions.md). This
 
 ## 1. What terrace is
 
-terrace is a single Go binary that sits on top of Terragrunt and OpenTofu/Terraform. It adds three things those tools don't have:
+terrace is a single Go binary that sits on top of Terragrunt, which runs OpenTofu or Terraform underneath. It adds three things those tools don't have:
 
 1. **Shared, visible runs.** Every plan and apply, whoever starts it and from whatever surface, writes a run record that any surface can follow live. The human sees what the agent is running and the agent sees what the human ran.
 2. **Policy.** A config file says which parts of the tree are dangerous and what each verb needs there: allowed, needs a human, or never.
@@ -72,20 +72,15 @@ One Go binary holds the engine, the CLI and terminal UI, and the MCP server (`te
 - **Provisional plans:** a unit planned against mock outputs is marked provisional in the summary.
 - **Parallelism:** must be controllable. Planning about 90 units at once in one account hit AWS SSO's credential rate limit (HTTP 429).
 
-### 4.3 Backends — Agreed (2026-10-03; plain backend refined 2026-10-29)
+### 4.3 Terragrunt only — Agreed (2026-10-29)
 
-The engine sits behind a backend interface from the start. A backend is an orchestrator, or the absence of one. terrace expects no directory structure: the backend says what a unit is.
+v1 supports Terragrunt only, Stacks included (decision log 16). terrace expects no directory structure: Terragrunt says what a unit is, and a unit's environment comes from its path.
 
-- **Terragrunt** when the target holds `terragrunt.hcl` files. It covers folder runs, ordering and output passing, as above. It's the first milestone, proven on a real estate.
-- **Plain OpenTofu/Terraform** otherwise (decision log 14):
-  - A run is one root module. terrace runs `tofu`/`terraform` in it directly, and their `-json` output streams per-resource events and a change summary, enough for the run record.
-  - terrace never orders roots, passes outputs between them, generates backend, provider or variable config, or holds per-environment wiring. A repo that needs those needs an orchestrator, and an orchestrator is a backend.
-  - terrace doesn't run `init`. It refuses an uninitialised root and prints the command to run.
-  - There are no folders and no mock outputs, so there are no re-plan rounds.
-  - Open, for the milestone's spike:
-    - how a run identifies its environment: the path, the selected workspace, or, for roots switched by `-var-file` and `-backend-config`, the state location
-    - how terrace lists candidate roots to browse: a `backend` or `cloud` block or a lock file marks a root, with globs in config where that guess is wrong
-  - It's its own milestone before v1, starting with a spike repo.
+The engine talks to Terragrunt through one narrow internal interface: list units, plan, apply, read results. It keeps Terragrunt's CLI details in one place, and engine tests can run against a fake.
+
+Plain OpenTofu/Terraform isn't promised. If it's ever built, the line in decision log 14 holds:
+- a run covers one root module
+- terrace never orders roots, passes outputs between them, generates config, or holds per-environment wiring
 
 ### 4.4 Terragrunt Stacks — Agreed (2026-10-03)
 
@@ -260,7 +255,6 @@ Open: what the summary looks like, where it appears, and how an approval is reco
    - **M2:** MCP.
    - **M3:** the human surface.
    - **M4:** terminal UI polish.
-   - **Plain OpenTofu/Terraform backend** as its own milestone before v1, starting with a spike repo.
    - **M5:** release. The estate terrace came from adopts it and deletes its predecessor.
 
 ## 11. Spikes
