@@ -52,7 +52,7 @@ The agent drives most runs and reports back. Lee can still browse, plan and appl
 | **One code path.** A unit is a folder of one. Every verb behaves the same on one unit and on a folder. | Agreed (2026-10-02) |
 | **No layout assumptions.** terrace asks the tools what the repo contains instead of expecting a tree shape. | Agreed (2026-10-02) |
 | **Every run is shared.** Any run, from any surface, writes a record any surface can follow live. | Agreed (2026-10-02) |
-| **The human gate is real.** Approval is a human act. terrace's own interfaces give an agent no way to approve. | Agreed (2026-10-02) |
+| **The human gate is real.** Approving is an act only a person can perform, whatever interface the agent uses. | Agreed (2026-10-02); mechanics open, see §6 |
 | **Strict by default.** A missing or incomplete config is too strict, never too loose. | Agreed (2026-10-03) |
 | **The tools' own words.** OpenTofu and Terragrunt diagnostics reach the user verbatim. | Agreed (2026-10-02) |
 | **Show the impact, not the output.** People approve against a clear summary of what will be added, changed and removed, with the dangers flagged, not against raw plan output. | Agreed in principle (2026-10-15); design open, see §8 |
@@ -62,7 +62,7 @@ The agent drives most runs and reports back. Lee can still browse, plan and appl
 
 ### 4.1 The binary — Agreed (2026-10-02, reaffirmed 2026-10-29)
 
-One Go binary holds the engine, the CLI and terminal UI, and the MCP server (`terrace mcp`). Go because Terragrunt, OpenTofu and Terraform are Go (their plan JSON and HCL libraries exist already), it ships as a single static binary per platform, there is an official MCP Go SDK, and Bubble Tea covers the terminal UI. Details in the decision log.
+One Go binary holds the engine and the CLI. The CLI includes the terminal UI and the `--json` mode the agent uses. Go because Terragrunt, OpenTofu and Terraform are Go (their plan JSON and HCL libraries exist already), it ships as a single static binary per platform, and Bubble Tea covers the terminal UI. Details in the decision log.
 
 ### 4.2 The engine — Agreed (2026-10-02)
 
@@ -101,17 +101,19 @@ Still to decide:
 - **Concurrency:** what happens when two runs hit the same target.
 - **Plan files:** these hold sensitive values in plain text, so they need restricted permissions and deletion after the apply (see §7).
 
-### 4.6 Surfaces — Reopened (2026-10-20)
+### 4.6 Surfaces — CLI agreed (2026-11-03); human surface reopened (2026-10-20)
 
-As discussed so far:
-
-- **CLI:** renders runs live. `terrace watch` follows whatever is running, including a run the agent started. Approval is `y/N` at a real terminal.
-- **MCP:** how an agent drives terrace. It returns the run summary, the run id and the log. It can plan anything and can apply only where the tier allows it without a human. It has no approve command.
+- **The CLI, for both Lee and the agent — Agreed (decision log 17):**
+  - Lee uses it interactively, to browse targets, run, watch and approve.
+  - The agent runs the same commands from flags alone. `--json` returns the summary and the run code, never the log.
+  - A run starts detached and outlives the command that started it. The agent waits in the background and is told when the run finishes or needs approval.
+  - `terrace watch` follows a run from another terminal, including one the agent started.
+  - There is no MCP server in v1.
 - **A Claude Code mod** (TypeScript, same repo): a thin client that runs the binary with `--json` and reads the run records. A sidebar with live runs, the approval dialog, a target browser and account login status, plus a band above the prompt, the status line and toasts that work at phone width. Spiked against real data on 2 October (`spikes/claude-mod/`).
 
 **Reopened questions (2026-10-20):**
-- **A Mac app instead of, or alongside, the mod.** It would be the human's surface for runs and approvals, with any agent still driving terrace over MCP.
-- **Agent-neutral.** People who use other agents, or none, get nothing from a Claude Code mod. MCP is already agent-neutral; the human surface may need to be too.
+- **A Mac app instead of, or alongside, the mod.** It would be the human's surface for runs and approvals, with the agent still driving the CLI.
+- **Agent-neutral.** People who use other agents, or none, get nothing from a Claude Code mod. The CLI is already agent-neutral; the human surface may need to be too.
 - **Context cost.** A mod adds context to every Claude Code session it loads into. If there is a mod, it probably installs per project, not globally.
 
 What the spike taught, whichever surface wins:
@@ -132,13 +134,13 @@ What the spike taught, whichever surface wins:
 **Schema rules:**
 1. **Tiers match units, not targets.** terrace knows every unit under a target, so a folder run takes the strictest setting for each verb across its units. A target above the environment level automatically takes the strictest tier beneath it.
 2. **The first matching tier wins**, in file order.
-3. **Each verb takes `allow`, `human` or `never`.** `human` means a person approves at a terminal or in the human surface; over MCP it is refused. Plan and output are always allowed; a tier can add arguments to them.
+3. **Each verb takes `allow`, `human` or `never`.** `human` means the run waits until a person approves it. Plan and output are always allowed; a tier can add arguments to them.
 4. **A `default` block** sets what applies to units that match no tier.
 5. **The account guard reads the account ID from the tree** (for Terragrunt estates, the nearest `account.hcl`), so nothing is duplicated.
 
 **Zero config is strict:**
 - Plan and output run anywhere, from any surface.
-- Apply and destroy need a human everywhere. MCP can run neither.
+- Apply and destroy need a human everywhere, so the agent can do neither without a person's approval.
 - No account pre-flight. OpenTofu's own `allowed_account_ids` still protects any repo that sets it.
 
 A fresh install gets live runs, shared run records and agent plans straight away, but the agent applies nothing until the config opens a tier.
@@ -186,8 +188,8 @@ account_guard {
 
 - **Account guard — Agreed.** Two layers. OpenTofu's `allowed_account_ids` in the provider is the hard one and works even when terrace is bypassed. terrace's pre-flight (for AWS, `sts get-caller-identity` compared with the unit's expected account) is the fast, friendly one: it refuses before touching state, with a clear message. The pre-flight is optional and cloud-specific.
 - **Tiers — Agreed.** From the config, as in §5.
-- **The human gate — Agreed in principle; mechanics open (§9).** Where a tier says `human`, only a person approves: at a real terminal, or in the human surface. MCP plans but cannot approve.
-- **The gap terrace can't close.** An agent with unrestricted shell access could run the binary itself. terrace's docs should recommend an agent permission rule that blocks shell access to `terrace apply` and `terrace destroy`. The exact rule is part of the approval mechanics (§9).
+- **The human gate — Agreed in principle; mechanics open (§9).** Where a tier says `human`, the run waits until a person approves it. The agent can plan anything and start any apply, but it can't approve one.
+- **Until approving is an act only a person can perform,** an agent with a shell could run the approve command itself. A `y/N` prompt doesn't stop it, because an agent can fake a terminal. terrace's docs recommend an agent permission rule that blocks the approve command. What the act is belongs to the approval mechanics (§9).
 - **Login status.** The surfaces show, per account, whether the session is live or expired, with the command to log in. It costs one call per account.
 
 ## 7. What an approval binds to — Proposed (decision log 12)
@@ -240,7 +242,7 @@ Open: what the summary looks like, where it appears, and how an approval is reco
 | The human surface: a Claude Code mod, a Mac app, or both, and how it ships (§4.6) | Reopened 2026-10-20 (decision log 13) |
 | Presenting impact (§8) | Open |
 | Run records: location, format, concurrent runs (§4.5) | Open |
-| Approval mechanics across surfaces, and the recommended agent permission rule (§6) | Open |
+| Approval mechanics: the act only a person can perform, and the agent permission rule until then (§6) | Open |
 | Testing without a cloud account: a fixture repo on the local backend with `null`/`terraform_data` resources, and golden tests for parsing Terragrunt's output | Open |
 | Release: goreleaser, a Homebrew tap, versioning | Open |
 | Which predecessor behaviours carry over: environment hygiene (unsetting stray cloud credentials and provider-cache variables), tool version pinning (or leaving it to mise and similar), never logging in | Open |
@@ -252,7 +254,7 @@ Open: what the summary looks like, where it appears, and how an approval is reco
 3. Write the spec and milestone plan here.
 4. Milestones:
    - **M1:** the engine and a plain CLI, proven on a real multi-account Terragrunt estate.
-   - **M2:** MCP.
+   - **M2:** the agent's guide to the CLI, and the recommended permission rule.
    - **M3:** the human surface.
    - **M4:** terminal UI polish.
    - **M5:** release. The estate terrace came from adopts it and deletes its predecessor.

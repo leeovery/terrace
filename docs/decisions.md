@@ -214,3 +214,26 @@ To be settled in the fresh pass over the design.
 - Plain support isn't promised. If it's ever built, entry 14's line holds: one root per run, and terrace never orchestrates.
 
 **Considered.** Plain support before v1, as entries 11 and 14 planned. Plain users who want an agent gate may be the bigger audience, but they shouldn't drive v1 of a tool built for a Terragrunt estate.
+
+---
+
+## 17. The agent drives the CLI; no MCP server in v1
+
+**Date:** 2026-11-03 · **Status:** agreed. Replaces the MCP server in entries 4 and 6.
+
+**Context.** Lee asked whether the agent needs an MCP server or could use the CLI. The MCP server existed because Lee's earlier tooling was interactive menus that needed a terminal, which the agent couldn't drive.
+
+**Decision.**
+- The agent runs the same CLI Lee uses. Every command works from flags alone, with no prompts.
+- `--json` returns the summary and the run code, never the log. The log goes to the run record, which Lee watches.
+- A run starts detached and outlives the command that started it. The command returns once the run is under way. The agent waits in the background and is told when the run finishes or needs approval.
+- An agent learns the CLI from a short guide: a skill, or a page any agent reads.
+- No MCP server in v1.
+
+**Why.**
+- One interface over the engine instead of two.
+- Every agent has a shell; not every agent setup has MCP configured.
+- An MCP server doesn't make the gate. If approving is a terrace command, an agent with a shell can run it either way. The gate comes from approving being an act only a person can perform (approval mechanics, still open). Until then, a permission rule blocks the agent from running that command.
+- A long apply fits a detached run better than a single request and response.
+
+**Considered.** Keeping the MCP server as the agent's interface. Permission rules by tool name are more exact than rules that match shell command text, and an MCP server serves agents that have no shell. Both are reasons to add a thin MCP adapter later if one is wanted.
