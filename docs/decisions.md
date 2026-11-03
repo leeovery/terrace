@@ -256,3 +256,32 @@ To be settled in the fresh pass over the design.
 **Considered.**
 - A Claude Code mod, spiked on 2 October. It ties the human surface to one agent and adds context to every session.
 - A Mac app. It doesn't reach Lee on the iPad.
+
+---
+
+## 19. The commands and the life of a run
+
+**Date:** 2026-11-03 · **Status:** agreed. The detail goes in the spec, and anything product-specific in it comes back to Lee.
+
+**Decision.**
+- **Commands:** `terrace` (the terminal UI's home), `plan`, `apply`, `destroy`, `output`, `watch`, `wait`, `show`, `runs`, `approve`, `cancel`, `accounts` and `ls`. Lee uses each one interactively, and the agent uses it with `--json`. The agent can't approve.
+- **A run's life:**
+  - **Start.** terrace lists the units under the target, checks their tiers and account logins, writes the run record, starts the run detached and gives it a short code.
+  - **Follow.** In Lee's terminal the command shows the run live. Closing the terminal doesn't stop the run, and Ctrl-C asks whether to detach or cancel. The agent gets the code back at once, hands Lee `terrace watch <code>`, and waits with `terrace wait <code>` in the background.
+  - **Approve.** A run that needs a human stops after planning, shows its summary and waits.
+  - **Finish.** The agent reports the summary. The detail stays behind `terrace show <code>`, never a file path.
+- **Flags that map to Terragrunt 1.x:**
+  - `--with-deps`: the target and the units it depends on (`--filter '{./unit}...'`)
+  - `--local`: modules from a local checkout (`--source-map`, with the mapping named in `terrace.hcl`)
+  - `--affected`: only the units changed between main and the current branch (`--filter-affected`)
+- **Kept from the predecessor:** the tree browser, plan, apply, destroy, output, the account check before every run, per-unit change counts, applying the plan that was reviewed, and offering an apply after a plan.
+- **Dropped:**
+  - `deploy` (entry 1)
+  - confirming production by echoing the target name (entry 4)
+  - the init, format and clear-cache menus: they don't touch infrastructure, so the agent runs Terragrunt for them
+  - the separate import command. Importing goes through OpenTofu `import` blocks, which go through plan and apply and so through the gate. `moved` and `removed` blocks do the same for moving and removing state.
+- **The recommended agent permission rule** blocks the approve command, plus raw `terragrunt` and `tofu` applies and destroys, so the agent can't go around terrace.
+
+**Why import blocks rather than an import command.** The `import` command writes to state immediately, with no plan to review. An import block makes the import part of the plan (`1 to import`), so it shows in the summary, is approved where the tier needs it, and is applied from the saved plan. On Terragrunt 1.1.6, an `imports.tf` beside a unit's `terragrunt.hcl` is copied into the module's working copy, the root module, which is where import blocks have to go. Checked on 2026-11-03. With config that didn't match the real resource, the plan read `1 to import, 1 to add, 0 to change, 1 to destroy` and OpenTofu warned "this will destroy the imported resource". The import command would already have written that resource into state before any plan showed the problem.
+
+**Left for the spec.** The short code's format, and what happens when two runs cover the same units.

@@ -120,6 +120,41 @@ What the Claude Code mod spike (`spikes/claude-mod/`, 2 October) taught, which s
 - Layouts must reflow to the current width, which changes with device and orientation.
 - "Hard to see what's what" in the spike's sidebar. Hierarchy, spacing and colour need proper design (planned in Paper) before building.
 
+### 4.7 Commands and the life of a run — Agreed (2026-11-03)
+
+Decision log 19. The detail goes in the spec.
+
+| Command | For Lee | For the agent (`--json`) |
+|---|---|---|
+| `terrace` | the terminal UI: browse the tree, runs, approvals waiting | — |
+| `plan <target>` | the run, live | starts it, returns the code |
+| `apply <target>` | plan, summary, approval where needed, then apply | the same; the run waits for approval |
+| `destroy <target>` | the same, for destroy | the same |
+| `output <target>` | outputs, readable | outputs |
+| `watch [code]` | follow a run; with no code, the current or next one | — |
+| `wait <code>` | — | blocks until the run ends or needs approval |
+| `show <code>` | summary, per-unit changes and log, scrollable | summary, or one unit's changes |
+| `runs` | recent runs | the same |
+| `approve <code>` | approve (mechanics open, §6) | blocked |
+| `cancel <code>` | stop a run cleanly | the same |
+| `accounts` | login status per account, with the login command | the same |
+| `ls [path]` | units and their tiers | the same |
+
+**A run's life:**
+1. **Start.** terrace lists the units under the target, checks their tiers and account logins, writes the run record, starts the run detached and gives it a short code.
+2. **Follow.** In Lee's terminal the command shows the run live. Closing the terminal doesn't stop the run, and Ctrl-C asks whether to detach or cancel. The agent gets the code back at once, hands Lee `terrace watch <code>`, and waits with `terrace wait <code>` in the background.
+3. **Approve.** A run that needs a human stops after planning, shows its summary and waits.
+4. **Finish.** The agent reports the summary. The detail stays behind `terrace show <code>`, never a file path.
+
+**Flags, each one a Terragrunt 1.x option:**
+- `--with-deps`: the target and the units it depends on (`--filter '{./unit}...'`)
+- `--local`: modules from a local checkout (`--source-map`, with the mapping named in `terrace.hcl`)
+- `--affected`: the units changed between main and the current branch (`--filter-affected`)
+
+**Not commands:**
+- Housekeeping (init, format, clearing caches) doesn't touch infrastructure, so it stays with Terragrunt.
+- Importing goes through OpenTofu `import` blocks, in a `.tf` file beside the unit's `terragrunt.hcl`. The import becomes part of the plan, so it passes the gate. `moved` and `removed` blocks do the same for moving and removing state.
+
 ## 5. Configuration — Agreed (2026-10-03)
 
 **Purpose.** terrace works out everything structural from the tools: units, dependencies, run order. The config holds what it can't work out, which is policy:
@@ -187,7 +222,7 @@ account_guard {
 - **Account guard — Agreed.** Two layers. OpenTofu's `allowed_account_ids` in the provider is the hard one and works even when terrace is bypassed. terrace's pre-flight (for AWS, `sts get-caller-identity` compared with the unit's expected account) is the fast, friendly one: it refuses before touching state, with a clear message. The pre-flight is optional and cloud-specific.
 - **Tiers — Agreed.** From the config, as in §5.
 - **The human gate — Agreed in principle; mechanics open (§9).** Where a tier says `human`, the run waits until a person approves it. The agent can plan anything and start any apply, but it can't approve one.
-- **Until approving is an act only a person can perform,** an agent with a shell could run the approve command itself. A `y/N` prompt doesn't stop it, because an agent can fake a terminal. terrace's docs recommend an agent permission rule that blocks the approve command. What the act is belongs to the approval mechanics (§9).
+- **Until approving is an act only a person can perform,** an agent with a shell could run the approve command itself. A `y/N` prompt doesn't stop it, because an agent can fake a terminal. terrace's docs recommend an agent permission rule that blocks the approve command, plus raw `terragrunt` and `tofu` applies and destroys, so the agent can't go around terrace. What the act is belongs to the approval mechanics (§9).
 - **Login status.** The surfaces show, per account, whether the session is live or expired, with the command to log in. It costs one call per account.
 
 ## 7. What an approval binds to — Proposed (decision log 12)
