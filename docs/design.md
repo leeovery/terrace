@@ -225,13 +225,13 @@ account_guard {
 - **Until approving is an act only a person can perform,** an agent with a shell could run the approve command itself. A `y/N` prompt doesn't stop it, because an agent can fake a terminal. terrace's docs recommend an agent permission rule that blocks the approve command, plus raw `terragrunt` and `tofu` applies and destroys, so the agent can't go around terrace. What the act is belongs to the approval mechanics (§9).
 - **Login status.** The surfaces show, per account, whether the session is live or expired, with the command to log in. It costs one call per account.
 
-## 7. What an approval binds to — Proposed (decision log 12)
+## 7. What an approval binds to — Agreed (2026-11-03, decision log 12)
 
 **The question:** when a human approves an apply, does terrace apply exactly the plan behind what they reviewed, or plan again at apply time?
 
 **History.** The predecessor applied saved plans and never planned again, which worked for single units but broke for folders on Terragrunt 0.67 (§2). On 1 October the proposal was saved plans for single units and `run --all apply` for folders. On 2 October Lee's requirement that a unit and a folder behave the same led to dropping saved plans entirely. The same afternoon, Terragrunt 1.1.6 fixed per-unit plan files for folder runs, and two 11-unit folders were applied from saved per-unit plans without a problem. That reopened the question.
 
-**Proposal:**
+**Decision:**
 - **Tiers that need a human apply from saved plans.** terrace plans every unit with `-out`, builds the summary from those plan files, and after approval applies exactly those files.
 - **Units whose saved plan is wrong wait for another round.** That's a unit planned against mock outputs, or one whose dependency's apply in the same run changes an output it reads. terrace detects both: Terragrunt's log flags mock-output plans, and each plan's JSON lists output changes. terrace applies the rest, re-plans the waiting units against real outputs, and asks again. A routine change is one round; building from nothing is roughly one round per layer of the dependency graph.
 - **A stale plan never applies.** OpenTofu refuses it. terrace plans again and asks again.
@@ -251,7 +251,7 @@ A fresh plan picks up all three without showing the human, so it would need terr
 
 The decisive point: **with a saved plan, the summary the human approves and the apply come from the same file.**
 
-Lee leans towards saved plans for their simplicity and determinism. The final word is pending.
+Lee agreed on 3 November 2026. Tiers that don't need a human never ask.
 
 ## 8. Presenting impact — Open (raised 2026-10-15)
 
@@ -271,7 +271,6 @@ Open: what the summary looks like, where it appears, and how an approval is reco
 
 | Decision | Status |
 |---|---|
-| What an approval binds to (§7) | Proposed, pending Lee's word (decision log 12) |
 | Presenting impact (§8) | Open |
 | Run records: location, format, concurrent runs (§4.5) | Open |
 | Approval mechanics: the act only a person can perform, and the agent permission rule until then (§6) | Open |

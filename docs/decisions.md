@@ -134,13 +134,15 @@ Entries 1–11 were consolidated on 20 October 2026 from discussions between Lee
 
 ## 12. What an approval binds to
 
-**Date:** proposed 2026-10-03, discussed 2026-10-15 · **Status:** proposed, pending Lee's word
+**Date:** proposed 2026-10-03, discussed 2026-10-15, agreed 2026-11-03 · **Status:** agreed
 
 **Proposal.** Tiers that need a human apply exactly the saved plans behind the summary that was approved. Units planned against mock outputs, or against outputs that change during the run, are re-planned in rounds and approved again. Stale or expired plans (one hour by default, configurable per tier) are re-planned and approved again. Other tiers run `run --all apply`. Plan files are deleted after the apply. Full reasoning in design §7.
 
 **Lee (2026-10-15).** "That does feel like the right choice to me." Lee won't read raw plans, and wants the agent to present each apply's impact clearly (design §8). If state and the real infrastructure haven't changed, applying the saved plan or a fresh one should make no difference. Lee sees the saved plan as probably the safe and simpler choice, because it's more deterministic.
 
 **Analysis (2026-10-15).** It matters in one place: with a saved plan, the approved summary and the apply come from the same file. OpenTofu already refuses stale plans, and the plan file pins its configuration, providers and data source results. The remaining gap, real resources changing after the plan, is what the expiry covers.
+
+**Lee (2026-11-03).** Agreed, including that tiers which don't need a human never ask: "I don't want to be asked when we're building out infrastructure in dev." How an approval is given is a separate decision.
 
 ---
 
