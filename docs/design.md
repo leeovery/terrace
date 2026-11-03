@@ -101,7 +101,7 @@ Still to decide:
 - **Concurrency:** what happens when two runs hit the same target.
 - **Plan files:** these hold sensitive values in plain text, so they need restricted permissions and deletion after the apply (see §7).
 
-### 4.6 Surfaces — CLI agreed (2026-11-03); human surface reopened (2026-10-20)
+### 4.6 Surfaces — Agreed (2026-11-03)
 
 - **The CLI, for both Lee and the agent — Agreed (decision log 17):**
   - Lee uses it interactively, to browse targets, run, watch and approve.
@@ -109,16 +109,14 @@ Still to decide:
   - A run starts detached and outlives the command that started it. The agent waits in the background and is told when the run finishes or needs approval.
   - `terrace watch` follows a run from another terminal, including one the agent started.
   - There is no MCP server in v1.
-- **A Claude Code mod** (TypeScript, same repo): a thin client that runs the binary with `--json` and reads the run records. A sidebar with live runs, the approval dialog, a target browser and account login status, plus a band above the prompt, the status line and toasts that work at phone width. Spiked against real data on 2 October (`spikes/claude-mod/`).
+- **The terminal is the only human surface in v1 — Agreed (decision log 18).**
+  - Lee uses the CLI and its terminal UI, with `terrace watch` in another pane.
+  - There is no Claude Code mod and no Mac app.
+  - Approval has to work in a terminal, because a Mac app or a prompt on the Mac's screen doesn't reach Lee when he works from an iPad over mosh.
 
-**Reopened questions (2026-10-20):**
-- **A Mac app instead of, or alongside, the mod.** It would be the human's surface for runs and approvals, with the agent still driving the CLI.
-- **Agent-neutral.** People who use other agents, or none, get nothing from a Claude Code mod. The CLI is already agent-neutral; the human surface may need to be too.
-- **Context cost.** A mod adds context to every Claude Code session it loads into. If there is a mod, it probably installs per project, not globally.
-
-What the spike taught, whichever surface wins:
-- The docked sidebar worked well at the widths used day to day (iPad over mosh/tmux, under 144 columns).
-- A Claude Code pane that opens on its own needs at least 144 columns; one the user opens works at any width. So nothing should open unasked: runs announce themselves in the band, and the user opens the detail.
+What the Claude Code mod spike (`spikes/claude-mod/`, 2 October) taught, which still applies in the terminal:
+- A docked sidebar worked well at the widths used day to day: iPad over mosh and tmux, under 144 columns.
+- Nothing should open unasked. Runs announce themselves, and the user opens the detail.
 - Layouts must reflow to the current width, which changes with device and orientation.
 - "Hard to see what's what" in the spike's sidebar. Hierarchy, spacing and colour need proper design (planned in Paper) before building.
 
@@ -239,7 +237,6 @@ Open: what the summary looks like, where it appears, and how an approval is reco
 | Decision | Status |
 |---|---|
 | What an approval binds to (§7) | Proposed, pending Lee's word (decision log 12) |
-| The human surface: a Claude Code mod, a Mac app, or both, and how it ships (§4.6) | Reopened 2026-10-20 (decision log 13) |
 | Presenting impact (§8) | Open |
 | Run records: location, format, concurrent runs (§4.5) | Open |
 | Approval mechanics: the act only a person can perform, and the agent permission rule until then (§6) | Open |
@@ -250,12 +247,12 @@ Open: what the summary looks like, where it appears, and how an approval is reco
 ## 10. Plan of work — Proposed (2026-10-02, revisit after the fresh pass)
 
 1. Settle the open decisions.
-2. Design the UI in Paper: sidebar, band, approval dialog, terminal UI screens, or whatever the surface decision calls for.
+2. Design the terminal UI in Paper, using the terminal-constrained design process from Lee's other terminal tools.
 3. Write the spec and milestone plan here.
 4. Milestones:
    - **M1:** the engine and a plain CLI, proven on a real multi-account Terragrunt estate.
    - **M2:** the agent's guide to the CLI, and the recommended permission rule.
-   - **M3:** the human surface.
+   - **M3:** the terminal UI.
    - **M4:** terminal UI polish.
    - **M5:** release. The estate terrace came from adopts it and deletes its predecessor.
 

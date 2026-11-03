@@ -237,3 +237,22 @@ To be settled in the fresh pass over the design.
 - A long apply fits a detached run better than a single request and response.
 
 **Considered.** Keeping the MCP server as the agent's interface. Permission rules by tool name are more exact than rules that match shell command text, and an MCP server serves agents that have no shell. Both are reasons to add a thin MCP adapter later if one is wanted.
+
+---
+
+## 18. The terminal is the only human surface in v1
+
+**Date:** 2026-11-03 · **Status:** agreed. Settles entry 13.
+
+**Context.** Entry 13 reopened the human surface: a Claude Code mod, a Mac app, or both.
+
+**Decision.** v1's human surface is the terminal: the CLI and its terminal UI, with `terrace watch` in another pane. There's no Claude Code mod and no Mac app. Lee: "maybe forever actually. We'll see how it goes."
+
+**Why.**
+- Everything Lee wants is terminal-shaped: the CLI, watching runs in another pane, and a terminal UI in the style of his other terminal tools.
+- It works with any agent and adds nothing to an agent's context.
+- Lee often works from an iPad over mosh. A Mac app doesn't reach him there, and neither does a Touch ID prompt on the Mac's screen, so approval has to work in a terminal.
+
+**Considered.**
+- A Claude Code mod, spiked on 2 October. It ties the human surface to one agent and adds context to every session.
+- A Mac app. It doesn't reach Lee on the iPad.
