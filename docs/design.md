@@ -221,8 +221,24 @@ account_guard {
 
 - **Account guard — Agreed.** Two layers. OpenTofu's `allowed_account_ids` in the provider is the hard one and works even when terrace is bypassed. terrace's pre-flight (for AWS, `sts get-caller-identity` compared with the unit's expected account) is the fast, friendly one: it refuses before touching state, with a clear message. The pre-flight is optional and cloud-specific.
 - **Tiers — Agreed.** From the config, as in §5.
-- **The human gate — Agreed in principle; mechanics open (§9).** Where a tier says `human`, the run waits until a person approves it. The agent can plan anything and start any apply, but it can't approve one.
-- **Until approving is an act only a person can perform,** an agent with a shell could run the approve command itself. A `y/N` prompt doesn't stop it, because an agent can fake a terminal. terrace's docs recommend an agent permission rule that blocks the approve command, plus raw `terragrunt` and `tofu` applies and destroys, so the agent can't go around terrace. What the act is belongs to the approval mechanics (§9).
+- **The human gate — Agreed (2026-11-03, decision log 20); where the code comes from is open.** Where a tier says `human`, the run waits until a person approves it. The agent can plan anything and start any apply, but it can't approve one. The plan decides how much approval it needs:
+
+  | Level | When | How a person approves |
+  |---|---|---|
+  | None | tiers that allow it | — |
+  | Click | a human tier | Yes on Claude Code's permission prompt for `terrace approve <code>`, or `terrace approve` run by the person, or the approve key in `terrace watch` |
+  | Click and code | in a human tier, a plan that deletes or replaces anything; any destroy | the click, plus a code checked somewhere the agent can't reach |
+
+  - Words in chat never approve. The prompt comes from Claude Code, because the command matches an `ask` rule in the repo's `.claude/settings.json`, and the agent can't answer it.
+  - An explicit ask rule prompts in auto and bypass modes too, and it beats any allow rule. In dontAsk mode and in headless `-p` runs, the command is refused.
+  - Fail closed: a dismissed or unfinished prompt runs nothing. The run keeps waiting until it's approved, its plan expires, or it's cancelled.
+    - Claude Code keeps a permission prompt open until it's answered, including when the prompt is forwarded to Remote Control.
+    - A Yes given after the plan expires approves nothing. terrace plans again and asks again.
+  - The hook answers "ask" for `terrace approve` with terrace's one-line summary of the run. Claude Code shows that reason inside the prompt, so the person approves terrace's words, not the agent's.
+- **The hook — Agreed.** A PreToolUse hook reads each command the agent runs in full. It refuses:
+  - raw `terragrunt`, `tofu` and `terraform` applies, destroys and state commands
+  - `terrace approve` in forms the ask rule doesn't match, such as `sh -c`, `mise exec` and full paths
+- **What a local gate can't do.** It stops the agent's mistakes and misreadings. It can't stop an agent that deliberately gets round it while its shell holds credentials that can write. Only credentials the agent doesn't hold can stop that (§9).
 - **Login status.** The surfaces show, per account, whether the session is live or expired, with the command to log in. It costs one call per account.
 
 ## 7. What an approval binds to — Agreed (2026-11-03, decision log 12)
@@ -273,7 +289,7 @@ Open: what the summary looks like, where it appears, and how an approval is reco
 |---|---|
 | Presenting impact (§8) | Open |
 | Run records: location, format, concurrent runs (§4.5) | Open |
-| Approval mechanics: the act only a person can perform, and the agent permission rule until then (§6) | Open |
+| Where the approval code comes from, and how the agent's credentials are limited: read everywhere, write only through terrace, with exceptions (§6) | Open, under discussion |
 | Testing without a cloud account: a fixture repo on the local backend with `null`/`terraform_data` resources, and golden tests for parsing Terragrunt's output | Open |
 | Release: goreleaser, a Homebrew tap, versioning | Open |
 | Which predecessor behaviours carry over: environment hygiene (unsetting stray cloud credentials and provider-cache variables), tool version pinning (or leaving it to mise and similar), never logging in | Open |

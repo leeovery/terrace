@@ -287,3 +287,34 @@ To be settled in the fresh pass over the design.
 **Why import blocks rather than an import command.** The `import` command writes to state immediately, with no plan to review. An import block makes the import part of the plan (`1 to import`), so it shows in the summary, is approved where the tier needs it, and is applied from the saved plan. On Terragrunt 1.1.6, an `imports.tf` beside a unit's `terragrunt.hcl` is copied into the module's working copy, the root module, which is where import blocks have to go. Checked on 2026-11-03. With config that didn't match the real resource, the plan read `1 to import, 1 to add, 0 to change, 1 to destroy` and OpenTofu warned "this will destroy the imported resource". The import command would already have written that resource into state before any plan showed the problem.
 
 **Left for the spec.** The short code's format, and what happens when two runs cover the same units.
+
+---
+
+## 20. How approval works: three levels
+
+**Date:** 2026-11-03 · **Status:** agreed. Where the code comes from is still open.
+
+**Context.** Lee wanted to approve in chat, explicitly, without approval becoming annoying. He asked whether the agent could be made unable to proceed without him. On one machine, an agent whose shell holds credentials that can write can get round anything that runs as the same user. A local gate stops mistakes and misreadings, not deliberate circumvention.
+
+**Decision.**
+- **Three levels, set by what the plan does:**
+  - **None:** tiers that allow it. For Lee that's dev, and probably staging.
+  - **Click:** human tiers, such as production. The approval is Lee's Yes on Claude Code's permission prompt for `terrace approve <code>`, or `terrace approve` run in his own pane, or the approve key in `terrace watch`.
+  - **Click and code:** in a human tier, any plan that deletes or replaces a resource, and any destroy. The approval is the click plus a code checked somewhere the agent can't reach. This is in v1.
+- **Words in chat never approve.** The prompt is Claude Code's own, raised because the command matches an `ask` rule in the repo's `.claude/settings.json`, and the agent can't answer it. An explicit ask rule still prompts in auto and bypass modes, and it beats any allow rule. In dontAsk mode and in headless `-p` runs, the command is refused.
+- **Fail closed.** A prompt that's dismissed or never finished runs nothing. The run keeps waiting until it's approved, its plan expires, or it's cancelled.
+  - Claude Code keeps a permission prompt open until someone answers it, including a prompt forwarded to Remote Control. It never approves one by itself.
+  - A Yes given after the plan has expired approves nothing. terrace plans again and asks again.
+- **The prompt shows terrace's own words.** The hook answers "ask" for `terrace approve` with terrace's one-line summary of the run, and Claude Code shows that reason inside the prompt. Lee's Yes is given against terrace's summary, not the agent's retelling.
+- **A PreToolUse hook** refuses raw `terragrunt`, `tofu` and `terraform` applies, destroys and state commands. It also refuses `terrace approve` in forms the ask rule doesn't match: `sh -c`, `mise exec` and full paths.
+- **The agent follows a run with `terrace wait`**, so an approval given in Lee's own pane reaches the agent too.
+- **terrace sets the level from the plan JSON**, never from anyone noticing.
+
+**Why.** Lee wants production protected mechanically, without annoyance. Dev and staging never ask, a normal production apply is one click, and only deletes and replacements need more.
+
+**Considered.**
+- Approval in chat, relayed by the agent, which was the predecessor's model. It makes the agent the gate (entry 4).
+- AskUserQuestion. The agent calls it and gets the answer back as text, so the agent is still the gate.
+- A code for every production apply. Too much friction for routine changes.
+
+**Open.** Where the code comes from, and how the agent's credentials are limited.
