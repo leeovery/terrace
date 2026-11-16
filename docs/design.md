@@ -135,6 +135,7 @@ Decision log 19. The detail goes in the spec.
 | `wait <code>` | — | blocks until the run ends or needs approval |
 | `show <code>` | summary, per-unit changes and log, scrollable | summary, or one unit's changes |
 | `runs` | recent runs | the same |
+| `note <code> "…"` | — | attaches its read of the run, shown in `watch` and at approval |
 | `approve <code>` | approve (mechanics open, §6) | blocked |
 | `cancel <code>` | stop a run cleanly | the same |
 | `accounts` | login status per account, with the login command | the same |
