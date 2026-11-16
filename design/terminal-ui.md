@@ -17,7 +17,7 @@ The content comes from the design: the commands and a run's life (`docs/design.m
 
 ## Two kinds of view
 
-The proposal, open for Lee (question 1):
+Agreed with Lee on 16 November 2026, to be judged on the drawings (decision log 23):
 
 - **Runs are drawn in place.** `plan`, `apply`, `destroy` and `watch`:
   - draw in the terminal's normal flow
@@ -58,7 +58,7 @@ The look decides the glyphs. The states are fixed.
 
 ## Colour
 
-The proposal, open for Lee (question 2): terrace's colours carry meaning, so status uses the terminal's own colours (red, yellow, green) and the theme decides how they look. terrace adds one accent of its own, for its name, the live mark and keys, in truecolor where the terminal supports it and as the nearest 256-colour otherwise. Names are bold, metadata dim. There's no theme system.
+The proposal, open for Lee (question 1 below): terrace's colours carry meaning, so status uses the terminal's own colours (red, yellow, green) and the theme decides how they look. terrace adds one accent of its own, for its name, the live mark and keys, in truecolor where the terminal supports it and as the nearest 256-colour otherwise. Names are bold, metadata dim. There's no theme system.
 
 ## Width
 
@@ -76,6 +76,5 @@ The proposal: the layout is as wide as the terminal, between 60 and 120 columns.
 
 ## Open questions for Lee, before Paper
 
-1. Runs drawn in place, navigation full screen, lists printed: is that the split?
-2. Colour: the terminal's own colours plus one accent? Which accent?
-3. The looks: how many, and any direction to include or rule out?
+1. Colour: the terminal's own colours plus one accent? Which accent?
+2. The looks: how many, and any direction to include or rule out?

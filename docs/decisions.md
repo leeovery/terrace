@@ -384,3 +384,20 @@ To be settled in the fresh pass over the design.
 - **The agent's read** stays out of terrace's own output. The agent can attach its read to a run with `terrace note <code> "…"`, and it then shows in `terrace watch` and at approval, labelled as the agent's.
 
 **Why.** Lee wants to see what's added, changed and removed, the warnings and the drift, with the noise stripped out and the detail one command away. He doesn't want to be pointed at a file.
+
+---
+
+## 23. How terrace's views are drawn
+
+**Date:** 2026-11-16 · **Status:** agreed, to be judged on the drawings in Paper.
+
+**Decision.**
+- **Runs** (`plan`, `apply`, `destroy`, `watch`) draw in place in the terminal's normal flow. They redraw only a live region at the bottom and settle into the summary, which stays in the scrollback. Approval is a question at the end of the run.
+- **Navigation** (`terrace` home and `show`'s drill-down) runs full screen on the alternate screen, and the terminal is left as it was on exit.
+- **Lists** (`runs`, `accounts`, `ls`) print and exit.
+
+**Why.** A run's record belongs in the scrollback. Browsing and drilling down need room to scroll and to move between levels. Lee: "Go with your recommendation… We'll judge based on the output."
+
+**Considered.**
+- Everything in place: the drill-down becomes a printed tree.
+- Everything full screen, like a dashboard: runs no longer stay in the scrollback.
