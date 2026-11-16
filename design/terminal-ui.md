@@ -58,12 +58,14 @@ The look decides the glyphs. The states are fixed.
 
 ## Colour
 
-Agreed with Lee on 16 November 2026 (decision log 24): terrace is themed with the system Lee's other terminal tools share, the same token format and names, so a theme works in any of them.
+Agreed with Lee on 16 November 2026 (decision log 26, which replaces 24): one accent of terrace's own over the terminal's colours, as Mint does, for the full-screen views too. terrace never paints a background.
 
-- **Tokens by meaning, never by hue.** The 19 base tokens: `text.primary` to `text.faint` and `text.on-selection`, `accent.primary`, `accent.key`, `accent.mode` and `accent.attention`, `state.positive` and `state.destructive`, `canvas`, `bg.selection`, `bg.attention`, `bg.subtle`, `border` and `text.on-attention`.
-- **Themes are flat `.theme` files** of `token = #RRGGBB`. The built-ins are embedded, and a light and dark pair is chosen by asking the terminal's background (OSC 11).
-- **`NO_COLOR` turns colour off,** and meaning never rests on colour alone.
-- **Round one is drawn in the default dark theme, Nord.** Which pair terrace defaults to, and whether it offers the terminal's own colours as a theme, is for the full spec.
+- **Statuses use the terminal's own colours** (red, yellow, green), so the user's theme decides how they look against its own background.
+- **One accent** for terrace's name, the live mark, keys and the cursor. It never carries meaning on its own: every state has its mark.
+- **The accent has a shade for dark backgrounds and one for light,** chosen by asking the terminal its background (OSC 11), then `COLORFGBG`, then dark. Each shade clears 4.5:1 against the common backgrounds of its kind. It's truecolor where the terminal supports it, the nearest 256-colour otherwise.
+- **The cursor row's band** in the full-screen views is mixed from the terminal's background, as agntc's is.
+- **Names are bold, metadata dim.** `NO_COLOR` turns colour off.
+- **Which accent** is chosen in round two, from candidates drawn on a dark and a light background.
 
 ## Width
 
@@ -92,4 +94,4 @@ For round two: the run header counts units to apply, not all units ("10 of 24 ap
 
 ## Open questions for Lee
 
-1. Colour: the shared theme system (above), or one accent of terrace's own over the terminal's colours, like Mint? Lee is leaning towards the accent.
+1. The accent: chosen from round two's candidates.

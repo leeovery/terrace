@@ -437,3 +437,28 @@ To be settled in the fresh pass over the design.
 
 **Considered.** 1A, 1C, 3B as the browser, 3C, 4B.
 
+---
+
+## 26. One accent over the terminal's colours, not themes
+
+**Date:** 2026-11-16 · **Status:** agreed. Replaces entry 24. The accent itself is chosen in round two.
+
+**Context.** Entry 24 took the shared theme system. Once the looks were picked, Lee asked whether terrace takes over the screen or is a runner like Mint. It's mostly a runner: runs, the summary, failures and lists print into the scrollback, and only the browser and the drill-down are full screen.
+
+**Decision.**
+- One accent of terrace's own over the terminal's own colours, as Mint does, in the full-screen views too. terrace never paints a background.
+- The accent has a dark-background shade and a light-background shade, chosen by asking the terminal its background (OSC 11), then `COLORFGBG`, then dark.
+- The cursor band is mixed from the terminal's background, as agntc's is.
+
+**Why.**
+- Output in the scrollback can't paint a canvas, so a theme there only picks text colours, which then fight the user's terminal theme.
+- lazygit, k9s and yazi use the terminal's colours full screen.
+- Themes pay off for a tool that owns its screen for long stretches. terrace's full-screen views are visits.
+- Lee: "I agree that this is the right shape for Terrace, even with the full screen. I think it works because we won't take over the background colour."
+- Lee asked how tools handle printing on a background they don't control. Most use only the terminal's sixteen colours, or adapt to light and dark (Lip Gloss's adaptive colours, glow, fzf's presets), or let the user configure colours (k9s skins, lazygit). Some terminals also enforce a minimum contrast themselves: Ghostty, iTerm2, Windows Terminal. terrace's statuses take the first approach, and its accent the second.
+
+**Considered.**
+- The shared theme system (entry 24).
+- One accent with no light shade, as Mint and agntc do today: it reads poorly on a light background.
+- User-set colours: not for v1.
+
