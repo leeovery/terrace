@@ -3,6 +3,7 @@
 A Go tool over Terragrunt, which runs OpenTofu or Terraform: shared live runs for a human and an AI agent, tiered policy, and a real human approval gate. It's in the design phase, with no code yet.
 
 - `docs/design.md`: the preliminary design. Each point is marked agreed, proposed or open.
+- `design/terminal-ui.md`: the terminal UI. It's a draft until Lee picks a look in Paper.
 - `docs/decisions.md`: the decision log. Add an entry whenever a decision is made: date, context, decision, why, and what else was considered. Reopened decisions get a new entry that points back to the old one.
 - `spikes/`: throwaway experiments. Not maintained.
 
