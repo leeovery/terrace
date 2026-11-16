@@ -238,7 +238,17 @@ account_guard {
 - **The hook — Agreed.** A PreToolUse hook reads each command the agent runs in full. It refuses:
   - raw `terragrunt`, `tofu` and `terraform` applies, destroys and state commands
   - `terrace approve` in forms the ask rule doesn't match, such as `sh -c`, `mise exec` and full paths
-- **What a local gate can't do.** It stops the agent's mistakes and misreadings. It can't stop an agent that deliberately gets round it while its shell holds credentials that can write. Only credentials the agent doesn't hold can stop that (§9).
+- **What a local gate can't do.** It stops the agent's mistakes and misreadings. It can't stop an agent that deliberately gets round it while its shell holds credentials that can write. Only credentials the agent doesn't hold can stop that.
+- **The code and the agent's credentials — Agreed in shape (decision log 21).**
+  - The code is the cloud's own sign-in. For AWS, terrace starts an Identity Center sign-in as a user whose permission set can delete. The person approves it in a browser with their organisation's MFA, and terrace holds the credentials in memory for that one run.
+  - terrace's part:
+    - per-tier plan and apply profiles, and the delete sign-in, all named in `terrace.hcl`
+    - a setup command that writes the ask rules and the hook, including an ask rule on edits to `terrace.hcl`
+    - a warning whenever the agent's own session can write
+  - The identities and permission sets belong to the user. terrace's docs recommend:
+    - an everyday user with read-only, plus an apply set that can't delete in production
+    - a second user, with MFA at every sign-in, for deletes
+    - exceptions granted by switching the agent's session to a write set
 - **Login status.** The surfaces show, per account, whether the session is live or expired, with the command to log in. It costs one call per account.
 
 ## 7. What an approval binds to — Agreed (2026-11-03, decision log 12)
@@ -289,7 +299,6 @@ Open: what the summary looks like, where it appears, and how an approval is reco
 |---|---|
 | Presenting impact (§8) | Open |
 | Run records: location, format, concurrent runs (§4.5) | Open |
-| Where the approval code comes from, and how the agent's credentials are limited: read everywhere, write only through terrace, with exceptions (§6) | Open, under discussion |
 | Testing without a cloud account: a fixture repo on the local backend with `null`/`terraform_data` resources, and golden tests for parsing Terragrunt's output | Open |
 | Release: goreleaser, a Homebrew tap, versioning | Open |
 | Which predecessor behaviours carry over: environment hygiene (unsetting stray cloud credentials and provider-cache variables), tool version pinning (or leaving it to mise and similar), never logging in | Open |

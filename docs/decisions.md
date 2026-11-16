@@ -318,3 +318,34 @@ To be settled in the fresh pass over the design.
 - A code for every production apply. Too much friction for routine changes.
 
 **Open.** Where the code comes from, and how the agent's credentials are limited.
+
+---
+
+## 21. The approval code is the cloud's own sign-in; terrace recommends the credential setup
+
+**Date:** discussed 2026-11-03, recorded 2026-11-16 · **Status:** agreed in shape. The detail goes in the spec.
+
+**Context.** On one machine, the agent's shell can do whatever the user's cloud sign-in can do. One AWS Identity Center sign-in caches one token, and that token works for every permission set assigned to the user, whichever profile a command names. A local gate stops the agent's mistakes. Only credentials the agent can't use stop deliberate circumvention. Lee wants the agent to read everything and write only through terrace, with exceptions he grants himself.
+
+**Decision.**
+- **The code for the click-and-code level is the cloud's own sign-in.**
+  - For AWS, terrace starts an Identity Center sign-in as a user whose permission set can delete. The person approves it in a browser, with whatever MFA their organisation requires.
+  - terrace holds the credentials in memory for that one run and never writes them to disk.
+  - AWS does the check, so terrace keeps no secret of its own, which suits an open-source tool.
+- **AWS Identity Center comes first.** Other clouds, and other AWS sign-in setups, are adapters of their own.
+- **terrace's part:**
+  - In `terrace.hcl`, each tier names the profile for plans, the profile for applies, and the sign-in that unlocks deletes.
+  - The delete sign-in, from start to finish.
+  - A setup command that writes the approve ask rule and the hook into the repo's `.claude/settings.json`, plus an ask rule on edits to `terrace.hcl`, so the agent can't loosen a tier without the person's click.
+  - A warning whenever the agent's own session can write.
+- **Not terrace's part:** the cloud identities and permission sets. The user decides those. terrace's docs give a recommended starting point:
+  - The everyday user gets read-only, plus an apply permission set that writes fully outside production and can't delete in production. The no-delete part is an IAM deny on delete-type actions, tuned for updates that delete internally, such as IAM policy version cleanup.
+  - A second user holds the permission set that can delete, and requires MFA at every sign-in.
+  - For exceptions, the person switches the agent's session to a write permission set for that job.
+
+**Why.** Lee: "Happy to go with approving on AWS initially." Because the cloud enforces the delete gate, it holds even against deliberate circumvention, and terrace needs no secret.
+
+**Considered.**
+- A code that terrace checks against a secret only its signed binary can read, held in the OS keychain. terrace would hold a secret, and it's unproven that the keychain can be reached from a mosh session.
+- terrace holding every write credential in a long-running process the agent can't read. That makes every write deterministic, but it's a much larger v1.
+- Walling the agent's shell off from the person's tokens with Claude Code's sandbox, with terrace running outside it. It's stronger, but the agent then needs its own read path, and the sandbox breaks git over SSH on macOS. Kept as a later option.
