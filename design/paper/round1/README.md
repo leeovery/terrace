@@ -22,4 +22,4 @@ Switchboard and Stitch: the 19 base tokens, copied into the script from Switchbo
 | 4 | 4B · drilling into a unit · list beside detail | 108×30 |
 | 5 | 5 · a failure, in 1B's style | 108×50 |
 
-Signed off: none yet.
+Picked by Lee, 16 November 2026: 1B, 2, 3A (with 3B's search behind `/`), 4A, 5. Not yet signed off: round two draws the picks as one look, at every width.

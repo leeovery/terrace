@@ -79,6 +79,17 @@ The proposal: the layout is as wide as the terminal, between 60 and 120 columns.
   - a failure
   - the drill-down
 
-## Open questions for Lee, before Paper
+## Round one's picks
 
-1. The looks: how many, and any direction to include or rule out?
+Round one drew alternatives for each job in Paper ("terrace · terminal look", page "round 1"; `design/paper/round1/`). Lee picked on 16 November 2026 (decision log 25):
+- **Watching a run: 1B, the live block.** Only running units stay live, each with its last log line; finished units print above into the scrollback with their changes; a header carries the counts, elapsed time and an estimate. Marks for new output (◆) and gone quiet (◇).
+- **The approval summary: 2.** Flags first, then totals, the destroyed-or-replaced block, one line per unit with the attributes that change named, the agent's note, and the question.
+- **Browsing: 3A, Miller columns,** with folder rollups, and 3B's tree trimmed to a search behind `/`.
+- **Drilling into a unit: 4A, the stack,** at full width, Enter down and Esc back, with breadcrumbs.
+- **A failure: 5,** in 1B's style.
+
+For round two: the run header counts units to apply, not all units ("10 of 24 applied", not "applying 26 of 40").
+
+## Open questions for Lee
+
+1. Colour: the shared theme system (above), or one accent of terrace's own over the terminal's colours, like Mint? Lee is leaning towards the accent.

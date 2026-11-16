@@ -417,3 +417,23 @@ To be settled in the fresh pass over the design.
 - Round one is drawn in the default dark theme, Nord.
 
 **Considered.** The terminal's own colours plus one accent. It's simpler, but a theme then can't move between Lee's tools.
+
+---
+
+## 25. Round one's picks
+
+**Date:** 2026-11-16 · **Status:** agreed; round two draws them as one look.
+
+**Context.** Round one drew alternatives for each job in Paper, in one visual language, after a survey of other tools: Bazel, buildx and process-compose for many tasks at once; Pulumi, tf-summarize and Atlantis for approving; yazi, broot, ncdu and k9s for moving around; lazygit for panes.
+
+**Decision.**
+- Watching a run: the live block (1B). Running units live, finished units printed above.
+- The approval summary (2), flags before totals. `docs/design.md` §8 now has that order.
+- Browsing: Miller columns with rollups (3A), and a trimmed tree behind `/` for search (3B).
+- Drilling into a unit: the stack (4A).
+- A failure in the live block's style (5).
+
+**Why.** A rail of every unit (1A) took 48 rows for 40 units, and dependency layers (1C) keep every unit on screen too. A live region can't be taller than the terminal, and runs reach 130 units. Side-by-side panes (4B) squeeze a policy diff and don't fit at 73 columns. A flat table (3C) hides the hierarchy in breadcrumbs.
+
+**Considered.** 1A, 1C, 3B as the browser, 3C, 4B.
+

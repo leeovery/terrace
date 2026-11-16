@@ -300,28 +300,38 @@ This is where the agent's reasoning earns its place. The split:
 - the approval prompt, as terrace's one-line summary
 - `terrace show <code>`
 
-**What it shows, top to bottom:**
+**What it shows, top to bottom** (as drawn in Paper, round one, frame 2):
 1. **Header:** run code, verb, target, tier, when it was planned, when it expires, and the approval it needs.
-2. **Totals:** add, change, replace, destroy and import. Replacements have their own count, because they delete first.
-3. **Flags,** most serious first.
-4. **Units with changes.** Unchanged units fold into a count, so a plan of 100+ units stays readable.
+2. **Flags,** most serious first.
+3. **Totals:** add, change, replace, destroy and import. Replacements have their own count, because they delete first.
+4. **Destroyed or replaced:** every resource the apply deletes, in a block of its own.
+5. **Units with changes,** one line each: the counts, then the resources with the attributes that change named. Unchanged units fold into a count, so a plan of 100+ units stays readable.
+6. **The agent's note,** when it attached one.
+7. **The question,** when the run waits for approval: approve, reject or details. Details opens the drill-down and comes back to the question.
 
 ```
-k7f2  apply  production/api                    production
-planned 14:02 · expires 15:02 · needs your click and sign-in
+terrace ─ apply acme-prod/production                       eu-west-1 · k7f2
+planned 14:02 · expires 15:02, in 52m · tier production · needs your click and sign-in
+
+✖ replaces aws_db_instance.main                                 api/database
+    engine_version 15.4 → 16.1 forces replacement · it holds data
+▲ drift: aws_security_group.db changed outside terrace          api/database
+    this apply puts it back
+· imports aws_s3_bucket.logs cleanly                             data/bucket
 
 +2 add   ~3 change   ±1 replace   -0 destroy   ←1 import
 
-✖ replaces aws_db_instance.main               api/database
-    engine_version 15.4 → 16.1 forces replacement
-▲ drift: aws_security_group.api changed outside terrace
-    this apply puts it back
-· imports aws_s3_bucket.logs cleanly          api/storage
+destroyed or replaced  1
+± aws_db_instance.main                   api/database   engine_version forces replacement
 
-api/database      ~1 ±1
-api/service       +2 ~2
-api/storage       ←1
+units  3 change
+api/database   +1 ~1 ±1   ± aws_db_instance.main engine_version, parameter_group_name
+api/service    +1 ~2      ~ aws_ecs_service.api desired_count  +2 more
+data/bucket    ←1         ← aws_s3_bucket.logs
 8 units unchanged
+
+Apply k7f2 to acme-prod/production?
+a approve, then sign in   r reject   d details
 ```
 
 **Flag rules,** all set by terrace from the plan JSON:
