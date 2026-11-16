@@ -65,7 +65,8 @@ Agreed with Lee on 16 November 2026 (decision log 26, which replaces 24): one ac
 - **The accent has a shade for dark backgrounds and one for light,** chosen by asking the terminal its background (OSC 11), then `COLORFGBG`, then dark. Each shade clears 4.5:1 against the common backgrounds of its kind. It's truecolor where the terminal supports it, the nearest 256-colour otherwise.
 - **The cursor row's band** in the full-screen views is mixed from the terminal's background, as agntc's is.
 - **Names are bold, metadata dim.** `NO_COLOR` turns colour off.
-- **Which accent** is chosen in round two, from candidates drawn on a dark and a light background.
+- **The accent is blue** (decision log 27): `#62A3FB` on dark backgrounds, `#296BBD` on light, one hue. The nearest 256-colours are 75 and 25. Every one of the four clears 4.5:1 on the common backgrounds of its kind.
+- **Where it's used:** terrace's name, the live spinner and progress bar, keys, and the cursor marker, with the cursor row's band a 22% tint of the accent over the terminal's background. Notes, imports and commands to copy use the terminal's cyan, and flags its yellow. Metadata, rules and borders are faint.
 
 ## Width
 
@@ -92,6 +93,6 @@ Round one drew alternatives for each job in Paper ("terrace · terminal look", p
 
 For round two: the run header counts units to apply, not all units ("10 of 24 applied", not "applying 26 of 40").
 
-## Open questions for Lee
+## Next
 
-1. The accent: chosen from round two's candidates.
+Round three draws every screen at every width in blue. Then this file becomes the full spec.

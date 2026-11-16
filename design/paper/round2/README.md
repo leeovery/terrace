@@ -78,3 +78,5 @@ termgrid's `Round` draws every frame in one theme, so `round2.py` writes its own
 Every frame was drawn into Paper by the jobs, checked row by row against `rows.txt` and by screenshot. No accent is picked yet.
 
 Not drawn this round: 2 at 73 columns, 3B's search and 5, the failure. They take the same look.
+
+Chosen by Lee, 16 November 2026: blue.

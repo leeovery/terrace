@@ -462,3 +462,22 @@ To be settled in the fresh pass over the design.
 - One accent with no light shade, as Mint and agntc do today: it reads poorly on a light background.
 - User-set colours: not for v1.
 
+---
+
+## 27. terrace's accent is blue
+
+**Date:** 2026-11-16 · **Status:** agreed.
+
+**Context.** Round two drew the picked looks in three candidate accents, terracotta, blue and rose, each with a shade for dark backgrounds and one for light, on Nordfox and Dayfox.
+
+**Decision.** Blue: `#62A3FB` on dark backgrounds and `#296BBD` on light, one OKLCH hue. The nearest 256-colours are 75 and 25.
+
+**Why.**
+- It's the only candidate no status colour resembles in any of the seven themes checked.
+- All four of its values clear 4.5:1 on the backgrounds checked: Nordfox, Tokyo Night, Catppuccin Mocha, Solarized Dark and black for dark; Dayfox, white, Solarized Light and Catppuccin Latte for light.
+- It's distinct from Mint's green and agntc's violet.
+
+**Considered.**
+- Terracotta, for the name. Light themes darken yellow towards orange, so it sits between the yellow and red statuses, and its 256-colour fallback becomes orange-brown or red.
+- Rose. The rose-coloured reds of Tokyo Night and Catppuccin are close to it, and its light 256-colour fallback misses 4.5:1.
+
