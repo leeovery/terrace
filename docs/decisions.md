@@ -349,3 +349,38 @@ To be settled in the fresh pass over the design.
 - A code that terrace checks against a secret only its signed binary can read, held in the OS keychain. terrace would hold a secret, and it's unproven that the keychain can be reached from a mosh session.
 - terrace holding every write credential in a long-running process the agent can't read. That makes every write deterministic, but it's a much larger v1.
 - Walling the agent's shell off from the person's tokens with Claude Code's sandbox, with terrace running outside it. It's stronger, but the agent then needs its own read path, and the sandbox breaks git over SSH on macOS. Kept as a later option.
+
+---
+
+## 22. Plan summaries and the detail behind them
+
+**Date:** 2026-11-16 · **Status:** agreed. Visual design happens in Paper.
+
+**Decision.**
+- **Where the summary appears:**
+  - `terrace watch`, with the approve action when the run needs approval
+  - the chat, where the agent pastes terrace's compact summary unchanged and adds its own read, labelled as its own
+  - the approval prompt, as terrace's one-line summary
+  - `terrace show <code>`
+- **Content, top to bottom:**
+  - a header: run code, verb, target, tier, planned and expiry times, and the approval needed
+  - totals: add, change, replace, destroy and import, with replacements counted on their own
+  - flags, most serious first
+  - units with changes, with unchanged units folded into a count
+- **Flags,** all set mechanically from the plan JSON:
+  - Red: a destroy or replacement of a resource that holds data, or an import that the same apply would replace or destroy.
+  - Amber: any other replacement or destroy, and drift that the apply would put back.
+  - Note: a clean import, a move, removal from state without a destroy, and a unit waiting for its next round after planning against mock outputs.
+  - Errors appear verbatim under their unit.
+  - The list of data-holding resource types ships per provider, AWS first, and `terrace.hcl` can extend it.
+  - Sensitive values are masked everywhere.
+- **The detail:**
+  - `show <code>` gives the summary.
+  - `show <code> <unit>` gives the changing attributes, old to new.
+  - `show <code> <address>` gives one resource, before and after.
+  - `show <code> --log` gives the tools' own output.
+  - After an apply, `show` adds each unit's result, its duration, any failure, and anything left unapplied.
+  - In the terminal UI, these are drill-downs.
+- **The agent's read** stays out of terrace's own output. The agent can attach its read to a run with `terrace note <code> "…"`, and it then shows in `terrace watch` and at approval, labelled as the agent's.
+
+**Why.** Lee wants to see what's added, changed and removed, the warnings and the drift, with the noise stripped out and the detail one command away. He doesn't want to be pointed at a file.

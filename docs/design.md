@@ -55,7 +55,7 @@ The agent drives most runs and reports back. Lee can still browse, plan and appl
 | **The human gate is real.** Approving is an act only a person can perform, whatever interface the agent uses. | Agreed (2026-10-02); mechanics open, see §6 |
 | **Strict by default.** A missing or incomplete config is too strict, never too loose. | Agreed (2026-10-03) |
 | **The tools' own words.** OpenTofu and Terragrunt diagnostics reach the user verbatim. | Agreed (2026-10-02) |
-| **Show the impact, not the output.** People approve against a clear summary of what will be added, changed and removed, with the dangers flagged, not against raw plan output. | Agreed in principle (2026-10-15); design open, see §8 |
+| **Show the impact, not the output.** People approve against a clear summary of what will be added, changed and removed, with the dangers flagged, not against raw plan output. | Agreed (2026-10-15; design 2026-11-16, see §8) |
 | **Never log in.** terrace detects missing or wrong credentials and says how to fix them; authentication stays the user's concern. | Carried over from the predecessor; confirm |
 
 ## 4. Architecture
@@ -279,7 +279,7 @@ The decisive point: **with a saved plan, the summary the human approves and the 
 
 Lee agreed on 3 November 2026. Tiers that don't need a human never ask.
 
-## 8. Presenting impact — Open (raised 2026-10-15)
+## 8. Presenting impact — Agreed (2026-11-16)
 
 The human approving a change will not read plan output, especially for large estates. They want, for any plan or apply:
 
@@ -287,17 +287,72 @@ The human approving a change will not read plan output, especially for large est
 - what to look out for: red flags, anything that would cause hesitation
 - deletions called out unless they are expected
 
-This is where the agent's reasoning earns its place. The proposed split:
-- **terrace flags the mechanical risks** from the plan JSON: deletes, replacements, data-bearing resources (buckets, databases, volumes, file systems), `prevent_destroy`, and changes in tiers marked dangerous.
+This is where the agent's reasoning earns its place. The split:
+- **terrace flags the mechanical risks** from the plan JSON.
 - **The agent judges** whether each one is expected, given what the change set out to do, and says so in plain language.
 
-Open: what the summary looks like, where it appears, and how an approval is recorded against it. This ties into the surface question (§4.6) and the UI design.
+**Agreed (2026-11-16, decision log 22).** The layout below is content, not visual design, which happens in Paper.
+
+**Where the summary appears:**
+- `terrace watch`, with the approve action when the run needs one
+- the chat, where the agent pastes terrace's compact text summary unchanged and adds its own read, labelled as its own
+- the approval prompt, as terrace's one-line summary
+- `terrace show <code>`
+
+**What it shows, top to bottom:**
+1. **Header:** run code, verb, target, tier, when it was planned, when it expires, and the approval it needs.
+2. **Totals:** add, change, replace, destroy and import. Replacements have their own count, because they delete first.
+3. **Flags,** most serious first.
+4. **Units with changes.** Unchanged units fold into a count, so a plan of 100+ units stays readable.
+
+```
+k7f2  apply  production/api                    production
+planned 14:02 · expires 15:02 · needs your click and sign-in
+
++2 add   ~3 change   ±1 replace   -0 destroy   ←1 import
+
+✖ replaces aws_db_instance.main               api/database
+    engine_version 15.4 → 16.1 forces replacement
+▲ drift: aws_security_group.api changed outside terrace
+    this apply puts it back
+· imports aws_s3_bucket.logs cleanly          api/storage
+
+api/database      ~1 ±1
+api/service       +2 ~2
+api/storage       ←1
+8 units unchanged
+```
+
+**Flag rules,** all set by terrace from the plan JSON:
+- **Red:**
+  - a destroy or replacement of a resource that holds data: databases, buckets, volumes, file systems, keys, secrets, DNS zones, clusters
+  - an import that the same apply would replace or destroy
+- **Amber:**
+  - any other replacement or destroy
+  - drift the apply would put back
+- **Note:**
+  - a clean import
+  - a move
+  - a resource removed from state without being destroyed
+  - a unit planned against mock outputs, which waits for the next round
+- **Errors:** OpenTofu's diagnostic, verbatim, under its unit.
+- **Data-holding resources:** terrace ships a list per provider, AWS first, and `terrace.hcl` can add to it.
+- **Sensitive values** are masked everywhere, including `--json`.
+
+**The detail behind it:**
+- `terrace show <code>` gives the summary.
+- `terrace show <code> <unit>` gives each resource in the unit, with only the attributes that change, old to new.
+- `terrace show <code> <address>` gives one resource in full, before and after.
+- `terrace show <code> --log` gives the tools' own output.
+- In the terminal UI these are drill-downs: summary, then unit, then resource, with the log a key away.
+- After an apply, `show` adds each unit's result, how long it took, any failure verbatim, and anything left unapplied.
+
+**The agent's read.** terrace's own output stays factual. The agent's judgement goes in chat. It can also attach its read to the run with `terrace note <code> "…"`, so the read shows in `terrace watch` and at approval, labelled as the agent's.
 
 ## 9. Open decisions
 
 | Decision | Status |
 |---|---|
-| Presenting impact (§8) | Open |
 | Run records: location, format, concurrent runs (§4.5) | Open |
 | Testing without a cloud account: a fixture repo on the local backend with `null`/`terraform_data` resources, and golden tests for parsing Terragrunt's output | Open |
 | Release: goreleaser, a Homebrew tap, versioning | Open |
