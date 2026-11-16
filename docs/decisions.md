@@ -401,3 +401,19 @@ To be settled in the fresh pass over the design.
 **Considered.**
 - Everything in place: the drill-down becomes a printed tree.
 - Everything full screen, like a dashboard: runs no longer stay in the scrollback.
+
+---
+
+## 24. terrace is themed with the shared theme system
+
+**Date:** 2026-11-16 · **Status:** agreed. The default pair is for the full spec.
+
+**Context.** The draft proposed the terminal's own colours plus one accent and no theme system. Lee: "I want to introduce theming in the same way that Portal, Switchboard, and the new version of Stitch will have. They all use the same system… the same theme token format and naming so that the themes can be shared between projects."
+
+**Decision.**
+- terrace uses the shared token format and names: 19 base tokens named by meaning and prominence, never by hue.
+- Themes are flat `.theme` files of `token = #RRGGBB`, with built-ins embedded and a light and dark pair chosen by asking the terminal's background.
+- `NO_COLOR` turns colour off, and meaning never rests on colour alone.
+- Round one is drawn in the default dark theme, Nord.
+
+**Considered.** The terminal's own colours plus one accent. It's simpler, but a theme then can't move between Lee's tools.

@@ -58,7 +58,12 @@ The look decides the glyphs. The states are fixed.
 
 ## Colour
 
-The proposal, open for Lee (question 1 below): terrace's colours carry meaning, so status uses the terminal's own colours (red, yellow, green) and the theme decides how they look. terrace adds one accent of its own, for its name, the live mark and keys, in truecolor where the terminal supports it and as the nearest 256-colour otherwise. Names are bold, metadata dim. There's no theme system.
+Agreed with Lee on 16 November 2026 (decision log 24): terrace is themed with the system Lee's other terminal tools share, the same token format and names, so a theme works in any of them.
+
+- **Tokens by meaning, never by hue.** The 19 base tokens: `text.primary` to `text.faint` and `text.on-selection`, `accent.primary`, `accent.key`, `accent.mode` and `accent.attention`, `state.positive` and `state.destructive`, `canvas`, `bg.selection`, `bg.attention`, `bg.subtle`, `border` and `text.on-attention`.
+- **Themes are flat `.theme` files** of `token = #RRGGBB`. The built-ins are embedded, and a light and dark pair is chosen by asking the terminal's background (OSC 11).
+- **`NO_COLOR` turns colour off,** and meaning never rests on colour alone.
+- **Round one is drawn in the default dark theme, Nord.** Which pair terrace defaults to, and whether it offers the terminal's own colours as a theme, is for the full spec.
 
 ## Width
 
@@ -76,5 +81,4 @@ The proposal: the layout is as wide as the terminal, between 60 and 120 columns.
 
 ## Open questions for Lee, before Paper
 
-1. Colour: the terminal's own colours plus one accent? Which accent?
-2. The looks: how many, and any direction to include or rule out?
+1. The looks: how many, and any direction to include or rule out?
