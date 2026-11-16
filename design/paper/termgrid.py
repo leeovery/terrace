@@ -882,9 +882,29 @@ def paper_chunks(c, theme, stripes='', rows=CHUNK_ROWS, limit=CHUNK_BYTES):
     return out
 
 
+def _luminance(c):
+    """WCAG relative luminance of a #RRGGBB colour, 0 black to 1 white."""
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4
+    r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5))
+    return .2126 * lin(r) + .7152 * lin(g) + .0722 * lin(b)
+
+
+def contrast(a, b):
+    """WCAG contrast ratio of two #RRGGBB colours, 1 to 21."""
+    la, lb = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (la + .05) / (lb + .05)
+
+
 def titlebar(text, theme):
     """The window's title bar, then the empty Terminal its chunks go into."""
-    bar = theme.colours[0] if theme.colours[0] != theme.background else mix(theme.background, theme.foreground, .1)
+    if _luminance(theme.background) >= .5:
+        bar = mix(theme.background, theme.foreground, .08)  # a light theme's black would draw a dark bar
+    elif theme.colours[0] != theme.background:
+        bar = theme.colours[0]
+    else:
+        bar = mix(theme.background, theme.foreground, .1)
     dots = ''.join(f'<div style="width:11px;height:11px;border-radius:50%;background:{d}"></div>'
                    for d in (theme.colours[1], theme.colours[3], theme.colours[2]))
     return (f'<div layer-name="Title bar" style="display:flex;align-items:center;height:30px;padding:0 14px;gap:8px;'
@@ -925,11 +945,11 @@ def row_structure(chunk):
     return ' '.join('R' if n == 0 else str(n) for n in p.rows)
 
 
-def preview_page(frames, theme):
+def preview_page(frames):
     """A page that draws frames as Paper will, to look at in a browser first.
-    frames: (title, canvas, chunks) each."""
+    frames: (title, canvas, chunks, theme) each."""
     boards = []
-    for title, c, chunks in frames:
+    for title, c, chunks, theme in frames:
         w, h = artboard_size(c)
         bar = titlebar(title, theme).replace(
             '<div layer-name="Terminal" style="display:flex;flex-direction:column;padding:16px 24px 20px"></div>', '')
@@ -968,24 +988,26 @@ class Round:
         self.title, self.stripes, self.gap = title, stripes, gap
         self.frames = []
 
-    def add(self, key, canvas, what, title=None, name=None, row=0):
+    def add(self, key, canvas, what, title=None, name=None, row=0, theme=None):
         """Add a frame. row lays frames out in rows on the page (a look a row,
         say), each row's frames left to right in the order added. name, given,
-        is the artboard's whole name, and the frame takes no number: a READ ME."""
+        is the artboard's whole name, and the frame takes no number: a READ ME.
+        theme, given, draws this frame in a theme of its own: a round that
+        shows a look on a dark and a light terminal."""
         if any(f[0] == key for f in self.frames):
             raise ValueError(f'two frames keyed {key}')
         title = title or self.title.format(key=key, w=canvas.width, h=canvas.height)
-        self.frames.append((key, canvas, what, title, row, name))
+        self.frames.append((key, canvas, what, title, row, name, theme or self.theme))
 
     def _named(self):
         """The frames in the page's order, left to right, then down, each with
         its artboard's name."""
         out, n = [], 0
-        for key, c, what, title, row, name in sorted(self.frames, key=lambda f: f[4]):
+        for key, c, what, title, row, name, theme in sorted(self.frames, key=lambda f: f[4]):
             if name is None:
                 n += 1
                 name = f'{self.area} · {n} · {what}'
-            out.append((key, c, name, title, row))
+            out.append((key, c, name, title, row, theme))
         return out
 
     def write(self, argv=(), per_job=2):
@@ -998,7 +1020,7 @@ class Round:
             top += max(artboard_size(f[1])[1] for f in self.frames if f[4] == r) + self.gap
         lefts = dict.fromkeys(tops, 0)
         jobs, shown = [], []
-        for key, c, name, title, row in self._named():
+        for key, c, name, title, row, theme in self._named():
             with open(os.path.join(self.out, 'frames', key + '.txt'), 'w') as f:
                 f.write(c.txt())
             with open(os.path.join(self.out, 'frames', key + '.ansi'), 'w') as f:
@@ -1008,8 +1030,8 @@ class Round:
             for old in os.listdir(d):
                 os.remove(os.path.join(d, old))
             with open(os.path.join(d, 'titlebar.html'), 'w') as f:
-                f.write(titlebar(title, self.theme))
-            chunks = paper_chunks(c, self.theme, self.stripes)
+                f.write(titlebar(title, theme))
+            chunks = paper_chunks(c, theme, self.stripes)
             for i, h in enumerate(chunks, 1):
                 with open(os.path.join(d, f'{i:02d}.html'), 'w') as f:
                     f.write(h)
@@ -1018,12 +1040,12 @@ class Round:
                 f.write(f'{key}\n{structure}\n')
             w, h = artboard_size(c)
             jobs.append((key, f'{os.path.abspath(d)} | {name} | {w} | {h} | {lefts[row]} | {tops[row]} '
-                              f'| {len(chunks)} | page {page} | file {file}', f'{key}\n{structure}'))
+                              f'| {len(chunks)} | page {page} | file {file}', f'{key}\n{structure}', theme))
             lefts[row] += w + self.gap
-            shown.append((title, c, chunks))
+            shown.append((title, c, chunks, theme))
             print(f'{key}: {c.width}×{c.height}, {len(chunks)} chunks · {name}')
         with open(os.path.join(self.out, 'preview.html'), 'w') as f:
-            f.write(preview_page(shown, self.theme))
+            f.write(preview_page(shown))
         if page and file:
             self._jobs(jobs, page, file, per_job)
 
@@ -1032,17 +1054,28 @@ class Round:
         os.makedirs(d, exist_ok=True)
         for old in os.listdir(d):
             os.remove(os.path.join(d, old))
-        for n, i in enumerate(range(0, len(jobs), per_job)):
-            g = chr(ord('a') + n)
-            part = jobs[i:i + per_job]
-            with open(os.path.join(d, f'job_{g}.txt'), 'w') as f:
-                f.write('\n'.join(line for _, line, _ in part) + '\n')
-            with open(os.path.join(d, f'expected_{g}.txt'), 'w') as f:
-                f.write('\n'.join(exp for _, _, exp in part) + '\n')
-        with open(os.path.join(d, 'BRIEF.md'), 'w') as f:
-            f.write(DRAW_BRIEF.format(dir=os.path.abspath(self.out), page=page, file=file,
-                                      background=self.theme.background, foreground=self.theme.foreground))
-        print(f'jobs: {(len(jobs) + per_job - 1) // per_job} in {d}')
+        themes = {}
+        for job in jobs:
+            themes.setdefault(job[3].name, []).append(job)
+        n = 0
+        for name, own in themes.items():
+            # A job holds one theme's frames; each theme has its own brief.
+            brief = 'BRIEF.md' if len(themes) == 1 else f'BRIEF-{name.lower()}.md'
+            theme = own[0][3]
+            with open(os.path.join(d, brief), 'w') as f:
+                f.write(DRAW_BRIEF.format(dir=os.path.abspath(self.out), page=page, file=file,
+                                          background=theme.background, foreground=theme.foreground))
+            for i in range(0, len(own), per_job):
+                g = chr(ord('a') + n)
+                n += 1
+                part = own[i:i + per_job]
+                with open(os.path.join(d, f'job_{g}.txt'), 'w') as f:
+                    f.write('\n'.join(line for _, line, _, _ in part) + '\n')
+                with open(os.path.join(d, f'expected_{g}.txt'), 'w') as f:
+                    f.write('\n'.join(exp for _, _, exp, _ in part) + '\n')
+                if len(themes) > 1:
+                    print(f'job {g}: {brief}')
+        print(f'jobs: {n} in {d}')
 
 
 DRAW_BRIEF = """\
