@@ -714,7 +714,7 @@ def reach(c, rows=None):
     return most
 
 
-def sweep(c, names=(), view=None, out_of_view=None, draws=None, fold_spare=3, least_view=6):
+def sweep(c, names=(), view=None, out_of_view=None, draws=None, fold_spare=3, least_view=6, most=None):
     """The width rules frame c breaks, as (rule, what shows it):
     - a cut name with room: one of names cut, as 'work-tea…', on a row with
       more blank cells at its end than the cut took;
@@ -722,7 +722,9 @@ def sweep(c, names=(), view=None, out_of_view=None, draws=None, fold_spare=3, le
       a folded heading) while fold_spare or more rows are blank at the foot;
     - nothing drawn: least_view rows or more of view, and draws(rows) false;
     - a wasted third: content, rules left out, short of two thirds of the width.
-    view is the (first, last) rows the checks read, the whole frame by default."""
+    view is the (first, last) rows the checks read, the whole frame by default.
+    most is the widest a capped layout draws (a view in the flow that stops at
+    120 columns): past it the width is the cap's, not the frame's."""
     first, last = view or (0, c.height - 1)
     rows = range(first, last + 1)
     texts = [c.text(y) for y in rows]
@@ -743,9 +745,9 @@ def sweep(c, names=(), view=None, out_of_view=None, draws=None, fold_spare=3, le
             breaks.append(('a fold with rows spare', f'{hit!r} over {foot} blank rows'))
     if draws is not None and len(texts) >= least_view and not draws(texts):
         breaks.append(('nothing drawn', f'none in {len(texts)} rows of view'))
-    r = reach(c, rows)
-    if r * 3 < c.width * 2:
-        breaks.append(('a wasted third', f'content reaches {r} of {c.width} columns'))
+    r, room = reach(c, rows), min(c.width, most or c.width)
+    if r * 3 < room * 2:
+        breaks.append(('a wasted third', f'content reaches {r} of {room} columns'))
     return breaks
 
 
@@ -1054,6 +1056,9 @@ class Round:
         os.makedirs(d, exist_ok=True)
         for old in os.listdir(d):
             os.remove(os.path.join(d, old))
+        def job_id(n):  # a to z, then aa, ab and on
+            return chr(ord('a') + n) if n < 26 else job_id(n // 26 - 1) + chr(ord('a') + n % 26)
+
         themes = {}
         for job in jobs:
             themes.setdefault(job[3].name, []).append(job)
@@ -1066,7 +1071,7 @@ class Round:
                 f.write(DRAW_BRIEF.format(dir=os.path.abspath(self.out), page=page, file=file,
                                           background=theme.background, foreground=theme.foreground))
             for i in range(0, len(own), per_job):
-                g = chr(ord('a') + n)
+                g = job_id(n)
                 n += 1
                 part = own[i:i + per_job]
                 with open(os.path.join(d, f'job_{g}.txt'), 'w') as f:
@@ -1092,14 +1097,16 @@ Each frame's chunks are in its folder: titlebar.html, then 01.html, 02.html, and
 The expected structure is in jobs/expected_X.txt: for each frame, a line per chunk, each row in order: `R` for an empty row (Paper makes it a Rectangle) or a number (a Frame with that many children).
 
 For each frame, in order:
-1. create_artboard with the file id, the page id, the name, and styles {{"width": "<width>px", "height": "<height>px", "backgroundColor": "{background}", "display": "flex", "flexDirection": "column"}}.
+1. create_artboard with the file id, the page id, the name exactly as field 2 of the frame's line (nothing added: no folder, no job letter), and styles {{"width": "<width>px", "height": "<height>px", "backgroundColor": "{background}", "display": "flex", "flexDirection": "column"}}.
 2. update_styles on it with {{"left": "<left>px", "top": "<top>px"}}, then get_node_info to confirm the position.
 3. Read titlebar.html and write_html it, mode "insert-children", target the artboard. It makes "Title bar" and an empty "Terminal"; get_children on the artboard gives the Terminal's id.
 4. For each chunk, in order: Read it, then write_html its content EXACTLY, byte for byte, mode "insert-children", target the Terminal. Pass the text after each Read line's tab character for character; never retype, reformat, shorten or "fix" it. Copying agents have dropped a repeated span from a long row while believing they copied verbatim; step 5 catches that. If write_html returns an error, check with get_children whether the chunk landed before retrying, so none is written twice.
    After each chunk, get_jsx one of its non-empty rows and check its fontFamily includes JetBrains Mono. If it shows system-ui or sans-serif instead, STOP and report: the file's fonts stopped resolving.
-5. get_tree_summary(artboard id, depth 3) and compare every row of every chunk with the expected structure, using the tree summary, never the write_html results. A row that differs: replace that row's node (write_html mode "replace", targetNodeId = the row's id) with the same row taken verbatim from the chunk file, its opening `<div style="` starting with the chunk wrapper's font: `{font};color:{foreground};`, as a row written alone loses its chunk's font. Check again. Report any you couldn't fix.
+5. get_tree_summary(artboard id, depth 3) and compare every row of every chunk with the expected structure. Count rows only from the tree summary: write_html's results don't show what landed. A row that differs: replace that row's node (write_html mode "replace", targetNodeId = the row's id) with the same row taken verbatim from the chunk file, its opening `<div style="` starting with the chunk wrapper's font: `{font};color:{foreground};`, as a row written alone loses its chunk's font. Check again. Report any you couldn't fix.
 6. get_screenshot of the Terminal node: rows evenly on a 20px grid, nothing clipped or doubled, every glyph one cell wide, marks lined up in their columns, rules and bars unbroken. In a new file, look at the first frame's screenshot at scale 2 before starting the second; if any glyph is wider than its cell, stop and report.
 7. finish_working_on_nodes with the artboard id.
+
+When every frame is drawn, get_node_info on each of your artboards once more and confirm its left and top match its line; move any that don't.
 
 If any tool call is denied or fails twice, stop and report exactly what happened rather than working round it. If a call naming this file returns "Your file is too large", stop at once and report.
 

@@ -1,0 +1,92 @@
+# Round 3 · every screen
+
+Paper: "terrace · terminal look" (file `01M7JK4QYZ5RHAEYQ5N69YTJ1B`), page "round 3 · every screen" (`p-3-0`), placed before "round 2 · the accent".
+`python3 round3.py p-3-0 01M7JK4QYZ5RHAEYQ5N69YTJ1B` draws every frame, reads each `.ansi` back, runs the width checks and writes the drawing jobs: `jobs/INDEX.txt` lists them, two frames a job, with the brief each takes (`jobs/BRIEF-nordfox.md`, `jobs/BRIEF-dayfox.md`). Without the ids it draws the frames and the preview only.
+
+Every screen in `design/terminal-ui.md`, at every width, in the picked look: 1B's live block, 2's summary with the flags first, 3A's Miller columns with 3B's trimmed tree behind `/`, 4A's stack and 5's failure, in round two's blue (`#62A3FB` on Nordfox, `#296BBD` on Dayfox), with no ground painted and the cursor's band mixed 22% into the background. These are the frames meant to become the golden frames the build is held to.
+
+## The rows
+
+| Row | Screen | Command | Sizes |
+|---|---|---|---|
+| 0 | READ ME, with the marks legend for every state | | |
+| 1 | home | `terrace` | 52×30, 73×36, 108×24, 138×15, 173×53 |
+| 2 | search behind `/` | `terrace`, then `/ datab` | the same |
+| 3 | a plan running | `terrace watch k7f2` | 52, 73, 108, 138 |
+| 4 | the summary, click only | `terrace watch h3w8` | the same |
+| 5 | the summary, click and sign-in | `terrace watch k7f2` | the same |
+| 6 | the sign-in | `terrace watch k7f2` | the same |
+| 7 | an apply running | `terrace watch k7f2` | the same |
+| 8 | the apply done, round 2 included | `terrace watch k7f2` | the same |
+| 9 | a failure | `terrace watch k7f2` | the same |
+| 10 | drill-down, a unit | `terrace show k7f2 api/database` | 52×30, 73×36, 108×24, 138×15, 173×53 |
+| 11 | drill-down, one resource | `terrace show k7f2 aws_db_instance.main` | the same |
+| 12 | watch, nothing running | `terrace watch` | 52, 73, 108, 138 |
+| 13 | runs | `terrace runs` | the same |
+| 14 | accounts | `terrace accounts` | the same |
+| 15 | the chat summary the agent writes | Claude Code | the same |
+| 16 | the one-line summary in the approval prompt | Claude Code | the same |
+| 17 | on a light terminal: home, the summary, an apply running | Dayfox | 108 |
+
+Artboards are named by screen and size, as in "home · 138×15" or "a failure · 73". Flow views are as tall as what they print; full-screen views are the terminal's size.
+
+## Widths
+
+- **Flow views** (runs, summaries, the failure, the lists) take the terminal's width up to 120 columns and no more: at 138 they draw as at 120, so a record reads the same in any wide pane and a line stays short enough to read. Below 90 an address loses its provider's prefix and the summary's header takes two lines; below 70 a unit's detail moves to the line under its name.
+- **Full-screen views** (home, search, the drill-down) fill the terminal, because a screen with its edges in the middle reads as broken:
+  - home shows four columns from 160 (the accounts join), three from 100, two from 70 with the unit under the cursor below them, and one below 70, titled by a breadcrumb.
+  - search shows the unit under the cursor beside the tree from 160; below 100 it shows fewer columns, and at 52 only the flags.
+  - the drill-down's box spans the width, and a resource's before and after sit side by side where the before column gets 30 cells (108 and up).
+- **Short of rows**, a full-screen view gives way in order: the blank row above the keys, the one above the logins, the column titles to one row, the column headings; then the list scrolls and says how many more (`▼ 3 more`). At 138×15 home keeps five units, search five tree rows, and the drill-down's header folds to one line (the resource view drops the region).
+- `round3.py`'s `check` reads every frame back from its `.ansi` and runs termgrid's sweep on each, a flow view judged at 120: no line past its edge, no name cut short, no row out of view, nothing drawn twice.
+
+## The world
+
+Round one's: acme-prod, acme-staging and acme-shared, and k7f2, the agent's apply of acme-prod/production.
+- k7f2 is planned at 14:02, gets Lee's click at 14:10 and his sign-in at 14:11, applies round 1 by 14:24, plans data/etl again, is approved at 14:25 and is done at 14:26. The failure is round 1 going the other way.
+- h3w8 is the agent's apply of acme-shared/shared at 11:20. It needs only the click; nobody gives it, and it expires at 12:21. It carries a move, a resource removed from state, and a unit its exclude block leaves out.
+- runs and accounts are at 14:11, with a run of each state: waiting, planning, done, expired, cancelled and failed. acme-shared's sign-in has expired.
+- watch with nothing running is at 14:31.
+
+Account ids are AWS's documentation examples.
+
+## States round one didn't draw
+
+| State | Mark | Where |
+|---|---|---|
+| excluded unit | `◌`, faint | the click-only summary |
+| expired run | `◷`, faint | runs; the click-only summary |
+| cancelled run | `■`, faint | runs |
+| move | `→`, cyan, a note | the click-only summary |
+| removed from state | `⊖`, cyan, a note | the click-only summary |
+| waiting run | `?`, yellow bold | runs, home |
+
+A move and a removal join the totals only when there are any; the five round one drew always show.
+
+## Changes from earlier rounds
+
+- The approval is at 14:11, after the sign-in, where round one had 14:09 before the click at 14:10.
+- The failing RDS instance is `acme-prod-api`, the identifier the resource view shows, where round one's error had `acme-prod-api-pg16`.
+
+## Questions for Lee
+
+Drawn one way here; each is his to settle.
+1. In a plan running, units with no changes fold into one `= 15 no changes` line, and units with changes print as they settle, which repeats the summary's lines below. Keep both?
+2. Round 2 asks again in the same run's flow, compactly: its own short summary, its own question, then its apply. Is that the shape?
+3. Should a move and a removal from state join the totals when there are any?
+4. The summary keeps its "destroyed or replaced" line when there are none, saying "none". Keep the line, or drop it?
+5. The sign-in: its wording, its keys (`r` reject, `d` details, `ctrl-c` detach), and the base link in place of the full one where the full one doesn't fit.
+6. Does the agent paste the chat summary as plain text or in a code fence? It's drawn plain, ending on `terrace watch k7f2` in cyan.
+7. The approval prompt is Claude Code's own; it's drawn as near as known.
+8. At 173×53 home's columns have about 30 empty rows under them, and the drill-down's box ten or so. Show more there, such as recent runs on home, or leave the space?
+9. Should accounts show the delete sign-in, or warn when the agent's session can write?
+
+## How it draws
+
+`round3.py` imports `round1.py` and `round2.py` and draws with their functions: round two's `wear` sets the look, and round one's world, items and counts are reused. It adds the two kinds of change round one didn't draw, a move and a removal from state, to round one's tables at run time only. Both earlier rounds come out byte for byte as before.
+
+termgrid's `Round` takes each frame's theme, so the Dayfox row is drawn in the same pass. termgrid letters its jobs `a` to `z` and then runs into punctuation, so `round3.py` numbers them instead and writes `jobs/INDEX.txt`.
+
+## In Paper
+
+All 72 artboards are drawn from the jobs: the READ ME, 68 frames on Nordfox and 3 on Dayfox, laid out one row a screen, widths left to right. Each was checked row by row against its `rows.txt` with the tree summary, and by screenshot. Every row matched as drawn; none needed replacing. No frame is signed off yet.
