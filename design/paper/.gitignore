@@ -1,0 +1,6 @@
+# A round's outputs are written each run; a FINAL round's frames/ become the golden frames.
+*/frames/
+*/paper/
+*/jobs/
+*/preview.html
+__pycache__/
