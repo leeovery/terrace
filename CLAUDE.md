@@ -17,7 +17,7 @@ A Go tool over Terragrunt, which runs OpenTofu or Terraform: shared live runs fo
 
 ## Gates
 
-While working, run these with the tests of what you changed alone, as `go test -race ./internal/config/...`. Once a change is finished, before its PR is marked ready and before merging or pushing to main, run them all on the whole, each passing clean. CI runs the same on Linux and macOS (`.github/workflows/ci.yml`).
+While working, run these with the tests of what you changed alone, as `go test -race ./internal/config/...`. Once a change is finished, before its PR is marked ready and before merging or pushing to main, run them all on the whole, each passing clean. terrace is macOS only and has no CI (decision 48): these local runs are the gate.
 
 The five run under each build-tag set: the default build, `demo` (the demo world's build), and `integration` (the suite that runs real binaries, as the real git):
 
