@@ -489,7 +489,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 | `NoteAttached` | the agent's text and the time |
 | `ApprovalWaiting` | the round, the need, the expiry |
 | `Answered` | approved, rejected or expired; when; by whom; from where (a terminal, `approve`, Claude Code's prompt) |
-| `SignInStarted` | the sign-in's user, what the plan deletes or replaces, the link, the link with the code, the code, and when the code expires |
+| `SignInStarted` | the sign-in's user, what the plan deletes or replaces, and when the code expires. The link and code never enter the record: the sign-in view in the person's terminal gets them from the device sign-in it starts itself (decisions 36, 47) |
 | `SignedIn` | the time |
 | `RoundFinished` | the round, the units applied and their totals, its time, and the units that wait for the next round with the units they read from |
 | `RunFinished` | how it ended (done, failed, cancelled, rejected or expired); its rounds and time; what applied in full and in part with the totals; what failed and what stands; what didn't run and what each needs; what wasn't reached and why; what's unchanged; the next steps as lead and command |

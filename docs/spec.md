@@ -448,7 +448,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.2.2 An apply or destroy that overlaps units held by a run that's applying, destroying or waiting for approval is refused. The refusal names that run and what it's doing, with `terrace watch` and `terrace cancel` as next steps. `--json` says the same, so the agent can `terrace wait` and try again. [decision 42]
 
-4.2.3 A run holds its units against applies and destroys only while it's applying, destroying or waiting for approval; an apply or destroy that's still planning holds none. A plan is refused only while an apply or destroy is changing its units. Two applies of the same units may both plan; whichever applies second finds stale the plans of units whose state the first changed, and those are planned again and asked again (4.5.3). [decision 42; the last sentence is Claude's derivation]
+4.2.3 An apply or destroy holds its units against other applies and destroys from the moment it starts: while it plans, waits for approval and applies. So two approvals of the same units are never pending at once. A plan is refused only while an apply or destroy is changing its units. [decision 42; that an apply holds its units while it plans is Claude's derivation from decision 42's reasoning]
 
 4.2.4 A plan may overlap plans and waiting runs, since it only reads. It's refused only while an apply or destroy is changing its units. [decision 42]
 
@@ -488,9 +488,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.4.4 An expired run closes as expired and not approved, and its plan files are deleted. Its next step is to plan again and ask again. [decisions 12, 41; design/terminal-ui.md, "The close"]
 
-4.4.5 A Yes given after the plan expires, such as on a Claude Code prompt left open, approves nothing. The run has already closed as expired (4.4.4), so planning again and asking again is a new run, which its next step starts. [decision 20; that asking again is a new run is Claude's derivation]
+4.4.5 A Yes given after the plan expires, such as on a Claude Code prompt left open, approves nothing. terrace plans again and asks again: the run has already closed as expired (4.4.4), so the late Yes starts a new run of the same verb and target, which plans and asks afresh. [decision 20; that it's a new run is Claude's derivation]
 
-4.4.6 `approve` acts only on a run waiting for the click or a plan whose offer stands (4.7.9). On an expired run it approves nothing and starts nothing: it says `h3w8 expired 12:21, nothing approved`, with the run's own command as next, `terrace apply acme-shared/shared`, which plans again and asks again (5.4.6). [Claude's proposal]
+4.4.6 `approve` acts only on a run waiting for the click or a plan whose offer stands (4.7.9). On an expired run it approves nothing, and starts a new run of the same verb and target, which plans and asks again (4.4.5): it says `h3w8 expired 12:21, nothing approved; planning again as m5k3`, with `terrace watch m5k3` as next. [decision 20; the wording is Claude's proposal]
 
 4.4.7 Before applying, terrace checks the apply profile's login again. If it has expired, the run doesn't apply: it says to log in, gives the command, and holds the click until the plan expires. [Claude's proposal]
 
@@ -590,7 +590,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.S4 Given an apply waiting in one worktree, when the agent applies an overlapping folder from a second worktree of the same repo, then terrace refuses it, naming the first run. (2.1.4, 4.2.1, 10.1.2)
 
-4.S5 Given the agent's apply of acme-prod/production still planning, when the person starts an apply of the same target, then the second starts, since a run that's planning holds no units; once the first waits for approval, a third apply of the target is refused, naming the first. (4.2.2, 4.2.3)
+4.S5 Given the agent's apply of acme-prod/production still planning, when the person starts an apply of the same target, then it's refused, naming the agent's run and what it's doing, with `terrace watch` and `terrace cancel` as next steps; a plan of the same target started then runs. (4.2.2, 4.2.3)
 
 4.S6 Given data/stream doesn't exist yet and data/etl reads its outputs, when k7f2 plans, then data/etl is flagged as waiting for round 2; round 1 applies the rest; data/etl is planned again against data/stream's real outputs; and the run asks again with a summary of round 2 alone. (4.3.5, 4.5.4, 7.3.4)
 
@@ -598,7 +598,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.S8 Given h3w8 waiting for the click in a tier with the default expiry, when no one answers for an hour, then it closes as `◷ h3w8 expired 12:21 · not approved`, its plan files are deleted, and next is `terrace apply acme-shared/shared`. (4.4.3, 4.4.4, 4.5.9)
 
-4.S9 Given the agent's `terrace approve h3w8` raised Claude Code's prompt while h3w8 waited, when the person says Yes after h3w8 has expired, then nothing is approved and nothing starts, and the agent is told `h3w8 expired 12:21, nothing approved`, with `terrace apply acme-shared/shared` as next. (4.4.5, 4.4.6)
+4.S9 Given the agent's `terrace approve h3w8` raised Claude Code's prompt while h3w8 waited, when the person says Yes after h3w8 has expired, then nothing is approved, a new apply of acme-shared/shared starts and plans, and the agent is told `h3w8 expired 12:21, nothing approved; planning again as m5k3`, with `terrace watch m5k3` as next. (4.4.5, 4.4.6)
 
 4.S10 Given k7f2 approved, when another tool changes api/cache's state before api/cache applies, then OpenTofu refuses api/cache's plan as stale, and api/cache is planned again in the next round and asked again. (4.5.2, 4.5.3)
 
@@ -664,7 +664,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.4.1 Run by the person in a terminal, `approve` prints the run's summary under the run's own header and asks the question, then follows to the sign-in where one is needed. After a click-only approval it ends on next: `follow the apply`, `terrace watch <code>`. [design/terminal-ui.md, "Per command"]
 
-5.4.2 Run by the agent, with no terminal, `approve` records the click. The ask rule and the hook put every `approve` the agent runs through Claude Code's tools behind Claude Code's prompt. That stops mistakes and accidental approvals, not a hostile agent: an `approve` run inside a script, or by another agent or process running as the same user, reaches terrace with no prompt. That's why deletes and replacements also need the delete sign-in, whose credentials the agent doesn't hold (1.4.9, 5.5.1). [decisions 20, 21; docs/design.md §6; design/terminal-ui.md, "Per command"]
+5.4.2 Run by the agent, with no terminal, `approve` records the click. The ask rule and the hook put every `approve` the agent runs through Claude Code's tools behind Claude Code's prompt. That stops mistakes and accidental approvals, not a hostile agent: an `approve` run inside a script, or by another agent or process running as the same user, reaches terrace with no prompt. That's why deletes and replacements also need the delete sign-in, whose credentials only the person can obtain, with their MFA (1.4.9, 5.5.1). While a delete applies, those credentials are open to processes of the same user unless Setup 2 is in place (5.5.10). [decisions 20, 21; docs/design.md §6; design/terminal-ui.md, "Per command"]
 
 5.4.3 After a Yes on the prompt, `approve` returns `approved; u3k9 is applying: terrace watch u3k9` for a click-only run, and `approved; waiting for the delete sign-in in the user's terminal: terrace watch k7f2` for a run that needs the sign-in. It never returns the sign-in's link or code. [decisions 36, 39]
 
@@ -672,7 +672,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.4.5 With no terminal, `approve` refuses in a repo whose `.claude/settings.json` lacks terrace's ask rule and hook, naming `terrace setup`, since without them nothing stops the agent approving. [Claude's proposal]
 
-5.4.6 `approve` on a run that's neither waiting for the click nor holding a plan's offer approves nothing and starts nothing, and says what the run is doing, or how and when it ended. [Claude's proposal]
+5.4.6 `approve` on a run that's neither waiting for the click nor holding a plan's offer approves nothing. On an expired run it starts a new run that plans and asks again (4.4.6). On any other run it starts nothing, and says what the run is doing, or how and when it ended. [decision 20; Claude's proposal]
 
 ### 5.5 The delete sign-in
 
@@ -696,9 +696,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.10 A known limit where Setup 2 isn't in place (5.5.11): while a delete applies, its credentials are in the tools' environment, where any process of the same user, the agent's included, can read them and use them until they expire. The delete user's MFA guards their issuing, not their use. A short session for the delete permission set (6.4.7) shortens that window; it doesn't close it. [docs/design.md §6; decisions 21, 47]
 
-5.5.11 Setup 2 is meant to close both limits, as the spike must prove (5.5.12): Claude Code's sandbox, with terrace excluded from it, denies the agent's commands reading `~/.aws`, inspecting terrace's processes, and writing terrace's state folder. [decisions 21, 47]
+5.5.11 Setup 2 is meant to close the two gaps of 5.5.12, as the spike must prove: Claude Code's sandbox, with terrace excluded from it, denies the agent's commands reading `~/.aws`, inspecting terrace's processes, and writing terrace's state folder. [decisions 21, 47]
 
-5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment, and the agent writing terrace's records or reading `~/.aws`. If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
+5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment (5.5.10), and the agent writing terrace's records (5.5.8). If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
 
 ### 5.6 The hook
 
@@ -872,7 +872,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 7.3 Flags
 
-7.3.1 terrace sets every flag from the plan JSON, apart from the note that a unit was planned against mock outputs, which it takes from Terragrunt's log (4.3.5). [docs/design.md §7, §8; decisions 12, 22]
+7.3.1 terrace sets every flag itself: the change flags from the plan JSON; the note that a unit waits for the next round from Terragrunt's log (4.3.5) or from a stale plan (4.5.3); and errors from the tools' diagnostics. [docs/design.md §7, §8; decisions 12, 22]
 
 7.3.2 Red: a destroy or replacement of a resource that holds data (databases, buckets, volumes, file systems, keys, secrets, DNS zones, clusters), and an import that the same apply would replace or destroy. [docs/design.md §8]
 
