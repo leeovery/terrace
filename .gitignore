@@ -5,3 +5,5 @@
 *.tfstate
 *.tfstate.*
 .state/
+/terrace
+dist/

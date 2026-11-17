@@ -1,7 +1,8 @@
 # terrace
 
-A Go tool over Terragrunt, which runs OpenTofu or Terraform: shared live runs for a human and an AI agent, tiered policy, and a real human approval gate. It's in the design phase, with no code yet.
+A Go tool over Terragrunt, which runs OpenTofu or Terraform: shared live runs for a human and an AI agent, tiered policy, and a real human approval gate. v1 is being built from `docs/spec.md`, milestone by milestone (its §13).
 
+- `docs/spec.md`: the build spec v1 is built from, one checkable point to a numbered line, with the milestones.
 - `docs/design.md`: the preliminary design. Each point is marked agreed, proposed or open.
 - `design/terminal-ui.md`: the terminal UI. It's a draft until Lee picks a look in Paper.
 - `docs/decisions.md`: the decision log. Add an entry whenever a decision is made: date, context, decision, why, and what else was considered. Reopened decisions get a new entry that points back to the old one.
@@ -13,3 +14,25 @@ A Go tool over Terragrunt, which runs OpenTofu or Terraform: shared live runs fo
 - Anything product-specific goes back to Lee to shape: what terrace shows, what it asks, and how it behaves for him or the agent. Implementation detail is the implementer's call.
 - terrace is Lee's open-source project, not his employer's. Keep the specifics of the estate it's proven on out of this repo: account IDs, account and repo names, and that estate's rules. Describe it only as "a real multi-account Terragrunt estate".
 - Never put "Terraform" or "Terragrunt" in terrace's name or branding.
+
+## Gates
+
+While working, run these with the tests of what you changed alone, as `go test -race ./internal/config/...`. Once a change is finished, before its PR is marked ready and before merging or pushing to main, run them all on the whole, each passing clean. CI runs the same on Linux and macOS (`.github/workflows/ci.yml`).
+
+```bash
+gofmt -l .               # must print nothing
+go vet ./...
+golangci-lint run        # standard linters plus modernize (.golangci.yml)
+go test -race ./...
+go build ./...
+```
+
+## House rules
+
+- **Go 1.27, standard library first.** A new dependency needs a stated reason in its PR. The expected ones: `spf13/cobra` for commands; `hashicorp/hcl/v2` and `zclconf/go-cty` for `terrace.hcl` and the guard files; the AWS SDK for Go v2 for the cloud checks and the delete sign-in; and later `charm.land/bubbletea/v2` and `charm.land/lipgloss/v2` for the terminal UI. No helper or utility libraries: no `samber/*`, no `testify`, no `lo`.
+- **Layout:** `cmd/terrace` holds `main`, kept thin. Everything else lives under `internal/`, one package per concern.
+- **Tests:** the standard `testing` package, table-driven where cases differ only by data.
+- **Errors:** wrap with `fmt.Errorf("…: %w", err)`. Handle an error once: log it or return it, never both. An error the user or the agent sees carries its kind (`internal/errkind`, the kinds of spec 3.4.16); packages return facts and structured errors, and the CLI owns the wording, but for HCL's own diagnostics, which reach the user verbatim.
+- **Comments are rare and earned:** only what the code can't say, such as a non-obvious constraint, or something that looks wrong but was proven right (say so). Never narration.
+- **Nothing estate-specific or personal, ever**, in code, tests, fixtures, docs or commit messages: no real account IDs, account or repo names, profile names, emails or machine names. Use the demo world's acme names (acme-prod, acme-staging, acme-shared) and AWS's documentation account IDs (111122223333, 444455556666, 777788889999).
+- **Hands off the real install.** Tests never read or write the real `~/.local/state/terrace` or `~/.aws`, and never reach AWS: set `XDG_STATE_HOME` and `HOME` to temporary folders where it matters, write files under `t.TempDir()`, and set variables with `t.Setenv`. Tests that run git set `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`, so the user's git config can't leak in.
