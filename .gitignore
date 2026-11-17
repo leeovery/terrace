@@ -6,3 +6,7 @@
 *.tfstate.*
 .state/
 demo/out/
+/terrace
+dist/
+.claude/worktrees/
+.claude/settings.local.json
