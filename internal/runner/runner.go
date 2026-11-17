@@ -1,0 +1,79 @@
+// Package runner is the only code that starts a process.
+package runner
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+// Command is one run of a binary.
+type Command struct {
+	// Dir is where it runs; "" for terrace's own directory.
+	Dir string
+	// Env is added to the environment the runner was given.
+	Env  []string
+	Name string
+	Args []string
+}
+
+// String is the command line, as a seeded fake reads it: the name and its
+// arguments, space-separated.
+func (c Command) String() string {
+	return strings.Join(append([]string{c.Name}, c.Args...), " ")
+}
+
+// Result is what a run printed.
+type Result struct {
+	Stdout, Stderr []byte
+}
+
+// ErrNotFound is returned, wrapped, when the binary isn't on the PATH.
+var ErrNotFound = errors.New("not found on the PATH")
+
+// ExitError is a run that ended with a status other than 0.
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+// Error is the exit status, as os/exec words it.
+func (e *ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }
+
+// Unwrap gives the run's own error, where there is one.
+func (e *ExitError) Unwrap() error { return e.Err }
+
+// Exec runs real processes. The processes it starts see Env, then each
+// command's own, and never the terminal: stdin is empty, and both output
+// streams are captured.
+type Exec struct {
+	Env []string
+}
+
+// Run runs cmd and returns what it printed. A run that exits non-zero is an
+// *ExitError, with what it printed kept in the Result.
+func (x Exec) Run(ctx context.Context, cmd Command) (Result, error) {
+	c := exec.CommandContext(ctx, cmd.Name, cmd.Args...)
+	c.Dir = cmd.Dir
+	c.Env = append(append([]string{}, x.Env...), cmd.Env...)
+	var stdout, stderr bytes.Buffer
+	c.Stdout, c.Stderr = &stdout, &stderr
+	err := c.Run()
+	res := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	if err == nil {
+		return res, nil
+	}
+	if ctx.Err() != nil {
+		return res, fmt.Errorf("%s: %w", cmd.Name, errors.Join(ctx.Err(), err))
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return res, fmt.Errorf("%s: %w", cmd.Name, ErrNotFound)
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return res, &ExitError{Code: exit.ExitCode(), Err: err}
+	}
+	return res, fmt.Errorf("run %s: %w", cmd.Name, err)
+}

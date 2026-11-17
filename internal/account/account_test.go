@@ -2,25 +2,28 @@ package account_test
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/account"
-	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/hcldiag"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
-var accountGuard = &config.Guard{File: "account.hcl", Attribute: "locals.account_id"}
+func localsGuard() *account.Guard {
+	return &account.Guard{File: "account.hcl", Attribute: "locals.account_id"}
+}
 
 // tree writes files, slash paths from a new root to their contents, and
-// returns the root.
+// returns the root's folder.
 func tree(t *testing.T, files map[string]string) string {
 	t.Helper()
-	root := t.TempDir()
+	dir := t.TempDir()
 	for name, content := range files {
-		p := filepath.Join(root, filepath.FromSlash(name))
+		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -28,117 +31,200 @@ func tree(t *testing.T, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
+	return dir
+}
+
+func openRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return root
+}
+
+func paths(t *testing.T, ss ...string) []unit.Path {
+	t.Helper()
+	ps := make([]unit.Path, len(ss))
+	for i, s := range ss {
+		p, err := unit.ParsePath(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps[i] = p
+	}
+	return ps
 }
 
 func accountFile(id string) string {
 	return "locals {\n  account_name = \"ignored\"\n  account_id   = \"" + id + "\"\n}\n"
 }
 
-func TestAccounts(t *testing.T) {
-	root := tree(t, map[string]string{
-		"acme-prod/account.hcl":                           accountFile("111122223333"),
-		"acme-prod/production/api/terragrunt.hcl":         "",
-		"acme-prod/production/sandbox/account.hcl":        accountFile("444455556666"),
-		"acme-prod/production/sandbox/app/terragrunt.hcl": "",
-		"acme-staging/account.hcl":                        "include \"root\" {\n  path = find_in_parent_folders(\"root.hcl\")\n}\n\n" + accountFile("777788889999"),
-		"loose/app/terragrunt.hcl":                        "",
+func find(t *testing.T, in account.Input) map[unit.Path]account.Account {
+	t.Helper()
+	got, err := account.Find(in)
+	if err != nil {
+		t.Fatalf("Find error = %v", err)
+	}
+	return got
+}
+
+func TestFindTakesTheNearestGuardFileAbove(t *testing.T) {
+	dir := tree(t, map[string]string{
+		"acme-prod/account.hcl":                    accountFile("111122223333"),
+		"acme-prod/production/sandbox/account.hcl": accountFile("444455556666"),
+		"acme-staging/account.hcl": "include \"root\" {\n  path = find_in_parent_folders(\"root.hcl\")\n}\n\n" +
+			accountFile("777788889999"),
 	})
-	units := []string{"acme-prod/production/api", "acme-prod/production/db", "acme-prod/production/sandbox/app", "acme-staging/app", "acme-prod", "loose/app"}
+	units := paths(t, "acme-prod/production/api", "acme-prod/production/db", "acme-prod/production/sandbox/app", "acme-staging/app", "loose/app")
 
-	got, err := account.Accounts(root, accountGuard, units)
-	if err != nil {
-		t.Fatal(err)
+	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: units})
+
+	prod := account.Account{Name: "acme-prod", Dir: paths(t, "acme-prod")[0], File: paths(t, "acme-prod/account.hcl")[0], ID: "111122223333"}
+	sandbox := account.Account{
+		Name: "sandbox",
+		Dir:  paths(t, "acme-prod/production/sandbox")[0],
+		File: paths(t, "acme-prod/production/sandbox/account.hcl")[0],
+		ID:   "444455556666",
 	}
-	prod := &account.Account{Name: "acme-prod", Dir: "acme-prod", File: "acme-prod/account.hcl", ID: "111122223333"}
-	sandbox := &account.Account{Name: "sandbox", Dir: "acme-prod/production/sandbox", File: "acme-prod/production/sandbox/account.hcl", ID: "444455556666"}
-	staging := &account.Account{Name: "acme-staging", Dir: "acme-staging", File: "acme-staging/account.hcl", ID: "777788889999"}
-	want := map[string]*account.Account{
-		"acme-prod/production/api":         prod,
-		"acme-prod/production/db":          prod,
-		"acme-prod/production/sandbox/app": sandbox,
-		"acme-staging/app":                 staging,
-		"acme-prod":                        prod,
-		"loose/app":                        nil,
+	staging := account.Account{Name: "acme-staging", Dir: paths(t, "acme-staging")[0], File: paths(t, "acme-staging/account.hcl")[0], ID: "777788889999"}
+	want := map[unit.Path]account.Account{
+		units[0]: prod,
+		units[1]: prod,
+		units[2]: sandbox,
+		units[3]: staging,
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Accounts =\n%v\nwant\n%v", got, want)
+	if !maps.Equal(got, want) {
+		t.Errorf("Find =\n%v\nwant\n%v", got, want)
 	}
 }
 
-func TestAccountsAtTheRoot(t *testing.T) {
-	root := tree(t, map[string]string{"account.hcl": accountFile("111122223333")})
-	got, err := account.Accounts(root, accountGuard, []string{".", "app"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := &account.Account{Name: filepath.Base(root), Dir: ".", File: "account.hcl", ID: "111122223333"}
-	for _, u := range []string{".", "app"} {
-		if !reflect.DeepEqual(got[u], want) {
-			t.Errorf("account of %s = %+v, want %+v", u, got[u], want)
-		}
+// D4: the search starts at the unit's parent, as find_in_parent_folders does.
+func TestFindLooksStrictlyAboveTheUnit(t *testing.T) {
+	dir := tree(t, map[string]string{"acme-prod/account.hcl": accountFile("111122223333")})
+	units := paths(t, "acme-prod")
+
+	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: units})
+
+	if a, ok := got[units[0]]; ok {
+		t.Errorf("account of acme-prod = %+v, want none: its own folder's file isn't above it", a)
 	}
 }
 
-func TestAccountsReadsAnyDottedPath(t *testing.T) {
-	root := tree(t, map[string]string{
-		"acme-prod/env.hcl": "account_id = \"111122223333\"\n",
-	})
-	got, err := account.Accounts(root, &config.Guard{File: "env.hcl", Attribute: "account_id"}, []string{"acme-prod/app"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a := got["acme-prod/app"]; a == nil || a.ID != "111122223333" {
-		t.Errorf("account = %+v, want ID 111122223333", a)
+// D5: a guard file at the root names its account after the repo.
+func TestFindNamesARootAccountAfterTheRepo(t *testing.T) {
+	dir := tree(t, map[string]string{"account.hcl": accountFile("111122223333")})
+	units := paths(t, "app", "acme-prod/app")
+
+	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: units})
+
+	want := account.Account{Name: "infra", Dir: unit.Root(), File: paths(t, "account.hcl")[0], ID: "111122223333"}
+	for _, u := range units {
+		t.Run(u.String(), func(t *testing.T) {
+			if got[u] != want {
+				t.Errorf("account of %s = %+v, want %+v", u, got[u], want)
+			}
+		})
 	}
 }
 
-func TestAccountsWithoutAGuard(t *testing.T) {
-	root := tree(t, map[string]string{"acme-prod/account.hcl": accountFile("111122223333")})
-	got, err := account.Accounts(root, nil, []string{"acme-prod/app"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := map[string]*account.Account{"acme-prod/app": nil}; !reflect.DeepEqual(got, want) {
-		t.Errorf("Accounts with no guard = %v, want no accounts", got)
+func TestFindReadsATopLevelAttribute(t *testing.T) {
+	dir := tree(t, map[string]string{"acme-prod/env.hcl": "account_id = \"111122223333\"\n"})
+	units := paths(t, "acme-prod/app")
+	g := &account.Guard{File: "env.hcl", Attribute: "account_id"}
+
+	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: g, Units: units})
+
+	if a := got[units[0]]; a.ID != "111122223333" {
+		t.Errorf("account of acme-prod/app = %+v, want ID 111122223333", a)
 	}
 }
 
-func TestAccountsRefusesAnIDItCantRead(t *testing.T) {
+func TestFindWithoutAGuardHasNoAccounts(t *testing.T) {
+	dir := tree(t, map[string]string{"acme-prod/account.hcl": accountFile("111122223333")})
+
+	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Units: paths(t, "acme-prod/app")})
+
+	if len(got) != 0 {
+		t.Errorf("Find with no guard = %v, want no accounts", got)
+	}
+}
+
+func checkDiagnostic(t *testing.T, err error, file string, line int, summary string) {
+	t.Helper()
+	diagErr, ok := errors.AsType[*hcldiag.Error](err)
+	if !ok {
+		t.Fatalf("Find error = %v, want a *hcldiag.Error", err)
+	}
+	if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
+		t.Errorf("kind = %q, want %q", kind, errkind.KindConfig)
+	}
+	first := diagErr.Diagnostics[0]
+	if first.Subject == nil || first.Subject.Filename != file || first.Subject.Start.Line != line || first.Summary != summary {
+		t.Errorf("first diagnostic %q at %v, want %q at %s line %d", first.Summary, first.Subject, summary, file, line)
+	}
+}
+
+func TestFindRefusesAnIDItCantRead(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
 		line    int
 		summary string
 	}{
-		{"too short", accountFile("11112222333"), 3, "Invalid account ID"},
+		{"one digit short", accountFile("11112222333"), 3, "Invalid account ID"},
 		{"not digits", accountFile("1111-2222-3333"), 3, "Invalid account ID"},
 		{"a number", "locals {\n  account_id = 111122223333\n}\n", 2, "Invalid account ID"},
 		{"a reference", "locals {\n  id         = \"111122223333\"\n  account_id = local.id\n}\n", 3, "Unreadable account ID"},
 		{"a function", "locals {\n  account_id = get_aws_account_id()\n}\n", 2, "Unreadable account ID"},
 		{"a template", "locals {\n  account_id = \"${local.id}\"\n}\n", 2, "Unreadable account ID"},
-		{"missing", "locals {\n  region = \"eu-west-1\"\n}\n", 1, "No account ID"},
-		{"twice", "locals {\n  account_id = \"111122223333\"\n}\nlocals {\n  account_id = \"111122223333\"\n}\n", 5, "Duplicate account ID"},
+		{"none there", "locals {\n  region = \"eu-west-1\"\n}\n", 1, "No account ID"},
+		{"two there", "locals {\n  account_id = \"111122223333\"\n}\nlocals {\n  account_id = \"111122223333\"\n}\n", 5, "Duplicate account ID"},
 		{"bad HCL", "locals {\n  account_id = \n}\n", 2, "Invalid expression"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := tree(t, map[string]string{"acme-prod/account.hcl": tt.content})
-			_, err := account.Accounts(root, accountGuard, []string{"acme-prod/app"})
-			cfgErr, ok := errors.AsType[*config.Error](err)
-			if !ok {
-				t.Fatalf("Accounts error = %v, want a *config.Error", err)
-			}
-			if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
-				t.Errorf("kind = %q, want %q", kind, errkind.KindConfig)
-			}
-			first := cfgErr.Diagnostics[0]
-			if first.Subject == nil || first.Subject.Filename != "acme-prod/account.hcl" || first.Subject.Start.Line != tt.line {
-				t.Errorf("first diagnostic %q at %v, want acme-prod/account.hcl line %d", first.Summary, first.Subject, tt.line)
-			}
-			if tt.summary != "" && first.Summary != tt.summary {
-				t.Errorf("first diagnostic = %q: %s, want %q", first.Summary, first.Detail, tt.summary)
-			}
+			dir := tree(t, map[string]string{"acme-prod/account.hcl": tt.content})
+
+			_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: paths(t, "acme-prod/app")})
+
+			checkDiagnostic(t, err, "acme-prod/account.hcl", tt.line, tt.summary)
 		})
 	}
+}
+
+// A guard file that's there but can't be read stops the search: its units
+// never take the account above it.
+func TestFindRefusesALinkLeadingNowhere(t *testing.T) {
+	dir := tree(t, map[string]string{"account.hcl": accountFile("111122223333")})
+	if err := os.MkdirAll(filepath.Join(dir, "acme-prod"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "gone.hcl"), filepath.Join(dir, "acme-prod", "account.hcl")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: paths(t, "acme-prod/app")})
+
+	checkDiagnostic(t, err, "acme-prod/account.hcl", 1, "Unreadable guard file")
+}
+
+func TestFindRefusesALinkLeadingOutOfTheRoot(t *testing.T) {
+	outside := tree(t, map[string]string{"account.hcl": accountFile("111122223333")})
+	dir := tree(t, nil)
+	if err := os.MkdirAll(filepath.Join(dir, "acme-prod"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "account.hcl"), filepath.Join(dir, "acme-prod", "account.hcl")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: paths(t, "acme-prod/app")})
+
+	checkDiagnostic(t, err, "acme-prod/account.hcl", 1, "Unreadable guard file")
 }

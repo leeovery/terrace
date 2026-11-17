@@ -5,185 +5,133 @@ package account
 import (
 	"fmt"
 	"os"
-	"path"
-	"path/filepath"
-	"regexp"
-	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclparse"
-	"github.com/zclconf/go-cty/cty"
 
-	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/hcldiag"
+	"github.com/leeovery/terrace/internal/regularfile"
+	"github.com/leeovery/terrace/internal/unit"
 )
+
+type (
+	// ID is a cloud account's ID, such as 111122223333.
+	ID string
+	// Name is an account's name: the name of the folder holding its guard
+	// file.
+	Name string
+)
+
+// Guard is the account guard's settings: each unit's expected account ID is
+// read from File, the nearest one above the unit, at Attribute, a dotted
+// path such as locals.account_id.
+type Guard struct {
+	File      string
+	Attribute string
+}
 
 // Account is a folder that holds the guard's file.
 type Account struct {
-	// Name is the folder's name.
-	Name string
-	// Dir is the folder's slash path from the root.
-	Dir string
-	// File is the guard file's slash path from the root.
-	File string
-	// ID is the account ID the file expects.
-	ID string
+	Name Name
+	Dir  unit.Path
+	File unit.Path
+	ID   ID
 }
 
-var accountID = regexp.MustCompile(`^[0-9]{12}$`)
+// Input is what Find reads.
+type Input struct {
+	// Root is the repo's root, where every guard file is read.
+	Root *os.Root
+	// RootName names the account of a guard file at the root itself: the
+	// repo's name, which every clone and worktree shares, never the name of
+	// the folder a checkout happens to sit in.
+	RootName Name
+	// Guard is nil where there's no account guard, and so no accounts.
+	Guard *Guard
+	Units []unit.Path
+}
 
-// Accounts is the account of each of units, slash paths from root: the
-// folder holding the nearest guard file at or above the unit, up to the
-// root. A unit with no guard file above it has no account, a nil entry; so
-// has every unit where g is nil, with no guard set. A guard file whose ID
-// terrace can't read is a *config.Error.
-func Accounts(root string, g *config.Guard, units []string) (map[string]*Account, error) {
-	accounts := make(map[string]*Account, len(units))
-	if g == nil {
-		for _, u := range units {
-			accounts[u] = nil
-		}
+// Find is the account of each of in's units that has one: the folder holding
+// the nearest guard file above the unit, starting at its parent, up to the
+// root. A unit with no guard file above it has none, and no entry. A guard
+// file whose ID terrace can't read is a *hcldiag.Error.
+func Find(in Input) (map[unit.Path]Account, error) {
+	accounts := make(map[unit.Path]Account, len(in.Units))
+	if in.Guard == nil {
 		return accounts, nil
 	}
-	r := &reader{root: root, guard: g, parser: hclparse.NewParser(), byDir: map[string]*Account{}}
-	for _, u := range units {
-		accounts[u] = r.nearest(u)
+	r := &reader{in: in, parser: hclparse.NewParser(), byDir: map[unit.Path]*Account{}}
+	for _, u := range in.Units {
+		if a := r.nearest(u); a != nil {
+			accounts[u] = *a
+		}
 	}
 	if r.diags.HasErrors() {
-		return nil, &config.Error{Diagnostics: r.diags, Files: r.parser.Files()}
+		return nil, &hcldiag.Error{Diagnostics: r.diags, Files: r.parser.Files()}
 	}
 	return accounts, nil
 }
 
 type reader struct {
-	root   string
-	guard  *config.Guard
+	in     Input
 	parser *hclparse.Parser
 	// byDir holds each folder looked in, nil where it holds no guard file.
-	byDir map[string]*Account
+	byDir map[unit.Path]*Account
 	diags hcl.Diagnostics
 }
 
-func (r *reader) nearest(unit string) *Account {
-	for dir := unit; ; dir = path.Dir(dir) {
-		if account := r.at(dir); account != nil {
-			return account
-		}
-		if dir == "." {
-			return nil
+func (r *reader) nearest(u unit.Path) *Account {
+	for dir, ok := u.Parent(); ok; dir, ok = dir.Parent() {
+		if a := r.at(dir); a != nil {
+			return a
 		}
 	}
+	return nil
 }
 
 // at is the account of dir, where it holds a guard file.
-func (r *reader) at(dir string) *Account {
-	if account, seen := r.byDir[dir]; seen {
-		return account
+func (r *reader) at(dir unit.Path) *Account {
+	if a, seen := r.byDir[dir]; seen {
+		return a
 	}
-	var account *Account
-	info, err := os.Stat(filepath.Join(r.root, filepath.FromSlash(dir), r.guard.File))
-	if err == nil && !info.IsDir() {
-		account = r.read(dir)
-	}
-	r.byDir[dir] = account
-	return account
+	a := r.read(dir)
+	r.byDir[dir] = a
+	return a
 }
 
-func (r *reader) read(dir string) *Account {
-	name := path.Base(dir)
-	if dir == "." {
-		name = filepath.Base(r.root)
-	}
-	file := path.Join(dir, r.guard.File)
-	account := &Account{Name: name, Dir: dir, File: file}
-	src, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(file)))
+// read is the account of dir, nil where it holds no guard file. A guard file
+// that's there but can't be read is a diagnostic, and still an account, so
+// its units never take one further up.
+func (r *reader) read(dir unit.Path) *Account {
+	file, err := dir.Join(r.in.Guard.File)
 	if err != nil {
-		r.diags = append(r.diags, &hcl.Diagnostic{
-			Severity: hcl.DiagError,
-			Summary:  "Unreadable guard file",
-			Detail:   fmt.Sprintf("terrace can't read %s: %v.", file, err),
-		})
-		return account
+		r.unreadable(r.in.Guard.File, err)
+		return nil
 	}
-	f, diags := r.parser.ParseHCL(src, file)
+	ok, err := regularfile.Exists(r.in.Root, file.String())
+	if !ok && err == nil {
+		return nil
+	}
+	a := &Account{Name: Name(dir.Base()), Dir: dir, File: file}
+	if dir.IsRoot() {
+		a.Name = r.in.RootName
+	}
+	if err != nil {
+		r.unreadable(file.String(), err)
+		return a
+	}
+	src, err := r.in.Root.ReadFile(file.String())
+	if err != nil {
+		r.unreadable(file.String(), err)
+		return a
+	}
+	id, diags := readID(r.parser, src, file.String(), r.in.Guard.Attribute)
 	r.diags = append(r.diags, diags...)
-	if diags.HasErrors() {
-		return account
-	}
-	account.ID = r.id(f, file)
-	return account
+	a.ID = id
+	return a
 }
 
-// id is the account ID at the guard's attribute in f.
-func (r *reader) id(f *hcl.File, file string) string {
-	attr := r.attribute(f, file)
-	if attr == nil {
-		return ""
-	}
-	value, diags := attr.Expr.Value(nil)
-	if diags.HasErrors() || !value.IsWhollyKnown() {
-		r.errorAt(attr.Expr.Range(), "Unreadable account ID",
-			fmt.Sprintf("terrace reads %s as a literal string of 12 digits, and can't evaluate this expression without its context.", r.guard.Attribute))
-		return ""
-	}
-	if value.IsNull() || value.Type() != cty.String || !accountID.MatchString(value.AsString()) {
-		r.errorAt(attr.Expr.Range(), "Invalid account ID",
-			fmt.Sprintf("%s must be a string of 12 digits, such as \"111122223333\".", r.guard.Attribute))
-		return ""
-	}
-	return value.AsString()
-}
-
-// attribute finds the guard's dotted attribute in f: the blocks its path
-// names, then the attribute in them.
-func (r *reader) attribute(f *hcl.File, file string) *hcl.Attribute {
-	names := strings.Split(r.guard.Attribute, ".")
-	bodies := []hcl.Body{f.Body}
-	for _, blockType := range names[:len(names)-1] {
-		bodies = r.blocks(bodies, blockType)
-	}
-	var found []*hcl.Attribute
-	schema := &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: names[len(names)-1]}}}
-	for _, body := range bodies {
-		content, _, diags := body.PartialContent(schema)
-		r.diags = append(r.diags, diags...)
-		for _, attr := range content.Attributes {
-			found = append(found, attr)
-		}
-	}
-	switch len(found) {
-	case 0:
-		start := hcl.Pos{Line: 1, Column: 1}
-		r.errorAt(hcl.Range{Filename: file, Start: start, End: start}, "No account ID",
-			fmt.Sprintf("%s holds no %s, where the account guard reads the account ID.", file, r.guard.Attribute))
-		return nil
-	case 1:
-		return found[0]
-	default:
-		r.errorAt(found[1].Range, "Duplicate account ID",
-			fmt.Sprintf("%s is already defined at %s.", r.guard.Attribute, found[0].Range))
-		return nil
-	}
-}
-
-// blocks are the bodies of every unlabelled block of blockType in bodies.
-func (r *reader) blocks(bodies []hcl.Body, blockType string) []hcl.Body {
-	schema := &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{{Type: blockType}}}
-	var inner []hcl.Body
-	for _, body := range bodies {
-		content, _, diags := body.PartialContent(schema)
-		r.diags = append(r.diags, diags...)
-		for _, block := range content.Blocks {
-			inner = append(inner, block.Body)
-		}
-	}
-	return inner
-}
-
-func (r *reader) errorAt(subject hcl.Range, summary, detail string) {
-	r.diags = append(r.diags, &hcl.Diagnostic{
-		Severity: hcl.DiagError,
-		Summary:  summary,
-		Detail:   detail,
-		Subject:  &subject,
-	})
+func (r *reader) unreadable(file string, err error) {
+	r.diags = append(r.diags, hcldiag.At(hcldiag.FileStart(file), "Unreadable guard file",
+		fmt.Sprintf("terrace can't read %s: %v.", file, err)))
 }
