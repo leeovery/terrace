@@ -595,3 +595,17 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** No question, with next pointing to `terrace apply`, which plans again: `plan` stays strictly read-only, but every apply after a plan costs a second plan.
 
+---
+
+## 35. A destroy's summary folds its amber destroys
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Context.** Every destroy is an amber flag (§8). A destroy run can remove hundreds of resources, which would bury its red flags.
+
+**Decision.** A destroy run's summary lists its red flags one by one: the data-holding resources it removes. It folds the amber destroys into one flag line, such as `▲ 212 resources destroyed`. "Destroyed or replaced" still lists every resource.
+
+**Why.** The resources worth reading stand out, and nothing is hidden: the full list is in the summary, the scrollback and `show`.
+
+**Considered.** Every destroy as its own flag, as an apply has them: consistent, but the dangerous ones are lost among the routine ones.
+

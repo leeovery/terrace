@@ -177,6 +177,8 @@ The summary is `docs/design.md` §8 as the frames draw it (`summary-*`, `summary
 - `· moves aws_ssoadmin_permission_set.readonly to read_only`
 - `· removes aws_s3_bucket.cloudtrail_2019 from state`, then `the bucket stays in AWS; OpenTofu stops managing it`. The cloud and the engine are named as the run has them.
 
+A destroy run (decision 35) lists its red flags one by one, but folds its amber destroys into one flag line, `▲ 212 resources destroyed`, so the data-holding resources stand out. Destroyed or replaced still lists every resource.
+
 A blank row follows the flags, where there are any.
 
 **Totals.** `+17 add   ~20 change   ±1 replace   -2 destroy   ←1 import`. Each count is in its kind's colour, or faint when it's 0, and each name is faint, with three spaces between. Moves (`→1 move`) and removals (`⊖1 removed`) join only when there are any (decision 28). The totals wrap as whole groups. From 90 columns, where they take one line, there are unchanged units, and there's room after them, `24 units change · 16 unchanged` sits at the right edge, the unchanged part faint (`summary-108`; `summary-click-108` has no room for it). A blank row follows.
@@ -407,7 +409,7 @@ Every command in `docs/design.md` §4.7. "Not drawn" means no frame holds it yet
 
 **`apply <target>`** in a tier that needs a human: the plan as above, then the summary and the question, the sign-in where the plan deletes or replaces, then the apply. The apply opens on `approved 14:11 · round 1 of 2 · 24 units to apply · 16 unchanged`, the unchanged part faint, then its live block, as `apply-*` draws it. A run with one round leaves the round out. Rounds after the first ask again in the same flow (`done-*`). The close follows: `done-*` or `failure-*`. In a tier that allows it, there's no plan phase and no question: Terragrunt plans as it applies (`docs/design.md` §7), and units settle as they apply (not drawn).
 
-**`destroy <target>`.** As apply, with the verb `destroy`. Any destroy in a human tier needs the click and the sign-in (decision 20).
+**`destroy <target>`.** As apply, with the verb `destroy`, and its summary's amber destroys folded into one line (decision 35). Any destroy in a human tier needs the click and the sign-in (decision 20).
 
 **`output <target>`** (not drawn). A list that prints and exits: a unit at a time, its name bold, then each output's name and value faint, masked values as `(sensitive)`.
 
@@ -545,11 +547,10 @@ Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parall
 
 Each is Lee's to settle, one at a time, with a recommendation.
 
-1. **A destroy's summary.** When nearly every resource is destroyed, every one is an amber flag and a row under destroyed or replaced. Recommended: a destroy lists the red flags one by one, folds the amber ones into `▲ 212 resources destroyed`, and keeps destroyed or replaced in full.
-2. **`terrace approve`, and the sign-in after Claude Code's prompt.** What does `approve` show when Lee runs it in his pane, and where does the sign-in link show after a Yes on Claude Code's prompt? Recommended: in his pane, the summary and the question, as `watch` asks it. After the prompt's Yes, `approve` returns the link and code to the agent to paste into chat, and `watch` shows them too: a link without Lee's MFA is no use to the agent.
-3. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
-4. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
-5. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
+1. **`terrace approve`, and the sign-in after Claude Code's prompt.** What does `approve` show when Lee runs it in his pane, and where does the sign-in link show after a Yes on Claude Code's prompt? Recommended: in his pane, the summary and the question, as `watch` asks it. After the prompt's Yes, `approve` returns the link and code to the agent to paste into chat, and `watch` shows them too: a link without Lee's MFA is no use to the agent.
+2. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
+3. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
+4. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
     - `plan`'s close; `destroy`; an apply in a tier that allows it; the flags `--with-deps`, `--local` and `--affected` on the start line
     - the sign-in once signed in (recommended: `✓ signed in 14:11 · acme-prod-delete` settles in the block's place) and once its code expires
     - a run that expires, is rejected or is cancelled, each with its close
