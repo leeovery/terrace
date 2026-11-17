@@ -2,9 +2,9 @@
 
 terrace draws in three ways (decision 23). A run prints into the terminal's normal flow and redraws only a live region at its foot. Home and the drill-down take the whole screen. The lists print and exit. The look is signed off (decision 28) and drawn in the Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`), page "FINAL · terminal look · signed off 2026-11-17". Its idea: a run is a live block of the units working now, with each finished unit printed above it into the scrollback; the summary puts the flags before the totals; browsing is Miller columns, with a tree trimmed by a search behind `/`; drilling in is a stack of full-width views with breadcrumbs; and a failure reads in the run's own style (decision 25). The colour is one blue accent over the terminal's own colours (decisions 26 and 27). This doc settles that look and how it's built.
 
-**The frames are the truth.** `design/paper/round3/round3.py` is the generator of record, and its `frames/` hold every screen as a `.txt` and an `.ansi`. They settle layout, marks, wording and widths; where this doc and a frame differ, the frame is right and this doc is wrong. One exception: home's recent runs (decision 29) are newer than the frames, so `home-173x53` is drawn again in `round3.py` before it becomes a golden frame. A change to the look starts in `round3.py`: change it, regenerate, redraw in Paper, check the rows, then change this doc.
+**The frames are the truth.** `design/paper/round3/round3.py` is the generator of record, and its `frames/` hold every screen as a `.txt` and an `.ansi`. They settle layout, marks, wording and widths; where this doc and a frame differ, the frame is right and this doc is wrong. The screens round three didn't draw are in `round3.py` too, drawn on the page "round 4 · the remaining screens" with `home-173x53` again, now with recent runs (decision 29), and the four `search-*` frames whose fold says folders (decision 32). They become golden frames once Lee signs them off. A change to the look starts in `round3.py`: change it, regenerate, redraw in Paper, check the rows, then change this doc.
 
-**Frame names.** A frame's stem names its screen and size. A view in the flow is drawn at 52, 73, 108 and 138 columns (`plan-108`). A full-screen view is drawn at 52×30, 73×36, 108×24, 138×15 and 173×53 (`home-108x24`). `home-108x24-dayfox`, `summary-108-dayfox` and `apply-108-dayfox` are the same screens on a light terminal. `readme` is the legend of marks. Below, `plan-*` means all of a screen's sizes.
+**Frame names.** A frame's stem names its screen and size. A view in the flow is drawn at 52, 73, 108 and 138 columns (`plan-108`). A full-screen view is drawn at 52×30, 73×36, 108×24, 138×15 and 173×53 (`home-108x24`). `home-108x24-dayfox`, `summary-108-dayfox` and `apply-108-dayfox` are the same screens on a light terminal. `readme` is the legend of marks. Round four's views in the flow are drawn at 52, 73 and 108, since at 138 they draw as at 120, and the short terminal at the sizes its steps need (`short-73x10`). Below, `plan-*` means all of a screen's sizes.
 
 ## Scope
 
@@ -128,11 +128,13 @@ When planning ends, the block erases and the summary prints. When a round of an 
 3. the running units past the room, folded into one line, `⠋ 4 more running`, with their names as a rollup has them
 4. the queued, no-changes and round-2 lines, joined into one line
 
+`short-*` draws the steps: the whole block at 138×15, the blank row gone at 73×11, the output lines and names gone at 52×14, and the running units folded at 73×10 and 52×10. With the frames' runs, the first three steps are enough down to 10 rows, so no frame reaches the fourth.
+
 **Nothing else writes to the terminal.** A run is detached. Its Terragrunt and OpenTofu processes have no terminal, so nothing they do can write under the block, and the view only reads the run's record. When a view opens the drill-down or the log (`d`, `s`, `l`), the block is erased, the full-screen view takes the alternate screen, and the block is drawn again on return.
 
 **Narrow, short or dumb terminals.** Below 52 columns or 10 rows, or where `TERM` is `dumb`, there's no block. Lines settle as they do in plain output, but in colour, and a question prints once with its keys and is answered below them.
 
-**Signals.** Ctrl-C asks whether to detach or cancel (decision 19). A hangup or a terminate signal detaches, never cancels. Every exit shows the cursor and leaves the terminal as it was.
+**Signals.** Ctrl-C asks whether to detach or cancel (decision 19; see Questions). A hangup or a terminate signal detaches, never cancels. Every exit shows the cursor and leaves the terminal as it was.
 
 ## Progress
 
@@ -177,7 +179,7 @@ The summary is `docs/design.md` §8 as the frames draw it (`summary-*`, `summary
 - `· moves aws_ssoadmin_permission_set.readonly to read_only`
 - `· removes aws_s3_bucket.cloudtrail_2019 from state`, then `the bucket stays in AWS; OpenTofu stops managing it`. The cloud and the engine are named as the run has them.
 
-A destroy run (decision 35) lists its red flags one by one, but folds its amber destroys into one flag line, `▲ 212 resources destroyed`, so the data-holding resources stand out. Destroyed or replaced still lists every resource.
+A destroy run (decision 35, `destroy-*`) lists its red flags one by one, but folds its amber destroys into one flag line, `▲ 24 resources destroyed`, so the data-holding resources stand out. Destroyed or replaced still lists every resource; an address too long for its line there is cut from the start at a `_` or `.`.
 
 A blank row follows the flags, where there are any.
 
@@ -191,7 +193,7 @@ A blank row follows the flags, where there are any.
 
 **The question.** After a blank row, the question and its keys (see Questions).
 
-**Round 2.** A second round asks again in the same run, with a summary of that round alone (decision 28, `done-*`). Its title, `round 2 of 2` bold · `data/etl planned again` · `against real outputs from data/stream`, takes the header's place; its line, totals, destroyed or replaced and units follow, and its flags where there are any. Its units column fits its own units. The question reads `Apply round 2 of k7f2 to acme-prod/production?`.
+**Round 2.** A second round asks again in the same run, with a summary of that round alone (decision 28, `done-*`). Its title, `round 2 of 2` bold · `data/etl planned again` · `against real outputs from data/stream`, takes the header's place; its line, totals, destroyed or replaced and units follow, and its flags where there are any. Its units column fits its own units. The question reads `Apply round 2 of k7f2 to acme-prod/production?`. Round 2 plans in the same flow, under round 1's line, with a live block of its own (`round2-plan-*`).
 
 ## Questions
 
@@ -203,13 +205,19 @@ A blank row follows the flags, where there are any.
 
 **What an answer leaves.** The key line erases. The question stays, with the answer faint two spaces after it: `Apply k7f2 to acme-prod/production?  approved 14:10`. Where that doesn't fit, the answer goes on the line below (`signin-52`). An approval given elsewhere (Claude Code's prompt, `terrace approve`, another `watch`) answers the question the same way.
 
+**Detach or cancel** (decision 19, `ctrlc-*`). Ctrl-C in a run's view puts a question in the key line's place, in the live block: `Detach from k7f2, or cancel it?` bold; under it, faint and wrapping, `detach leaves it running; cancel lets the 4 running units finish, and starts no more`; then `d detach   c cancel   esc back`. As at the approval question, Enter answers nothing. `c` answers it `cancelled 14:17`, the running units settle as they finish, and the run closes (`cancelled-*`). Esc brings the key line back. What `d` leaves on screen isn't drawn yet (Open for Lee, 7).
+
 **The sign-in** (decisions 21 and 28, `signin-*`). After `a`, when the run needs the click and the sign-in, a live block under the answered question:
 - `⠋` in the accent, then `waiting for your sign-in` yellow bold, and `code expires in 9m 40s` faint at the right edge, counting down each second
 - at column 3, in the normal ink, wrapping: `This apply replaces and destroys, so it needs the delete sign-in too: acme-prod-delete, with your MFA. Open the link and check, or enter, the code:`
 - the link at column 3, cyan, alone on its line: with the code in it where it fits (`https://device.sso.eu-west-1.amazonaws.com/?user_code=QRVM-XKTB`), and the base link where it doesn't, so it's never cut
 - the code at column 3, cyan, alone on its line
-- under the code, faint: `enter only a code shown here, never one from chat`
+- under the code, faint: `enter only a code shown here, never one from chat` (decision 36), on every sign-in; the `signin-*` frames show it
 - a blank row, then `r reject   d details   ctrl-c detach`
+
+**Once signed in** (`signin-done-*`), the block erases and one line settles in its place: `✓` green, then `signed in 14:11 · acme-prod-delete`. The apply follows.
+
+**When the code expires unused** (`signin-expired-*`), the block stays: `?` yellow bold in the spinner's place, `waiting for your sign-in` yellow bold, and `code expired 14:20` faint at the right edge; then, wrapping at column 3, `The code expired before anyone used it. Your click holds until the plan expires at 15:02.`; then `s sign in again   r reject   d details   ctrl-c detach`. `s` starts a new sign-in, with a new link and code.
 
 **Where the sign-in shows** (decision 36). Only in terrace's own views in the person's terminal: the run's view, `watch`, and `approve` run by the person. The link and code are never in anything returned to the agent, `--json` included, so the agent can't swap in a device sign-in of its own.
 
@@ -244,7 +252,15 @@ The close says only what the tools reported.
 
 **A run's end** (`done-*`). `✓` green at column 1, then `k7f2 done` bold and `2 rounds`, and the run's time faint at the right edge. Then the rows, as after a failure: `applied` with `24 units` and its totals, and `unchanged` with `16 units`, faint. Then next.
 
-Every run ends with a close: done, failed, and the endings no frame draws yet (see Open for Lee).
+**A run with one round** leaves the round out: `✓ u3k9 done`, then its rows (`one-round-*`).
+
+**The other endings.** Each is a close, then next. A close where nothing ran has no time at the right edge.
+- **A plan with no changes** (`plan-none-*`) prints no summary and asks nothing: `✓ b6m3 planned · no changes`, its time faint at the right edge, then `unchanged` with `40 units`. There's no next.
+- **A plan with changes** ends on its summary and the offer (decision 34, `plan-offer-*`): `Apply k7f2's plan to acme-prod/production?`, then `a apply   q done`, or `a apply, then sign in   q done` where the plan deletes or replaces.
+- **The offer withdrawn** (`plan-withdrawn-*`): the question answered `expired 15:02`, then `◷ k7f2 expired 15:02`, faint; `not applied` with `24 units` and its totals; `unchanged`. Next: `plan again to apply it`, then `terrace plan acme-prod/production`.
+- **A run that expired unapproved** (`expired-*`): the question answered `expired 12:21`, then `◷ h3w8 expired 12:21 · not approved`; `not applied`; `unchanged`. Next: `plan again and ask again`, then `terrace apply acme-shared/shared`.
+- **A run rejected** (decision 37, `rejected-*`): the question answered `rejected 14:10`, then `■ k7f2 rejected 14:10 by you`; `not applied`; `unchanged`. Next: `once it's changed, plan and ask again`, then `terrace apply acme-prod/production`.
+- **A run cancelled** (`cancelled-*`; `cancel-*` from `terrace cancel`): `■ k7f2 cancelled 14:17 by you · round 1 of 2`, its time at the right edge; `applied` with `14 units` and its totals; `didn't run` with `9 units · cancelled before they started`; `not reached` with `data/etl · cancelled before round 2`; `unchanged`. Next: `what applied, and its log`, then `terrace show k7f2`; and `plan what's left and ask again`, then `terrace apply acme-prod/production`.
 
 ## The full-screen views
 
@@ -256,7 +272,7 @@ Every run ends with a close: done, failed, and the endings no frame draws yet (s
 
 **Home (`terrace`; `home-*`).** Top to bottom:
 1. The header: ` terrace ─ ~/infra`, with `3 accounts · 63 units` on the right.
-2. From row 2, the runs going or waiting, a row each: the run's mark; its code bold at column 3; its verb and target from column 9; its state, lined up after the longest verb and target (`waits for your click and sign-in` yellow, then ` · ` and its flags counted by level, `✖1 ▲3`; or `agent · 4 of 6 planned` faint); and at the right edge, faint, `expires in 52m` or the time it's run. Below 90 columns, the state goes under the target. With no run going or waiting, this block is left out.
+2. From row 2, the runs going or waiting, a row each: the run's mark; its code bold at column 3; its verb and target from column 9; its state, lined up after the longest verb and target (`waits for your click and sign-in` yellow, then ` · ` and its flags counted by level, `✖1 ▲3`; or `agent · 4 of 6 planned` faint); and at the right edge, faint, `expires in 52m` or the time it's run. Below 90 columns, the state goes under the target. With no run going or waiting, this block is left out, and the columns start on row 2 (`home-idle-*`).
 3. A blank row, then the columns.
 4. Recent runs, where there's room.
 5. The logins, then a blank row and the key line.
@@ -281,9 +297,11 @@ Each column has a title, bold, and its rollup under it, faint, with its marks in
 
 A line's second part joins it where there's room, goes under it where there are rows, and goes where there are neither.
 
-**Recent runs** (decision 29). Where rows are spare under the columns (and under the unit under the cursor, where it sits below them), home shows recent runs: a blank row, `recent runs` bold, then the rows `terrace runs` prints in its one-line form (mark, code, verb, target, state, time and who; the changes too where the width has room), newest first. Runs going or waiting are in the block at the top and aren't repeated. The list is cut to the room it has, its last row saying `▼ 4 more`. It's left out where there's less room than a blank row, the title and two runs (decision 31). The columns take the rows their longest list in the whole tree needs, so recent runs don't move as the cursor does. Where they show, the column rules stop at the columns' foot.
+**While it finds the units** (`home-finding-*`), home shows what discovery has found so far. The header's right side reads `⠋ finding units · 41 so far`, or `⠋ 41 so far` short of room, the spinner in the accent and the words faint. A rollup still growing says so (`2 accounts so far`, `25 units so far`), and a folder still being read has `⠋` after its count (`data 3 units ⠋`).
 
-**The logins.** An account whose everyday credentials can delete in production carries `▲` yellow after its name here, as `accounts` explains (decision 30). `✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:`, `signed out; to sign in:` faint. Then the account's login command at column 3, cyan, alone on its line: `aws sso login --profile acme-shared`. Short of room the line reads `✓ 2 signed in   ✗ acme-shared signed out:`. With every account signed in, the line lists them and the command line goes.
+**Recent runs** (decision 29). Where rows are spare under the columns (and under the unit under the cursor, where it sits below them), home shows recent runs: a blank row, `recent runs` bold, then the rows `terrace runs` prints, newest first, in the form `runs` takes at that width (the one-line form at 108 and 173, the two-line form at 73, `home-idle-*`). Runs from before today follow today's: their start reads as an age (`3d ago`) and their state leaves out its clock time (`done · 3 units affected`), as `home-173x53` draws them. Runs going or waiting are in the block at the top and aren't repeated. The list is cut to the room it has, its last row saying `▼ 4 more`. It's left out where there's less room than a blank row, the title and two runs (decision 31). The columns take the rows their longest list in the whole tree needs, or the rows the unit under the cursor takes beside them with up to four of its changes, whichever is more, so recent runs don't move as the cursor does. Where they show, the column rules stop at the columns' foot.
+
+**The logins.** An account whose everyday credentials can delete in production carries `▲` yellow after its name here, as `accounts` explains (decision 30). `✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:`, `signed out; to sign in:` faint. Then the account's login command at column 3, cyan, alone on its line: `aws sso login --profile acme-shared`. Short of room the line reads `✓ 2 signed in   ✗ acme-shared signed out:`. With every account signed in, the line lists them and the command line goes (`home-signed-*`).
 
 **Home's keys.** `↑↓ move   ←→ out, in   ⏎ open   / find   s show   w watch   p plan   a apply   q quit`. Short of room, `p`, `a`, `w`, `s` and `←→` go first, in that order.
 
@@ -318,6 +336,10 @@ Below 70 columns, each old and new value stacks under its attribute's name: `- "
 
 Keys: `↑↓ scroll   esc back   n next resource   l log   a approve   q quit`. Short of room, `l`, `n` and `↑↓` go first. The breadcrumb's right side reads `resource 1 of 4 in api/database`, or `1 of 4`, or nothing. Short of room, the header's right side keeps only the code (`resource-138x15`).
 
+**The summary** (`show-summary-*`). The level `show <code>` opens at. The box, titled ` summary · k7f2 [24 units] `, holds the run's summary as the flow prints it, from the flags down; the view's header carries what the summary's header and line say. The cursor moves over the rows that open something: a flag or a destroyed resource opens the resource, a unit its changes. Keys: `↑↓ move   ⏎ open   l log   a approve   q quit`. The breadcrumbs read `k7f2 › summary`.
+
+**The log** (`show-log-*`; `show <code> --log`, or `l` at any level). The header reads `show k7f2 log`, and the box ` log · k7f2 [40 units] `. It holds each unit's log in run order: the unit's name bold, the time it started faint at the right edge, then its lines verbatim behind a faint `┃`, wrapping with every character kept. Keys: `↑↓ scroll   n next unit   esc back   q quit`. The breadcrumbs read `k7f2 › log`, with `unit 1 of 40` or `1 of 40` on the right.
+
 **`a approve` in the drill-down** shows while the run waits for approval, and approves it as the question's `a` does.
 
 ## The lists
@@ -328,11 +350,11 @@ Keys: `↑↓ scroll   esc back   n next resource   l log   a approve   q quit`.
 3. From 70 columns, two lines: the mark, code, verb and target, with the start time at the right edge; then `state · who · changes` under the target (`runs-73`).
 4. Below 70, three lines: the mark, code and verb, with the start time at the right edge; the target at column 3; then `state · who · changes` at column 3 (`runs-52`).
 
-A blank row, then `7 runs today`, faint.
+A blank row, then `7 runs today`, faint. With none today (`runs-empty-*`): `no runs today`, faint, then at column 3 `last run k7f2 · apply acme-prod/production · ✓ done 19h ago`, the code bold and `last run` faint, wrapping as whole groups.
 
 **Accounts (`accounts-*`).** A row per account: `✓` green or `✗` red; the account bold at column 3; its id faint; `signed in · 6h 49m left` in the normal ink, or `signed out · expired 13:02` red; then its environment and, faint, `40 units`, where they fit. Under a signed-out account: `to sign in:` faint at column 3, then its login command at column 5, cyan, alone on its line. Below 70 columns, the id goes to the right edge of the account's row, and `state · environment · units` goes under it at column 3.
 
-**The delete sign-in and write access** (decision 30). Under each account, at column 3, a row for its delete sign-in: `delete sign-in  acme-prod-delete` with `set up` faint, or `not set up` yellow and, at column 5 under it, cyan, what to add to the AWS config. It's read from the AWS config and never starts a sign-in. Above the accounts, for each production-tier account whose everyday credentials can delete, a `▲` yellow line: `acme-prod: your everyday credentials can delete here, so the agent could delete without your sign-in`, then, faint, `give them read-only and an apply role that can't delete in production`. terrace checks by asking AWS whether the everyday role is allowed a few delete actions: read-only, at most once a day, the answer kept until then. Where it isn't allowed to ask, the line reads `acme-prod: can't check whether your everyday credentials can delete`, faint. The warning informs and never blocks a run. Not drawn yet.
+**The delete sign-in and write access** (decision 30, `accounts-delete-*`). Under each account, at column 3, a row for its delete sign-in: `delete sign-in` faint, `acme-prod-delete`, then `set up` faint, or `not set up` yellow. Under one not set up, `to set it up, add to ~/.aws/config:` faint at column 3, then the profile at column 5, cyan, a line each: `[profile acme-shared-delete]`, `sso_session = acme`, `sso_account_id = 777788889999`, `sso_role_name = DeleteAccess`. It's read from the AWS config and never starts a sign-in. Above the accounts, for each production-tier account whose everyday credentials can delete, a `▲` yellow line: `acme-prod: your everyday credentials can delete here, so the agent could delete without your sign-in`, then, faint, `give them read-only and an apply role that can't delete in production`. terrace checks by asking AWS whether the everyday role is allowed a few delete actions: read-only, at most once a day, the answer kept until then. Where it isn't allowed to ask, the line reads `acme-shared: can't check whether your everyday credentials can delete`, faint, behind a cyan `·`. The warning informs and never blocks a run.
 
 ## Text outside the terminal
 
@@ -387,52 +409,52 @@ The agent's read follows it in chat, labelled as its own (`My read, as the agent
 
 ## Per command
 
-Every command in `docs/design.md` §4.7. "Not drawn" means no frame holds it yet; its form here follows the look, and Open for Lee asks how to settle it.
+Every command in `docs/design.md` §4.7, and the frames that draw it.
 
 | Command | How it draws | Frames | `--json` |
 |---|---|---|---|
-| `terrace` | full screen: home, and search behind `/` | `home-*`, `search-*` | — |
-| `plan <target>` | in the flow: the run live, then the summary and the close | `plan-*` for its live block; its close not drawn | starts the run, returns its code |
-| `apply <target>` | in the flow: plan live, summary, question, sign-in, apply live, rounds, close | `plan-*`, `summary-*`, `summary-click-*`, `signin-*`, `apply-*`, `done-*`, `failure-*` | starts the run, returns its code; the run waits for approval |
-| `destroy <target>` | in the flow, as apply | as apply; not drawn as a destroy | as apply |
-| `output <target>` | a list | not drawn | the outputs |
-| `watch [code]` | in the flow: the run as `apply` draws it; with none going, it waits | as apply, and `idle-*` | — |
+| `terrace` | full screen: home, and search behind `/` | `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*` | — |
+| `plan <target>` | in the flow: the run live, then the summary and the offer, or the close | `plan-*` for its live block; `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*` | starts the run, returns its code |
+| `apply <target>` | in the flow: plan live, summary, question, sign-in, apply live, rounds, close | `plan-*`, `summary-*`, `summary-click-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `apply-*`, `round2-plan-*`, `done-*`, `one-round-*`, `failure-*`, `expired-*`, `rejected-*`, `ctrlc-*`, `cancelled-*`, `short-*`, `run-*`; with no approval, `apply-free-*` | starts the run, returns its code; the run waits for approval |
+| `destroy <target>` | in the flow, as apply | `destroy-*`, then as apply | as apply |
+| `output <target>` | a list | `output-*` | the outputs |
+| `watch [code]` | in the flow: the run as `apply` draws it; with none going, it waits | as apply, `watch-join-*`, and `idle-*` | — |
 | `wait <code>` | the agent's; draws nothing | — | blocks until the run ends or needs approval |
-| `show <code> [unit \| address] [--log]` | full screen: the drill-down | `unit-*`, `resource-*`; its summary level and log not drawn | the summary, or one unit's changes |
-| `runs` | a list | `runs-*` | the same runs |
-| `note <code> "…"` | the agent's; one line | not drawn | — |
-| `approve <code>` | a question, in the flow | not drawn | blocked |
-| `cancel <code>` | the run's close | not drawn | the same |
-| `accounts` | a list | `accounts-*` | the same accounts |
-| `ls [path]` | a list | not drawn | the same units |
+| `show <code> [unit \| address] [--log]` | full screen: the drill-down | `show-summary-*`, `unit-*`, `resource-*`, `show-log-*` | the summary, or one unit's changes |
+| `runs` | a list | `runs-*`, `runs-empty-*` | the same runs |
+| `note <code> "…"` | the agent's; one line | `note-*` | — |
+| `approve <code>` | a question, in the flow | `approve-*`; to the agent, `approved-click-*`, `approved-signin-*` | blocked |
+| `cancel <code>` | the run's close | `cancel-*` | the same |
+| `accounts` | a list | `accounts-*`, `accounts-delete-*` | the same accounts |
+| `ls [path]` | a list | `ls-*` | the same units |
 
 **`terrace`.** Home, full screen (see The full-screen views). `⏎` and `→` open, `←` goes out, `/` searches. `s` opens `show` for the run that holds what's under the cursor, `w` follows it, and `p` and `a` start a plan or an apply of what's under the cursor, which then draws in the flow.
 
-**`plan <target>`.** The header (`plan acme-prod/production`), a blank row, then `started 14:00 by you · tier production · 40 units`, and the live block as `plan-*` draws it, units with changes settling above. When planning ends, the summary prints. A plan with changes, in a terminal, then offers to apply its own saved plan (decision 34): `Apply k7f2's plan to acme-prod/production?` with `a apply` and `q done`, no default. The approval is the tier's, as for `apply`: pressing `a` is the click, and a plan that deletes or replaces goes on to the sign-in. It applies the plan files the summary came from, with no second plan. The offer lasts until the plan expires; after that it's withdrawn, and next says to plan again. A plan with no changes asks nothing, and closes with `✓ k7f2 planned`. A plan started with `--json` never asks; `watch` on it shows the offer, since the person watching is who'd approve it. Not drawn yet.
+**`plan <target>`.** The header (`plan acme-prod/production`), a blank row, then `started 14:00 by you · tier production · 40 units`, and the live block as `plan-*` draws it, units with changes settling above. When planning ends, the summary prints. A plan with changes, in a terminal, then offers to apply its own saved plan (decision 34): `Apply k7f2's plan to acme-prod/production?` with `a apply` and `q done`, no default. The approval is the tier's, as for `apply`: pressing `a` is the click, and a plan that deletes or replaces goes on to the sign-in, its key reading `a apply, then sign in`. It applies the plan files the summary came from, with no second plan. The offer lasts until the plan expires; after that it's withdrawn, and next says to plan again. A plan with no changes asks nothing, prints no summary, and closes with `✓ b6m3 planned · no changes`. A plan started with `--json` never asks; `watch` on it shows the offer, since the person watching is who'd approve it. The closes are under The close (`plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`).
 
-**`apply <target>`** in a tier that needs a human: the plan as above, then the summary and the question, the sign-in where the plan deletes or replaces, then the apply. The apply opens on `approved 14:11 · round 1 of 2 · 24 units to apply · 16 unchanged`, the unchanged part faint, then its live block, as `apply-*` draws it. A run with one round leaves the round out. Rounds after the first ask again in the same flow (`done-*`). The close follows: `done-*` or `failure-*`. In a tier that allows it, there's no plan phase and no question: Terragrunt plans as it applies (`docs/design.md` §7), and units settle as they apply (not drawn).
+**`apply <target>`** in a tier that needs a human: the plan as above, then the summary and the question, the sign-in where the plan deletes or replaces, then the apply. The apply opens on `approved 14:11 · round 1 of 2 · 24 units to apply · 16 unchanged`, the unchanged part faint, then its live block, as `apply-*` draws it. A run with one round leaves the round out. Rounds after the first ask again in the same flow (`done-*`). The close follows: `done-*` or `failure-*`. In a tier that allows it, there's no plan phase and no question: Terragrunt plans as it applies (`docs/design.md` §7), and units settle as they apply (`apply-free-*`). A unit with changes settles as `✓`; one with none folds into `= 5 no changes`, as in a plan, and counts as applied, since nothing knows it has no changes until it has run.
 
-**`destroy <target>`.** As apply, with the verb `destroy`, and its summary's amber destroys folded into one line (decision 35). Any destroy in a human tier needs the click and the sign-in (decision 20).
+**`destroy <target>`.** As apply, with the verb `destroy`, and its summary's amber destroys folded into one line (decision 35, `destroy-*`). Any destroy in a human tier needs the click and the sign-in (decision 20). The question reads `Destroy acme-staging/staging/data with r6d9?`.
 
-**`output <target>`** (not drawn). A list that prints and exits: a unit at a time, its name bold, then each output's name and value faint, masked values as `(sensitive)`.
+**`output <target>`** (`output-*`). A list that prints and exits, its header naming the target with the region on the right: a unit at a time, its name bold, then each output's name in the normal ink at column 3 and its value faint, lined up after the longest name and wrapping under itself after a `.`, `:` or `/`. Below 70 columns the value goes under its name at column 5. A masked value reads `(sensitive)`, yellow.
 
-**`watch [code]`.** Follows a run as its starter's terminal draws it, from its header on, with every line settled so far. With no code (decision 33), it follows the run waiting for approval, else the newest running; when that run ends, or with none going, it waits for the next run in the repo, until Ctrl-C: `⠋ waiting for the next run in ~/infra`, the waiting time faint at the right edge, then `last run k7f2 · apply acme-prod/production · ✓ done 14:26` at column 3, and the key line `ctrl-c stop` (`idle-*`). Its keys answer the run's questions as `apply`'s do.
+**`watch [code]`.** Follows a run as its starter's terminal draws it, from its header on, with every line settled so far. With no code (decision 33), it follows the run waiting for approval, else the newest running; when that run ends, or with none going, it waits for the next run in the repo, until Ctrl-C: `⠋ waiting for the next run in ~/infra`, the waiting time faint at the right edge, then `last run k7f2 · apply acme-prod/production · ✓ done 14:26` at column 3, and the key line `ctrl-c stop` (`idle-*`). Its keys answer the run's questions as `apply`'s do. Joining a run mid-apply (`watch-join-*`), it prints every line settled so far, then the live block. Each phase of a run opens on the run's header, as the signed-off frames draw each: the plan, the summary, the apply; round 2 opens on its title (`run-*` is one run from its plan to its close).
 
 **`wait <code>`.** The agent's. With `--json` it returns the run's state and summary when the run ends or needs approval. It draws nothing.
 
-**`show <code>`.** The drill-down, opened at the summary; `show <code> <unit>` opens at the unit, `show <code> <address>` at the resource, and `show <code> --log` at the log. After an apply it adds each unit's result, time and failure, and anything left unapplied. Not a terminal: the level as lines (see Scope).
+**`show <code>`.** The drill-down, opened at the summary; `show <code> <unit>` opens at the unit, `show <code> <address>` at the resource, and `show <code> --log` at the log (`show-summary-*`, `show-log-*`). After an apply it adds each unit's result, time and failure, and anything left unapplied. Not a terminal: the level as lines (see Scope).
 
 **`runs`** and **`accounts`.** As under The lists.
 
-**`note <code> "…"`.** The agent's. It prints one line saying the note is attached. The note shows in `watch` and at approval, labelled as the agent's.
+**`note <code> "…"`** (`note-*`). The agent's. It prints one line saying the note is attached: `✓ note attached to k7f2 at 14:04 · it shows in watch and at approval`, the second part faint, wrapping as a whole. The note shows in `watch` and at approval, labelled as the agent's.
 
-**`approve <code>`** (not drawn). Run by a person in a terminal, it prints the run's summary and asks the question, then follows to the sign-in where one is needed. Run by the agent, it's refused unless Claude Code's prompt passed it (decision 20). After a Yes on that prompt, a click-only run is approved; a run that needs the sign-in returns to the agent `approved; waiting for the delete sign-in in Lee's terminal: terrace watch k7f2`, never the link or code (decision 36).
+**`approve <code>`** (`approve-*`). Run by a person in a terminal, it prints the run's summary under the run's own header and asks the question, then follows to the sign-in where one is needed. After a click-only approval it ends on next: `follow the apply`, then `terrace watch u3k9`. Run by the agent, it's refused unless Claude Code's prompt passed it (decision 20). After a Yes on that prompt, it returns to the agent `approved; u3k9 is applying: terrace watch u3k9` for a click-only run (`approved-click-*`), and `approved; waiting for the delete sign-in in the user's terminal: terrace watch k7f2` for a run that needs the sign-in (`approved-signin-*`), never the link or code (decision 36). The `approved-*` frames picture the agent's Bash call in Claude Code, which draws it, so they aren't golden frames.
 
-**`cancel <code>`** (not drawn). Prints the run's close with `■`: `k7f2 cancelled`, then what applied, what didn't run and what wasn't reached, as a failed run's close has them.
+**`cancel <code>`** (`cancel-*`). Its header reads `cancel k7f2`, with the run's verb and target on the right. Once the run's running units finish, it prints the run's close with `■`, as under The close.
 
-**`ls [path]`** (not drawn). A list that prints and exits: the folder tree under the path, as search draws it with no query (accounts, folders and units, with tier, last apply and flags), every folder open.
+**`ls [path]`** (`ls-*`). A list that prints and exits, `~/infra · 63 units` on the header's right: the folder tree under the path, as search draws it with no query, every folder open. Under faint headings `target`, `tier` and `applied`: each account bold with its tier and rollup; each folder with its count and drift; each unit with its tier, its last apply and the run that applied it, faint, then `▲ drift`, a run that holds it (`? k7f2 +1 ~2 ±1`, `⠋ planning in m3q9`) and `◌ excluded`. It takes search's forms at each width.
 
-**The flags** `--with-deps`, `--local` and `--affected` (not drawn) are named on the run's start line after its tier.
+**The flags** `--with-deps`, `--local` and `--affected` are named on the run's start line after its tier (`apply-free-*`). With `--with-deps`, a unit outside the target is named from the folder the run's units share, as every unit then is: `platform/vpc` in a run of `acme-staging/staging/api`.
 
 ## The output seam
 
@@ -517,7 +539,7 @@ A flow view wider than 120 is judged at 120. What the design draws on purpose th
 
 **Review tapes.** Each build slice records review tapes into `demo/out/review/<tape>/` at the sizes it changes (52, 73, 108 and 138 for the flow; 52×30 to 173×53 for full screen), looks at every frame, fixes what reads wrong, and shows Lee the screenshots before review. `demo/out/` is never committed. Art goes to `art/` and is committed with the change it shows.
 
-**The Paper page.** "FINAL · terminal look · signed off 2026-11-17" in the Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`) holds all 72 frames. PNG exports of its frames are made when the build needs them, not ahead.
+**The Paper pages.** "FINAL · terminal look · signed off 2026-11-17" in the Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`) holds round three's 72 frames. "round 4 · the remaining screens", after it, holds round four's 100 frames and the nine round-three frames that changed, until Lee signs them off and they join the FINAL page. PNG exports of its frames are made when the build needs them, not ahead.
 
 ## Out of scope
 
@@ -539,10 +561,10 @@ The slices go in order as a stack of PRs, at spec level; the milestone plan come
 
 1. **The seam.** The run's events and their payloads, the queries, and the answers, written to and read from the run record. `--json` is built from them; its compact summary joins it in slice 4. A fake run plays the k7f2 and h3w8 worlds as fixed events, which every later slice draws from.
 2. **The demo world and tapes,** beside slice 1: `world.sh`, `profile.sh`, `look.tape`, the record, finalize and review scripts, and the tapes, recording whatever terrace draws so far.
-3. **The in-flow renderer and its live region:** colour depths, the accent's shades and the background query; the width forms; every flow element (header, rows, change items, rollups, progress, running units, the failure and its error, the close and next); the live region writer; plain output; the virtual terminal and the golden-frame harness. Its frames: `plan-*`, `apply-*`, `failure-*`, `idle-*`.
-4. **The summary and questions:** the summary, the question and its keys, answers, the sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `summary-*`, `summary-click-*`, `signin-*`, `done-*`, and the text goldens.
-5. **The full-screen views:** home with its recent runs, search, the drill-down at all three levels and the log, the band, and the capture tool with its fixtures. Its frames: `home-*`, `search-*`, `unit-*`, `resource-*`.
-6. **The lists:** `runs`, `accounts`, `ls` and `output`, with `cancel`'s and `note`'s lines. Its frames: `runs-*`, `accounts-*`.
+3. **The in-flow renderer and its live region:** colour depths, the accent's shades and the background query; the width forms; every flow element (header, rows, change items, rollups, progress, running units, the failure and its error, the close and next); the live region writer; plain output; the virtual terminal and the golden-frame harness. Its frames: `plan-*`, `apply-*`, `apply-free-*`, `round2-plan-*`, `short-*`, `ctrlc-*`, `failure-*`, `idle-*`, `watch-join-*`.
+4. **The summary and questions:** the summary, the question and its keys, answers, the sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `summary-*`, `summary-click-*`, `destroy-*`, `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `done-*`, `one-round-*`, `expired-*`, `rejected-*`, `cancelled-*`, `run-*`, `approve-*`, and the text goldens with `approved-*`.
+5. **The full-screen views:** home with its recent runs, search, the drill-down at all three levels and the log, the band, and the capture tool with its fixtures. Its frames: `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*`, `show-summary-*`, `unit-*`, `resource-*`, `show-log-*`.
+6. **The lists:** `runs`, `accounts`, `ls` and `output`, with `cancel`'s and `note`'s lines. Its frames: `runs-*`, `runs-empty-*`, `accounts-*`, `accounts-delete-*`, `ls-*`, `output-*`, `cancel-*`, `note-*`.
 
 Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parallel once 3 lands. Home's recent runs take their rows from slice 6, so that part of slice 5 lands after 6. The last slice puts the art in the README.
 
@@ -550,15 +572,10 @@ Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parall
 
 Each is Lee's to settle, one at a time, with a recommendation.
 
-1. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
-    - `plan`'s close; `destroy`; an apply in a tier that allows it; the flags `--with-deps`, `--local` and `--affected` on the start line
-    - the sign-in once signed in (recommended: `✓ signed in 14:11 · acme-prod-delete` settles in the block's place) and once its code expires
-    - a run that expires, is rejected or is cancelled, each with its close
-    - the detach-or-cancel question on Ctrl-C
-    - round 2 planning; a run with one round; the live block on a short terminal
-    - `watch` joining a run mid-apply, and one continuous run from plan to close: whether the apply repeats the header
-    - home with no run going, while it finds the units, and with every account signed in
-    - `show`'s summary level and the log view
-    - `ls`, `output`, `approve`, `cancel` and `note`
-    - `runs` with no runs today
-    - `accounts` and home's logins with the delete sign-in and the write warning (decision 30)
+1. **A run's header in one continuous flow.** Each phase opens on the run's header, as each signed-off frame draws its phase (`run-*`, `watch-join-*`), so the summary and the apply each repeat it. Recommended: keep it, so a phase scrolled to reads whole. The other way, the header prints once and the summary opens on its line.
+2. **What cancel does to running units.** Drawn: they finish what they started and no more start (`ctrlc-*`, `cancelled-*`, `cancel-*`), so `terrace cancel` waits for them. Recommended: keep it, since stopping OpenTofu mid-apply can leave a lock held and a resource half made. The other way stops them at once.
+3. **The sign-in's code expiring.** Drawn: the click holds until the plan expires, and `s` starts a new sign-in (`signin-expired-*`). Recommended: keep it. The other way, the run ends as rejected.
+4. **What `approve` calls the person, to the agent.** decision 36 says "Lee's terminal", and terrace doesn't know names. Drawn: `the user's terminal`, the agent's own word for the person (`approved-signin-*`).
+5. **How far back home's recent runs reach.** Drawn: past today, as ages (`home-173x53`), while `runs` keeps to today. Recommended: keep it, so the rows aren't empty the morning after.
+6. **Which accounts the write-access check covers.** decision 30 says production-tier; drawn on acme-shared too, whose tier needs the click (`accounts-delete-*`). Recommended: every tier where a human approves, since that's where the gate holds.
+7. **What detaching leaves on screen.** Not drawn: `d` at the Ctrl-C question (`ctrlc-*`) leaves the run going, and the spec doesn't say what the view prints as it lets go. Recommended: the live block clears to one line, `k7f2 still running · detached 14:17` faint, then a `next` item with `terrace watch k7f2`, as a run with no terminal ends.

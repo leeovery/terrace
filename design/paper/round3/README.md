@@ -91,4 +91,54 @@ termgrid's `Round` takes each frame's theme, so the Dayfox row is drawn in the s
 
 All 72 artboards are drawn from the jobs: the READ ME, 68 frames on Nordfox and 3 on Dayfox, laid out one row a screen, widths left to right. Each was checked row by row against its `rows.txt` with the tree summary, and by screenshot. Every row matched as drawn; none needed replacing. Signed off by Lee on 17 November 2026, with the defaults the frames draw (decision log 28). The page is renamed "FINAL · terminal look · signed off 2026-11-17", and rounds one and two are marked superseded. `round3.py` is the generator of record: a change to the look starts there, and its `frames/` are the golden frames the build is held to.
 
-Changed since sign-off, in `round3.py`, not yet redrawn in Paper: the search tree's fold says `4 more folders` (decision 32), in `search-52x30`, `search-73x36`, `search-108x24` and `search-173x53`. They're redrawn with the next batch of frames.
+Changed since sign-off, in `round3.py`: the search tree's fold says `4 more folders` (decision 32), in `search-52x30`, `search-73x36`, `search-108x24` and `search-173x53`, `home-173x53` shows recent runs (decisions 29 and 31), and the sign-in shows decision 36's line, `enter only a code shown here, never one from chat`, under its code, in `signin-52`, `signin-73`, `signin-108` and `signin-138`. All nine are drawn again on round 4's page, and join the FINAL page when Lee signs them off.
+
+## Round 4 · the remaining screens
+
+Paper: the same file, page "round 4 · the remaining screens" (`p-4-0`), after the FINAL page and before the superseded rounds. `python3 round3.py --round4 p-4-0 01M7JK4QYZ5RHAEYQ5N69YTJ1B` writes its jobs to `../round4/jobs/`, numbered in `INDEX.txt`, with `BRIEF.md`; without `--round4` the ids are the FINAL page's, as before. Every run writes round 4's frames, chunks and preview to `../round4/` as well as every frame to `frames/`.
+
+Every screen `design/terminal-ui.md` describes that round three didn't draw, in the signed-off look and round three's world, drawn by `round3.py` beside the signed-off screens, which come out byte for byte as before (the nine changed frames apart). Its READ ME artboard lists the rows and the decision each shows, and what the round settles for Lee to check.
+
+| Row | Screen | Frames | Sizes |
+|---|---|---|---|
+| 1 | a plan's close, the offer | `plan-offer-*` | 52, 73, 108 |
+| 2 | a plan with no changes | `plan-none-*` | the same |
+| 3 | the offer withdrawn | `plan-withdrawn-*` | the same |
+| 4 | a destroy | `destroy-*` | the same |
+| 5 | an apply that needs no approval, with `--with-deps --local --affected` | `apply-free-*` | the same |
+| 6 | the sign-in, only a code shown here: round three's, changed | `signin-*` | 52, 73, 108, 138 |
+| 7 | signed in | `signin-done-*` | the same |
+| 8 | the sign-in's code expired | `signin-expired-*` | the same |
+| 9 | a run expired | `expired-*` | the same |
+| 10 | a run rejected | `rejected-*` | the same |
+| 11 | Ctrl-C, detach or cancel | `ctrlc-*` | the same |
+| 12 | a run cancelled | `cancelled-*` | the same |
+| 13 | round 2 planning | `round2-plan-*` | the same |
+| 14 | a run with one round | `one-round-*` | the same |
+| 15 | the live block, short of rows | `short-*` | 138×15, 73×11, 73×10, 52×14, 52×10 |
+| 16 | watch joining mid-apply | `watch-join-*` | 52, 73, 108 |
+| 17 | one run, plan to close | `run-*` | the same |
+| 18 | home, no run going | `home-idle-*` | 52×30, 73×36, 108×24, 138×15, 173×53 |
+| 19 | home, finding units | `home-finding-*` | the same |
+| 20 | home, every account signed in | `home-signed-*` | the same |
+| 21 | home 173×53, with recent runs | `home-173x53` | 173×53 |
+| 22 | search, folding into folders | `search-*` | 52×30, 73×36, 108×24, 173×53 |
+| 23 | accounts, the delete sign-in | `accounts-delete-*` | 52, 73, 108 |
+| 24 | drill-down, the summary | `show-summary-*` | 52×30, 73×36, 108×24, 138×15 |
+| 25 | drill-down, the log | `show-log-*` | the same |
+| 26 | ls | `ls-*` | 52, 73, 108 |
+| 27 | output | `output-*` | the same |
+| 28 | cancel | `cancel-*` | the same |
+| 29 | note | `note-*` | the same |
+| 30 | approve, in a terminal | `approve-*` | the same |
+| 31 | approve's answer to the agent, click only | `approved-click-*` | the same |
+| 32 | approve's answer to the agent, with the sign-in | `approved-signin-*` | the same |
+| 33 | runs, none today | `runs-empty-*` | the same |
+
+Views in the flow are drawn at 52, 73 and 108: at 138 they draw as at 120, so a 138 frame would only be a wider 120. Round three's `signin-*` keep their four widths, 138 among them, as on the FINAL page. The text frames for the agent aren't capped, so `round3.py` draws them at 138 too and keeps that frame only where its lines differ from 108's; none do. `note-108` and `approved-click-108` print one short line, which the sweep would call a wasted third: `ON_PURPOSE` lists them, and `check` fails if either stops drawing so.
+
+**The world, carried on.** k7f2 is done at 14:26. p2g7 is Lee's apply of `acme-staging/staging/api` at 14:36, in staging, which applies without approval. b6m3 is Lee's plan of `acme-prod/production` at 14:45, with nothing left to change. r6d9 is the agent's destroy of `acme-staging/staging/data`, planned at 15:06, where a destroy needs the click and the sign-in. The offer, the rejection, the cancel and the sign-in's states are k7f2 going other ways, as the failure is; u3k9 is the morning's click-only apply, and h3w8 the run that expired. Home with no run going is at 14:31; home finding the units is at 14:10.
+
+**The text check.** The tree summary's structure check counts rows and runs but passes a retyped character: one drawing agent wrote `15.02` for `15:02` and caught it only by eye. `../round4/check_text.py <frame> <tree.json>` holds every run of text in every row to its chunk, from `get_tree_summary` at depth 6 saved as JSON. The summary shows a Text node's first 60 characters, so a run longer than that is checked that far.
+
+**In Paper.** All 110 artboards are drawn from the jobs: the READ ME, 100 new frames and the nine changed ones, one row a screen, widths left to right, each at its job line's place. Every frame passed the structure check and `check_text.py`, and was looked at by screenshot. One row needed replacing, the `15.02` above; every other row matched as drawn. A frame's tree summary past about 46,000 characters is cut short by the tool's output limit, so `run-52`'s last chunk was checked on its own with `get_tree_summary` on that chunk. None of round 4 is signed off yet: its frames join the FINAL page when Lee signs them off.
