@@ -231,11 +231,13 @@ type Question struct {
 // IsZero reports whether q is no question.
 func (q Question) IsZero() bool { return q == Question{} }
 
-// Host is a machine a run's process runs on: its name, and the boot it's in
-// where the system says, which a restart changes.
+// Host is the machine a run's process runs on, and the boot it's in, which a
+// restart changes. Only the boot decides anything, whether the run's process
+// can still be alive; the name and the machine's id are for people to read.
 type Host struct {
-	Name string `json:"name"`
-	Boot string `json:"boot,omitempty"`
+	Name    string `json:"name"`
+	Machine string `json:"machine,omitempty"`
+	Boot    string `json:"boot"`
 }
 
 // Step is a next step: what it's for, and the command that takes it, with

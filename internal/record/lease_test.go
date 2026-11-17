@@ -2,6 +2,7 @@ package record_test
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -46,7 +47,7 @@ func kill(t *testing.T, cmd *exec.Cmd) {
 // is given up at once.
 func deadRun(t *testing.T, s *record.Store) *record.Run {
 	t.Helper()
-	run, lease, err := s.Start(apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func deadRun(t *testing.T, s *record.Store) *record.Run {
 // with what it was doing, and an apply of its units is no longer refused.
 func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,13 +91,13 @@ func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 // cancel landed.
 func TestADeadCancellingRunSaysWhatItWasDoing(t *testing.T) {
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	appendAll(t, run, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
 	approve(t, run, q1)
-	if _, err := run.Cancel(seam.ByYou, seam.ViaTerminal); err != nil {
+	if _, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
 		t.Fatal(err)
 	}
 	if err := lease.Close(); err != nil {
@@ -130,7 +131,7 @@ func TestARunIsClosedAsFailedOnce(t *testing.T) {
 
 	stateOf(t, run)
 	stateOf(t, run)
-	if _, err := s.List(); err != nil {
+	if _, err := s.List(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -151,7 +152,7 @@ func TestSeveralReadersCloseADeadRunOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		wg.Go(func() {
-			if _, err := reader.State(); err != nil {
+			if _, err := reader.State(t.Context()); err != nil {
 				t.Errorf("State() error = %v", err)
 			}
 		})
@@ -186,7 +187,7 @@ func TestProbesDontCollide(t *testing.T) {
 func TestAToolLeftRunningCantKeepADeadRunAlive(t *testing.T) {
 	stateDir := t.TempDir()
 	s := openStoreIn(t, stateDir, newClock())
-	run, lease, err := s.Start(apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,17 +217,59 @@ func TestAToolLeftRunningCantKeepADeadRunAlive(t *testing.T) {
 	}
 }
 
-func TestAdoptRefusesAnFdThatIsntTheRunsLease(t *testing.T) {
-	s := openStore(t, newClock())
-	run := startRun(t, s, apply(api))
-	other, err := os.Open(filepath.Join(run.Dir(), "events.jsonl"))
+// Adopt takes up the run's lease alone, held: an fd on another file, on the
+// lease another holds, or on a lease no process holds, is refused.
+func TestAdoptRefusesAnFdThatIsntTheRunsLeaseHeld(t *testing.T) {
+	tests := []struct {
+		name  string
+		file  string
+		lease func(*testing.T, *record.Store) *record.Run
+	}{
+		{"the events file", "events.jsonl", func(t *testing.T, s *record.Store) *record.Run {
+			t.Helper()
+			return startRun(t, s, apply(api))
+		}},
+		{"the lease another holds", "live.lock", func(t *testing.T, s *record.Store) *record.Run {
+			t.Helper()
+			return startRun(t, s, apply(api))
+		}},
+		{"the lease no process holds", "live.lock", deadRun},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openStore(t, newClock())
+			run := tt.lease(t, s)
+			other, err := os.OpenFile(filepath.Join(run.Dir(), tt.file), os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = other.Close() }()
+
+			if _, err := s.Adopt(run.Code(), other.Fd()); err == nil {
+				t.Errorf("Adopt() of an fd on %s error = nil, want it refused", tt.name)
+			}
+		})
+	}
+}
+
+// A wait for a run's lock ends when its context does.
+func TestAWaitForARunsLockEndsWithItsContext(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	holder, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = other.Close() }()
+	defer func() { _ = holder.Close() }()
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stop()
 
-	if _, err := s.Adopt(run.Code(), other.Fd()); err == nil {
-		t.Error("Adopt() of the events file's fd error = nil, want it refused")
+	_, _, err = run.Append(ctx, seam.NoteAttached{Text: "waits"})
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Append() while another holds the run's lock error = %v, want the context's deadline", err)
 	}
 }
 
@@ -238,7 +281,7 @@ func TestTheRunsOwnProcessNeverProbesItsLease(t *testing.T) {
 		t.Skip("root reads a file whatever its mode")
 	}
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,41 +290,50 @@ func TestTheRunsOwnProcessNeverProbesItsLease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := run.State(); err != nil {
+	if _, err := run.State(t.Context()); err != nil {
 		t.Errorf("State() in the run's own process error = %v, want its lease never probed", err)
 	}
 
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run.State(); !errors.Is(err, os.ErrPermission) {
+	if _, err := run.State(t.Context()); !errors.Is(err, os.ErrPermission) {
 		t.Errorf("State() in another process error = %v, want the unreadable lease's", err)
 	}
 }
 
-// 4.6.6: only a run's own host can tell its process has gone. A run on
-// another host reads as live, whatever its lease here says, and refuses an
-// overlapping run, naming its host.
-func TestARunOnAnotherHostReadsAsLive(t *testing.T) {
+// 4.6.6: a run is judged by its boot alone, never by the name its machine
+// went by, which a network can change under it: in the same boot, a run
+// whose lease is held is live, and one whose lease is free is gone.
+func TestARunIsJudgedByItsBootNotItsMachinesName(t *testing.T) {
 	stateDir, clk := t.TempDir(), newClock()
-	there, err := record.Open(record.Config{Dir: stateDir, Identity: identity, Now: clk.Now, Host: seam.Host{Name: "build-02"}})
-	if err != nil {
-		t.Fatal(err)
+	renamed := here
+	renamed.Name = "build-01.local"
+	open := func(host seam.Host) *record.Store {
+		s, err := record.Open(record.Config{Dir: stateDir, Identity: identity, Now: clk.Now, Host: host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
 	}
-	run := deadRun(t, there)
-	here := openStoreIn(t, stateDir, clk)
-	theirs, err := here.Run(run.Code())
-	if err != nil {
-		t.Fatal(err)
-	}
+	live := startRun(t, open(renamed), apply(etl))
+	dead := deadRun(t, open(renamed))
+	s := open(here)
 
-	if got := stateOf(t, theirs).State; got != seam.StatePlanning {
-		t.Errorf("another host's run, its lease free here, is %s, want planning", got)
-	}
-	_, _, err = here.Start(apply(api), record.Facts{})
-	overlap, ok := errors.AsType[*record.OverlapError](err)
-	if !ok || overlap.Run.Code != run.Code() || overlap.Host != "build-02" {
-		t.Errorf("Start() over another host's run error = %v, want an overlap naming %s on build-02", err, run.Code())
+	for _, tc := range []struct {
+		run  *record.Run
+		want seam.State
+	}{
+		{live, seam.StatePlanning},
+		{dead, seam.StateFailed},
+	} {
+		run, err := s.Run(tc.run.Code())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stateOf(t, run).State; got != tc.want {
+			t.Errorf("run %s, recorded under another name in this boot, is %s, want %s", run.Code(), got, tc.want)
+		}
 	}
 }
 

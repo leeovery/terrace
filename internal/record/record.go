@@ -82,8 +82,9 @@ type Config struct {
 	// NewCode draws a candidate code for a run, which the store gives it only
 	// where no kept run has it; nil draws one at random from crypto/rand.
 	NewCode func() (string, error)
-	// Host is the machine this process runs on; the zero Host is this one,
-	// as the system names it.
+	// Host is the machine this process runs on, as machine.This gives it,
+	// which runs started here record. Its Boot is needed: a run whose boot
+	// isn't this one has lost its process (4.6.6).
 	Host seam.Host
 }
 
@@ -97,10 +98,20 @@ type Store struct {
 
 // Open opens the repo's records, making its folder where there's none, and
 // tightening the folders to the user alone where it finds them looser
-// (10.3.1).
-func Open(cfg Config) (*Store, error) {
-	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() {
-		return nil, errors.New("open run records: a state folder and the repo's identity are needed")
+// (10.3.1). The state folder must be on a local disk, as a lock is trusted
+// on one alone: elsewhere, its error is a *NotLocalError.
+func Open(cfg Config) (*Store, error) { return open(cfg, fileSystemOf) }
+
+func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store, error) {
+	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() || cfg.Host.Boot == "" {
+		return nil, errors.New("open run records: a state folder, the repo's identity and this machine's boot are needed")
+	}
+	fs, err := fileSystemOf(cfg.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("open run records: %w", err)
+	}
+	if !fs.local {
+		return nil, &NotLocalError{Dir: cfg.Dir, FileSystem: fs.name}
 	}
 	s := &Store{
 		dir:     filepath.Join(cfg.Dir, folderName(identityKey(cfg.Identity))),
@@ -113,9 +124,6 @@ func Open(cfg Config) (*Store, error) {
 	}
 	if s.newCode == nil {
 		s.newCode = randomCode
-	}
-	if s.host == (seam.Host{}) {
-		s.host = thisHost()
 	}
 	for _, dir := range []string{cfg.Dir, s.dir, filepath.Join(s.dir, runsDir)} {
 		if err := ensureDir(dir); err != nil {
@@ -244,5 +252,15 @@ func writeFile(path string, data []byte) error {
 		_ = os.Remove(f.Name()) // the write failed already; the temp file is litter
 		return err
 	}
-	return nil
+	return syncDir(filepath.Dir(path))
+}
+
+// syncDir puts dir's entries on disk, so a file renamed into it stays.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	return errors.Join(err, d.Close())
 }

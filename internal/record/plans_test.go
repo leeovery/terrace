@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -114,7 +115,7 @@ func TestAUnitsPlanFileGoesOnceItApplies(t *testing.T) {
 // click, a plan file saved for each.
 func planned(t *testing.T, s *record.Store) (*record.Run, *record.Lease) {
 	t.Helper()
-	run, lease, err := s.Start(apply(api, database), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api, database), record.Facts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,9 +148,13 @@ func TestARunEndedAtItsQuestionKeepsNoPlanFile(t *testing.T) {
 		name string
 		end  func(run *record.Run) (record.RunState, error)
 	}{
-		{"rejected", func(run *record.Run) (record.RunState, error) { return run.Reject(q1, seam.ByYou, seam.ViaTerminal) }},
-		{"cancelled", func(run *record.Run) (record.RunState, error) { return run.Cancel(seam.ByYou, seam.ViaTerminal) }},
-		{"expired", func(run *record.Run) (record.RunState, error) { return run.Expire(q1) }},
+		{"rejected", func(run *record.Run) (record.RunState, error) {
+			return run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+		}},
+		{"cancelled", func(run *record.Run) (record.RunState, error) {
+			return run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal)
+		}},
+		{"expired", func(run *record.Run) (record.RunState, error) { return run.Expire(t.Context(), q1) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -195,26 +200,61 @@ func TestAStartDropsThePlanFilesOfEveryEndedRun(t *testing.T) {
 	}
 }
 
-// An event is recorded whether or not the plan files it makes needless can
-// go: where they can't, its entry comes back with the error.
-func TestAnEventWhosePlanFilesCantGoIsRecordedAllTheSame(t *testing.T) {
+// stuckPlan saves a plan file for unit in round 1 that can't be deleted.
+func stuckPlan(t *testing.T, run *record.Run, u unit.Path) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root deletes a file whatever its folder's mode")
 	}
-	run := startRun(t, openStore(t, newClock()), apply(api))
-	p := planFile(t, run, 1, api)
+	p := planFile(t, run, 1, u)
 	if err := os.Chmod(filepath.Dir(p), 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(p), 0o700) })
+}
 
-	e, _, err := run.Append(seam.UnitApplied{Unit: api, Round: 1})
+// recordedAs is the *RecordedError in err, failing the test where there's
+// none.
+func recordedAs(t *testing.T, err error) *record.RecordedError {
+	t.Helper()
+	got, ok := errors.AsType[*record.RecordedError](err)
+	if !ok {
+		t.Fatalf("error = %v, want a *RecordedError", err)
+	}
+	return got
+}
 
-	if err == nil || e.Event == nil {
-		t.Errorf("Append() whose plan file can't go = %+v, %v, want its entry and the error", e, err)
+// An event is recorded whether or not the plan files it makes needless can
+// go: where they can't, the error says it was recorded, with its entry and
+// the state it left.
+func TestAnEventWhosePlanFilesCantGoIsRecordedAllTheSame(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	stuckPlan(t, run, api)
+
+	e, _, err := run.Append(t.Context(), seam.UnitApplied{Unit: api, Round: 1})
+
+	got := recordedAs(t, err)
+	if e.Event == nil || !reflect.DeepEqual(got.Entry, e) || got.Run.Code != run.Code() || got.Run.State != seam.StatePlanning {
+		t.Errorf("Append() whose plan file can't go = %+v, recorded %+v as %s, want its entry, the run planning", e, got.Entry, got.Run.State)
 	}
 	if got := count(t, run, seam.TypeUnitApplied); got != 1 {
 		t.Errorf("the record holds %d UnitApplied, want it recorded", got)
+	}
+}
+
+// An answer that lands, whose plan files can't go after, says it landed.
+func TestARejectWhosePlanFilesCantGoSaysItLanded(t *testing.T) {
+	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
+	stuckPlan(t, run, api)
+
+	st, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+
+	got := recordedAs(t, err)
+	if got.Entry.Event != rejected || got.Run.State != seam.StateRejected || st.State != seam.StateRejected {
+		t.Errorf("Reject() = %s, recorded %+v as %s, want the rejection recorded", st.State, got.Entry.Event, got.Run.State)
+	}
+	if _, refused := errors.AsType[*record.NotWaitingError](err); refused {
+		t.Errorf("Reject() error = %v, want no refusal", err)
 	}
 }
 

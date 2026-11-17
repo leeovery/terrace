@@ -32,7 +32,7 @@ func drawing(t *testing.T, codes ...string) func() (string, error) {
 
 func openDrawing(t *testing.T, clk *clock, codes ...string) *record.Store {
 	t.Helper()
-	s, err := record.Open(record.Config{Dir: t.TempDir(), Identity: identity, Now: clk.Now, NewCode: drawing(t, codes...)})
+	s, err := record.Open(record.Config{Dir: t.TempDir(), Identity: identity, Now: clk.Now, NewCode: drawing(t, codes...), Host: here})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func openDrawing(t *testing.T, clk *clock, codes ...string) *record.Store {
 
 func codesOf(t *testing.T, s *record.Store) []string {
 	t.Helper()
-	runs, err := s.List()
+	runs, err := s.List(t.Context())
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -60,7 +60,7 @@ func TestStartWritesTheRunsRecordWithItsLeaseHeld(t *testing.T) {
 		Unset: []string{"AWS_PROFILE", "TF_VAR_region"},
 		Root:  "/home/acme/infra",
 	}
-	run, lease, err := s.Start(apply(api), facts)
+	run, lease, err := s.Start(t.Context(), apply(api), facts)
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
@@ -72,8 +72,8 @@ func TestStartWritesTheRunsRecordWithItsLeaseHeld(t *testing.T) {
 	if st.Code != "k7f2" || st.State != seam.StatePlanning || !st.StartedAt.Equal(epoch) {
 		t.Errorf("State() = %s %s from %v, want k7f2 planning from %v", st.Code, st.State, st.StartedAt, epoch)
 	}
-	if host, _ := os.Hostname(); st.Host.Name != host {
-		t.Errorf("State().Host = %+v, want this host, %s", st.Host, host)
+	if st.Host != here {
+		t.Errorf("State().Host = %+v, want the store's, %+v", st.Host, here)
 	}
 	got, err := run.Facts()
 	if err != nil || !slices.Equal(got.Tools, facts.Tools) || !slices.Equal(got.Unset, facts.Unset) || got.Root != facts.Root {
@@ -97,7 +97,7 @@ func TestARefusedStartGetsNoCodeAndNoRecord(t *testing.T) {
 	s := openDrawing(t, newClock(), "k7f2")
 	waitingRun(t, s, seam.NeedClick, api)
 
-	_, _, err := s.Start(apply(api), record.Facts{})
+	_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
 
 	if overlap, ok := errors.AsType[*record.OverlapError](err); !ok || overlap.Run.Code != "k7f2" {
 		t.Fatalf("Start() error = %v, want an overlap naming k7f2", err)
@@ -124,13 +124,13 @@ func TestStartsRacingForTheSameUnitsLetExactlyOneThrough(t *testing.T) {
 		)
 		for i := range racers {
 			wg.Go(func() {
-				s, err := record.Open(record.Config{Dir: dir, Identity: identity, Now: clk.Now})
+				s, err := record.Open(record.Config{Dir: dir, Identity: identity, Now: clk.Now, Host: here})
 				if err != nil {
 					t.Error(err)
 					return
 				}
 				<-ready
-				runs[i], leases[i], errs[i] = s.Start(apply(api, database), record.Facts{})
+				runs[i], leases[i], errs[i] = s.Start(t.Context(), apply(api, database), record.Facts{})
 			})
 		}
 		close(ready)
@@ -173,11 +173,11 @@ func TestAStartRacingAnOfferBeingTakenLetsOneThrough(t *testing.T) {
 		)
 		wg.Go(func() {
 			<-ready
-			_, takeErr = offer.Approve(q1, seam.ByYou, seam.ViaTerminal)
+			_, takeErr = offer.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
 		})
 		wg.Go(func() {
 			<-ready
-			started, lease, startErr = other.Start(apply(api), record.Facts{})
+			started, lease, startErr = other.Start(t.Context(), apply(api), record.Facts{})
 		})
 		close(ready)
 		wg.Wait()
@@ -292,7 +292,7 @@ func TestStartClearsARecordAStartLeftHalfMade(t *testing.T) {
 
 func TestStartRefusesACodeOfTheWrongForm(t *testing.T) {
 	s := openDrawing(t, newClock(), "k1f2")
-	if _, _, err := s.Start(apply(api), record.Facts{}); err == nil {
+	if _, _, err := s.Start(t.Context(), apply(api), record.Facts{}); err == nil {
 		t.Error("Start() with code k1f2 drawn error = nil, want it refused")
 	}
 }
@@ -305,7 +305,7 @@ func TestStartGivesUpWhenEveryCodeDrawnIsTaken(t *testing.T) {
 	s := openDrawing(t, newClock(), codes...)
 	startRun(t, s, apply(api))
 
-	if _, _, err := s.Start(apply(etl), record.Facts{}); err == nil {
+	if _, _, err := s.Start(t.Context(), apply(etl), record.Facts{}); err == nil {
 		t.Error("Start() with no free code drawn error = nil, want an error")
 	}
 }

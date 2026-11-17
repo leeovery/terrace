@@ -1,6 +1,8 @@
 package record
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,7 +14,8 @@ import (
 type Run struct {
 	store *Store
 	code  string
-	// mu serialises the handle's changes, and guards seen.
+	// mu guards seen, the record as the handle last read it under the run's
+	// lock, which its next change reads on from.
 	mu   sync.Mutex
 	seen view
 }
@@ -52,48 +55,88 @@ func (r *Run) Entries() ([]seam.Entry, error) {
 	return entries, r.notFound(err)
 }
 
-// State is the run as it stands. A live run on this host whose process has
-// gone without closing it is closed as failed first (4.6.6).
-func (r *Run) State() (RunState, error) {
+// State is the run as it stands. A live run whose process has gone without
+// closing it is closed as failed first (4.6.6). A run whose record can't be
+// read whole is the state its readable lines fold to, its Unreadable saying
+// why, and holds its units while its lease is held; it isn't closed, as
+// nothing can be written to it here.
+func (r *Run) State(ctx context.Context) (RunState, error) {
 	st, err := r.read()
-	if err != nil || !st.Live() {
-		return st, err
+	switch {
+	case err != nil:
+		return RunState{}, err
+	case st.Unreadable != nil:
+		return r.judgeUnreadable(st)
+	case !st.Live():
+		return st, nil
 	}
 	gone, err := r.gone(st)
 	if err != nil || !gone {
 		return st, err
 	}
-	return r.closeDead()
+	closed, err := r.closeDead(ctx)
+	if _, unreadable := errors.AsType[*UnreadableError](err); unreadable {
+		// A line this terrace can't read landed since the read above: the run
+		// is judged as one it can't read.
+		if st, err = r.read(); err != nil {
+			return RunState{}, err
+		}
+		return r.judgeUnreadable(st)
+	}
+	return closed, err
 }
 
-// read is the run as its record stands, read without its lock: from its
-// state file, where the events file has caught up with it.
+// standing is the run as it stands, for a sweep or a list. A dead run's
+// close that took, but whose aftermath failed, is the run's state all the
+// same: the sweep drops an ended run's plan files itself, and one run's
+// failure mustn't stop every start.
+func (r *Run) standing(ctx context.Context) (RunState, error) {
+	st, err := r.State(ctx)
+	if recorded(err) {
+		return st, nil
+	}
+	return st, err
+}
+
+// judgeUnreadable is the unreadable run in st, holding its units where its
+// lines don't say it ended and its process still holds its lease.
+func (r *Run) judgeUnreadable(st RunState) (RunState, error) {
+	if st.State.Ended() {
+		return st, nil
+	}
+	gone, err := r.gone(st)
+	if err != nil {
+		return RunState{}, err
+	}
+	st.held = !gone
+	return st, nil
+}
+
+// read is the run as its record stands, read without its lock: its state
+// file's checkpoint, where the events file bears it out, then the lines
+// written since. The events file gone is a *NotFoundError; anything else
+// that stops the read leaves the state its readable lines fold to, with
+// Unreadable saying why.
 func (r *Run) read() (RunState, error) {
-	end, events, ok, err := readState(r.path(stateFile))
+	f, err := os.Open(r.path(eventsFile))
 	if err != nil {
-		return RunState{}, err
+		return RunState{}, r.notFound(err)
 	}
-	if ok {
-		info, err := os.Stat(r.path(eventsFile))
-		if err != nil {
-			return RunState{}, r.notFound(err)
-		}
-		if end <= info.Size() {
-			return Fold(events), nil
-		}
+	defer func() { _ = f.Close() }() // read only
+	v, _ := loadState(r.path(stateFile), f)
+	v, err = readOn(f, v)
+	if v.st.Code == "" {
+		v.st.Code = r.code
 	}
-	entries, err := r.Entries()
-	if err != nil {
-		return RunState{}, err
-	}
-	return Fold(entries), nil
+	v.st.Unreadable = err
+	return v.st, nil
 }
 
 // closeDead closes the live run as failed where its process has gone,
 // checked again under its lock. Its close is dated when the death was
 // noticed, and says what the run was doing (4.6.6).
-func (r *Run) closeDead() (RunState, error) {
-	return r.transact(func(t *tx) error { return t.closeIfDead() })
+func (r *Run) closeDead(ctx context.Context) (RunState, error) {
+	return r.transact(ctx, func(t *tx) error { return t.closeIfDead() })
 }
 
 func (t *tx) closeIfDead() error {

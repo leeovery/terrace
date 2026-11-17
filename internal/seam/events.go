@@ -1,6 +1,8 @@
 package seam
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -174,13 +176,24 @@ type ApplyStarted struct {
 	Round int `json:"round"`
 }
 
-// Answered is a run's question answered: which question, and how. An expiry
-// has no By or Via.
+// Answered is a run's question answered: which question, and how. An
+// expiry has no By or Via, and every other answer has both.
 type Answered struct {
 	Question Question `json:"question"`
 	Answer   Answer   `json:"answer"`
 	By       By       `json:"by,omitzero"`
 	Via      Via      `json:"via,omitzero"`
+}
+
+// ErrNoAnswerer is returned, wrapped, for an answer with no By or Via that
+// isn't an expiry, or an expiry with one.
+var ErrNoAnswerer = errors.New("an answer is by someone, from somewhere, and an expiry by no one")
+
+func (a Answered) check() error {
+	if (a.Answer == AnswerExpired) != (a.By == "" && a.Via == "") || (a.By == "") != (a.Via == "") {
+		return fmt.Errorf("%s by %q via %q: %w", a.Answer, a.By, a.Via, ErrNoAnswerer)
+	}
+	return nil
 }
 
 // CancelRequested is a cancel landed on a run (4.8): a run that waits ends at

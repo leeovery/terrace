@@ -17,9 +17,11 @@ type RunState struct {
 	// Round is the round the run is in, of the Rounds it has so far (4.5.7).
 	Round  int
 	Rounds int
-	// Needs is what the round's approval needs: none from the start in a
-	// tier that allows the verb; the plan's need once its Summary is in, and
-	// the question's once it's asked (4.5.8). The round's finish clears it.
+	// Needs is what the round's approval needs: none from the start where
+	// the tier allows the verb; the plan's need once its Summary is in, and
+	// the question's once it's asked (4.5.8). Its zero value is not known
+	// yet, as before a run's plan in a tier that asks, and between rounds;
+	// it's never written to a record.
 	Needs seam.Need
 	// ExpiresAt is when the round's plan expires, zero before it's planned
 	// and once the round is done.
@@ -43,6 +45,13 @@ type RunState struct {
 	Notes  []Note
 	// Finished is the run's close, nil until it's written.
 	Finished *seam.RunFinished
+	// Unreadable is why the run's record can't be read past the lines the
+	// rest of the state folds from, nil for a record read whole. Such a run
+	// holds its units while its lease is held: all of them where even its
+	// start can't be read.
+	Unreadable error
+	// held is whether an unreadable run's lease is held.
+	held bool
 }
 
 // Answer is an answer that landed on one of a run's questions, and when. An
@@ -58,6 +67,9 @@ type Cancel struct {
 	Requested seam.CancelRequested
 	At        time.Time
 	While     seam.State
+	// Stopped is whether the round that was running when it landed has
+	// finished since, so nothing runs.
+	Stopped bool
 }
 
 // Note is the agent's note on a run, and when it was attached.
@@ -75,33 +87,57 @@ func Fold(entries []seam.Entry) RunState {
 	return s
 }
 
-// Apply folds e into the run's state. An event the state doesn't take
-// changes nothing, so the first answer to land wins (4.4.8) even in a record
-// written by hand.
+// Apply folds e into the run's state, keeping copies of what it holds. An
+// event the state doesn't take changes nothing, so the first answer to land
+// wins (4.4.8) even in a record written by hand.
 func (s *RunState) Apply(e seam.Entry) {
-	if !s.takes(e.Event) {
-		return
+	if change := transition(e); change != nil && s.takes(e.Event) {
+		change(s)
 	}
+}
+
+// transition is how e changes a run's state, nil for an event that leaves
+// it as it was. It's the one place that says which events the state folds
+// from.
+func transition(e seam.Entry) func(*RunState) {
 	switch ev := e.Event.(type) {
 	case seam.RunStarted:
-		s.start(ev, e.Time)
+		return func(s *RunState) { s.start(ev.Clone(), e.Time) }
 	case seam.Summary:
-		s.summarise(ev)
+		return func(s *RunState) { s.summarise(ev.Clone()) }
 	case seam.ApprovalWaiting:
-		s.ask(ev)
+		return func(s *RunState) { s.ask(ev) }
 	case seam.ApplyStarted, seam.SignedIn:
-		s.State = s.applyState()
+		return func(s *RunState) { s.State = s.applyState() }
 	case seam.Answered:
-		s.answer(ev, e.Time)
+		return func(s *RunState) { s.answer(ev, e.Time) }
 	case seam.CancelRequested:
-		s.cancel(ev, e.Time)
+		return func(s *RunState) { s.cancel(ev, e.Time) }
 	case seam.RoundFinished:
-		s.finishRound(ev)
+		return func(s *RunState) { s.finishRound(ev) }
 	case seam.RunFinished:
-		s.finish(ev, e.Time)
+		return func(s *RunState) { s.finish(ev.Clone(), e.Time) }
 	case seam.NoteAttached:
-		s.Notes = append(slices.Clip(s.Notes), Note{Text: ev.Text, At: e.Time})
+		return func(s *RunState) { s.Notes = append(slices.Clip(s.Notes), Note{Text: ev.Text, At: e.Time}) }
 	}
+	return nil
+}
+
+// folds reports whether events of type t are ones a run's state folds from:
+// the rest, a unit's progress and output and the sign-in under way, leave it
+// as it was. It agrees with transition, which a test holds it to.
+func folds(t seam.Type) bool {
+	switch t {
+	case seam.TypeRunStarted, seam.TypeSummary, seam.TypeApprovalWaiting, seam.TypeApplyStarted,
+		seam.TypeAnswered, seam.TypeCancelRequested, seam.TypeSignedIn, seam.TypeRoundFinished,
+		seam.TypeRunFinished, seam.TypeNoteAttached:
+		return true
+	case seam.TypeUnitStarted, seam.TypeUnitOutput, seam.TypeUnitPlanned, seam.TypeUnitApplied,
+		seam.TypeUnitFailed, seam.TypeUnitSkipped, seam.TypeUnitExcluded, seam.TypeProgress,
+		seam.TypeSignInStarted:
+		return false
+	}
+	return false
 }
 
 // takes reports whether a run in s takes e.
@@ -134,37 +170,30 @@ func (s RunState) takes(e seam.Event) bool {
 	return false
 }
 
-// folds reports whether e is an event a run's state folds from: the rest,
-// a unit's progress and output and the sign-in under way, leave it as it
-// was.
-func folds(e seam.Event) bool {
-	switch e.Type() {
-	case seam.TypeRunStarted, seam.TypeSummary, seam.TypeApprovalWaiting, seam.TypeApplyStarted,
-		seam.TypeAnswered, seam.TypeCancelRequested, seam.TypeSignedIn, seam.TypeRoundFinished,
-		seam.TypeRunFinished, seam.TypeNoteAttached:
-		return true
-	case seam.TypeUnitStarted, seam.TypeUnitOutput, seam.TypeUnitPlanned, seam.TypeUnitApplied,
-		seam.TypeUnitFailed, seam.TypeUnitSkipped, seam.TypeUnitExcluded, seam.TypeProgress,
-		seam.TypeSignInStarted:
-		return false
-	}
-	return false
-}
-
 // Live reports whether the run has started and not ended.
 func (s RunState) Live() bool { return s.State != "" && !s.State.Ended() }
 
 // Holds reports whether the run holds its units against other applies and
 // destroys: an apply or destroy from its start to its end, while it plans,
-// waits and applies, and a plan once its offer is taken (4.2.3, 4.2.5).
+// waits and applies, and a plan once its offer is taken (4.2.3, 4.2.5). An
+// unreadable run holds them while its lease is held.
 func (s RunState) Holds() bool {
+	if s.Unreadable != nil {
+		return s.held
+	}
 	return s.Live() && (s.Verb != config.VerbPlan || s.OfferTaken)
 }
 
 // Changing reports whether the run is changing the units it holds, which
 // refuses a plan of them (4.2.4): applying or destroying them, or cancelling
-// where it was applying or destroying when the cancel landed.
-func (s RunState) Changing() bool { return s.Holds() && s.doing().Changing() }
+// while the round it was applying or destroying runs on. An unreadable run
+// whose start can be read may be changing its units while it holds them.
+func (s RunState) Changing() bool {
+	if s.Unreadable != nil {
+		return s.held && s.State != ""
+	}
+	return s.Holds() && s.doing().Changing() && (s.Cancel == nil || !s.Cancel.Stopped)
+}
 
 // AwaitsApproval reports whether approve acts on the run: it waits for the
 // click, or a plan's offer stands (4.4.6, 4.7.9).
@@ -175,9 +204,9 @@ func (s RunState) AwaitsApproval() bool {
 // AnswerTo is the latest answer that landed on question q, nil where none
 // did.
 func (s RunState) AnswerTo(q seam.Question) *Answer {
-	for i := len(s.Answers) - 1; i >= 0; i-- {
-		if s.Answers[i].Answered.Question == q {
-			return &s.Answers[i]
+	for _, a := range slices.Backward(s.Answers) {
+		if a.Answered.Question == q {
+			return &a
 		}
 	}
 	return nil
@@ -185,6 +214,31 @@ func (s RunState) AnswerTo(q seam.Question) *Answer {
 
 // UnitPaths are the paths of the run's units.
 func (s RunState) UnitPaths() []unit.Path { return unitPaths(s.Units) }
+
+// Clone is s with slices and pointers of its own. Every state a Run hands
+// out is one, so a caller's changes never reach the copy the Run keeps.
+func (s RunState) Clone() RunState {
+	s.RunStarted = s.RunStarted.Clone()
+	if s.Summary != nil {
+		c := s.Summary.Clone()
+		s.Summary = &c
+	}
+	if s.Answer != nil {
+		a := *s.Answer
+		s.Answer = &a
+	}
+	s.Answers = slices.Clone(s.Answers)
+	if s.Cancel != nil {
+		c := *s.Cancel
+		s.Cancel = &c
+	}
+	s.Notes = slices.Clone(s.Notes)
+	if s.Finished != nil {
+		f := s.Finished.Clone()
+		s.Finished = &f
+	}
+	return s
+}
 
 // doing is what the run is doing: for a cancelling run, what it was doing
 // when the cancel landed.
@@ -205,22 +259,25 @@ func (s RunState) applying() bool {
 }
 
 // mayApply reports whether the run may begin round's apply without asking:
-// it plans that round, holds its units, and its plan needs nothing.
+// it plans that round and holds its units, and the round needs nothing, as
+// a tier that allows the verb says from the start, with no plan or summary
+// (4.3.3), or as the round's plan says.
 func (s RunState) mayApply(round int) bool {
-	return s.State == seam.StatePlanning && s.Holds() && round == s.Round &&
-		s.Summary != nil && s.Summary.Round == round && s.Summary.Needs == seam.NeedNone
+	return s.State == seam.StatePlanning && s.Holds() && round == s.Round && s.Needs == seam.NeedNone
 }
 
 // answerable reports whether the answer lands: it answers the question the
-// run asks, and the run's state takes it.
+// run asks, and the run's state takes it. A no, like a yes, answers the
+// click or an offer; once a yes has taken the run on to its sign-in, the
+// first answer has won, and a person stops it by cancelling (4.4.8, 4.8.3).
 func (s RunState) answerable(ev seam.Answered) bool {
 	if s.Question.IsZero() || ev.Question != s.Question {
 		return false
 	}
 	switch ev.Answer {
-	case seam.AnswerApproved:
+	case seam.AnswerApproved, seam.AnswerRejected:
 		return s.AwaitsApproval()
-	case seam.AnswerRejected, seam.AnswerExpired:
+	case seam.AnswerExpired:
 		return s.State.Asking()
 	}
 	return false
@@ -240,9 +297,14 @@ func (s *RunState) start(ev seam.RunStarted, at time.Time) {
 }
 
 // tierNeed is what a round needs before its plan says: none for an apply or
-// destroy its tier allows, unknown otherwise.
+// destroy its tier allows, a taken offer's later rounds as an apply's, and
+// not known otherwise.
 func (s RunState) tierNeed() seam.Need {
-	if s.Verb != config.VerbPlan && s.Levels.For(s.Verb) == config.LevelAllow {
+	verb := s.Verb
+	if verb == config.VerbPlan && s.OfferTaken {
+		verb = config.VerbApply
+	}
+	if verb != config.VerbPlan && s.Levels.For(verb) == config.LevelAllow {
 		return seam.NeedNone
 	}
 	return ""
@@ -296,16 +358,23 @@ func (s *RunState) cancel(ev seam.CancelRequested, at time.Time) {
 	s.State = seam.StateCancelling
 }
 
+// finishRound ends the round: its answer, need and expiry go, and where
+// units wait for the next round, an applying run plans it. A cancelling
+// run's round finished leaves nothing running.
 func (s *RunState) finishRound(ev seam.RoundFinished) {
 	s.Answer = nil
-	s.Needs = s.tierNeed()
 	s.ExpiresAt = time.Time{}
-	if len(ev.Waiting) == 0 || !s.applying() {
-		return
+	switch {
+	case s.State == seam.StateCancelling && s.Cancel != nil:
+		c := *s.Cancel
+		c.Stopped = true
+		s.Cancel = &c
+	case s.applying() && len(ev.Waiting) > 0:
+		s.State = seam.StatePlanning
+		s.Round = ev.Round + 1
+		s.Rounds = max(s.Rounds, s.Round)
 	}
-	s.State = seam.StatePlanning
-	s.Round = ev.Round + 1
-	s.Rounds = max(s.Rounds, s.Round)
+	s.Needs = s.tierNeed()
 }
 
 // finish closes the run. A close that says no end is a failure.

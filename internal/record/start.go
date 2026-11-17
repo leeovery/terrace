@@ -1,6 +1,7 @@
 package record
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/leeovery/terrace/internal/seam"
 )
@@ -21,18 +23,18 @@ import (
 //
 // A refused run gets no code and no record (4.1.2): its error is an
 // *OverlapError naming the run in its way.
-func (s *Store) Start(started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
-	release, err := s.lockRepo()
+func (s *Store) Start(ctx context.Context, started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
+	release, err := s.lockRepo(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer release()
-	kept, err := s.sweep()
+	kept, err := s.sweep(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	if other, ok := Overlap(kept, started.Verb, unitPaths(started.Units)); ok {
-		return nil, nil, s.overlap(other)
+		return nil, nil, &OverlapError{Run: other}
 	}
 	taken := make(map[string]bool, len(kept))
 	for _, k := range kept {
@@ -43,22 +45,12 @@ func (s *Store) Start(started seam.RunStarted, facts Facts) (*Run, *Lease, error
 		return nil, nil, err
 	}
 	started.Code, started.Host = code, s.host
-	return s.create(started, facts)
-}
-
-// overlap is the error that refuses a run in other's way, naming other's
-// host where it isn't this one.
-func (s *Store) overlap(other RunState) *OverlapError {
-	e := &OverlapError{Run: other}
-	if other.Host.Name != s.host.Name {
-		e.Host = other.Host.Name
-	}
-	return e
+	return s.create(ctx, started, facts)
 }
 
 // create writes a new run's record: its lease taken first, so no reader that
 // finds its start finds it dead.
-func (s *Store) create(started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
+func (s *Store) create(ctx context.Context, started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
 	r := s.run(started.Code)
 	if err := os.Mkdir(r.path(), dirMode); err != nil {
 		return nil, nil, fmt.Errorf("start run %s: %w", r.code, err)
@@ -69,7 +61,7 @@ func (s *Store) create(started seam.RunStarted, facts Facts) (*Run, *Lease, erro
 		lease, err = r.takeLease()
 	}
 	if err == nil {
-		err = r.writeStart(started, facts)
+		err = r.writeStart(ctx, started, facts)
 		if err != nil {
 			err = errors.Join(err, lease.Close())
 		}
@@ -80,7 +72,7 @@ func (s *Store) create(started seam.RunStarted, facts Facts) (*Run, *Lease, erro
 	return r, lease, nil
 }
 
-func (r *Run) writeStart(started seam.RunStarted, facts Facts) error {
+func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, facts Facts) error {
 	b, err := json.Marshal(facts)
 	if err != nil {
 		return err
@@ -88,7 +80,7 @@ func (r *Run) writeStart(started seam.RunStarted, facts Facts) error {
 	if err := writeFile(r.path(factsFile), b); err != nil {
 		return err
 	}
-	_, err = r.transactWith(os.O_CREATE, func(t *tx) error {
+	_, err = r.transactWith(ctx, os.O_CREATE, func(t *tx) error {
 		_, err := t.record(started)
 		return err
 	})
@@ -98,50 +90,71 @@ func (r *Run) writeStart(started seam.RunStarted, facts Facts) error {
 // sweep is every kept run as it stands, the runs whose process has gone
 // closed as failed. It deletes the plan files of every ended run, and the
 // records past keeping, never a live one's (10.3.3, 10.3.4), and any a start
-// that died left half made. The caller holds the repo's lock, so no start
-// is under way.
-func (s *Store) sweep() ([]RunState, error) {
+// that died left half made. A run it can't read it goes on past. The caller
+// holds the repo's lock, so no start is under way.
+func (s *Store) sweep(ctx context.Context) ([]RunState, error) {
 	codes, err := s.codes()
 	if err != nil {
 		return nil, err
 	}
 	var kept []RunState
 	for _, code := range codes {
-		r := s.run(code)
-		st, err := r.State()
-		if isNotFound(err) || (err == nil && st.State == "") {
-			if err := r.prune(); err != nil {
-				return nil, err
-			}
-			continue
-		}
+		st, keep, err := s.sweepRun(ctx, s.run(code))
 		if err != nil {
 			return nil, err
 		}
-		if !st.State.Ended() {
+		if keep {
 			kept = append(kept, st)
-			continue
 		}
-		if err := r.dropPlans(); err != nil {
-			return nil, fmt.Errorf("drop the plan files of run %s: %w", code, err)
-		}
-		if s.now().Sub(st.StartedAt) > retention {
-			if err := r.prune(); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		kept = append(kept, st)
 	}
 	return kept, nil
 }
 
+// sweepRun is r as it stands, and whether it's kept. A record a start left
+// half made goes. One that holds nothing, ended or unreadable with its
+// lease free, goes once it's past keeping, an ended run by its start and an
+// unreadable one by its folder's last change, which dropping its plan files
+// makes, so they go after; until then it keeps no plan files.
+func (s *Store) sweepRun(ctx context.Context, r *Run) (RunState, bool, error) {
+	st, err := r.standing(ctx)
+	switch {
+	case isNotFound(err), err == nil && st.Unreadable == nil && st.State == "":
+		return RunState{}, false, r.prune(ctx)
+	case err != nil:
+		return RunState{}, false, err
+	case st.Holds() || st.Live() && st.Unreadable == nil:
+		return st, true, nil
+	}
+	since, err := r.since(st)
+	if err != nil {
+		return RunState{}, false, err
+	}
+	if s.now().Sub(since) > retention {
+		return RunState{}, false, r.prune(ctx)
+	}
+	if err := r.dropPlans(); err != nil {
+		return RunState{}, false, fmt.Errorf("drop the plan files of run %s: %w", r.code, err)
+	}
+	return st, true, nil
+}
+
+// since is when the run that holds nothing is aged from: its start, or, for
+// one that can't be read, its folder's last change.
+func (r *Run) since(st RunState) (time.Time, error) {
+	if st.Unreadable == nil {
+		return st.StartedAt, nil
+	}
+	info, err := os.Stat(r.path())
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
+}
+
 // prune deletes the run's record, under its lock where it has an events
 // file, so no event is half written as it goes.
-func (r *Run) prune() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	j, err := openJournal(r.path(eventsFile), 0)
+func (r *Run) prune(ctx context.Context) error {
+	j, err := openJournal(ctx, r.path(eventsFile), 0)
 	switch {
 	case err == nil:
 		defer func() { _ = j.close() }() // the file is deleted; nothing written is kept
@@ -156,9 +169,10 @@ func (r *Run) prune() error {
 }
 
 // List is the repo's kept runs, newest first, each as it stands; a run whose
-// process has gone is closed as failed first.
-func (s *Store) List() ([]RunState, error) {
-	runs, err := s.states("")
+// process has gone is closed as failed first. A run whose record can't be
+// read whole is listed as far as it can be, its Unreadable saying why.
+func (s *Store) List(ctx context.Context) ([]RunState, error) {
+	runs, err := s.states(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -171,9 +185,9 @@ func (s *Store) List() ([]RunState, error) {
 	return runs, nil
 }
 
-// states is every kept run but skip's, as it stands. A run pruned as it's
-// read is passed over.
-func (s *Store) states(skip string) ([]RunState, error) {
+// states is every kept run but skip's, as it stands, those it can't read
+// included. A run pruned as it's read is passed over.
+func (s *Store) states(ctx context.Context, skip string) ([]RunState, error) {
 	codes, err := s.codes()
 	if err != nil {
 		return nil, err
@@ -183,14 +197,14 @@ func (s *Store) states(skip string) ([]RunState, error) {
 		if code == skip {
 			continue
 		}
-		st, err := s.run(code).State()
+		st, err := s.run(code).standing(ctx)
 		if isNotFound(err) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if st.State != "" {
+		if st.State != "" || st.Unreadable != nil {
 			runs = append(runs, st)
 		}
 	}

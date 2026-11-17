@@ -83,7 +83,7 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 			}
 		}
 		if st.Live() && polls%livenessPolls == 0 {
-			if err := r.closeIfGone(st); err != nil {
+			if err := r.closeIfGone(ctx, st); err != nil {
 				return err
 			}
 		}
@@ -97,11 +97,11 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 
 // closeIfGone closes the live run in st as failed where its process has
 // gone, probing its lease alone.
-func (r *Run) closeIfGone(st RunState) error {
+func (r *Run) closeIfGone(ctx context.Context, st RunState) error {
 	gone, err := r.gone(st)
 	if err != nil || !gone {
 		return err
 	}
-	_, err = r.closeDead()
+	_, err = r.closeDead(ctx)
 	return err
 }

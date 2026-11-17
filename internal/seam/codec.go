@@ -115,6 +115,9 @@ func MarshalEntry(e Entry) ([]byte, error) {
 	if e.Event == nil {
 		return nil, errors.New("encode entry: no event")
 	}
+	if err := check(e.Event); err != nil {
+		return nil, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
+	}
 	payload, err := json.Marshal(e.Event, codec)
 	if err != nil {
 		return nil, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
@@ -199,5 +202,17 @@ func decode[E Event](b jsontext.Value) (Event, error) {
 	if err := json.MarshalWrite(io.Discard, e, codec); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", e.Type(), err)
 	}
+	if err := check(e); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", e.Type(), err)
+	}
 	return e, nil
+}
+
+// check refuses an event whose fields don't fit together, which the codec,
+// reading each field alone, can't see.
+func check(e Event) error {
+	if a, ok := e.(Answered); ok {
+		return a.check()
+	}
+	return nil
 }

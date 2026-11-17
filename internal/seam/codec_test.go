@@ -77,7 +77,9 @@ func sampleEntries() []seam.Entry {
 			},
 			Region: "eu-west-1",
 			Count:  2,
-			Host:   seam.Host{Name: "build-01", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"},
+			Host: seam.Host{
+				Name: "build-01", Machine: "3f1e2d4c-5b6a-4798-8a9b-0c1d2e3f4a5b", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c",
+			},
 		}},
 		{Time: at(1), Event: seam.UnitStarted{Unit: path("acme-prod/production/api/database"), Phase: seam.PhasePlan, Round: 1}},
 		{Time: at(1), Event: seam.UnitOutput{Unit: path("acme-prod/production/api/database"), Line: "aws_db_instance.main: Refreshing state... [id=acme-prod-main]"}},
@@ -307,6 +309,9 @@ func TestUnmarshalEntryRefusesWhatItDoesntKnow(t *testing.T) {
 		{"an unknown verb", `{"type":"RunStarted","time":"2026-11-17T14:02:00Z","payload":{"verb":"deploy"}}`, config.ErrUnknownVerb, false},
 		{"an unknown answer", `{"type":"Answered","time":"2026-11-17T14:02:00Z","payload":{"answer":"approvedd"}}`, seam.ErrUnknownValue, false},
 		{"an unknown end", `{"type":"RunFinished","time":"2026-11-17T14:02:00Z","payload":{"end":"finished"}}`, seam.ErrUnknownValue, false},
+		{"an approval by no one",
+			`{"type":"Answered","time":"2026-11-17T14:02:00Z","payload":{"question":{"round":1,"seq":1},"answer":"approved"}}`,
+			seam.ErrNoAnswerer, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -333,6 +338,13 @@ func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
 		{"no unit", seam.UnitOutput{Line: "Refreshing state..."}},
 		{"no wait reason", seam.RoundFinished{Round: 1, Waiting: []seam.UnitWait{{Unit: path("data/etl")}}}},
 		{"an unknown answer", seam.Answered{Answer: "approvedd"}},
+		{"an approval by no one", seam.Answered{Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved}},
+		{"a rejection from nowhere", seam.Answered{
+			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerRejected, By: seam.ByYou,
+		}},
+		{"an expiry by someone", seam.Answered{
+			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerExpired, By: seam.ByYou, Via: seam.ViaTerminal,
+		}},
 		{"an unknown verb", seam.RunStarted{Verb: "deploy", Target: path("acme-prod"), By: seam.ByYou}},
 		{"an unknown level", seam.RunStarted{
 			Verb: config.VerbApply, Target: path("acme-prod"), By: seam.ByYou,

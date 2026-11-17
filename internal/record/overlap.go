@@ -31,7 +31,12 @@ func (s RunState) refuses(verb config.Verb) bool {
 	return s.Holds()
 }
 
+// holdsAny reports whether the run holds any of units: an unreadable run
+// whose start can't be read may hold any unit there is.
 func (s RunState) holdsAny(units map[unit.Path]bool) bool {
+	if s.Unreadable != nil && s.State == "" {
+		return true
+	}
 	for _, u := range s.Units {
 		if units[u.Path] {
 			return true

@@ -18,20 +18,28 @@ func (e *NotFoundError) Error() string { return fmt.Sprintf("no kept run has cod
 // Kind is errkind.KindNotFound.
 func (e *NotFoundError) Kind() errkind.Kind { return errkind.KindNotFound }
 
+// NotLocalError refuses a state folder that isn't on a local disk, where a
+// lock can't be trusted: XDG_STATE_HOME names one that is.
+type NotLocalError struct {
+	Dir string
+	// FileSystem is the filesystem it's on, as the system names it.
+	FileSystem string
+}
+
+func (e *NotLocalError) Error() string {
+	return fmt.Sprintf("the state folder %s is on %s, not a local disk: set XDG_STATE_HOME to a local folder", e.Dir, e.FileSystem)
+}
+
+// Kind is errkind.KindConfig.
+func (e *NotLocalError) Kind() errkind.Kind { return errkind.KindConfig }
+
 // OverlapError refuses a run, or the taking of a plan's offer, in the way of
 // another run (4.2.2): Run is that run, as it stands.
 type OverlapError struct {
 	Run RunState
-	// Host is the host the run in the way is on, where it isn't this one:
-	// it holds its units until it ends there, as nothing here can tell its
-	// process has gone. Empty for a run on this host.
-	Host string
 }
 
 func (e *OverlapError) Error() string {
-	if e.Host != "" {
-		return fmt.Sprintf("run %s on host %s is %s and holds these units", e.Run.Code, e.Host, e.Run.State)
-	}
 	return fmt.Sprintf("run %s is %s and holds these units", e.Run.Code, e.Run.State)
 }
 
@@ -74,6 +82,39 @@ func (e *RefusedError) Error() string {
 	return fmt.Sprintf("run %s is %s: it doesn't take %s here", e.Run.Code, e.Run.State, e.Event)
 }
 
+// RecordedError is an event recorded, whose aftermath failed: putting it on
+// disk, saving the run's checkpoint, or deleting the plan files it made
+// needless. The event took, and every reader sees it: Entry is it, and Run
+// the state it left. Err is what failed.
+type RecordedError struct {
+	Entry seam.Entry
+	Run   RunState
+	Err   error
+}
+
+func (e *RecordedError) Error() string {
+	return fmt.Sprintf("run %s recorded %s, then: %v", e.Run.Code, e.Entry.Event.Type(), e.Err)
+}
+
+func (e *RecordedError) Unwrap() error { return e.Err }
+
+// UnreadableError is a run whose record holds a line this terrace can't
+// read, most likely one a later terrace wrote: it can't be answered,
+// cancelled or written to here.
+type UnreadableError struct {
+	Code string
+	Err  error
+}
+
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("run %s's record can't be read: %v", e.Code, e.Err)
+}
+
+func (e *UnreadableError) Unwrap() error { return e.Err }
+
+// Kind is errkind.KindVersion.
+func (e *UnreadableError) Kind() errkind.Kind { return errkind.KindVersion }
+
 // ErrAgentReject refuses a reject from the agent: only a person rejects, and
 // the agent cancels instead (5.2.4).
 var ErrAgentReject error = agentRejectError{}
@@ -92,5 +133,11 @@ var ErrNotKept = errors.New("not kept")
 // isNotFound reports whether err says no kept run has the code.
 func isNotFound(err error) bool {
 	_, ok := errors.AsType[*NotFoundError](err)
+	return ok
+}
+
+// recorded reports whether err comes after its event was recorded.
+func recorded(err error) bool {
+	_, ok := errors.AsType[*RecordedError](err)
 	return ok
 }

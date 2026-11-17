@@ -17,6 +17,9 @@ var identity = repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()}
 
 var epoch = time.Date(2026, 11, 17, 14, 0, 0, 0, time.UTC)
 
+// here is the machine the tests' stores run on, as machine.This gives it.
+var here = seam.Host{Name: "build-01", Machine: "3f1e2d4c-5b6a-4798-8a9b-0c1d2e3f4a5b", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"}
+
 // clock is a clock the test moves on by hand.
 type clock struct {
 	mu  sync.Mutex
@@ -45,7 +48,7 @@ func openStore(t *testing.T, clk *clock) *record.Store {
 
 func openStoreIn(t *testing.T, dir string, clk *clock) *record.Store {
 	t.Helper()
-	s, err := record.Open(record.Config{Dir: dir, Identity: identity, Now: clk.Now})
+	s, err := record.Open(record.Config{Dir: dir, Identity: identity, Now: clk.Now, Host: here})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -187,7 +190,7 @@ func fold(t *testing.T, events ...seam.Event) record.RunState {
 // the lease up when the test ends.
 func startRun(t *testing.T, s *record.Store, ev seam.RunStarted) *record.Run {
 	t.Helper()
-	run, lease, err := s.Start(ev, record.Facts{Root: "/home/acme/infra"})
+	run, lease, err := s.Start(t.Context(), ev, record.Facts{Root: "/home/acme/infra"})
 	if err != nil {
 		t.Fatalf("Start(%s %v) error = %v", ev.Verb, ev.Units, err)
 	}
@@ -199,7 +202,7 @@ func startRun(t *testing.T, s *record.Store, ev seam.RunStarted) *record.Run {
 func appendAll(t *testing.T, run *record.Run, events ...seam.Event) {
 	t.Helper()
 	for _, ev := range events {
-		if _, _, err := run.Append(ev); err != nil {
+		if _, _, err := run.Append(t.Context(), ev); err != nil {
 			t.Fatalf("Append(%s) error = %v", ev.Type(), err)
 		}
 	}
@@ -226,7 +229,7 @@ func offeredPlan(t *testing.T, s *record.Store, units ...unit.Path) *record.Run 
 // where it doesn't land.
 func approve(t *testing.T, run *record.Run, q seam.Question) record.RunState {
 	t.Helper()
-	st, err := run.Approve(q, seam.ByYou, seam.ViaTerminal)
+	st, err := run.Approve(t.Context(), q, seam.ByYou, seam.ViaTerminal)
 	if err != nil {
 		t.Fatalf("Approve(%+v) error = %v", q, err)
 	}
@@ -235,7 +238,7 @@ func approve(t *testing.T, run *record.Run, q seam.Question) record.RunState {
 
 func stateOf(t *testing.T, run *record.Run) record.RunState {
 	t.Helper()
-	st, err := run.State()
+	st, err := run.State(t.Context())
 	if err != nil {
 		t.Fatalf("State() of %s error = %v", run.Code(), err)
 	}

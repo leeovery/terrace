@@ -27,11 +27,12 @@ var (
 
 func TestMain(m *testing.M) {
 	flag.Parse()
+	ctx := context.Background()
 	switch *helper {
 	case "append":
-		appendLines()
+		appendLines(ctx)
 	case "approve":
-		approveFirst()
+		approveFirst(ctx)
 	case "hold":
 		hold()
 	default:
@@ -54,7 +55,7 @@ func again(t *testing.T, part string, flags ...string) *exec.Cmd {
 // at the tests' epoch. A failure panics, which exits the process with an
 // error the test sees.
 func helperStore() *record.Store {
-	s, err := record.Open(record.Config{Dir: *helperDir, Identity: identity, Now: newClock().Now})
+	s, err := record.Open(record.Config{Dir: *helperDir, Identity: identity, Now: newClock().Now, Host: here})
 	if err != nil {
 		panic(err)
 	}
@@ -70,10 +71,10 @@ func helperRun() *record.Run {
 }
 
 // appendLines appends a writer's lines to a run.
-func appendLines() {
+func appendLines(ctx context.Context) {
 	run := helperRun()
 	for i := range *helperLines {
-		if _, _, err := run.Append(outputLine(*helperWriter, i)); err != nil {
+		if _, _, err := run.Append(ctx, outputLine(*helperWriter, i)); err != nil {
 			panic(err)
 		}
 	}
@@ -87,8 +88,8 @@ func outputLine(writer string, i int) seam.UnitOutput {
 
 // approveFirst approves a run's first question, and says whether it landed
 // or was refused.
-func approveFirst() {
-	_, err := helperRun().Approve(q1, seam.ByAgent, seam.ViaApprove)
+func approveFirst(ctx context.Context) {
+	_, err := helperRun().Approve(ctx, q1, seam.ByAgent, seam.ViaApprove)
 	if _, refused := errors.AsType[*record.NotWaitingError](err); refused {
 		fmt.Println("refused")
 		return

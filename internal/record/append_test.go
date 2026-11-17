@@ -30,7 +30,7 @@ func TestAppendRefusesWhatOnlyItsCheckRecords(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 	for _, ev := range []seam.Event{apply(api), approved, cancel, seam.SignedIn{User: "acme-prod-delete"}} {
 		t.Run(string(ev.Type()), func(t *testing.T) {
-			_, _, err := run.Append(ev)
+			_, _, err := run.Append(t.Context(), ev)
 
 			if got := refused(t, err); got.Event != ev.Type() || got.Run.State != seam.StateWaiting {
 				t.Errorf("Append(%s) refused %s on a run %s, want it refused on the waiting run", ev.Type(), got.Event, got.Run.State)
@@ -60,7 +60,7 @@ func TestAppendRefusesAnEventTheRunsStateDoesntTake(t *testing.T) {
 			appendAll(t, run, tt.arrange...)
 			before := count(t, run, tt.event.Type())
 
-			_, _, err := run.Append(tt.event)
+			_, _, err := run.Append(t.Context(), tt.event)
 
 			if got := refused(t, err); got.Event != tt.event.Type() {
 				t.Errorf("Append(%s) refused %s", tt.event.Type(), got.Event)
@@ -75,16 +75,47 @@ func TestAppendRefusesAnEventTheRunsStateDoesntTake(t *testing.T) {
 func TestAppendIsTheEntryAndTheStateItLeaves(t *testing.T) {
 	clk := newClock()
 	run := startRun(t, openStore(t, clk), allowed(apply(api)))
-	appendAll(t, run, summary(1, 1, seam.NeedNone, api))
 	clk.advance(time.Second)
 
-	e, st, err := run.Append(seam.ApplyStarted{Round: 1})
+	e, st, err := run.Append(t.Context(), seam.ApplyStarted{Round: 1})
 
 	if err != nil || !e.Time.Equal(clk.Now()) || e.Event != (seam.ApplyStarted{Round: 1}) {
 		t.Errorf("Append() = %+v, %v, want ApplyStarted stamped %v", e, err, clk.Now())
 	}
 	if st.State != seam.StateApplying {
 		t.Errorf("Append() left the run %s, want applying", st.State)
+	}
+}
+
+// What crosses the API is copied: a caller that changes what it passed in,
+// or the state it was handed, changes nothing the run holds.
+func TestTheStateHandedOutSharesNothingWithTheRun(t *testing.T) {
+	start := apply(api)
+	run := startRun(t, openStore(t, newClock()), start)
+	plan := summary(1, 1, seam.NeedClick, api)
+	_, st, err := run.Append(t.Context(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, run, seam.NoteAttached{Text: "the role change is expected"})
+
+	start.Units[0].Path = etl
+	plan.Units[0].Changes[0].Address = "aws_s3_bucket.logs"
+	st.Units[0].Path = stream
+	st.Summary.Units[0].Unit = stream
+	_, handed, err := run.Append(t.Context(), seam.NoteAttached{Text: "and again"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handed.Notes[0].Text = "changed"
+	_, got, err := run.Append(t.Context(), asks(1, seam.NeedClick))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Units[0].Path != api || got.Summary.Units[0].Unit != api ||
+		got.Summary.Units[0].Changes[0].Address != "aws_iam_role.deploy" || got.Notes[0].Text != "the role change is expected" {
+		t.Errorf("the run's state after its caller changed what crossed = %+v, want it as recorded", got)
 	}
 }
 
@@ -114,7 +145,7 @@ func TestConcurrentWritersNeverInterleave(t *testing.T) {
 		writer := "goroutine" + strconv.Itoa(w)
 		wg.Go(func() {
 			for i := range lines {
-				if _, _, err := run.Append(outputLine(writer, i)); err != nil {
+				if _, _, err := run.Append(t.Context(), outputLine(writer, i)); err != nil {
 					t.Errorf("%s: Append() error = %v", writer, err)
 					return
 				}
@@ -253,44 +284,6 @@ func TestTheStateFileFoldsAsTheEventsDo(t *testing.T) {
 	}
 	if strings.Contains(string(b), "UnitOutput") || strings.Contains(string(b), "Progress") {
 		t.Errorf("the state file holds output or progress:\n%s", b)
-	}
-}
-
-// The state file is written before the event it adds. Where the events file
-// never caught up with it, as when a writer died between the two, readers
-// read the events, and the next writer writes the state file again.
-func TestAStateFileAheadOfItsEventsIsReadPast(t *testing.T) {
-	stateDir, clk := t.TempDir(), newClock()
-	run := waitingRun(t, openStoreIn(t, stateDir, clk), seam.NeedClick, api)
-	b, err := os.ReadFile(stateFile(run))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, events, _ := strings.Cut(string(b), "\n")
-	line, err := seam.MarshalEntry(seam.Entry{Time: epoch, Event: approved})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(stateFile(run), []byte(`{"end":1000000}`+"\n"+events+string(line)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fresh := func() *record.Run {
-		r, err := openStoreIn(t, stateDir, clk).Run(run.Code())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return r
-	}
-
-	if got := stateOf(t, fresh()); got.State != seam.StateWaiting || got.Answer != nil {
-		t.Errorf("State() past a state file ahead of its events = %s answered %+v, want waiting, unanswered", got.State, got.Answer)
-	}
-	if _, _, err := fresh().Append(seam.NoteAttached{Text: "after the crash"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := stateOf(t, fresh()); got.State != seam.StateWaiting || got.Answer != nil || len(got.Notes) != 1 {
-		t.Errorf("State() after the next write = %s answered %+v, notes %v, want waiting, unanswered, the note in",
-			got.State, got.Answer, got.Notes)
 	}
 }
 

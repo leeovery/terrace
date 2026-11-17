@@ -2,6 +2,7 @@ package record
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -23,8 +24,8 @@ type journal struct {
 
 // openJournal opens and locks the events file at path, with flag's further
 // modes: os.O_CREATE for a new run's.
-func openJournal(path string, flag int) (*journal, error) {
-	f, err := lock(path, os.O_APPEND|flag)
+func openJournal(ctx context.Context, path string, flag int) (*journal, error) {
+	f, err := lock(ctx, path, os.O_APPEND|flag)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +39,7 @@ func (j *journal) close() error { return j.f.Close() }
 func (j *journal) pruned() (bool, error) {
 	var st syscall.Stat_t
 	if err := syscall.Fstat(int(j.f.Fd()), &st); err != nil {
-		return false, err
+		return false, fmt.Errorf("fstat %s: %w", j.f.Name(), err)
 	}
 	return st.Nlink == 0, nil
 }
@@ -136,6 +137,63 @@ func readLine(b []byte) (seam.Entry, bool, error) {
 		return seam.Entry{}, false, nil
 	}
 	return e, err == nil, err
+}
+
+// stateLine is what a line is to a run's state.
+type stateLine int
+
+const (
+	// stateLineNone is a line the state doesn't fold from: a known event that
+	// leaves it as it was, or a line that isn't whole JSON.
+	stateLineNone stateLine = iota
+	// stateLineFolds is an event the state folds from.
+	stateLineFolds
+	// stateLineUnknown is an event of a type this terrace doesn't know,
+	// which a later one may fold from.
+	stateLineUnknown
+)
+
+// readStateLine reads what one whole line is to a run's state, and its
+// entry where it folds. A line of a known type the state doesn't fold from
+// is passed over by its type alone, unread, so the tools' output costs
+// little; a line of a type it folds from, holding a value this terrace
+// doesn't know, is refused.
+func readStateLine(b []byte) (stateLine, seam.Entry, error) {
+	if t, ok := leadingType(b); ok && !folds(t) {
+		if _, err := seam.ParseType(string(t)); err == nil {
+			return stateLineNone, seam.Entry{}, nil
+		}
+	}
+	if !jsontext.Value(b).IsValid(jsontext.AllowInvalidUTF8(true)) {
+		return stateLineNone, seam.Entry{}, nil
+	}
+	e, err := seam.UnmarshalEntry(b)
+	switch {
+	case errors.Is(err, seam.ErrUnknownType):
+		return stateLineUnknown, seam.Entry{}, nil
+	case err != nil:
+		return stateLineNone, seam.Entry{}, err
+	case !folds(e.Event.Type()):
+		return stateLineNone, seam.Entry{}, nil
+	}
+	return stateLineFolds, e, nil
+}
+
+// leadingType is the event type a line names as its first member, as the
+// record writes it, and false where it starts otherwise.
+func leadingType(b []byte) (seam.Type, bool) {
+	d := jsontext.NewDecoder(bytes.NewReader(b), jsontext.AllowInvalidUTF8(true))
+	if tok, err := d.ReadToken(); err != nil || tok.Kind() != '{' {
+		return "", false
+	}
+	if tok, err := d.ReadToken(); err != nil || tok.String() != "type" {
+		return "", false
+	}
+	tok, err := d.ReadToken()
+	if err != nil || tok.Kind() != '"' {
+		return "", false
+	}
+	return seam.Type(tok.String()), true
 }
 
 // notFound translates an events file gone missing into the run's absence.

@@ -89,7 +89,7 @@ func TestAnotherWorktreeListsAndFollowsARun(t *testing.T) {
 		run := startRun(t, openStoreIn(t, stateDir, clk), apply(api))
 		main := openStoreIn(t, stateDir, clk)
 
-		runs, err := main.List()
+		runs, err := main.List(t.Context())
 		if err != nil || len(runs) != 1 || runs[0].Code != run.Code() {
 			t.Fatalf("List() from another worktree = %v, %v, want %s", runs, err, run.Code())
 		}
@@ -152,7 +152,7 @@ func TestFollowPassesOverATornLineAndReadsOn(t *testing.T) {
 // sees the run closed as failed once it's gone.
 func TestAFollowerSeesARunClosedOnceItsProcessGoes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run, lease, err := openStore(t, newClock()).Start(apply(api), record.Facts{})
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
 		if err != nil {
 			t.Fatal(err)
 		}

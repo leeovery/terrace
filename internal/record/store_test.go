@@ -51,7 +51,7 @@ func TestStateDirNeedsAHome(t *testing.T) {
 func TestOpenNamesTheRepoFolderReadablyAndApart(t *testing.T) {
 	dir := t.TempDir()
 	open := func(id repo.Identity) string {
-		s, err := record.Open(record.Config{Dir: dir, Identity: id})
+		s, err := record.Open(record.Config{Dir: dir, Identity: id, Host: here})
 		if err != nil {
 			t.Fatalf("Open(%+v) error = %v", id, err)
 		}
@@ -92,7 +92,7 @@ func TestOneIdentitySharesItsRuns(t *testing.T) {
 
 func TestOpenRefusesAFolderAnotherRepoHolds(t *testing.T) {
 	dir := t.TempDir()
-	s, err := record.Open(record.Config{Dir: dir, Identity: identity})
+	s, err := record.Open(record.Config{Dir: dir, Identity: identity, Host: here})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestOpenRefusesAFolderAnotherRepoHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := record.Open(record.Config{Dir: dir, Identity: identity}); err == nil {
+	if _, err := record.Open(record.Config{Dir: dir, Identity: identity, Host: here}); err == nil {
 		t.Error("Open() of a folder holding another repo's runs error = nil, want an error")
 	}
 }
