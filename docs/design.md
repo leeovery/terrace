@@ -91,7 +91,7 @@ Probed on Terragrunt 1.1.6 (`spikes/stacks-probe/`):
 - State keys gain a `.terragrunt-stack/` path segment unless the unit sets `no_dot_terragrunt_stack = true`.
 - Generated units are gitignored, which matters for repos that commit per-unit lock files. The lock file survives regeneration.
 
-### 4.5 Run records — Open
+### 4.5 Run records — Agreed (2026-11-17)
 
 What's agreed: every run writes a record holding the raw log, per-unit events (started, planned with add/change/destroy counts, applied, failed, waiting for the next round) and a summary, plus a pointer to the current run. Every surface reads the same record while the run is live.
 
