@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,9 +15,8 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// notWaiting is the run err refuses an answer with, failing the test where
-// err isn't such a refusal.
-func notWaiting(t *testing.T, err error) record.RunState {
+// notWaiting is the refusal err is, failing the test where err isn't one.
+func notWaiting(t *testing.T, err error) *record.NotWaitingError {
 	t.Helper()
 	refusal, ok := errors.AsType[*record.NotWaitingError](err)
 	if !ok {
@@ -25,7 +25,7 @@ func notWaiting(t *testing.T, err error) record.RunState {
 	if kind, _ := errkind.Of(err); kind != errkind.KindNotWaiting {
 		t.Errorf("error's kind = %q, want not_waiting", kind)
 	}
-	return refusal.Run
+	return refusal
 }
 
 func plansLeft(t *testing.T, run *record.Run) bool {
@@ -34,36 +34,48 @@ func plansLeft(t *testing.T, run *record.Run) bool {
 	return !errors.Is(err, os.ErrNotExist)
 }
 
-// withPlan saves a plan file for unit in round 1, as the engine does before
-// its UnitPlanned.
+// withPlan saves a plan file for unit in round 1, as the engine does.
 func withPlan(t *testing.T, run *record.Run, u unit.Path) {
 	t.Helper()
 	if _, err := run.PlanFile(1, u); err != nil {
 		t.Fatal(err)
 	}
-	appendAll(t, run, seam.UnitPlanned{Unit: u, Round: 1})
 }
 
-func TestApproveLandsTheClick(t *testing.T) {
+// count is how many of the run's events are of type typ.
+func count(t *testing.T, run *record.Run, typ seam.Type) int {
+	t.Helper()
+	entries, err := run.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	for _, e := range entries {
+		if e.Event.Type() == typ {
+			n++
+		}
+	}
+	return n
+}
+
+func TestApproveLandsTheClickOnTheQuestionItNames(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 
-	st, err := run.Approve(seam.ByYou, seam.ViaPrompt)
+	st, err := run.Approve(q1, seam.ByYou, seam.ViaPrompt)
 
 	if err != nil {
 		t.Fatalf("Approve() error = %v", err)
 	}
-	want := seam.Answered{Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}
+	want := seam.Answered{Question: q1, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}
 	if st.State != seam.StateApplying || st.Answer == nil || st.Answer.Answered != want {
 		t.Errorf("Approve() = %s answered %+v, want applying, answered %+v", st.State, st.Answer, want)
 	}
 }
 
 func TestApproveTakesAPlansOffer(t *testing.T) {
-	s := openStore(t, newClock())
-	run := startRun(t, s, plan(api))
-	appendAll(t, run, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
+	run := offeredPlan(t, openStore(t, newClock()), api)
 
-	st, err := run.Approve(seam.ByYou, seam.ViaTerminal)
+	st, err := run.Approve(q1, seam.ByYou, seam.ViaTerminal)
 
 	if err != nil || st.State != seam.StateApplying || !st.Holds() {
 		t.Errorf("Approve() of a plan's offer = %s holding %v, %v, want applying, holding its units", st.State, st.Holds(), err)
@@ -73,11 +85,10 @@ func TestApproveTakesAPlansOffer(t *testing.T) {
 // 4.2.5: taken, an offer is an apply that must hold its units.
 func TestTakingAnOfferIsRefusedWhileAnotherRunHoldsItsUnits(t *testing.T) {
 	s := openStore(t, newClock())
-	offer := startRun(t, s, plan(api))
-	appendAll(t, offer, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
+	offer := offeredPlan(t, s, api)
 	holder := waitingRun(t, s, seam.NeedClick, api)
 
-	_, err := offer.Approve(seam.ByYou, seam.ViaTerminal)
+	_, err := offer.Approve(q1, seam.ByYou, seam.ViaTerminal)
 
 	overlap, ok := errors.AsType[*record.OverlapError](err)
 	if !ok || overlap.Run.Code != holder.Code() {
@@ -99,9 +110,7 @@ func TestApproveRefusesARunThatIsntWaiting(t *testing.T) {
 		{name: "planning", arrange: func(*testing.T, *record.Run) {}, want: seam.StatePlanning},
 		{name: "waiting for the sign-in", arrange: func(t *testing.T, run *record.Run) {
 			appendAll(t, run, summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin))
-			if _, err := run.Approve(seam.ByYou, seam.ViaTerminal); err != nil {
-				t.Fatal(err)
-			}
+			approve(t, run, q1)
 		}, want: seam.StateSigningIn},
 		{name: "done", arrange: func(t *testing.T, run *record.Run) {
 			appendAll(t, run, summary(1, 1, seam.NeedNone, api), finished(seam.StateDone))
@@ -112,9 +121,9 @@ func TestApproveRefusesARunThatIsntWaiting(t *testing.T) {
 			run := startRun(t, openStore(t, newClock()), apply(api))
 			tt.arrange(t, run)
 
-			_, err := run.Approve(seam.ByAgent, seam.ViaPrompt)
+			_, err := run.Approve(q1, seam.ByAgent, seam.ViaPrompt)
 
-			if got := notWaiting(t, err).State; got != tt.want {
+			if got := notWaiting(t, err).Run.State; got != tt.want {
 				t.Errorf("Approve() refused a run that's %s, want it %s", got, tt.want)
 			}
 		})
@@ -126,17 +135,43 @@ func TestASecondApproveIsToldOfTheFirst(t *testing.T) {
 	clk := newClock()
 	run := waitingRun(t, openStore(t, clk), seam.NeedClick, api)
 	clk.advance(10 * time.Minute)
-	if _, err := run.Approve(seam.ByYou, seam.ViaTerminal); err != nil {
-		t.Fatal(err)
-	}
+	approve(t, run, q1)
 	clk.advance(time.Minute)
 
-	_, err := run.Approve(seam.ByAgent, seam.ViaPrompt)
+	_, err := run.Approve(q1, seam.ByAgent, seam.ViaPrompt)
 
-	st := notWaiting(t, err)
-	if st.Answer == nil || st.Answer.Answer != seam.AnswerApproved || !st.Answer.At.Equal(epoch.Add(10*time.Minute)) ||
-		st.Answer.By != seam.ByYou {
-		t.Errorf("the refusal's answer = %+v, want approved by you at %v", st.Answer, epoch.Add(10*time.Minute))
+	got := notWaiting(t, err).Answered
+	if got == nil || got.Answered.Answer != seam.AnswerApproved || !got.At.Equal(epoch.Add(10*time.Minute)) ||
+		got.Answered.By != seam.ByYou {
+		t.Errorf("the refusal's answer = %+v, want approved by you at %v", got, epoch.Add(10*time.Minute))
+	}
+}
+
+// An answer names its question: one meant for round 1's lands on no later
+// question, and is told how round 1's was answered and what waits now.
+func TestAnAnswerToAQuestionSincePassedIsRefused(t *testing.T) {
+	clk := newClock()
+	run := startRun(t, openStore(t, clk), apply(database, etl))
+	appendAll(t, run, summary(1, 2, seam.NeedClick, database), asks(1, seam.NeedClick))
+	clk.advance(10 * time.Minute)
+	approve(t, run, q1)
+	appendAll(t, run, seam.RoundFinished{Round: 1, Applied: []unit.Path{database}, Waiting: []seam.UnitWait{waits(etl)}},
+		summary(2, 2, seam.NeedClick, etl), asks(2, seam.NeedClick))
+
+	_, err := run.Approve(q1, seam.ByAgent, seam.ViaPrompt)
+
+	refusal := notWaiting(t, err)
+	if refusal.Asked != q1 || refusal.Answered == nil || refusal.Answered.Answered.By != seam.ByYou ||
+		!refusal.Answered.At.Equal(epoch.Add(10*time.Minute)) {
+		t.Errorf("the refusal = asked %+v, answered %+v, want round 1's question, approved by you at %v",
+			refusal.Asked, refusal.Answered, epoch.Add(10*time.Minute))
+	}
+	if refusal.Run.State != seam.StateWaiting || refusal.Run.Question != q2 {
+		t.Errorf("the refusal's run = %s asking %+v, want round 2's question waiting, %+v",
+			refusal.Run.State, refusal.Run.Question, q2)
+	}
+	if got := stateOf(t, run); got.State != seam.StateWaiting || got.Answer != nil {
+		t.Errorf("the run after a stale approve = %s answered %+v, want round 2's question unanswered", got.State, got.Answer)
 	}
 }
 
@@ -148,12 +183,13 @@ func TestALateApproveFindsTheRunExpired(t *testing.T) {
 	withPlan(t, run, api)
 	clk.advance(61 * time.Minute)
 
-	_, err := run.Approve(seam.ByYou, seam.ViaPrompt)
+	_, err := run.Approve(q1, seam.ByYou, seam.ViaPrompt)
 
-	st := notWaiting(t, err)
+	refusal := notWaiting(t, err)
 	expiry := epoch.Add(time.Hour)
-	if st.State != seam.StateExpired || st.Answer == nil || !st.Answer.At.Equal(expiry) {
-		t.Errorf("Approve() after the expiry refused a run %s, answered %+v, want expired at %v", st.State, st.Answer, expiry)
+	if refusal.Run.State != seam.StateExpired || refusal.Answered == nil || !refusal.Answered.At.Equal(expiry) {
+		t.Errorf("Approve() after the expiry refused a run %s, answered %+v, want expired at %v",
+			refusal.Run.State, refusal.Answered, expiry)
 	}
 	if got := stateOf(t, run).State; got != seam.StateExpired {
 		t.Errorf("the run after a late approve is %s, want the expiry recorded", got)
@@ -163,33 +199,107 @@ func TestALateApproveFindsTheRunExpired(t *testing.T) {
 	}
 }
 
-func TestRejectEndsTheRun(t *testing.T) {
-	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
-	withPlan(t, run, api)
-
-	st, err := run.Reject(seam.ByYou, seam.ViaTerminal)
-
-	if err != nil || st.State != seam.StateRejected {
-		t.Errorf("Reject() = %s, %v, want rejected", st.State, err)
+// Reject answers whatever the run asks: the click, a plan's offer, or the
+// sign-in.
+func TestRejectEndsARunThatAsks(t *testing.T) {
+	tests := []struct {
+		name    string
+		arrange func(t *testing.T, s *record.Store) *record.Run
+	}{
+		{name: "waiting for the click", arrange: func(t *testing.T, s *record.Store) *record.Run {
+			return waitingRun(t, s, seam.NeedClick, api)
+		}},
+		{name: "a plan's offer", arrange: func(t *testing.T, s *record.Store) *record.Run {
+			return offeredPlan(t, s, api)
+		}},
+		{name: "signing in", arrange: func(t *testing.T, s *record.Store) *record.Run {
+			run := waitingRun(t, s, seam.NeedClickAndSignin, api)
+			approve(t, run, q1)
+			return run
+		}},
 	}
-	if plansLeft(t, run) {
-		t.Error("a rejected run kept its plan files, want them deleted")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := tt.arrange(t, openStore(t, newClock()))
+			withPlan(t, run, api)
+
+			st, err := run.Reject(q1, seam.ByYou, seam.ViaTerminal)
+
+			if err != nil || st.State != seam.StateRejected {
+				t.Errorf("Reject() = %s, %v, want rejected", st.State, err)
+			}
+			if plansLeft(t, run) {
+				t.Error("a rejected run kept its plan files, want them deleted")
+			}
+		})
 	}
 }
 
-// 4.S15: cancelling a run that waits for approval ends it at once.
-func TestCancelEndsAWaitingRunAtOnce(t *testing.T) {
+// 5.2.4: only a person rejects.
+func TestTheAgentCantReject(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
-	withPlan(t, run, api)
 
-	st, err := run.Cancel(seam.ByAgent, seam.ViaTerminal)
+	_, err := run.Reject(q1, seam.ByAgent, seam.ViaApprove)
 
-	if err != nil || st.State != seam.StateCancelled || st.Holds() {
-		t.Errorf("Cancel() = %s holding %v, %v, want cancelled, holding nothing", st.State, st.Holds(), err)
+	if !errors.Is(err, record.ErrAgentReject) {
+		t.Fatalf("Reject() by the agent error = %v, want ErrAgentReject", err)
 	}
-	if plansLeft(t, run) {
-		t.Error("a cancelled run kept its plan files, want them deleted")
+	if kind, _ := errkind.Of(err); kind != errkind.KindUsage {
+		t.Errorf("its kind = %q, want usage", kind)
 	}
+	if got := stateOf(t, run).State; got != seam.StateWaiting {
+		t.Errorf("the run after the agent's reject is %s, want it still waiting", got)
+	}
+}
+
+// 4.S15, 4.8.3: cancelling a run that waits on a person ends it at once.
+func TestCancelEndsARunThatWaitsAtOnce(t *testing.T) {
+	tests := []struct {
+		name    string
+		arrange func(t *testing.T, s *record.Store) *record.Run
+	}{
+		{name: "for the click", arrange: func(t *testing.T, s *record.Store) *record.Run {
+			return waitingRun(t, s, seam.NeedClick, api)
+		}},
+		{name: "for the sign-in", arrange: func(t *testing.T, s *record.Store) *record.Run {
+			run := waitingRun(t, s, seam.NeedClickAndSignin, api)
+			approve(t, run, q1)
+			return run
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := tt.arrange(t, openStore(t, newClock()))
+			withPlan(t, run, api)
+
+			st, err := run.Cancel(seam.ByAgent, seam.ViaTerminal)
+
+			if err != nil || st.State != seam.StateCancelled || st.Holds() {
+				t.Errorf("Cancel() = %s holding %v, %v, want cancelled, holding nothing", st.State, st.Holds(), err)
+			}
+			if plansLeft(t, run) {
+				t.Error("a cancelled run kept its plan files, want them deleted")
+			}
+		})
+	}
+}
+
+// A run cancelled while it plans lets its plans finish, holding its units,
+// but changes none of them, so a plan of them may run.
+func TestCancelWhilePlanningChangesNothing(t *testing.T) {
+	s := openStore(t, newClock())
+	run := startRun(t, s, apply(api))
+
+	st, err := run.Cancel(seam.ByYou, seam.ViaTerminal)
+
+	if err != nil || st.State != seam.StateCancelling || !st.Holds() || st.Changing() {
+		t.Fatalf("Cancel() while planning = %s holding %v changing %v, %v, want cancelling, holding, changing nothing",
+			st.State, st.Holds(), st.Changing(), err)
+	}
+	if st.Cancel == nil || st.Cancel.While != seam.StatePlanning {
+		t.Errorf("the cancel = %+v, want it to say the run was planning", st.Cancel)
+	}
+	startRun(t, s, plan(api))
 }
 
 // 4.S14: cancelling a run that's applying asks its process to let its
@@ -197,18 +307,16 @@ func TestCancelEndsAWaitingRunAtOnce(t *testing.T) {
 func TestCancelLetsARunningRunFinish(t *testing.T) {
 	clk := newClock()
 	run := waitingRun(t, openStore(t, clk), seam.NeedClick, api)
-	if _, err := run.Approve(seam.ByYou, seam.ViaTerminal); err != nil {
-		t.Fatal(err)
-	}
+	approve(t, run, q1)
 	clk.advance(17 * time.Minute)
 
 	st, err := run.Cancel(seam.ByYou, seam.ViaTerminal)
-	if err != nil || st.State != seam.StateCancelling {
-		t.Fatalf("Cancel() = %s, %v, want cancelling", st.State, err)
+	if err != nil || st.State != seam.StateCancelling || !st.Changing() {
+		t.Fatalf("Cancel() = %s changing %v, %v, want cancelling, still changing", st.State, st.Changing(), err)
 	}
 	_, err = run.Cancel(seam.ByAgent, seam.ViaTerminal)
 
-	refused := notWaiting(t, err)
+	refused := notWaiting(t, err).Run
 	if refused.Cancel == nil || !refused.Cancel.At.Equal(epoch.Add(17*time.Minute)) {
 		t.Errorf("the second cancel's refusal holds cancel %+v, want the first, at %v", refused.Cancel, epoch.Add(17*time.Minute))
 	}
@@ -220,8 +328,30 @@ func TestCancelRefusesARunThatHasEnded(t *testing.T) {
 
 	_, err := run.Cancel(seam.ByYou, seam.ViaTerminal)
 
-	if got := notWaiting(t, err).State; got != seam.StateDone {
+	if got := notWaiting(t, err).Run.State; got != seam.StateDone {
 		t.Errorf("Cancel() refused a run that's %s, want done", got)
+	}
+}
+
+func TestSignInMovesARunOnToApply(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), destroy(api))
+	appendAll(t, run, summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin))
+	approve(t, run, q1)
+
+	st, err := run.SignIn("acme-prod-delete")
+
+	if err != nil || st.State != seam.StateDestroying {
+		t.Errorf("SignIn() = %s, %v, want destroying", st.State, err)
+	}
+}
+
+func TestSignInRefusesARunThatDoesntWaitForIt(t *testing.T) {
+	run := waitingRun(t, openStore(t, newClock()), seam.NeedClickAndSignin, api)
+
+	_, err := run.SignIn("acme-prod-delete")
+
+	if got := notWaiting(t, err).Run.State; got != seam.StateWaiting {
+		t.Errorf("SignIn() refused a run that's %s, want waiting", got)
 	}
 }
 
@@ -229,7 +359,7 @@ func TestExpireEndsARunThatAsks(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 	withPlan(t, run, api)
 
-	st, err := run.Expire()
+	st, err := run.Expire(q1)
 
 	if err != nil || st.State != seam.StateExpired {
 		t.Errorf("Expire() = %s, %v, want expired", st.State, err)
@@ -244,31 +374,21 @@ func TestExpireAfterTheExpiryRecordsItOnce(t *testing.T) {
 	run := waitingRun(t, openStore(t, clk), seam.NeedClick, api)
 	clk.advance(2 * time.Hour)
 
-	if _, err := run.Expire(); err != nil {
+	if _, err := run.Expire(q1); err != nil {
 		t.Fatalf("Expire() error = %v", err)
 	}
 
-	entries, err := run.Entries()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var expiries int
-	for _, e := range entries {
-		if a, ok := e.Event.(seam.Answered); ok && a.Answer == seam.AnswerExpired {
-			expiries++
-		}
-	}
-	if expiries != 1 {
-		t.Errorf("the record holds %d expiries, want 1", expiries)
+	if got := count(t, run, seam.TypeAnswered); got != 1 {
+		t.Errorf("the record holds %d answers, want the one expiry", got)
 	}
 }
 
 func TestExpireRefusesARunThatAsksNothing(t *testing.T) {
 	run := startRun(t, openStore(t, newClock()), apply(api))
 
-	_, err := run.Expire()
+	_, err := run.Expire(q1)
 
-	if got := notWaiting(t, err).State; got != seam.StatePlanning {
+	if got := notWaiting(t, err).Run.State; got != seam.StatePlanning {
 		t.Errorf("Expire() refused a run that's %s, want planning", got)
 	}
 }
@@ -280,18 +400,17 @@ func TestAnswersRacingLetTheFirstWin(t *testing.T) {
 		run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 		const answers = 8
 		var (
-			wg     sync.WaitGroup
-			ready  = make(chan struct{})
-			states = make([]record.RunState, answers)
-			errs   = make([]error, answers)
+			wg    sync.WaitGroup
+			ready = make(chan struct{})
+			errs  = make([]error, answers)
 		)
 		for i := range answers {
 			wg.Go(func() {
 				<-ready
 				if i%2 == 0 {
-					states[i], errs[i] = run.Approve(seam.ByYou, seam.ViaTerminal)
+					_, errs[i] = run.Approve(q1, seam.ByAgent, seam.ViaPrompt)
 				} else {
-					states[i], errs[i] = run.Reject(seam.ByAgent, seam.ViaApprove)
+					_, errs[i] = run.Reject(q1, seam.ByYou, seam.ViaTerminal)
 				}
 			})
 		}
@@ -306,13 +425,45 @@ func TestAnswersRacingLetTheFirstWin(t *testing.T) {
 				continue
 			}
 			refusal, ok := errors.AsType[*record.NotWaitingError](err)
-			if !ok || refusal.Run.Answer == nil || *refusal.Run.Answer != *final.Answer {
+			if !ok || refusal.Answered == nil || *refusal.Answered != *final.Answer {
 				t.Errorf("race %d: answer %d's error = %v, want told of the answer that landed, %+v", round, i, err, final.Answer)
 			}
 		}
 		if landed != 1 {
 			t.Errorf("race %d: %d answers landed, want exactly one", round, landed)
 		}
+	}
+}
+
+// 4.4.8: answers from separate processes, the person's terminal and the
+// agent's approve, land one only.
+func TestAnswersFromSeparateProcessesLetTheFirstWin(t *testing.T) {
+	stateDir := t.TempDir()
+	run := waitingRun(t, openStoreIn(t, stateDir, newClock()), seam.NeedClick, api)
+	const answers = 6
+	outs := make([]string, answers)
+	var wg sync.WaitGroup
+	for i := range answers {
+		answer := again(t, "approve", "-record.dir="+stateDir, "-record.code="+run.Code())
+		wg.Go(func() {
+			out, err := answer.Output()
+			if err != nil {
+				t.Errorf("answer %d: %v", i, err)
+			}
+			outs[i] = strings.TrimSpace(string(out))
+		})
+	}
+	wg.Wait()
+
+	var landed int
+	for _, out := range outs {
+		if out == "landed" {
+			landed++
+		}
+	}
+	if landed != 1 || count(t, run, seam.TypeAnswered) != 1 {
+		t.Errorf("answers from %d processes: %v, %d recorded, want one landed and recorded", answers, outs,
+			count(t, run, seam.TypeAnswered))
 	}
 }
 
@@ -327,9 +478,9 @@ func TestAnAnswerToARunWhoseProcessHasGoneFindsItFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = run.Approve(seam.ByYou, seam.ViaTerminal)
+	_, err = run.Approve(q1, seam.ByYou, seam.ViaTerminal)
 
-	if got := notWaiting(t, err).State; got != seam.StateFailed {
+	if got := notWaiting(t, err).Run.State; got != seam.StateFailed {
 		t.Errorf("Approve() refused a run that's %s, want failed, its process gone", got)
 	}
 }

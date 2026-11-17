@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/errkind"
@@ -18,7 +19,9 @@ func env(vars map[string]string) func(string) string {
 	return func(k string) string { return vars[k] }
 }
 
-func TestStateDir(t *testing.T) {
+// 10.1.1, 10.1.4: records live in $XDG_STATE_HOME/terrace, else
+// ~/.local/state/terrace, on macOS too.
+func TestStateDirIsXDGStateHomesElseTheHomes(t *testing.T) {
 	tests := []struct {
 		name string
 		vars map[string]string
@@ -130,12 +133,25 @@ func TestARecordIsReadableByTheUserAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = log.Close()
-	if _, err := run.Approve(seam.ByYou, seam.ViaTerminal); err != nil {
-		t.Fatal(err)
-	}
+	approve(t, run, q1)
 	appendAll(t, run, seam.UnitApplied{Unit: api, Round: 1}, finished(seam.StateDone))
 
-	err = filepath.WalkDir(stateDir, func(path string, d fs.DirEntry, err error) error {
+	usersAlone(t, stateDir)
+	err = filepath.WalkDir(stateDir, func(path string, _ fs.DirEntry, err error) error {
+		if strings.HasSuffix(path, ".tfplan") {
+			t.Errorf("plan file %s kept after the apply, want it gone", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// usersAlone checks every folder and file under dir is the user's alone.
+func usersAlone(t *testing.T, dir string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -146,13 +162,50 @@ func TestARecordIsReadableByTheUserAlone(t *testing.T) {
 		if got := mode(t, path); got != want {
 			t.Errorf("%s has mode %v, want %v", path, got, want)
 		}
-		if strings.HasSuffix(path, ".tfplan") {
-			t.Errorf("plan file %s kept after the apply, want it gone", path)
-		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The modes are set, not left to the umask: one that takes the user's own
+// write leaves a record the user can still write, and no one else read.
+func TestARecordsModesHoldWhateverTheUmask(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "terrace")
+	old := syscall.Umask(0o277)
+	t.Cleanup(func() { syscall.Umask(old) })
+	s := openStoreIn(t, stateDir, newClock())
+	run := startRun(t, s, apply(api))
+	planFile(t, run, 1, api)
+	if err := run.SavePlanJSON(1, api, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	log, err := run.LogFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, run, seam.NoteAttached{Text: "written under a tight umask"})
+	syscall.Umask(old)
+
+	usersAlone(t, stateDir)
+}
+
+// An identity file a claim cut short left empty claims nothing.
+func TestOpenClaimsAFolderWhoseIdentityFileIsEmpty(t *testing.T) {
+	dir := t.TempDir()
+	s := openStoreIn(t, dir, newClock())
+	if err := os.WriteFile(filepath.Join(s.Dir(), "identity"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	openStoreIn(t, dir, newClock())
+
+	if b, err := os.ReadFile(filepath.Join(s.Dir(), "identity")); err != nil || len(b) == 0 {
+		t.Errorf("the identity file after Open = %q, %v, want the repo's identity", b, err)
 	}
 }
 

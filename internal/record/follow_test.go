@@ -12,6 +12,10 @@ import (
 	"github.com/leeovery/terrace/internal/seam"
 )
 
+// caughtUp stands, among the types a follower gathers, for its word that it
+// has caught up.
+const caughtUp seam.Type = "(caught up)"
+
 // follower follows run in the background, gathering the types of the events
 // it's given, until stop.
 type follower struct {
@@ -26,13 +30,17 @@ func follow(t *testing.T, run *record.Run) *follower {
 	f := &follower{}
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		for e, err := range run.Follow(ctx) {
+		for followed, err := range run.Follow(ctx) {
 			if err != nil {
 				t.Errorf("Follow() error = %v", err)
 				return
 			}
+			typ := caughtUp
+			if !followed.CaughtUp {
+				typ = followed.Entry.Event.Type()
+			}
 			f.mu.Lock()
-			f.types = append(f.types, e.Event.Type())
+			f.types = append(f.types, typ)
 			f.mu.Unlock()
 		}
 	})
@@ -49,7 +57,8 @@ func (f *follower) seen() []seam.Type {
 	return slices.Clone(f.types)
 }
 
-// 4.S16: a view replays every line settled so far, then follows.
+// 4.S16: a view replays every line settled so far, says it has caught up,
+// then follows.
 func TestFollowReplaysTheSettledLinesThenFollows(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := startRun(t, openStore(t, newClock()), apply(api))
@@ -62,11 +71,40 @@ func TestFollowReplaysTheSettledLinesThenFollows(t *testing.T) {
 		appendAll(t, run, seam.UnitOutput{Unit: api, Line: "Refreshing state..."})
 		synctest.Sleep(time.Second)
 
-		if want := []seam.Type{seam.TypeRunStarted, seam.TypeUnitStarted}; !slices.Equal(replayed, want) {
+		if want := []seam.Type{seam.TypeRunStarted, seam.TypeUnitStarted, caughtUp}; !slices.Equal(replayed, want) {
 			t.Errorf("Follow() replayed %v, want %v", replayed, want)
 		}
-		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, seam.TypeUnitStarted, seam.TypeUnitOutput}; !slices.Equal(got, want) {
+		want := []seam.Type{seam.TypeRunStarted, seam.TypeUnitStarted, caughtUp, seam.TypeUnitOutput}
+		if got := f.seen(); !slices.Equal(got, want) {
 			t.Errorf("Follow() gave %v, want %v", got, want)
+		}
+	})
+}
+
+// 10.S1: a run started from one worktree is listed and followed from
+// another's store of the same repo.
+func TestAnotherWorktreeListsAndFollowsARun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stateDir, clk := t.TempDir(), newClock()
+		run := startRun(t, openStoreIn(t, stateDir, clk), apply(api))
+		main := openStoreIn(t, stateDir, clk)
+
+		runs, err := main.List()
+		if err != nil || len(runs) != 1 || runs[0].Code != run.Code() {
+			t.Fatalf("List() from another worktree = %v, %v, want %s", runs, err, run.Code())
+		}
+		theirs, err := main.Run(run.Code())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := follow(t, theirs)
+		defer f.stop()
+		synctest.Wait()
+		appendAll(t, run, seam.UnitStarted{Unit: api, Phase: seam.PhasePlan, Round: 1})
+		synctest.Sleep(time.Second)
+
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, caughtUp, seam.TypeUnitStarted}; !slices.Equal(got, want) {
+			t.Errorf("Follow() from another worktree gave %v, want %v", got, want)
 		}
 	})
 }
@@ -84,27 +122,27 @@ func TestFollowWaitsForALinesNewline(t *testing.T) {
 		writeRaw(t, eventsFile(run), `"payload":{"text":"whole"}}`+"\n")
 		synctest.Sleep(time.Second)
 
-		if want := []seam.Type{seam.TypeRunStarted}; !slices.Equal(half, want) {
+		if want := []seam.Type{seam.TypeRunStarted, caughtUp}; !slices.Equal(half, want) {
 			t.Errorf("Follow() with a line half written gave %v, want %v", half, want)
 		}
-		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, seam.TypeNoteAttached}; !slices.Equal(got, want) {
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, caughtUp, seam.TypeNoteAttached}; !slices.Equal(got, want) {
 			t.Errorf("Follow() once the line ended gave %v, want %v", got, want)
 		}
 	})
 }
 
-func TestFollowReadsTheLineAppendedOverATornOne(t *testing.T) {
+func TestFollowPassesOverATornLineAndReadsOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := startRun(t, openStore(t, newClock()), apply(api))
 		f := follow(t, run)
 		defer f.stop()
-		writeRaw(t, eventsFile(run), `{"type":"NoteAttached","time":"2026-11-17T14:01:00Z","payl`)
+		writeRaw(t, eventsFile(run), tornLine)
 		synctest.Sleep(time.Second)
 
-		appendAll(t, run, seam.NoteAttached{Text: "written over the tear"})
+		appendAll(t, run, seam.NoteAttached{Text: "written after the tear"})
 		synctest.Sleep(time.Second)
 
-		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, seam.TypeNoteAttached}; !slices.Equal(got, want) {
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, caughtUp, seam.TypeNoteAttached}; !slices.Equal(got, want) {
 			t.Errorf("Follow() over a torn line gave %v, want %v", got, want)
 		}
 	})
@@ -127,7 +165,7 @@ func TestAFollowerSeesARunClosedOnceItsProcessGoes(t *testing.T) {
 		}
 		synctest.Sleep(2 * time.Second)
 
-		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, seam.TypeRunFinished}; !slices.Equal(got, want) {
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, caughtUp, seam.TypeRunFinished}; !slices.Equal(got, want) {
 			t.Errorf("Follow() of a run whose process went gave %v, want %v", got, want)
 		}
 	})

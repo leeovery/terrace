@@ -116,12 +116,38 @@ func asks(round int, need seam.Need) seam.ApprovalWaiting {
 	return seam.ApprovalWaiting{Round: round, Needs: need, ExpiresAt: epoch.Add(time.Hour)}
 }
 
+// q1 and q2 are a run's first two questions, in rounds 1 and 2.
 var (
-	approved = seam.Answered{Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal}
-	rejected = seam.Answered{Answer: seam.AnswerRejected, By: seam.ByYou, Via: seam.ViaTerminal}
-	expired  = seam.Answered{Answer: seam.AnswerExpired}
+	q1 = seam.Question{Round: 1, Seq: 1}
+	q2 = seam.Question{Round: 2, Seq: 2}
+)
+
+// answered is q answered with a, by the person at a terminal; an expiry is
+// by no one.
+func answered(a seam.Answer, q seam.Question) seam.Answered {
+	if a == seam.AnswerExpired {
+		return seam.Answered{Question: q, Answer: a}
+	}
+	return seam.Answered{Question: q, Answer: a, By: seam.ByYou, Via: seam.ViaTerminal}
+}
+
+var (
+	approved = answered(seam.AnswerApproved, q1)
+	rejected = answered(seam.AnswerRejected, q1)
+	expired  = answered(seam.AnswerExpired, q1)
 	cancel   = seam.CancelRequested{By: seam.ByYou, Via: seam.ViaTerminal}
 )
+
+// waits is a unit waiting for the next round, planned against stream's mock
+// outputs.
+func waits(u unit.Path) seam.UnitWait {
+	return seam.UnitWait{Unit: u, Reason: seam.WaitReasonMockOutputs, From: []unit.Path{stream}}
+}
+
+// progress is a round's progress, in its plan.
+func progress(round int) seam.Progress {
+	return seam.Progress{Phase: seam.PhasePlan, Round: round}
+}
 
 func finished(end seam.State) seam.RunFinished {
 	return seam.RunFinished{End: end, Round: 1, Rounds: 1}
@@ -136,13 +162,25 @@ func entries(events ...seam.Event) []seam.Entry {
 	return out
 }
 
-// fold is the state of a run with code k7f2 after events.
-func fold(events ...seam.Event) record.RunState {
+// fold is the state of a run with code k7f2 after events, each read back
+// through the codec as a record holds it, failing the test where one isn't.
+func fold(t *testing.T, events ...seam.Event) record.RunState {
+	t.Helper()
 	if s, ok := events[0].(seam.RunStarted); ok && s.Code == "" {
 		s.Code = "k7f2"
 		events[0] = s
 	}
-	return record.Fold(entries(events...))
+	stored := entries(events...)
+	for i, e := range stored {
+		b, err := seam.MarshalEntry(e)
+		if err != nil {
+			t.Fatalf("MarshalEntry(%s) error = %v", e.Event.Type(), err)
+		}
+		if stored[i], err = seam.UnmarshalEntry(b); err != nil {
+			t.Fatalf("UnmarshalEntry(%s) error = %v", b, err)
+		}
+	}
+	return record.Fold(stored)
 }
 
 // startRun starts ev on s, failing the test where it's refused, and gives
@@ -161,18 +199,38 @@ func startRun(t *testing.T, s *record.Store, ev seam.RunStarted) *record.Run {
 func appendAll(t *testing.T, run *record.Run, events ...seam.Event) {
 	t.Helper()
 	for _, ev := range events {
-		if _, err := run.Append(ev); err != nil {
+		if _, _, err := run.Append(ev); err != nil {
 			t.Fatalf("Append(%s) error = %v", ev.Type(), err)
 		}
 	}
 }
 
-// waitingRun starts an apply of units on s that waits for need.
+// waitingRun starts an apply of units on s whose first question, q1, waits
+// for need.
 func waitingRun(t *testing.T, s *record.Store, need seam.Need, units ...unit.Path) *record.Run {
 	t.Helper()
 	run := startRun(t, s, apply(units...))
 	appendAll(t, run, summary(1, 1, need, units[0]), asks(1, need))
 	return run
+}
+
+// offeredPlan starts a plan of units on s whose offer, q1, stands.
+func offeredPlan(t *testing.T, s *record.Store, units ...unit.Path) *record.Run {
+	t.Helper()
+	run := startRun(t, s, plan(units...))
+	appendAll(t, run, summary(1, 1, seam.NeedClick, units[0]), asks(1, seam.NeedClick))
+	return run
+}
+
+// approve approves q on run from the person's terminal, failing the test
+// where it doesn't land.
+func approve(t *testing.T, run *record.Run, q seam.Question) record.RunState {
+	t.Helper()
+	st, err := run.Approve(q, seam.ByYou, seam.ViaTerminal)
+	if err != nil {
+		t.Fatalf("Approve(%+v) error = %v", q, err)
+	}
+	return st
 }
 
 func stateOf(t *testing.T, run *record.Run) record.RunState {

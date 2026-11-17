@@ -105,8 +105,8 @@ func TestRealGitSSHAndHTTPSClonesShareTheirRuns(t *testing.T) {
 	}
 }
 
-// 4.S4: an apply waiting in one worktree refuses an overlapping apply from a
-// second worktree of the same repo.
+// 4.S4, 10.S1: a run waiting in one worktree is listed from a second
+// worktree of the same repo, and refuses an overlapping apply from it.
 func TestRealGitWorktreeSeesTheRunsOfAnother(t *testing.T) {
 	c := newClones(t)
 	main := c.init(t, "infra")
@@ -114,8 +114,13 @@ func TestRealGitWorktreeSeesTheRunsOfAnother(t *testing.T) {
 	worktree := filepath.Join(c.base, "infra-feature")
 	gitIn(t, c.env, main, "worktree", "add", "-q", worktree)
 	waiting := waitingRun(t, c.store(t, main), seam.NeedClick, api, database)
+	second := c.store(t, worktree)
 
-	_, _, err := c.store(t, worktree).Start(apply(database), record.Facts{})
+	runs, err := second.List()
+	if err != nil || len(runs) != 1 || runs[0].Code != waiting.Code() {
+		t.Errorf("List() from the second worktree = %v, %v, want %s", runs, err, waiting.Code())
+	}
+	_, _, err = second.Start(apply(database), record.Facts{})
 
 	overlap, ok := errors.AsType[*record.OverlapError](err)
 	if !ok || overlap.Run.Code != waiting.Code() {

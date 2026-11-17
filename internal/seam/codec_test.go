@@ -77,6 +77,7 @@ func sampleEntries() []seam.Entry {
 			},
 			Region: "eu-west-1",
 			Count:  2,
+			Host:   seam.Host{Name: "build-01", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"},
 		}},
 		{Time: at(1), Event: seam.UnitStarted{Unit: path("acme-prod/production/api/database"), Phase: seam.PhasePlan, Round: 1}},
 		{Time: at(1), Event: seam.UnitOutput{Unit: path("acme-prod/production/api/database"), Line: "aws_db_instance.main: Refreshing state... [id=acme-prod-main]"}},
@@ -140,7 +141,10 @@ func sampleEntries() []seam.Entry {
 		}},
 		{Time: at(3), Event: seam.NoteAttached{Text: "The upgrade is why this replaces the database."}},
 		{Time: at(2), Event: seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: at(60)}},
-		{Time: at(8), Event: seam.Answered{Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}},
+		{Time: at(7), Event: seam.ApplyStarted{Round: 2}},
+		{Time: at(8), Event: seam.Answered{
+			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt,
+		}},
 		{Time: at(15), Event: seam.CancelRequested{By: seam.ByAgent, Via: seam.ViaTerminal}},
 		{Time: at(8), Event: seam.SignInStarted{User: "acme-prod-delete", Deletes: deletes, CodeExpiresAt: at(18)}},
 		{Time: at(9), Event: seam.SignedIn{User: "acme-prod-delete"}},
@@ -158,8 +162,9 @@ func sampleEntries() []seam.Entry {
 			Duration: 18 * time.Minute,
 			Results: []seam.Result{
 				{
-					Unit: path("acme-prod/production/api/database"), Outcome: seam.OutcomeFailed, Duration: 65 * time.Second,
-					Applied: 3, Planned: 4, Needs: path("acme-prod/production/platform/vpc"), Failure: failure,
+					Unit: path("acme-prod/production/api/database"), Outcome: seam.OutcomeFailed, Round: 1,
+					Duration: 65 * time.Second, Applied: 3, Planned: 4, Needs: path("acme-prod/production/platform/vpc"),
+					Unreached: seam.StateCancelled, Failure: failure,
 				},
 			},
 			Totals:       seam.Totals{Add: 15, Change: 20, Replace: 1, Destroy: 2, Import: 1, Move: 1, Forget: 1},
@@ -287,17 +292,21 @@ func TestSignInStartedHoldsNoLinkOrCode(t *testing.T) {
 	}
 }
 
+// A type it doesn't know is told apart, so a reader can pass over what a
+// later terrace writes; a value it doesn't know in a type it does is refused.
 func TestUnmarshalEntryRefusesWhatItDoesntKnow(t *testing.T) {
 	tests := []struct {
-		name string
-		line string
-		want error
+		name        string
+		line        string
+		want        error
+		unknownType bool
 	}{
-		{"an unknown event type", `{"type":"RunDeployed","time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownValue},
-		{"no event type", `{"time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownValue},
-		{"an unknown verb", `{"type":"RunStarted","time":"2026-11-17T14:02:00Z","payload":{"verb":"deploy"}}`, config.ErrUnknownVerb},
-		{"an unknown answer", `{"type":"Answered","time":"2026-11-17T14:02:00Z","payload":{"answer":"approvedd"}}`, seam.ErrUnknownValue},
-		{"an unknown end", `{"type":"RunFinished","time":"2026-11-17T14:02:00Z","payload":{"end":"finished"}}`, seam.ErrUnknownValue},
+		{"an unknown event type", `{"type":"RunDeployed","time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownType, true},
+		{"no event type", `{"time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownValue, false},
+		{"an unknown phase", `{"type":"Progress","time":"2026-11-17T14:02:00Z","payload":{"phase":"refresh"}}`, seam.ErrUnknownValue, false},
+		{"an unknown verb", `{"type":"RunStarted","time":"2026-11-17T14:02:00Z","payload":{"verb":"deploy"}}`, config.ErrUnknownVerb, false},
+		{"an unknown answer", `{"type":"Answered","time":"2026-11-17T14:02:00Z","payload":{"answer":"approvedd"}}`, seam.ErrUnknownValue, false},
+		{"an unknown end", `{"type":"RunFinished","time":"2026-11-17T14:02:00Z","payload":{"end":"finished"}}`, seam.ErrUnknownValue, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -305,8 +314,80 @@ func TestUnmarshalEntryRefusesWhatItDoesntKnow(t *testing.T) {
 			if !errors.Is(err, tt.want) {
 				t.Errorf("UnmarshalEntry(%s) error = %v, want %v", tt.line, err, tt.want)
 			}
+			if unknownType := errors.Is(err, seam.ErrUnknownType); unknownType != tt.unknownType {
+				t.Errorf("UnmarshalEntry(%s) error = %v, an unknown type: %v", tt.line, err, unknownType)
+			}
 		})
 	}
+}
+
+// The encoder refuses what the decoder would: a value of a vocabulary,
+// the zero value too where it isn't a member, a verb, a level and a unit's
+// path.
+func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
+	tests := []struct {
+		name  string
+		event seam.Event
+	}{
+		{"no phase", seam.Progress{Round: 1}},
+		{"no unit", seam.UnitOutput{Line: "Refreshing state..."}},
+		{"no wait reason", seam.RoundFinished{Round: 1, Waiting: []seam.UnitWait{{Unit: path("data/etl")}}}},
+		{"an unknown answer", seam.Answered{Answer: "approvedd"}},
+		{"an unknown verb", seam.RunStarted{Verb: "deploy", Target: path("acme-prod"), By: seam.ByYou}},
+		{"an unknown level", seam.RunStarted{
+			Verb: config.VerbApply, Target: path("acme-prod"), By: seam.ByYou,
+			Levels: seam.TierLevels{Apply: "sometimes", Destroy: config.LevelNever},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: tt.event}); err == nil {
+				t.Errorf("MarshalEntry(%+v) = %s, want it refused", tt.event, b)
+			}
+		})
+	}
+}
+
+func TestUnmarshalEntryRefusesADurationPastWhatItHolds(t *testing.T) {
+	line := `{"type":"UnitApplied","time":"2026-11-17T14:02:00Z","payload":{"unit":"ops/sns","duration":1e300}}`
+	if _, err := seam.UnmarshalEntry([]byte(line)); err == nil {
+		t.Errorf("UnmarshalEntry(%s) error = nil, want a duration refused", line)
+	}
+}
+
+// What UnmarshalEntry reads, MarshalEntry writes, and that reads back to the
+// same stored form.
+func FuzzUnmarshalEntry(f *testing.F) {
+	for _, e := range sampleEntries() {
+		b, err := seam.MarshalEntry(e)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b)
+	}
+	f.Add([]byte(`{"type":"UnitOutput","time":"2026-11-17T15:02:00+01:00","payload":{"unit":"ops/sns","line":"bad \xff"}}`))
+	f.Add([]byte(`{"type":"Progress","time":"2026-11-17T14:02:00Z","payload":{"phase":"plan","left":0.1}}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		e, err := seam.UnmarshalEntry(b)
+		if err != nil {
+			return
+		}
+		once, err := seam.MarshalEntry(e)
+		if err != nil {
+			t.Fatalf("MarshalEntry(UnmarshalEntry(%q)) error = %v, want what was read written", b, err)
+		}
+		back, err := seam.UnmarshalEntry(once)
+		if err != nil {
+			t.Fatalf("UnmarshalEntry(%s) error = %v, want what was written read", once, err)
+		}
+		twice, err := seam.MarshalEntry(back)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(once, twice) {
+			t.Errorf("stored form of %q changes on reading back:\n%s\n%s", b, once, twice)
+		}
+	})
 }
 
 func TestUnmarshalEntryRefusesADurationThatIsntSeconds(t *testing.T) {

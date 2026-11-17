@@ -31,7 +31,9 @@ func TestRandomCodesAreLetterDigitLetterDigitWithoutLookalikes(t *testing.T) {
 	}
 }
 
-func TestValidCode(t *testing.T) {
+// A code is a letter, a digit, a letter and a digit, in lower case, none of
+// them one read as another (4.1.3).
+func TestValidCodeTakesOnlyTheCodesForm(t *testing.T) {
 	tests := []struct {
 		code string
 		want bool

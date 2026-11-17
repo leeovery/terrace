@@ -119,6 +119,8 @@ func TestOnlyReplacementsAndDestroysDelete(t *testing.T) {
 	}
 }
 
+// A verb the tier doesn't know needs the unknown level, which config ranks
+// strictest.
 func TestTierLevelsForEachVerb(t *testing.T) {
 	levels := seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever}
 	tests := []struct {
@@ -128,6 +130,7 @@ func TestTierLevelsForEachVerb(t *testing.T) {
 		{config.VerbPlan, config.LevelAllow},
 		{config.VerbApply, config.LevelHuman},
 		{config.VerbDestroy, config.LevelNever},
+		{"deploy", ""},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.verb), func(t *testing.T) {
@@ -149,7 +152,7 @@ func TestStatesReadAsTheirPartOfARun(t *testing.T) {
 		{seam.StateSigningIn, false, true, false},
 		{seam.StateApplying, false, false, true},
 		{seam.StateDestroying, false, false, true},
-		{seam.StateCancelling, false, false, true},
+		{seam.StateCancelling, false, false, false},
 		{seam.StateDone, true, false, false},
 		{seam.StateFailed, true, false, false},
 		{seam.StateCancelled, true, false, false},
@@ -172,19 +175,31 @@ func TestStatesReadAsTheirPartOfARun(t *testing.T) {
 	}
 }
 
+// member is a member of one of the seam's vocabularies.
+type member interface {
+	~string
+	MarshalText() ([]byte, error)
+}
+
 // vocabulary checks that every member of a vocabulary reads back through its
-// parser, and that the parser refuses the empty string and one it doesn't
-// know.
-func vocabulary[E ~string](t *testing.T, members []E, parse func(string) (E, error)) {
+// parser and encodes as itself, and that the parser and the encoder refuse
+// the empty string and one they don't know.
+func vocabulary[E member](t *testing.T, members []E, parse func(string) (E, error)) {
 	t.Helper()
 	for _, m := range members {
 		if got, err := parse(string(m)); err != nil || got != m {
 			t.Errorf("parse(%q) = %q, %v, want %q", m, got, err, m)
 		}
+		if got, err := m.MarshalText(); err != nil || string(got) != string(m) {
+			t.Errorf("%q.MarshalText() = %q, %v, want %q", m, got, err, m)
+		}
 	}
 	for _, s := range []string{"", "bogus"} {
 		if _, err := parse(s); !errors.Is(err, seam.ErrUnknownValue) {
 			t.Errorf("parse(%q) error = %v, want ErrUnknownValue", s, err)
+		}
+		if _, err := E(s).MarshalText(); !errors.Is(err, seam.ErrUnknownValue) {
+			t.Errorf("%q.MarshalText() error = %v, want ErrUnknownValue", s, err)
 		}
 	}
 }

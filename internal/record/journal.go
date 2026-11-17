@@ -2,25 +2,29 @@ package record
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"math"
 	"os"
+	"syscall"
 
 	"github.com/leeovery/terrace/internal/seam"
 )
 
 // journal is a run's events file, open and locked. Its lock is the run's:
-// every append is made under it, and every answer is checked under it, so
+// every event is written under it, and every answer checked under it, so
 // lines never interleave and the first answer to land wins.
 type journal struct {
 	f *os.File
 }
 
-func openJournal(path string) (*journal, error) {
-	f, err := lock(path, os.O_APPEND)
+// openJournal opens and locks the events file at path, with flag's further
+// modes: os.O_CREATE for a new run's.
+func openJournal(path string, flag int) (*journal, error) {
+	f, err := lock(path, os.O_APPEND|flag)
 	if err != nil {
 		return nil, err
 	}
@@ -29,54 +33,52 @@ func openJournal(path string) (*journal, error) {
 
 func (j *journal) close() error { return j.f.Close() }
 
-// entries are the journal's entries.
-func (j *journal) entries() ([]seam.Entry, error) {
-	b, err := readFrom(j.f, 0)
-	if err != nil {
-		return nil, err
+// pruned reports whether the run's record was deleted while this waited for
+// its lock.
+func (j *journal) pruned() (bool, error) {
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(j.f.Fd()), &st); err != nil {
+		return false, err
 	}
-	entries, _, err := readLines(b)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", j.f.Name(), err)
-	}
-	return entries, nil
+	return st.Nlink == 0, nil
 }
 
-// append writes e as one line, in one write.
-func (j *journal) append(e seam.Entry) error {
-	b, err := seam.MarshalEntry(e)
-	if err != nil {
-		return err
+// closeTail ends a last line that has no newline with one, and is the
+// file's length after. Under the lock only a writer that died mid-line
+// leaves one: the line is kept as it is, and readers pass over it, as it
+// isn't whole JSON.
+func (j *journal) closeTail() (int64, error) {
+	info, err := j.f.Stat()
+	if err != nil || info.Size() == 0 {
+		return 0, err
 	}
-	if err := j.cutTornLine(); err != nil {
-		return err
+	last := make([]byte, 1)
+	if _, err := j.f.ReadAt(last, info.Size()-1); err != nil {
+		return 0, err
 	}
-	if _, err := j.f.Write(append(b, '\n')); err != nil {
+	if last[0] == '\n' {
+		return info.Size(), nil
+	}
+	if _, err := j.f.Write([]byte{'\n'}); err != nil {
+		return 0, fmt.Errorf("close the torn line of %s: %w", j.f.Name(), err)
+	}
+	return info.Size() + 1, nil
+}
+
+// write appends line, whole, in one write.
+func (j *journal) write(line []byte) error {
+	if _, err := j.f.Write(line); err != nil {
 		return fmt.Errorf("append to %s: %w", j.f.Name(), err)
 	}
 	return nil
 }
 
-// cutTornLine cuts off a last line with no newline. Under the lock only a
-// writer that died mid-write leaves one, and no reader takes a line before
-// its newline, so none has read it.
-func (j *journal) cutTornLine() error {
-	info, err := j.f.Stat()
-	if err != nil || info.Size() == 0 {
-		return err
+// sync puts what's written on disk.
+func (j *journal) sync() error {
+	if err := j.f.Sync(); err != nil {
+		return fmt.Errorf("sync %s: %w", j.f.Name(), err)
 	}
-	last := make([]byte, 1)
-	if _, err := j.f.ReadAt(last, info.Size()-1); err != nil {
-		return err
-	}
-	if last[0] == '\n' {
-		return nil
-	}
-	b, err := readFrom(j.f, 0)
-	if err != nil {
-		return err
-	}
-	return j.f.Truncate(int64(bytes.LastIndexByte(b, '\n') + 1))
+	return nil
 }
 
 // readFrom is what f holds from offset to its end, read without moving its
@@ -85,13 +87,9 @@ func readFrom(f *os.File, offset int64) ([]byte, error) {
 	return io.ReadAll(io.NewSectionReader(f, offset, math.MaxInt64-offset))
 }
 
-// readEntries are the entries of the events file at path, none where there's
-// no file.
+// readEntries are the entries of the events file at path.
 func readEntries(path string) ([]seam.Entry, error) {
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -102,20 +100,48 @@ func readEntries(path string) ([]seam.Entry, error) {
 	return entries, nil
 }
 
-// readLines decodes b's lines, and is what's left after its last newline: a
-// line still being written, which waits.
-func readLines(b []byte) ([]seam.Entry, []byte, error) {
-	var entries []seam.Entry
-	for {
-		i := bytes.IndexByte(b, '\n')
+// readLines decodes b's whole lines, and is how many bytes they take: a last
+// line with no newline is still being written, and waits. A line that isn't
+// whole JSON, which a writer that died mid-line leaves, and one of an event
+// type this terrace doesn't know, are passed over; a line of a type it
+// knows, holding a value it doesn't, is refused.
+func readLines(b []byte) ([]seam.Entry, int, error) {
+	var (
+		entries []seam.Entry
+		read    int
+	)
+	for line := 1; ; line++ {
+		i := bytes.IndexByte(b[read:], '\n')
 		if i < 0 {
-			return entries, b, nil
+			return entries, read, nil
 		}
-		e, err := seam.UnmarshalEntry(b[:i])
+		e, ok, err := readLine(b[read : read+i])
 		if err != nil {
-			return entries, b, fmt.Errorf("event %d: %w", len(entries)+1, err)
+			return entries, read, fmt.Errorf("line %d: %w", line, err)
 		}
-		entries = append(entries, e)
-		b = b[i+1:]
+		if ok {
+			entries = append(entries, e)
+		}
+		read += i + 1
 	}
+}
+
+// readLine decodes one whole line, and reports false for one passed over.
+func readLine(b []byte) (seam.Entry, bool, error) {
+	if !jsontext.Value(b).IsValid(jsontext.AllowInvalidUTF8(true)) {
+		return seam.Entry{}, false, nil
+	}
+	e, err := seam.UnmarshalEntry(b)
+	if errors.Is(err, seam.ErrUnknownType) {
+		return seam.Entry{}, false, nil
+	}
+	return e, err == nil, err
+}
+
+// notFound translates an events file gone missing into the run's absence.
+func (r *Run) notFound(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return &NotFoundError{Code: r.code}
+	}
+	return err
 }

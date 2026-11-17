@@ -10,8 +10,9 @@ import "time"
 // Type names an event, as a run's record stores it.
 type Type string
 
-// The events, by the names the output seam gives them, and CancelRequested,
-// which a cancel lands as.
+// The events, by the names the output seam gives them; CancelRequested, which
+// a cancel lands as; and ApplyStarted, a round's apply begun with no question
+// asked.
 const (
 	TypeRunStarted      Type = "RunStarted"
 	TypeUnitStarted     Type = "UnitStarted"
@@ -25,6 +26,7 @@ const (
 	TypeSummary         Type = "Summary"
 	TypeNoteAttached    Type = "NoteAttached"
 	TypeApprovalWaiting Type = "ApprovalWaiting"
+	TypeApplyStarted    Type = "ApplyStarted"
 	TypeAnswered        Type = "Answered"
 	TypeCancelRequested Type = "CancelRequested"
 	TypeSignInStarted   Type = "SignInStarted"
@@ -38,7 +40,7 @@ func Types() []Type {
 	return []Type{
 		TypeRunStarted, TypeUnitStarted, TypeUnitOutput, TypeUnitPlanned, TypeUnitApplied,
 		TypeUnitFailed, TypeUnitSkipped, TypeUnitExcluded, TypeProgress, TypeSummary,
-		TypeNoteAttached, TypeApprovalWaiting, TypeAnswered, TypeCancelRequested,
+		TypeNoteAttached, TypeApprovalWaiting, TypeApplyStarted, TypeAnswered, TypeCancelRequested,
 		TypeSignInStarted, TypeSignedIn, TypeRoundFinished, TypeRunFinished,
 	}
 }
@@ -48,6 +50,9 @@ func ParseType(s string) (Type, error) { return parse(s, Types()) }
 
 // UnmarshalText decodes an event type, refusing a string that names none.
 func (t *Type) UnmarshalText(b []byte) error { return unmarshal(t, b, Types()) }
+
+// MarshalText encodes an event type, refusing a value that names none.
+func (t Type) MarshalText() ([]byte, error) { return marshal(t, Types()) }
 
 // Event is the payload of one of a run's events: facts, never sentences.
 type Event interface {

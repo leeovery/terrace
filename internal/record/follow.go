@@ -18,57 +18,72 @@ const (
 	livenessPolls = 10
 )
 
+// Followed is what Follow yields: an entry, or, once, word that the follower
+// has caught up, with no entry.
+type Followed struct {
+	Entry seam.Entry
+	// CaughtUp marks the end of the replay: every entry the record held
+	// when following began has come before it (4.S16).
+	CaughtUp bool
+}
+
 // Follow yields the run's events from its first, then each as it's recorded,
 // until ctx ends or the caller stops: every view replays what has settled,
-// then follows (4.S16). A line still being written waits for its newline.
-// Events may follow the run's close, as a note can, so the caller decides
-// when it has seen enough.
+// says it has caught up, then follows (4.S16). A line still being written
+// waits for its newline. Events may follow the run's close, as a note can,
+// so the caller decides when it has seen enough.
 //
 // While the run is live, the follower checks about once a second that its
 // process is still there, and closes it as failed where it isn't (4.6.6), so
 // the follower sees that close.
-func (r *Run) Follow(ctx context.Context) iter.Seq2[seam.Entry, error] {
-	return func(yield func(seam.Entry, error) bool) {
+func (r *Run) Follow(ctx context.Context) iter.Seq2[Followed, error] {
+	return func(yield func(Followed, error) bool) {
 		if err := r.follow(ctx, yield); err != nil {
-			yield(seam.Entry{}, fmt.Errorf("follow run %s: %w", r.code, err))
+			yield(Followed{}, fmt.Errorf("follow run %s: %w", r.code, err))
 		}
 	}
 }
 
 // follow yields the run's entries until ctx ends or yield stops, and is the
-// error that stopped it. Each poll reads on from the newline that ends the
-// last line yielded, so a line torn by a writer that died, and cut off by
-// the next append, is never read in part.
-func (r *Run) follow(ctx context.Context, yield func(seam.Entry, error) bool) error {
+// error that stopped it. Each poll reads on from the end of the last whole
+// line read, so a line is never read in part.
+func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) error {
 	f, err := os.Open(r.path(eventsFile))
 	if err != nil {
-		return err
+		return r.notFound(err)
 	}
 	defer func() { _ = f.Close() }() // read only
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	var (
-		st   RunState
-		read int64
+		st       RunState
+		read     int64
+		caughtUp bool
 	)
 	for polls := 0; ; polls++ {
 		b, err := readFrom(f, read)
 		if err != nil {
 			return err
 		}
-		entries, rest, err := readLines(b)
-		read += int64(len(b) - len(rest))
+		entries, n, err := readLines(b)
+		read += int64(n)
 		for _, e := range entries {
 			st.Apply(e)
-			if !yield(e, nil) {
+			if !yield(Followed{Entry: e}, nil) {
 				return nil
 			}
 		}
 		if err != nil {
 			return err
 		}
+		if !caughtUp {
+			caughtUp = true
+			if !yield(Followed{CaughtUp: true}, nil) {
+				return nil
+			}
+		}
 		if st.Live() && polls%livenessPolls == 0 {
-			if _, err := r.State(); err != nil {
+			if err := r.closeIfGone(st); err != nil {
 				return err
 			}
 		}
@@ -78,4 +93,15 @@ func (r *Run) follow(ctx context.Context, yield func(seam.Entry, error) bool) er
 		case <-tick.C:
 		}
 	}
+}
+
+// closeIfGone closes the live run in st as failed where its process has
+// gone, probing its lease alone.
+func (r *Run) closeIfGone(st RunState) error {
+	gone, err := r.gone(st)
+	if err != nil || !gone {
+		return err
+	}
+	_, err = r.closeDead()
+	return err
 }

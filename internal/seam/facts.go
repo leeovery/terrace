@@ -69,7 +69,7 @@ type Attribute struct {
 	// has no After.
 	Before          jsontext.Value `json:"before,omitzero"`
 	After           jsontext.Value `json:"after,omitzero"`
-	Why             AttributeWhy   `json:"why,omitempty"`
+	Why             AttributeWhy   `json:"why,omitzero"`
 	Sensitive       bool           `json:"sensitive"`
 	KnownAfterApply bool           `json:"known_after_apply"`
 }
@@ -164,7 +164,7 @@ type Flag struct {
 	HoldsData bool `json:"holds_data,omitzero"`
 	// Then is what the same apply does to a resource it imports: a
 	// replacement or a destroy, empty for a clean import (7.3.2).
-	Then ChangeKind `json:"then,omitempty"`
+	Then ChangeKind `json:"then,omitzero"`
 	// From is where a move takes the resource from.
 	From string `json:"from,omitempty"`
 	// Wait is why a unit waits for the next round.
@@ -203,15 +203,39 @@ type Failure struct {
 
 // Result is how a unit's part in a run ended (3.4.10).
 type Result struct {
-	Unit     unit.Path     `json:"unit"`
-	Outcome  Outcome       `json:"outcome"`
+	Unit    unit.Path `json:"unit"`
+	Outcome Outcome   `json:"outcome"`
+	// Round is the round the unit's part was in, or would have been.
+	Round    int           `json:"round"`
 	Duration time.Duration `json:"duration,omitzero"`
 	// Applied is how many changes applied, of the Planned.
 	Applied int `json:"applied"`
 	Planned int `json:"planned"`
 	// Needs is the failed unit that kept a skipped unit from running.
 	Needs unit.Path `json:"needs,omitzero"`
+	// Unreached is why a unit wasn't reached: how the run ended before its
+	// round, failed, cancelled, rejected or expired (4.6.4, 4.8.4).
+	Unreached State `json:"unreached,omitzero"`
 	Failure
+}
+
+// Question is one of a run's questions: the round it asks in, and its place
+// among the questions the run has asked, from 1. An answer names the
+// question it answers, so one meant for a question since passed lands on no
+// other (4.4.8).
+type Question struct {
+	Round int `json:"round"`
+	Seq   int `json:"seq"`
+}
+
+// IsZero reports whether q is no question.
+func (q Question) IsZero() bool { return q == Question{} }
+
+// Host is a machine a run's process runs on: its name, and the boot it's in
+// where the system says, which a restart changes.
+type Host struct {
+	Name string `json:"name"`
+	Boot string `json:"boot,omitempty"`
 }
 
 // Step is a next step: what it's for, and the command that takes it, with

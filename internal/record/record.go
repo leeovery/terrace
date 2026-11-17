@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/seam"
 )
 
 // The layout of a repo's folder:
@@ -26,6 +27,7 @@ import (
 //	identity             the repo's identity, in full
 //	runs/<code>/
 //	  events.jsonl       the run's events, a line each
+//	  state.jsonl        the events its state folds from, and the length of events.jsonl they cover
 //	  live.lock          the run's lease, held by its process for its whole life
 //	  log                the tools' output, as written
 //	  facts.json         the facts beside its events
@@ -36,6 +38,7 @@ const (
 	identityFile = "identity"
 	runsDir      = "runs"
 	eventsFile   = "events.jsonl"
+	stateFile    = "state.jsonl"
 	leaseFile    = "live.lock"
 	logFile      = "log"
 	factsFile    = "facts.json"
@@ -79,6 +82,9 @@ type Config struct {
 	// NewCode draws a candidate code for a run, which the store gives it only
 	// where no kept run has it; nil draws one at random from crypto/rand.
 	NewCode func() (string, error)
+	// Host is the machine this process runs on; the zero Host is this one,
+	// as the system names it.
+	Host seam.Host
 }
 
 // Store is a repo's run records.
@@ -86,6 +92,7 @@ type Store struct {
 	dir     string
 	now     func() time.Time
 	newCode func() (string, error)
+	host    seam.Host
 }
 
 // Open opens the repo's records, making its folder where there's none, and
@@ -95,12 +102,20 @@ func Open(cfg Config) (*Store, error) {
 	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() {
 		return nil, errors.New("open run records: a state folder and the repo's identity are needed")
 	}
-	s := &Store{dir: filepath.Join(cfg.Dir, folderName(identityKey(cfg.Identity))), now: cfg.Now, newCode: cfg.NewCode}
+	s := &Store{
+		dir:     filepath.Join(cfg.Dir, folderName(identityKey(cfg.Identity))),
+		now:     cfg.Now,
+		newCode: cfg.NewCode,
+		host:    cfg.Host,
+	}
 	if s.now == nil {
 		s.now = time.Now
 	}
 	if s.newCode == nil {
 		s.newCode = randomCode
+	}
+	if s.host == (seam.Host{}) {
+		s.host = thisHost()
 	}
 	for _, dir := range []string{cfg.Dir, s.dir, filepath.Join(s.dir, runsDir)} {
 		if err := ensureDir(dir); err != nil {
@@ -154,46 +169,71 @@ func slug(id string) string {
 }
 
 // claim writes the repo's identity into its folder, or checks the one there:
-// a folder never holds two repos' runs.
+// a folder never holds two repos' runs. An empty identity file, which a
+// claim cut short leaves, claims nothing.
 func claim(dir, identity string) error {
 	path := filepath.Join(dir, identityFile)
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(b) == 0) {
 		return writeFile(path, []byte(identity+"\n"))
 	}
 	if err != nil {
 		return err
 	}
 	if held := strings.TrimSuffix(string(b), "\n"); held != identity {
-		return fmt.Errorf("%s holds the runs of %s, not %s", dir, held, identity)
+		return fmt.Errorf("%s holds another repo's runs", dir)
 	}
 	return nil
 }
 
-// ensureDir makes dir where there's none, readable by the user alone, and
-// tightens it to that where it's looser.
+// ensureDir makes dir where there's none, and the folders above it that are
+// missing, and sets each it makes, and dir, readable by the user alone,
+// whatever the umask or an earlier mode. Each is set as it's made: a umask
+// that takes the user's own write would leave the next unmakeable in it.
 func ensureDir(dir string) error {
-	if err := os.MkdirAll(dir, dirMode); err != nil {
+	err := os.Mkdir(dir, dirMode)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := ensureDir(filepath.Dir(dir)); err != nil {
+			return err
+		}
+		err = os.Mkdir(dir, dirMode)
+	}
+	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		return err
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return os.Chmod(dir, dirMode)
-	}
-	return nil
+	return os.Chmod(dir, dirMode)
 }
 
-// writeFile writes data to path whole, readable by the user alone: a reader
-// sees the old file or the new, never part of one.
+// openFile opens the file at path with flag, setting the mode of one it
+// creates to the user's alone, whatever the umask.
+func openFile(path string, flag int) (*os.File, error) {
+	f, err := os.OpenFile(path, flag, fileMode)
+	if err != nil {
+		return nil, err
+	}
+	if flag&os.O_CREATE != 0 {
+		if err := f.Chmod(fileMode); err != nil {
+			_ = f.Close() // the open failed; nothing was written
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
+// writeFile writes data to path whole and on disk, readable by the user
+// alone: a reader sees the old file or the new, never part of one.
 func writeFile(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(data)
+	err = f.Chmod(fileMode)
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}

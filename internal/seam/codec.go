@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"time"
 
@@ -12,9 +13,11 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// line is an entry as a run's events file holds it.
+// line is an entry as a run's events file holds it. Its type is read as a
+// string, so a type this terrace doesn't know is told apart from a line it
+// can't read.
 type line struct {
-	Type    Type           `json:"type"`
+	Type    string         `json:"type"`
 	Time    time.Time      `json:"time"`
 	Payload jsontext.Value `json:"payload"`
 }
@@ -98,7 +101,11 @@ func decodeSeconds(dec *jsontext.Decoder, d *time.Duration) error {
 	if err != nil {
 		return err
 	}
-	*d = time.Duration(math.Round(s * float64(time.Second)))
+	ns := math.Round(s * float64(time.Second))
+	if ns >= math.MaxInt64 || ns < math.MinInt64 {
+		return fmt.Errorf("duration of %g seconds: out of range", s)
+	}
+	*d = time.Duration(ns)
 	return nil
 }
 
@@ -112,7 +119,7 @@ func MarshalEntry(e Entry) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
 	}
-	b, err := json.Marshal(line{Type: e.Event.Type(), Time: e.Time, Payload: payload}, codec)
+	b, err := json.Marshal(line{Type: string(e.Event.Type()), Time: e.Time, Payload: payload}, codec)
 	if err != nil {
 		return nil, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
 	}
@@ -120,13 +127,14 @@ func MarshalEntry(e Entry) ([]byte, error) {
 }
 
 // UnmarshalEntry reads one line of a run's events file, refusing an event
-// type or a value it doesn't know.
+// type or a value it doesn't know: an event type with ErrUnknownType, which
+// a reader can pass over, as a later terrace may write one.
 func UnmarshalEntry(b []byte) (Entry, error) {
 	var l line
 	if err := json.Unmarshal(b, &l, codec); err != nil {
 		return Entry{}, fmt.Errorf("decode entry: %w", err)
 	}
-	ev, err := decodePayload(l.Type, l.Payload)
+	ev, err := decodePayload(Type(l.Type), l.Payload)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -159,6 +167,8 @@ func decodePayload(t Type, b jsontext.Value) (Event, error) {
 		return decode[NoteAttached](b)
 	case TypeApprovalWaiting:
 		return decode[ApprovalWaiting](b)
+	case TypeApplyStarted:
+		return decode[ApplyStarted](b)
 	case TypeAnswered:
 		return decode[Answered](b)
 	case TypeCancelRequested:
@@ -172,12 +182,21 @@ func decodePayload(t Type, b jsontext.Value) (Event, error) {
 	case TypeRunFinished:
 		return decode[RunFinished](b)
 	}
-	return nil, fmt.Errorf("decode entry: event type %q: %w", t, ErrUnknownValue)
+	if t == "" {
+		return nil, fmt.Errorf("decode entry: no event type: %w", ErrUnknownValue)
+	}
+	return nil, fmt.Errorf("decode entry: %q: %w", t, ErrUnknownType)
 }
 
+// decode reads b as an E. A field b leaves out reads as its zero value,
+// which the encoder refuses where it names no member, so an event is read
+// only where it can be written again.
 func decode[E Event](b jsontext.Value) (Event, error) {
 	var e E
 	if err := json.Unmarshal(b, &e, codec); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", e.Type(), err)
+	}
+	if err := json.MarshalWrite(io.Discard, e, codec); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", e.Type(), err)
 	}
 	return e, nil

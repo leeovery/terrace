@@ -26,6 +26,9 @@ type RunStarted struct {
 	Region string `json:"region,omitempty"`
 	// Count is how many units the run plans or applies.
 	Count int `json:"count"`
+	// Host is the machine the run's process runs on, which the record fills
+	// in: only there can its liveness be told (4.6.6).
+	Host Host `json:"host"`
 }
 
 // UnitStarted is a unit starting to plan or apply.
@@ -111,7 +114,9 @@ type Summary struct {
 	Rounds    int       `json:"rounds"`
 	PlannedAt time.Time `json:"planned_at"`
 	// ExpiresAt is zero for a plan with no changes.
-	ExpiresAt time.Time      `json:"expires_at,omitzero"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// Needs is what the plan needs, from its tier and what it deletes. The
+	// question may ask less: ApprovalWaiting says what it asks.
 	Needs     Need           `json:"needs"`
 	Flags     []Flag         `json:"flags,omitempty"`
 	Units     []UnitChanges  `json:"units,omitempty"`
@@ -153,16 +158,29 @@ type NoteAttached struct {
 // ApprovalWaiting is a run's question put: the click for an apply or
 // destroy, or the offer of a plan (4.7).
 type ApprovalWaiting struct {
-	Round     int       `json:"round"`
+	Round int `json:"round"`
+	// Needs is what this question asks for, which is less than its plan's
+	// Summary needs where a sign-in from an earlier round still holds: the
+	// click alone (4.5.8).
 	Needs     Need      `json:"needs"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// Answered is the run's question answered. An expiry has no By or Via.
+// ApplyStarted is a round's apply begun with no question asked: its plan
+// needs none. The run's process records it as the apply begins. A round
+// that asks begins to apply when its answer lands, or its sign-in where it
+// needs one, so it records none.
+type ApplyStarted struct {
+	Round int `json:"round"`
+}
+
+// Answered is a run's question answered: which question, and how. An expiry
+// has no By or Via.
 type Answered struct {
-	Answer Answer `json:"answer"`
-	By     By     `json:"by,omitempty"`
-	Via    Via    `json:"via,omitempty"`
+	Question Question `json:"question"`
+	Answer   Answer   `json:"answer"`
+	By       By       `json:"by,omitzero"`
+	Via      Via      `json:"via,omitzero"`
 }
 
 // CancelRequested is a cancel landed on a run (4.8): a run that waits ends at
@@ -211,7 +229,7 @@ type RunFinished struct {
 	Unchanged []unit.Path `json:"unchanged,omitempty"`
 	// StoppedWhile is set where the run's process stopped without closing
 	// it: what the run was doing then (4.6.6).
-	StoppedWhile State  `json:"stopped_while,omitempty"`
+	StoppedWhile State  `json:"stopped_while,omitzero"`
 	Next         []Step `json:"next,omitempty"`
 }
 
@@ -250,6 +268,9 @@ func (NoteAttached) Type() Type { return TypeNoteAttached }
 
 // Type is TypeApprovalWaiting.
 func (ApprovalWaiting) Type() Type { return TypeApprovalWaiting }
+
+// Type is TypeApplyStarted.
+func (ApplyStarted) Type() Type { return TypeApplyStarted }
 
 // Type is TypeAnswered.
 func (Answered) Type() Type { return TypeAnswered }

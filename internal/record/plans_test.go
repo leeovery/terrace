@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/record"
@@ -60,11 +62,23 @@ func TestAUnitsPlanTightensAPlanFileTheToolLeftLoose(t *testing.T) {
 	}
 }
 
+// Each unit has a plan file of its own, even where its path differs from
+// another's only in case, which a folder that ignores case reads as one
+// name, or is longer than a name may be.
 func TestEachUnitHasAPlanFileOfItsOwn(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api, database))
+	upper := path("acme-prod/production/API")
+	deep := path(strings.Repeat("nested/", 60) + "api")
+	run := startRun(t, openStore(t, newClock()), apply(api, upper, deep))
 
-	if a, b := planFile(t, run, 1, api), planFile(t, run, 1, database); a == b || filepath.Dir(a) != filepath.Dir(b) {
-		t.Errorf("PlanFile() of %s and %s = %s and %s, want two files in round 1's folder", api, database, a, b)
+	files := []string{planFile(t, run, 1, api), planFile(t, run, 1, upper), planFile(t, run, 1, deep)}
+
+	for i, f := range files {
+		if filepath.Dir(f) != filepath.Dir(files[0]) || slices.ContainsFunc(files[i+1:], func(g string) bool {
+			return strings.EqualFold(f, g)
+		}) {
+			t.Errorf("PlanFile() of %s, %s and %s = %v, want three files in round 1's folder, apart in any case", api, upper,
+				deep, files)
+		}
 	}
 }
 
@@ -96,53 +110,111 @@ func TestAUnitsPlanFileGoesOnceItApplies(t *testing.T) {
 	}
 }
 
-// 4.5.9, 4.5.10, 4.6.6: a run that ends, however it ends, keeps no plan file.
-func TestARunsPlanFilesGoWhenItEnds(t *testing.T) {
+// planned starts an apply of api and database on s that waits for the
+// click, a plan file saved for each.
+func planned(t *testing.T, s *record.Store) (*record.Run, *record.Lease) {
+	t.Helper()
+	run, lease, err := s.Start(apply(api, database), record.Facts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lease.Close() })
+	planFile(t, run, 1, api)
+	planFile(t, run, 1, database)
+	appendAll(t, run, seam.UnitPlanned{Unit: api, Round: 1}, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
+	return run, lease
+}
+
+// 4.5.9, 4.5.10: a run that closes, done or failed, keeps no plan file.
+func TestAClosedRunKeepsNoPlanFile(t *testing.T) {
+	for _, end := range []seam.State{seam.StateDone, seam.StateFailed} {
+		t.Run(string(end), func(t *testing.T) {
+			run, _ := planned(t, openStore(t, newClock()))
+
+			appendAll(t, run, finished(end))
+
+			if plansLeft(t, run) {
+				t.Errorf("a run closed %s kept its plan files, want them deleted", end)
+			}
+		})
+	}
+}
+
+// 4.5.9: a run whose question is answered no, cancelled or left to expire
+// keeps no plan file.
+func TestARunEndedAtItsQuestionKeepsNoPlanFile(t *testing.T) {
 	tests := []struct {
-		name    string
-		arrange func(t *testing.T, run *record.Run, lease *record.Lease)
+		name string
+		end  func(run *record.Run) (record.RunState, error)
 	}{
-		{name: "done", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) { appendAll(t, run, finished(seam.StateDone)) }},
-		{name: "failed", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) { appendAll(t, run, finished(seam.StateFailed)) }},
-		{name: "rejected", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) {
-			if _, err := run.Reject(seam.ByYou, seam.ViaTerminal); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{name: "cancelled", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) {
-			if _, err := run.Cancel(seam.ByYou, seam.ViaTerminal); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{name: "expired", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) {
-			if _, err := run.Expire(); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{name: "its process gone", arrange: func(t *testing.T, run *record.Run, lease *record.Lease) {
-			if err := lease.Close(); err != nil {
-				t.Fatal(err)
-			}
-			stateOf(t, run)
-		}},
+		{"rejected", func(run *record.Run) (record.RunState, error) { return run.Reject(q1, seam.ByYou, seam.ViaTerminal) }},
+		{"cancelled", func(run *record.Run) (record.RunState, error) { return run.Cancel(seam.ByYou, seam.ViaTerminal) }},
+		{"expired", func(run *record.Run) (record.RunState, error) { return run.Expire(q1) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run, lease, err := openStore(t, newClock()).Start(apply(api, database), record.Facts{})
-			if err != nil {
+			run, _ := planned(t, openStore(t, newClock()))
+
+			if _, err := tt.end(run); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = lease.Close() }()
-			planFile(t, run, 1, api)
-			planFile(t, run, 1, database)
-			appendAll(t, run, seam.UnitPlanned{Unit: api, Round: 1}, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
-
-			tt.arrange(t, run, lease)
 
 			if plansLeft(t, run) {
 				t.Errorf("a run %s kept its plan files, want them deleted", tt.name)
 			}
 		})
+	}
+}
+
+// 4.6.6: a run closed as failed, its process gone, keeps no plan file.
+func TestADeadRunKeepsNoPlanFile(t *testing.T) {
+	run, lease := planned(t, openStore(t, newClock()))
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	stateOf(t, run)
+
+	if plansLeft(t, run) {
+		t.Error("a dead run kept its plan files, want them deleted")
+	}
+}
+
+// A run that ended with its plan files left, as where their deletion
+// failed, loses them at the next start.
+func TestAStartDropsThePlanFilesOfEveryEndedRun(t *testing.T) {
+	s := openStore(t, newClock())
+	run := startRun(t, s, apply(api))
+	appendAll(t, run, finished(seam.StateDone))
+	planFile(t, run, 1, api)
+
+	startRun(t, s, apply(etl))
+
+	if plansLeft(t, run) {
+		t.Error("an ended run kept its plan files past a start, want them deleted")
+	}
+}
+
+// An event is recorded whether or not the plan files it makes needless can
+// go: where they can't, its entry comes back with the error.
+func TestAnEventWhosePlanFilesCantGoIsRecordedAllTheSame(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes a file whatever its folder's mode")
+	}
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	p := planFile(t, run, 1, api)
+	if err := os.Chmod(filepath.Dir(p), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(p), 0o700) })
+
+	e, _, err := run.Append(seam.UnitApplied{Unit: api, Round: 1})
+
+	if err == nil || e.Event == nil {
+		t.Errorf("Append() whose plan file can't go = %+v, %v, want its entry and the error", e, err)
+	}
+	if got := count(t, run, seam.TypeUnitApplied); got != 1 {
+		t.Errorf("the record holds %d UnitApplied, want it recorded", got)
 	}
 }
 
@@ -160,6 +232,24 @@ func TestTheMaskedPlanJSONOutlivesThePlanFiles(t *testing.T) {
 	got, err := run.PlanJSON(1, api)
 	if err != nil || !bytes.Equal(got, masked) {
 		t.Errorf("PlanJSON() after the run ended = %s, %v, want %s", got, err, masked)
+	}
+}
+
+// What the record never kept, it says it doesn't keep.
+func TestWhatARecordDoesntKeepIsNotKept(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	if err := os.Remove(filepath.Join(run.Dir(), "facts.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, planErr := run.PlanJSON(1, api)
+	_, factsErr := run.Facts()
+	_, logErr := run.ReadLog()
+
+	for name, err := range map[string]error{"PlanJSON": planErr, "Facts": factsErr, "ReadLog": logErr} {
+		if !errors.Is(err, record.ErrNotKept) {
+			t.Errorf("%s() of what isn't kept error = %v, want ErrNotKept", name, err)
+		}
 	}
 }
 

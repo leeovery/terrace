@@ -9,20 +9,15 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// k7f2 is the agent's apply of acme-prod/production, at the point events
-// leave it.
-func k7f2(events ...seam.Event) []record.RunState {
-	return []record.RunState{fold(append([]seam.Event{apply(api, database)}, events...)...)}
-}
-
-func TestOverlap(t *testing.T) {
+// 4.2: an apply or destroy is refused by a run that holds any of its units,
+// and a plan by one that's changing any of them.
+func TestOverlapRefusesARunInTheWayOfAnother(t *testing.T) {
 	click := []seam.Event{summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick)}
 	signin := []seam.Event{summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin), approved}
-	offer := []record.RunState{fold(plan(api, database), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))}
-	taken := []record.RunState{fold(plan(api, database), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), approved)}
+	offer := []seam.Event{plan(api, database), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick)}
 	tests := []struct {
 		name     string
-		runs     []record.RunState
+		events   []seam.Event
 		verb     config.Verb
 		units    []unit.Path
 		inTheWay bool
@@ -35,21 +30,27 @@ func TestOverlap(t *testing.T) {
 		{"a destroy overlapping a waiting apply is refused", k7f2(click...), config.VerbDestroy, []unit.Path{database}, true},
 		{"an apply overlapping a run waiting for the sign-in is refused", k7f2(signin...), config.VerbApply, []unit.Path{api}, true},
 		{"a plan overlapping a run waiting for the sign-in runs", k7f2(signin...), config.VerbPlan, []unit.Path{api}, false},
-		{"a plan overlapping a cancelling apply is refused",
+		{"a plan overlapping an apply cancelled while applying is refused",
 			k7f2(append(click, approved, cancel)...), config.VerbPlan, []unit.Path{api}, true},
+		{"a plan overlapping an apply cancelled while planning runs", k7f2(cancel), config.VerbPlan, []unit.Path{api}, false},
+		{"an apply overlapping an apply cancelled while planning is refused", k7f2(cancel), config.VerbApply, []unit.Path{api}, true},
 		{"a plan overlapping a destroy that's destroying is refused",
-			[]record.RunState{fold(allowed(destroy(api)))}, config.VerbPlan, []unit.Path{api}, true},
+			[]seam.Event{allowed(destroy(api)), summary(1, 1, seam.NeedNone, api), seam.ApplyStarted{Round: 1}},
+			config.VerbPlan, []unit.Path{api}, true},
 		{"an apply of other units runs", k7f2(click...), config.VerbApply, []unit.Path{etl}, false},
 		{"an apply overlapping an apply that's done runs",
 			k7f2(append(click, approved, finished(seam.StateDone))...), config.VerbApply, []unit.Path{api}, false},
 		{"an apply overlapping a plan's open offer runs", offer, config.VerbApply, []unit.Path{api}, false},
-		{"an apply overlapping a planning plan runs", []record.RunState{fold(plan(api))}, config.VerbApply, []unit.Path{api}, false},
-		{"an apply overlapping a taken offer is refused", taken, config.VerbApply, []unit.Path{api}, true},
-		{"a plan overlapping a taken offer that's applying is refused", taken, config.VerbPlan, []unit.Path{api}, true},
+		{"an apply overlapping a planning plan runs", []seam.Event{plan(api)}, config.VerbApply, []unit.Path{api}, false},
+		{"an apply overlapping a taken offer is refused", append(offer, approved), config.VerbApply, []unit.Path{api}, true},
+		{"a plan overlapping a taken offer that's applying is refused", append(offer, approved), config.VerbPlan, []unit.Path{api}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			other, got := record.Overlap(tt.runs, tt.verb, tt.units)
+			runs := []record.RunState{fold(t, tt.events...)}
+
+			other, got := record.Overlap(runs, tt.verb, tt.units)
+
 			if got != tt.inTheWay {
 				t.Fatalf("Overlap(%s %v) = %v, want %v", tt.verb, tt.units, got, tt.inTheWay)
 			}
@@ -58,4 +59,9 @@ func TestOverlap(t *testing.T) {
 			}
 		})
 	}
+}
+
+// k7f2 is the agent's apply of api and database, then events.
+func k7f2(events ...seam.Event) []seam.Event {
+	return append([]seam.Event{apply(api, database)}, events...)
 }

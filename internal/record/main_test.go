@@ -2,6 +2,7 @@ package record_test
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -17,7 +18,7 @@ import (
 // The test binary runs again as another process where a test needs one:
 // these flags name the part it plays and what it plays it on.
 var (
-	helper       = flag.String("record.helper", "", "the part to play: append or hold")
+	helper       = flag.String("record.helper", "", "the part to play: append, approve or hold")
 	helperDir    = flag.String("record.dir", "", "the state folder")
 	helperCode   = flag.String("record.code", "", "the run's code")
 	helperWriter = flag.String("record.writer", "", "the writer's name, the unit its lines are of")
@@ -29,6 +30,8 @@ func TestMain(m *testing.M) {
 	switch *helper {
 	case "append":
 		appendLines()
+	case "approve":
+		approveFirst()
 	case "hold":
 		hold()
 	default:
@@ -47,19 +50,30 @@ func again(t *testing.T, part string, flags ...string) *exec.Cmd {
 	return exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^$", "-record.helper=" + part}, flags...)...)
 }
 
-// appendLines appends a writer's lines to a run. A failure panics, which
-// exits the process with an error the test sees.
+// helperStore is the store the helper plays its part in, its clock stopped
+// at the tests' epoch. A failure panics, which exits the process with an
+// error the test sees.
+func helperStore() *record.Store {
+	s, err := record.Open(record.Config{Dir: *helperDir, Identity: identity, Now: newClock().Now})
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+func helperRun() *record.Run {
+	run, err := helperStore().Run(*helperCode)
+	if err != nil {
+		panic(err)
+	}
+	return run
+}
+
+// appendLines appends a writer's lines to a run.
 func appendLines() {
-	s, err := record.Open(record.Config{Dir: *helperDir, Identity: identity})
-	if err != nil {
-		panic(err)
-	}
-	run, err := s.Run(*helperCode)
-	if err != nil {
-		panic(err)
-	}
+	run := helperRun()
 	for i := range *helperLines {
-		if _, err := run.Append(outputLine(*helperWriter, i)); err != nil {
+		if _, _, err := run.Append(outputLine(*helperWriter, i)); err != nil {
 			panic(err)
 		}
 	}
@@ -71,15 +85,30 @@ func outputLine(writer string, i int) seam.UnitOutput {
 	return seam.UnitOutput{Unit: path(writer), Line: fmt.Sprintf("%s %d %s", writer, i, strings.Repeat(writer, 64<<10/len(writer)))}
 }
 
+// approveFirst approves a run's first question, and says whether it landed
+// or was refused.
+func approveFirst() {
+	_, err := helperRun().Approve(q1, seam.ByAgent, seam.ViaApprove)
+	if _, refused := errors.AsType[*record.NotWaitingError](err); refused {
+		fmt.Println("refused")
+		return
+	}
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("landed")
+}
+
 // hold plays a run's process: it takes up the lease handed to it as fd 3,
 // starts a tool of its own, says the tool's pid, and waits to be killed.
 func hold() {
-	lease := record.AdoptLease(3)
+	if _, err := helperStore().Adopt(*helperCode, 3); err != nil {
+		panic(err)
+	}
 	tool := exec.CommandContext(context.Background(), "sleep", "60")
 	if err := tool.Start(); err != nil {
 		panic(err)
 	}
 	fmt.Println(tool.Process.Pid)
 	time.Sleep(time.Minute)
-	_ = lease.Close()
 }
