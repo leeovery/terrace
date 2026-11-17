@@ -652,3 +652,22 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** Enter rejects: safe, but a stray Enter throws away a plan. Enter approves: never, for this question.
 
+---
+
+## 39. Round four is signed off, with the answers it draws
+
+**Date:** 2026-11-17 · **Status:** agreed. Amends 30 and 36.
+
+**Context.** Round four drew every screen the spec described but no frame held: 103 new frames, plus the search frames, home at 173×53 and the sign-in frames changed by decisions 29 to 36. It drew an answer to seven questions the spec had left open.
+
+**Decision.** Round four is signed off, and with it:
+1. Each phase of a run in one flow opens on the run's header, so a phase scrolled back to reads whole.
+2. Cancel lets running units finish what they started and starts no more, since stopping OpenTofu mid-apply can leave a lock held and a resource half made. `terrace cancel` waits for them.
+3. When the sign-in's code expires, the click holds until the plan expires, and `s` starts a new sign-in.
+4. `approve` tells the agent the run waits for the delete sign-in "in the user's terminal": terrace doesn't know names. This amends the wording in 36.
+5. Home's recent runs reach past today, shown with their ages; `runs` keeps to today.
+6. The write-access warning covers every tier where a human approves, not only production, since that's where the gate holds. This widens 30.
+7. Detaching at the Ctrl-C question clears the live block to `k7f2 still running · detached 14:17`, faint, then a `next` item with `terrace watch k7f2`.
+
+The frames join the FINAL page, and `design/paper/round3/round3.py` stays the generator of record.
+
