@@ -29,6 +29,7 @@ go build ./...
 
 ## House rules
 
+- **The Go skills are the house style.** `.claude/skills/go-*` come from `leeovery/agentic-skills` through agntc (`.agntc/manifest.json`). Read the ones that match the task before writing Go. `npx agntc@latest update` brings them up to date; never edit them here.
 - **Go 1.27, standard library first.** A new dependency needs a stated reason in its PR. The expected ones: `spf13/cobra` for commands; `hashicorp/hcl/v2` and `zclconf/go-cty` for `terrace.hcl` and the guard files; the AWS SDK for Go v2 for the cloud checks and the delete sign-in; and later `charm.land/bubbletea/v2` and `charm.land/lipgloss/v2` for the terminal UI. No helper or utility libraries: no `samber/*`, no `testify`, no `lo`.
 - **Layout:** `cmd/terrace` holds `main`, kept thin. Everything else lives under `internal/`, one package per concern.
 - **Tests:** the standard `testing` package, table-driven where cases differ only by data.
