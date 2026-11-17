@@ -34,8 +34,9 @@ type Followed struct {
 // so the caller decides when it has seen enough.
 //
 // While the run is live, the follower checks about once a second that its
-// process is still there, and closes it as failed where it isn't (4.6.6), so
-// the follower sees that close.
+// process is still there and its question hasn't lapsed, closing it as
+// failed (4.6.6) or expiring it (4.4.4) where either has, so the follower
+// sees that close or expiry.
 func (r *Run) Follow(ctx context.Context) iter.Seq2[Followed, error] {
 	return func(yield func(Followed, error) bool) {
 		if err := r.follow(ctx, yield); err != nil {
@@ -83,7 +84,7 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 			}
 		}
 		if st.Live() && polls%livenessPolls == 0 {
-			if err := r.closeIfGone(ctx, st); err != nil {
+			if err := r.settleIfStale(ctx, st); err != nil {
 				return err
 			}
 		}
@@ -95,13 +96,17 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 	}
 }
 
-// closeIfGone closes the live run in st as failed where its process has
-// gone, probing its lease alone.
-func (r *Run) closeIfGone(ctx context.Context, st RunState) error {
-	gone, err := r.gone(st)
-	if err != nil || !gone {
+// settleIfStale brings the live run in st up to date where its process has
+// gone or its question has lapsed, so the follower sees the close or the
+// expiry. One recorded is enough, whatever failed after it.
+func (r *Run) settleIfStale(ctx context.Context, st RunState) error {
+	stale, err := r.stale(st)
+	if err != nil || !stale {
 		return err
 	}
-	_, err = r.closeDead(ctx)
+	_, err = r.settle(ctx)
+	if recorded(err) {
+		return nil
+	}
 	return err
 }

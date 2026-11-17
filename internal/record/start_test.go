@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -276,17 +278,120 @@ func TestALiveRunsRecordIsNeverPruned(t *testing.T) {
 	}
 }
 
-func TestStartClearsARecordAStartLeftHalfMade(t *testing.T) {
-	s := openDrawing(t, newClock(), "k7f2")
-	half := filepath.Join(s.Dir(), "runs", "z2z2")
-	if err := os.Mkdir(half, 0o700); err != nil {
+// holdLease takes the lease in the run folder dir as another process would,
+// until the test ends.
+func holdLease(t *testing.T, dir string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(dir, "live.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A record with no start this terrace knows, as a start that died half way
+// leaves, or a later terrace's, goes at the next start where no process
+// holds its lease. Where one does, it's kept, and holds every unit.
+func TestARecordWithNoStartGoesUnlessItsLeaseIsHeld(t *testing.T) {
+	tests := []struct {
+		name   string
+		events string
+		held   bool
+	}{
+		{"no events file, its lease free", "", false},
+		{"no events file, its lease held", "", true},
+		{"a later terrace's start, its lease free", `{"type":"RunBegun","time":"2026-11-17T14:00:00Z","payload":{}}` + "\n", false},
+		{"a later terrace's start, its lease held", `{"type":"RunBegun","time":"2026-11-17T14:00:00Z","payload":{}}` + "\n", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openDrawing(t, newClock(), "k7f2")
+			half := filepath.Join(s.Dir(), "runs", "z2z2")
+			if err := os.Mkdir(half, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tt.events != "" {
+				if err := os.WriteFile(filepath.Join(half, "events.jsonl"), []byte(tt.events), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.held {
+				holdLease(t, half)
+			}
+
+			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+
+			if !tt.held {
+				if err != nil {
+					t.Fatalf("Start() error = %v, want it to start", err)
+				}
+				_ = lease.Close()
+				if _, err := os.Stat(half); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the record with no start after a start: %v, want it gone", err)
+				}
+				return
+			}
+			overlap, ok := errors.AsType[*record.OverlapError](err)
+			if !ok || overlap.Run.Code != "z2z2" || !errors.Is(overlap.Run.Unreadable, record.ErrNoStart) {
+				t.Errorf("Start() error = %v, want an overlap naming z2z2, with no start this terrace knows", err)
+			}
+			if _, err := os.Stat(half); err != nil {
+				t.Errorf("the record with no start, its lease held, after a start: %v, want it kept", err)
+			}
+		})
+	}
+}
+
+// A sweep deletes the temporary copies of a run's state file a writer that
+// died mid-write left.
+func TestASweepDropsATornCheckpointsLitter(t *testing.T) {
+	s := openStore(t, newClock())
+	run := startRun(t, s, apply(api))
+	litter := filepath.Join(run.Dir(), ".state.jsonl-123456")
+	if err := os.WriteFile(litter, []byte(`{"v":2,"end":`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	startRun(t, s, apply(api))
+	startRun(t, s, apply(etl))
 
-	if _, err := os.Stat(half); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("half-made record %s after a start: %v, want it gone", half, err)
+	if _, err := os.Stat(litter); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the torn checkpoint's copy after a start: %v, want it gone", err)
+	}
+	if _, err := os.Stat(stateFile(run)); err != nil {
+		t.Errorf("the run's state file after a start: %v, want it kept", err)
+	}
+}
+
+// A run's handle reads on from what it last read only where it's the same
+// events file: kept past its run's prune and its code drawn again, it's the
+// new run's, read afresh, and never puts the old run's state in the new
+// one's state file.
+func TestAHandleKeptPastItsRunsPruneReadsItsCodesNewRunAfresh(t *testing.T) {
+	clk := newClock()
+	s := openDrawing(t, clk, "k7f2", "k7f2")
+	stateDir := filepath.Dir(s.Dir())
+	old := startRun(t, s, apply(api))
+	appendAll(t, old, finished(seam.StateDone))
+	clk.advance(31 * 24 * time.Hour)
+	fresh := startRun(t, s, apply(etl, stream))
+	for range 4 {
+		appendAll(t, fresh, seam.NoteAttached{Text: "a note long enough to take the new run's record past the old one's"})
+	}
+
+	_, got, err := old.Append(t.Context(), seam.NoteAttached{Text: "through the old handle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := folded(t, fresh)
+	if !reflect.DeepEqual(got, want) || got.Units[0].Path != etl {
+		t.Errorf("Append() through the old handle = %+v, want the code's new run, as its events fold, %+v", got, want)
+	}
+	if read := stateOf(t, reopened(t, stateDir, fresh)); !reflect.DeepEqual(read, want) {
+		t.Errorf("State() of the code's new run = %+v, want what its events fold to, %+v", read, want)
 	}
 }
 

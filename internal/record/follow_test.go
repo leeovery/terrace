@@ -171,6 +171,49 @@ func TestAFollowerSeesARunClosedOnceItsProcessGoes(t *testing.T) {
 	})
 }
 
+// A follower that closes a dead run goes on where the close took but what
+// followed it failed: the close is the run's, and the follower sees it.
+func TestAFollowerGoesOnPastADeadRunsCloseWhoseAftermathFailed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stuckPlan(t, run, api)
+		f := follow(t, run)
+		defer f.stop()
+		synctest.Wait()
+
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Sleep(2 * time.Second)
+
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, caughtUp, seam.TypeRunFinished}; !slices.Equal(got, want) {
+			t.Errorf("Follow() of a run whose process went, its plan file stuck, gave %v, want %v", got, want)
+		}
+	})
+}
+
+// 4.S16: a later terrace's Progress, whose phase this one doesn't know,
+// never stops a view; the line is passed over.
+func TestFollowPassesOverALaterTerracesProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, newClock()), apply(api))
+		writeRaw(t, eventsFile(run), `{"type":"Progress","time":"2026-11-17T14:01:00Z","payload":{"phase":"refresh"}}`+"\n")
+		f := follow(t, run)
+		defer f.stop()
+		synctest.Wait()
+
+		appendAll(t, run, seam.NoteAttached{Text: "after it"})
+		synctest.Sleep(time.Second)
+
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, caughtUp, seam.TypeNoteAttached}; !slices.Equal(got, want) {
+			t.Errorf("Follow() past a later Progress gave %v, want %v", got, want)
+		}
+	})
+}
+
 func TestFollowEndsWithItsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := startRun(t, openStore(t, newClock()), apply(api))

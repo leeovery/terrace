@@ -34,14 +34,14 @@ func This() (seam.Host, error) {
 }
 
 // hostUUID is the hardware's id, as gethostuuid gives it, empty where it
-// can't be read. kern.uuid, which looks like it, is the kernel's build.
+// can't be read within a second. kern.uuid, which looks like it, is the
+// kernel's build.
 func hostUUID() string {
-	var (
-		id   [16]byte
-		wait syscall.Timespec
-	)
+	var id [16]byte
+	// A wait of zero is a wait without end.
+	wait := syscall.Timespec{Sec: 1}
 	_, _, errno := syscall.Syscall(syscall.SYS_GETHOSTUUID, uintptr(unsafe.Pointer(&id[0])), uintptr(unsafe.Pointer(&wait)), 0)
-	if errno != 0 {
+	if errno != 0 || id == [16]byte{} {
 		return ""
 	}
 	return fmt.Sprintf("%X-%X-%X-%X-%X", id[0:4], id[4:6], id[6:8], id[8:10], id[10:16])

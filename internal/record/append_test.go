@@ -3,10 +3,13 @@ package record_test
 import (
 	"errors"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -52,6 +55,15 @@ func TestAppendRefusesAnEventTheRunsStateDoesntTake(t *testing.T) {
 		{"a summary of a round the run isn't in", nil, summary(2, 2, seam.NeedClick, api)},
 		{"a second close", []seam.Event{finished(seam.StateFailed)}, finished(seam.StateDone)},
 		{"a sign-in under way on a run that doesn't ask one", nil, seam.SignInStarted{User: "acme-prod-delete"}},
+		{"a unit's apply while the run plans", nil, seam.UnitApplied{Unit: api, Round: 1}},
+		{"a unit started to apply while the run plans", nil, seam.UnitStarted{Unit: api, Phase: seam.PhaseApply, Round: 1}},
+		{"a unit started in a round the run isn't in", nil, seam.UnitStarted{Unit: api, Phase: seam.PhasePlan, Round: 2}},
+		{"a unit's plan of a round the run isn't in", nil, seam.UnitPlanned{Unit: api, Round: 2}},
+		{"a unit's failure in a round the run isn't in", nil, seam.UnitFailed{Unit: api, Phase: seam.PhasePlan, Round: 2}},
+		{"a unit skipped in a round the run isn't in", nil, seam.UnitSkipped{Unit: api, Round: 2, Needs: database}},
+		{"progress in a round the run isn't in", nil, progress(2)},
+		{"a unit's apply in a round the run isn't in", []seam.Event{summary(1, 1, seam.NeedNone, api), seam.ApplyStarted{Round: 1}},
+			seam.UnitApplied{Unit: api, Round: 2}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -86,9 +98,11 @@ func TestAppendIsTheEntryAndTheStateItLeaves(t *testing.T) {
 	}
 }
 
-// What crosses the API is copied: a caller that changes what it passed in,
-// or the state it was handed, changes nothing the run holds.
-func TestTheStateHandedOutSharesNothingWithTheRun(t *testing.T) {
+// What crosses the API is copied, but for the Summary, which is read only:
+// a caller that changes what it passed in, or the rest of the state it was
+// handed, changes nothing the run holds, and every state shares the one
+// Summary, however large.
+func TestTheStateHandedOutSharesNothingButItsSummary(t *testing.T) {
 	start := apply(api)
 	run := startRun(t, openStore(t, newClock()), start)
 	plan := summary(1, 1, seam.NeedClick, api)
@@ -101,7 +115,6 @@ func TestTheStateHandedOutSharesNothingWithTheRun(t *testing.T) {
 	start.Units[0].Path = etl
 	plan.Units[0].Changes[0].Address = "aws_s3_bucket.logs"
 	st.Units[0].Path = stream
-	st.Summary.Units[0].Unit = stream
 	_, handed, err := run.Append(t.Context(), seam.NoteAttached{Text: "and again"})
 	if err != nil {
 		t.Fatal(err)
@@ -112,9 +125,48 @@ func TestTheStateHandedOutSharesNothingWithTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got.Units[0].Path != api || got.Summary.Units[0].Unit != api ||
-		got.Summary.Units[0].Changes[0].Address != "aws_iam_role.deploy" || got.Notes[0].Text != "the role change is expected" {
+	if got.Units[0].Path != api || got.Summary.Units[0].Changes[0].Address != "aws_iam_role.deploy" ||
+		got.Notes[0].Text != "the role change is expected" {
 		t.Errorf("the run's state after its caller changed what crossed = %+v, want it as recorded", got)
+	}
+	if got.Summary != st.Summary || got.Summary != handed.Summary {
+		t.Error("the states handed out hold Summaries of their own, want them to share the run's")
+	}
+}
+
+// Write records as Append does, without handing back the state.
+func TestWriteRecordsAsAppendDoes(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+
+	e, err := run.Write(t.Context(), seam.UnitOutput{Unit: api, Line: "Refreshing state..."})
+
+	if err != nil || e.Event != (seam.UnitOutput{Unit: api, Line: "Refreshing state..."}) || count(t, run, seam.TypeUnitOutput) != 1 {
+		t.Errorf("Write() = %+v, %v, want the line recorded", e, err)
+	}
+	if _, err := run.Write(t.Context(), cancel); err == nil {
+		t.Error("Write() of a cancel error = nil, want it refused, as Append refuses it")
+	}
+}
+
+// The writer folds what it wrote as every reader reads it back: times in
+// UTC with no monotonic reading, which stops while a Mac sleeps, so its
+// own handle tells a lapsed plan as every reader does (4.4.5).
+func TestTheWritersStateIsWhatItsReadersFold(t *testing.T) {
+	stateDir := t.TempDir()
+	run := startRun(t, openStoreIn(t, stateDir, newClock()), apply(api))
+	plan := summary(1, 1, seam.NeedClick, api)
+	plan.ExpiresAt = time.Now().In(time.FixedZone("CET", 3600)).Add(time.Hour)
+
+	_, st, err := run.Append(t.Context(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := stateOf(t, reopened(t, stateDir, run)); !reflect.DeepEqual(st, want) {
+		t.Errorf("the writer's state = %+v, want what a reader folds, %+v", st, want)
+	}
+	if st.ExpiresAt.Location() != time.UTC || st.ExpiresAt != st.ExpiresAt.Round(0) {
+		t.Errorf("the writer's expiry = %v, want it in UTC with no monotonic reading", st.ExpiresAt)
 	}
 }
 
@@ -196,6 +248,58 @@ func writeRaw(t *testing.T, path, text string) {
 	}
 }
 
+// limitFileSize stops this process writing a file past size bytes, as a
+// full disk would, until the restore it gives, or the test's end. APFS
+// checks a write against the descriptor's offset, not the end an O_APPEND
+// write lands at: from an offset of 0, a write longer than size writes
+// size bytes at the end, then fails, and a truncate to size goes through.
+func limitFileSize(t *testing.T, size int64) (restore func()) {
+	t.Helper()
+	var was syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &was); err != nil {
+		t.Fatal(err)
+	}
+	signal.Ignore(syscall.SIGXFSZ)
+	limit := was
+	limit.Cur = uint64(size)
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	restore = func() {
+		once.Do(func() {
+			if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &was); err != nil {
+				t.Error(err)
+			}
+			signal.Reset(syscall.SIGXFSZ)
+		})
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
+// A write that fails part way is cut back off, so the record holds no part
+// of a line its caller was told failed, and the next line is whole.
+func TestAWriteThatFailsPartWayLeavesNoPartOfItsLine(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	before := eventsSize(t, run)
+	restore := limitFileSize(t, before)
+
+	_, _, err := run.Append(t.Context(), seam.NoteAttached{Text: strings.Repeat("past the disk's end ", int(before))})
+	restore()
+
+	if err == nil {
+		t.Fatal("Append() past the file size limit error = nil, want it to fail")
+	}
+	if got := eventsSize(t, run); got != before {
+		t.Errorf("the events file after the failed write is %d bytes, want %d, as before it", got, before)
+	}
+	appendAll(t, run, seam.NoteAttached{Text: "after"})
+	if st := stateOf(t, run); st.Unreadable != nil || len(st.Notes) != 1 || st.Notes[0].Text != "after" {
+		t.Errorf("State() after = notes %+v, unreadable %v, want the later note alone", st.Notes, st.Unreadable)
+	}
+}
+
 const tornLine = `{"type":"NoteAttached","time":"2026-11-17T14:01:00Z","payl`
 
 func TestALineStillBeingWrittenWaitsForItsNewline(t *testing.T) {
@@ -233,19 +337,25 @@ func TestAnAppendEndsALineAWriterLeftTorn(t *testing.T) {
 	}
 }
 
-// A line of an event type a later terrace writes is passed over; a value
-// this one doesn't know, in a type it does, is refused.
-func TestReadersPassOverAnUnknownTypeAndRefuseAnUnknownValue(t *testing.T) {
+// A line of an event type a later terrace writes is passed over, as is a
+// value this one doesn't know in a type the state doesn't fold from, so a
+// later terrace's Progress never stops a view; a value it doesn't know in a
+// type the state folds from is refused.
+func TestReadersPassOverWhatLeavesTheStateAndRefuseWhatChangesIt(t *testing.T) {
 	run := startRun(t, openStore(t, newClock()), apply(api))
 	writeRaw(t, eventsFile(run), `{"type":"RunDeployed","time":"2026-11-17T14:01:00Z","payload":{}}`+"\n")
-
-	if entries, err := run.Entries(); err != nil || len(entries) != 1 {
-		t.Errorf("Entries() past an unknown type = %d entries, %v, want the start alone", len(entries), err)
-	}
-
 	writeRaw(t, eventsFile(run), `{"type":"Progress","time":"2026-11-17T14:01:00Z","payload":{"phase":"refresh"}}`+"\n")
 
+	if entries, err := run.Entries(); err != nil || len(entries) != 1 {
+		t.Errorf("Entries() past an unknown type and an unknown phase = %d entries, %v, want the start alone", len(entries), err)
+	}
+	if st := stateOf(t, run); st.Unreadable != nil {
+		t.Errorf("State() past them is unreadable for %v, want it read whole", st.Unreadable)
+	}
+
+	writeRaw(t, eventsFile(run), `{"type":"CancelRequested","time":"2026-11-17T14:01:00Z","payload":{"by":"someone","via":"terminal"}}`+"\n")
+
 	if _, err := run.Entries(); !errors.Is(err, seam.ErrUnknownValue) {
-		t.Errorf("Entries() over an unknown phase error = %v, want ErrUnknownValue", err)
+		t.Errorf("Entries() over a cancel by someone unknown error = %v, want ErrUnknownValue", err)
 	}
 }

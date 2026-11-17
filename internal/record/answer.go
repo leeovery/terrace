@@ -112,32 +112,19 @@ func answerer(by seam.By, via seam.Via) error {
 // never in place of it.
 func (r *Run) land(ctx context.Context, a answer) (RunState, error) {
 	return r.transact(ctx, func(t *tx) error {
-		// settled is what failed once a pre-step's event was recorded, which
-		// the answer goes on past.
-		var settled []error
-		goOn := func(err error) bool {
-			if recorded(err) {
-				settled = append(settled, err)
-			}
-			return err == nil || recorded(err)
-		}
-		if err := t.closeIfDead(); !goOn(err) {
+		var after aftermath
+		expired, err := t.settle(&after)
+		if err != nil {
 			return err
 		}
-		if st := t.v.st; st.lapsed(r.store.now()) {
-			_, err := t.record(seam.Answered{Question: st.Question, Answer: seam.AnswerExpired})
-			if !goOn(err) {
-				return err
-			}
-			if a.kind == answerKindExpire && a.q == st.Question {
-				return errors.Join(settled...)
-			}
+		if a.kind == answerKindExpire && !expired.IsZero() && a.q == expired {
+			return after.err()
 		}
 		ev, err := r.check(ctx, a, t.v.st)
 		if err == nil {
 			_, err = t.record(ev)
 		}
-		return errors.Join(append([]error{err}, settled...)...)
+		return errors.Join(err, after.err())
 	})
 }
 

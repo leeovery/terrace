@@ -16,11 +16,14 @@ import (
 // checkpoint is a run's state file, read as its header and its lines, each
 // with its newline.
 type checkpoint struct {
-	V     int   `json:"v"`
-	End   int64 `json:"end"`
-	Last  int64 `json:"last"`
+	V     int     `json:"v"`
+	End   int64   `json:"end"`
+	At    []int64 `json:"at"`
 	lines []string
 }
+
+// version is the state file's format this terrace writes.
+const version = 2
 
 func readCheckpoint(t *testing.T, run *record.Run) checkpoint {
 	t.Helper()
@@ -40,10 +43,10 @@ func readCheckpoint(t *testing.T, run *record.Run) checkpoint {
 
 func (c checkpoint) String() string {
 	head, err := json.Marshal(struct {
-		V    int   `json:"v"`
-		End  int64 `json:"end"`
-		Last int64 `json:"last"`
-	}{c.V, c.End, c.Last})
+		V   int     `json:"v"`
+		End int64   `json:"end"`
+		At  []int64 `json:"at"`
+	}{c.V, c.End, c.At})
 	if err != nil {
 		panic(err)
 	}
@@ -162,7 +165,7 @@ func TestAStateFileNamingAnEventTheEventsLackIsReadPast(t *testing.T) {
 	approve(t, run, q1)
 	c := readCheckpoint(t, run)
 	phantom := line(t, cancel)
-	c.Last, c.End = eventsSize(t, run), eventsSize(t, run)+int64(len(phantom))
+	c.At, c.End = append(c.At, eventsSize(t, run)), eventsSize(t, run)+int64(len(phantom))
 	c.lines = append(c.lines, phantom)
 	writeCheckpoint(t, run, c.String())
 
@@ -212,8 +215,8 @@ func TestAStateFileThisTerraceCantTrustIsReadPast(t *testing.T) {
 		forged func(t *testing.T, c checkpoint) string
 	}{
 		{"from another version, whose lines this terrace would misread", func(_ *testing.T, c checkpoint) string {
-			c.V = 2
-			c.lines = append(c.lines[:1:1], c.lines[2:]...)
+			c.V = 1
+			c.lines, c.At = append(c.lines[:1:1], c.lines[2:]...), append(c.At[:1:1], c.At[2:]...)
 			return c.String()
 		}},
 		{"whose last line the events file doesn't hold where it says", func(t *testing.T, c checkpoint) string {
@@ -221,6 +224,20 @@ func TestAStateFileThisTerraceCantTrustIsReadPast(t *testing.T) {
 			later := asks(1, seam.NeedClick)
 			later.ExpiresAt = later.ExpiresAt.Add(time.Hour)
 			c.lines[len(c.lines)-1] = line(t, later)
+			return c.String()
+		}},
+		{"whose earlier line was changed, keeping its length", func(t *testing.T, c checkpoint) string {
+			t.Helper()
+			later := summary(1, 1, seam.NeedClick, api)
+			later.ExpiresAt = later.ExpiresAt.Add(time.Hour)
+			if c.lines[1] = line(t, later); len(c.lines[1]) != len(line(t, summary(1, 1, seam.NeedClick, api))) {
+				t.Fatal("the changed summary's line is another length")
+			}
+			return c.String()
+		}},
+		{"whose lines are out of order", func(_ *testing.T, c checkpoint) string {
+			c.At[1], c.At[2] = c.At[2], c.At[1]
+			c.lines[1], c.lines[2] = c.lines[2], c.lines[1]
 			return c.String()
 		}},
 		{"empty", func(*testing.T, checkpoint) string { return "" }},
@@ -260,9 +277,53 @@ func TestAStateFileThisTerraceCantTrustIsReadPast(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := readCheckpoint(t, run)
-			if c.V != 1 || c.End != int64(len(events)) || strings.Join(c.lines, "") != string(events) {
-				t.Errorf("the state file after the run's lock was taken = v%d to %d holding\n%s\nwant v1 to %d holding the events' lines,\n%s",
-					c.V, c.End, strings.Join(c.lines, ""), len(events), events)
+			if c.V != version || c.End != int64(len(events)) || strings.Join(c.lines, "") != string(events) {
+				t.Errorf("the state file after the run's lock was taken = v%d to %d holding\n%s\nwant v%d to %d holding the events' lines,\n%s",
+					c.V, c.End, strings.Join(c.lines, ""), version, len(events), events)
+			}
+		})
+	}
+}
+
+// A checkpoint the events file bears out is trusted: a reader folds its lines
+// and reads on from its end, never before it, so a line planted between its
+// last line and its end, which a whole fold would fold, isn't read.
+func TestAFreshCheckpointIsReadOnFromItsEnd(t *testing.T) {
+	stateDir := t.TempDir()
+	run := waitingRun(t, openStoreIn(t, stateDir, newClock()), seam.NeedClick, api)
+	c := readCheckpoint(t, run)
+	writeRaw(t, eventsFile(run), line(t, seam.NoteAttached{Text: "planted"}))
+	c.End = eventsSize(t, run)
+	writeCheckpoint(t, run, c.String())
+
+	if got := stateOf(t, reopened(t, stateDir, run)); len(got.Notes) != 0 || len(folded(t, run).Notes) != 1 {
+		t.Errorf("State() from a checkpoint past a planted note = notes %+v, want none: it reads on from the checkpoint's end", got.Notes)
+	}
+}
+
+// A checkpoint whose end isn't a line's end in the events file, past its
+// end or within a line, isn't trusted: a reader folds the events file
+// whole.
+func TestACheckpointWhoseEndIsntALinesEndIsntTrusted(t *testing.T) {
+	tests := []struct {
+		name string
+		end  func(note, size int64) int64
+	}{
+		{"past the events' end", func(_, size int64) int64 { return size + 10 }},
+		{"within a line", func(note, size int64) int64 { return note + (size-note)/2 }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			run := waitingRun(t, openStoreIn(t, stateDir, newClock()), seam.NeedClick, api)
+			c := readCheckpoint(t, run)
+			note := eventsSize(t, run)
+			writeRaw(t, eventsFile(run), line(t, seam.NoteAttached{Text: "after the checkpoint"}))
+			c.End = tt.end(note, eventsSize(t, run))
+			writeCheckpoint(t, run, c.String())
+
+			if got, want := stateOf(t, reopened(t, stateDir, run)), folded(t, run); !reflect.DeepEqual(got, want) || len(got.Notes) != 1 {
+				t.Errorf("State() = %+v, want what the events fold to, the note in, %+v", got, want)
 			}
 		})
 	}

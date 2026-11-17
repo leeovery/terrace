@@ -153,9 +153,30 @@ func TestFoldFollowsARunThroughItsLife(t *testing.T) {
 		{"an approval of a question the run never asked changes nothing",
 			append(slices.Clone(clickApply), answered(seam.AnswerApproved, q2)),
 			stance{seam.StateWaiting, 1, 1, seam.NeedClick, true, false}},
-		{"a close of an unknown end reads as failed",
+		{"a close of an end a run can't close with changes nothing",
 			[]seam.Event{apply(api), seam.RunFinished{End: seam.StateApplying}},
-			stance{seam.StateFailed, 1, 1, "", false, false}},
+			stance{seam.StatePlanning, 1, 1, "", true, false}},
+		{"a live run's close can't say it was rejected",
+			[]seam.Event{apply(api), finished(seam.StateRejected)},
+			stance{seam.StatePlanning, 1, 1, "", true, false}},
+		{"a close can't say cancelled before a cancel lands",
+			[]seam.Event{apply(api), finished(seam.StateCancelled)},
+			stance{seam.StatePlanning, 1, 1, "", true, false}},
+		{"a close can't say done while the run asks",
+			append(slices.Clone(clickApply), finished(seam.StateDone)),
+			stance{seam.StateWaiting, 1, 1, seam.NeedClick, true, false}},
+		{"a close can say failed while the run asks",
+			append(slices.Clone(clickApply), finished(seam.StateFailed)),
+			stance{seam.StateFailed, 1, 1, seam.NeedClick, false, false}},
+		{"a cancelling run's close says cancelled",
+			append(slices.Clone(clickApply), approved, cancel, finished(seam.StateCancelled)),
+			stance{seam.StateCancelled, 1, 1, seam.NeedClick, false, false}},
+		{"an ended run's close says how it ended",
+			append(slices.Clone(clickApply), rejected, finished(seam.StateRejected)),
+			stance{seam.StateRejected, 1, 1, seam.NeedClick, false, false}},
+		{"an apply-phase unit event while the run plans changes nothing",
+			[]seam.Event{apply(api), seam.UnitStarted{Unit: api, Phase: seam.PhaseApply, Round: 1}},
+			stance{seam.StatePlanning, 1, 1, "", true, false}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,6 +184,16 @@ func TestFoldFollowsARunThroughItsLife(t *testing.T) {
 				t.Errorf("Fold() = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// An ended run's close that says another end than the run's is refused, so
+// a record written by hand can't recast how a run ended.
+func TestFoldTakesAnEndedRunsCloseOnlyWhereItSaysHowItEnded(t *testing.T) {
+	st := fold(t, apply(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), rejected, finished(seam.StateDone))
+
+	if st.Finished != nil || st.State != seam.StateRejected {
+		t.Errorf("Fold() = %s closed %+v, want rejected, the close saying done refused", st.State, st.Finished)
 	}
 }
 

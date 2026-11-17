@@ -9,12 +9,22 @@ import (
 	"syscall"
 )
 
-// fileSystem is the kind of filesystem a folder is on, as macOS names it,
-// and whether it's on a local disk, where alone flock is trusted.
+// mntIgnoreOwnership is MNT_IGNORE_OWNERSHIP of <sys/mount.h>, which macOS
+// sets on a volume mounted noowners: every file there reads as the user's,
+// whatever its mode says.
+const mntIgnoreOwnership = 0x00200000
+
+// fileSystem is the kind of filesystem a folder is on, as macOS names it:
+// whether it's on a local disk, where alone flock is trusted, and whether it
+// keeps ownership, where alone a folder can be kept the user's.
 type fileSystem struct {
-	name  string
-	local bool
+	name             string
+	local            bool
+	ignoresOwnership bool
 }
+
+// fit reports whether a state folder may live on the filesystem.
+func (f fileSystem) fit() bool { return f.local && !f.ignoresOwnership }
 
 // fileSystemOf is the filesystem dir is on, or would be once made.
 func fileSystemOf(dir string) (fileSystem, error) {
@@ -33,7 +43,7 @@ func fileSystemOf(dir string) (fileSystem, error) {
 		}
 		name = append(name, byte(c))
 	}
-	return named(string(name)), nil
+	return classify(string(name), st.Flags), nil
 }
 
 // existing is dir, or the nearest folder above it that exists, which a
@@ -52,12 +62,30 @@ func existing(dir string) (string, error) {
 	}
 }
 
-// named is the filesystem macOS names name: a local disk's are the ones
-// macOS formats, and the network's, FUSE's and any other aren't.
-func named(name string) fileSystem {
+// classify is the filesystem macOS names name, mounted with flags. A local
+// disk's are the ones macOS formats, of which FAT and exFAT keep no
+// ownership however they're mounted; the network's, FUSE's and any other
+// aren't local.
+func classify(name string, flags uint32) fileSystem {
+	f := fileSystem{name: name, ignoresOwnership: flags&mntIgnoreOwnership != 0}
 	switch name {
-	case "apfs", "hfs", "ufs", "msdos", "exfat", "zfs":
-		return fileSystem{name: name, local: true}
+	case "apfs", "hfs", "ufs", "zfs":
+		f.local = true
+	case "msdos", "exfat":
+		f.local, f.ignoresOwnership = true, true
 	}
-	return fileSystem{name: name}
+	return f
+}
+
+// checkFolder refuses dir where it's on a filesystem a state folder can't
+// live on, with a *StateFolderError.
+func checkFolder(dir string, fileSystemOf func(string) (fileSystem, error)) error {
+	f, err := fileSystemOf(dir)
+	if err != nil {
+		return err
+	}
+	if !f.fit() {
+		return &StateFolderError{Dir: dir, FileSystem: f.name, IgnoresOwnership: f.local}
+	}
+	return nil
 }

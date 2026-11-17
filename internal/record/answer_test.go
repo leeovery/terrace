@@ -4,9 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/leeovery/terrace/internal/errkind"
@@ -481,6 +483,86 @@ func TestExpireAfterTheExpiryRecordsItOnce(t *testing.T) {
 	if got := count(t, run, seam.TypeAnswered); got != 1 {
 		t.Errorf("the record holds %d answers, want the one expiry", got)
 	}
+}
+
+// 4.4.4, 4.4.5: a question past its plan's expiry is recorded expired by
+// whoever looks first, the run's process or not, so a lapsed run never
+// reads waiting nor holds its units while its process sleeps.
+func TestALapsedQuestionIsRecordedExpiredByWhoeverLooks(t *testing.T) {
+	tests := []struct {
+		name string
+		look func(t *testing.T, s *record.Store, lapsed *record.Run) error
+	}{
+		{"State", func(t *testing.T, _ *record.Store, lapsed *record.Run) error {
+			t.Helper()
+			st, err := lapsed.State(t.Context())
+			if st.State != seam.StateExpired || st.Holds() {
+				t.Errorf("State() = %s, holding %v, want expired, holding nothing", st.State, st.Holds())
+			}
+			return err
+		}},
+		{"List", func(t *testing.T, s *record.Store, lapsed *record.Run) error {
+			t.Helper()
+			runs, err := s.List(t.Context())
+			if i := slices.IndexFunc(runs, func(r record.RunState) bool { return r.Code == lapsed.Code() }); i < 0 || runs[i].State != seam.StateExpired {
+				t.Errorf("List() = %+v, want %s expired", runs, lapsed.Code())
+			}
+			return err
+		}},
+		{"a start over its units", func(t *testing.T, s *record.Store, _ *record.Run) error {
+			t.Helper()
+			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+			if err == nil {
+				_ = lease.Close()
+			}
+			return err
+		}},
+		{"an offer taken over its units", func(t *testing.T, s *record.Store, _ *record.Run) error {
+			t.Helper()
+			offer := startRun(t, s, plan(api))
+			later, waits := summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick)
+			later.ExpiresAt, waits.ExpiresAt = epoch.Add(3*time.Hour), epoch.Add(3*time.Hour)
+			appendAll(t, offer, later, waits)
+			_, err := offer.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clk := newClock()
+			s := openStore(t, clk)
+			lapsed := waitingRun(t, s, seam.NeedClick, api)
+			clk.advance(2 * time.Hour)
+
+			if err := tt.look(t, s, lapsed); err != nil {
+				t.Errorf("error = %v, want none", err)
+			}
+
+			if got := count(t, lapsed, seam.TypeAnswered); got != 1 {
+				t.Errorf("the lapsed run's record holds %d answers, want its expiry", got)
+			}
+		})
+	}
+}
+
+// 4.4.4: a follower of a run whose question lapses sees it expire, its
+// process still there.
+func TestAFollowerSeesALapsedQuestionExpire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := newClock()
+		run := waitingRun(t, openStore(t, clk), seam.NeedClick, api)
+		f := follow(t, run)
+		defer f.stop()
+		synctest.Wait()
+
+		clk.advance(2 * time.Hour)
+		synctest.Sleep(2 * time.Second)
+
+		want := []seam.Type{seam.TypeRunStarted, seam.TypeSummary, seam.TypeApprovalWaiting, caughtUp, seam.TypeAnswered}
+		if got := f.seen(); !slices.Equal(got, want) {
+			t.Errorf("Follow() of a run whose question lapsed gave %v, want %v", got, want)
+		}
+	})
 }
 
 func TestExpireRefusesARunThatAsksNothing(t *testing.T) {

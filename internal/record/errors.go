@@ -18,20 +18,29 @@ func (e *NotFoundError) Error() string { return fmt.Sprintf("no kept run has cod
 // Kind is errkind.KindNotFound.
 func (e *NotFoundError) Kind() errkind.Kind { return errkind.KindNotFound }
 
-// NotLocalError refuses a state folder that isn't on a local disk, where a
-// lock can't be trusted: XDG_STATE_HOME names one that is.
-type NotLocalError struct {
+// StateFolderError refuses a state folder, or a folder of the records in
+// it, on a filesystem they can't live on: one that isn't a local disk,
+// where a lock can't be trusted, or one that ignores ownership, where its
+// files can't be kept the user's alone. XDG_STATE_HOME names one they can.
+type StateFolderError struct {
 	Dir string
 	// FileSystem is the filesystem it's on, as the system names it.
 	FileSystem string
+	// IgnoresOwnership is whether it's a local disk that ignores ownership,
+	// mounted noowners; false is one that isn't a local disk.
+	IgnoresOwnership bool
 }
 
-func (e *NotLocalError) Error() string {
-	return fmt.Sprintf("the state folder %s is on %s, not a local disk: set XDG_STATE_HOME to a local folder", e.Dir, e.FileSystem)
+func (e *StateFolderError) Error() string {
+	if e.IgnoresOwnership {
+		return fmt.Sprintf("%s is on a %s volume that ignores ownership, so its files can't be kept yours alone: "+
+			"set XDG_STATE_HOME to a folder on a local disk that keeps it", e.Dir, e.FileSystem)
+	}
+	return fmt.Sprintf("%s is on %s, not a local disk: set XDG_STATE_HOME to a folder on a local disk", e.Dir, e.FileSystem)
 }
 
 // Kind is errkind.KindConfig.
-func (e *NotLocalError) Kind() errkind.Kind { return errkind.KindConfig }
+func (e *StateFolderError) Kind() errkind.Kind { return errkind.KindConfig }
 
 // OverlapError refuses a run, or the taking of a plan's offer, in the way of
 // another run (4.2.2): Run is that run, as it stands.
@@ -125,6 +134,11 @@ func (agentRejectError) Error() string { return "only a person rejects; the agen
 
 // Kind is errkind.KindUsage.
 func (agentRejectError) Kind() errkind.Kind { return errkind.KindUsage }
+
+// ErrNoStart is a run's Unreadable where its record holds no start this
+// terrace knows: a start under way or one that died half made, or a later
+// terrace's.
+var ErrNoStart = errors.New("its record holds no start this terrace knows")
 
 // ErrNotKept is returned, wrapped, for a file a run's record doesn't keep:
 // a plan's JSON, its facts or its log.

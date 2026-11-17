@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/leeovery/terrace/internal/seam"
@@ -19,41 +20,42 @@ type tx struct {
 // transact runs fn on the run's state under its lock, and is the state fn
 // leaves, with fn's error.
 func (r *Run) transact(ctx context.Context, fn func(*tx) error) (RunState, error) {
-	return r.transactWith(ctx, 0, fn)
-}
-
-// transactWith is transact, opening the events file with flag's further
-// modes. The run's lock serialises its changes, in this process as across
-// processes; the handle's mutex guards only the copy of what it last read.
-func (r *Run) transactWith(ctx context.Context, flag int, fn func(*tx) error) (st RunState, err error) {
-	j, err := openJournal(ctx, r.path(eventsFile), flag)
-	if err != nil {
-		return RunState{}, r.notFound(err)
-	}
-	defer func() { err = errors.Join(err, j.close()) }()
-	pruned, err := j.pruned()
-	if err != nil {
+	t, err := r.locked(ctx, 0, fn)
+	if t == nil {
 		return RunState{}, err
 	}
-	if pruned {
-		return RunState{}, &NotFoundError{Code: r.code}
+	return t.v.st.Clone(), err
+}
+
+// locked runs fn on the run's state under its lock, opening the events file
+// with flag's further modes, and is the change fn made, nil where fn never
+// ran. The run's lock serialises its changes, in this process as across
+// processes; the handle's mutex guards only its copy of what it last read.
+func (r *Run) locked(ctx context.Context, flag int, fn func(*tx) error) (t *tx, err error) {
+	j, err := openJournal(ctx, r.path(eventsFile), flag)
+	if err != nil {
+		return nil, r.notFound(err)
+	}
+	defer func() { err = errors.Join(err, j.close()) }()
+	if j.pruned() {
+		return nil, &NotFoundError{Code: r.code}
 	}
 	v, err := r.catchUp(j)
 	if err != nil {
-		return RunState{}, err
+		return nil, err
 	}
-	t := &tx{run: r, j: j, v: v}
+	t = &tx{run: r, j: j, v: v}
 	err = fn(t)
 	r.mu.Lock()
 	r.seen = t.v
 	r.mu.Unlock()
-	return t.v.st.Clone(), err
+	return t, err
 }
 
 // catchUp is the run's record as it stands, read under its lock. The handle
-// reads on from where it last read; a fresh one reads on from the state
-// file's checkpoint, or folds the events file whole where it can't trust
-// one, and writes the checkpoint again.
+// reads on from where it last read, where that was this events file; else
+// it reads on from the state file's checkpoint, or folds the events file
+// whole where it can't trust one, and writes the checkpoint again.
 func (r *Run) catchUp(j *journal) (view, error) {
 	size, err := j.closeTail()
 	if err != nil {
@@ -62,13 +64,14 @@ func (r *Run) catchUp(j *journal) (view, error) {
 	r.mu.Lock()
 	seen := r.seen
 	r.mu.Unlock()
-	if seen.read > 0 && seen.read <= size {
+	if seen.file != nil && os.SameFile(seen.file, j.info) && seen.read <= size {
 		// The lines kept are the handle's copy's too: this view's appends
-		// go to an array of its own.
-		seen.kept = slices.Clip(seen.kept)
+		// go to arrays of its own.
+		seen.kept, seen.at = slices.Clip(seen.kept), slices.Clip(seen.at)
 		return r.readOn(j, seen)
 	}
 	v, trusted := loadState(r.path(stateFile), j.f)
+	v.file = j.info
 	v, err = r.readOn(j, v)
 	if err != nil || trusted || v.read == 0 {
 		return v, err
@@ -91,36 +94,35 @@ func (r *Run) readOn(j *journal, v view) (view, error) {
 	return v, nil
 }
 
-// record writes ev and folds it in. An event the state folds from is put
+// record writes ev, stamped now, and folds in the entry its line reads back
+// as, which every reader folds alike. An event the state folds from is put
 // on disk, then the checkpoint is written with it; one it doesn't moves the
 // checkpoint on, once on disk, where the tail past it has grown long. The
 // plan files ev makes needless go last (4.5.9, 4.5.10, 4.6.6). Where any of
 // that fails once ev is written, ev is recorded all the same, and the error
 // is a *RecordedError.
 func (t *tx) record(ev seam.Event) (seam.Entry, error) {
-	e := seam.Entry{Time: t.run.store.now(), Event: ev}
-	b, err := seam.MarshalEntry(e)
+	b, e, err := seam.EncodeEntry(seam.Entry{Time: t.run.store.now(), Event: ev})
 	if err != nil {
 		return seam.Entry{}, err
 	}
 	line := append(b, '\n')
-	if err := t.j.write(line); err != nil {
+	if err := t.j.write(line, t.v.read); err != nil {
 		return seam.Entry{}, err
 	}
 	if folds(ev.Type()) {
-		t.v.keep(line, stateLineFolds, e)
-		t.v.last = t.v.read
+		t.v.keep(line, t.v.read, stateLineFolds, e)
 	}
 	t.v.read += int64(len(line))
-	if err := t.settle(ev); err != nil {
+	if err := t.afterWrite(ev); err != nil {
 		return e, &RecordedError{Entry: e, Run: t.v.st.Clone(), Err: err}
 	}
 	return e, nil
 }
 
-// settle does what follows ev's write: checkpoints an event the state folds
-// from, or a long tail, and deletes the plan files ev makes needless.
-func (t *tx) settle(ev seam.Event) error {
+// afterWrite does what follows ev's write: checkpoints an event the state
+// folds from, or a long tail, and deletes the plan files ev makes needless.
+func (t *tx) afterWrite(ev seam.Event) error {
 	if folds(ev.Type()) || t.v.read-t.v.saved >= checkpointEvery {
 		if err := t.checkpoint(); err != nil {
 			return err
@@ -146,22 +148,40 @@ func (t *tx) checkpoint() error {
 }
 
 // Append records e on the run, checked under its lock against the run's
-// state, and is e's entry and the state it leaves. An event the state
-// doesn't take is refused with a *RefusedError, as are a start, an answer,
-// a cancel and a sign-in, which Start, the answers and SignIn record. Where
-// e is recorded but what follows its write fails, the error is a
-// *RecordedError.
+// state, and is e's entry, as readers read it, and the state it leaves. An
+// event the state doesn't take is refused with a *RefusedError, as are a
+// start, an answer, a cancel and a sign-in, which Start, the answers and
+// SignIn record. Where e is recorded but what follows its write fails, the
+// error is a *RecordedError.
 func (r *Run) Append(ctx context.Context, e seam.Event) (seam.Entry, RunState, error) {
 	var entry seam.Entry
 	st, err := r.transact(ctx, func(t *tx) error {
-		if checkedElsewhere(e.Type()) || !t.v.st.takes(e) {
-			return &RefusedError{Event: e.Type(), Run: t.v.st.Clone()}
-		}
 		var err error
-		entry, err = t.record(e)
+		entry, err = t.append(e)
 		return err
 	})
 	return entry, st, err
+}
+
+// Write records e as Append does, without the state it leaves, which the
+// run's process writing its tools' output has no need of: each line costs
+// no copy of the run's state.
+func (r *Run) Write(ctx context.Context, e seam.Event) (seam.Entry, error) {
+	var entry seam.Entry
+	_, err := r.locked(ctx, 0, func(t *tx) error {
+		var err error
+		entry, err = t.append(e)
+		return err
+	})
+	return entry, err
+}
+
+// append records e where the run's state takes it.
+func (t *tx) append(e seam.Event) (seam.Entry, error) {
+	if checkedElsewhere(e.Type()) || !t.v.st.takes(e) {
+		return seam.Entry{}, &RefusedError{Event: e.Type(), Run: t.v.st.Clone()}
+	}
+	return t.record(e)
 }
 
 // checkedElsewhere reports whether events of type t are recorded only by
@@ -177,4 +197,58 @@ func checkedElsewhere(t seam.Type) bool {
 		return false
 	}
 	return true
+}
+
+// aftermath collects the failures that followed events recorded, which
+// don't stop what comes next.
+type aftermath []error
+
+// take keeps err where it followed an event recorded, and is err where it
+// didn't.
+func (a *aftermath) take(err error) error {
+	if recorded(err) {
+		*a = append(*a, err)
+		return nil
+	}
+	return err
+}
+
+func (a aftermath) err() error { return errors.Join(a...) }
+
+// settle brings the run up to date before anything else is recorded on it,
+// whoever looks first: a run whose process has gone is closed as failed
+// (4.6.6), and a question past its plan's expiry has expired (4.4.4). It's
+// the question it expired, zero where it expired none.
+func (t *tx) settle(after *aftermath) (seam.Question, error) {
+	if err := after.take(t.closeIfDead()); err != nil {
+		return seam.Question{}, err
+	}
+	st := t.v.st
+	if !st.lapsed(t.run.store.now()) {
+		return seam.Question{}, nil
+	}
+	_, err := t.record(seam.Answered{Question: st.Question, Answer: seam.AnswerExpired})
+	if err := after.take(err); err != nil {
+		return seam.Question{}, err
+	}
+	return st.Question, nil
+}
+
+func (t *tx) closeIfDead() error {
+	st := t.v.st
+	if !st.Live() {
+		return nil
+	}
+	gone, err := t.run.gone(st)
+	if err != nil || !gone {
+		return err
+	}
+	_, err = t.record(seam.RunFinished{
+		End:          seam.StateFailed,
+		Round:        st.Round,
+		Rounds:       st.Rounds,
+		Duration:     min(max(t.run.store.now().Sub(st.StartedAt), 0), seam.MaxDuration),
+		StoppedWhile: st.doing(),
+	})
+	return err
 }

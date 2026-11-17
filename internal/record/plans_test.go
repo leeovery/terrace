@@ -87,7 +87,10 @@ func TestEachUnitHasAPlanFileOfItsOwn(t *testing.T) {
 func TestALaterRoundsPlanReplacesTheUnitsEarlierOne(t *testing.T) {
 	run := startRun(t, openStore(t, newClock()), apply(api, etl))
 	first, other := planFile(t, run, 1, etl), planFile(t, run, 1, api)
-	appendAll(t, run, seam.UnitPlanned{Unit: etl, Round: 1}, seam.UnitPlanned{Unit: api, Round: 1})
+	appendAll(t, run, seam.UnitPlanned{Unit: etl, Round: 1}, seam.UnitPlanned{Unit: api, Round: 1},
+		summary(1, 2, seam.NeedClick, api), asks(1, seam.NeedClick))
+	approve(t, run, q1)
+	appendAll(t, run, seam.RoundFinished{Round: 1, Waiting: []seam.UnitWait{waits(etl)}})
 	second := planFile(t, run, 2, etl)
 
 	appendAll(t, run, seam.UnitPlanned{Unit: etl, Round: 2})
@@ -100,8 +103,9 @@ func TestALaterRoundsPlanReplacesTheUnitsEarlierOne(t *testing.T) {
 
 // 4.5.9: plan files go once applied.
 func TestAUnitsPlanFileGoesOnceItApplies(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api, database))
+	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api, database)
 	applied, waiting := planFile(t, run, 1, api), planFile(t, run, 1, database)
+	approve(t, run, q1)
 
 	appendAll(t, run, seam.UnitApplied{Unit: api, Round: 1})
 
@@ -131,6 +135,7 @@ func TestAClosedRunKeepsNoPlanFile(t *testing.T) {
 	for _, end := range []seam.State{seam.StateDone, seam.StateFailed} {
 		t.Run(string(end), func(t *testing.T) {
 			run, _ := planned(t, openStore(t, newClock()))
+			approve(t, run, q1)
 
 			appendAll(t, run, finished(end))
 
@@ -228,14 +233,15 @@ func recordedAs(t *testing.T, err error) *record.RecordedError {
 // go: where they can't, the error says it was recorded, with its entry and
 // the state it left.
 func TestAnEventWhosePlanFilesCantGoIsRecordedAllTheSame(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api))
+	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 	stuckPlan(t, run, api)
+	approve(t, run, q1)
 
 	e, _, err := run.Append(t.Context(), seam.UnitApplied{Unit: api, Round: 1})
 
 	got := recordedAs(t, err)
-	if e.Event == nil || !reflect.DeepEqual(got.Entry, e) || got.Run.Code != run.Code() || got.Run.State != seam.StatePlanning {
-		t.Errorf("Append() whose plan file can't go = %+v, recorded %+v as %s, want its entry, the run planning", e, got.Entry, got.Run.State)
+	if e.Event == nil || !reflect.DeepEqual(got.Entry, e) || got.Run.Code != run.Code() || got.Run.State != seam.StateApplying {
+		t.Errorf("Append() whose plan file can't go = %+v, recorded %+v as %s, want its entry, the run applying", e, got.Entry, got.Run.State)
 	}
 	if got := count(t, run, seam.TypeUnitApplied); got != 1 {
 		t.Errorf("the record holds %d UnitApplied, want it recorded", got)

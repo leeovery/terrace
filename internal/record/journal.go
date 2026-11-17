@@ -20,6 +20,8 @@ import (
 // lines never interleave and the first answer to land wins.
 type journal struct {
 	f *os.File
+	// info is the file's, as it was locked: which file it is.
+	info fs.FileInfo
 }
 
 // openJournal opens and locks the events file at path, with flag's further
@@ -29,19 +31,21 @@ func openJournal(ctx context.Context, path string, flag int) (*journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &journal{f: f}, nil
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close() // the stat failed; nothing was written
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return &journal{f: f, info: info}, nil
 }
 
 func (j *journal) close() error { return j.f.Close() }
 
 // pruned reports whether the run's record was deleted while this waited for
 // its lock.
-func (j *journal) pruned() (bool, error) {
-	var st syscall.Stat_t
-	if err := syscall.Fstat(int(j.f.Fd()), &st); err != nil {
-		return false, fmt.Errorf("fstat %s: %w", j.f.Name(), err)
-	}
-	return st.Nlink == 0, nil
+func (j *journal) pruned() bool {
+	st, ok := j.info.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink == 0
 }
 
 // closeTail ends a last line that has no newline with one, and is the
@@ -66,12 +70,18 @@ func (j *journal) closeTail() (int64, error) {
 	return info.Size() + 1, nil
 }
 
-// write appends line, whole, in one write.
-func (j *journal) write(line []byte) error {
-	if _, err := j.f.Write(line); err != nil {
-		return fmt.Errorf("append to %s: %w", j.f.Name(), err)
+// write appends line, whole, in one write, to a file size bytes long. A
+// write that fails is cut back off, so no later writer ends a line the
+// caller was told failed.
+func (j *journal) write(line []byte, size int64) error {
+	_, err := j.f.Write(line)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if cut := j.f.Truncate(size); cut != nil {
+		err = errors.Join(err, fmt.Errorf("cut the failed line back off: %w", cut))
+	}
+	return fmt.Errorf("append to %s: %w", j.f.Name(), err)
 }
 
 // sync puts what's written on disk.
@@ -127,16 +137,32 @@ func readLines(b []byte) ([]seam.Entry, int, error) {
 	}
 }
 
-// readLine decodes one whole line, and reports false for one passed over.
+// readLine decodes one whole line, and reports false for one passed over:
+// a line that isn't whole JSON, one of a type this terrace doesn't know,
+// and one of a type the state doesn't fold from that holds a value it
+// doesn't know, as a later terrace's Progress might. A line the state folds
+// from that holds one is refused.
 func readLine(b []byte) (seam.Entry, bool, error) {
 	if !jsontext.Value(b).IsValid(jsontext.AllowInvalidUTF8(true)) {
 		return seam.Entry{}, false, nil
 	}
 	e, err := seam.UnmarshalEntry(b)
-	if errors.Is(err, seam.ErrUnknownType) {
+	switch {
+	case err == nil:
+		return e, true, nil
+	case errors.Is(err, seam.ErrUnknownType):
 		return seam.Entry{}, false, nil
 	}
-	return e, err == nil, err
+	if t, ok := leadingType(b); ok && known(t) && !folds(t) {
+		return seam.Entry{}, false, nil
+	}
+	return seam.Entry{}, false, err
+}
+
+// known reports whether t is an event type this terrace knows.
+func known(t seam.Type) bool {
+	_, err := seam.ParseType(string(t))
+	return err == nil
 }
 
 // stateLine is what a line is to a run's state.
@@ -159,10 +185,8 @@ const (
 // little; a line of a type it folds from, holding a value this terrace
 // doesn't know, is refused.
 func readStateLine(b []byte) (stateLine, seam.Entry, error) {
-	if t, ok := leadingType(b); ok && !folds(t) {
-		if _, err := seam.ParseType(string(t)); err == nil {
-			return stateLineNone, seam.Entry{}, nil
-		}
+	if t, ok := leadingType(b); ok && known(t) && !folds(t) {
+		return stateLineNone, seam.Entry{}, nil
 	}
 	if !jsontext.Value(b).IsValid(jsontext.AllowInvalidUTF8(true)) {
 		return stateLineNone, seam.Entry{}, nil

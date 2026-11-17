@@ -24,7 +24,8 @@ func TestThisMacHasABootThatHoldsAndItsHardwaresID(t *testing.T) {
 		t.Errorf("This() = %+v, then %+v, want one boot, named", first, again)
 	}
 	uuid := regexp.MustCompile(`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$`)
-	if kernel, _ := syscall.Sysctl("kern.uuid"); !uuid.MatchString(first.Machine) || first.Machine == kernel {
-		t.Errorf("This().Machine = %q, want the hardware's UUID, not the kernel's, %s", first.Machine, kernel)
+	kernel, _ := syscall.Sysctl("kern.uuid")
+	if !uuid.MatchString(first.Machine) || first.Machine == kernel || first.Machine == "00000000-0000-0000-0000-000000000000" {
+		t.Errorf("This().Machine = %q, want the hardware's UUID, not the kernel's, %s, nor zero", first.Machine, kernel)
 	}
 }

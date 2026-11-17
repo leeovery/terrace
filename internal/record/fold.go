@@ -30,7 +30,9 @@ type RunState struct {
 	// OfferTaken is whether the run is a plan whose offer was taken, which
 	// applies now and holds its units as an apply does (4.2.5).
 	OfferTaken bool
-	// Summary is the latest round's, nil before one is planned.
+	// Summary is the latest round's, nil before one is planned. Every state
+	// the run hands out shares it, as a large plan's is large: it's read
+	// only, never changed, by the run or by its caller.
 	Summary *seam.Summary
 	// Question is the latest question the run asked, zero before it asks.
 	Question seam.Question
@@ -45,12 +47,14 @@ type RunState struct {
 	Notes  []Note
 	// Finished is the run's close, nil until it's written.
 	Finished *seam.RunFinished
-	// Unreadable is why the run's record can't be read past the lines the
-	// rest of the state folds from, nil for a record read whole. Such a run
-	// holds its units while its lease is held: all of them where even its
-	// start can't be read.
+	// Unreadable is why the run can't be read past the lines the rest of
+	// the state folds from, probed or written to here, nil for a run read
+	// whole: ErrNoStart where its lines hold no start this terrace knows.
+	// Such a run holds its units while its lease is held or can't be
+	// probed: all of them where even its start can't be read.
 	Unreadable error
-	// held is whether an unreadable run's lease is held.
+	// held is whether an unreadable run's lease is held, or can't be
+	// probed.
 	held bool
 }
 
@@ -148,7 +152,7 @@ func (s RunState) takes(e seam.Event) bool {
 	case seam.NoteAttached:
 		return s.State != ""
 	case seam.RunFinished:
-		return s.State != "" && s.Finished == nil
+		return s.closes(ev.End)
 	case seam.Summary:
 		return s.State == seam.StatePlanning && ev.Round == s.Round
 	case seam.ApprovalWaiting:
@@ -163,11 +167,53 @@ func (s RunState) takes(e seam.Event) bool {
 		return s.State == seam.StateSigningIn
 	case seam.RoundFinished:
 		return ev.Round == s.Round && (s.applying() || s.State == seam.StateCancelling)
-	case seam.UnitStarted, seam.UnitOutput, seam.UnitPlanned, seam.UnitApplied, seam.UnitFailed,
-		seam.UnitSkipped, seam.UnitExcluded, seam.Progress:
+	case seam.UnitStarted:
+		return s.runs(ev.Phase, ev.Round)
+	case seam.UnitPlanned:
+		return s.runs(seam.PhasePlan, ev.Round)
+	case seam.UnitApplied:
+		return s.runs(seam.PhaseApply, ev.Round)
+	case seam.UnitFailed:
+		return s.runs(ev.Phase, ev.Round)
+	case seam.Progress:
+		return s.runs(ev.Phase, ev.Round)
+	case seam.UnitSkipped:
+		return s.running() && ev.Round == s.Round
+	case seam.UnitOutput, seam.UnitExcluded:
 		return s.running()
 	}
 	return false
+}
+
+// closes reports whether a close that says end closes the run, the first
+// close alone: on a live run, done or failed, and cancelled once a cancel
+// has landed, but never done while it asks; on an ended run, its own end,
+// whose close follows it.
+func (s RunState) closes(end seam.State) bool {
+	switch {
+	case s.State == "" || s.Finished != nil:
+		return false
+	case s.State.Ended():
+		return end == s.State
+	case end == seam.StateCancelled:
+		return s.Cancel != nil
+	case end == seam.StateDone:
+		return !s.State.Asking()
+	}
+	return end == seam.StateFailed
+}
+
+// runs reports whether a unit may be in phase of round in the run: in the
+// round the run is in, applying while it applies, destroys or cancels, and
+// planning while anything runs.
+func (s RunState) runs(phase seam.Phase, round int) bool {
+	if round != s.Round {
+		return false
+	}
+	if phase == seam.PhaseApply {
+		return s.applying() || s.State == seam.StateCancelling
+	}
+	return s.running()
 }
 
 // Live reports whether the run has started and not ended.
@@ -215,14 +261,11 @@ func (s RunState) AnswerTo(q seam.Question) *Answer {
 // UnitPaths are the paths of the run's units.
 func (s RunState) UnitPaths() []unit.Path { return unitPaths(s.Units) }
 
-// Clone is s with slices and pointers of its own. Every state a Run hands
-// out is one, so a caller's changes never reach the copy the Run keeps.
+// Clone is s with slices and pointers of its own, but for its Summary,
+// which every clone shares. Every state a Run hands out is one, so a
+// caller's changes never reach the copy the Run keeps.
 func (s RunState) Clone() RunState {
 	s.RunStarted = s.RunStarted.Clone()
-	if s.Summary != nil {
-		c := s.Summary.Clone()
-		s.Summary = &c
-	}
 	if s.Answer != nil {
 		a := *s.Answer
 		s.Answer = &a
@@ -377,17 +420,12 @@ func (s *RunState) finishRound(ev seam.RoundFinished) {
 	s.Needs = s.tierNeed()
 }
 
-// finish closes the run. A close that says no end is a failure.
+// finish records the run's close, which ends a live run as it says.
 func (s *RunState) finish(ev seam.RunFinished, at time.Time) {
 	s.Finished = &ev
-	if !s.Live() {
-		return
+	if s.Live() {
+		s.end(ev.End, at)
 	}
-	end := ev.End
-	if !end.Ended() {
-		end = seam.StateFailed
-	}
-	s.end(end, at)
 }
 
 func (s *RunState) end(state seam.State, at time.Time) {

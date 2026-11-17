@@ -22,16 +22,27 @@ type line struct {
 	Payload jsontext.Value `json:"payload"`
 }
 
-// codec is the stored form's: times in UTC, durations in seconds, unit paths,
-// verbs and levels as their text, each refused where it isn't one, and a
-// stray byte of invalid UTF-8 in the tools' output replaced rather than
-// refused.
+// MaxDuration is the longest duration the record keeps, either way: a
+// hundred years, a whole number of seconds a float holds exactly, so every
+// duration within it reads back within it.
+const MaxDuration = 100 * 8766 * time.Hour
+
+// ErrNoTime is returned, wrapped, for an entry with no time.
+var ErrNoTime = errors.New("an entry has a time")
+
+// codec is the stored form's: times in UTC, durations in seconds within
+// MaxDuration, unit paths, verbs and levels as their text, each refused
+// where it isn't one, and a stray byte of invalid UTF-8 in the tools' output
+// replaced rather than refused.
 var codec = json.JoinOptions(
 	json.WithMarshalers(json.JoinMarshalers(
 		json.MarshalToFunc(func(enc *jsontext.Encoder, t time.Time) error {
 			return enc.WriteToken(jsontext.String(t.UTC().Format(time.RFC3339Nano)))
 		}),
 		json.MarshalToFunc(func(enc *jsontext.Encoder, d time.Duration) error {
+			if d > MaxDuration || d < -MaxDuration {
+				return fmt.Errorf("duration %v: out of range", d)
+			}
 			return enc.WriteToken(jsontext.Float(d.Seconds()))
 		}),
 		textMarshaler(func(p unit.Path) (string, error) {
@@ -102,7 +113,7 @@ func decodeSeconds(dec *jsontext.Decoder, d *time.Duration) error {
 		return err
 	}
 	ns := math.Round(s * float64(time.Second))
-	if ns >= math.MaxInt64 || ns < math.MinInt64 {
+	if math.Abs(ns) > float64(MaxDuration) {
 		return fmt.Errorf("duration of %g seconds: out of range", s)
 	}
 	*d = time.Duration(ns)
@@ -110,23 +121,35 @@ func decodeSeconds(dec *jsontext.Decoder, d *time.Duration) error {
 }
 
 // MarshalEntry is e as one line of a run's events file, without its newline:
-// an object of its type, its time and its payload.
+// an object of its type, its time and its payload. It refuses an entry
+// UnmarshalEntry couldn't read back.
 func MarshalEntry(e Entry) ([]byte, error) {
+	b, _, err := EncodeEntry(e)
+	return b, err
+}
+
+// EncodeEntry is MarshalEntry's line for e, and the entry UnmarshalEntry
+// reads back from it: its times in UTC, with no monotonic reading.
+func EncodeEntry(e Entry) ([]byte, Entry, error) {
 	if e.Event == nil {
-		return nil, errors.New("encode entry: no event")
+		return nil, Entry{}, errors.New("encode entry: no event")
 	}
 	if err := check(e.Event); err != nil {
-		return nil, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
+		return nil, Entry{}, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
 	}
 	payload, err := json.Marshal(e.Event, codec)
 	if err != nil {
-		return nil, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
+		return nil, Entry{}, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
 	}
 	b, err := json.Marshal(line{Type: string(e.Event.Type()), Time: e.Time, Payload: payload}, codec)
 	if err != nil {
-		return nil, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
+		return nil, Entry{}, fmt.Errorf("encode %s: %w", e.Event.Type(), err)
 	}
-	return b, nil
+	back, err := UnmarshalEntry(b)
+	if err != nil {
+		return nil, Entry{}, fmt.Errorf("encode %s: it wouldn't read back: %w", e.Event.Type(), err)
+	}
+	return b, back, nil
 }
 
 // UnmarshalEntry reads one line of a run's events file, refusing an event
@@ -136,6 +159,9 @@ func UnmarshalEntry(b []byte) (Entry, error) {
 	var l line
 	if err := json.Unmarshal(b, &l, codec); err != nil {
 		return Entry{}, fmt.Errorf("decode entry: %w", err)
+	}
+	if l.Time.IsZero() {
+		return Entry{}, fmt.Errorf("decode entry: %w", ErrNoTime)
 	}
 	ev, err := decodePayload(Type(l.Type), l.Payload)
 	if err != nil {

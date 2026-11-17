@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -36,9 +37,13 @@ func (s *Store) Start(ctx context.Context, started seam.RunStarted, facts Facts)
 	if other, ok := Overlap(kept, started.Verb, unitPaths(started.Units)); ok {
 		return nil, nil, &OverlapError{Run: other}
 	}
-	taken := make(map[string]bool, len(kept))
-	for _, k := range kept {
-		taken[k.Code] = true
+	codes, err := s.codes()
+	if err != nil {
+		return nil, nil, err
+	}
+	taken := make(map[string]bool, len(codes))
+	for _, c := range codes {
+		taken[c] = true
 	}
 	code, err := s.allocate(taken)
 	if err != nil {
@@ -56,6 +61,9 @@ func (s *Store) create(ctx context.Context, started seam.RunStarted, facts Facts
 		return nil, nil, fmt.Errorf("start run %s: %w", r.code, err)
 	}
 	err := os.Chmod(r.path(), dirMode)
+	if err == nil {
+		err = syncDir(s.path(runsDir))
+	}
 	var lease *Lease
 	if err == nil {
 		lease, err = r.takeLease()
@@ -80,7 +88,7 @@ func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, facts Fac
 	if err := writeFile(r.path(factsFile), b); err != nil {
 		return err
 	}
-	_, err = r.transactWith(ctx, os.O_CREATE, func(t *tx) error {
+	_, err = r.locked(ctx, os.O_CREATE, func(t *tx) error {
 		_, err := t.record(started)
 		return err
 	})
@@ -111,18 +119,20 @@ func (s *Store) sweep(ctx context.Context) ([]RunState, error) {
 }
 
 // sweepRun is r as it stands, and whether it's kept. A record a start left
-// half made goes. One that holds nothing, ended or unreadable with its
-// lease free, goes once it's past keeping, an ended run by its start and an
-// unreadable one by its folder's last change, which dropping its plan files
-// makes, so they go after; until then it keeps no plan files.
+// half made goes, unless a process holds its lease. One that holds nothing,
+// ended or unreadable with its lease free, goes once it's past keeping, an
+// ended run by its start and an unreadable one by its folder's last change,
+// which dropping its plan files makes, so they go after; until then it
+// keeps no plan files.
 func (s *Store) sweepRun(ctx context.Context, r *Run) (RunState, bool, error) {
 	st, err := r.standing(ctx)
 	switch {
-	case isNotFound(err), err == nil && st.Unreadable == nil && st.State == "":
-		return RunState{}, false, r.prune(ctx)
 	case err != nil:
 		return RunState{}, false, err
+	case errors.Is(st.Unreadable, ErrNoStart) && !st.held:
+		return RunState{}, false, r.prune(ctx)
 	case st.Holds() || st.Live() && st.Unreadable == nil:
+		r.dropTemps(ctx)
 		return st, true, nil
 	}
 	since, err := r.since(st)
@@ -135,7 +145,27 @@ func (s *Store) sweepRun(ctx context.Context, r *Run) (RunState, bool, error) {
 	if err := r.dropPlans(); err != nil {
 		return RunState{}, false, fmt.Errorf("drop the plan files of run %s: %w", r.code, err)
 	}
+	r.dropTemps(ctx)
 	return st, true, nil
+}
+
+// dropTemps deletes the temporary copies of the run's state file that a
+// writer which died mid-write left, under the run's lock, so none is a live
+// writer's. They're litter: where they can't go, the next sweep tries again.
+func (r *Run) dropTemps(ctx context.Context) {
+	pattern := r.path(tempPattern(stateFile))
+	if temps, _ := filepath.Glob(pattern); len(temps) == 0 {
+		return
+	}
+	j, err := openJournal(ctx, r.path(eventsFile), 0)
+	if err != nil {
+		return
+	}
+	defer func() { _ = j.close() }() // open for its lock alone
+	temps, _ := filepath.Glob(pattern)
+	for _, temp := range temps {
+		_ = os.Remove(temp) // litter, as above
+	}
 }
 
 // since is when the run that holds nothing is aged from: its start, or, for
@@ -168,14 +198,17 @@ func (r *Run) prune(ctx context.Context) error {
 	return nil
 }
 
-// List is the repo's kept runs, newest first, each as it stands; a run whose
-// process has gone is closed as failed first. A run whose record can't be
-// read whole is listed as far as it can be, its Unreadable saying why.
+// List is the repo's kept runs, newest first, each as it stands, as State
+// gives it. A run whose record can't be read whole is listed as far as it
+// can be, its Unreadable saying why; one with no start this terrace knows
+// is listed only where a process holds its lease, as it then holds every
+// unit.
 func (s *Store) List(ctx context.Context) ([]RunState, error) {
 	runs, err := s.states(ctx, "")
 	if err != nil {
 		return nil, err
 	}
+	runs = slices.DeleteFunc(runs, func(r RunState) bool { return errors.Is(r.Unreadable, ErrNoStart) && !r.held })
 	slices.SortFunc(runs, func(a, b RunState) int {
 		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {
 			return c
@@ -204,9 +237,7 @@ func (s *Store) states(ctx context.Context, skip string) ([]RunState, error) {
 		if err != nil {
 			return nil, err
 		}
-		if st.State != "" || st.Unreadable != nil {
-			runs = append(runs, st)
-		}
+		runs = append(runs, st)
 	}
 	return runs, nil
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/leeovery/terrace/internal/record"
@@ -254,23 +255,25 @@ func TestAdoptRefusesAnFdThatIsntTheRunsLeaseHeld(t *testing.T) {
 
 // A wait for a run's lock ends when its context does.
 func TestAWaitForARunsLockEndsWithItsContext(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api))
-	holder, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Close() }()
-	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer stop()
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, newClock()), apply(api))
+		holder, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = holder.Close() }()
+		if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+		defer stop()
 
-	_, _, err = run.Append(ctx, seam.NoteAttached{Text: "waits"})
+		_, _, err = run.Append(ctx, seam.NoteAttached{Text: "waits"})
 
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Append() while another holds the run's lock error = %v, want the context's deadline", err)
-	}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Append() while another holds the run's lock error = %v, want the context's deadline", err)
+		}
+	})
 }
 
 // A run's own process never probes its lease: where flock is emulated by
@@ -297,8 +300,10 @@ func TestTheRunsOwnProcessNeverProbesItsLease(t *testing.T) {
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run.State(t.Context()); !errors.Is(err, os.ErrPermission) {
-		t.Errorf("State() in another process error = %v, want the unreadable lease's", err)
+	st, err := run.State(t.Context())
+	if err != nil || !errors.Is(st.Unreadable, os.ErrPermission) || !st.Holds() {
+		t.Errorf("State() in another process = unreadable for %v, holding %v, %v, want the lease that can't be probed, held",
+			st.Unreadable, st.Holds(), err)
 	}
 }
 
@@ -320,20 +325,24 @@ func TestARunIsJudgedByItsBootNotItsMachinesName(t *testing.T) {
 	dead := deadRun(t, open(renamed))
 	s := open(here)
 
-	for _, tc := range []struct {
+	tests := []struct {
+		name string
 		run  *record.Run
 		want seam.State
 	}{
-		{live, seam.StatePlanning},
-		{dead, seam.StateFailed},
-	} {
-		run, err := s.Run(tc.run.Code())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := stateOf(t, run).State; got != tc.want {
-			t.Errorf("run %s, recorded under another name in this boot, is %s, want %s", run.Code(), got, tc.want)
-		}
+		{"its lease held", live, seam.StatePlanning},
+		{"its lease free", dead, seam.StateFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run, err := s.Run(tt.run.Code())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := stateOf(t, run).State; got != tt.want {
+				t.Errorf("run %s, recorded under another name in this boot, is %s, want %s", run.Code(), got, tt.want)
+			}
+		})
 	}
 }
 

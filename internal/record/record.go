@@ -77,7 +77,9 @@ type Config struct {
 	Dir string
 	// Identity is the repo's, as repo.Finder.Identity gives it.
 	Identity repo.Identity
-	// Now is the clock; time.Now where nil.
+	// Now is the clock; time.Now where nil. The store reads it in UTC, with
+	// no monotonic reading, as its records hold times and every reader
+	// compares them so: a Mac's monotonic clock stops while it sleeps.
 	Now func() time.Time
 	// NewCode draws a candidate code for a run, which the store gives it only
 	// where no kept run has it; nil draws one at random from crypto/rand.
@@ -98,35 +100,42 @@ type Store struct {
 
 // Open opens the repo's records, making its folder where there's none, and
 // tightening the folders to the user alone where it finds them looser
-// (10.3.1). The state folder must be on a local disk, as a lock is trusted
-// on one alone: elsewhere, its error is a *NotLocalError.
+// (10.3.1). The records must be on a local disk that keeps ownership, as a
+// lock is trusted on a local disk alone, and a folder kept the user's on
+// one that keeps ownership alone: elsewhere, its error is a
+// *StateFolderError. The state folder is checked before anything is made in
+// it, and the repo's folders once they are, so a link can't lead past the
+// check.
 func Open(cfg Config) (*Store, error) { return open(cfg, fileSystemOf) }
 
 func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store, error) {
 	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() || cfg.Host.Boot == "" {
 		return nil, errors.New("open run records: a state folder, the repo's identity and this machine's boot are needed")
 	}
-	fs, err := fileSystemOf(cfg.Dir)
-	if err != nil {
+	if err := checkFolder(cfg.Dir, fileSystemOf); err != nil {
 		return nil, fmt.Errorf("open run records: %w", err)
 	}
-	if !fs.local {
-		return nil, &NotLocalError{Dir: cfg.Dir, FileSystem: fs.name}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
 	}
 	s := &Store{
 		dir:     filepath.Join(cfg.Dir, folderName(identityKey(cfg.Identity))),
-		now:     cfg.Now,
+		now:     func() time.Time { return now().UTC().Round(0) },
 		newCode: cfg.NewCode,
 		host:    cfg.Host,
-	}
-	if s.now == nil {
-		s.now = time.Now
 	}
 	if s.newCode == nil {
 		s.newCode = randomCode
 	}
-	for _, dir := range []string{cfg.Dir, s.dir, filepath.Join(s.dir, runsDir)} {
+	runs := filepath.Join(s.dir, runsDir)
+	for _, dir := range []string{cfg.Dir, s.dir, runs} {
 		if err := ensureDir(dir); err != nil {
+			return nil, fmt.Errorf("open run records: %w", err)
+		}
+	}
+	for _, dir := range []string{s.dir, runs} {
+		if err := checkFolder(dir, fileSystemOf); err != nil {
 			return nil, fmt.Errorf("open run records: %w", err)
 		}
 	}
@@ -228,10 +237,14 @@ func openFile(path string, flag int) (*os.File, error) {
 	return f, nil
 }
 
+// tempPattern is the pattern of the names of the temporary files writeFile
+// writes the file name through.
+func tempPattern(name string) string { return "." + name + "-*" }
+
 // writeFile writes data to path whole and on disk, readable by the user
 // alone: a reader sees the old file or the new, never part of one.
 func writeFile(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	f, err := os.CreateTemp(filepath.Dir(path), tempPattern(filepath.Base(path)))
 	if err != nil {
 		return err
 	}

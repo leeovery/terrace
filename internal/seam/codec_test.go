@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -360,10 +361,64 @@ func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
 	}
 }
 
-func TestUnmarshalEntryRefusesADurationPastWhatItHolds(t *testing.T) {
-	line := `{"type":"UnitApplied","time":"2026-11-17T14:02:00Z","payload":{"unit":"ops/sns","duration":1e300}}`
-	if _, err := seam.UnmarshalEntry([]byte(line)); err == nil {
-		t.Errorf("UnmarshalEntry(%s) error = nil, want a duration refused", line)
+// The codec keeps a duration within MaxDuration either way: the encoder
+// writes the longest, which reads back whole, and refuses one past it,
+// which the decoder refuses too.
+func TestTheCodecKeepsDurationsWithinMaxDuration(t *testing.T) {
+	for _, d := range []time.Duration{seam.MaxDuration, -seam.MaxDuration, seam.MaxDuration - 1} {
+		b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.UnitApplied{Unit: path("ops/sns"), Duration: d}})
+		if err != nil {
+			t.Fatalf("MarshalEntry() of %v error = %v, want it kept", d, err)
+		}
+		e, err := seam.UnmarshalEntry(b)
+		if err != nil || e.Event.(seam.UnitApplied).Duration.Abs() > seam.MaxDuration {
+			t.Errorf("UnmarshalEntry(%s) = %+v, %v, want it within MaxDuration", b, e, err)
+		}
+	}
+	for _, d := range []time.Duration{seam.MaxDuration + 1, -seam.MaxDuration - 1, math.MaxInt64 - 1} {
+		if b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.UnitApplied{Unit: path("ops/sns"), Duration: d}}); err == nil {
+			t.Errorf("MarshalEntry() of %v = %s, want it refused", d, b)
+		}
+	}
+	for _, s := range []string{"1e300", "3155760000.000001", "-3155760000.000001"} {
+		line := `{"type":"UnitApplied","time":"2026-11-17T14:02:00Z","payload":{"unit":"ops/sns","duration":` + s + `}}`
+		if _, err := seam.UnmarshalEntry([]byte(line)); err == nil {
+			t.Errorf("UnmarshalEntry(%s) error = nil, want the duration refused", line)
+		}
+	}
+}
+
+// An entry has a time, which reads back: the encoder refuses one with none,
+// or one past what RFC 3339 writes, and the decoder one with none.
+func TestAnEntryHasATimeThatReadsBack(t *testing.T) {
+	for _, at := range []time.Time{{}, time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)} {
+		if b, err := seam.MarshalEntry(seam.Entry{Time: at, Event: seam.NoteAttached{Text: "when"}}); err == nil {
+			t.Errorf("MarshalEntry() at %v = %s, want it refused", at, b)
+		}
+	}
+	for _, line := range []string{
+		`{"type":"NoteAttached","payload":{"text":"when"}}`,
+		`{"type":"NoteAttached","time":"0001-01-01T00:00:00Z","payload":{"text":"when"}}`,
+	} {
+		if _, err := seam.UnmarshalEntry([]byte(line)); !errors.Is(err, seam.ErrNoTime) {
+			t.Errorf("UnmarshalEntry(%s) error = %v, want ErrNoTime", line, err)
+		}
+	}
+}
+
+// EncodeEntry gives the entry as a reader reads it back: in UTC, with no
+// monotonic reading, as the writer and its readers must agree.
+func TestEncodeEntryGivesTheEntryAsItReadsBack(t *testing.T) {
+	at := time.Now().In(time.FixedZone("CET", 3600))
+
+	b, back, err := seam.EncodeEntry(seam.Entry{Time: at, Event: seam.NoteAttached{Text: "when"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	read, err := seam.UnmarshalEntry(b)
+	if err != nil || back.Time != read.Time || back.Time.Location() != time.UTC || back.Time != back.Time.Round(0) {
+		t.Errorf("EncodeEntry() gave %v, which reads back as %v, %v, want it in UTC with no monotonic reading, the same", back.Time, read.Time, err)
 	}
 }
 

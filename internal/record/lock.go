@@ -109,8 +109,10 @@ func (l *Lease) Close() error {
 }
 
 // owned are the leases this process holds, by the files they lock. It
-// guards a process-wide resource, the process's own locks: a run's process
-// knows its lease is held, and never probes it.
+// guards a process-wide resource, the process's own locks. It's a
+// backstop: on a local disk, a probe from this process finds its own lease
+// held as any other's, but a run's process knows its lease is held, so it
+// never probes it, and needn't be able to.
 var owned = &leases{}
 
 type leases struct {
@@ -235,7 +237,8 @@ func (r *Run) leaseHeld() (bool, error) {
 // gone reports whether the live run in st has lost its process. A run from
 // another boot has: a process doesn't outlive its kernel. One from this boot
 // is judged by its lease, never probed where this process holds it. A run
-// whose boot can't be read is judged by its lease.
+// whose boot can't be read is judged by its lease. A run whose lease can't
+// be probed hasn't, as far as anyone can tell.
 func (r *Run) gone(st RunState) (bool, error) {
 	if st.Host.Boot != "" && st.Host.Boot != r.store.host.Boot {
 		return true, nil
@@ -251,5 +254,5 @@ func (r *Run) gone(st RunState) (bool, error) {
 		return false, nil
 	}
 	held, err := r.leaseHeld()
-	return !held, err
+	return !held && err == nil, err
 }

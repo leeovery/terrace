@@ -3,6 +3,7 @@ package record
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -56,34 +57,31 @@ func (r *Run) Entries() ([]seam.Entry, error) {
 }
 
 // State is the run as it stands. A live run whose process has gone without
-// closing it is closed as failed first (4.6.6). A run whose record can't be
-// read whole is the state its readable lines fold to, its Unreadable saying
-// why, and holds its units while its lease is held; it isn't closed, as
-// nothing can be written to it here.
+// closing it is closed as failed first (4.6.6), and one whose question has
+// outlived its plan has expired (4.4.4), whoever looks first. A run this
+// can't read whole, probe or write to is the state its readable lines fold
+// to, its Unreadable saying why, ErrNoStart where it holds no start this
+// terrace knows: it holds its units while its lease is held or can't be
+// probed, and it isn't closed. The error is a *NotFoundError for a run that
+// has gone, ctx's where it ends while State waits for the run's lock, and a
+// *RecordedError beside the state a close or expiry left, where what
+// followed it failed.
 func (r *Run) State(ctx context.Context) (RunState, error) {
 	st, err := r.read()
-	switch {
-	case err != nil:
-		return RunState{}, err
-	case st.Unreadable != nil:
-		return r.judgeUnreadable(st)
-	case !st.Live():
-		return st, nil
-	}
-	gone, err := r.gone(st)
-	if err != nil || !gone {
+	if err != nil || st.State.Ended() {
 		return st, err
 	}
-	closed, err := r.closeDead(ctx)
-	if _, unreadable := errors.AsType[*UnreadableError](err); unreadable {
-		// A line this terrace can't read landed since the read above: the run
-		// is judged as one it can't read.
-		if st, err = r.read(); err != nil {
-			return RunState{}, err
+	gone, probe := r.gone(st)
+	if st.Unreadable == nil && probe == nil && (gone || st.lapsed(r.store.now())) {
+		settled, err := r.settle(ctx)
+		if err == nil || recorded(err) || isNotFound(err) || ctx.Err() != nil {
+			return settled, err
 		}
-		return r.judgeUnreadable(st)
+		st.Unreadable = err
 	}
-	return closed, err
+	st.Unreadable = errors.Join(st.Unreadable, probe)
+	st.held = st.Unreadable != nil && !gone
+	return st, nil
 }
 
 // standing is the run as it stands, for a sweep or a list. A dead run's
@@ -98,62 +96,57 @@ func (r *Run) standing(ctx context.Context) (RunState, error) {
 	return st, err
 }
 
-// judgeUnreadable is the unreadable run in st, holding its units where its
-// lines don't say it ended and its process still holds its lease.
-func (r *Run) judgeUnreadable(st RunState) (RunState, error) {
-	if st.State.Ended() {
-		return st, nil
+// read is the run as its record stands, read without its lock: its state
+// file's checkpoint, where the events file bears it out, then the lines
+// written since. The run's folder gone is a *NotFoundError; anything else
+// that stops the read leaves the state its readable lines fold to, with
+// Unreadable saying why, ErrNoStart where they hold no start, as an events
+// file not made yet holds none.
+func (r *Run) read() (RunState, error) {
+	st, err := r.readEvents()
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, gone := os.Stat(r.path()); errors.Is(gone, fs.ErrNotExist) {
+			return RunState{}, &NotFoundError{Code: r.code}
+		}
+		err = nil
 	}
-	gone, err := r.gone(st)
-	if err != nil {
-		return RunState{}, err
+	if err == nil && st.State == "" {
+		err = ErrNoStart
 	}
-	st.held = !gone
+	if st.Code == "" {
+		st.Code = r.code
+	}
+	st.Unreadable = err
 	return st, nil
 }
 
-// read is the run as its record stands, read without its lock: its state
-// file's checkpoint, where the events file bears it out, then the lines
-// written since. The events file gone is a *NotFoundError; anything else
-// that stops the read leaves the state its readable lines fold to, with
-// Unreadable saying why.
-func (r *Run) read() (RunState, error) {
+func (r *Run) readEvents() (RunState, error) {
 	f, err := os.Open(r.path(eventsFile))
 	if err != nil {
-		return RunState{}, r.notFound(err)
+		return RunState{}, err
 	}
 	defer func() { _ = f.Close() }() // read only
 	v, _ := loadState(r.path(stateFile), f)
 	v, err = readOn(f, v)
-	if v.st.Code == "" {
-		v.st.Code = r.code
-	}
-	v.st.Unreadable = err
-	return v.st, nil
+	return v.st, err
 }
 
-// closeDead closes the live run as failed where its process has gone,
-// checked again under its lock. Its close is dated when the death was
-// noticed, and says what the run was doing (4.6.6).
-func (r *Run) closeDead(ctx context.Context) (RunState, error) {
-	return r.transact(ctx, func(t *tx) error { return t.closeIfDead() })
+// stale reports whether the live run in st is out of date: its question
+// past its plan's expiry, or its process gone.
+func (r *Run) stale(st RunState) (bool, error) {
+	if st.lapsed(r.store.now()) {
+		return true, nil
+	}
+	return r.gone(st)
 }
 
-func (t *tx) closeIfDead() error {
-	st := t.v.st
-	if !st.Live() {
-		return nil
-	}
-	gone, err := t.run.gone(st)
-	if err != nil || !gone {
-		return err
-	}
-	_, err = t.record(seam.RunFinished{
-		End:          seam.StateFailed,
-		Round:        st.Round,
-		Rounds:       st.Rounds,
-		Duration:     t.run.store.now().Sub(st.StartedAt),
-		StoppedWhile: st.doing(),
+// settle brings the run up to date under its lock, as State says.
+func (r *Run) settle(ctx context.Context) (RunState, error) {
+	return r.transact(ctx, func(t *tx) error {
+		var after aftermath
+		if _, err := t.settle(&after); err != nil {
+			return err
+		}
+		return after.err()
 	})
-	return err
 }
