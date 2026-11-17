@@ -683,3 +683,20 @@ The frames join the FINAL page, and `design/paper/round3/round3.py` stays the ge
 
 **Considered.** One line, "still running", for every detach: simpler, but wrong for a waiting run.
 
+---
+
+## 41. Run records live in a per-user state folder
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.**
+- Run records live in a per-user state folder: `$XDG_STATE_HOME/terrace`, by default `~/.local/state/terrace`.
+- Inside it there's a folder per repo, identified by its git remote, or by its root's path where it has none. Every clone and worktree of a repo shares its runs.
+- The folder is readable by its user alone. Plan files are deleted once applied or expired, and records are kept for 30 days.
+
+**Why.**
+- The agent works in worktrees, and two worktrees can plan the same units. They need to see each other's runs, and what they share is the cloud's state, not a checkout.
+- Plan files hold sensitive values in plain text. Outside the repo, a missing `.gitignore` line can't put them in a commit.
+
+**Considered.** A gitignored `.terrace/runs/` inside the repo: easy to find, but split per worktree, and it puts plan files in the working tree.
+

@@ -95,8 +95,9 @@ Probed on Terragrunt 1.1.6 (`spikes/stacks-probe/`):
 
 What's agreed: every run writes a record holding the raw log, per-unit events (started, planned with add/change/destroy counts, applied, failed, waiting for the next round) and a summary, plus a pointer to the current run. Every surface reads the same record while the run is live.
 
+**Location** (decision log 41): a per-user state folder (`$XDG_STATE_HOME/terrace`, by default `~/.local/state/terrace`), with a folder per repo, identified by its git remote, so every clone and worktree of a repo shares its runs. The folder is the user's alone. Plan files are deleted once applied or expired. Records are kept 30 days.
+
 Still to decide:
-- **Location:** inside the repo and gitignored (`.runs/<id>/`), or a per-user state directory.
 - **Format:** of the events and the summary.
 - **Concurrency:** what happens when two runs hit the same target.
 - **Plan files:** these hold sensitive values in plain text, so they need restricted permissions and deletion after the apply (see §7).
@@ -366,7 +367,7 @@ a approve, then sign in   r reject   d details
 
 | Decision | Status |
 |---|---|
-| Run records: location, format, concurrent runs (§4.5) | Open |
+| Run records: format and concurrent runs (§4.5); location agreed, decision log 41 | Open |
 | Testing without a cloud account: a fixture repo on the local backend with `null`/`terraform_data` resources, and golden tests for parsing Terragrunt's output | Open |
 | Release: goreleaser, a Homebrew tap, versioning | Open |
 | Which predecessor behaviours carry over: environment hygiene (unsetting stray cloud credentials and provider-cache variables), tool version pinning (or leaving it to mise and similar), never logging in | Open |
