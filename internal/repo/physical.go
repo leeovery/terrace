@@ -16,6 +16,24 @@ import (
 // folder that doesn't exist, which the OS can't read either.
 var ErrClimbsFromMissing = errors.New("a .. after a folder that doesn't exist")
 
+// ErrDanglingLink is returned, wrapped in a *DanglingLinkError, for a path
+// through a symlink whose destination doesn't exist. Where the link would
+// lead once it does is unknown, so the path is refused, never read from the
+// link's text.
+var ErrDanglingLink = errors.New("a symlink whose destination doesn't exist")
+
+// DanglingLinkError is a path through Link, a symlink whose destination
+// doesn't exist.
+type DanglingLinkError struct {
+	Link string
+}
+
+// Error names the link.
+func (e *DanglingLinkError) Error() string { return fmt.Sprintf("%s: %v", e.Link, ErrDanglingLink) }
+
+// Unwrap gives ErrDanglingLink.
+func (e *DanglingLinkError) Unwrap() error { return ErrDanglingLink }
+
 // ErrRelative is returned, wrapped, for a folder given as a relative path,
 // which only the process's own working folder could anchor.
 var ErrRelative = errors.New("not an absolute path")
@@ -24,7 +42,8 @@ var ErrRelative = errors.New("not an absolute path")
 // each name spelled as its folder lists it, so two spellings of one folder
 // on a disk that ignores case read as one. A .. leaves the folder a link led
 // to, as the OS reads it. Past the deepest folder that exists, the rest is
-// kept as written, but for a .., which is ErrClimbsFromMissing.
+// kept as written, but for a .., which is ErrClimbsFromMissing. A link
+// whose destination doesn't exist is a *DanglingLinkError.
 func physical(p string) (string, error) {
 	if !filepath.IsAbs(p) {
 		return "", fmt.Errorf("%q: %w", p, ErrRelative)
@@ -62,6 +81,9 @@ func step(cur, name string) (string, error) {
 		return filepath.Join(cur, listedName(cur, name)), nil
 	}
 	target, err := filepath.EvalSymlinks(next)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", &DanglingLinkError{Link: filepath.Join(cur, listedName(cur, name))}
+	}
 	if err != nil {
 		return "", err
 	}

@@ -203,3 +203,72 @@ func TestRealGitTargetTakesTheRootsOwnWorkTree(t *testing.T) {
 		t.Errorf("Target(acme-prod/app/new) = %q, %v, want acme-prod/app/new", got, err)
 	}
 }
+
+func TestRealGitTargetRefusesALinkWithAMissingDestination(t *testing.T) {
+	g, env := realGit(t)
+	top := filepath.Join(tempDir(t), "infra")
+	newRepo(t, env, top)
+	gitIn(t, env, top, "worktree", "add", "-q", filepath.Join(top, ".claude", "worktrees", "feature"))
+	danglingLinks(t, top)
+	f := repo.Finder{Git: g, Stop: top}
+	r := find(t, f, top)
+
+	for link := range danglingLinkDests() {
+		t.Run(link, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: link})
+
+			checkDanglingLink(t, err, repo.TargetError{Target: link, Root: top}, filepath.Join(top, link))
+		})
+	}
+}
+
+// A clone inside the root whose core.worktree is the root's top: git gives
+// the root's top for it, and its own git folder.
+func TestRealGitTargetRefusesACloneWorkingInTheRootsTree(t *testing.T) {
+	g, env := realGit(t)
+	base := tempDir(t)
+	upstream := filepath.Join(base, "modules")
+	newRepo(t, env, upstream)
+	top := filepath.Join(base, "infra")
+	newRepo(t, env, top)
+	clone := filepath.Join(top, "vendor", "modules")
+	gitIn(t, env, top, "clone", "-q", "--no-checkout", upstream, clone)
+	gitIn(t, env, clone, "config", "core.worktree", top)
+	f := repo.Finder{Git: g, Stop: base}
+	r := find(t, f, top)
+
+	_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "vendor/modules"})
+
+	checkBoundaryError(t, err, repo.BoundaryError{Target: "vendor/modules", Root: top, Other: filepath.Join(clone, ".git"), Err: repo.ErrOtherWorkTree})
+}
+
+func TestRealGitTargetRefusesAFolderGitCantPlace(t *testing.T) {
+	g, env := realGit(t)
+	top := tempDir(t)
+	newRepo(t, env, top)
+	gitIn(t, env, top, "init", "-q", "--bare", "modules.git")
+	broken := filepath.Join(top, "broken")
+	mkdirs(t, broken)
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: "+filepath.Join(top, "gone")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := repo.Finder{Git: g, Stop: top}
+	r := find(t, f, top)
+
+	tests := []struct {
+		name, target string
+		want         error
+	}{
+		{"a nested bare repo", "modules.git", repo.ErrGitFolder},
+		{"the git folder", ".git", repo.ErrGitFolder},
+		{"a folder in the git folder", ".git/objects", repo.ErrGitFolder},
+		{"a .git file leading nowhere", "broken", repo.ErrBrokenWorkTree},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: tt.target})
+
+			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: filepath.Join(top, tt.target), Err: tt.want})
+		})
+	}
+}

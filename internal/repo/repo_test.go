@@ -19,16 +19,27 @@ type fakeGit struct {
 	tops    map[string]string
 	common  map[string]string
 	remotes map[string][]git.Remote
-	err     error
+	// gitDirs are the git folders of folders whose own differs from their
+	// top's; any other folder's git folder is its top, a folder that exists.
+	gitDirs map[string]string
+	// errs are TopLevel's failures, by folder.
+	errs map[string]error
+	err  error
 }
 
 func newFakeGit() *fakeGit {
-	return &fakeGit{tops: map[string]string{}, common: map[string]string{}, remotes: map[string][]git.Remote{}}
+	return &fakeGit{
+		tops: map[string]string{}, common: map[string]string{}, remotes: map[string][]git.Remote{},
+		gitDirs: map[string]string{}, errs: map[string]error{},
+	}
 }
 
 func (f *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 	if f.err != nil {
 		return "", f.err
+	}
+	if err, ok := f.errs[dir]; ok {
+		return "", fmt.Errorf("git rev-parse in %s: %w", dir, err)
 	}
 	top, ok := f.tops[dir]
 	if !ok {
@@ -39,6 +50,13 @@ func (f *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 
 func (f *fakeGit) CommonDir(_ context.Context, dir string) (string, error) {
 	return f.common[dir], nil
+}
+
+func (f *fakeGit) GitDir(_ context.Context, dir string) (string, error) {
+	if d, ok := f.gitDirs[dir]; ok {
+		return d, nil
+	}
+	return f.tops[dir], nil
 }
 
 func (f *fakeGit) Remotes(_ context.Context, dir string) ([]git.Remote, error) {
@@ -359,12 +377,43 @@ func TestFindRefusesAGitTopNotAboveTheFolder(t *testing.T) {
 	cwd := filepath.Join(base, "infra", "acme-prod")
 	elsewhere := filepath.Join(base, "elsewhere")
 	mkdirs(t, cwd, elsewhere)
+	touch(t, filepath.Join(cwd, repo.ConfigFile))
+	touch(t, filepath.Join(base, "infra", repo.ConfigFile))
 	g := newFakeGit()
 	g.tops[cwd] = elsewhere
 
 	_, err := repo.Finder{Git: g, Stop: base}.Find(t.Context(), cwd)
 
 	if !errors.Is(err, repo.ErrOutsideGitTop) {
-		t.Errorf("Find(%s) with git's top at %s = %v, want ErrOutsideGitTop", cwd, elsewhere, err)
+		t.Errorf("Find(%s) with git's top at %s = %v, want ErrOutsideGitTop, not configs nested", cwd, elsewhere, err)
 	}
+}
+
+// A folder reached by another name than git gives its top, as macOS's
+// /System/Volumes/Data firmlinks give one, is still below that top.
+func TestFindTakesAFolderSpelledThroughAFirmlink(t *testing.T) {
+	top := tempDir(t)
+	firm := filepath.Join("/System/Volumes/Data", top)
+	if a, b := statOf(t, top), statOf(t, firm); b == nil || !os.SameFile(a, b) {
+		t.Skip("the temporary folder has no firmlinked spelling")
+	}
+	cwd := filepath.Join(firm, "acme-prod")
+	mkdirs(t, cwd)
+	g := newFakeGit()
+	g.tops[cwd] = top
+
+	got := find(t, repo.Finder{Git: g, Stop: top}, cwd)
+
+	if got.Root != firm || got.GitTop != firm {
+		t.Errorf("Find(%s) = %+v, want the top as the folder spells it, %s", cwd, got, firm)
+	}
+}
+
+func statOf(t *testing.T, p string) os.FileInfo {
+	t.Helper()
+	info, err := os.Stat(p)
+	if err != nil {
+		return nil
+	}
+	return info
 }

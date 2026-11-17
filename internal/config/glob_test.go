@@ -16,6 +16,9 @@ func TestGlobMatch(t *testing.T) {
 		want    bool
 	}{
 		{"a plain path matches itself", "legacy/dns", "legacy/dns", true},
+		{"a decomposed name matches a composed glob", "caf\u00e9/**", "cafe\u0301/app", true},
+		{"a composed name matches a decomposed glob", "cafe\u0301/*", "caf\u00e9/app", true},
+		{"a composed name misses another name", "caf\u00e9/*", "cafe/app", false},
 		{"a plain path misses a folder below", "legacy/dns", "legacy/dns/eu-west-1", false},
 		{"a plain path misses a folder above", "legacy/dns", "legacy", false},
 

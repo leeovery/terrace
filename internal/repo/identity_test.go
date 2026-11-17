@@ -143,6 +143,22 @@ func TestIdentityFoldsTheRootsPathBelowTheGitTop(t *testing.T) {
 	}
 }
 
+// A root the disk lists decomposed has the identity of one written composed.
+func TestIdentityComposesTheRootsPathBelowTheGitTop(t *testing.T) {
+	top := tempDir(t)
+	root := filepath.Join(top, "estates", "café")
+	touch(t, filepath.Join(root, repo.ConfigFile))
+	g := newFakeGit()
+	g.workTree(top, filepath.Join(top, ".git"), root)
+	g.remotes[top] = []git.Remote{{Name: "origin", URL: "https://github.com/acme/infra.git"}}
+
+	got := identity(t, repo.Finder{Git: g, Stop: top}, root)
+
+	if want := (repo.Identity{Origin: "github.com/acme/infra", Sub: subPath(t, "estates/café")}); got != want {
+		t.Errorf("identity = %+v, want %+v", got, want)
+	}
+}
+
 func TestIdentityPrefersOrigin(t *testing.T) {
 	top := tempDir(t)
 	g := newFakeGit()

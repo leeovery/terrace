@@ -118,10 +118,70 @@ func TestTopLevelInABrokenWorktreeIsAnError(t *testing.T) {
 
 	_, err := realClient(env).TopLevel(t.Context(), worktree)
 
-	if err == nil || errors.Is(err, git.ErrNotRepository) {
-		t.Fatalf("TopLevel(a broken worktree) = %v, want an error that isn't ErrNotRepository", err)
+	if !errors.Is(err, git.ErrBrokenRepository) {
+		t.Fatalf("TopLevel(a broken worktree) = %v, want ErrBrokenRepository", err)
 	}
 	sample(t, "broken-worktree.stderr", err, base)
+}
+
+func TestTopLevelOfAGitFileLeadingNowhereIsBroken(t *testing.T) {
+	env := gitEnv(t)
+	dir := physicalTempDir(t)
+	if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+filepath.Join(dir, "gone")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := realClient(env).TopLevel(t.Context(), dir)
+
+	if !errors.Is(err, git.ErrBrokenRepository) {
+		t.Fatalf("TopLevel(a .git file leading nowhere) = %v, want ErrBrokenRepository", err)
+	}
+	sample(t, "git-file-leading-nowhere.stderr", err, dir)
+}
+
+// Inside a bare repo, or inside a work tree's git folder, git finds a repo
+// but no work tree.
+func TestTopLevelInAGitFolderIsNoWorkTree(t *testing.T) {
+	env := gitEnv(t)
+	base := physicalTempDir(t)
+	top := filepath.Join(base, "infra")
+	newRepo(t, env, top)
+	bare := filepath.Join(base, "bare.git")
+	gitIn(t, env, base, "init", "-q", "--bare", bare)
+	tests := []struct{ name, dir string }{
+		{"a bare repo", bare},
+		{"a git folder", filepath.Join(top, ".git")},
+		{"a folder in a git folder", filepath.Join(top, ".git", "objects")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := realClient(env).TopLevel(t.Context(), tt.dir)
+
+			if !errors.Is(err, git.ErrNoWorkTree) {
+				t.Fatalf("TopLevel(%s) = %v, want ErrNoWorkTree", tt.dir, err)
+			}
+			sample(t, "no-work-tree.stderr", err, base)
+		})
+	}
+}
+
+func TestGitDirOfAWorkTreeAndALinkedWorktree(t *testing.T) {
+	env := gitEnv(t)
+	base := physicalTempDir(t)
+	main := filepath.Join(base, "infra")
+	newRepo(t, env, main)
+	worktree := filepath.Join(base, "feature")
+	gitIn(t, env, main, "worktree", "add", "-q", worktree)
+	c := realClient(env)
+
+	for dir, want := range map[string]string{
+		main:     filepath.Join(main, ".git"),
+		worktree: filepath.Join(main, ".git", "worktrees", "feature"),
+	} {
+		if got, err := c.GitDir(t.Context(), dir); err != nil || got != want {
+			t.Errorf("GitDir(%s) = %q, %v, want %q", dir, got, err, want)
+		}
+	}
 }
 
 func TestTopLevelAndCommonDirOfALinkedWorktree(t *testing.T) {

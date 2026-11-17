@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -40,17 +42,23 @@ func FuzzParseGlob(f *testing.F) {
 		if got != again.Match(u) {
 			t.Errorf("ParseGlob(%q) and its String's glob disagree on %q", pattern, u)
 		}
-		segments := strings.Split(pattern, "/")
-		if strings.Count(pattern, "**") > 8 || len(u.Names()) > 24 {
+		// Names compare composed, so the references see both sides that way.
+		composed := norm.NFC.String(pattern)
+		segments := strings.Split(composed, "/")
+		names := strings.Split(norm.NFC.String(u.String()), "/")
+		if u.IsRoot() {
+			names = nil
+		}
+		if strings.Count(pattern, "**") > 8 || len(names) > 24 {
 			return
 		}
-		if want := referenceMatch(segments, u.Names()); got != want {
+		if want := referenceMatch(segments, names); got != want {
 			t.Errorf("ParseGlob(%q).Match(%q) = %v, the reference says %v", pattern, u, got, want)
 		}
 		// Over a whole path, path.Match lets a class such as [^0] take a /,
 		// which a folder's name never holds: only globs without one compare.
 		if !slices.Contains(segments, "**") && !strings.Contains(pattern, "[") && !u.IsRoot() {
-			if want, _ := stdpath.Match(pattern, u.String()); got != want {
+			if want, _ := stdpath.Match(composed, norm.NFC.String(u.String())); got != want {
 				t.Errorf("ParseGlob(%q).Match(%q) = %v, path.Match says %v", pattern, u, got, want)
 			}
 		}

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/git"
@@ -37,6 +36,7 @@ type Repo struct {
 type Git interface {
 	TopLevel(ctx context.Context, dir string) (string, error)
 	CommonDir(ctx context.Context, dir string) (string, error)
+	GitDir(ctx context.Context, dir string) (string, error)
 	Remotes(ctx context.Context, dir string) ([]git.Remote, error)
 }
 
@@ -121,46 +121,48 @@ func (f Finder) Find(ctx context.Context, dir string) (Repo, error) {
 
 // findInGit finds the repo holding dir, in the work tree whose top is top.
 func findInGit(dir, top string) (Repo, error) {
-	if climbs(top, dir) {
-		return Repo{}, fmt.Errorf("find the repo: %s below %s: %w", dir, top, ErrOutsideGitTop)
-	}
 	stop, err := os.Lstat(top)
 	if err != nil {
 		return Repo{}, fmt.Errorf("find the repo: %w", err)
 	}
-	w, err := configsAbove(walk{From: dir, Stop: stop, Limit: 2})
+	reached := above(dir, stop)
+	if reached == "" {
+		return Repo{}, fmt.Errorf("find the repo: %s below %s: %w", dir, top, ErrOutsideGitTop)
+	}
+	configs, err := configsIn(span{From: dir, To: reached, WithTo: true, Limit: 2})
 	switch {
 	case err != nil:
 		return Repo{}, err
-	case len(w.Configs) == 2:
+	case len(configs) == 2:
 		return Repo{}, &NestedConfigError{
-			Inner: filepath.Join(w.Configs[0], ConfigFile),
-			Outer: filepath.Join(w.Configs[1], ConfigFile),
+			Inner: filepath.Join(configs[0], ConfigFile),
+			Outer: filepath.Join(configs[1], ConfigFile),
 		}
-	case w.Reached == "":
-		return Repo{}, fmt.Errorf("find the repo: %s below %s: %w", dir, top, ErrOutsideGitTop)
-	case len(w.Configs) == 1:
-		return Repo{Root: w.Configs[0], GitTop: w.Reached, Config: filepath.Join(w.Configs[0], ConfigFile)}, nil
+	case len(configs) == 1:
+		return Repo{Root: configs[0], GitTop: reached, Config: filepath.Join(configs[0], ConfigFile)}, nil
 	}
-	return Repo{Root: w.Reached, GitTop: w.Reached}, nil
+	return Repo{Root: reached, GitTop: reached}, nil
 }
 
 func (f Finder) findOutsideGit(dir string) (Repo, error) {
-	var stop os.FileInfo
+	to := filepath.VolumeName(dir) + string(filepath.Separator)
 	if f.Stop != "" {
-		var err error
-		if stop, err = os.Stat(f.Stop); err != nil {
+		stop, err := os.Stat(f.Stop)
+		if err != nil {
 			return Repo{}, fmt.Errorf("find the repo: %w", err)
 		}
+		if reached := above(dir, stop); reached != "" {
+			to = reached
+		}
 	}
-	w, err := configsAbove(walk{From: dir, Stop: stop, Limit: 1})
+	configs, err := configsIn(span{From: dir, To: to, WithTo: true, Limit: 1})
 	if err != nil {
 		return Repo{}, err
 	}
-	if len(w.Configs) == 0 {
+	if len(configs) == 0 {
 		return Repo{}, &NoRepoError{Dir: dir}
 	}
-	return Repo{Root: w.Configs[0], Config: filepath.Join(w.Configs[0], ConfigFile)}, nil
+	return Repo{Root: configs[0], Config: filepath.Join(configs[0], ConfigFile)}, nil
 }
 
 // gitTop is the physical top of the git work tree holding dir, empty where
@@ -180,60 +182,45 @@ func (f Finder) gitTop(ctx context.Context, dir string) (string, error) {
 	return top, nil
 }
 
-// walk is a search up the folders for ConfigFile.
-type walk struct {
-	// From is the physical folder it starts at.
+// above is the folder at or above from that is stop, matched by identity
+// and spelled as from spells it, or "" where none is. It reads no file.
+func above(from string, stop os.FileInfo) string {
+	for d := from; ; d = filepath.Dir(d) {
+		if info, err := os.Lstat(d); err == nil && os.SameFile(info, stop) {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return ""
+		}
+	}
+}
+
+// span is the folders from From up to To, a folder above From as From
+// spells it.
+type span struct {
 	From string
-	// Stop is the folder it ends at, matched by identity; nil goes on to
-	// the filesystem's root.
-	Stop os.FileInfo
-	// Limit is how many ConfigFiles it finds before it ends; 0 has none.
+	To   string
+	// WithTo takes To itself in the span.
+	WithTo bool
+	// Limit is how many ConfigFiles to find before stopping; 0 has none.
 	Limit int
 }
 
-// walked is what a walk found.
-type walked struct {
-	// Configs are the folders holding ConfigFile, nearest first.
-	Configs []string
-	// Reached is the folder the walk found to be Stop, as From spells it,
-	// empty where it ended before Stop, or never met it.
-	Reached string
-}
-
-// configsAbove walks up from w.From, a folder at a time, reading each for
-// ConfigFile.
-func configsAbove(w walk) (walked, error) {
-	var found walked
-	for d := w.From; ; d = filepath.Dir(d) {
+// configsIn are the folders of s holding ConfigFile, nearest first.
+func configsIn(s span) ([]string, error) {
+	var found []string
+	for d := s.From; d != s.To || s.WithTo; d = filepath.Dir(d) {
 		path := filepath.Join(d, ConfigFile)
 		ok, err := regularfile.Exists(regularfile.OS{}, path)
 		if err != nil {
-			return walked{}, &ConfigFileError{Path: path, Err: err}
+			return nil, &ConfigFileError{Path: path, Err: err}
 		}
 		if ok {
-			found.Configs = append(found.Configs, d)
+			found = append(found, d)
 		}
-		if isFolder(d, w.Stop) {
-			found.Reached = d
-			return found, nil
-		}
-		if w.Limit > 0 && len(found.Configs) == w.Limit || filepath.Dir(d) == d {
-			return found, nil
+		if d == s.To || s.Limit > 0 && len(found) == s.Limit || filepath.Dir(d) == d {
+			break
 		}
 	}
-}
-
-// isFolder reports whether d is the folder stop describes.
-func isFolder(d string, stop os.FileInfo) bool {
-	if stop == nil {
-		return false
-	}
-	info, err := os.Lstat(d)
-	return err == nil && os.SameFile(info, stop)
-}
-
-// climbs reports whether dir, read from base, climbs out of it.
-func climbs(base, dir string) bool {
-	rel, err := filepath.Rel(base, dir)
-	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return found, nil
 }

@@ -1,6 +1,7 @@
 package account
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/hashicorp/hcl/v2/hclparse"
@@ -28,6 +29,13 @@ func FuzzReadID(f *testing.F) {
 		}
 		if _, err := ParseID(string(id)); id != "" && err != nil {
 			t.Errorf("readID(%q) = %q, which isn't an account ID: %v", src, id, err)
+		}
+		// An ID comes from the file, never made up: its digits are in the
+		// source as written, but where an escape or an interpolation, the
+		// only ways HCL spells a string otherwise, could have made them.
+		madeUp := bytes.Contains(src, []byte(`\`)) || bytes.Contains(src, []byte("${")) || bytes.Contains(src, []byte("%{"))
+		if id != "" && !madeUp && !bytes.Contains(src, []byte(id)) {
+			t.Errorf("readID(%q) = %q, which the source doesn't hold", src, id)
 		}
 	})
 }

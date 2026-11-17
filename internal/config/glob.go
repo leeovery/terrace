@@ -5,6 +5,8 @@ import (
 	"path"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -38,7 +40,7 @@ func ParseGlob(pattern string) (Glob, error) {
 		if s == anyFolders && len(segments) > 0 && segments[len(segments)-1] == anyFolders {
 			continue
 		}
-		segments = append(segments, s)
+		segments = append(segments, norm.NFC.String(s))
 	}
 	return Glob{pattern: pattern, segments: segments}, nil
 }
@@ -66,9 +68,14 @@ func checkSegment(s string) error {
 func (g Glob) String() string { return g.pattern }
 
 // Match reports whether u fits the glob. The root itself is a path of no
-// folders.
+// folders. Names compare composed, NFC, as the glob's do: a disk may
+// list a name decomposed that terrace.hcl writes composed.
 func (g Glob) Match(u unit.Path) bool {
-	return matchSegments(g.segments, u.Names())
+	names := u.Names()
+	for i, n := range names {
+		names[i] = norm.NFC.String(n)
+	}
+	return matchSegments(g.segments, names)
 }
 
 // matchSegments walks the segments once, keeping at[k]: whether the

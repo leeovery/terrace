@@ -11,13 +11,15 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Identity is what every clone and worktree of a repo shares, so they share
-// one state folder. It's lower case throughout, so clones whose remotes or
-// folders differ only in case share it too.
+// one state folder. It's composed, NFC, and lower case throughout, so clones
+// whose remotes or folders differ only in case or Unicode form share it too.
 type Identity struct {
 	// Origin is the remote origin, else the first remote git lists, as
 	// host/path; with no remote, the main worktree's root; outside git, the
@@ -57,14 +59,16 @@ func (f Finder) Identity(ctx context.Context, r Repo) (Identity, error) {
 	return id, nil
 }
 
-// folded is the identity of origin and sub, in lower case.
+// folded is the identity of origin and sub, composed and in lower case.
 func folded(origin, sub string) (Identity, error) {
-	p, err := unit.ParsePath(strings.ToLower(sub))
+	p, err := unit.ParsePath(fold(sub))
 	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{Origin: strings.ToLower(origin), Sub: p}, nil
+	return Identity{Origin: fold(origin), Sub: p}, nil
 }
+
+func fold(s string) string { return norm.NFC.String(strings.ToLower(s)) }
 
 // origin is the Identity's Origin for the git work tree at top.
 func (f Finder) origin(ctx context.Context, top string) (string, error) {
