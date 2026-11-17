@@ -369,7 +369,7 @@ a approve, then sign in   r reject   d details
 | Decision | Status |
 |---|---|
 | Run records (§4.5): location and overlapping runs agreed (decision log 41, 42); the format is the implementer's | Agreed |
-| Testing without a cloud account: a fixture repo on the local backend with `null`/`terraform_data` resources, and golden tests for parsing Terragrunt's output | Open |
+| Testing without a cloud account: parsing tested on fixtures from real runs at pinned versions; real Terragrunt and OpenTofu on a local fixture estate (`terraform_data`, local state) in CI; the cloud behind one interface with a fake; one proving run on a real multi-account estate before each release (decision log 44) | Agreed |
 | Release: goreleaser, a Homebrew tap, versioning | Open |
 | Which predecessor behaviours carry over: environment hygiene (unsetting stray cloud credentials and provider-cache variables), tool version pinning (or leaving it to mise and similar), never logging in | Open |
 

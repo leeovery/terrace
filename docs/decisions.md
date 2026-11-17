@@ -732,3 +732,18 @@ The frames join the FINAL page, and `design/paper/round3/round3.py` stays the ge
 - A number counting up per repo: ordered, but easy to mix up (`142`, `124`), and it grows long.
 - Two words: memorable, but slower to type and wider in every column.
 
+---
+
+## 44. How terrace is tested without a cloud account
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.**
+- **Parsing:** Terragrunt's output and OpenTofu's plan JSON are tested on fixtures captured from real runs at pinned versions, so a tool upgrade shows as a failing fixture.
+- **Real tools, offline:** a fixture estate runs real, pinned Terragrunt and OpenTofu on local state with `terraform_data` resources. It's the demo's world: three accounts, dependencies, a replacement, a second round and a failure switch. Every run path is tested end to end in CI with no network.
+- **The cloud behind a fake:** everything terrace asks the cloud (the account check, the write-access check, the device sign-in) sits behind one interface, with a fake for tests. Nothing in CI reaches AWS.
+- **A proving run** by hand on a real multi-account estate before each release: read-only plans, a summary, and a click-level approval of something harmless.
+- The terminal UI is tested by the golden frames and the width sweep (`design/terminal-ui.md`).
+
+**Why.** Every path runs in CI without credentials, and the proving run catches what a fake can't: real Identity Center behaviour and real provider output.
+
