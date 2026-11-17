@@ -5,3 +5,4 @@
 *.tfstate
 *.tfstate.*
 .state/
+demo/out/

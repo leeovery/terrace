@@ -1,0 +1,40 @@
+name: demo world
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  world:
+    name: demo world (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+
+      - name: Files are formatted
+        run: |
+          tofu fmt -check -recursive demo/estate demo/change
+          terragrunt hcl fmt --check --working-dir demo/estate
+          terragrunt hcl fmt --check --working-dir demo/change
+
+      - name: A fresh world plans
+        run: demo/check.sh fresh
+      - name: An applied world plans its staged change, and applies it
+        run: demo/check.sh applied
+      - name: The failure switch fails an apply
+        run: demo/check.sh failure
+      - name: Two builds make the same commits
+        run: demo/check.sh determinism
+
+      - uses: actions/setup-go@v7
+        if: hashFiles('cmd/terrace/*.go') != ''
+        with:
+          go-version-file: go.mod
+      - name: The world builds terrace from the checkout
+        if: hashFiles('cmd/terrace/*.go') != ''
+        run: demo/world.sh fresh
