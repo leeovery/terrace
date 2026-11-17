@@ -56,7 +56,7 @@ The agent drives most runs and reports back. Lee can still browse, plan and appl
 | **Strict by default.** A missing or incomplete config is too strict, never too loose. | Agreed (2026-10-03) |
 | **The tools' own words.** OpenTofu and Terragrunt diagnostics reach the user verbatim. | Agreed (2026-10-02) |
 | **Show the impact, not the output.** People approve against a clear summary of what will be added, changed and removed, with the dangers flagged, not against raw plan output. | Agreed (2026-10-15; design 2026-11-16, see §8) |
-| **Never log in.** terrace detects missing or wrong credentials and says how to fix them; authentication stays the user's concern. | Carried over from the predecessor; confirm |
+| **Never log in.** terrace detects missing or wrong credentials and says how to fix them; authentication stays the user's concern. The delete sign-in is part of approval, not a login. | Agreed (2026-11-17, decision log 46) |
 
 ## 4. Architecture
 
@@ -371,7 +371,7 @@ a approve, then sign in   r reject   d details
 | Run records (§4.5): location and overlapping runs agreed (decision log 41, 42); the format is the implementer's | Agreed |
 | Testing without a cloud account: parsing tested on fixtures from real runs at pinned versions; real Terragrunt and OpenTofu on a local fixture estate (`terraform_data`, local state) in CI; the cloud behind one interface with a fake; one proving run on a real multi-account estate before each release (decision log 44) | Agreed |
 | Release: as Mint is. `mint` makes the release (notes, semver from `v0.1.0`, the tag); `scripts/release-build` builds on the Mac before the tag, for macOS arm64 and amd64 (signed and notarised) and Linux arm64 and amd64; `scripts/release-upload` attaches them to the GitHub release and moves the formula in `leeovery/homebrew-tools`; `go install` works too (decision log 45) | Agreed |
-| Which predecessor behaviours carry over: environment hygiene (unsetting stray cloud credentials and provider-cache variables), tool version pinning (or leaving it to mise and similar), never logging in | Open |
+| Predecessor habits: every run gets a clean environment (the tier's profile; stray credential and provider-cache variables removed and logged); tool versions are left to mise and the like, with a minimum checked and the versions recorded; terrace never logs in, apart from the delete sign-in (decision log 46) | Agreed |
 
 ## 10. Plan of work — Proposed (2026-10-02, revisit after the fresh pass)
 

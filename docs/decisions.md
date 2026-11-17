@@ -764,3 +764,16 @@ The frames join the FINAL page, and `design/paper/round3/round3.py` stays the ge
 
 **Considered.** goreleaser in GitHub Actions: the common open-source route, but the only one of Lee's tools that would release differently.
 
+---
+
+## 46. The predecessor habits terrace keeps
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.**
+- **A clean environment for every run.** Each run gets the AWS profile its tier names in `terrace.hcl`. Before the tools start, terrace removes stray credential variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, an `AWS_PROFILE` that would override the tier's) and the provider-cache variables that break parallel runs, and logs what it removed in the run record.
+- **Tool versions are left to mise and the like.** terrace uses the Terragrunt and OpenTofu on the PATH, refuses versions below the minimum it supports, and records the versions in every run.
+- **Never logging in.** terrace notices missing or expired credentials and gives the command that fixes them, but never runs a login itself. The delete sign-in is part of approval, not a login.
+
+**Why.** The gate depends on runs using the profiles the user chose, so nothing in the environment may change which account a run reaches. Lee pins tools with mise, and a second pinning mechanism would fight it.
+
