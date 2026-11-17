@@ -747,3 +747,20 @@ The frames join the FINAL page, and `design/paper/round3/round3.py` stays the ge
 
 **Why.** Every path runs in CI without credentials, and the proving run catches what a fake can't: real Identity Center behaviour and real provider output.
 
+---
+
+## 45. terrace is released as Mint is
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.**
+- `mint` makes each release: its notes, its version (semver, from `v0.1.0`) and its tag.
+- `scripts/release-build` builds on Lee's Mac before the tag, with no CI release job, so a failed build stops the release before anything is public. It builds four targets: macOS arm64 and amd64, signed and notarised, and Linux arm64 and amd64.
+- `scripts/release-upload` attaches the binaries to the GitHub release and moves the Homebrew formula in `leeovery/homebrew-tools`.
+- terrace installs with `brew install leeovery/tools/terrace`, or with `go install`.
+- The proving run (decision 44) comes before each release.
+
+**Why.** It's how Lee's other tools release, so there's one process to keep. Linux builds matter for an infrastructure tool used in CI and on servers.
+
+**Considered.** goreleaser in GitHub Actions: the common open-source route, but the only one of Lee's tools that would release differently.
+
