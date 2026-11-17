@@ -518,3 +518,19 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** Leaving the rows empty.
 
+---
+
+## 30. accounts shows the delete sign-in and warns about write access
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Context.** The approval gate stops deliberate circumvention only when the agent's everyday credentials can't delete in production (Setup 1, decision 21). A delete needs the delete sign-in set up, and without it the approval fails only when it's reached.
+
+**Decision.**
+- `terrace accounts` shows each account's delete sign-in, set up or not, read from the AWS config without starting a sign-in.
+- For a production-tier account whose everyday credentials can delete, it shows a yellow `▲` warning that the agent could delete there without Lee's sign-in, and what fixes it. Home's login line carries the same mark.
+- terrace checks by asking AWS whether the everyday role is allowed a few delete actions. The check is read-only, runs at most once a day, and says so when it isn't allowed to ask.
+- The warning informs and never blocks a run, as terrace recommends the credential setup and the user owns it (decision 21).
+
+**Considered.** Showing the delete sign-in only. Showing sign-in state only.
+
