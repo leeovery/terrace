@@ -210,6 +210,7 @@ A blank row follows the flags, where there are any.
 **Detach or cancel** (decision 19, `ctrlc-*`). Ctrl-C in a run's view puts a question in the key line's place, in the live block: `Detach from k7f2, or cancel it?` bold; under it, faint and wrapping, `detach leaves it running; cancel lets the 4 running units finish, and starts no more`; then `d detach   c cancel   esc back`. As at the approval question, Enter answers nothing. Esc brings the key line back.
 - `c` cancels (decision 39, `cancelled-*`). The question is answered `cancelled 14:17`. The running units finish what they started and settle as they do, no more start, and the run closes. Running units are never stopped mid-apply, since stopping OpenTofu there can leave a lock held and a resource half made.
 - `d` detaches (decision 39, `detached-*`). The run goes on, and the live block clears to one line, `k7f2 still running · detached 14:17`, faint. Then a blank row and next: `follow the apply`, then `terrace watch k7f2`.
+- Detaching while the run waits, at the approval question or the sign-in, says what it waits for, as plain output does (decision 40, `detached-waiting-*`), since a waiting run isn't running. The line is `k7f2 waits for your click and sign-in · expires 15:02 · detached 14:05`, faint, wrapping as whole groups. At the approval question, the question stays with no answer beside it, then a blank row and the line. Then a blank row and next: `to see it in full, and approve it there`, then `terrace watch k7f2`.
 
 **The sign-in** (decisions 21 and 28, `signin-*`). After `a`, when the run needs the click and the sign-in, a live block under the answered question:
 - `⠋` in the accent, then `waiting for your sign-in` yellow bold, and `code expires in 9m 40s` faint at the right edge, counting down each second
@@ -250,6 +251,7 @@ The close says only what the tools reported.
 - after a run done: `every unit, its changes and its log`, then `terrace show k7f2`
 - after a failure: `the whole log`, then `terrace show k7f2 --log`; and `once it's fixed, plan what's left and ask again`, then `terrace apply acme-prod/production`
 - after a detach: `follow the apply`, then `terrace watch k7f2` (`detached-*`)
+- after a detach while the run waits: `to see it in full, and approve it there`, then `terrace watch k7f2` (`detached-waiting-*`)
 
 ## The close
 
@@ -420,7 +422,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 |---|---|---|---|
 | `terrace` | full screen: home, and search behind `/` | `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*` | — |
 | `plan <target>` | in the flow: the run live, then the summary and the offer, or the close | `plan-*` for its live block; `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*` | starts the run, returns its code |
-| `apply <target>` | in the flow: plan live, summary, question, sign-in, apply live, rounds, close | `plan-*`, `summary-*`, `summary-click-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `apply-*`, `round2-plan-*`, `done-*`, `one-round-*`, `failure-*`, `expired-*`, `rejected-*`, `ctrlc-*`, `cancelled-*`, `detached-*`, `short-*`, `run-*`; with no approval, `apply-free-*` | starts the run, returns its code; the run waits for approval |
+| `apply <target>` | in the flow: plan live, summary, question, sign-in, apply live, rounds, close | `plan-*`, `summary-*`, `summary-click-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `apply-*`, `round2-plan-*`, `done-*`, `one-round-*`, `failure-*`, `expired-*`, `rejected-*`, `ctrlc-*`, `cancelled-*`, `detached-*`, `detached-waiting-*`, `short-*`, `run-*`; with no approval, `apply-free-*` | starts the run, returns its code; the run waits for approval |
 | `destroy <target>` | in the flow, as apply | `destroy-*`, then as apply | as apply |
 | `output <target>` | a list | `output-*` | the outputs |
 | `watch [code]` | in the flow: the run as `apply` draws it; with none going, it waits | as apply, `watch-join-*`, and `idle-*` | — |
@@ -546,7 +548,7 @@ A flow view wider than 120 is judged at 120. What the design draws on purpose th
 
 **The Paper pages.** The Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`) opens on its two FINAL pages, then the superseded rounds. Each frame is on one page only, in its latest version.
 - "FINAL · terminal look · signed off 2026-11-17" holds round three's frames (decision 28): 62 of them, with its READ ME.
-- "FINAL · terminal look · remaining screens · signed off 2026-11-17" holds round four's 103 frames, `detached-*` among them, and the nine round-three frames that changed after sign-off, `home-173x53`, four `search-*` and four `signin-*` (decision 39).
+- "FINAL · terminal look · remaining screens · signed off 2026-11-17" holds round four's 106 frames, `detached-*` and `detached-waiting-*` among them, and the nine round-three frames that changed after sign-off, `home-173x53`, four `search-*` and four `signin-*` (decision 39).
 
 PNG exports of the frames are made when the build needs them, not ahead.
 
@@ -571,7 +573,7 @@ The slices go in order as a stack of PRs, at spec level; the milestone plan come
 1. **The seam.** The run's events and their payloads, the queries, and the answers, written to and read from the run record. `--json` is built from them; its compact summary joins it in slice 4. A fake run plays the k7f2 and h3w8 worlds as fixed events, which every later slice draws from.
 2. **The demo world and tapes,** beside slice 1: `world.sh`, `profile.sh`, `look.tape`, the record, finalize and review scripts, and the tapes, recording whatever terrace draws so far.
 3. **The in-flow renderer and its live region:** colour depths, the accent's shades and the background query; the width forms; every flow element (header, rows, change items, rollups, progress, running units, the failure and its error, the close and next); the live region writer; plain output; the virtual terminal and the golden-frame harness. Its frames: `plan-*`, `apply-*`, `apply-free-*`, `round2-plan-*`, `short-*`, `ctrlc-*`, `detached-*`, `failure-*`, `idle-*`, `watch-join-*`.
-4. **The summary and questions:** the summary, the question and its keys, answers, the sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `summary-*`, `summary-click-*`, `destroy-*`, `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `done-*`, `one-round-*`, `expired-*`, `rejected-*`, `cancelled-*`, `run-*`, `approve-*`, and the text goldens with `approved-*`.
+4. **The summary and questions:** the summary, the question and its keys, answers, the sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `summary-*`, `summary-click-*`, `destroy-*`, `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `done-*`, `one-round-*`, `expired-*`, `rejected-*`, `cancelled-*`, `detached-waiting-*`, `run-*`, `approve-*`, and the text goldens with `approved-*`.
 5. **The full-screen views:** home with its recent runs, search, the drill-down at all three levels and the log, the band, and the capture tool with its fixtures. Its frames: `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*`, `show-summary-*`, `unit-*`, `resource-*`, `show-log-*`.
 6. **The lists:** `runs`, `accounts`, `ls` and `output`, with `cancel`'s and `note`'s lines. Its frames: `runs-*`, `runs-empty-*`, `accounts-*`, `accounts-delete-*`, `ls-*`, `output-*`, `cancel-*`, `note-*`.
 
@@ -579,6 +581,4 @@ Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parall
 
 ## Open for Lee
 
-Each is Lee's to settle, one at a time, with a recommendation.
-
-1. **What detaching prints while a run waits.** `detached-*` draws a detach mid-apply: `k7f2 still running · detached 14:17`. Ctrl-C also detaches at the approval question and during the sign-in, when the run is waiting for the person, not running, and read literally the same line would say `still running`. Recommended: the line says what the run waits for, as plain output does, `k7f2 waits for your click and sign-in · expires 15:02 · detached 14:05`, faint, then next: `to see it in full, and approve it there`, then `terrace watch k7f2`, the compact summary's words. The other way keeps the one line for every detach.
+Nothing is open.

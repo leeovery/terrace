@@ -2203,6 +2203,25 @@ def detached(w):
     return f.frame()
 
 
+DETACHED_WAITING = '14:05'  # Ctrl-C, then d, at the approval question, before the click at 14:10
+
+
+def detached_waiting(w):
+    """d at the approval question: the run waits for the person rather than
+    running, so the line says what it waits for, as plain output does, and
+    next says where to approve it (decision 40). The question stays,
+    answered by nothing."""
+    f = Flow(w)
+    summary_body(f, K7F2)
+    f.c.put(1, f.y, question(K7F2), 'bold')
+    f.gap(2)
+    f.groups([[(f'{CODE} waits for your {K7F2.need}', 'dim')], [(f'expires {K7F2.expires}', 'dim')],
+              [(f'detached {DETACHED_WAITING}', 'dim')]])
+    f.gap()
+    next_steps(f, [('to see it in full, and approve it there', f'terrace watch {CODE}')])
+    return f.frame()
+
+
 # ---- 6. round 2 planning, a run with one round, a short terminal
 
 def round2_planning(w):
@@ -2917,6 +2936,7 @@ SCREENS4 = [  # (key, name, title, draw, sizes, kind, decisions): kind 'flow', '
      lambda w: approve_text(w, CODE), FLOW4, 'text', '36'),
     ('runs-empty', 'runs, none today', 'terrace runs', runs_empty, FLOW4, 'flow', 'spec'),
     ('detached', 'Ctrl-C, then detach', WATCH, detached, FLOW4, 'flow', '19, 39'),
+    ('detached-waiting', 'Ctrl-C at the question, then detach', WATCH, detached_waiting, FLOW4, 'flow', '40'),
 ]
 # Round three's frames that change, drawn again on round 4's page after its own
 # rows' screens: (after which screen, the frames, what changed, decisions).
