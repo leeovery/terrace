@@ -297,6 +297,8 @@ type fakeAWS struct {
 	// simulation it denies.
 	denied    map[string]bool
 	deniedFor map[string]bool
+	// policies are the identity policies IAM holds.
+	policies fakePolicies
 	// renewed is the access token a renewal hands out, and renewal, where
 	// it's set, the status a renewal fails with.
 	renewed string
@@ -367,6 +369,7 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 		boundaryDenied: map[string]bool{},
 		denied:         map[string]bool{},
 		deniedFor:      map[string]bool{},
+		policies:       defaultPolicies(),
 		renewed:        "tok-renewed",
 	}
 	f.srv = httptest.NewServer(f)
@@ -599,7 +602,9 @@ func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
 	case "SimulatePrincipalPolicy":
 		f.simulate(w, r)
 	default:
-		f.t.Errorf("unexpected action %s", action)
+		if !f.policyQuery(w, r, action) {
+			f.t.Errorf("unexpected action %s", action)
+		}
 	}
 }
 
@@ -660,29 +665,26 @@ func (f *fakeAWS) simulate(w http.ResponseWriter, r *http.Request) {
 	from, to, next := f.page(len(sim.actions), r.PostForm.Get("Marker"))
 	var results strings.Builder
 	for i, a := range sim.actions[from:to] {
-		results.WriteString(f.evaluate(sim, a, from+i == len(sim.actions)-1))
+		results.WriteString(f.evaluate(sim, a, from+i))
 	}
 	queryResult(w, "SimulatePrincipalPolicy", truncation(next)+`<EvaluationResults>`+results.String()+`</EvaluationResults>`)
 }
 
-// evaluate is the simulator's result for action, last reporting whether
-// it's the call's last. A deleter is allowed only its last action, so a
-// page of the first holds no allowed decision.
-func (f *fakeAWS) evaluate(sim simulation, action string, last bool) string {
+// evaluate is the simulator's result for action, the call's i'th. A
+// deleter is allowed only the last delete action, so a page of the first
+// holds no allowed decision.
+func (f *fakeAWS) evaluate(sim simulation, action string, i int) string {
 	source, decision, detail := sim.source, "implicitDeny", ""
 	switch {
-	case action == "sts:AssumeRole":
-		if !slices.Equal(sim.resources, []string{"arn:aws:iam::" + strings.Split(source, ":")[4] + ":role/" + probeRole}) {
-			f.t.Errorf("simulated sts:AssumeRole on %v, want the probe role alone", sim.resources)
-		}
+	case len(sim.resources) != 0 || !slices.Equal(sim.actions, simulatedActions()):
+		f.t.Errorf("simulated %v on %v, want %v on no resource", sim.actions, sim.resources, simulatedActions())
+	case action == actionAssumeRole:
 		if f.assumers[source] {
 			decision = "allowed"
 		}
-	case len(sim.resources) != 0 || !slices.Equal(sim.actions, deleteActions()):
-		f.t.Errorf("simulated %v on %v, want %v on no resource", sim.actions, sim.resources, deleteActions())
 	case f.regionLocked[source] && len(sim.context) == 0:
 		detail = "<MissingContextValues><member>aws:RequestedRegion</member></MissingContextValues>"
-	case (f.deleters[source] || f.regionLocked[source]) && last:
+	case (f.deleters[source] || f.regionLocked[source]) && i == len(deleteActions())-1:
 		decision = "allowed"
 	}
 	switch {

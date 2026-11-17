@@ -38,11 +38,6 @@ const ssoRolePrefix = "AWSReservedSSO_"
 // requestedRegion is the context key a region-scoped policy reads.
 const requestedRegion = "aws:RequestedRegion"
 
-// probeRole is the role the check asks whether a principal may assume: one
-// no chain names, so only a grant beyond the principal's own next role,
-// such as one of every role, allows it.
-const probeRole = "terrace-write-access-probe"
-
 // deleteActions are the delete actions the check asks about, one or more
 // for each data-holding kind of spec 7.4.2. DocumentDB and Neptune clusters
 // are deleted through RDS's actions, and OpenSearch domains through es's.
@@ -69,6 +64,11 @@ func deleteActions() []string {
 	}
 }
 
+// simulatedActions are the delete actions, and sts:AssumeRole.
+func simulatedActions() []string {
+	return append(deleteActions(), actionAssumeRole)
+}
+
 // WriteAccess asks IAM's policy simulator (iam:SimulatePrincipalPolicy)
 // about every principal the everyday credentials can act as in the
 // account, as package cloud's doc says. The principals are each link of
@@ -76,7 +76,10 @@ func deleteActions() []string {
 // and iam:GetRole, and the role of every permission set each live cached
 // Identity Center sign-in reaches there (sso:ListAccountRoles, then
 // iam:ListRoles). Each is simulated with no region, and in the region the
-// profile or the environment names.
+// profile or the environment names; then its identity policies, inline
+// and attached and a user's groups' too, are read for a grant scoped to
+// resources, which the simulator can't see. The package's doc lists the
+// permissions all this needs.
 func (a *AWS) WriteAccess(ctx context.Context, q cloud.WriteAccessQuery) (cloud.WriteAccess, error) {
 	s, err := a.signIn(ctx, q.Credentials)
 	if err != nil {
@@ -137,6 +140,9 @@ type principal struct {
 	// root is the account's root user, which can do anything and which the
 	// simulator can't be asked about.
 	root bool
+	// next is the role the chain assumes with the principal's credentials,
+	// empty where it assumes none.
+	next cloud.ARN
 }
 
 func (s *signIn) check(ctx context.Context, acct account.ID, r resolved, t *tally) error {
@@ -148,8 +154,12 @@ func (s *signIn) check(ctx context.Context, acct account.ID, r resolved, t *tall
 	if err != nil {
 		return err
 	}
+	policies := newPolicyReader(s.iam)
 	for _, p := range principals {
-		if err := s.simulate(ctx, acct, p, t); err != nil || len(t.deleters) > 0 {
+		if err := s.simulate(ctx, p, t); err != nil || len(t.deleters) > 0 {
+			return err
+		}
+		if err := s.scan(ctx, policies, p, t); err != nil {
 			return err
 		}
 	}
@@ -168,16 +178,17 @@ func (s *signIn) principals(ctx context.Context, acct account.ID, r resolved, se
 			return nil, err
 		}
 		if ok {
+			p.next = s.chain.nextRole(-1)
 			out = append(out, p)
 		}
 	}
-	for _, role := range s.chain.roles {
+	for i, role := range s.chain.roles {
 		parsed, kind, path := parseARN(role.arn)
 		switch {
 		case parsed.Service != "iam" || kind != "role":
 			t.cannotTell(cloud.UncheckedPrincipal, string(role.arn))
 		case account.ID(parsed.AccountID) == acct:
-			out = append(out, principal{name: path[strings.LastIndex(path, "/")+1:], arn: role.arn})
+			out = append(out, principal{name: path[strings.LastIndex(path, "/")+1:], arn: role.arn, next: s.chain.nextRole(i)})
 		}
 	}
 	setRoles, err := s.setRoles(ctx, sets, t)
@@ -377,25 +388,26 @@ func permissionSetRoles(roles []iamtypes.Role, set string) []iamtypes.Role {
 }
 
 // simulate asks IAM's policy simulator whether p is allowed any delete
-// action, or to assume roles beyond its chain, in each of the contexts.
-func (s *signIn) simulate(ctx context.Context, acct account.ID, p principal, t *tally) error {
+// action, or to assume any role, on the resource *, in each of the
+// contexts.
+func (s *signIn) simulate(ctx context.Context, p principal, t *tally) error {
 	t.asked = true
 	if p.root {
 		t.canDelete(p.name)
 		return nil
 	}
+	allowed := func(action string) {
+		if action == actionAssumeRole {
+			t.cannotTell(cloud.UncheckedAssumesRoles, p.name)
+			return
+		}
+		t.canDelete(p.name)
+	}
 	for _, entries := range s.contexts() {
-		deletes := &iam.SimulatePrincipalPolicyInput{
-			PolicySourceArn: aws.String(string(p.arn)), ActionNames: deleteActions(), ContextEntries: entries,
+		in := &iam.SimulatePrincipalPolicyInput{
+			PolicySourceArn: aws.String(string(p.arn)), ActionNames: simulatedActions(), ContextEntries: entries,
 		}
-		if err := s.ask(ctx, deletes, t, func() { t.canDelete(p.name) }); err != nil || len(t.deleters) > 0 {
-			return err
-		}
-		assumes := &iam.SimulatePrincipalPolicyInput{
-			PolicySourceArn: aws.String(string(p.arn)), ActionNames: []string{actionAssumeRole},
-			ResourceArns: []string{probeOf(p.arn, acct)}, ContextEntries: entries,
-		}
-		if err := s.ask(ctx, assumes, t, func() { t.cannotTell(cloud.UncheckedAssumesRoles, p.name) }); err != nil {
+		if err := s.ask(ctx, in, t, allowed); err != nil || len(t.deleters) > 0 {
 			return err
 		}
 	}
@@ -416,18 +428,9 @@ func (s *signIn) contexts() [][]iamtypes.ContextEntry {
 	return out
 }
 
-// probeOf is the probe role's ARN in acct, in p's partition.
-func probeOf(p cloud.ARN, acct account.ID) string {
-	partition := "aws"
-	if parsed, err := arn.Parse(string(p)); err == nil {
-		partition = parsed.Partition
-	}
-	return fmt.Sprintf("arn:%s:iam::%s:role/%s", partition, acct, probeRole)
-}
-
-// ask runs in through the simulator, every page, calling allowed for a
-// decision that allows and noting in t a denial it can't read whole.
-func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, t *tally, allowed func()) error {
+// ask runs in through the simulator, every page, calling allowed with each
+// action allowed and noting in t a denial it can't read whole.
+func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, t *tally, allowed func(action string)) error {
 	pages := iam.NewSimulatePrincipalPolicyPaginator(s.iam, in)
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
@@ -436,7 +439,7 @@ func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, 
 		}
 		for _, r := range page.EvaluationResults {
 			if r.EvalDecision == iamtypes.PolicyEvaluationDecisionTypeAllowed {
-				allowed()
+				allowed(aws.ToString(r.EvalActionName))
 				continue
 			}
 			if reason, detail := unclean(r); reason != "" {

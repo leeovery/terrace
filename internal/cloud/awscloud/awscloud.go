@@ -8,6 +8,16 @@
 // (spec 6.2.2). They do use the HTTP proxy the environment names, and the
 // CA bundle Config names, or else the profile's own, which corporate
 // networks need (see package cloud).
+//
+// The write-access check reads, with the everyday credentials:
+// sts:GetCallerIdentity, sso:ListAccountRoles, iam:ListRoles, iam:GetRole
+// and iam:SimulatePrincipalPolicy; and, to read each principal's identity
+// policies, iam:ListRolePolicies, iam:GetRolePolicy,
+// iam:ListAttachedRolePolicies, iam:ListUserPolicies, iam:GetUserPolicy,
+// iam:ListAttachedUserPolicies, iam:ListGroupsForUser,
+// iam:ListGroupPolicies, iam:GetGroupPolicy, iam:ListAttachedGroupPolicies,
+// iam:GetPolicy and iam:GetPolicyVersion. The AWS managed ReadOnlyAccess
+// policy grants them all. Any it's denied makes the answer unknown.
 package awscloud
 
 import (

@@ -40,6 +40,20 @@ func assignWriteSet(f *fakeAWS, token string) {
 	f.deleters[writeRole] = true
 }
 
+const (
+	readOnlyName = "AWSReservedSSO_ReadOnly_1111111111111111"
+	applyName    = "AWSReservedSSO_Apply_2222222222222222"
+)
+
+// grant gives holder, as "role/<name>", an inline policy called name of
+// the one statement.
+func grant(f *fakeAWS, holder, name, statement string) {
+	if f.policies.inline[holder] == nil {
+		f.policies.inline[holder] = map[string]string{}
+	}
+	f.policies.inline[holder][name] = `{"Version":"2012-10-17","Statement":[` + statement + `]}`
+}
+
 func yes(deleters ...string) cloud.WriteAccess {
 	return cloud.WriteAccess{CanDelete: cloud.CanDeleteYes, Deleters: deleters}
 }
@@ -106,6 +120,42 @@ func TestWriteAccessIsYesNoOrUnknown(t *testing.T) {
 			assignWriteSet(f, "tok-legacy")
 			cacheSignIn(f.t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: longGone, Region: "eu-west-2"})
 		}, no},
+		{"a delete granted on resources narrower than *", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			grant(f, "role/"+applyName, "prod-db", `{"Effect":"Allow","Action":"rds:DeleteDBInstance","Resource":"arn:aws:rds:eu-west-2:111122223333:db:prod-*"}`)
+		}, unknown(cloud.UncheckedScopedGrant, "Apply: prod-db")},
+		{"a delete granted by a wildcard in another case", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			grant(f, "role/"+applyName, "prod-db", `{"Effect":"Allow","Action":["s3:Get*","RDS:Delete*"],"Resource":["arn:aws:rds:*:*:db:prod-*"]}`)
+		}, unknown(cloud.UncheckedScopedGrant, "Apply: prod-db")},
+		{"a delete granted on every resource but one", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			grant(f, "role/"+applyName, "buckets", `{"Effect":"Allow","Action":"s3:DeleteBucket","NotResource":"arn:aws:s3:::acme-logs"}`)
+		}, unknown(cloud.UncheckedScopedGrant, "Apply: buckets")},
+		{"every action but IAM's granted on narrower resources", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			grant(f, "role/"+applyName, "most", `{"Effect":"Allow","NotAction":"iam:*","Resource":"arn:aws:s3:::acme-artifacts/*"}`)
+		}, unknown(cloud.UncheckedScopedGrant, "Apply: most")},
+		{"a managed policy granting a delete on narrower resources", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			f.policies.attached["role/"+applyName] = []string{"arn:aws:iam::111122223333:policy/Tables"}
+			f.policies.managed["arn:aws:iam::111122223333:policy/Tables"] = `{"Statement":{"Effect":"Allow","Action":"dynamodb:DeleteTable","Resource":"arn:aws:dynamodb:*:*:table/acme-*"}}`
+		}, unknown(cloud.UncheckedScopedGrant, "Apply: arn:aws:iam::111122223333:policy/Tables")},
+		{"a delete denied on narrower resources, which grants nothing", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			grant(f, "role/"+applyName, "guard", `{"Effect":"Deny","Action":"rds:Delete*","Resource":"arn:aws:rds:*:*:db:prod-*"}`)
+		}, no},
+		{"sts:AssumeRole granted on roles matching a pattern", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			grant(f, "role/"+readOnlyName, "admin", `{"Effect":"Allow","Action":"sts:AssumeRole","Resource":"arn:aws:iam::111122223333:role/Admin*"}`)
+		}, unknown(cloud.UncheckedScopedGrant, "ReadOnly: admin")},
+		{"sts:AssumeRole granted on the chain's own next role alone", "acme-hop-deployer", prodID, nil, no},
+		{"sts:AssumeRole granted on a role the chain doesn't assume next", "acme-hop-deployer", prodID, func(f *fakeAWS, _ string) {
+			grant(f, "user/builder", "next", `{"Effect":"Allow","Action":"sts:AssumeRole","Resource":"arn:aws:iam::111122223333:role/Deployer"}`)
+		}, unknown(cloud.UncheckedScopedGrant, "builder: next")},
+		{"a user whose static keys can assume a role no chain of theirs names", "acme-keys-sso", prodID, nil,
+			unknown(cloud.UncheckedScopedGrant, "builder: next")},
+		{"a group's policy granting its user a delete on narrower resources", "acme-hop", prodID, func(f *fakeAWS, _ string) {
+			grant(f, "group/builders", "volumes", `{"Effect":"Allow","Action":"ec2:DeleteVolume","Resource":"arn:aws:ec2:*:*:volume/*"}`)
+		}, unknown(cloud.UncheckedScopedGrant, "builder: volumes")},
+		{"AWS denies reading a principal's policies", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.denied["iam:ListAttachedRolePolicies"] = true },
+			unknown(cloud.UncheckedPolicyUnreadable, "ReadOnly")},
+		{"a policy that won't parse", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			f.policies.inline["role/"+applyName]["broken"] = `{"Statement":`
+		}, unknown(cloud.UncheckedPolicyUnreadable, "Apply")},
 		{"AWS denies listing the roles", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.denied["iam:ListRoles"] = true },
 			unknown(cloud.UncheckedDenied, "iam:ListRoles")},
 		{"AWS denies the policy simulator", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.denied["iam:SimulatePrincipalPolicy"] = true },
@@ -204,19 +254,14 @@ func TestWriteAccessSimulatesWithNoRegionAndInTheProfilesOwn(t *testing.T) {
 				t.Fatalf("WriteAccess(%s) error = %v", tt.profile, err)
 			}
 
-			var deletes, assumes [][]string
+			var contexts [][]string
 			for _, s := range f.simulated() {
-				if s.source != readOnlyRole {
-					continue
-				}
-				if slices.Equal(s.actions, []string{actionAssumeRole}) {
-					assumes = append(assumes, s.context)
-				} else {
-					deletes = append(deletes, s.context)
+				if s.source == readOnlyRole {
+					contexts = append(contexts, s.context)
 				}
 			}
-			if !reflect.DeepEqual(deletes, tt.want) || !reflect.DeepEqual(assumes, tt.want) {
-				t.Errorf("WriteAccess(%s) simulated deletes in %v and assuming in %v, want each in %v", tt.profile, deletes, assumes, tt.want)
+			if !reflect.DeepEqual(contexts, tt.want) {
+				t.Errorf("WriteAccess(%s) simulated ReadOnly in %v, want %v", tt.profile, contexts, tt.want)
 			}
 		})
 	}

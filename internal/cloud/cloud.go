@@ -17,12 +17,16 @@
 // unknown everywhere else, so that its no can be trusted (spec 6.4.5). It
 // answers yes once any principal the everyday credentials can act as in the
 // account is allowed a delete action. It answers no only when every such
-// principal was found and simulated, and every simulation was denied
-// cleanly: by the principal's own policies, with no context missing, no
-// organization policy or permissions boundary taking the decision, and no
-// right to assume roles beyond the principal's own chain. Anything less is
-// unknown, with its reason. A known limit: a principal allowed to write IAM
-// could make itself a deleter, which the check doesn't follow.
+// principal was found and simulated, every simulation was denied cleanly
+// (by the principal's own policies, with no context missing, and no
+// organization policy or permissions boundary taking the decision), the
+// principal may assume no role beyond its own chain, and no identity policy
+// of its grants a delete or sts:AssumeRole on resources narrower than *,
+// which the simulator, asking of the resource *, can't see. Anything less
+// is unknown, with its reason. The known limits: a resource-based policy,
+// such as a bucket policy that lets the principal delete, isn't read; and a
+// principal allowed to write IAM could make itself a deleter, which the
+// check doesn't follow.
 package cloud
 
 import (
@@ -257,13 +261,21 @@ const (
 	// UncheckedSignIn is a cached Identity Center sign-in terrace can't
 	// list, or a permission set's role whose sign-in it can't find.
 	UncheckedSignIn UncheckedReason = "sign_in"
+	// UncheckedScopedGrant is an identity policy that grants a delete, or
+	// sts:AssumeRole beyond the principal's own chain, on resources
+	// narrower than *: the simulator can't see it.
+	UncheckedScopedGrant UncheckedReason = "scoped_grant"
+	// UncheckedPolicyUnreadable is an identity policy terrace may not read,
+	// or can't parse.
+	UncheckedPolicyUnreadable UncheckedReason = "policy_unreadable"
 )
 
 // Known reports whether r is one of the reasons, or the empty string.
 func (r UncheckedReason) Known() bool {
 	switch r {
 	case "", UncheckedDenied, UncheckedMissingContext, UncheckedNoRole, UncheckedPrincipal,
-		UncheckedOrganizations, UncheckedPermissionsBoundary, UncheckedAssumesRoles, UncheckedSignIn:
+		UncheckedOrganizations, UncheckedPermissionsBoundary, UncheckedAssumesRoles, UncheckedSignIn,
+		UncheckedScopedGrant, UncheckedPolicyUnreadable:
 		return true
 	}
 	return false
@@ -271,7 +283,7 @@ func (r UncheckedReason) Known() bool {
 
 // Unchecked is why the write-access check couldn't tell, and what about:
 // the action denied, the context keys missing, the permission set with no
-// role, the principal, or the sign-in.
+// role, the principal, the sign-in, or the principal and its policy.
 type Unchecked struct {
 	Reason UncheckedReason
 	Detail string

@@ -69,6 +69,15 @@ func (a *AWS) chainOf(sc *awsconfig.SharedConfig, client aws.HTTPClient) chain {
 	return ch
 }
 
+// nextRole is the role the chain assumes after its link i, the base being
+// link -1: empty where it assumes none after it.
+func (ch chain) nextRole(i int) cloud.ARN {
+	if i+1 < len(ch.roles) {
+		return ch.roles[i+1].arn
+	}
+	return ""
+}
+
 // provider is the chain's credentials, each role assumed in turn. A chain
 // whose base terrace can't get, or with a role that needs an MFA code, is
 // cloud.ErrNoCredentials.

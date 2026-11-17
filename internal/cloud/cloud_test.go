@@ -172,6 +172,7 @@ func TestOnlyTheReasonsAreKnown(t *testing.T) {
 	for _, r := range []cloud.UncheckedReason{
 		"", cloud.UncheckedDenied, cloud.UncheckedMissingContext, cloud.UncheckedNoRole, cloud.UncheckedPrincipal,
 		cloud.UncheckedOrganizations, cloud.UncheckedPermissionsBoundary, cloud.UncheckedAssumesRoles, cloud.UncheckedSignIn,
+		cloud.UncheckedScopedGrant, cloud.UncheckedPolicyUnreadable,
 	} {
 		if !r.Known() {
 			t.Errorf("UncheckedReason(%q).Known() = false, want true", r)
