@@ -9,18 +9,18 @@ type Kind string
 
 // The kinds, each a value of --json's error.kind.
 const (
-	Usage           Kind = "usage"
-	Config          Kind = "config"
-	NoRepo          Kind = "no_repo"
-	NoUnits         Kind = "no_units"
-	Never           Kind = "never"
-	Profiles        Kind = "profiles"
-	Overlap         Kind = "overlap"
-	SignedOut       Kind = "signed_out"
-	AccountMismatch Kind = "account_mismatch"
-	Version         Kind = "version"
-	NotFound        Kind = "not_found"
-	NotWaiting      Kind = "not_waiting"
+	KindUsage           Kind = "usage"
+	KindConfig          Kind = "config"
+	KindNoRepo          Kind = "no_repo"
+	KindNoUnits         Kind = "no_units"
+	KindNever           Kind = "never"
+	KindProfiles        Kind = "profiles"
+	KindOverlap         Kind = "overlap"
+	KindSignedOut       Kind = "signed_out"
+	KindAccountMismatch Kind = "account_mismatch"
+	KindVersion         Kind = "version"
+	KindNotFound        Kind = "not_found"
+	KindNotWaiting      Kind = "not_waiting"
 )
 
 // Kinded is an error that knows its kind.

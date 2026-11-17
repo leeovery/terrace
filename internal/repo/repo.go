@@ -36,8 +36,8 @@ func (e *NoRepoError) Error() string {
 	return fmt.Sprintf("no %s or git work tree at or above %s", ConfigFile, e.Dir)
 }
 
-// Kind is errkind.NoRepo.
-func (e *NoRepoError) Kind() errkind.Kind { return errkind.NoRepo }
+// Kind is errkind.KindNoRepo.
+func (e *NoRepoError) Kind() errkind.Kind { return errkind.KindNoRepo }
 
 // OutsideRootError is the error of a target outside the repo's root.
 type OutsideRootError struct {
@@ -49,8 +49,8 @@ func (e *OutsideRootError) Error() string {
 	return fmt.Sprintf("%s is outside the repo at %s", e.Target, e.Root)
 }
 
-// Kind is errkind.Usage.
-func (e *OutsideRootError) Kind() errkind.Kind { return errkind.Usage }
+// Kind is errkind.KindUsage.
+func (e *OutsideRootError) Kind() errkind.Kind { return errkind.KindUsage }
 
 // Find finds the repo holding dir: the nearest folder at or above it that
 // holds ConfigFile, else the top of its git work tree.

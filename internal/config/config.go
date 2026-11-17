@@ -130,8 +130,8 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Diagnostics.Error() }
 
-// Kind is errkind.Config.
-func (e *Error) Kind() errkind.Kind { return errkind.Config }
+// Kind is errkind.KindConfig.
+func (e *Error) Kind() errkind.Kind { return errkind.KindConfig }
 
 // WriteText writes the diagnostics as HCL's own text, wrapped at width
 // (0 for no wrapping), with the source lines they point at.

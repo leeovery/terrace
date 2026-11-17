@@ -123,7 +123,7 @@ var ErrNoUnits = noUnitsError{}
 type noUnitsError struct{}
 
 func (noUnitsError) Error() string      { return "a run needs at least one unit" }
-func (noUnitsError) Kind() errkind.Kind { return errkind.NoUnits }
+func (noUnitsError) Kind() errkind.Kind { return errkind.KindNoUnits }
 
 // ProfilesError refuses a run whose units need different profiles for one
 // phase, or a profile naming the account of a unit with none.
@@ -172,8 +172,8 @@ func (e *ProfilesError) Error() string {
 	return strings.Join(parts, "; ")
 }
 
-// Kind is errkind.Profiles.
-func (e *ProfilesError) Kind() errkind.Kind { return errkind.Profiles }
+// Kind is errkind.KindProfiles.
+func (e *ProfilesError) Kind() errkind.Kind { return errkind.KindProfiles }
 
 // Policy is what a run of v over units needs. It refuses, with a
 // ProfilesError, a run whose units can't share one profile for a phase.

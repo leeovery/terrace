@@ -210,8 +210,8 @@ func TestPolicyRefusesNoUnits(t *testing.T) {
 	if !errors.Is(err, config.ErrNoUnits) {
 		t.Errorf("Policy(no units) error = %v, want ErrNoUnits", err)
 	}
-	if kind, _ := errkind.Of(err); kind != errkind.NoUnits {
-		t.Errorf("kind = %q, want %q", kind, errkind.NoUnits)
+	if kind, _ := errkind.Of(err); kind != errkind.KindNoUnits {
+		t.Errorf("kind = %q, want %q", kind, errkind.KindNoUnits)
 	}
 }
 
@@ -327,8 +327,8 @@ func TestPolicyRefusesProfilesThatDiffer(t *testing.T) {
 			if !reflect.DeepEqual(refusal.Conflicts, tt.want) || len(refusal.Accountless) != 0 {
 				t.Errorf("refusal = %+v, want conflicts %+v", refusal, tt.want)
 			}
-			if kind, _ := errkind.Of(err); kind != errkind.Profiles {
-				t.Errorf("kind = %q, want %q", kind, errkind.Profiles)
+			if kind, _ := errkind.Of(err); kind != errkind.KindProfiles {
+				t.Errorf("kind = %q, want %q", kind, errkind.KindProfiles)
 			}
 		})
 	}

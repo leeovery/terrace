@@ -1,4 +1,4 @@
-package guard_test
+package account_test
 
 import (
 	"errors"
@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
-	"github.com/leeovery/terrace/internal/guard"
 )
 
 var accountGuard = &config.Guard{File: "account.hcl", Attribute: "locals.account_id"}
@@ -46,14 +46,14 @@ func TestAccounts(t *testing.T) {
 	})
 	units := []string{"acme-prod/production/api", "acme-prod/production/db", "acme-prod/production/sandbox/app", "acme-staging/app", "acme-prod", "loose/app"}
 
-	got, err := guard.Accounts(root, accountGuard, units)
+	got, err := account.Accounts(root, accountGuard, units)
 	if err != nil {
 		t.Fatal(err)
 	}
-	prod := &guard.Account{Name: "acme-prod", Dir: "acme-prod", File: "acme-prod/account.hcl", ID: "111122223333"}
-	sandbox := &guard.Account{Name: "sandbox", Dir: "acme-prod/production/sandbox", File: "acme-prod/production/sandbox/account.hcl", ID: "444455556666"}
-	staging := &guard.Account{Name: "acme-staging", Dir: "acme-staging", File: "acme-staging/account.hcl", ID: "777788889999"}
-	want := map[string]*guard.Account{
+	prod := &account.Account{Name: "acme-prod", Dir: "acme-prod", File: "acme-prod/account.hcl", ID: "111122223333"}
+	sandbox := &account.Account{Name: "sandbox", Dir: "acme-prod/production/sandbox", File: "acme-prod/production/sandbox/account.hcl", ID: "444455556666"}
+	staging := &account.Account{Name: "acme-staging", Dir: "acme-staging", File: "acme-staging/account.hcl", ID: "777788889999"}
+	want := map[string]*account.Account{
 		"acme-prod/production/api":         prod,
 		"acme-prod/production/db":          prod,
 		"acme-prod/production/sandbox/app": sandbox,
@@ -68,11 +68,11 @@ func TestAccounts(t *testing.T) {
 
 func TestAccountsAtTheRoot(t *testing.T) {
 	root := tree(t, map[string]string{"account.hcl": accountFile("111122223333")})
-	got, err := guard.Accounts(root, accountGuard, []string{".", "app"})
+	got, err := account.Accounts(root, accountGuard, []string{".", "app"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &guard.Account{Name: filepath.Base(root), Dir: ".", File: "account.hcl", ID: "111122223333"}
+	want := &account.Account{Name: filepath.Base(root), Dir: ".", File: "account.hcl", ID: "111122223333"}
 	for _, u := range []string{".", "app"} {
 		if !reflect.DeepEqual(got[u], want) {
 			t.Errorf("account of %s = %+v, want %+v", u, got[u], want)
@@ -84,7 +84,7 @@ func TestAccountsReadsAnyDottedPath(t *testing.T) {
 	root := tree(t, map[string]string{
 		"acme-prod/env.hcl": "account_id = \"111122223333\"\n",
 	})
-	got, err := guard.Accounts(root, &config.Guard{File: "env.hcl", Attribute: "account_id"}, []string{"acme-prod/app"})
+	got, err := account.Accounts(root, &config.Guard{File: "env.hcl", Attribute: "account_id"}, []string{"acme-prod/app"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,11 +95,11 @@ func TestAccountsReadsAnyDottedPath(t *testing.T) {
 
 func TestAccountsWithoutAGuard(t *testing.T) {
 	root := tree(t, map[string]string{"acme-prod/account.hcl": accountFile("111122223333")})
-	got, err := guard.Accounts(root, nil, []string{"acme-prod/app"})
+	got, err := account.Accounts(root, nil, []string{"acme-prod/app"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]*guard.Account{"acme-prod/app": nil}; !reflect.DeepEqual(got, want) {
+	if want := map[string]*account.Account{"acme-prod/app": nil}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Accounts with no guard = %v, want no accounts", got)
 	}
 }
@@ -124,13 +124,13 @@ func TestAccountsRefusesAnIDItCantRead(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := tree(t, map[string]string{"acme-prod/account.hcl": tt.content})
-			_, err := guard.Accounts(root, accountGuard, []string{"acme-prod/app"})
+			_, err := account.Accounts(root, accountGuard, []string{"acme-prod/app"})
 			cfgErr, ok := errors.AsType[*config.Error](err)
 			if !ok {
 				t.Fatalf("Accounts error = %v, want a *config.Error", err)
 			}
-			if kind, _ := errkind.Of(err); kind != errkind.Config {
-				t.Errorf("kind = %q, want %q", kind, errkind.Config)
+			if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
+				t.Errorf("kind = %q, want %q", kind, errkind.KindConfig)
 			}
 			first := cfgErr.Diagnostics[0]
 			if first.Subject == nil || first.Subject.Filename != "acme-prod/account.hcl" || first.Subject.Start.Line != tt.line {

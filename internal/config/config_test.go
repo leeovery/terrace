@@ -229,8 +229,8 @@ func TestLoadUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := config.Load(path)
-	if kind, _ := errkind.Of(err); kind != errkind.Config {
-		t.Errorf("Load(a folder) error = %v, kind %q, want kind %q", err, kind, errkind.Config)
+	if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
+		t.Errorf("Load(a folder) error = %v, kind %q, want kind %q", err, kind, errkind.KindConfig)
 	}
 }
 
@@ -284,8 +284,8 @@ func TestInvalidConfig(t *testing.T) {
 			if !ok {
 				t.Fatalf("error = %v, want a *config.Error", err)
 			}
-			if kind, _ := errkind.Of(err); kind != errkind.Config {
-				t.Errorf("kind = %q, want %q", kind, errkind.Config)
+			if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
+				t.Errorf("kind = %q, want %q", kind, errkind.KindConfig)
 			}
 			first := cfgErr.Diagnostics[0]
 			if first.Subject == nil || first.Subject.Filename != "terrace.hcl" || first.Subject.Start.Line != tt.line {

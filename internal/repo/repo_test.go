@@ -154,8 +154,8 @@ func TestFindNeither(t *testing.T) {
 	if noRepo.Dir != dir {
 		t.Errorf("NoRepoError.Dir = %s, want %s", noRepo.Dir, dir)
 	}
-	if kind, _ := errkind.Of(err); kind != errkind.NoRepo {
-		t.Errorf("kind = %q, want %q", kind, errkind.NoRepo)
+	if kind, _ := errkind.Of(err); kind != errkind.KindNoRepo {
+		t.Errorf("kind = %q, want %q", kind, errkind.KindNoRepo)
 	}
 }
 
@@ -223,8 +223,8 @@ func TestTargetOutsideRoot(t *testing.T) {
 			if outside.Target != tt.target || outside.Root != root {
 				t.Errorf("OutsideRootError = %+v, want target %s and root %s", outside, tt.target, root)
 			}
-			if kind, _ := errkind.Of(err); kind != errkind.Usage {
-				t.Errorf("kind = %q, want %q", kind, errkind.Usage)
+			if kind, _ := errkind.Of(err); kind != errkind.KindUsage {
+				t.Errorf("kind = %q, want %q", kind, errkind.KindUsage)
 			}
 		})
 	}

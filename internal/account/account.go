@@ -1,6 +1,6 @@
-// Package guard reads the account guard's side in the tree: which account
+// Package account reads the account guard's side in the tree: which account
 // each unit is in, and the account ID its guard file expects.
-package guard
+package account
 
 import (
 	"fmt"
