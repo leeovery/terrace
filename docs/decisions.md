@@ -609,3 +609,22 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** Every destroy as its own flag, as an apply has them: consistent, but the dangerous ones are lost among the routine ones.
 
+---
+
+## 36. The sign-in shows only in the person's terminal
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Context.** A run that deletes or replaces needs the delete sign-in after the click (decisions 20 and 21). When the click comes from Claude Code's permission prompt, the device link and code have to reach the person somehow. The spec's draft returned them to the agent to paste into chat.
+
+**Decision.**
+- The sign-in's link and code appear only in terrace's own views in the person's terminal: the run's view, `watch`, and `approve` run by the person.
+- Nothing returned to the agent holds them, `--json` included. After a Yes on the prompt, `approve` tells the agent the run waits for the delete sign-in in Lee's terminal, with `terrace watch <code>`.
+- The sign-in view says to enter only a code shown there, never one from chat.
+
+**Why.** The device sign-in only asks the person to confirm that the code on the page matches the one they were shown. If the code came through the agent, the agent could start a device sign-in of its own and pass on its link and code, which would match. The person would then sign the agent in as the delete user, defeating the gate. terrace's output in the person's own pane is the one channel the agent doesn't write.
+
+**Cost.** A delete can't be finished from Claude Code alone on a phone; it needs a terminal, which Lee has on the iPad and phone through Blink, mosh and tmux. Click-only approvals still work from the prompt anywhere.
+
+**Considered.** Returning the link and code to the agent for chat: convenient, but it opens that hole.
+

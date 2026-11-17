@@ -242,6 +242,7 @@ account_guard {
 - **What a local gate can't do.** It stops the agent's mistakes and misreadings. It can't stop an agent that deliberately gets round it while its shell holds credentials that can write. Only credentials the agent doesn't hold can stop that.
 - **The code and the agent's credentials — Agreed in shape (decision log 21).**
   - The code is the cloud's own sign-in. For AWS, terrace starts an Identity Center sign-in as a user whose permission set can delete. The person approves it in a browser with their organisation's MFA, and terrace holds the credentials in memory for that one run.
+  - The sign-in's link and code appear only in terrace's own views in the person's terminal (`watch`, or `approve` run by the person), never in anything returned to the agent. Otherwise the agent could hand over a device sign-in of its own, and the person would sign the agent in as the delete user (decision log 36).
   - terrace's part:
     - per-tier plan and apply profiles, and the delete sign-in, all named in `terrace.hcl`
     - a setup command that writes the ask rules and the hook, including an ask rule on edits to `terrace.hcl`

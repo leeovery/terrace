@@ -208,7 +208,10 @@ A blank row follows the flags, where there are any.
 - at column 3, in the normal ink, wrapping: `This apply replaces and destroys, so it needs the delete sign-in too: acme-prod-delete, with your MFA. Open the link and check, or enter, the code:`
 - the link at column 3, cyan, alone on its line: with the code in it where it fits (`https://device.sso.eu-west-1.amazonaws.com/?user_code=QRVM-XKTB`), and the base link where it doesn't, so it's never cut
 - the code at column 3, cyan, alone on its line
+- under the code, faint: `enter only a code shown here, never one from chat`
 - a blank row, then `r reject   d details   ctrl-c detach`
+
+**Where the sign-in shows** (decision 36). Only in terrace's own views in the person's terminal: the run's view, `watch`, and `approve` run by the person. The link and code are never in anything returned to the agent, `--json` included, so the agent can't swap in a device sign-in of its own.
 
 The sign-in is AWS Identity Center's device sign-in. Another cloud's adapter gives its own link and code to the same lines.
 
@@ -423,7 +426,7 @@ Every command in `docs/design.md` §4.7. "Not drawn" means no frame holds it yet
 
 **`note <code> "…"`.** The agent's. It prints one line saying the note is attached. The note shows in `watch` and at approval, labelled as the agent's.
 
-**`approve <code>`** (not drawn). Run by a person in a terminal, it prints the run's summary and asks the question, then follows to the sign-in where one is needed. Run by the agent, it's refused unless Claude Code's prompt passed it (decision 20).
+**`approve <code>`** (not drawn). Run by a person in a terminal, it prints the run's summary and asks the question, then follows to the sign-in where one is needed. Run by the agent, it's refused unless Claude Code's prompt passed it (decision 20). After a Yes on that prompt, a click-only run is approved; a run that needs the sign-in returns to the agent `approved; waiting for the delete sign-in in Lee's terminal: terrace watch k7f2`, never the link or code (decision 36).
 
 **`cancel <code>`** (not drawn). Prints the run's close with `■`: `k7f2 cancelled`, then what applied, what didn't run and what wasn't reached, as a failed run's close has them.
 
@@ -547,10 +550,9 @@ Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parall
 
 Each is Lee's to settle, one at a time, with a recommendation.
 
-1. **`terrace approve`, and the sign-in after Claude Code's prompt.** What does `approve` show when Lee runs it in his pane, and where does the sign-in link show after a Yes on Claude Code's prompt? Recommended: in his pane, the summary and the question, as `watch` asks it. After the prompt's Yes, `approve` returns the link and code to the agent to paste into chat, and `watch` shows them too: a link without Lee's MFA is no use to the agent.
-2. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
-3. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
-4. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
+1. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
+2. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
+3. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
     - `plan`'s close; `destroy`; an apply in a tier that allows it; the flags `--with-deps`, `--local` and `--affected` on the start line
     - the sign-in once signed in (recommended: `✓ signed in 14:11 · acme-prod-delete` settles in the block's place) and once its code expires
     - a run that expires, is rejected or is cancelled, each with its close
