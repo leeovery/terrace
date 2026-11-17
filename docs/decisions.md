@@ -798,3 +798,24 @@ Signing out doesn't revoke credentials already issued. The click level can be go
 
 **Considered.** Keeping v1 as it is, with the gaps documented as known limits.
 
+
+---
+
+## 48. terrace is macOS only, with no CI
+
+**Date:** 2026-11-17 · **Status:** agreed. Amends 45, which built Linux targets too.
+
+**Context.** During M1's build, the reviews spent time on Linux behaviour that Lee doesn't use and can't support. One of the bugs they found existed only on Linux: GNU tar keeps whole-second file times, which hid the demo world's staged change from Terragrunt. CI ran the gates on Linux and macOS for every push and pull request. Every gate already runs on Lee's Mac before each merge, so on macOS, CI only repeated them.
+
+**Decision.**
+- terrace supports macOS only. The release builds macOS arm64 and amd64, signed and notarised. No Linux targets, and no Linux-only code paths.
+- No CI until the repo goes public. The gates in CLAUDE.md run locally, on the whole, before every merge. A macOS check on pull requests can come back once there are contributors.
+- The release builds through Make, with its pre- and post-tag hooks doing the building and the upload, as Lee's other tools now do. The details settle at the release milestone.
+
+**Why.** Lee: "It's not possible really for me to support Linux properly because I don't use Linux." Supporting a platform no one runs means untested promises. Without Linux, CI adds nothing the local gates don't already do.
+
+**Considered.**
+- Keeping Linux, with Linux-only CI: it covers the platform the local gates can't, but it is support Lee can't give.
+- A macOS check on pull requests: it adds little for a private repo that one person merges.
+
+A cost: agent sessions that run on Linux, such as cloud sessions and dev containers, can't run terrace.

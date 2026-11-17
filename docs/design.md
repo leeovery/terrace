@@ -369,8 +369,8 @@ a approve, then sign in   r reject   d details
 | Decision | Status |
 |---|---|
 | Run records (§4.5): location and overlapping runs agreed (decision log 41, 42); the format is the implementer's | Agreed |
-| Testing without a cloud account: parsing tested on fixtures from real runs at pinned versions; real Terragrunt and OpenTofu on a local fixture estate (`terraform_data`, local state) in CI; the cloud behind one interface with a fake; one proving run on a real multi-account estate before each release (decision log 44) | Agreed |
-| Release: as Mint is. `mint` makes the release (notes, semver from `v0.1.0`, the tag); `scripts/release-build` builds on the Mac before the tag, for macOS arm64 and amd64 (signed and notarised) and Linux arm64 and amd64; `scripts/release-upload` attaches them to the GitHub release and moves the formula in `leeovery/homebrew-tools`; `go install` works too (decision log 45) | Agreed |
+| Testing without a cloud account: parsing tested on fixtures from real runs at pinned versions; real Terragrunt and OpenTofu on a local fixture estate (`terraform_data`, local state), run with the local gates (no CI, decision log 48); the cloud behind one interface with a fake; one proving run on a real multi-account estate before each release (decision log 44) | Agreed |
+| Release: as Mint is. `mint` makes the release (notes, semver from `v0.1.0`, the tag); the build runs on the Mac before the tag, for macOS arm64 and amd64 (signed and notarised), through Make's pre- and post-tag hooks as Lee's other tools now do; the upload attaches them to the GitHub release and moves the formula in `leeovery/homebrew-tools`; `go install` works too. terrace is macOS only (decision log 45, amended by 48) | Agreed |
 | Predecessor habits: every run gets a clean environment (the tier's profile; stray credential and provider-cache variables removed and logged); tool versions are left to mise and the like, with a minimum checked and the versions recorded; terrace never logs in, apart from the delete sign-in (decision log 46) | Agreed |
 
 ## 10. Plan of work — Superseded (2026-11-17)
