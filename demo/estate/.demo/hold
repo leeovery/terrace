@@ -1,0 +1,17 @@
+#!/bin/sh
+# The demo's hold switch, run by root.hcl before each unit's plan, apply and
+# destroy: waits while the file TERRACE_DEMO_HOLD names exists.
+case "$TERRACE_DEMO_HOLD" in
+/*) ;;
+*)
+	echo "TERRACE_DEMO_HOLD names $TERRACE_DEMO_HOLD, not an absolute path" >&2
+	exit 1
+	;;
+esac
+# An interrupt to the run's process group, as Ctrl-C sends, ends the hold at
+# once; one to Terragrunt alone reaches it 15 seconds later.
+trap 'exit 1' INT TERM
+echo "holding while $TERRACE_DEMO_HOLD exists" >&2
+while [ -e "$TERRACE_DEMO_HOLD" ]; do
+	sleep 0.1
+done
