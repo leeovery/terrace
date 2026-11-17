@@ -1,0 +1,605 @@
+package awscloud
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
+)
+
+var testNow = time.Date(2026, time.November, 17, 12, 0, 0, 0, time.UTC)
+
+const (
+	prodID    account.ID = "111122223333"
+	stagingID account.ID = "444455556666"
+	sharedID  account.ID = "777788889999"
+)
+
+// testConfig is the AWS config of the tests' home: Identity Center profiles
+// in the session and the legacy form, a profile of static keys, roles
+// assumed from both, and profiles terrace can't take credentials from.
+const testConfig = `[sso-session acme]
+sso_start_url = https://acme.awsapps.com/start
+sso_region = eu-west-2
+sso_registration_scopes = sso:account:access
+
+[profile acme-prod]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = ReadOnly
+region = eu-west-2
+
+[profile acme-prod-apply]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = Apply
+region = eu-west-2
+
+[profile acme-staging]
+sso_start_url = https://acme.awsapps.com/start
+sso_region = eu-west-2
+sso_account_id = 444455556666
+sso_role_name = ReadOnly
+region = eu-west-2
+
+[profile acme-keys]
+region = eu-west-2
+
+[profile acme-shared]
+role_arn = arn:aws:iam::777788889999:role/Deployer
+source_profile = acme-keys
+region = eu-west-2
+
+[profile acme-chain]
+role_arn = arn:aws:iam::111122223333:role/Deployer
+source_profile = acme-prod
+region = eu-west-2
+
+[profile acme-sso-role]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = ReadOnly
+role_arn = arn:aws:iam::111122223333:role/Deployer
+region = eu-west-2
+
+[profile acme-process]
+credential_process = /bin/false
+
+[profile acme-env-source]
+role_arn = arn:aws:iam::777788889999:role/Deployer
+credential_source = Environment
+
+[profile acme-web]
+role_arn = arn:aws:iam::777788889999:role/Deployer
+web_identity_token_file = /nowhere/token
+
+[profile acme-mfa]
+role_arn = arn:aws:iam::777788889999:role/Deployer
+source_profile = acme-keys
+mfa_serial = arn:aws:iam::444455556666:mfa/deployer
+
+[profile acme-orphan]
+role_arn = arn:aws:iam::777788889999:role/Deployer
+source_profile = acme-gone
+
+[profile acme-bare]
+region = eu-west-2
+`
+
+const testCredentials = `[acme-keys]
+aws_access_key_id = AKIDKEYS
+aws_secret_access_key = secret
+`
+
+func named(name config.ProfileName) cloud.Credentials { return cloud.ProfileCredentials(name) }
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newHome is a home folder holding the test AWS config and credentials,
+// signed in to nothing.
+func newHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	writeFile(t, filepath.Join(home, ".aws", "config"), testConfig)
+	writeFile(t, filepath.Join(home, ".aws", "credentials"), testCredentials)
+	return home
+}
+
+// ssoCache is a sign-in as the AWS CLI caches it.
+type ssoCache struct {
+	AccessToken  string `json:"accessToken"`
+	ExpiresAt    string `json:"expiresAt"`
+	RefreshToken string `json:"refreshToken,omitempty"`
+	ClientID     string `json:"clientId,omitempty"`
+	ClientSecret string `json:"clientSecret,omitempty"`
+	Region       string `json:"region,omitempty"`
+	StartURL     string `json:"startUrl,omitempty"`
+}
+
+const (
+	stillValid = "2099-01-01T00:00:00Z"
+	longGone   = "2020-01-01T00:00:00Z"
+	sessionKey = "acme"
+	legacyKey  = "https://acme.awsapps.com/start"
+)
+
+var (
+	validUntil = time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
+	goneAt     = time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
+)
+
+// cacheSignIn caches a sign-in under home for key, a session's name or a
+// legacy start URL.
+func cacheSignIn(t *testing.T, home, key string, c ssoCache) {
+	t.Helper()
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha1.Sum([]byte(key))
+	writeFile(t, filepath.Join(home, ".aws", "sso", "cache", hex.EncodeToString(sum[:])+".json"), string(data))
+}
+
+// renewable is a session's sign-in whose access token has expired and can
+// be renewed.
+var renewable = ssoCache{
+	AccessToken: "tok-old", ExpiresAt: longGone, RefreshToken: "refresh-1",
+	ClientID: "client", ClientSecret: "client-secret", Region: "eu-west-2", StartURL: legacyKey,
+}
+
+// signedInHome is the test home with the session's and the legacy
+// profile's sign-ins cached, valid, and with no refresh token.
+func signedInHome(t *testing.T) string {
+	t.Helper()
+	home := newHome(t)
+	cacheSignIn(t, home, sessionKey, ssoCache{AccessToken: "tok-acme", ExpiresAt: stillValid})
+	cacheSignIn(t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: stillValid})
+	return home
+}
+
+// sdkVariables are the variables the AWS SDK's config loader reads, beyond
+// the stray ones, and the proxy and TLS ones Go reads.
+func sdkVariables() []string {
+	return []string{
+		"AWS_ACCOUNT_ID", "AWS_ACCOUNT_ID_ENDPOINT_MODE", "AWS_AUTH_SCHEME_PREFERENCE", "AWS_CA_BUNDLE",
+		"AWS_DEFAULT_REGION", "AWS_DEFAULTS_MODE", "AWS_DISABLE_CLOCK_SKEW_CORRECTION", "AWS_DISABLE_REQUEST_COMPRESSION",
+		"AWS_EC2_METADATA_V1_DISABLED", "AWS_ENABLE_ENDPOINT_DISCOVERY", "AWS_MAX_ATTEMPTS", "AWS_REGION",
+		"AWS_REQUEST_CHECKSUM_CALCULATION", "AWS_REQUEST_MIN_COMPRESSION_SIZE_BYTES", "AWS_RESPONSE_CHECKSUM_VALIDATION",
+		"AWS_RESTRICT_FILE_PERMISSIONS", "AWS_RETRY_MODE", "AWS_SDK_UA_APP_ID", "AWS_USE_DUALSTACK_ENDPOINT", "AWS_USE_FIPS_ENDPOINT",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
+	}
+}
+
+// cleanEnvironment empties every variable the SDK reads, so no test runs
+// with the developer's shell: files the environment names don't exist, and
+// instance metadata is off.
+func cleanEnvironment(t *testing.T) {
+	t.Helper()
+	for _, v := range append(cloud.StrayCredentialVariables(), sdkVariables()...) {
+		t.Setenv(v, "")
+	}
+	none := filepath.Join(t.TempDir(), "none")
+	t.Setenv("AWS_CONFIG_FILE", none)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", none)
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+}
+
+// fakeAWS stands in for STS, IAM, the Identity Center portal and its OIDC
+// service, and records each request it's sent and the host it was meant
+// for.
+type fakeAWS struct {
+	t   *testing.T
+	srv *httptest.Server
+
+	mu    sync.Mutex
+	asked []string
+	hosts []string
+	// contexts are the context entries each simulation was sent, as
+	// key=value.
+	contexts [][]string
+
+	// tokens are the access tokens the portal accepts.
+	tokens map[string]bool
+	// roleKeys are the access key the portal hands out for each
+	// account/permission set.
+	roleKeys map[string]string
+	// callers are the principal each access key acts as.
+	callers map[string]string
+	// refusedKeys are access keys STS refuses as invalid.
+	refusedKeys map[string]bool
+	// assumable are the access key each role ARN's credentials carry.
+	assumable map[string]string
+	// accountRoles are the permission sets the sign-in reaches in each
+	// account.
+	accountRoles map[account.ID][]string
+	roles        []fakeRole
+	// deleters are the role and user ARNs allowed to delete.
+	deleters map[string]bool
+	// missingContext are the context keys each ARN's decision turns on.
+	missingContext map[string][]string
+	// denied are the IAM actions AWS denies, and deniedFor the ARNs whose
+	// simulation it denies.
+	denied    map[string]bool
+	deniedFor map[string]bool
+	// renewed is the access token a renewal hands out, and renewal, where
+	// it's set, the status a renewal fails with.
+	renewed string
+	renewal int
+	// pageSize, where it's set, is how many items each page of a list
+	// holds.
+	pageSize int
+	// status, where it's set, answers every request.
+	status int
+}
+
+type fakeRole struct{ path, name, account string }
+
+func (r fakeRole) arn() string {
+	return fmt.Sprintf("arn:aws:iam::%s:role%s%s", r.account, r.path, r.name)
+}
+
+const ssoPath = "/aws-reserved/sso.amazonaws.com/eu-west-2/"
+
+// newFakeAWS is AWS for the test home's profiles, in a clean environment.
+func newFakeAWS(t *testing.T) *fakeAWS {
+	t.Helper()
+	cleanEnvironment(t)
+	f := &fakeAWS{
+		t:      t,
+		tokens: map[string]bool{"tok-acme": true, "tok-legacy": true},
+		roleKeys: map[string]string{
+			"111122223333/ReadOnly": "AKIDPRODRO",
+			"111122223333/Apply":    "AKIDPRODAPPLY",
+			"444455556666/ReadOnly": "AKIDSTAGINGRO",
+		},
+		callers: map[string]string{
+			"AKIDPRODRO":    "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/terrace",
+			"AKIDPRODAPPLY": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Apply_2222222222222222/terrace",
+			"AKIDSTAGINGRO": "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/terrace",
+			"AKIDKEYS":      "arn:aws:iam::444455556666:user/ci/deployer",
+			"AKIDSHARED":    "arn:aws:sts::777788889999:assumed-role/Deployer/terrace",
+			"AKIDCHAIN":     "arn:aws:sts::111122223333:assumed-role/Deployer/terrace",
+		},
+		refusedKeys: map[string]bool{},
+		assumable: map[string]string{
+			"arn:aws:iam::777788889999:role/Deployer": "AKIDSHARED",
+			"arn:aws:iam::111122223333:role/Deployer": "AKIDCHAIN",
+		},
+		accountRoles: map[account.ID][]string{prodID: {"ReadOnly", "Apply"}},
+		roles: []fakeRole{
+			{path: ssoPath, name: "AWSReservedSSO_ReadOnly_1111111111111111", account: "111122223333"},
+			{path: ssoPath, name: "AWSReservedSSO_Apply_2222222222222222", account: "111122223333"},
+			{path: ssoPath, name: "AWSReservedSSO_Apply_Extra_4444444444444444", account: "111122223333"},
+			{path: "/", name: "Deployer", account: "111122223333"},
+			{path: "/", name: "Deployer", account: "777788889999"},
+		},
+		deleters:       map[string]bool{},
+		missingContext: map[string][]string{},
+		denied:         map[string]bool{},
+		deniedFor:      map[string]bool{},
+		renewed:        "tok-renewed",
+	}
+	f.srv = httptest.NewServer(f)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// Do sends req to the fake, whatever host it was meant for, and records
+// that host.
+func (f *fakeAWS) Do(req *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	f.hosts = append(f.hosts, req.URL.Host)
+	f.mu.Unlock()
+	out := req.Clone(req.Context())
+	out.URL.Scheme, out.URL.Host = "http", strings.TrimPrefix(f.srv.URL, "http://")
+	out.Host = req.URL.Host
+	return f.srv.Client().Do(out)
+}
+
+// client is the release build's adapter, every request sent to f.
+func (f *fakeAWS) client(home string) *AWS {
+	f.t.Helper()
+	a, err := New(cloud.Config{Home: home, Now: func() time.Time { return testNow }})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	a.http, a.retries = f, 1
+	return a
+}
+
+func (f *fakeAWS) requests() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked)
+}
+
+// hostsAsked are the hosts requests were meant for, each once.
+func (f *fakeAWS) hostsAsked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	hosts := slices.Clone(f.hosts)
+	slices.Sort(hosts)
+	return slices.Compact(hosts)
+}
+
+func (f *fakeAWS) record(request string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, request)
+}
+
+var credentialScope = regexp.MustCompile(`Credential=([^/]+)/`)
+
+func accessKey(r *http.Request) string {
+	m := credentialScope.FindStringSubmatch(r.Header.Get("Authorization"))
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+// accountOf is the account of the principal key acts as.
+func (f *fakeAWS) accountOf(key string) string {
+	parts := strings.Split(f.callers[key], ":")
+	if len(parts) < 5 {
+		return ""
+	}
+	return parts[4]
+}
+
+func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.status != 0 {
+		f.record("failed " + r.URL.Path)
+		w.WriteHeader(f.status)
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/federation/credentials":
+		f.record("sso:GetRoleCredentials")
+		f.roleCredentials(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/assignment/roles":
+		f.record("sso:ListAccountRoles")
+		f.listAccountRoles(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/token":
+		f.record("sso-oidc:CreateToken")
+		f.createToken(w)
+	case r.Method == http.MethodPost && r.URL.Path == "/":
+		if err := r.ParseForm(); err != nil {
+			f.t.Errorf("parse form: %v", err)
+			return
+		}
+		f.query(w, r)
+	default:
+		f.t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (f *fakeAWS) validToken(r *http.Request) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tokens[r.Header.Get("X-Amz-Sso_bearer_token")]
+}
+
+func (f *fakeAWS) roleCredentials(w http.ResponseWriter, r *http.Request) {
+	if !f.validToken(r) {
+		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
+		return
+	}
+	q := r.URL.Query()
+	key, ok := f.roleKeys[q.Get("account_id")+"/"+q.Get("role_name")]
+	if !ok {
+		portalError(w, http.StatusForbidden, "ForbiddenException")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	reply(w, `{"roleCredentials":{"accessKeyId":%q,"secretAccessKey":"secret","sessionToken":"session","expiration":4102444800000}}`, key)
+}
+
+// page is the part of n items a page starting at marker holds, and the
+// marker of the next, "" for none.
+func (f *fakeAWS) page(n int, marker string) (from, to int, next string) {
+	from, _ = strconv.Atoi(marker)
+	to = n
+	if f.pageSize > 0 && from+f.pageSize < n {
+		to = from + f.pageSize
+		next = strconv.Itoa(to)
+	}
+	return from, to, next
+}
+
+func (f *fakeAWS) listAccountRoles(w http.ResponseWriter, r *http.Request) {
+	if !f.validToken(r) {
+		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
+		return
+	}
+	acct := r.URL.Query().Get("account_id")
+	sets := f.accountRoles[account.ID(acct)]
+	from, to, next := f.page(len(sets), r.URL.Query().Get("next_token"))
+	var list []string
+	for _, set := range sets[from:to] {
+		list = append(list, fmt.Sprintf(`{"accountId":%q,"roleName":%q}`, acct, set))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if next == "" {
+		reply(w, `{"roleList":[%s]}`, strings.Join(list, ","))
+		return
+	}
+	reply(w, `{"roleList":[%s],"nextToken":%q}`, strings.Join(list, ","), next)
+}
+
+func (f *fakeAWS) createToken(w http.ResponseWriter) {
+	if f.renewal != 0 {
+		code := "InternalServerException"
+		if f.renewal < http.StatusInternalServerError {
+			code = "InvalidGrantException"
+		}
+		portalError(w, f.renewal, code)
+		return
+	}
+	f.mu.Lock()
+	f.tokens[f.renewed] = true
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	reply(w, `{"accessToken":%q,"expiresIn":3600,"refreshToken":"refresh-2","tokenType":"Bearer"}`, f.renewed)
+}
+
+func portalError(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Amzn-Errortype", code)
+	w.WriteHeader(status)
+	reply(w, `{"error":%q,"message":%q}`, code, code)
+}
+
+func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
+	action := r.PostForm.Get("Action")
+	key := accessKey(r)
+	switch action {
+	case "GetCallerIdentity", "AssumeRole":
+		f.record("sts:" + action)
+	default:
+		f.record("iam:" + action)
+		if f.denied["iam:"+action] || (action == "SimulatePrincipalPolicy" && f.deniedFor[r.PostForm.Get("PolicySourceArn")]) {
+			queryError(w, http.StatusForbidden, "AccessDenied")
+			return
+		}
+	}
+	if f.refusedKeys[key] {
+		queryError(w, http.StatusForbidden, "InvalidClientTokenId")
+		return
+	}
+	switch action {
+	case "GetCallerIdentity":
+		caller, ok := f.callers[key]
+		if !ok {
+			queryError(w, http.StatusForbidden, "InvalidClientTokenId")
+			return
+		}
+		queryResult(w, action, fmt.Sprintf(`<Arn>%s</Arn><UserId>AIDA</UserId><Account>%s</Account>`, caller, f.accountOf(key)))
+	case "AssumeRole":
+		assumed, ok := f.assumable[r.PostForm.Get("RoleArn")]
+		if !ok {
+			queryError(w, http.StatusForbidden, "AccessDenied")
+			return
+		}
+		queryResult(w, action, fmt.Sprintf(`<Credentials><AccessKeyId>%s</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>session</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials>`, assumed))
+	case "ListRoles":
+		f.listRoles(w, r, f.accountOf(key))
+	case "GetRole":
+		f.getRole(w, r, f.accountOf(key))
+	case "SimulatePrincipalPolicy":
+		f.simulate(w, r)
+	default:
+		f.t.Errorf("unexpected action %s", action)
+	}
+}
+
+func roleXML(r fakeRole) string {
+	return fmt.Sprintf(`<Path>%s</Path><RoleName>%s</RoleName><RoleId>AROA</RoleId><Arn>%s</Arn><CreateDate>2026-01-01T00:00:00Z</CreateDate>`, r.path, r.name, r.arn())
+}
+
+func (f *fakeAWS) listRoles(w http.ResponseWriter, r *http.Request, acct string) {
+	var roles []fakeRole
+	for _, role := range f.roles {
+		if role.account == acct && strings.HasPrefix(role.path, r.PostForm.Get("PathPrefix")) {
+			roles = append(roles, role)
+		}
+	}
+	from, to, next := f.page(len(roles), r.PostForm.Get("Marker"))
+	var members strings.Builder
+	for _, role := range roles[from:to] {
+		members.WriteString("<member>" + roleXML(role) + "</member>")
+	}
+	queryResult(w, "ListRoles", truncation(next)+`<Roles>`+members.String()+`</Roles>`)
+}
+
+func (f *fakeAWS) getRole(w http.ResponseWriter, r *http.Request, acct string) {
+	for _, role := range f.roles {
+		if role.account == acct && role.name == r.PostForm.Get("RoleName") {
+			queryResult(w, "GetRole", "<Role>"+roleXML(role)+"</Role>")
+			return
+		}
+	}
+	queryError(w, http.StatusNotFound, "NoSuchEntity")
+}
+
+func truncation(next string) string {
+	if next == "" {
+		return `<IsTruncated>false</IsTruncated>`
+	}
+	return `<IsTruncated>true</IsTruncated><Marker>` + next + `</Marker>`
+}
+
+func (f *fakeAWS) simulate(w http.ResponseWriter, r *http.Request) {
+	source := r.PostForm.Get("PolicySourceArn")
+	var actions []string
+	for i := 1; r.PostForm.Has(fmt.Sprintf("ActionNames.member.%d", i)); i++ {
+		actions = append(actions, r.PostForm.Get(fmt.Sprintf("ActionNames.member.%d", i)))
+	}
+	var contexts []string
+	for i := 1; r.PostForm.Has(fmt.Sprintf("ContextEntries.member.%d.ContextKeyName", i)); i++ {
+		prefix := fmt.Sprintf("ContextEntries.member.%d.", i)
+		contexts = append(contexts, r.PostForm.Get(prefix+"ContextKeyName")+"="+r.PostForm.Get(prefix+"ContextKeyValues.member.1"))
+	}
+	f.mu.Lock()
+	f.contexts = append(f.contexts, contexts)
+	f.mu.Unlock()
+	if !slices.Equal(actions, deleteActions()) {
+		f.t.Errorf("simulated %v, want %v", actions, deleteActions())
+	}
+	from, to, next := f.page(len(actions), r.PostForm.Get("Marker"))
+	var results strings.Builder
+	for i, a := range actions[from:to] {
+		decision, missing := "implicitDeny", ""
+		// A deleter is allowed only its last action, so a page of the first
+		// holds no allowed decision.
+		if f.deleters[source] && from+i == len(actions)-1 {
+			decision = "allowed"
+		}
+		if keys := f.missingContext[source]; len(keys) > 0 {
+			missing = "<MissingContextValues><member>" + strings.Join(keys, "</member><member>") + "</member></MissingContextValues>"
+		}
+		reply(&results, `<member><EvalActionName>%s</EvalActionName><EvalResourceName>*</EvalResourceName><EvalDecision>%s</EvalDecision>%s</member>`, a, decision, missing)
+	}
+	queryResult(w, "SimulatePrincipalPolicy", truncation(next)+`<EvaluationResults>`+results.String()+`</EvaluationResults>`)
+}
+
+func queryResult(w http.ResponseWriter, action, body string) {
+	w.Header().Set("Content-Type", "text/xml")
+	reply(w, `<%[1]sResponse><%[1]sResult>%[2]s</%[1]sResult><ResponseMetadata><RequestId>r</RequestId></ResponseMetadata></%[1]sResponse>`, action, body)
+}
+
+func queryError(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "text/xml")
+	w.WriteHeader(status)
+	reply(w, `<ErrorResponse><Error><Type>Sender</Type><Code>%s</Code><Message>%s</Message></Error><RequestId>r</RequestId></ErrorResponse>`, code, code)
+}
+
+// reply writes an answer. One the client never gets fails its call, which
+// the test sees, so the write's own error is dropped.
+func reply(w interface{ Write([]byte) (int, error) }, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, format, args...)
+}

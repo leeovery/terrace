@@ -1,0 +1,165 @@
+// Package cloudtest is a cloud.Cloud a test programs, which counts what it's
+// asked. Only tests import it.
+package cloudtest
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+
+	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
+)
+
+// ErrOutOfReach is the cloud out of reach, for credentials set with
+// OutOfReach.
+var ErrOutOfReach = errors.New("cloud out of reach")
+
+// Fake answers from what its test set, failing as a driver does:
+// credentials it holds no identity for are cloud.ErrNoProfile, signed-out
+// credentials are a *cloud.SignedOutError, and the write-access check of an
+// account the credentials aren't in is a *cloud.AccountMismatchError. An
+// account it holds no write-access answer for can't delete. Its methods
+// are safe to call from several goroutines.
+type Fake struct {
+	mu          sync.Mutex
+	identities  map[cloud.Credentials]cloud.Identity
+	signedOut   map[cloud.Credentials]bool
+	unreachable map[cloud.Credentials]bool
+	profiles    map[config.ProfileName]cloud.Profile
+	access      map[account.ID]cloud.WriteAccess
+	identityN   map[cloud.Credentials]int
+	profileN    map[config.ProfileName]int
+	accessN     map[account.ID]int
+}
+
+// New is a Fake that knows nothing yet.
+func New() *Fake {
+	return &Fake{
+		identities:  map[cloud.Credentials]cloud.Identity{},
+		signedOut:   map[cloud.Credentials]bool{},
+		unreachable: map[cloud.Credentials]bool{},
+		profiles:    map[config.ProfileName]cloud.Profile{},
+		access:      map[account.ID]cloud.WriteAccess{},
+		identityN:   map[cloud.Credentials]int{},
+		profileN:    map[config.ProfileName]int{},
+		accessN:     map[account.ID]int{},
+	}
+}
+
+// SetIdentity signs id.Credentials in as id.
+func (f *Fake) SetIdentity(id cloud.Identity) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.identities[id.Credentials] = id
+	delete(f.signedOut, id.Credentials)
+}
+
+// SignOut makes c's sign-in expired. Its error gives the login command of
+// the profile set with SetProfile, none where there's none.
+func (f *Fake) SignOut(c cloud.Credentials) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signedOut[c] = true
+}
+
+// OutOfReach makes every question asked with c fail with ErrOutOfReach.
+func (f *Fake) OutOfReach(c cloud.Credentials) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unreachable[c] = true
+}
+
+// SetProfile makes p a profile of the AWS config.
+func (f *Fake) SetProfile(p cloud.Profile) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.profiles[p.Name] = p
+}
+
+// SetWriteAccess makes a the answer for a.Account.
+func (f *Fake) SetWriteAccess(a cloud.WriteAccess) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a.Deleters = slices.Clone(a.Deleters)
+	f.access[a.Account] = a
+}
+
+// Identity is the identity set for c.
+func (f *Fake) Identity(_ context.Context, c cloud.Credentials) (cloud.Identity, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.identityN[c]++
+	return f.identity(c)
+}
+
+func (f *Fake) identity(c cloud.Credentials) (cloud.Identity, error) {
+	name, named := c.Profile()
+	switch {
+	case !named && !c.IsEnvironment():
+		return cloud.Identity{}, cloud.ErrNoCredentialsNamed
+	case f.unreachable[c]:
+		return cloud.Identity{}, ErrOutOfReach
+	case f.signedOut[c]:
+		return cloud.Identity{}, &cloud.SignedOutError{Credentials: c, Login: f.profiles[name].LoginCommand(), Err: cloud.ErrExpired}
+	}
+	id, ok := f.identities[c]
+	if !ok {
+		return cloud.Identity{}, &cloud.SignedOutError{Credentials: c, Err: cloud.ErrNoProfile}
+	}
+	return id, nil
+}
+
+// Profile is the profile set with SetProfile.
+func (f *Fake) Profile(_ context.Context, name config.ProfileName) (cloud.Profile, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.profileN[name]++
+	p, ok := f.profiles[name]
+	return p, ok, nil
+}
+
+// WriteAccess is the answer set for q.Account, once q.Credentials are
+// signed in there.
+func (f *Fake) WriteAccess(_ context.Context, q cloud.WriteAccessQuery) (cloud.WriteAccess, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accessN[q.Account]++
+	id, err := f.identity(q.Credentials)
+	if err != nil {
+		return cloud.WriteAccess{}, err
+	}
+	if id.Account != q.Account {
+		return cloud.WriteAccess{}, &cloud.AccountMismatchError{Credentials: q.Credentials, Expected: q.Account, Found: id.Account}
+	}
+	a, ok := f.access[q.Account]
+	if !ok {
+		a = cloud.WriteAccess{Account: q.Account, CanDelete: cloud.CanDeleteNo}
+	}
+	a.Credentials = q.Credentials
+	a.Deleters = slices.Clone(a.Deleters)
+	return a, nil
+}
+
+// IdentityCalls counts the calls of Identity with c.
+func (f *Fake) IdentityCalls(c cloud.Credentials) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.identityN[c]
+}
+
+// ProfileCalls counts the calls of Profile for name.
+func (f *Fake) ProfileCalls(name config.ProfileName) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.profileN[name]
+}
+
+// WriteAccessCalls counts the calls of WriteAccess for account.
+func (f *Fake) WriteAccessCalls(a account.ID) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.accessN[a]
+}

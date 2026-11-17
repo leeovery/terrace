@@ -11,82 +11,142 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/config"
 )
 
 // answerLife is how long the write-access check keeps an answer.
 const answerLife = 24 * time.Hour
 
-// dailyFile is the file in Daily's folder that holds its answers.
-const dailyFile = "write-access.json"
+// answersFile is the file in Daily's folder that holds its answers.
+const answersFile = "write-access.json"
 
 // Daily is a Cloud whose write-access check asks the cloud at most once a
-// day for each account and profile, and keeps its answer, readable by the
-// user alone, in a folder until then. Its other questions pass through.
+// day for each account and credentials, and keeps its answer, readable by
+// the user alone, in a folder until then. Its other questions pass through.
+//
+// A named profile's answer is kept by the profile's name. The environment's
+// own credentials can be anyone's from one shell to the next, so theirs is
+// kept by the principal they act as, which costs an Identity call to find.
 type Daily struct {
 	Cloud
 	dir string
 	now func() time.Time
-	// mu keeps one goroutine at a time reading and rewriting the file; it is
-	// never held while the cloud is asked.
+	// mu keeps one goroutine at a time reading and rewriting the answers
+	// file, small and local, and is never held while the cloud is asked.
 	mu sync.Mutex
 }
 
-// NewDaily keeps c's write-access answers in dir, made where it's missing.
-func NewDaily(c Cloud, dir string, now func() time.Time) *Daily {
-	return &Daily{Cloud: c, dir: dir, now: now}
+// DailyInput is what NewDaily needs.
+type DailyInput struct {
+	Cloud Cloud
+	// Dir is the folder that keeps the answers, made where it's missing.
+	Dir string
+	Now func() time.Time
+}
+
+// NewDaily keeps in.Cloud's write-access answers in in.Dir.
+func NewDaily(in DailyInput) (*Daily, error) {
+	switch {
+	case in.Cloud == nil:
+		return nil, fmt.Errorf("daily answers: no cloud: %w", ErrBadConfig)
+	case in.Dir == "":
+		return nil, fmt.Errorf("daily answers: no folder: %w", ErrBadConfig)
+	case in.Now == nil:
+		return nil, fmt.Errorf("daily answers: no clock: %w", ErrBadConfig)
+	}
+	return &Daily{Cloud: in.Cloud, dir: in.Dir, now: in.Now}, nil
+}
+
+// answerKey is what an answer is kept by.
+type answerKey struct {
+	account account.ID
+	profile config.ProfileName
+	// principal is the ARN the environment's own credentials act as, empty
+	// for a named profile.
+	principal string
 }
 
 // WriteAccess is the answer kept for q where it's less than a day old, and
 // otherwise the cloud's, which it keeps. Errors are never kept.
 func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error) {
-	if a, ok, err := d.kept(q); ok || err != nil {
-		return a, err
+	key, err := d.keyOf(ctx, q)
+	if err != nil {
+		return WriteAccess{}, err
+	}
+	kept, ok, err := d.kept(key)
+	if err != nil {
+		return WriteAccess{}, err
+	}
+	if ok {
+		return kept.answer(q.Credentials), nil
 	}
 	a, err := d.Cloud.WriteAccess(ctx, q)
 	if err != nil {
 		return WriteAccess{}, err
 	}
 	a.CheckedAt = d.now()
-	if err := d.keep(q, a); err != nil {
+	if err := d.keep(keptAnswerOf(key, a)); err != nil {
 		return WriteAccess{}, err
 	}
 	return a, nil
 }
 
-func (d *Daily) kept(q WriteAccessQuery) (WriteAccess, bool, error) {
+func (d *Daily) keyOf(ctx context.Context, q WriteAccessQuery) (answerKey, error) {
+	if name, ok := q.Credentials.Profile(); ok {
+		return answerKey{account: q.Account, profile: name}, nil
+	}
+	if !q.Credentials.IsEnvironment() {
+		return answerKey{}, ErrNoCredentialsNamed
+	}
+	id, err := d.Identity(ctx, q.Credentials)
+	if err != nil {
+		return answerKey{}, err
+	}
+	return answerKey{account: q.Account, principal: id.ARN}, nil
+}
+
+func (d *Daily) fresh(a keptAnswer, now time.Time) bool {
+	return !now.Before(a.CheckedAt) && now.Sub(a.CheckedAt) < answerLife
+}
+
+func (d *Daily) kept(key answerKey) (keptAnswer, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	answers, err := d.read()
 	if err != nil {
-		return WriteAccess{}, false, err
+		return keptAnswer{}, false, err
 	}
 	now := d.now()
 	for _, a := range answers {
-		if a.Account == q.Account && a.Profile == q.Profile && !now.Before(a.CheckedAt) && now.Sub(a.CheckedAt) < answerLife {
+		if a.key() == key && d.fresh(a, now) {
 			return a, true, nil
 		}
 	}
-	return WriteAccess{}, false, nil
+	return keptAnswer{}, false, nil
 }
 
-func (d *Daily) keep(q WriteAccessQuery, a WriteAccess) error {
+// keep adds a, replacing the answer kept by its key, and drops every answer
+// a day old.
+func (d *Daily) keep(a keptAnswer) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	answers, err := d.read()
 	if err != nil {
 		return err
 	}
-	answers = slices.DeleteFunc(answers, func(old WriteAccess) bool {
-		return old.Account == q.Account && old.Profile == q.Profile
+	now := d.now()
+	answers = slices.DeleteFunc(answers, func(old keptAnswer) bool {
+		return old.key() == a.key() || !d.fresh(old, now)
 	})
 	return d.write(append(answers, a))
 }
 
-func (d *Daily) path() string { return filepath.Join(d.dir, dailyFile) }
+func (d *Daily) path() string { return filepath.Join(d.dir, answersFile) }
 
-// read is the answers in the file. A file that's missing or that terrace
-// can't parse holds none: what it held is asked again and written over.
-func (d *Daily) read() ([]WriteAccess, error) {
+// read is the answers in the file, none where it's missing.
+func (d *Daily) read() ([]keptAnswer, error) {
 	data, err := os.ReadFile(d.path())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -94,95 +154,89 @@ func (d *Daily) read() ([]WriteAccess, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read write-access answers: %w", err)
 	}
-	var file answersFile
+	var file answersWire
 	if json.Unmarshal(data, &file) != nil {
-		return nil, nil //nolint:nilerr // an answer file terrace can't parse holds no answers, and is written over
+		return nil, nil //nolint:nilerr // answers terrace can't read are asked again and written over
 	}
-	return fromAnswersFile(file), nil
+	return slices.DeleteFunc(file.Answers, func(a keptAnswer) bool { return !a.valid() }), nil
 }
 
 // write replaces the file whole, so a reader never sees half of it.
-func (d *Daily) write(answers []WriteAccess) error {
-	data, err := json.Marshal(toAnswersFile(answers))
+func (d *Daily) write(answers []keptAnswer) error {
+	data, err := json.Marshal(answersWire{Answers: answers})
 	if err != nil {
 		return fmt.Errorf("encode write-access answers: %w", err)
 	}
 	if err := os.MkdirAll(d.dir, 0o700); err != nil {
 		return fmt.Errorf("keep write-access answers: %w", err)
 	}
-	tmp, err := os.CreateTemp(d.dir, dailyFile+".*")
+	tmp, err := os.CreateTemp(d.dir, answersFile+".*")
 	if err != nil {
 		return fmt.Errorf("keep write-access answers: %w", err)
 	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("keep write-access answers: %w", err)
+	_, err = tmp.Write(data)
+	err = errors.Join(err, tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), d.path())
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("keep write-access answers: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), d.path()); err != nil {
-		_ = os.Remove(tmp.Name())
+	if err != nil {
+		_ = os.Remove(tmp.Name()) // the temporary file, never the answers
 		return fmt.Errorf("keep write-access answers: %w", err)
 	}
 	return nil
 }
 
-type answersFile struct {
+type answersWire struct {
 	Answers []keptAnswer `json:"answers"`
 }
 
+// keptAnswer is an answer as the file holds it.
 type keptAnswer struct {
-	Account   string    `json:"account"`
-	Profile   string    `json:"profile"`
-	CanDelete string    `json:"can_delete"`
-	Denied    string    `json:"denied,omitempty"`
-	Deleters  []string  `json:"deleters,omitempty"`
-	CheckedAt time.Time `json:"checked_at"`
+	Account   account.ID         `json:"account"`
+	Profile   config.ProfileName `json:"profile,omitempty"`
+	Principal string             `json:"principal,omitempty"`
+	CanDelete CanDelete          `json:"can_delete"`
+	Unchecked UncheckedReason    `json:"unchecked,omitempty"`
+	Detail    string             `json:"detail,omitempty"`
+	Deleters  []string           `json:"deleters,omitempty"`
+	CheckedAt time.Time          `json:"checked_at"`
 }
 
-func toAnswersFile(answers []WriteAccess) answersFile {
-	file := answersFile{Answers: make([]keptAnswer, 0, len(answers))}
-	for _, a := range answers {
-		file.Answers = append(file.Answers, keptAnswer{
-			Account:   string(a.Account),
-			Profile:   a.Profile,
-			CanDelete: string(a.CanDelete),
-			Denied:    a.Denied,
-			Deleters:  slices.Clone(a.Deleters),
-			CheckedAt: a.CheckedAt,
-		})
+func keptAnswerOf(key answerKey, a WriteAccess) keptAnswer {
+	return keptAnswer{
+		Account:   key.account,
+		Profile:   key.profile,
+		Principal: key.principal,
+		CanDelete: a.CanDelete,
+		Unchecked: a.Unchecked.Reason,
+		Detail:    a.Unchecked.Detail,
+		Deleters:  slices.Clone(a.Deleters),
+		CheckedAt: a.CheckedAt,
 	}
-	return file
 }
 
-// fromAnswersFile drops an answer whose can_delete it can't read, so it's
-// asked again.
-func fromAnswersFile(file answersFile) []WriteAccess {
-	answers := make([]WriteAccess, 0, len(file.Answers))
-	for _, k := range file.Answers {
-		canDelete, ok := parseCanDelete(k.CanDelete)
-		if !ok {
-			continue
-		}
-		answers = append(answers, WriteAccess{
-			Account:   AccountID(k.Account),
-			Profile:   k.Profile,
-			CanDelete: canDelete,
-			Denied:    k.Denied,
-			Deleters:  slices.Clone(k.Deleters),
-			CheckedAt: k.CheckedAt,
-		})
-	}
-	return answers
+func (k keptAnswer) key() answerKey {
+	return answerKey{account: k.Account, profile: k.Profile, principal: k.Principal}
 }
 
-func parseCanDelete(s string) (CanDelete, bool) {
-	switch c := CanDelete(s); c {
+// valid reports whether terrace can read k's answer; one it can't is asked
+// again.
+func (k keptAnswer) valid() bool {
+	switch k.CanDelete {
 	case CanDeleteYes, CanDeleteNo, CanDeleteUnknown:
-		return c, true
+		return true
 	}
-	return "", false
+	return false
+}
+
+// answer is k as an answer for c, the credentials asked with.
+func (k keptAnswer) answer(c Credentials) WriteAccess {
+	return WriteAccess{
+		Account:     k.Account,
+		Credentials: c,
+		CanDelete:   k.CanDelete,
+		Unchecked:   Unchecked{Reason: k.Unchecked, Detail: k.Detail},
+		Deleters:    slices.Clone(k.Deleters),
+		CheckedAt:   k.CheckedAt,
+	}
 }

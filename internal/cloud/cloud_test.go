@@ -1,31 +1,50 @@
-package cloud
+package cloud_test
 
 import (
 	"errors"
-	"reflect"
 	"testing"
+	"time"
 
+	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
-func TestCheckAccountPassesTheExpectedAccount(t *testing.T) {
-	id := Identity{Profile: "acme-prod", Account: prodID}
+const (
+	prodID    account.ID = "111122223333"
+	stagingID account.ID = "444455556666"
+)
 
-	if err := id.CheckAccount("acme-prod/production/api", prodID); err != nil {
+func mustPath(t *testing.T, s string) unit.Path {
+	t.Helper()
+	p, err := unit.ParsePath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestCheckAccountPassesTheExpectedAccount(t *testing.T) {
+	id := cloud.Identity{Credentials: cloud.ProfileCredentials("acme-prod"), Account: prodID}
+
+	if err := id.CheckAccount(mustPath(t, "acme-prod/production/api"), prodID); err != nil {
 		t.Errorf("CheckAccount(%s) = %v, want nil", prodID, err)
 	}
 }
 
 func TestCheckAccountRefusesAnotherAccount(t *testing.T) {
-	id := Identity{Profile: "acme-prod", Account: stagingID}
+	creds := cloud.ProfileCredentials("acme-prod")
+	api := mustPath(t, "acme-prod/production/api")
 
-	err := id.CheckAccount("acme-prod/production/api", prodID)
+	err := cloud.Identity{Credentials: creds, Account: stagingID}.CheckAccount(api, prodID)
 
-	mismatch, ok := errors.AsType[*AccountMismatchError](err)
+	mismatch, ok := errors.AsType[*cloud.AccountMismatchError](err)
 	if !ok {
 		t.Fatalf("CheckAccount(%s) = %v, want an *AccountMismatchError", prodID, err)
 	}
-	want := AccountMismatchError{Unit: "acme-prod/production/api", Profile: "acme-prod", Expected: prodID, Found: stagingID}
+	want := cloud.AccountMismatchError{Unit: api, Credentials: creds, Expected: prodID, Found: stagingID}
 	if *mismatch != want {
 		t.Errorf("CheckAccount(%s) = %+v, want %+v", prodID, *mismatch, want)
 	}
@@ -34,64 +53,105 @@ func TestCheckAccountRefusesAnotherAccount(t *testing.T) {
 	}
 }
 
-func TestSignedOutErrorIsOfKindSignedOut(t *testing.T) {
-	err := error(&SignedOutError{Profile: "acme-shared", Login: "aws sso login --profile acme-shared", Err: ErrExpired})
-
-	if kind, _ := errkind.Of(err); kind != errkind.KindSignedOut {
-		t.Errorf("errkind.Of(%v) = %q, want %q", err, kind, errkind.KindSignedOut)
-	}
-	if !errors.Is(err, ErrExpired) {
-		t.Errorf("errors.Is(%v, ErrExpired) = false, want true", err)
-	}
-}
-
-func TestProfileReadsTheAWSConfig(t *testing.T) {
+func TestErrorsNameTheirCredentialsOnce(t *testing.T) {
 	tests := []struct {
-		name      string
-		profile   string
-		want      Profile
-		wantLogin string
+		name string
+		err  error
+		want string
 	}{
-		{"an Identity Center profile", "acme-prod", Profile{Name: "acme-prod", Region: "eu-west-2", IdentityCenter: &IdentityCenter{
-			Session: "acme", StartURL: "https://acme.awsapps.com/start", Region: "eu-west-2", AccountID: prodID, RoleName: "ReadOnly",
-		}}, "aws sso login --profile acme-prod"},
-		{"a legacy Identity Center profile", "acme-staging", Profile{Name: "acme-staging", Region: "eu-west-2", IdentityCenter: &IdentityCenter{
-			StartURL: "https://acme.awsapps.com/start", Region: "eu-west-2", AccountID: stagingID, RoleName: "ReadOnly",
-		}}, "aws sso login --profile acme-staging"},
-		{"a profile of static keys", "acme-keys", Profile{Name: "acme-keys", Region: "eu-west-2"}, ""},
+		{"a signed-out profile", &cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-shared"), Err: cloud.ErrExpired},
+			"profile acme-shared: sign-in expired"},
+		{"the environment's signed out", &cloud.SignedOutError{Credentials: cloud.EnvironmentCredentials(), Err: cloud.ErrNoCredentials},
+			"the environment's credentials: no credentials terrace can use"},
+		{"a mismatch with no unit", &cloud.AccountMismatchError{Credentials: cloud.EnvironmentCredentials(), Expected: prodID, Found: stagingID},
+			"the environment's credentials reaches account 444455556666, not 111122223333"},
 	}
-	c := New(Config{Home: newHome(t)})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok, err := c.Profile(t.Context(), tt.profile)
-
-			if err != nil || !ok {
-				t.Fatalf("Profile(%q) = %t, %v, want the profile", tt.profile, ok, err)
-			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Profile(%q) = %+v, want %+v", tt.profile, got, tt.want)
-			}
-			if login := got.LoginCommand(); login != tt.wantLogin {
-				t.Errorf("Profile(%q).LoginCommand() = %q, want %q", tt.profile, login, tt.wantLogin)
+			if got := tt.err.Error(); got != tt.want {
+				t.Errorf("Error() = %q, want %q", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestProfileOfOneTheConfigLacks(t *testing.T) {
+func TestSignedOutErrorIsOfKindSignedOut(t *testing.T) {
+	err := error(&cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-shared"), Err: cloud.ErrExpired})
+
+	if kind, _ := errkind.Of(err); kind != errkind.KindSignedOut {
+		t.Errorf("errkind.Of(%v) = %q, want %q", err, kind, errkind.KindSignedOut)
+	}
+	if !errors.Is(err, cloud.ErrExpired) {
+		t.Errorf("errors.Is(%v, ErrExpired) = false, want true", err)
+	}
+}
+
+func TestAnEmptyProfileNameIsNeverTheEnvironment(t *testing.T) {
+	c := cloud.ProfileCredentials("")
+
+	if _, named := c.Profile(); named || c.IsEnvironment() {
+		t.Errorf(`ProfileCredentials("") names a profile: %t, is the environment: %t, want neither`, named, c.IsEnvironment())
+	}
+}
+
+func TestLoginCommandQuotesAnUnusualProfileName(t *testing.T) {
 	tests := []struct {
-		name  string
-		setup func(t *testing.T) string
+		profile config.ProfileName
+		want    string
 	}{
-		{name: "a profile the config doesn't have", setup: newHome},
-		{name: "no AWS config at all", setup: func(t *testing.T) string { return t.TempDir() }},
+		{"acme-prod", "aws sso login --profile acme-prod"},
+		{"acme prod", "aws sso login --profile 'acme prod'"},
+		{"lee's", `aws sso login --profile 'lee'\''s'`},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.profile), func(t *testing.T) {
+			p := cloud.Profile{IdentityCenter: &cloud.IdentityCenter{Profile: tt.profile}}
+
+			if got := p.LoginCommand(); got != tt.want {
+				t.Errorf("LoginCommand() for %q = %q, want %q", tt.profile, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestConfigCheck(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  cloud.Config
+		want error
+	}{
+		{"an absolute home and a clock", cloud.Config{Home: "/home/lee", Now: time.Now}, nil},
+		{"no home", cloud.Config{Now: time.Now}, cloud.ErrBadConfig},
+		{"a relative home", cloud.Config{Home: "home", Now: time.Now}, cloud.ErrBadConfig},
+		{"no clock", cloud.Config{Home: "/home/lee"}, cloud.ErrBadConfig},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, ok, err := New(Config{Home: tt.setup(t)}).Profile(t.Context(), "acme-missing")
+			if err := tt.cfg.Check(); !errors.Is(err, tt.want) {
+				t.Errorf("Check() = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
 
-			if ok || err != nil {
-				t.Errorf("Profile(acme-missing) = %t, %v, want false, nil", ok, err)
+func TestIsStrayCredentialVariable(t *testing.T) {
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"AWS_PROFILE", true},
+		{"AWS_ACCESS_KEY", true},
+		{"AWS_SECRET_KEY", true},
+		{"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", true},
+		{"AWS_ENDPOINT_URL_S3", true},
+		{"TERRAGRUNT_IAM_ROLE", true},
+		{"AWS_REGION", false},
+		{"HOME", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cloud.IsStrayCredentialVariable(tt.name); got != tt.want {
+				t.Errorf("IsStrayCredentialVariable(%q) = %t, want %t", tt.name, got, tt.want)
 			}
 		})
 	}
