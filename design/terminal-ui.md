@@ -95,4 +95,4 @@ For round two: the run header counts units to apply, not all units ("10 of 24 ap
 
 ## Next
 
-Round three draws every screen at every width in blue. Then this file becomes the full spec.
+Round three drew every screen at every width in blue, and Lee signed it off on 17 November 2026 (decision log 28). This file becomes the full spec next.

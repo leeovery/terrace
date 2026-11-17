@@ -481,3 +481,26 @@ To be settled in the fresh pass over the design.
 - Terracotta, for the name. Light themes darken yellow towards orange, so it sits between the yellow and red statuses, and its 256-colour fallback becomes orange-brown or red.
 - Rose. The rose-coloured reds of Tokyo Night and Catppuccin are close to it, and its light 256-colour fallback misses 4.5:1.
 
+---
+
+## 28. terrace's look is signed off
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Context.** Round three drew every screen at every width in the picked look and in blue: 72 frames. The full-screen views are at Lee's pane sizes plus 52×30, and the views in the flow are at 52, 73, 108 and 138 columns, with three frames on a light background.
+
+**Decision.** The look is signed off, with the defaults the frames draw:
+- **Width:** views in the flow stop widening at 120 columns; full-screen views fill the terminal, and from 160 columns home adds the accounts as a fourth column.
+- **A plan's live view** folds units with no changes into a count, and its finished lines repeat the summary's.
+- **A second round** asks again in the same run, with a summary of that round alone.
+- **Moves and removals from state** join the totals only when there are any.
+- **"destroyed or replaced: none"** shows when nothing is, so the check is visible.
+- **The sign-in** shows the device link and code, why it's needed, and a countdown to the code's expiry. Below the link's width it shows the base link, and the code is typed.
+- **The agent's chat summary** is plain text, which wraps on a phone.
+
+The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/paper/round3/round3.py` is the generator of record, and its frames are the golden frames.
+
+**Left for later.** Two questions are parked, to be taken one at a time:
+- whether home fills spare rows on a tall terminal
+- whether `accounts` shows the delete sign-in and warns when the agent's credentials can write
+
