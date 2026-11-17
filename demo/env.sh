@@ -11,27 +11,46 @@
 	return 1
 }
 
+# A shell demo_clean_shell has run again holds no function, since env -i
+# leaves none to import: a function here means the run again failed open.
+if [ "${DEMO_CLEAN_SHELL:-}" = "$$" ] && [ -n "$(declare -F)" ]; then
+	echo "demo/env.sh: the clean shell holds functions it shouldn't" >&2
+	return 1
+fi
+
 # All a demo script takes of its caller's environment: where things are, the
-# terminal, and what finds the build's tools (PATH, mise's variables and
-# folders, Go's caches and proxy). A pattern ending in * takes every name it
-# starts.
+# terminal, and what the build needs to find its tools and fetch modules:
+# PATH, mise's variables and folders, Go's caches, proxy, toolchain and
+# config file, and the HTTP proxy. A pattern ending in * takes every name it
+# starts. GOFLAGS stays out, so the caller's flags can't change the build.
 demo_inputs=(HOME PATH TMPDIR DEMO_WORLD DEMO_SKIP_BUILD TERM TERMINFO TERMINFO_DIRS
-	'MISE_*' XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME GOPATH GOMODCACHE GOCACHE GOPROXY)
+	'MISE_*' XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
+	GOPATH GOMODCACHE GOCACHE GOPROXY GOTOOLCHAIN GOENV
+	HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy)
 
 # Runs the script $1 again, with the arguments after it, in the same bash
-# holding nothing of its caller's shell but the variables demo_inputs names.
-# Bash takes options (SHELLOPTS, BASHOPTS), functions, GLOBIGNORE and
-# BASH_ENV from the environment, any of which can turn a guard's listing of
-# a folder into nothing. exec keeps the process, so its id marks the shell
-# that's been run again. Written to hold under any options the caller set:
+# holding nothing of its caller's shell but the variables demo_inputs names,
+# tracing still if this run traces. Bash takes options (SHELLOPTS,
+# BASHOPTS), functions, GLOBIGNORE and BASH_ENV from the environment, any of
+# which can turn a guard's listing of a folder into nothing. exec keeps the
+# process, so its id marks the shell that's been run again; a mark this run
+# didn't make is refused. Written to hold under any options the caller set:
 # no process substitution (off in posix mode), no unquoted expansion, no
-# empty array (unbound under nounset in bash 3.2).
+# empty array (unbound under nounset in bash 3.2), and an exec that returns
+# (execfail) ends the script.
 demo_clean_shell() {
-	local names name pattern vars=()
-	if [ "${DEMO_CLEAN_SHELL:-}" = "$$" ]; then
+	local names name pattern vars=() trace=()
+	if [ -n "${DEMO_CLEAN_SHELL+set}" ]; then
+		[ "$DEMO_CLEAN_SHELL" = "$$" ] || {
+			echo "demo/: DEMO_CLEAN_SHELL is set, but not by this run of $1; unset it" >&2
+			exit 1
+		}
 		unset DEMO_CLEAN_SHELL
 		return 0
 	fi
+	case "$-" in
+	*x*) trace=(-x) ;;
+	esac
 	names="$(compgen -e)"
 	while IFS= read -r name; do
 		for pattern in "${demo_inputs[@]}"; do
@@ -44,7 +63,10 @@ demo_clean_shell() {
 			esac
 		done
 	done <<<"$names"
-	exec /usr/bin/env -i ${vars[@]+"${vars[@]}"} DEMO_CLEAN_SHELL="$$" "$BASH" --noprofile --norc "$@"
+	exec /usr/bin/env -i ${vars[@]+"${vars[@]}"} DEMO_CLEAN_SHELL="$$" \
+		"$BASH" --noprofile --norc ${trace[@]+"${trace[@]}"} "$@"
+	echo "demo/: can't run $1 again in a clean shell" >&2
+	exit 1
 }
 
 # The tapes' world. A world is named by its physical path, as git names a
@@ -112,12 +134,12 @@ demo_foreign_entry() {
 	return 1
 }
 
-# Whether the folder $1 holds nothing, or nothing but a Finder's .DS_Store.
-# A folder it can't list isn't empty.
+# Whether the folder $1 holds nothing, or nothing but a Finder's .DS_Store,
+# a file and not a link. A folder it can't list isn't empty.
 demo_is_empty() {
 	local names
 	names="$(demo_list "$1")" || return 1
-	[ -z "$names" ] || [ "$names" = .DS_Store ]
+	[ -z "$names" ] || { [ "$names" = .DS_Store ] && [ -f "$1/.DS_Store" ] && [ ! -L "$1/.DS_Store" ]; }
 }
 
 # Turns off the demo's TERRACE_DEMO_* switches in this shell.

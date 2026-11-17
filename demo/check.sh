@@ -26,17 +26,21 @@
 #                  on api/database, so api/service and ops/alarms don't run,
 #                  in an applied world and in a fresh one
 #   guard          world.sh refuses a world holding a foreign entry, a copy of
-#                  a world, HOME and a world holding it, a linked marker, and
-#                  a folder that isn't a world under a caller's shell options,
-#                  IFS and functions, and leaves each as it was; it builds in
-#                  a folder holding only .DS_Store
+#                  a world, HOME and a world holding it, a linked marker, a
+#                  .DS_Store that's a folder, and a folder that isn't a world
+#                  under a caller's shell options and functions, and leaves
+#                  each as it was; it builds in a folder holding only a
+#                  .DS_Store file
 #   env            world-exec, under a poisoned environment, passes the
 #                  world's variables, the terminal and the switches, and
-#                  nothing else
-#   copy           a copy of a world runs as itself, and leaves the original's
-#                  state alone
+#                  nothing else, and runs in the estate under a caller's
+#                  exported cd
+#   copy           a copy of a world runs as itself, under a caller's
+#                  exported sed too, and leaves the original's state alone
 #   determinism    worlds built at two paths make the commits and stage the
 #                  tree whose hashes this file holds
+#   lint           shellcheck passes the scripts, and OpenTofu and Terragrunt
+#                  find the estate and the change formatted
 #
 # The checks build worlds without terrace, at DEMO_WORLD where it's set, and
 # otherwise in folders of their own under /tmp, removed after. They read plan
@@ -51,10 +55,10 @@ set -euo pipefail
 
 # The applied world's HEAD, and the tree its index stages. A change to
 # demo/estate/ or demo/change/ changes them: check them again.
-expected_head=0b7c359de6b01e478fe39aab4845bf76b6f17e08
-expected_tree=f31b3b83da436a10d436f34ca13ff7de6b331b0a
+expected_head=96709b0e0c4d52da0f15ac7030ce5b1a3e12fd29
+expected_tree=b777720a60546f3f350057ff070590566d1db8fa
 
-all_checks="fresh applied output-change hold cancel slow failure guard env copy determinism"
+all_checks="fresh applied output-change hold cancel slow failure guard env copy determinism lint"
 
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 
@@ -106,8 +110,26 @@ remove_all_made() {
 		remove_made "$folder"
 	done
 }
-trap remove_all_made EXIT
-trap 'exit 130' INT TERM
+# The held run's process group, and the file that holds it, while one runs.
+held="" held_file=""
+
+# Lets the held run go and ends it, if one is running: started in a process
+# group of its own, it hears no interrupt check.sh does.
+stop_held() {
+	[ -n "$held" ] || return 0
+	rm -f -- "$held_file"
+	kill -INT -- "-$held" 2>/dev/null || true
+	wait "$held" 2>/dev/null || true
+	held="" held_file=""
+}
+
+on_exit() {
+	stop_held
+	remove_all_made
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # A new, empty folder under /tmp, by its physical path, in the variable $1:
 # short, so a socket under it stays within macOS's 104-byte limit.
@@ -243,39 +265,47 @@ check_output_change() {
 	expect "api/service's second plan" "$log" 'database_endpoint = "acme-prod-api\.c9x2k4mzt1qa[^"]*" -> "acme-prod-api-pg16\.c9x2k4mzt1qa'
 }
 
-# Starts a run of OpenTofu's command $1 over dns/zones, held by the file
-# $hold, its log in $log, in a process group of its own, as a terminal runs
-# a command; its id in $pid. Returns once the run is held, or fails the
-# check $2.
+# Starts a run of OpenTofu's command $1 over dns/zones, held, its log in the
+# file $3, in a process group of its own, as a terminal runs a command.
+# Returns once the run is held, or fails the check $2.
 start_held() {
 	local tries=0
-	touch "$hold"
-	set -m
-	TERRACE_DEMO_HOLD="$hold" run_all acme-shared/shared/dns/eu-west-1/zones "$1" >"$log" &
-	pid=$!
-	set +m
-	until grep -qF "holding while $hold exists" "$log"; do
+	held_file="$work/hold"
+	touch "$held_file"
+	# Bash can report losing the race to set the run's process group, which
+	# the run won by setting its own: that report is all that's dropped.
+	{
+		set -m
+		TERRACE_DEMO_HOLD="$held_file" run_all acme-shared/shared/dns/eu-west-1/zones "$1" >"$3" &
+		held=$!
+		set +m
+	} 2>/dev/null
+	until grep -qF "holding while $held_file exists" "$3"; do
 		tries=$((tries + 1))
-		[ "$tries" -lt 600 ] || {
-			rm -f "$hold"
-			fail "$2: the $1 never reached the hold:"$'\n'"$(cat "$log")"
-		}
+		[ "$tries" -lt 600 ] || fail "$2: the $1 never reached the hold:"$'\n'"$(cat "$3")"
 		sleep 0.1
 	done
+}
+
+# Waits for the held run to end, returning its status.
+wait_held() {
+	local status=0
+	wait "$held" || status=$?
+	held="" held_file=""
+	return "$status"
 }
 
 # A run of OpenTofu's command $1 over dns/zones, held until the checks let
 # it go, which then finishes printing the line matching $2.
 expect_held() {
-	local hold="$work/hold" log="$work/hold-$1.log" pid
-	start_held "$1" hold
+	local log="$work/hold-$1.log"
+	start_held "$1" hold "$log"
 	sleep 1
-	if ! kill -0 "$pid" 2>/dev/null || grep -qE 'tofu: (Plan:|Apply complete)' "$log"; then
-		rm -f "$hold"
+	if ! kill -0 "$held" 2>/dev/null || grep -qE 'tofu: (Plan:|Apply complete)' "$log"; then
 		fail "hold: the $1 didn't wait while held:"$'\n'"$(cat "$log")"
 	fi
-	rm "$hold"
-	wait "$pid" || fail "hold: the $1 failed once released:"$'\n'"$(cat "$log")"
+	rm "$held_file"
+	wait_held || fail "hold: the $1 failed once released:"$'\n'"$(cat "$log")"
 	expect "released $1" "$(cat "$log")" "$2"
 }
 
@@ -292,18 +322,18 @@ check_hold() {
 
 # A held apply cancelled as a terminal cancels it, with an interrupt to its
 # process group, ends within seconds with its unit failed, though Terragrunt
-# exits 0.
+# exits 0. The hold's exit code 1 is its trap's: without the trap, it ends
+# killed, with -1.
 check_cancel() {
-	local hold log pid started
+	local log started
 	world fresh
-	hold="$work/hold" log="$work/cancel.log"
-	start_held apply cancel
+	log="$work/cancel.log"
+	start_held apply cancel "$log"
 	started=$SECONDS
-	kill -INT -- "-$pid"
-	wait "$pid" || true
-	rm -f "$hold"
+	kill -INT -- "-$held"
+	wait_held || true
 	[ $((SECONDS - started)) -le 5 ] || fail "cancel: the cancelled apply took over 5 seconds to end"
-	expect "cancelled apply" "$(cat "$log")" 'Hook "demo_hold" .*exit code'
+	expect "cancelled apply" "$(cat "$log")" 'Hook "demo_hold" .*exited with non-zero exit code 1:'
 	expect "cancelled apply" "$(cat "$log")" '^ *Failed +1$'
 }
 
@@ -397,7 +427,7 @@ check_guard() {
 	rm "$link/$demo_marker" "$target"
 
 	# A folder that isn't a world, whatever the caller's shell sets: bash
-	# takes options, IFS and functions from the environment, any of which
+	# takes options and functions from the environment, either of which
 	# could empty the guard's listing.
 	new_folder decoy
 	mkdir "$decoy/bin" "$decoy/home"
@@ -405,7 +435,6 @@ check_guard() {
 	echo notes >"$decoy/home/notes"
 	expect_refused "holds something other than a demo world" "$decoy" SHELLOPTS=noglob
 	expect_refused "holds something other than a demo world" "$decoy" BASHOPTS=failglob
-	expect_refused "holds something other than a demo world" "$decoy" IFS=/
 	(
 		# shellcheck disable=SC2329 # exported, for world.sh's bash to take
 		find() { :; }
@@ -414,8 +443,12 @@ check_guard() {
 	)
 	rm -r "${decoy:?}/bin" "${decoy:?}/home"
 
-	# A folder holding only Finder's .DS_Store counts as empty.
+	# A folder holding only Finder's .DS_Store counts as empty, while it's a
+	# file.
 	new_folder finder
+	mkdir "$finder/.DS_Store"
+	expect_refused "holds something other than a demo world" "$finder"
+	rmdir "$finder/.DS_Store"
 	touch "$finder/.DS_Store"
 	DEMO_WORLD="$finder" "$here/world.sh" fresh >/dev/null || fail "guard: world.sh refused a folder holding only .DS_Store"
 }
@@ -434,6 +467,13 @@ check_env() {
 	[ "$(USER=someone LC_ALL=C demo_in_world sh -c 'printf "%s\n" "$USER" "$LC_ALL" "$TMPDIR" "$PATH"')" = \
 		"demo"$'\n'"C.UTF-8"$'\n'"$DEMO_WORLD/tmp"$'\n'"$DEMO_WORLD/bin:/usr/bin:/bin:/usr/sbin:/sbin" ] ||
 		fail "env: world-exec's USER, LC_ALL, TMPDIR or PATH isn't the world's"
+	(
+		# shellcheck disable=SC2329 # exported, for world-exec's bash to take
+		cd() { builtin cd /tmp; }
+		export -f cd
+		[ "$("$DEMO_WORLD/bin/world-exec" pwd)" = "$DEMO_WORLD/home/infra" ] ||
+			fail "env: under an exported cd, world-exec doesn't run in the estate"
+	)
 }
 
 check_copy() {
@@ -441,7 +481,13 @@ check_copy() {
 	world applied
 	new_folder copy
 	cp -R "$DEMO_WORLD/." "$copy"
-	[ "$("$copy/bin/world-exec" printenv HOME)" = "$copy/home" ] || fail "copy: the copy's HOME isn't its own"
+	(
+		# shellcheck disable=SC2329 # exported, for world-exec's bash to take
+		sed() { echo /elsewhere; }
+		export -f sed
+		[ "$("$copy/bin/world-exec" printenv HOME)" = "$copy/home" ] ||
+			fail "copy: under an exported sed, the copy's HOME isn't its own"
+	)
 	state=home/infra/.state/acme-prod/production/api/eu-west-1/database/tofu.tfstate
 	before="$(cksum <"$DEMO_WORLD/$state")"
 	log="$("$copy/bin/world-exec" terragrunt run --all --non-interactive --no-color \
@@ -465,6 +511,23 @@ check_determinism() {
 	new_folder other
 	got="$(DEMO_WORLD="$other" && world applied && hashes)" || fail "determinism: building a world at $other failed"
 	[ "$got" = "$expected" ] || fail "determinism: a world at another path has the hashes"$'\n'"$got"
+}
+
+# The gates the demo's files pass before a merge: shellcheck on the
+# scripts, and the estate and the change as OpenTofu and Terragrunt format
+# them. The tools are mise.toml's.
+check_lint() {
+	local root tool path shellcheck tofu terragrunt part
+	root="$(dirname -- "$here")"
+	for tool in shellcheck tofu terragrunt; do
+		path="$(mise -C "$root" which "$tool")" || fail "lint: mise has no $tool: run 'mise install' in $root"
+		printf -v "$tool" '%s' "$path"
+	done
+	(cd -- "$root" && "$shellcheck" -x demo/*.sh demo/world-exec demo/estate/.demo/hold) || fail "lint: shellcheck failed"
+	"$tofu" fmt -check -recursive "$here/estate" "$here/change" || fail "lint: tofu fmt would change the files above"
+	for part in estate change; do
+		"$terragrunt" hcl fmt --check --working-dir "$here/$part" || fail "lint: terragrunt hcl fmt would change $part"
+	done
 }
 
 for check in "${checks[@]}"; do

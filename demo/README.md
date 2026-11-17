@@ -22,14 +22,18 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
   folder: record the art at the default. `env.sh` owns the default and how it's resolved, and
   refuses a `DEMO_WORLD` that's set but empty. Keep a world's path short: macOS limits a socket's
   path to 104 bytes, and a socket under the world's `tmp/` must fit.
-- **A clean shell:** every script in `demo/` first runs itself again (`exec env -i`) in the same
-  bash, holding none of its caller's shell: no options (`SHELLOPTS`, `BASHOPTS`), `IFS`,
-  `GLOBIGNORE`, `CDPATH`, `BASH_ENV`, `ENV` or functions, any of which could change what a guard
-  sees. Of the caller's environment it takes only `HOME`, `PATH`, `TMPDIR`, `DEMO_WORLD`,
-  `DEMO_SKIP_BUILD`, the terminal (`TERM`, `TERMINFO`, `TERMINFO_DIRS`), and what finds the
-  build's tools: `MISE_*`, the `XDG_*_HOME` folders mise keeps its tools and trust in, and Go's
-  `GOPATH`, `GOMODCACHE`, `GOCACHE` and `GOPROXY`. `env.sh`'s `demo_inputs` holds the list;
-  `world-exec`, with no `env.sh` in a world, does the same with its own.
+- **A clean shell:** every script in `demo/` that runs, rather than being sourced as `profile.sh`
+  is, first runs itself again (`exec env -i`) in the same bash, holding none of its caller's
+  shell: no options (`SHELLOPTS`, `BASHOPTS`), `GLOBIGNORE`, `CDPATH`, `BASH_ENV`, `ENV` or
+  functions, any of which could change what a guard sees. Of the caller's environment it takes
+  only `HOME`, `PATH`, `TMPDIR`, `DEMO_WORLD`, `DEMO_SKIP_BUILD`, the terminal (`TERM`,
+  `TERMINFO`, `TERMINFO_DIRS`), and what the build needs to find its tools and fetch modules:
+  `MISE_*`, the `XDG_*_HOME` folders mise keeps its tools and trust in, Go's `GOPATH`,
+  `GOMODCACHE`, `GOCACHE`, `GOPROXY`, `GOTOOLCHAIN` and `GOENV`, and the HTTP proxy variables;
+  never `GOFLAGS`. `env.sh`'s `demo_inputs` holds the list; `world-exec`, with no `env.sh` in a
+  world, does the same with its own. A run that can't run again (an `exec` that returns), a
+  `DEMO_CLEAN_SHELL` it didn't set, or a function in the clean shell stops the script; a run
+  under `bash -x` traces on.
 - **The guard:** `world.sh` empties a world before it builds, so it refuses a folder that holds
   anything but one:
   - a folder of another user's; the user's home, the checkout, and any folder holding either,
@@ -39,7 +43,7 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
   - a folder holding anything a world doesn't make: `.terrace-demo-world`, `.DS_Store` (which
     Finder writes), `applied.log`, `bin`, `check`, `env`, `gitconfig`, `home` and `tmp`. `find`
     lists it, never a glob; a folder `find` can't list, or holding a name with a newline, is
-    refused. A folder holding only `.DS_Store` counts as empty.
+    refused. A folder holding only a `.DS_Store` file, not a link or a folder, counts as empty.
   - a path with a newline or a colon in it, and a run from a shell inside a world
 
   It checks the tool versions and the terrace build before deleting anything, marks the world
@@ -52,14 +56,17 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
   (`GIT_CONFIG_GLOBAL`, with `GIT_CONFIG_NOSYSTEM=1` and `GIT_ATTR_NOSYSTEM=1`), the estate's repo
   has no template, so no system hook runs on its commits, and every commit is dated, so every hash
   is the same on every build. The estate is the checkout's index: `git checkout-index` writes
-  `demo/estate/` and `demo/change/` as they're staged, by a git reading none of the user's
-  config, so an edit reaches the world once it's `git add`ed, and not before.
+  `demo/estate/` and `demo/change/` as they're staged, by a git reading none of the user's or
+  the system's config, so an edit reaches the world once it's `git add`ed, and not before. It
+  still reads the checkout's own `.git/config` and `.gitattributes`, so a filter or an eol rule
+  set there would reach the world's files.
 - **Tools:** `bin/` holds links to the Terragrunt and OpenTofu that the repository's `mise.toml`
   pins, which `world.sh` checks by their `--version`, since a `mise.local.toml` or a
   `MISE_*_VERSION` can override a pin; git's own binary (`git --exec-path`), never a mise or asdf
-  shim, checked by a `git --version` in the world; and terrace, built from the checkout with
-  `-trimpath -buildvcs=false -tags demo` at version 0.1.0, which `world.sh` checks with
-  `world-exec terrace --version`. Terragrunt runs OpenTofu (`TG_TF_PATH=tofu`).
+  shim; and terrace, built from the checkout with `-trimpath -buildvcs=false -tags demo` at
+  version 0.1.0. Before the old world goes, `world.sh` checks that git and terrace run with an
+  empty environment (`env -i PATH=/usr/bin:/bin`), as they will in the world, and that terrace
+  reports 0.1.0. Terragrunt runs OpenTofu (`TG_TF_PATH=tofu`).
   `DEMO_SKIP_BUILD=1` builds the world without terrace.
 - **The cloud:** `home/.aws/config` holds an `acme` SSO session at AWS's documentation start URL
   and the profiles the tiers name, one for plans, applies and the delete sign-in in each account.
@@ -116,7 +123,7 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
   shows them, unless it runs with `--log-level warn`, which drops every other INFO line too.
 - **Cancelling a held run,** as Terragrunt 1.1.6 does it: an interrupt to the run's process
   group, as a terminal's Ctrl-C sends, ends a held unit at once; an interrupt to Terragrunt
-  alone ends it only after 15 to 30 seconds. Either way the unit fails (`Hook "demo_hold" …
+  alone ends it only 15 seconds later. Either way the unit fails (`Hook "demo_hold" …
   exited with non-zero exit code`), and Terragrunt exits 0 with `Failed 1` in its run summary. So
   terrace's tests cancel a run through its process group, and never take Terragrunt's exit 0
   after a signal as success.
@@ -199,11 +206,12 @@ Terragrunt logs a warning for each unit planned against them.
 
 ## Checking the world
 
-`check.sh` checks the world with the real tools. There's no CI: run it before a merge that touches
-`demo/`, under Apple's `/bin/bash` 3.2 and a current bash, and with the network cut off
+`check.sh` checks the world with the real tools, and its `lint` check runs the demo's gates. There's
+no CI: before a merge that touches `demo/`, run it under a current bash (`demo/check.sh`), under
+Apple's bash 3.2 (`PATH=/bin:$PATH demo/check.sh`, so every script it runs is 3.2 too, where
+`/bin/bash demo/check.sh` makes only `check.sh` itself 3.2), and with the network cut off
 (`sandbox-exec -p '(version 1)(allow default)(deny network*)' demo/check.sh`), so a check that
-reaches it fails. It names every check it's given before building
-anything, builds its worlds without terrace in folders of its own under `/tmp`, and removes them
+reaches it fails. It names every check it's given before building anything, builds its worlds without terrace in folders of its own under `/tmp`, and removes them
 after: whole only while they hold a world it made and nothing else. `DEMO_WORLD` names the world
 to use instead. It reads plan JSON with jq.
 - **fresh:** the estate plans, its dependents against mock outputs.
@@ -218,22 +226,27 @@ to use instead. It reads plan JSON with jq.
 - **hold:** with `TERRACE_DEMO_HOLD` naming a file, a plan and an apply wait while the file exists
   and finish once it's gone; a relative path fails the plan.
 - **cancel:** a held apply, interrupted through its process group, ends within 5 seconds with its
-  unit failed.
+  unit failed, the hold exiting 1 from its trap. A held run still going when `check.sh` exits, or
+  is interrupted, is let go and ended.
 - **slow:** `TERRACE_DEMO_SLOW=3` makes a plan take 3 seconds or more, through its hook.
 - **failure:** `TERRACE_DEMO_FAIL=1` fails an apply of acme-prod/production on api/database,
   naming the `aws rds create-db-instance` call, and api/service and ops/alarms don't run, applied
   and fresh.
 - **guard:** `world.sh` refuses, each for its own reason, a world holding a foreign entry, a copy
   of a world, a world holding `HOME`, `HOME` itself, a marker linked to a file naming its folder,
-  and a folder that isn't a world under a caller's `SHELLOPTS=noglob`, `BASHOPTS=failglob`, odd
-  `IFS` and exported `find` function; each folder, and the linked file, unchanged by checksum. A
-  folder holding only `.DS_Store` builds.
+  a `.DS_Store` that's a folder, and a folder that isn't a world under a caller's
+  `SHELLOPTS=noglob`, `BASHOPTS=failglob` and exported `find` function; each folder, and the
+  linked file, unchanged by checksum. A folder holding only a `.DS_Store` file builds.
 - **env:** under an environment poisoned with credentials, caches, tracing, a locale, a login and
-  shell options, `world-exec` passes exactly the world's variables, the terminal's and the switch.
-- **copy:** a copy of a world runs as itself, and its apply leaves the original's state alone.
+  shell options, `world-exec` passes exactly the world's variables, the terminal's and the switch,
+  and under an exported `cd` it still runs in the estate.
+- **copy:** a copy of a world runs as itself, under an exported `sed` too, and its apply leaves
+  the original's state alone.
 - **determinism:** worlds built at two paths make the commit and stage the tree whose hashes
   `check.sh` holds, so every build makes the same world. A change to `demo/estate/` or
   `demo/change/` changes them.
+- **lint:** shellcheck passes `demo/*.sh`, `world-exec` and `.demo/hold`, and `tofu fmt -check`
+  and `terragrunt hcl fmt --check` pass the estate and the change, all at `mise.toml`'s versions.
 
 ## The look
 

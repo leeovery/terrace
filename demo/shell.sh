@@ -8,6 +8,10 @@
 # which on a Mac is Apple's bash 3.2.
 # shellcheck source=demo/env.sh
 source "$(dirname -- "$0")/env.sh" || exit 1
+if shopt -qo posix; then
+	echo "demo/shell.sh: run it with bash: an interactive posix shell ignores --rcfile" >&2
+	exit 1
+fi
 demo_clean_shell "$0" "$@"
 set -euo pipefail
 

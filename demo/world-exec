@@ -24,12 +24,28 @@ keep_callers() {
 }
 
 # Runs again first in the same bash holding none of the caller's shell, as
-# demo/env.sh's demo_clean_shell does, since a world holds no env.sh.
-if [ "${DEMO_CLEAN_SHELL:-}" != "$$" ]; then
-	vars=()
+# demo/env.sh's demo_clean_shell does, since a world holds no env.sh: a mark
+# this run didn't make, an exec that returns, or a function besides this
+# file's own in the clean shell ends it.
+if [ -z "${DEMO_CLEAN_SHELL+set}" ]; then
+	vars=() trace=()
 	keep_callers
-	exec /usr/bin/env -i ${vars[@]+"${vars[@]}"} PATH=/usr/bin:/bin DEMO_CLEAN_SHELL="$$" "$BASH" --noprofile --norc "$0" "$@"
+	case "$-" in
+	*x*) trace=(-x) ;;
+	esac
+	exec /usr/bin/env -i ${vars[@]+"${vars[@]}"} PATH=/usr/bin:/bin DEMO_CLEAN_SHELL="$$" \
+		"$BASH" --noprofile --norc ${trace[@]+"${trace[@]}"} "$0" "$@"
+	echo "world-exec: can't run again in a clean shell" >&2
+	exit 1
 fi
+[ "$DEMO_CLEAN_SHELL" = "$$" ] || {
+	echo "world-exec: DEMO_CLEAN_SHELL is set, but not by this run; unset it" >&2
+	exit 1
+}
+[ "$(declare -F)" = "declare -f keep_callers" ] || {
+	echo "world-exec: the clean shell holds functions it shouldn't" >&2
+	exit 1
+}
 unset DEMO_CLEAN_SHELL
 set -euo pipefail
 
