@@ -2,55 +2,80 @@ package account
 
 import (
 	"fmt"
-	"regexp"
-	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclparse"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/leeovery/terrace/internal/hcldiag"
 )
 
-var accountID = regexp.MustCompile(`^[0-9]{12}$`)
+// guardSource is a guard file to read an ID from.
+type guardSource struct {
+	// Name is the file's name in diagnostics, its path from the root.
+	Name      string
+	Src       []byte
+	Attribute AttributePath
+}
 
-// readID is the account ID in src, the guard file named file, at attribute,
-// a dotted path: the blocks it names, then the attribute in them. The value
-// must be a literal string of 12 digits.
-func readID(parser *hclparse.Parser, src []byte, file, attribute string) (ID, hcl.Diagnostics) {
-	f, diags := parser.ParseHCL(src, file)
+// readID is the account ID in g at its attribute, a literal string of 12
+// digits. With any error among the diagnostics, there's no ID.
+func readID(parser *hclparse.Parser, g guardSource) (ID, hcl.Diagnostics) {
+	f, diags := parser.ParseHCL(g.Src, g.Name)
 	if diags.HasErrors() {
 		return "", diags
 	}
-	attr, diags := findAttribute(f.Body, file, attribute)
-	if attr == nil {
+	attr, attrDiags := findAttribute(f.Body, g)
+	diags = append(diags, attrDiags...)
+	if attr == nil || diags.HasErrors() {
 		return "", diags
 	}
 	value, valueDiags := attr.Expr.Value(nil)
 	if valueDiags.HasErrors() || !value.IsWhollyKnown() {
-		return "", append(diags, hcldiag.At(attr.Expr.Range(), "Unreadable account ID",
-			fmt.Sprintf("terrace reads %s as a literal string of 12 digits, and can't evaluate this expression without its context.", attribute)))
+		return "", append(diags, hcldiag.At(attr.Expr.Range(), hcldiag.Message{
+			Summary: "Unreadable account ID",
+			Detail:  fmt.Sprintf("terrace reads %s as a literal string of 12 digits, and can't evaluate this expression without its context.", g.Attribute),
+		}))
 	}
-	if value.IsNull() || value.Type() != cty.String || !accountID.MatchString(value.AsString()) {
-		return "", append(diags, hcldiag.At(attr.Expr.Range(), "Invalid account ID",
-			fmt.Sprintf("%s must be a string of 12 digits, such as \"111122223333\".", attribute)))
+	if !stringLiteral(attr.Expr) || value.IsNull() || value.Type() != cty.String {
+		return "", append(diags, invalidID(attr, g.Attribute))
 	}
-	return ID(value.AsString()), diags
+	id, err := ParseID(value.AsString())
+	if err != nil {
+		return "", append(diags, invalidID(attr, g.Attribute))
+	}
+	return id, diags
 }
 
-// findAttribute is the attribute at the dotted path in body, nil where
-// there's none, or more than one.
-func findAttribute(body hcl.Body, file, attribute string) (*hcl.Attribute, hcl.Diagnostics) {
-	names := strings.Split(attribute, ".")
+// stringLiteral reports whether expr is a string written out, with no
+// interpolation: an expression that only evaluates to one, such as
+// true ? 1.11122223333e11 : "", isn't.
+func stringLiteral(expr hcl.Expression) bool {
+	tmpl, ok := expr.(*hclsyntax.TemplateExpr)
+	return ok && tmpl.IsStringLiteral()
+}
+
+func invalidID(attr *hcl.Attribute, at AttributePath) *hcl.Diagnostic {
+	return hcldiag.At(attr.Expr.Range(), hcldiag.Message{
+		Summary: "Invalid account ID",
+		Detail:  fmt.Sprintf("%s must be a string of 12 digits, written out, such as \"111122223333\".", at),
+	})
+}
+
+// findAttribute is the attribute at g's path in body, nil where there's
+// none, or more than one.
+func findAttribute(body hcl.Body, g guardSource) (*hcl.Attribute, hcl.Diagnostics) {
+	blockTypes, name := g.Attribute.parts()
 	bodies := []hcl.Body{body}
 	var diags hcl.Diagnostics
-	for _, blockType := range names[:len(names)-1] {
+	for _, blockType := range blockTypes {
 		var blockDiags hcl.Diagnostics
 		bodies, blockDiags = blocks(bodies, blockType)
 		diags = append(diags, blockDiags...)
 	}
 	var found []*hcl.Attribute
-	schema := &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: names[len(names)-1]}}}
+	schema := &hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: name}}}
 	for _, b := range bodies {
 		content, _, contentDiags := b.PartialContent(schema)
 		diags = append(diags, contentDiags...)
@@ -60,13 +85,17 @@ func findAttribute(body hcl.Body, file, attribute string) (*hcl.Attribute, hcl.D
 	}
 	switch len(found) {
 	case 0:
-		return nil, append(diags, hcldiag.At(hcldiag.FileStart(file), "No account ID",
-			fmt.Sprintf("%s holds no %s, where the account guard reads the account ID.", file, attribute)))
+		return nil, append(diags, hcldiag.At(hcldiag.FileStart(g.Name), hcldiag.Message{
+			Summary: "No account ID",
+			Detail:  fmt.Sprintf("%s holds no %s, where the account guard reads the account ID.", g.Name, g.Attribute),
+		}))
 	case 1:
 		return found[0], diags
 	}
-	return nil, append(diags, hcldiag.At(found[1].Range, "Duplicate account ID",
-		fmt.Sprintf("%s is already defined at %s.", attribute, found[0].Range)))
+	return nil, append(diags, hcldiag.At(found[1].Range, hcldiag.Message{
+		Summary: "Duplicate account ID",
+		Detail:  fmt.Sprintf("%s is already defined at %s.", g.Attribute, found[0].Range),
+	}))
 }
 
 // blocks are the bodies of every unlabelled block of blockType in bodies.

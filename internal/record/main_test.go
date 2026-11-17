@@ -34,21 +34,31 @@ func TestMain(m *testing.M) {
 	case "approve":
 		approveFirst(ctx)
 	case "hold":
-		hold()
+		hold(ctx)
 	default:
 		m.Run()
 	}
 }
 
 // again is a command that runs this test binary as another process playing
-// part, with flags of its own.
+// part, with flags of its own and no environment.
 func again(t *testing.T, part string, flags ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^$", "-record.helper=" + part}, flags...)...)
+	cmd := exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^$", "-record.helper=" + part}, flags...)...)
+	cmd.Env = []string{}
+	return cmd
+}
+
+// tool is a tool a run's process starts, which runs a minute unless it's
+// killed, with no environment.
+func tool(ctx context.Context) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/bin/sleep", "60")
+	cmd.Env = []string{}
+	return cmd
 }
 
 // helperStore is the store the helper plays its part in, its clock stopped
@@ -102,14 +112,14 @@ func approveFirst(ctx context.Context) {
 
 // hold plays a run's process: it takes up the lease handed to it as fd 3,
 // starts a tool of its own, says the tool's pid, and waits to be killed.
-func hold() {
+func hold(ctx context.Context) {
 	if _, err := helperStore().Adopt(*helperCode, 3); err != nil {
 		panic(err)
 	}
-	tool := exec.CommandContext(context.Background(), "sleep", "60")
-	if err := tool.Start(); err != nil {
+	started := tool(ctx)
+	if err := started.Start(); err != nil {
 		panic(err)
 	}
-	fmt.Println(tool.Process.Pid)
+	fmt.Println(started.Process.Pid)
 	time.Sleep(time.Minute)
 }

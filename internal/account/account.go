@@ -3,6 +3,7 @@
 package account
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -13,22 +14,6 @@ import (
 	"github.com/leeovery/terrace/internal/regularfile"
 	"github.com/leeovery/terrace/internal/unit"
 )
-
-type (
-	// ID is a cloud account's ID, such as 111122223333.
-	ID string
-	// Name is an account's name: the name of the folder holding its guard
-	// file.
-	Name string
-)
-
-// Guard is the account guard's settings: each unit's expected account ID is
-// read from File, the nearest one above the unit, at Attribute, a dotted
-// path such as locals.account_id.
-type Guard struct {
-	File      string
-	Attribute string
-}
 
 // Account is a folder that holds the guard's file.
 type Account struct {
@@ -60,6 +45,9 @@ func Find(in Input) (map[unit.Path]Account, error) {
 	if in.Guard == nil {
 		return accounts, nil
 	}
+	if in.Guard.File == "" || in.Guard.Attribute.IsZero() {
+		return nil, ErrIncompleteGuard
+	}
 	r := &reader{in: in, parser: hclparse.NewParser(), byDir: map[unit.Path]*Account{}}
 	for _, u := range in.Units {
 		if a := r.nearest(u); a != nil {
@@ -71,6 +59,10 @@ func Find(in Input) (map[unit.Path]Account, error) {
 	}
 	return accounts, nil
 }
+
+// ErrIncompleteGuard is returned for a Guard not made by ParseGuardFile and
+// ParseAttributePath, which has nothing to read.
+var ErrIncompleteGuard = errors.New("the account guard names no file or attribute")
 
 type reader struct {
 	in     Input
@@ -103,9 +95,9 @@ func (r *reader) at(dir unit.Path) *Account {
 // that's there but can't be read is a diagnostic, and still an account, so
 // its units never take one further up.
 func (r *reader) read(dir unit.Path) *Account {
-	file, err := dir.Join(r.in.Guard.File)
+	file, err := dir.Join(string(r.in.Guard.File))
 	if err != nil {
-		r.unreadable(r.in.Guard.File, err)
+		r.unreadable(string(r.in.Guard.File), err)
 		return nil
 	}
 	ok, err := regularfile.Exists(r.in.Root, file.String())
@@ -125,13 +117,15 @@ func (r *reader) read(dir unit.Path) *Account {
 		r.unreadable(file.String(), err)
 		return a
 	}
-	id, diags := readID(r.parser, src, file.String(), r.in.Guard.Attribute)
+	id, diags := readID(r.parser, guardSource{Name: file.String(), Src: src, Attribute: r.in.Guard.Attribute})
 	r.diags = append(r.diags, diags...)
 	a.ID = id
 	return a
 }
 
 func (r *reader) unreadable(file string, err error) {
-	r.diags = append(r.diags, hcldiag.At(hcldiag.FileStart(file), "Unreadable guard file",
-		fmt.Sprintf("terrace can't read %s: %v.", file, err)))
+	r.diags = append(r.diags, hcldiag.At(hcldiag.FileStart(file), hcldiag.Message{
+		Summary: "Unreadable guard file",
+		Detail:  fmt.Sprintf("terrace can't read %s: %v.", file, err),
+	}))
 }

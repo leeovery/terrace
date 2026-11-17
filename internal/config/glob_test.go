@@ -1,7 +1,9 @@
 package config_test
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 )
@@ -14,6 +16,9 @@ func TestGlobMatch(t *testing.T) {
 		want    bool
 	}{
 		{"a plain path matches itself", "legacy/dns", "legacy/dns", true},
+		{"a decomposed name matches a composed glob", "caf\u00e9/**", "cafe\u0301/app", true},
+		{"a composed name matches a decomposed glob", "cafe\u0301/*", "caf\u00e9/app", true},
+		{"a composed name misses another name", "caf\u00e9/*", "cafe/app", false},
 		{"a plain path misses a folder below", "legacy/dns", "legacy/dns/eu-west-1", false},
 		{"a plain path misses a folder above", "legacy/dns", "legacy", false},
 
@@ -94,5 +99,27 @@ func TestParseGlobRefuses(t *testing.T) {
 				t.Errorf("ParseGlob(%q) = %v, want an error", tt.pattern, g)
 			}
 		})
+	}
+}
+
+// Many ** against a deep path take time in proportion to the glob and the
+// path, not exponential in the number of **: a matcher that backtracks
+// takes minutes over this one.
+func TestGlobMatchIsLinearInItsStars(t *testing.T) {
+	g, err := config.ParseGlob(strings.Repeat("**/a/", 12) + "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := path(t, strings.TrimSuffix(strings.Repeat("a/", 60), "/"))
+
+	start := time.Now()
+	matched := g.Match(u)
+	took := time.Since(start)
+
+	if matched {
+		t.Errorf("%s matched %s, which has no b", g, u)
+	}
+	if took > time.Second {
+		t.Errorf("Match took %s, want well under a second", took)
 	}
 }

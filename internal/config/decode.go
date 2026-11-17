@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
@@ -105,8 +104,7 @@ func (d *decoder) single(block, first *hcl.Block) *hcl.Block {
 	if first == nil {
 		return block
 	}
-	d.errorAt(block.DefRange, "Duplicate "+block.Type+" block",
-		fmt.Sprintf("A %s block is already defined at %s; there can be only one.", block.Type, first.DefRange))
+	d.errorAt(block.DefRange, hcldiag.Message{Summary: "Duplicate " + block.Type + " block", Detail: fmt.Sprintf("A %s block is already defined at %s; there can be only one.", block.Type, first.DefRange)})
 	return first
 }
 
@@ -119,13 +117,11 @@ func (d *decoder) tiers(blocks []*hcl.Block, defaults Tier) []Tier {
 		name := TierName(block.Labels[0])
 		switch first, dup := seen[name]; {
 		case name == "":
-			d.errorAt(block.LabelRanges[0], "Invalid tier name", "A tier's name can't be empty.")
+			d.errorAt(block.LabelRanges[0], hcldiag.Message{Summary: "Invalid tier name", Detail: "A tier's name can't be empty."})
 		case name == DefaultTier:
-			d.errorAt(block.LabelRanges[0], "Reserved tier name",
-				fmt.Sprintf("%q names the tier of units that match no tier, which the default block sets.", DefaultTier))
+			d.errorAt(block.LabelRanges[0], hcldiag.Message{Summary: "Reserved tier name", Detail: fmt.Sprintf("%q names the tier of units that match no tier, which the default block sets.", DefaultTier)})
 		case dup:
-			d.errorAt(block.LabelRanges[0], "Duplicate tier",
-				fmt.Sprintf("A tier %q is already defined at %s.", name, first.DefRange))
+			d.errorAt(block.LabelRanges[0], hcldiag.Message{Summary: "Duplicate tier", Detail: fmt.Sprintf("A tier %q is already defined at %s.", name, first.DefRange)})
 		default:
 			seen[name] = block
 		}
@@ -169,8 +165,7 @@ func (d *decoder) level(attr *hcl.Attribute, inherit Level) Level {
 	}
 	l, err := ParseLevel(s)
 	if err != nil {
-		d.errorAt(attr.Expr.Range(), "Invalid "+attr.Name,
-			fmt.Sprintf("%s must be %q, %q or %q, not %q.", attr.Name, LevelAllow, LevelHuman, LevelNever, s))
+		d.errorAt(attr.Expr.Range(), hcldiag.Message{Summary: "Invalid " + attr.Name, Detail: fmt.Sprintf("%s must be %q, %q or %q, not %q.", attr.Name, LevelAllow, LevelHuman, LevelNever, s)})
 		return inherit
 	}
 	return l
@@ -183,8 +178,7 @@ func (d *decoder) expiry(attr *hcl.Attribute, inherit time.Duration) time.Durati
 	}
 	expiry, err := time.ParseDuration(s)
 	if err != nil || expiry <= 0 {
-		d.errorAt(attr.Expr.Range(), "Invalid plan_expiry",
-			fmt.Sprintf("plan_expiry must be a duration above zero, such as \"30m\" or \"2h\", not %q.", s))
+		d.errorAt(attr.Expr.Range(), hcldiag.Message{Summary: "Invalid plan_expiry", Detail: fmt.Sprintf("plan_expiry must be a duration above zero, such as \"30m\" or \"2h\", not %q.", s)})
 		return inherit
 	}
 	return expiry
@@ -193,13 +187,13 @@ func (d *decoder) expiry(attr *hcl.Attribute, inherit time.Duration) time.Durati
 func (d *decoder) globs(attr *hcl.Attribute) []Glob {
 	patterns, ok := decodeValue[[]string](d, attr)
 	if ok && len(patterns) == 0 {
-		d.errorAt(attr.Expr.Range(), "Empty match", "A tier's match must hold at least one glob.")
+		d.errorAt(attr.Expr.Range(), hcldiag.Message{Summary: "Empty match", Detail: "A tier's match must hold at least one glob."})
 	}
 	globs := make([]Glob, 0, len(patterns))
 	for i, p := range patterns {
 		g, err := ParseGlob(p)
 		if err != nil {
-			d.errorAt(elementRange(attr.Expr, i), "Invalid glob", fmt.Sprintf("%q: %v.", p, err))
+			d.errorAt(elementRange(attr.Expr, i), hcldiag.Message{Summary: "Invalid glob", Detail: fmt.Sprintf("%q: %v.", p, err)})
 			continue
 		}
 		globs = append(globs, g)
@@ -212,10 +206,10 @@ func (d *decoder) profile(attr *hcl.Attribute) ProfileTemplate {
 	if !ok {
 		return ""
 	}
-	profile := ProfileTemplate(s)
-	if strings.ContainsAny(strings.ReplaceAll(s, accountPlaceholder, ""), "{}") {
-		d.errorAt(attr.Expr.Range(), "Invalid "+attr.Name,
-			fmt.Sprintf("%s can hold %s and no other braces, not %q.", attr.Name, accountPlaceholder, s))
+	profile, err := ParseProfileTemplate(s)
+	if err != nil {
+		d.errorAt(attr.Expr.Range(), hcldiag.Message{Summary: "Invalid " + attr.Name, Detail: fmt.Sprintf("%s: %v.", attr.Name, err)})
+		return ""
 	}
 	if profile.NeedsAccount() {
 		d.accountProfiles = append(d.accountProfiles, attr)
@@ -227,8 +221,7 @@ func (d *decoder) profile(attr *hcl.Attribute) ProfileTemplate {
 // a config with no account guard, where no unit has an account.
 func (d *decoder) refuseAccountProfiles() {
 	for _, attr := range d.accountProfiles {
-		d.errorAt(attr.Expr.Range(), "Profile needs an account guard",
-			fmt.Sprintf("%s uses %s, the name of the unit's account, but with no account_guard block no unit has one.", attr.Name, accountPlaceholder))
+		d.errorAt(attr.Expr.Range(), hcldiag.Message{Summary: "Profile needs an account guard", Detail: fmt.Sprintf("%s uses %s, the name of the unit's account, but with no account_guard block no unit has one.", attr.Name, accountPlaceholder)})
 	}
 }
 
@@ -236,30 +229,22 @@ func (d *decoder) guard(block *hcl.Block) *account.Guard {
 	content, diags := block.Body.Content(guardSchema)
 	d.diags = append(d.diags, diags...)
 	fileAttr, attributeAttr := content.Attributes["file"], content.Attributes["attribute"]
-	file, ok := decodeValue[string](d, fileAttr)
-	if ok && !plainFileName(file) {
-		d.errorAt(fileAttr.Expr.Range(), "Invalid file",
-			fmt.Sprintf("file must be a file's name, looked for in the folders above each unit, not %q.", file))
-	}
-	attribute, ok := decodeValue[string](d, attributeAttr)
-	if ok && !attributePath(attribute) {
-		d.errorAt(attributeAttr.Expr.Range(), "Invalid attribute",
-			fmt.Sprintf("attribute must be a dotted path of names, such as \"locals.account_id\", not %q.", attribute))
-	}
-	return &account.Guard{File: file, Attribute: attribute}
-}
-
-func plainFileName(s string) bool {
-	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
-}
-
-func attributePath(s string) bool {
-	for name := range strings.SplitSeq(s, ".") {
-		if !hclsyntax.ValidIdentifier(name) {
-			return false
+	var g account.Guard
+	if s, ok := decodeValue[string](d, fileAttr); ok {
+		file, err := account.ParseGuardFile(s)
+		if err != nil {
+			d.errorAt(fileAttr.Expr.Range(), hcldiag.Message{Summary: "Invalid file", Detail: fmt.Sprintf("%v, looked for in the folders above each unit.", err)})
 		}
+		g.File = file
 	}
-	return true
+	if s, ok := decodeValue[string](d, attributeAttr); ok {
+		at, err := account.ParseAttributePath(s)
+		if err != nil {
+			d.errorAt(attributeAttr.Expr.Range(), hcldiag.Message{Summary: "Invalid attribute", Detail: fmt.Sprintf("%v, such as \"locals.account_id\".", err)})
+		}
+		g.Attribute = at
+	}
+	return &g
 }
 
 func (d *decoder) topLevel(attrs hcl.Attributes, cfg *Config) {
@@ -267,8 +252,7 @@ func (d *decoder) topLevel(attrs hcl.Attributes, cfg *Config) {
 	cfg.sourceMap, _ = decodeValue[map[string]string](d, attrs["source_map"])
 	parallelism, ok := decodeValue[int](d, attrs["parallelism"])
 	if ok && parallelism < 1 {
-		d.errorAt(attrs["parallelism"].Expr.Range(), "Invalid parallelism",
-			fmt.Sprintf("parallelism must be a whole number above zero, not %d.", parallelism))
+		d.errorAt(attrs["parallelism"].Expr.Range(), hcldiag.Message{Summary: "Invalid parallelism", Detail: fmt.Sprintf("parallelism must be a whole number above zero, not %d.", parallelism)})
 	}
 	cfg.parallelism = parallelism
 }
@@ -294,6 +278,6 @@ func elementRange(expr hcl.Expression, i int) hcl.Range {
 	return expr.Range()
 }
 
-func (d *decoder) errorAt(subject hcl.Range, summary, detail string) {
-	d.diags = append(d.diags, hcldiag.At(subject, summary, detail))
+func (d *decoder) errorAt(subject hcl.Range, m hcldiag.Message) {
+	d.diags = append(d.diags, hcldiag.At(subject, m))
 }

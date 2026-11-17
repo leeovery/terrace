@@ -68,7 +68,7 @@ func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 	planFile(t, run, 1, api)
 	appendAll(t, run, seam.UnitPlanned{Unit: api, Round: 1}, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
 	approve(t, run, q1)
-	process := exec.CommandContext(t.Context(), "sleep", "60")
+	process := tool(t.Context())
 	handOff(t, process, lease)
 	if got := stateOf(t, run).State; got != seam.StateApplying {
 		t.Fatalf("the run with its process alive is %s, want applying", got)

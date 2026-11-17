@@ -12,7 +12,7 @@ import (
 )
 
 func TestErrorIsAConfigError(t *testing.T) {
-	err := &hcldiag.Error{Diagnostics: hcl.Diagnostics{hcldiag.At(hcldiag.FileStart("terrace.hcl"), "Bad", "Very bad.")}}
+	err := &hcldiag.Error{Diagnostics: hcl.Diagnostics{hcldiag.At(hcldiag.FileStart("terrace.hcl"), hcldiag.Message{Summary: "Bad", Detail: "Very bad."})}}
 
 	if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
 		t.Errorf("kind = %q, want %q", kind, errkind.KindConfig)
@@ -20,7 +20,7 @@ func TestErrorIsAConfigError(t *testing.T) {
 }
 
 func TestWriteTextColoursOnlyWhenAsked(t *testing.T) {
-	err := &hcldiag.Error{Diagnostics: hcl.Diagnostics{hcldiag.At(hcldiag.FileStart("terrace.hcl"), "Bad", "Very bad.")}}
+	err := &hcldiag.Error{Diagnostics: hcl.Diagnostics{hcldiag.At(hcldiag.FileStart("terrace.hcl"), hcldiag.Message{Summary: "Bad", Detail: "Very bad."})}}
 	tests := []struct {
 		name       string
 		colour     hcldiag.Colour

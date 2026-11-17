@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"strings"
 	"testing"
 )
 
@@ -23,7 +22,7 @@ func TestRunRefusesAnUnknownCommand(t *testing.T) {
 
 	code := run(t.Context(), []string{"frobnicate"}, noEnv, &stdout, &stderr)
 
-	if code != 2 || !strings.Contains(stderr.String(), "frobnicate") {
-		t.Errorf("run(frobnicate) = %d, stderr %q; want 2 and an error naming the command", code, stderr.String())
+	if want := "terrace: unknown command \"frobnicate\" for \"terrace\"\n"; code != 2 || stdout.String() != "" || stderr.String() != want {
+		t.Errorf("run(frobnicate) = %d, stdout %q, stderr %q; want 2 and %q", code, stdout.String(), stderr.String(), want)
 	}
 }

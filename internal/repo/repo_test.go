@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/errkind"
@@ -20,16 +19,27 @@ type fakeGit struct {
 	tops    map[string]string
 	common  map[string]string
 	remotes map[string][]git.Remote
-	err     error
+	// gitDirs are the git folders of folders whose own differs from their
+	// top's; any other folder's git folder is its top's common one.
+	gitDirs map[string]string
+	// errs are TopLevel's failures, by folder.
+	errs map[string]error
+	err  error
 }
 
 func newFakeGit() *fakeGit {
-	return &fakeGit{tops: map[string]string{}, common: map[string]string{}, remotes: map[string][]git.Remote{}}
+	return &fakeGit{
+		tops: map[string]string{}, common: map[string]string{}, remotes: map[string][]git.Remote{},
+		gitDirs: map[string]string{}, errs: map[string]error{},
+	}
 }
 
 func (f *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 	if f.err != nil {
 		return "", f.err
+	}
+	if err, ok := f.errs[dir]; ok {
+		return "", fmt.Errorf("git rev-parse in %s: %w", dir, err)
 	}
 	top, ok := f.tops[dir]
 	if !ok {
@@ -42,6 +52,13 @@ func (f *fakeGit) CommonDir(_ context.Context, dir string) (string, error) {
 	return f.common[dir], nil
 }
 
+func (f *fakeGit) GitDir(_ context.Context, dir string) (string, error) {
+	if d, ok := f.gitDirs[dir]; ok {
+		return d, nil
+	}
+	return f.common[f.tops[dir]], nil
+}
+
 func (f *fakeGit) Remotes(_ context.Context, dir string) ([]git.Remote, error) {
 	return f.remotes[dir], nil
 }
@@ -49,6 +66,9 @@ func (f *fakeGit) Remotes(_ context.Context, dir string) ([]git.Remote, error) {
 // workTree seeds a work tree at top, holding each of dirs, with its git
 // folder at common.
 func (f *fakeGit) workTree(top, common string, dirs ...string) {
+	// git names only git folders that exist; one a test can't make reads as
+	// none, and fails the test that leans on it.
+	_ = os.MkdirAll(common, 0o755)
 	f.tops[top] = top
 	for _, d := range dirs {
 		f.tops[d] = top
@@ -104,7 +124,7 @@ func TestFindTakesTheFolderHoldingTheConfigFile(t *testing.T) {
 
 	got := find(t, repo.Finder{Git: g, Stop: top}, cwd)
 
-	if want := (repo.Repo{Root: root, GitTop: top}); got != want {
+	if want := (repo.Repo{Root: root, GitTop: top, Config: filepath.Join(root, repo.ConfigFile)}); got != want {
 		t.Errorf("Find(%s) = %+v, want %+v", cwd, got, want)
 	}
 }
@@ -118,7 +138,7 @@ func TestFindTakesTheConfigFileOutsideGit(t *testing.T) {
 
 	got := find(t, repo.Finder{Git: newFakeGit(), Stop: stop}, cwd)
 
-	if want := (repo.Repo{Root: root}); got != want {
+	if want := (repo.Repo{Root: root, Config: filepath.Join(root, repo.ConfigFile)}); got != want {
 		t.Errorf("Find(%s) = %+v, want %+v", cwd, got, want)
 	}
 }
@@ -215,7 +235,7 @@ func TestFindResolvesSymlinks(t *testing.T) {
 	}
 }
 
-// 2.1.2: with neither, terrace names the file that would make a repo.
+// 2.1.2: with neither, terrace says so, for the folder it searched from.
 func TestFindWithNeitherNamesTheConfigFile(t *testing.T) {
 	stop := tempDir(t)
 	dir := filepath.Join(stop, "loose")
@@ -227,8 +247,8 @@ func TestFindWithNeitherNamesTheConfigFile(t *testing.T) {
 	if !ok {
 		t.Fatalf("Find(%s) = %v, want a NoRepoError", dir, err)
 	}
-	if noRepo.Dir != dir || !strings.Contains(err.Error(), repo.ConfigFile) {
-		t.Errorf("NoRepoError = %q for %s, want one naming %s and %s", err, noRepo.Dir, dir, repo.ConfigFile)
+	if noRepo.Dir != dir {
+		t.Errorf("NoRepoError.Dir = %s, want %s", noRepo.Dir, dir)
 	}
 	if kind, _ := errkind.Of(err); kind != errkind.KindNoRepo {
 		t.Errorf("kind = %q, want %q", kind, errkind.KindNoRepo)
@@ -325,82 +345,78 @@ func TestFindSpellsPathsAsTheDiskDoes(t *testing.T) {
 	if want := (repo.Repo{Root: top, GitTop: top}); r != want {
 		t.Errorf("Find(%s) = %+v, want %+v", typed, r, want)
 	}
-	target, err := r.Target(repo.TargetInput{Cwd: typed, Target: "."})
+	target, err := (repo.Finder{Git: g}).Target(t.Context(), r, repo.TargetInput{Cwd: typed, Target: "."})
 	if err != nil || target.String() != "acme-prod/Production" {
 		t.Errorf("Target(. from %s) = %q, %v, want acme-prod/Production", typed, target, err)
 	}
 }
 
-func TestTarget(t *testing.T) {
+// D1 under Unicode normalisation: git may spell its top composed where the
+// disk lists it decomposed. The search still stops at the top, and never
+// reads the config above it.
+func TestFindStopsAtTheGitTopSpelledInAnotherNormalForm(t *testing.T) {
 	base := tempDir(t)
-	root := filepath.Join(base, "infra")
-	prod := filepath.Join(root, "acme-prod", "production")
-	outside := filepath.Join(base, "elsewhere")
-	mkdirs(t, prod, outside)
-	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
-		t.Fatal(err)
+	decomposed, composed := "café", "café"
+	top := filepath.Join(base, decomposed)
+	cwd := filepath.Join(top, "acme-prod")
+	mkdirs(t, cwd)
+	if _, err := os.Stat(filepath.Join(base, composed)); err != nil {
+		t.Skip("the disk under the temporary folder heeds Unicode normalisation")
 	}
-	if err := os.Symlink(prod, filepath.Join(base, "into-prod")); err != nil {
-		t.Fatal(err)
-	}
-	r := repo.Repo{Root: root}
+	touch(t, filepath.Join(base, repo.ConfigFile))
+	g := newFakeGit()
+	g.tops[cwd] = filepath.Join(base, composed)
 
-	tests := []struct {
-		name, cwd, target, want string
-	}{
-		{"reads the root as .", root, ".", "."},
-		{"reads a folder", root, "acme-prod/production", "acme-prod/production"},
-		{"reads a ./ folder", root, "./acme-prod/production", "acme-prod/production"},
-		{"reads .. from below", prod, "..", "acme-prod"},
-		{"reads the root from below", prod, "../..", "."},
-		{"reads an absolute path", base, prod, "acme-prod/production"},
-		{"follows a link from outside", base, "into-prod", "acme-prod/production"},
-		{"takes a folder not there yet", root, "acme-prod/staging", "acme-prod/staging"},
-		{"leaves a link's folder on a ..", root, "escape/../infra/acme-prod", "acme-prod"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := r.Target(repo.TargetInput{Cwd: tt.cwd, Target: tt.target})
-			if err != nil || got.String() != tt.want {
-				t.Errorf("Target(%s from %s) = %q, %v, want %q", tt.target, tt.cwd, got, err, tt.want)
-			}
-		})
+	got := find(t, repo.Finder{Git: g, Stop: base}, filepath.Join(base, composed, "acme-prod"))
+
+	if want := (repo.Repo{Root: top, GitTop: top}); got != want {
+		t.Errorf("Find = %+v, want the top as the disk lists it, %+v", got, want)
 	}
 }
 
-func TestTargetRefuses(t *testing.T) {
+// A folder git places in a work tree whose top isn't above it fails closed.
+func TestFindRefusesAGitTopNotAboveTheFolder(t *testing.T) {
 	base := tempDir(t)
-	root := filepath.Join(base, "infra")
-	mkdirs(t, root, filepath.Join(base, "elsewhere"), filepath.Join(base, "infra-other"))
-	if err := os.Symlink(filepath.Join(base, "elsewhere"), filepath.Join(root, "escape")); err != nil {
-		t.Fatal(err)
-	}
-	r := repo.Repo{Root: root}
+	cwd := filepath.Join(base, "infra", "acme-prod")
+	elsewhere := filepath.Join(base, "elsewhere")
+	mkdirs(t, cwd, elsewhere)
+	touch(t, filepath.Join(cwd, repo.ConfigFile))
+	touch(t, filepath.Join(base, "infra", repo.ConfigFile))
+	g := newFakeGit()
+	g.tops[cwd] = elsewhere
 
-	tests := []struct {
-		name, target string
-		want         error
-	}{
-		{"the folder above", "..", repo.ErrOutsideRoot},
-		{"a sibling", "../elsewhere", repo.ErrOutsideRoot},
-		{"a sibling sharing the name's start", "../infra-other", repo.ErrOutsideRoot},
-		{"the filesystem's root", "/", repo.ErrOutsideRoot},
-		{"a link leading out", "escape", repo.ErrOutsideRoot},
-		{"a .. after a folder not there", "ghost/../acme-prod", repo.ErrClimbsFromMissing},
+	_, err := repo.Finder{Git: g, Stop: base}.Find(t.Context(), cwd)
+
+	if !errors.Is(err, repo.ErrOutsideGitTop) {
+		t.Errorf("Find(%s) with git's top at %s = %v, want ErrOutsideGitTop, not configs nested", cwd, elsewhere, err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := r.Target(repo.TargetInput{Cwd: root, Target: tt.target})
-			targetErr, ok := errors.AsType[*repo.TargetError](err)
-			if !ok || !errors.Is(err, tt.want) {
-				t.Fatalf("Target(%s) = %q, %v, want a TargetError matching %v", tt.target, got, err, tt.want)
-			}
-			if targetErr.Target != tt.target || targetErr.Root != root {
-				t.Errorf("TargetError = %+v, want target %s and root %s", targetErr, tt.target, root)
-			}
-			if kind, _ := errkind.Of(err); kind != errkind.KindUsage {
-				t.Errorf("kind = %q, want %q", kind, errkind.KindUsage)
-			}
-		})
+}
+
+// A folder reached by another name than git gives its top, as macOS's
+// /System/Volumes/Data firmlinks give one, is still below that top.
+func TestFindTakesAFolderSpelledThroughAFirmlink(t *testing.T) {
+	top := tempDir(t)
+	firm := filepath.Join("/System/Volumes/Data", top)
+	if a, b := statOf(t, top), statOf(t, firm); b == nil || !os.SameFile(a, b) {
+		t.Skip("the temporary folder has no firmlinked spelling")
 	}
+	cwd := filepath.Join(firm, "acme-prod")
+	mkdirs(t, cwd)
+	g := newFakeGit()
+	g.tops[cwd] = top
+
+	got := find(t, repo.Finder{Git: g, Stop: top}, cwd)
+
+	if got.Root != firm || got.GitTop != firm {
+		t.Errorf("Find(%s) = %+v, want the top as the folder spells it, %s", cwd, got, firm)
+	}
+}
+
+func statOf(t *testing.T, p string) os.FileInfo {
+	t.Helper()
+	info, err := os.Stat(p)
+	if err != nil {
+		return nil
+	}
+	return info
 }

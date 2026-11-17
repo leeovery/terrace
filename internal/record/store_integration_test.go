@@ -26,7 +26,7 @@ func realGit(t *testing.T) (git.Client, []string) {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1"}
-	return git.Client{Runner: runner.Exec{Env: env}}, env
+	return git.Client{Runner: runner.Exec{}, Environ: env}, env
 }
 
 func gitIn(t *testing.T, env []string, dir string, args ...string) {

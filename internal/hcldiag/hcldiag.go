@@ -59,9 +59,16 @@ func (e *Error) WriteText(w io.Writer, opts TextOptions) error {
 	return hcl.NewDiagnosticTextWriter(w, e.Files, opts.Width, opts.Colour == ColourANSI).WriteDiagnostics(e.Diagnostics)
 }
 
-// At is an error diagnostic at subject.
-func At(subject hcl.Range, summary, detail string) *hcl.Diagnostic {
-	return &hcl.Diagnostic{Severity: hcl.DiagError, Summary: summary, Detail: detail, Subject: &subject}
+// Message is what a diagnostic says: a short summary, and the detail that
+// says what to do.
+type Message struct {
+	Summary string
+	Detail  string
+}
+
+// At is an error diagnostic saying m at subject.
+func At(subject hcl.Range, m Message) *hcl.Diagnostic {
+	return &hcl.Diagnostic{Severity: hcl.DiagError, Summary: m.Summary, Detail: m.Detail, Subject: &subject}
 }
 
 // FileStart is the range at the start of file, for a diagnostic about the
