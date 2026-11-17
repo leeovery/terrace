@@ -373,7 +373,9 @@ a approve, then sign in   r reject   d details
 | Release: as Mint is. `mint` makes the release (notes, semver from `v0.1.0`, the tag); `scripts/release-build` builds on the Mac before the tag, for macOS arm64 and amd64 (signed and notarised) and Linux arm64 and amd64; `scripts/release-upload` attaches them to the GitHub release and moves the formula in `leeovery/homebrew-tools`; `go install` works too (decision log 45) | Agreed |
 | Predecessor habits: every run gets a clean environment (the tier's profile; stray credential and provider-cache variables removed and logged); tool versions are left to mise and the like, with a minimum checked and the versions recorded; terrace never logs in, apart from the delete sign-in (decision log 46) | Agreed |
 
-## 10. Plan of work — Proposed (2026-10-02, revisit after the fresh pass)
+## 10. Plan of work — Superseded (2026-11-17)
+
+The build follows the milestones in `docs/spec.md` §13. The sketch below is kept as it was.
 
 1. Settle the open decisions.
 2. Design the terminal UI in Paper, using the terminal-constrained design process from Lee's other terminal tools.
