@@ -26,12 +26,15 @@ resource "terraform_data" "main" {
   }
 
   # The demo's failure switch: TERRACE_DEMO_FAIL=1 fails this unit's apply
-  # wherever it creates or replaces the database.
+  # wherever it creates or replaces the database. OpenTofu's error names the
+  # command, so the switch's test is the interpreter's script, and the
+  # command, which the shell never runs, reads as the call it stands in for.
   provisioner "local-exec" {
-    quiet   = true
-    command = "[ -z \"$TERRACE_DEMO_FAIL\" ] || { echo \"$ERROR\" >&2; exit 1; }"
+    quiet       = true
+    interpreter = ["/bin/sh", "-c", "[ -z \"$TERRACE_DEMO_FAIL\" ] || { echo \"$ERROR\" >&2; exit 1; }", "aws"]
+    command     = "aws rds create-db-instance --db-instance-identifier ${self.input.identifier} --engine postgres --engine-version ${self.input.engine_version}"
     environment = {
-      ERROR = "creating RDS DB Instance (${self.input.identifier}): api error InvalidParameterCombination: Cannot find version ${self.input.engine_version} for postgres"
+      ERROR = "An error occurred (InvalidParameterCombination) when calling the CreateDBInstance operation: Cannot find version ${self.input.engine_version} for postgres"
     }
   }
 }

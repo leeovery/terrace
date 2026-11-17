@@ -1,21 +1,33 @@
 # shellcheck shell=bash
-# The world's environment, for world.sh as it builds and for profile.sh: the
-# world's home, tools and git, and nothing of the user's own. DEMO_WORLD
-# names the world by its physical path before this is sourced.
-#
-# Whatever the user's shell carries that could change what git, Terragrunt,
-# OpenTofu, AWS or terrace do is unset: credentials and profiles, plugin
-# caches, a git directory, the demo's own switches.
-for name in $(compgen -e); do
-	case "$name" in
-	AWS_* | GIT_* | TF_* | TG_* | TERRAGRUNT_* | TERRACE_*) unset "$name" ;;
-	esac
-done
-unset name XDG_CONFIG_HOME NO_COLOR FORCE_COLOR
+# What world.sh, check.sh, profile.sh and shell.sh share: where the world is,
+# and how a folder is known to be one. Bash only: zsh has neither BASH_SOURCE
+# nor compgen, and would keep the user's own environment.
+[ -n "${BASH_VERSION:-}" ] || {
+	echo "demo/env.sh: source it from bash" >&2
+	return 1
+}
 
-export HOME="$DEMO_WORLD/home"
-export PATH="$DEMO_WORLD/bin:$PATH"
-export GIT_CONFIG_GLOBAL="$DEMO_WORLD/gitconfig"
-export GIT_CONFIG_NOSYSTEM=1
-export TG_TF_PATH=tofu
-export TZ=UTC
+# The tapes' world. A world is named by its physical path, as git names a
+# repo's root (macOS keeps /tmp at /private/tmp), so HOME is a prefix of
+# every path the tools print.
+demo_default_world=/tmp/terrace-demo
+# The file that marks a folder as a world: the world's physical path on its
+# first line, and on its second the mode it was built in, or "building".
+demo_marker=.terrace-demo-world
+
+# The physical path of the folder DEMO_WORLD names, or of the default.
+demo_world() {
+	CDPATH='' cd -P -- "${DEMO_WORLD:-$demo_default_world}" && pwd
+}
+
+# Whether the folder at the physical path $1 holds a world: its marker a
+# regular file of the user's own, not a link, naming $1.
+demo_is_world() {
+	local marker="$1/$demo_marker"
+	[ -f "$marker" ] && [ ! -L "$marker" ] && [ -O "$marker" ] && [ "$(head -n 1 -- "$marker")" = "$1" ]
+}
+
+# The mode the world at $1 was built in, or "building" for one not finished.
+demo_world_mode() {
+	sed -n 2p "$1/$demo_marker"
+}

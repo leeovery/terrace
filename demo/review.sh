@@ -12,7 +12,8 @@
 #         demo/review.sh plan apply     the review tapes named
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+unset CDPATH
+cd -P -- "$(dirname -- "$0")/.."
 
 names=("$@")
 if [ ${#names[@]} -eq 0 ]; then
@@ -28,6 +29,12 @@ fi
 
 mkdir -p demo/out/.vhs
 for name in "${names[@]}"; do
+	case "$name" in
+	*/* | *..* | '')
+		echo "no review tape named '$name'" >&2
+		exit 1
+		;;
+	esac
 	[ -f "demo/review/$name.tape" ] || {
 		echo "no tape demo/review/$name.tape" >&2
 		exit 1

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Runs a command in a demo world, in its estate (~/infra), under the
+# environment world.sh wrote to the world's env file. Of the caller's own
+# environment it keeps only the terminal, locale, user, shell, TMPDIR and the
+# demo's TERRACE_DEMO_* switches.
+#
+# world.sh installs it as <world>/bin/world-exec. The env file's paths start
+# with the path the world was built at (its DEMO_WORLD); in a copy of a world
+# that prefix becomes the copy's own path, so a copied world runs as itself.
+#
+# Usage:  <world>/bin/world-exec <command> [<argument>...]
+set -euo pipefail
+unset CDPATH
+
+world="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+[ -f "$world/env" ] || {
+	echo "world-exec: $world has no env file; build it with demo/world.sh" >&2
+	exit 1
+}
+built="$(sed -n 's/^DEMO_WORLD=//p' "$world/env")"
+[ -n "$built" ] || {
+	echo "world-exec: $world/env names no DEMO_WORLD" >&2
+	exit 1
+}
+
+vars=()
+while IFS= read -r line; do
+	value="${line#*=}"
+	case "$value" in
+	"$built" | "$built"/*) value="$world${value#"$built"}" ;;
+	esac
+	vars+=("${line%%=*}=$value")
+done <"$world/env"
+for name in $(compgen -e); do
+	case "$name" in
+	TERM | LANG | LC_* | USER | LOGNAME | SHELL | TMPDIR | TERRACE_DEMO_*) vars+=("$name=${!name}") ;;
+	esac
+done
+
+cd -- "$world/home/infra"
+exec env -i "${vars[@]}" "$@"

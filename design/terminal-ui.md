@@ -530,7 +530,12 @@ A flow view wider than 120 is judged at 120. What the design draws on purpose th
 - **The estate:** the frames' three accounts, `acme-prod/production`, `acme-staging/staging` and `acme-shared/shared`, each with a few folders of units that depend on one another. A `terrace.hcl` sets the tiers and the account guard, from an `account.hcl` per account, and adds `terraform_data` to the data-holding types, so a replacement raises a red flag.
 - **The tools:** pinned Terragrunt and OpenTofu, run for real. `terrace` is built from the checkout with a pinned version.
 - **The cloud:** the account check and the delete sign-in reach a local stand-in, never AWS. It answers the device sign-in a few seconds after it starts, so a tape shows the wait. How terrace reaches it is the implementer's call.
-- **Switches:** `TERRACE_DEMO_FAIL=1` makes one unit's apply fail (a `local-exec` provisioner that exits 1). Drift needs a real remote object, so the world doesn't show it; the frames hold it.
+- **Switches,** each read as a run starts:
+  - `TERRACE_DEMO_FAIL=1` makes one unit's apply fail (a `local-exec` provisioner that exits 1).
+  - `TERRACE_DEMO_OUTPUT_CHANGE=1` makes api/database's replacement change an output api/service reads, so api/service and its dependants wait for round 2 with data/etl.
+  - `TERRACE_DEMO_HOLD=<file>` holds every unit's plan and apply while the file exists, so a test decides when a running unit stops. `TERRACE_DEMO_SLOW=<seconds>` makes each take that much longer, so a tape shows units running.
+
+  Drift needs a real remote object, so the world doesn't show it; the frames hold it. Every resource is data-holding, so the world's flags are red only; the frames hold amber.
 - **Modes,** one per starting state: `world.sh fresh` (nothing applied yet), and `world.sh applied` (everything applied, with a change staged that replaces, destroys and moves, and adds an output that a new unit reads, so the apply needs a second round).
 - **`profile.sh`,** which a tape sources: the world's `HOME`, `PATH` and git, `TZ=UTC`, `COLORTERM=truecolor`, `NO_COLOR` unset, a bare `❯ ` prompt, `cd ~/infra`, `clear`.
 

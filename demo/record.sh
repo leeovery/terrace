@@ -18,7 +18,8 @@
 #         demo/record.sh tour home     the tapes named
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+unset CDPATH
+cd -P -- "$(dirname -- "$0")/.."
 
 names=("$@")
 if [ ${#names[@]} -eq 0 ]; then
@@ -34,7 +35,13 @@ fi
 
 mkdir -p demo/out/.vhs
 for name in "${names[@]}"; do
-	[ -f "demo/$name.tape" ] && [ "$name" != look ] || {
+	case "$name" in
+	*/* | *..* | '' | look)
+		echo "no tape named '$name'" >&2
+		exit 1
+		;;
+	esac
+	[ -f "demo/$name.tape" ] || {
 		echo "no tape demo/$name.tape" >&2
 		exit 1
 	}

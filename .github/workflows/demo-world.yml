@@ -2,7 +2,11 @@ name: demo world
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   world:
@@ -12,26 +16,31 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
 
-      - name: Files are formatted
+      - name: The scripts pass shellcheck
+        if: runner.os == 'Linux'
+        run: shellcheck -x demo/*.sh demo/world-exec
+
+      - name: The estate is formatted
         run: |
           tofu fmt -check -recursive demo/estate demo/change
           terragrunt hcl fmt --check --working-dir demo/estate
           terragrunt hcl fmt --check --working-dir demo/change
 
-      - name: A fresh world plans
-        run: demo/check.sh fresh
-      - name: An applied world plans its staged change, and applies it
-        run: demo/check.sh applied
-      - name: The output-change switch changes api/database's endpoint
-        run: demo/check.sh output-change
-      - name: The failure switch fails an apply
-        run: demo/check.sh failure
-      - name: Two builds make the same commits
-        run: demo/check.sh determinism
+      # With the network cut off, so a check that reaches it fails: macOS's
+      # sandbox denies it; on Linux the checks run in a network namespace of
+      # their own, entered as root and left again as the runner.
+      - name: The world's checks, with no network
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            sandbox-exec -p '(version 1)(allow default)(deny network*)' demo/check.sh
+          else
+            sudo -E unshare -n -- sudo -E -u "$USER" -- env "PATH=$PATH" demo/check.sh
+          fi
 
       - uses: actions/setup-go@v7
         if: hashFiles('cmd/terrace/*.go') != ''

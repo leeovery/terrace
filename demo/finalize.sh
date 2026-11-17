@@ -15,7 +15,8 @@
 # Output: art/<name>.webp, and for a clip, art/<name>.mp4
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
+unset CDPATH
+here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 art="$(dirname "$here")/art"
 fps=30 # the tapes' Framerate
 pad=30 # the margin round the screen, in px: 108 columns of 15 px, and 30 each side, are 1680

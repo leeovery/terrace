@@ -8,7 +8,8 @@ end-to-end tests run against it, so the tests and the tapes share one world.
 ```bash
 demo/world.sh fresh          # the estate with nothing applied
 demo/world.sh applied        # everything applied, then a change staged
-source demo/profile.sh       # a shell in the world, as a tape has it
+demo/shell.sh                # a bash shell in the world, from any shell
+source demo/profile.sh       # the same, in the bash a tape runs
 demo/check.sh                # check the world runs as the tapes and tests need
 demo/record.sh               # every tape: record it, then make its art
 demo/review.sh               # every review tape's screenshots, in demo/out/review/
@@ -16,31 +17,60 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
 
 ## The world
 
-- **Where:** `/tmp/terrace-demo`, named by its physical path (macOS keeps `/tmp` at
-  `/private/tmp`), so every path the tools print is the same on every machine. `DEMO_WORLD` moves
-  it, so two checkouts can build at once, but the paths in a recording then name that directory:
-  record the art at the default. `world.sh` empties the world before it builds, so it refuses a
-  `DEMO_WORLD` that holds anything but a world, which it knows by its `.terrace-demo-world` file.
+- **Where:** `/tmp/terrace-demo`, named by its physical path, so every path the tools print is the
+  same on every machine; macOS keeps `/tmp` at `/private/tmp`, so there it prints
+  `/private/tmp/terrace-demo`. `DEMO_WORLD` moves it, but the paths in a recording then name that
+  folder: record the art at the default. `env.sh` owns the default and how it's resolved.
+- **The guard:** `world.sh` empties a world before it builds, so it refuses a folder that holds
+  anything but one:
+  - `/`, the user's home, the checkout, and any folder holding either, whatever they hold
+  - a folder whose `.terrace-demo-world` isn't a regular file of the user's own, not a link, naming
+    the folder's own physical path
+  - a folder holding anything a world doesn't make (`.terrace-demo-world`, `applied.log`, `bin`,
+    `check`, `env`, `gitconfig`, `home`)
+
+  It deletes those entries, never the folder. `<world>.lock` keeps two builds of one world apart.
+  It checks Terragrunt, OpenTofu and the terrace build before deleting anything. The marker names
+  the mode on its second line, and "building" until the build is done.
 - **Home and git:** `HOME` is the world's `home/`. Git reads only the world's `gitconfig`
   (`GIT_CONFIG_GLOBAL`, with `GIT_CONFIG_NOSYSTEM=1`), and every commit is dated, so every hash is
   the same on every build.
 - **Tools:** `bin/` holds the Terragrunt and OpenTofu that the repository's `mise.toml` pins, and
   terrace, built from the checkout with `-tags demo` at version 0.1.0. Terragrunt runs OpenTofu
   (`TG_TF_PATH=tofu`). `DEMO_SKIP_BUILD=1` builds the world without terrace.
-- **The cloud:** `home/.aws/config` holds an `acme` SSO session and the profiles the tiers name, one
-  for plans, applies and the delete sign-in in each account. Nothing in the world reaches AWS.
-- **The environment:** `env.sh` sets the world's `HOME`, `PATH` and git, and unsets what the user's
-  shell carries that could change a run: every `AWS_*`, `GIT_*`, `TF_*`, `TG_*`, `TERRAGRUNT_*` and
-  `TERRACE_*` variable. `world.sh` builds in it; `profile.sh` adds `TZ=UTC`,
-  `COLORTERM=truecolor`, no `NO_COLOR`, a bare `❯ ` prompt, `cd ~/infra` and `clear`.
+- **The cloud:** `home/.aws/config` holds an `acme` SSO session at AWS's documentation start URL
+  and the profiles the tiers name, one for plans, applies and the delete sign-in in each account.
+  Nothing in the world reaches AWS, and `AWS_EC2_METADATA_DISABLED=true` keeps the SDKs off the
+  instance metadata service.
+- **The environment:** the world's `env` file holds its whole environment, one `KEY=VALUE` a line:
+  `DEMO_WORLD`, `HOME`, `PATH` with the world's `bin/` first, the git variables, `TG_TF_PATH`,
+  `TZ=UTC` and `AWS_EC2_METADATA_DISABLED`. `bin/world-exec <command>` runs a command in
+  `~/infra` under it alone (`env -i`), adding only the caller's `TERM`, `LANG`, `LC_*`, `USER`,
+  `LOGNAME`, `SHELL`, `TMPDIR` and `TERRACE_DEMO_*` switches. Nothing else of the caller's gets
+  through: no credentials, plugin caches, tracing endpoints or `NO_COLOR`, and no
+  `XDG_STATE_HOME`, so terrace keeps its run records under the world's `HOME`. Tests read `env`,
+  or run `world-exec`, rather than building the environment again.
+- **A shell in it:** `profile.sh`, sourced from bash, takes `world-exec`'s environment and nothing
+  else, turns the switches off, and adds `COLORTERM=truecolor`, a bare `❯ ` prompt, `cd ~/infra`
+  and `clear`. It refuses a world that isn't finished, and any shell but bash: zsh would keep the
+  user's own environment. `shell.sh` opens a bash with it from any shell.
+- **A copy:** a world copied with `cp -R` plans and applies as itself through its own
+  `world-exec`, which rewrites `env`'s paths from the world's `DEMO_WORLD` to the copy's, so tests
+  can build one world and copy it for each test. Its marker still names the original, so
+  `world.sh` won't rebuild it in place.
 - **The switches,** each read as a run starts, so nothing in git changes:
   - `TERRACE_DEMO_FAIL=1` fails acme-prod's api/database wherever an apply creates or replaces it,
-    through a `local-exec` provisioner that exits 1 with an RDS-like error, in a fresh world and an
-    applied one. It changes no plan.
+    through a `local-exec` provisioner that exits 1 with the error AWS's CLI gives for an unknown
+    engine version, in a fresh world and an applied one. It changes no plan.
   - `TERRACE_DEMO_OUTPUT_CHANGE=1` takes api/database's `endpoint` output from its instance
     (`get_env` in its `terragrunt.hcl`), so in an applied world, where the change replaces the
     instance, the plan changes the output that api/service reads, and api/service and ops/alarms
     wait for round 2 with data/etl (spec 4.S7).
+  - `TERRACE_DEMO_HOLD=<file>` holds every unit's plan and apply, before OpenTofu starts, while
+    the file exists (a `before_hook` in `root.hcl`), so a test keeps units running for as long as
+    it needs, to cancel a run, close its terminal or overlap it, then deletes the file.
+  - `TERRACE_DEMO_SLOW=<seconds>` makes each unit's plan and apply that much slower, so a tape
+    shows units running.
 
 ## The estate
 
@@ -107,20 +137,36 @@ Terragrunt logs a warning for each unit planned against them.
 - Drift: it needs a remote object that changes outside OpenTofu.
 - A clean import: it needs a resource whose imported state matches its config, which a
   `terraform_data` with an `input` never does.
+- A unit that keeps running: every plan and apply takes well under a second unless
+  `TERRACE_DEMO_HOLD` or `TERRACE_DEMO_SLOW` holds it.
+- AWS's attributes: a change reads as `input`, and a replacement as `triggers_replace`.
+- AWS's own failure: the failure is OpenTofu's `local-exec provisioner error`, with the command
+  and the CLI's message under it.
+- Stable ids: a `terraform_data` id is a random UUID, different on every build, so goldens mask
+  them.
 
 ## Checking the world
 
-`check.sh` builds the worlds it needs, without terrace, and checks them with the real tools, as CI
-does (`.github/workflows/demo-world.yml`) on Linux and macOS:
+`check.sh` checks the world with the real tools, as CI does (`.github/workflows/demo-world.yml`)
+on Linux and macOS with the network cut off. It builds its worlds, without terrace, in a
+temporary folder of its own, removed after, so two checkouts can check at once; `DEMO_WORLD`
+names one instead. It reads plan JSON with jq.
 - **fresh:** the estate plans, its dependents against mock outputs.
-- **applied:** acme-prod/production's plan replaces api/database, destroys the redirect, creates
-  data/stream and plans data/etl against mocks; acme-shared/shared's moves, forgets and excludes;
-  once data/stream applies, data/etl plans against its real outputs; the change applies, and a plan
-  after it has no changes.
+- **applied:** acme-prod/production's plan replaces api/database, destroys the redirect and
+  creates data/stream, and data/etl alone plans against mocks; acme-shared/shared's moves, forgets
+  and excludes; the estate's plan changes exactly the units `demo/change/` touches; once
+  data/stream applies, data/etl plans against its real outputs; the change applies, and then the
+  estate's plan changes nothing, no output either.
 - **output-change:** in acme-prod/production's plan JSON, only data/stream's new output changes;
   with `TERRACE_DEMO_OUTPUT_CHANGE=1`, api/database's `endpoint` changes too.
-- **failure:** `TERRACE_DEMO_FAIL=1` fails an apply of acme-prod/production, applied and fresh.
-- **determinism:** two worlds, at two paths, make the same commits and stage the same tree.
+- **hold:** with `TERRACE_DEMO_HOLD` naming a file, a plan waits while the file exists and
+  finishes once it's gone.
+- **failure:** `TERRACE_DEMO_FAIL=1` fails an apply of acme-prod/production on api/database,
+  naming the `aws rds create-db-instance` call, and api/service and ops/alarms don't run, applied
+  and fresh.
+- **determinism:** worlds built at two paths make the commit and stage the tree whose hashes
+  `check.sh` holds, so Linux and macOS build the same world. A change to `demo/estate/` or
+  `demo/change/` changes them.
 
 ## The look
 
@@ -164,8 +210,8 @@ with the change it shows. `demo/out/`, the frames and review screenshots, is nev
 ## Setting up
 
 ```bash
-mise install                 # the pinned Terragrunt and OpenTofu
-brew install jq              # check.sh reads plan JSON with it
+brew install mise jq         # mise, which installs the pinned tools; jq, for check.sh
+mise install                 # the Terragrunt and OpenTofu mise.toml pins
 brew install vhs ffmpeg webp # vhs 0.12 or later
 ls ~/Library/Fonts /Library/Fonts | grep JetBrainsMono-Regular
 ```
