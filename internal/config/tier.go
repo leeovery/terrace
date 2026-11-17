@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -28,6 +30,19 @@ type ProfileTemplate string
 
 // ProfileName is the name of a profile in the AWS config.
 type ProfileName string
+
+// ErrInvalidProfile is returned, wrapped, for a profile no AWS config could
+// name: empty, edged with spaces, or holding braces other than {account}.
+var ErrInvalidProfile = errors.New("a profile is a name, which may hold {account} and no other braces")
+
+// ParseProfileTemplate reads a profile's name as a tier writes it.
+func ParseProfileTemplate(s string) (ProfileTemplate, error) {
+	if strings.TrimSpace(s) == "" || strings.TrimSpace(s) != s ||
+		strings.ContainsAny(strings.ReplaceAll(s, accountPlaceholder, ""), "{}") {
+		return "", fmt.Errorf("%q: %w", s, ErrInvalidProfile)
+	}
+	return ProfileTemplate(s), nil
+}
 
 // NeedsAccount reports whether the template is made from the unit's account.
 func (p ProfileTemplate) NeedsAccount() bool {

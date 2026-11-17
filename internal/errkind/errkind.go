@@ -18,6 +18,7 @@ const (
 	KindOverlap         Kind = "overlap"
 	KindSignedOut       Kind = "signed_out"
 	KindAccountMismatch Kind = "account_mismatch"
+	KindNoAccount       Kind = "no_account"
 	KindVersion         Kind = "version"
 	KindNotFound        Kind = "not_found"
 	KindNotWaiting      Kind = "not_waiting"

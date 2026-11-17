@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("locals \"x\" {}\nlocals {\n  account_id = \"111122223333\"\n}\n")

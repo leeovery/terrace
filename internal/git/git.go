@@ -3,18 +3,26 @@
 package git
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/childenv"
 	"github.com/leeovery/terrace/internal/runner"
 )
 
 // ErrNotRepository is returned, wrapped, for a folder in no git work tree.
 var ErrNotRepository = errors.New("not in a git work tree")
+
+// ErrNoWorkTree is returned, wrapped, for a folder git finds a repo at but
+// no work tree: inside a bare repo, or inside a git folder.
+var ErrNoWorkTree = errors.New("in a git folder, not a work tree")
+
+// ErrBrokenRepository is returned, wrapped, for a folder whose .git file
+// points at no repo.
+var ErrBrokenRepository = errors.New("its .git points at no repo")
 
 // ErrNotInstalled is returned, wrapped, when git isn't on the PATH.
 var ErrNotInstalled = errors.New("git isn't on the PATH; install git")
@@ -27,6 +35,24 @@ type Runner interface {
 // Client runs git through Runner.
 type Client struct {
 	Runner Runner
+	// Environ is terrace's own environment, as os.Environ gives it. git
+	// sees only what it needs of it: nothing that could point it at another
+	// repo, as GIT_DIR or GIT_CEILING_DIRECTORIES would.
+	Environ []string
+}
+
+// passed are the variables git keeps from Environ: where to find itself and
+// the person's config, whose url.<base>.insteadOf rewrites a remote's URL.
+func passed() []string {
+	return []string{
+		"PATH", "HOME", "XDG_CONFIG_HOME",
+		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
+	}
+}
+
+// env is git's whole environment, the same for every call.
+func (c Client) env() []string {
+	return childenv.With(childenv.Only(c.Environ, passed()...), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
 }
 
 // Error is a git call that failed: where it ran, what git said, and the
@@ -69,6 +95,13 @@ func (c Client) CommonDir(ctx context.Context, dir string) (string, error) {
 	return c.line(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
+// GitDir is the git folder of the work tree holding dir, as an absolute
+// path: .git at its top, or a linked worktree's own folder in the common
+// one.
+func (c Client) GitDir(ctx context.Context, dir string) (string, error) {
+	return c.line(ctx, dir, "rev-parse", "--absolute-git-dir")
+}
+
 // Remote is one of a repo's remotes, with the URL git fetches from, after
 // any url.<base>.insteadOf rewriting.
 type Remote struct {
@@ -82,31 +115,37 @@ func (c Client) Remotes(ctx context.Context, dir string) ([]Remote, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseRemotes(out), nil
+}
+
+// parseRemotes reads remote -v: a line per remote and direction, the name, a
+// tab, the URL, which may hold spaces, and " (fetch)" or " (push)".
+func parseRemotes(out []byte) []Remote {
 	var remotes []Remote
-	lines := bufio.NewScanner(bytes.NewReader(out))
-	for lines.Scan() {
-		name, rest, ok := strings.Cut(lines.Text(), "\t")
-		url, kind, found := strings.Cut(rest, " ")
-		if ok && found && kind == "(fetch)" {
+	for line := range strings.Lines(string(out)) {
+		name, rest, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
+		url, fetch := strings.CutSuffix(rest, " (fetch)")
+		if ok && fetch && name != "" && url != "" {
 			remotes = append(remotes, Remote{Name: name, URL: url})
 		}
 	}
-	return remotes, nil
+	return remotes
 }
 
+// line is the one line a call prints, as printed: a path may end in a space.
 func (c Client) line(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := c.run(ctx, dir, args...)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
-// run is every git call: git's surroundings pinned, and its failure read.
+// run is every git call: git's environment pinned, and its failure read.
 func (c Client) run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	res, err := c.Runner.Run(ctx, runner.Command{
 		Dir:  dir,
-		Env:  []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"},
+		Env:  c.env(),
 		Name: "git",
 		Args: args,
 	})
@@ -122,11 +161,15 @@ func failed(dir string, args []string, res runner.Result, err error) *Error {
 	switch {
 	case errors.Is(err, runner.ErrNotFound):
 		e.class = ErrNotInstalled
-	// Only the search finding no work tree above dir: a work tree whose git
-	// folder is broken says "not a git repository: <path>" or "gitfile does
-	// not point to a valid repository", and is an error.
+	// Only the search finding no work tree above dir.
 	case bytes.Contains(res.Stderr, []byte("not a git repository (or any ")):
 		e.class = ErrNotRepository
+	case bytes.Contains(res.Stderr, []byte("must be run in a work tree")):
+		e.class = ErrNoWorkTree
+	case bytes.Contains(res.Stderr, []byte("gitfile does not point to a valid repository")),
+		bytes.Contains(res.Stderr, []byte("invalid gitfile format")),
+		bytes.Contains(res.Stderr, []byte("no path in gitfile")):
+		e.class = ErrBrokenRepository
 	}
 	return e
 }

@@ -25,7 +25,7 @@ func realGit(t *testing.T) (git.Client, []string) {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1"}
-	return git.Client{Runner: runner.Exec{Env: env}}, env
+	return git.Client{Runner: runner.Exec{}, Environ: env}, env
 }
 
 func gitIn(t *testing.T, env []string, dir string, args ...string) {
@@ -53,7 +53,7 @@ func TestRealGitWorktreesOfARemoteLessRepoShareAnIdentity(t *testing.T) {
 	gitIn(t, env, main, "worktree", "add", "-q", worktree)
 	f := repo.Finder{Git: g, Stop: base}
 
-	want := repo.Identity{Origin: filepath.ToSlash(main), Sub: unit.Root()}
+	want := repo.Identity{Origin: strings.ToLower(filepath.ToSlash(main)), Sub: unit.Root()}
 	for _, dir := range []string{main, worktree} {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			if got := identity(t, f, dir); got != want {
@@ -111,10 +111,189 @@ func TestRealGitWronglyCasedPathAgreesWithGit(t *testing.T) {
 	r := find(t, f, typed)
 	id := identity(t, f, typed)
 
-	if want := (repo.Repo{Root: estate, GitTop: top}); r != want {
+	if want := (repo.Repo{Root: estate, GitTop: top, Config: filepath.Join(estate, repo.ConfigFile)}); r != want {
 		t.Errorf("Find(%s) = %+v, want %+v", typed, r, want)
 	}
-	if want := (repo.Identity{Origin: "github.com/acme/infra", Sub: subPath(t, "Estates/East")}); id != want {
+	if want := (repo.Identity{Origin: "github.com/acme/infra", Sub: subPath(t, "estates/east")}); id != want {
 		t.Errorf("identity of %s = %+v, want %+v", typed, id, want)
+	}
+}
+
+// (a) with real git: a nested worktree, a nested clone and a submodule,
+// each targeted from the checkout around it, are other work trees.
+func TestRealGitTargetRefusesAnotherWorkTree(t *testing.T) {
+	g, env := realGit(t)
+	base := tempDir(t)
+	upstream := filepath.Join(base, "modules")
+	newRepo(t, env, upstream)
+	top := filepath.Join(base, "infra")
+	newRepo(t, env, top)
+	touch(t, filepath.Join(top, repo.ConfigFile))
+	worktree := filepath.Join(top, ".claude", "worktrees", "feature")
+	gitIn(t, env, top, "worktree", "add", "-q", worktree)
+	clone := filepath.Join(top, "vendor", "modules")
+	gitIn(t, env, top, "clone", "-q", upstream, clone)
+	gitIn(t, env, top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "submodules/modules")
+	submodule := filepath.Join(top, "submodules", "modules")
+	f := repo.Finder{Git: g, Stop: base}
+	r := find(t, f, top)
+
+	tests := []struct {
+		name, target, other string
+	}{
+		{"a nested worktree", ".claude/worktrees/feature", worktree},
+		{"a folder not there yet in a nested worktree", ".claude/worktrees/feature/acme-prod/app", worktree},
+		{"a nested clone", "vendor/modules", clone},
+		{"a submodule", "submodules/modules", submodule},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: tt.target})
+
+			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: tt.other, Err: repo.ErrOtherWorkTree})
+		})
+	}
+}
+
+// (b) and (c) with real git: a terrace.hcl between the root and the target
+// is another estate's, below a root with a config or at a git top with none.
+func TestRealGitTargetRefusesAnotherConfig(t *testing.T) {
+	tests := []struct {
+		name       string
+		rootConfig bool
+	}{
+		{"below the root's config", true},
+		{"at a git top with no config", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g, env := realGit(t)
+			top := tempDir(t)
+			newRepo(t, env, top)
+			if tt.rootConfig {
+				touch(t, filepath.Join(top, repo.ConfigFile))
+			}
+			east := filepath.Join(top, "estates", "east")
+			touch(t, filepath.Join(east, repo.ConfigFile))
+			mkdirs(t, filepath.Join(east, "acme-prod", "app"))
+			f := repo.Finder{Git: g, Stop: top}
+			r := find(t, f, top)
+
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "estates/east/acme-prod/app"})
+
+			checkBoundaryError(t, err, repo.BoundaryError{
+				Target: "estates/east/acme-prod/app", Root: top, Other: filepath.Join(east, repo.ConfigFile), Err: repo.ErrOtherConfig,
+			})
+		})
+	}
+}
+
+// Real git's answer for a folder of the root's own work tree passes.
+func TestRealGitTargetTakesTheRootsOwnWorkTree(t *testing.T) {
+	g, env := realGit(t)
+	top := tempDir(t)
+	newRepo(t, env, top)
+	mkdirs(t, filepath.Join(top, "acme-prod", "app"))
+	f := repo.Finder{Git: g, Stop: top}
+	r := find(t, f, top)
+
+	got, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "acme-prod/app/new"})
+
+	if err != nil || got.String() != "acme-prod/app/new" {
+		t.Errorf("Target(acme-prod/app/new) = %q, %v, want acme-prod/app/new", got, err)
+	}
+}
+
+func TestRealGitTargetRefusesALinkWithAMissingDestination(t *testing.T) {
+	g, env := realGit(t)
+	top := filepath.Join(tempDir(t), "infra")
+	newRepo(t, env, top)
+	gitIn(t, env, top, "worktree", "add", "-q", filepath.Join(top, ".claude", "worktrees", "feature"))
+	danglingLinks(t, top)
+	f := repo.Finder{Git: g, Stop: top}
+	r := find(t, f, top)
+
+	for link := range danglingLinkDests() {
+		t.Run(link, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: link})
+
+			checkDanglingLink(t, err, repo.TargetError{Target: link, Root: top}, filepath.Join(top, link))
+		})
+	}
+}
+
+// A clone inside the root whose core.worktree is the root's top: git gives
+// the root's top for it, and its own git folder.
+func TestRealGitTargetRefusesACloneWorkingInTheRootsTree(t *testing.T) {
+	g, env := realGit(t)
+	base := tempDir(t)
+	upstream := filepath.Join(base, "modules")
+	newRepo(t, env, upstream)
+	top := filepath.Join(base, "infra")
+	newRepo(t, env, top)
+	clone := filepath.Join(top, "vendor", "modules")
+	gitIn(t, env, top, "clone", "-q", "--no-checkout", upstream, clone)
+	gitIn(t, env, clone, "config", "core.worktree", top)
+	f := repo.Finder{Git: g, Stop: base}
+	r := find(t, f, top)
+
+	_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "vendor/modules"})
+
+	checkBoundaryError(t, err, repo.BoundaryError{Target: "vendor/modules", Root: top, Other: filepath.Join(clone, ".git"), Err: repo.ErrOtherWorkTree})
+}
+
+func TestRealGitTargetRefusesAFolderGitCantPlace(t *testing.T) {
+	g, env := realGit(t)
+	top := tempDir(t)
+	newRepo(t, env, top)
+	gitIn(t, env, top, "init", "-q", "--bare", "modules.git")
+	broken := filepath.Join(top, "broken")
+	mkdirs(t, broken)
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: "+filepath.Join(top, "gone")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := repo.Finder{Git: g, Stop: top}
+	r := find(t, f, top)
+
+	tests := []struct {
+		name, target string
+		want         error
+	}{
+		{"a nested bare repo", "modules.git", repo.ErrGitFolder},
+		{"the git folder", ".git", repo.ErrGitFolder},
+		{"a folder in the git folder", ".git/objects", repo.ErrGitFolder},
+		{"a .git file leading nowhere", "broken", repo.ErrBrokenWorkTree},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: tt.target})
+
+			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: filepath.Join(top, tt.target), Err: tt.want})
+		})
+	}
+}
+
+// With the root's own core.worktree set to its top, git places its git
+// folder in the work tree; terrace still refuses it.
+func TestRealGitTargetRefusesTheRootsGitFolderWithCoreWorktreeSet(t *testing.T) {
+	g, env := realGit(t)
+	top := tempDir(t)
+	newRepo(t, env, top)
+	gitIn(t, env, top, "config", "core.worktree", top)
+	f := repo.Finder{Git: g, Stop: top}
+	r := find(t, f, top)
+	gitDir := filepath.Join(top, ".git")
+
+	tests := []struct{ target, other string }{
+		{".git", gitDir},
+		{".git/objects", filepath.Join(gitDir, "objects")},
+		{".git/new", gitDir},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: tt.target})
+
+			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: tt.other, Err: repo.ErrGitFolder})
+		})
 	}
 }

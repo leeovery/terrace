@@ -1,18 +1,19 @@
 // Package repo finds the repo terrace works in: its root, the targets inside
-// it, and the identity its clones and worktrees share.
+// it, and the identity its clones and worktrees share. A run's root and every
+// target sit in one git work tree and under one ConfigFile; anything else is
+// refused. Folders are compared by file identity, never by spelling.
 package repo
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/regularfile"
-	"github.com/leeovery/terrace/internal/unit"
 )
 
 // ConfigFile is the file whose folder is a repo's root.
@@ -26,12 +27,16 @@ type Repo struct {
 	// GitTop is the top of the git work tree holding Root, empty where Root
 	// isn't in one.
 	GitTop string
+	// Config is the path of Root's ConfigFile, empty where Root has none and
+	// the repo takes the zero config.
+	Config string
 }
 
 // Git is what finding a repo asks of git.
 type Git interface {
 	TopLevel(ctx context.Context, dir string) (string, error)
 	CommonDir(ctx context.Context, dir string) (string, error)
+	GitDir(ctx context.Context, dir string) (string, error)
 	Remotes(ctx context.Context, dir string) ([]git.Remote, error)
 }
 
@@ -91,6 +96,10 @@ func (e *ConfigFileError) Unwrap() error { return e.Err }
 // Kind is errkind.KindConfig.
 func (e *ConfigFileError) Kind() errkind.Kind { return errkind.KindConfig }
 
+// ErrOutsideGitTop is returned, wrapped, for a folder git places in a work
+// tree whose top isn't one of the folders above it.
+var ErrOutsideGitTop = errors.New("not inside the top of its own git work tree")
+
 // Find finds the repo holding dir. Its root is the nearest folder at or above
 // dir that holds ConfigFile, looking no higher than the top of dir's git work
 // tree, else that top. Outside git, the search goes up to the Finder's Stop.
@@ -107,38 +116,53 @@ func (f Finder) Find(ctx context.Context, dir string) (Repo, error) {
 	if top == "" {
 		return f.findOutsideGit(dir)
 	}
-	configs, err := configsAbove(dir, top, 2)
+	return findInGit(dir, top)
+}
+
+// findInGit finds the repo holding dir, in the work tree whose top is top.
+func findInGit(dir, top string) (Repo, error) {
+	stop, err := os.Lstat(top)
 	if err != nil {
+		return Repo{}, fmt.Errorf("find the repo: %w", err)
+	}
+	reached := above(dir, stop)
+	if reached == "" {
+		return Repo{}, fmt.Errorf("find the repo: %s below %s: %w", dir, top, ErrOutsideGitTop)
+	}
+	configs, err := configsIn(span{From: dir, To: reached, WithTo: true, Limit: 2})
+	switch {
+	case err != nil:
 		return Repo{}, err
+	case len(configs) == 2:
+		return Repo{}, &NestedConfigError{
+			Inner: filepath.Join(configs[0], ConfigFile),
+			Outer: filepath.Join(configs[1], ConfigFile),
+		}
+	case len(configs) == 1:
+		return Repo{Root: configs[0], GitTop: reached, Config: filepath.Join(configs[0], ConfigFile)}, nil
 	}
-	switch len(configs) {
-	case 0:
-		return Repo{Root: top, GitTop: top}, nil
-	case 1:
-		return Repo{Root: configs[0], GitTop: top}, nil
-	}
-	return Repo{}, &NestedConfigError{
-		Inner: filepath.Join(configs[0], ConfigFile),
-		Outer: filepath.Join(configs[1], ConfigFile),
-	}
+	return Repo{Root: reached, GitTop: reached}, nil
 }
 
 func (f Finder) findOutsideGit(dir string) (Repo, error) {
-	stop := f.Stop
-	if stop != "" {
-		var err error
-		if stop, err = physical(stop); err != nil {
+	to := filepath.VolumeName(dir) + string(filepath.Separator)
+	if f.Stop != "" {
+		stop, err := os.Stat(f.Stop)
+		if err != nil {
 			return Repo{}, fmt.Errorf("find the repo: %w", err)
 		}
+		if reached := above(dir, stop); reached != "" {
+			to = reached
+		}
 	}
-	configs, err := configsAbove(dir, stop, 1)
+	configs, err := configsIn(span{From: dir, To: to, WithTo: true, Limit: 1})
 	if err != nil {
 		return Repo{}, err
 	}
 	if len(configs) == 0 {
 		return Repo{}, &NoRepoError{Dir: dir}
 	}
-	return Repo{Root: configs[0]}, nil
+	return Repo{Root: configs[0], Config: filepath.Join(configs[0], ConfigFile)}, nil
 }
 
 // gitTop is the physical top of the git work tree holding dir, empty where
@@ -158,11 +182,34 @@ func (f Finder) gitTop(ctx context.Context, dir string) (string, error) {
 	return top, nil
 }
 
-// configsAbove are the folders holding ConfigFile at or above dir, nearest
-// first, up to stop or the filesystem's root, and at most limit of them.
-func configsAbove(dir, stop string, limit int) ([]string, error) {
+// above is the folder at or above from that is stop, matched by identity
+// and spelled as from spells it, or "" where none is. It reads no file.
+func above(from string, stop os.FileInfo) string {
+	for d := from; ; d = filepath.Dir(d) {
+		if info, err := os.Lstat(d); err == nil && os.SameFile(info, stop) {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return ""
+		}
+	}
+}
+
+// span is the folders from From up to To, a folder above From as From
+// spells it.
+type span struct {
+	From string
+	To   string
+	// WithTo takes To itself in the span.
+	WithTo bool
+	// Limit is how many ConfigFiles to find before stopping; 0 has none.
+	Limit int
+}
+
+// configsIn are the folders of s holding ConfigFile, nearest first.
+func configsIn(s span) ([]string, error) {
 	var found []string
-	for d := dir; len(found) < limit; d = filepath.Dir(d) {
+	for d := s.From; d != s.To || s.WithTo; d = filepath.Dir(d) {
 		path := filepath.Join(d, ConfigFile)
 		ok, err := regularfile.Exists(regularfile.OS{}, path)
 		if err != nil {
@@ -171,66 +218,9 @@ func configsAbove(dir, stop string, limit int) ([]string, error) {
 		if ok {
 			found = append(found, d)
 		}
-		if d == stop || filepath.Dir(d) == d {
+		if d == s.To || s.Limit > 0 && len(found) == s.Limit || filepath.Dir(d) == d {
 			break
 		}
 	}
 	return found, nil
-}
-
-// ConfigPath is the path of the repo's ConfigFile, which may not exist.
-func (r Repo) ConfigPath() string {
-	return filepath.Join(r.Root, ConfigFile)
-}
-
-// ErrOutsideRoot is returned, wrapped, for a target outside the repo's root.
-var ErrOutsideRoot = errors.New("outside the repo")
-
-// TargetError is a target terrace can't take: outside the root, or a path
-// the OS can't read.
-type TargetError struct {
-	Target string
-	Root   string
-	Err    error
-}
-
-// Error is the error on one line, for a log; the CLI words it for people.
-func (e *TargetError) Error() string {
-	return fmt.Sprintf("target %s in the repo at %s: %v", e.Target, e.Root, e.Err)
-}
-
-// Unwrap gives why the target is refused: ErrOutsideRoot or ErrClimbsFromMissing.
-func (e *TargetError) Unwrap() error { return e.Err }
-
-// Kind is errkind.KindUsage.
-func (e *TargetError) Kind() errkind.Kind { return errkind.KindUsage }
-
-// TargetInput is a target as given: a path, read from Cwd, an absolute path,
-// as any path is.
-type TargetInput struct {
-	Cwd    string
-	Target string
-}
-
-// Target is the path from the root of in's target, which must be inside it:
-// unit.Root() for the root itself.
-func (r Repo) Target(in TargetInput) (unit.Path, error) {
-	p := in.Target
-	if !filepath.IsAbs(p) {
-		// Joined without cleaning, so a ".." after a symlink leaves the
-		// folder the link leads to, as the OS reads it.
-		p = in.Cwd + string(filepath.Separator) + p
-	}
-	p, err := physical(p)
-	if errors.Is(err, ErrClimbsFromMissing) {
-		return unit.Path{}, &TargetError{Target: in.Target, Root: r.Root, Err: err}
-	}
-	if err != nil {
-		return unit.Path{}, fmt.Errorf("target %s: %w", in.Target, err)
-	}
-	rel, err := filepath.Rel(r.Root, p)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return unit.Path{}, &TargetError{Target: in.Target, Root: r.Root, Err: ErrOutsideRoot}
-	}
-	return unit.ParsePath(filepath.ToSlash(rel))
 }
