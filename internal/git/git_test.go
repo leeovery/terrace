@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/git"
@@ -34,11 +33,25 @@ func TestTopLevelReadsGitsAnswer(t *testing.T) {
 	}
 }
 
-func TestEveryCallPinsGitsSurroundings(t *testing.T) {
+// git's environment is built whole: nothing inherited can point it at
+// another repo or change the language its stderr is read in.
+func TestEveryCallPinsGitsWholeEnvironment(t *testing.T) {
 	fake := runnertest.New()
 	fake.Seed("/srv/infra", "git rev-parse --show-toplevel", runner.Result{Stdout: []byte("/srv/infra\n")}, nil)
+	environ := []string{
+		"PATH=/usr/bin",
+		"GIT_DIR=/srv/other/.git",
+		"GIT_WORK_TREE=/srv/other",
+		"GIT_COMMON_DIR=/srv/other/.git",
+		"GIT_CEILING_DIRECTORIES=/srv",
+		"GIT_DISCOVERY_ACROSS_FILESYSTEM=1",
+		"HOME=/home/acme",
+		"LC_ALL=fr_FR.UTF-8",
+		"GIT_TERMINAL_PROMPT=1",
+		"GIT_CONFIG_GLOBAL=/home/acme/gitconfig",
+	}
 
-	if _, err := (git.Client{Runner: fake}).TopLevel(t.Context(), "/srv/infra"); err != nil {
+	if _, err := (git.Client{Runner: fake, Environ: environ}).TopLevel(t.Context(), "/srv/infra"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -46,10 +59,9 @@ func TestEveryCallPinsGitsSurroundings(t *testing.T) {
 	if len(ran) != 1 {
 		t.Fatalf("ran %d commands, want 1", len(ran))
 	}
-	for _, want := range []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"} {
-		if !slices.Contains(ran[0].Env, want) {
-			t.Errorf("git ran with %q, want %s among them", ran[0].Env, want)
-		}
+	want := []string{"PATH=/usr/bin", "HOME=/home/acme", "GIT_CONFIG_GLOBAL=/home/acme/gitconfig", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}
+	if !slices.Equal(ran[0].Env, want) {
+		t.Errorf("git ran with %q, want exactly %q", ran[0].Env, want)
 	}
 }
 
@@ -84,8 +96,9 @@ func TestTopLevelInABrokenWorktreeIsAnErrorNamingTheFolder(t *testing.T) {
 	if err == nil || errors.Is(err, git.ErrNotRepository) {
 		t.Fatalf("TopLevel(a broken worktree) = %v, want an error that isn't ErrNotRepository", err)
 	}
-	if !strings.Contains(err.Error(), "/srv/feature") {
-		t.Errorf("TopLevel(a broken worktree) = %q, want it to name /srv/feature", err)
+	gitErr, ok := errors.AsType[*git.Error](err)
+	if !ok || gitErr.Dir != "/srv/feature" || gitErr.Stderr != string(stderr(t, "broken-worktree.stderr")) {
+		t.Errorf("TopLevel(a broken worktree) = %#v, want a *git.Error for /srv/feature with git's stderr", err)
 	}
 }
 
@@ -111,12 +124,14 @@ func TestTopLevelReturnsAnEndedContextsError(t *testing.T) {
 	}
 }
 
-func TestRemotesReadsFetchURLs(t *testing.T) {
+func TestRemotesReadsFetchURLsSpacesIncluded(t *testing.T) {
 	fake := runnertest.New()
 	out := "fork\thttps://github.com/acme/fork.git (fetch)\n" +
 		"fork\thttps://github.com/acme/push-only.git (push)\n" +
 		"upstream\tgit@github.com:acme/infra.git (fetch)\n" +
-		"upstream\tgit@github.com:acme/infra.git (push)\n"
+		"upstream\tgit@github.com:acme/infra.git (push)\n" +
+		"zz-local\t/srv/git/acme infra.git (fetch)\n" +
+		"zz-local\t/srv/git/acme infra.git (push)\n"
 	fake.Seed("/srv/infra", "git remote -v", runner.Result{Stdout: []byte(out)}, nil)
 
 	got, err := git.Client{Runner: fake}.Remotes(t.Context(), "/srv/infra")
@@ -124,6 +139,7 @@ func TestRemotesReadsFetchURLs(t *testing.T) {
 	want := []git.Remote{
 		{Name: "fork", URL: "https://github.com/acme/fork.git"},
 		{Name: "upstream", URL: "git@github.com:acme/infra.git"},
+		{Name: "zz-local", URL: "/srv/git/acme infra.git"},
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("Remotes(/srv/infra) = %v, %v, want %v", got, err, want)

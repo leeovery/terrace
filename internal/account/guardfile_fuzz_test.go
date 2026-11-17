@@ -13,16 +13,21 @@ func FuzzReadID(f *testing.F) {
 		"locals {\n  account_id = 111122223333\n}\n",
 		"include \"root\" {\n  path = find_in_parent_folders()\n}\nlocals {\n  account_id = \"444455556666\"\n}\n",
 		"locals {\n  account_id = \n}\n",
+		"locals \"x\" {}\nlocals {\n  account_id = \"111122223333\"\n}\n",
 	} {
 		f.Add([]byte(seed))
 	}
+	at, err := ParseAttributePath("locals.account_id")
+	if err != nil {
+		f.Fatal(err)
+	}
 	f.Fuzz(func(t *testing.T, src []byte) {
-		id, diags := readID(hclparse.NewParser(), src, "account.hcl", "locals.account_id")
-		if diags.HasErrors() != (id == "") {
+		id, diags := readID(hclparse.NewParser(), guardSource{Name: "account.hcl", Src: src, Attribute: at})
+		if diags.HasErrors() == (id != "") {
 			t.Errorf("readID(%q) = %q with diagnostics %v: want an ID or an error, never both or neither", src, id, diags)
 		}
-		if id != "" && !accountID.MatchString(string(id)) {
-			t.Errorf("readID(%q) = %q, want 12 digits", src, id)
+		if _, err := ParseID(string(id)); id != "" && err != nil {
+			t.Errorf("readID(%q) = %q, which isn't an account ID: %v", src, id, err)
 		}
 	})
 }

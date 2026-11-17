@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/hcldiag"
@@ -57,8 +56,8 @@ func TestLoadDecodesTheSpecsExample(t *testing.T) {
 	if got := cfg.Tiers(); !reflect.DeepEqual(got, wantTiers) {
 		t.Errorf("Tiers() =\n%+v\nwant\n%+v", got, wantTiers)
 	}
-	if got, want := cfg.Guard(), (&account.Guard{File: "account.hcl", Attribute: "locals.account_id"}); !reflect.DeepEqual(got, want) {
-		t.Errorf("Guard() = %+v, want %+v", got, want)
+	if got := cfg.Guard(); got == nil || got.File != "account.hcl" || got.Attribute.String() != "locals.account_id" {
+		t.Errorf("Guard() = %+v, want account.hcl at locals.account_id", got)
 	}
 	if got := cfg.DataHolding(); !slices.Equal(got, []string{"terraform_data"}) {
 		t.Errorf("DataHolding() = %q, want [terraform_data]", got)
@@ -71,13 +70,13 @@ func TestLoadDecodesTheSpecsExample(t *testing.T) {
 	}
 }
 
-func TestLoadWithoutAFileIsZeroConfig(t *testing.T) {
-	cfg, err := config.Load(filepath.Join(t.TempDir(), "terrace.hcl"))
-	if err != nil {
-		t.Fatalf("Load(no file) error = %v", err)
-	}
-	if !reflect.DeepEqual(cfg, config.Zero()) {
-		t.Errorf("Load(no file) = %+v, want Zero()", cfg)
+// The caller loads only a terrace.hcl it found: one gone by the time it's
+// read is an error, never a repo with no config.
+func TestLoadRefusesAFileGoneSinceItWasFound(t *testing.T) {
+	_, err := config.Load(filepath.Join(t.TempDir(), "terrace.hcl"))
+
+	if diagErr, ok := errors.AsType[*hcldiag.Error](err); !ok || diagErr.Diagnostics[0].Summary != "Unreadable config" {
+		t.Errorf("Load(no file) error = %v, want an Unreadable config *hcldiag.Error", err)
 	}
 }
 
@@ -265,6 +264,9 @@ func TestParseRefusesAnInvalidConfig(t *testing.T) {
 		{"a guard attribute that isn't a path", block("account_guard", `file = "account.hcl"`, `attribute = "locals..account_id"`), 3, "Invalid attribute"},
 		{"an unknown placeholder", guard + tier("app", "app", `apply_profile = "{acount}-apply"`), 7, "Invalid apply_profile"},
 		{"an unclosed placeholder", guard + block("default", `plan_profile = "{account"`), 6, "Invalid plan_profile"},
+		{"an empty profile", tier("app", "app", `apply_profile = ""`), 3, "Invalid apply_profile"},
+		{"a profile of spaces", block("default", `plan_profile = "  "`), 2, "Invalid plan_profile"},
+		{"a profile edged with a space", block("default", `plan_profile = "acme-plan "`), 2, "Invalid plan_profile"},
 		{"{account} with no account guard", tier("app", "app", `plan_args = []`, `delete_signin = "{account}-delete"`), 4, "Profile needs an account guard"},
 		{"{account} in the default block with no account guard", block("default", `plan_profile = "{account}"`), 2, "Profile needs an account guard"},
 		{"zero parallelism", "\n\nparallelism = 0\n", 3, "Invalid parallelism"},

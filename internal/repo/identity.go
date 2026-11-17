@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -15,7 +16,8 @@ import (
 )
 
 // Identity is what every clone and worktree of a repo shares, so they share
-// one state folder.
+// one state folder. It's lower case throughout, so clones whose remotes or
+// folders differ only in case share it too.
 type Identity struct {
 	// Origin is the remote origin, else the first remote git lists, as
 	// host/path; with no remote, the main worktree's root; outside git, the
@@ -38,21 +40,30 @@ func (id Identity) Name() string {
 // Identity is r's identity.
 func (f Finder) Identity(ctx context.Context, r Repo) (Identity, error) {
 	if r.GitTop == "" {
-		return Identity{Origin: filepath.ToSlash(r.Root), Sub: unit.Root()}, nil
+		return folded(filepath.ToSlash(r.Root), ".")
 	}
 	rel, err := filepath.Rel(r.GitTop, r.Root)
 	if err != nil {
 		return Identity{}, fmt.Errorf("identify the repo at %s: %w", r.Root, err)
 	}
-	sub, err := unit.ParsePath(filepath.ToSlash(rel))
-	if err != nil {
-		return Identity{}, fmt.Errorf("identify the repo at %s below %s: %w", r.Root, r.GitTop, err)
-	}
 	origin, err := f.origin(ctx, r.GitTop)
 	if err != nil {
 		return Identity{}, fmt.Errorf("identify the repo at %s: %w", r.Root, err)
 	}
-	return Identity{Origin: origin, Sub: sub}, nil
+	id, err := folded(origin, filepath.ToSlash(rel))
+	if err != nil {
+		return Identity{}, fmt.Errorf("identify the repo at %s below %s: %w", r.Root, r.GitTop, err)
+	}
+	return id, nil
+}
+
+// folded is the identity of origin and sub, in lower case.
+func folded(origin, sub string) (Identity, error) {
+	p, err := unit.ParsePath(strings.ToLower(sub))
+	if err != nil {
+		return Identity{}, err
+	}
+	return Identity{Origin: strings.ToLower(origin), Sub: p}, nil
 }
 
 // origin is the Identity's Origin for the git work tree at top.
@@ -112,34 +123,86 @@ func (f Finder) mainWorktree(ctx context.Context, top string) (string, error) {
 	return filepath.ToSlash(common), nil
 }
 
+// ErrRemotePath is returned, wrapped, for a remote on a host whose path
+// holds ., .. or an empty folder name, which could name any other.
+var ErrRemotePath = errors.New("a remote's path can't hold ., .. or an empty folder name")
+
+// ErrRemoteHost is returned, wrapped, for a remote whose host isn't a name
+// of letters and digits, and dots, dashes and underscores after the first.
+var ErrRemoteHost = errors.New("a remote's host is a name of letters, digits, '.', '-' and '_', starting with a letter or digit")
+
 // scpLike is git's scp-like remote syntax, [user@]host:path, where no slash
 // comes before the colon.
 var scpLike = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):(.*)$`)
+
+var hostName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // normaliseRemote is the remote raw as host/path: the host lower-cased, with
 // no scheme, user or port, and no .git suffix. A remote on the local disk is
 // its path; a relative one starts "./", to be read from the main worktree's
 // root.
 func normaliseRemote(raw string) (string, error) {
-	var host, p string
-	switch m := scpLike.FindStringSubmatch(raw); {
-	case strings.Contains(raw, "://"):
-		u, err := url.Parse(raw)
-		if err != nil {
-			return "", fmt.Errorf("read remote %q: %w", raw, err)
-		}
-		host, p = u.Hostname(), u.Path
-	case m != nil:
-		host, p = m[1], m[2]
-	default:
-		p = raw
+	host, p, err := splitRemote(raw)
+	if err != nil {
+		return "", err
 	}
-	p = strings.TrimRight(strings.TrimSuffix(strings.TrimRight(p, "/"), ".git"), "/")
+	p = trimRepoSuffix(p)
 	switch {
 	case host != "":
-		return strings.TrimSuffix(strings.ToLower(host)+"/"+strings.TrimLeft(p, "/"), "/"), nil
+		return hostPath(raw, strings.ToLower(host), strings.TrimPrefix(p, "/"))
 	case path.IsAbs(p):
 		return path.Clean(p), nil
 	}
 	return "./" + path.Clean(p), nil
+}
+
+// splitRemote is raw's host, empty for a remote on the local disk, and its
+// path.
+func splitRemote(raw string) (host, p string, err error) {
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", "", fmt.Errorf("read remote %q: %w", raw, err)
+		}
+		return u.Hostname(), u.Path, nil
+	}
+	if m := scpLike.FindStringSubmatch(raw); m != nil {
+		return m[1], m[2], nil
+	}
+	return "", raw, nil
+}
+
+// trimRepoSuffix is p without its trailing slashes and .git suffixes,
+// however many it has, so reading a remote twice reads it the same. The
+// root, /, stays itself.
+func trimRepoSuffix(p string) string {
+	for {
+		bare := strings.TrimRight(p, "/")
+		if bare == "" && p != "" {
+			return "/"
+		}
+		trimmed := strings.TrimSuffix(bare, ".git")
+		if trimmed == p {
+			return p
+		}
+		p = trimmed
+	}
+}
+
+// hostPath is host/p, refusing a host that isn't a name, and a p with .,
+// .. or an empty folder name: p is clean, as path.Clean would leave it,
+// with nothing to climb.
+func hostPath(raw, host, p string) (string, error) {
+	if !hostName.MatchString(host) {
+		return "", fmt.Errorf("read remote %q: %w", raw, ErrRemoteHost)
+	}
+	if p == "" {
+		return host, nil
+	}
+	if slices.ContainsFunc(strings.Split(p, "/"), func(name string) bool {
+		return name == "" || name == "." || name == ".."
+	}) {
+		return "", fmt.Errorf("read remote %q: %w", raw, ErrRemotePath)
+	}
+	return host + "/" + p, nil
 }

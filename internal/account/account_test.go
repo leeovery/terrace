@@ -13,8 +13,22 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-func localsGuard() *account.Guard {
-	return &account.Guard{File: "account.hcl", Attribute: "locals.account_id"}
+func localsGuard(t *testing.T) *account.Guard {
+	t.Helper()
+	return guardOf(t, "account.hcl", "locals.account_id")
+}
+
+func guardOf(t *testing.T, file, attribute string) *account.Guard {
+	t.Helper()
+	f, err := account.ParseGuardFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := account.ParseAttributePath(attribute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &account.Guard{File: f, Attribute: at}
 }
 
 // tree writes files, slash paths from a new root to their contents, and
@@ -83,7 +97,7 @@ func TestFindTakesTheNearestGuardFileAbove(t *testing.T) {
 	})
 	units := paths(t, "acme-prod/production/api", "acme-prod/production/db", "acme-prod/production/sandbox/app", "acme-staging/app", "loose/app")
 
-	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: units})
+	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(t), Units: units})
 
 	prod := account.Account{Name: "acme-prod", Dir: paths(t, "acme-prod")[0], File: paths(t, "acme-prod/account.hcl")[0], ID: "111122223333"}
 	sandbox := account.Account{
@@ -109,7 +123,7 @@ func TestFindLooksStrictlyAboveTheUnit(t *testing.T) {
 	dir := tree(t, map[string]string{"acme-prod/account.hcl": accountFile("111122223333")})
 	units := paths(t, "acme-prod")
 
-	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: units})
+	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(t), Units: units})
 
 	if a, ok := got[units[0]]; ok {
 		t.Errorf("account of acme-prod = %+v, want none: its own folder's file isn't above it", a)
@@ -121,7 +135,7 @@ func TestFindNamesARootAccountAfterTheRepo(t *testing.T) {
 	dir := tree(t, map[string]string{"account.hcl": accountFile("111122223333")})
 	units := paths(t, "app", "acme-prod/app")
 
-	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: units})
+	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(t), Units: units})
 
 	want := account.Account{Name: "infra", Dir: unit.Root(), File: paths(t, "account.hcl")[0], ID: "111122223333"}
 	for _, u := range units {
@@ -136,7 +150,7 @@ func TestFindNamesARootAccountAfterTheRepo(t *testing.T) {
 func TestFindReadsATopLevelAttribute(t *testing.T) {
 	dir := tree(t, map[string]string{"acme-prod/env.hcl": "account_id = \"111122223333\"\n"})
 	units := paths(t, "acme-prod/app")
-	g := &account.Guard{File: "env.hcl", Attribute: "account_id"}
+	g := guardOf(t, "env.hcl", "account_id")
 
 	got := find(t, account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: g, Units: units})
 
@@ -191,7 +205,7 @@ func TestFindRefusesAnIDItCantRead(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := tree(t, map[string]string{"acme-prod/account.hcl": tt.content})
 
-			_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: paths(t, "acme-prod/app")})
+			_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(t), Units: paths(t, "acme-prod/app")})
 
 			checkDiagnostic(t, err, "acme-prod/account.hcl", tt.line, tt.summary)
 		})
@@ -209,7 +223,7 @@ func TestFindRefusesALinkLeadingNowhere(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: paths(t, "acme-prod/app")})
+	_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(t), Units: paths(t, "acme-prod/app")})
 
 	checkDiagnostic(t, err, "acme-prod/account.hcl", 1, "Unreadable guard file")
 }
@@ -224,7 +238,7 @@ func TestFindRefusesALinkLeadingOutOfTheRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(), Units: paths(t, "acme-prod/app")})
+	_, err := account.Find(account.Input{Root: openRoot(t, dir), RootName: "infra", Guard: localsGuard(t), Units: paths(t, "acme-prod/app")})
 
 	checkDiagnostic(t, err, "acme-prod/account.hcl", 1, "Unreadable guard file")
 }

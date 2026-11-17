@@ -31,7 +31,7 @@ func gitEnv(t *testing.T) []string {
 }
 
 func realClient(env []string) git.Client {
-	return git.Client{Runner: runner.Exec{Env: env}}
+	return git.Client{Runner: runner.Exec{}, Environ: env}
 }
 
 func gitIn(t *testing.T, env []string, dir string, args ...string) {
@@ -163,6 +163,45 @@ func TestRemotesListsFetchURLsRewrittenInGitsOrder(t *testing.T) {
 		{Name: "upstream", URL: "git@github.com:acme/infra.git"},
 	}
 	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("Remotes(%s) = %v, %v, want %v", dir, got, err, want)
+	}
+}
+
+// An inherited GIT_DIR, or a ceiling above the work tree, can't steer the
+// answer: git never sees them.
+func TestTopLevelIgnoresInheritedGitVariables(t *testing.T) {
+	env := gitEnv(t)
+	base := physicalTempDir(t)
+	other := filepath.Join(base, "other")
+	newRepo(t, env, other)
+	top := filepath.Join(base, "infra")
+	newRepo(t, env, top)
+	sub := filepath.Join(top, "acme-prod")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steered := append(slices.Clone(env),
+		"GIT_DIR="+filepath.Join(other, ".git"),
+		"GIT_WORK_TREE="+other,
+		"GIT_CEILING_DIRECTORIES="+top,
+	)
+
+	got, err := realClient(steered).TopLevel(t.Context(), sub)
+
+	if err != nil || got != top {
+		t.Errorf("TopLevel(%s) with GIT_DIR and a ceiling set = %q, %v, want %q", sub, got, err, top)
+	}
+}
+
+func TestRemotesKeepsASpaceInAURL(t *testing.T) {
+	env := gitEnv(t)
+	dir := t.TempDir()
+	gitIn(t, env, dir, "init", "-q", "-b", "main")
+	gitIn(t, env, dir, "remote", "add", "origin", "/srv/git/acme infra.git")
+
+	got, err := realClient(env).Remotes(t.Context(), dir)
+
+	if want := []git.Remote{{Name: "origin", URL: "/srv/git/acme infra.git"}}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("Remotes(%s) = %v, %v, want %v", dir, got, err, want)
 	}
 }

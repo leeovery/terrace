@@ -10,6 +10,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 func defaultAllows() string {
@@ -91,7 +92,7 @@ func TestPolicyRefusesANeverTier(t *testing.T) {
 	if !ok {
 		t.Fatalf("Policy(apply the root) = %+v, %v, want a NeverError", got, err)
 	}
-	want := config.NeverError{Verb: config.VerbApply, Tier: "legacy", Units: paths(t, "legacy/dns", "legacy/vpc")}
+	want := config.NeverError{Verb: config.VerbApply, Tiers: []config.TierUnits{{Tier: "legacy", Units: paths(t, "legacy/dns", "legacy/vpc")}}}
 	if !reflect.DeepEqual(*never, want) {
 		t.Errorf("NeverError = %+v, want %+v", *never, want)
 	}
@@ -100,6 +101,93 @@ func TestPolicyRefusesANeverTier(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, config.Policy{}) {
 		t.Errorf("refused Policy = %+v, want the zero Policy", got)
+	}
+}
+
+// A refusal across tiers names each tier with its own units, in file order.
+func TestPolicyRefusesEachNeverTierWithItsUnits(t *testing.T) {
+	us := units(t, "legacy/vpc", "acme-prod/production/api", "legacy/common/global/dns-writer-a", "acme-prod/tools", "legacy/dns")
+
+	_, err := example(t).Policy(config.VerbDestroy, us)
+
+	never, ok := errors.AsType[*config.NeverError](err)
+	if !ok {
+		t.Fatalf("Policy(destroy across never tiers) = %v, want a NeverError", err)
+	}
+	want := []config.TierUnits{
+		{Tier: "legacy-dns-writers", Units: paths(t, "legacy/common/global/dns-writer-a")},
+		{Tier: "legacy", Units: paths(t, "legacy/vpc", "legacy/dns")},
+		{Tier: "production", Units: paths(t, "acme-prod/production/api")},
+	}
+	if never.Verb != config.VerbDestroy || !reflect.DeepEqual(never.Tiers, want) {
+		t.Errorf("NeverError = %+v, want destroy with %+v", *never, want)
+	}
+}
+
+// 2.5.5: with the guard set, an apply or destroy over a unit with no guard
+// file above it is refused, naming each such unit.
+func TestPolicyRefusesChangingAUnitWithNoAccount(t *testing.T) {
+	cfg := parse(t, block("account_guard", `file = "account.hcl"`, `attribute = "account_id"`)+defaultAllows())
+	us := []config.Unit{{Path: path(t, "loose/app")}, prodUnit(t, "acme-prod/tools"), {Path: path(t, "loose/db")}}
+	for _, v := range []config.Verb{config.VerbApply, config.VerbDestroy} {
+		t.Run(string(v), func(t *testing.T) {
+			_, err := cfg.Policy(v, us)
+
+			refusal, ok := errors.AsType[*config.NoAccountError](err)
+			if !ok {
+				t.Fatalf("Policy(%s) = %v, want a NoAccountError", v, err)
+			}
+			want := config.NoAccountError{Verb: v, Units: paths(t, "loose/app", "loose/db")}
+			if !reflect.DeepEqual(*refusal, want) {
+				t.Errorf("NoAccountError = %+v, want %+v", *refusal, want)
+			}
+			if kind, _ := errkind.Of(err); kind != errkind.KindNoAccount {
+				t.Errorf("kind = %q, want %q", kind, errkind.KindNoAccount)
+			}
+		})
+	}
+}
+
+// 2.5.5: plans and outputs of a unit with no account run without the check,
+// as does every verb with no guard set.
+func TestPolicyRunsAUnitWithNoAccountWhereNoCheckIsNeeded(t *testing.T) {
+	guarded := parse(t, block("account_guard", `file = "account.hcl"`, `attribute = "account_id"`)+defaultAllows())
+	unguarded := parse(t, defaultAllows())
+	tests := []struct {
+		name string
+		cfg  *config.Config
+		verb config.Verb
+	}{
+		{"a plan with the guard set", guarded, config.VerbPlan},
+		{"an output with the guard set", guarded, config.VerbOutput},
+		{"an apply with no guard", unguarded, config.VerbApply},
+		{"a destroy with no guard", unguarded, config.VerbDestroy},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := tt.cfg.Policy(tt.verb, units(t, "loose/app")); err != nil {
+				t.Errorf("Policy(%s loose/app) = %v, want it to run", tt.verb, err)
+			}
+		})
+	}
+}
+
+func TestPolicyRefusesNoAccountAheadOfProfiles(t *testing.T) {
+	us := []config.Unit{prodUnit(t, "acme-prod/production/api"), {Path: path(t, "loose/production/api")}}
+
+	_, err := example(t).Policy(config.VerbApply, us)
+
+	if _, ok := errors.AsType[*config.NoAccountError](err); !ok {
+		t.Errorf("Policy(apply with an accountless {account} profile) = %v, want the NoAccountError", err)
+	}
+}
+
+// A unit with no path is a caller's mistake, never read as the root.
+func TestPolicyRefusesAZeroPath(t *testing.T) {
+	_, err := parse(t, defaultAllows()).Policy(config.VerbPlan, []config.Unit{{}})
+
+	if !errors.Is(err, unit.ErrInvalidPath) {
+		t.Errorf("Policy(a zero path) = %v, want unit.ErrInvalidPath", err)
 	}
 }
 

@@ -3,9 +3,7 @@
 package config
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"slices"
@@ -96,16 +94,17 @@ func (c *Config) tier(i int) Tier {
 	return c.tiers[i]
 }
 
-// Load reads the terrace.hcl at path, and gives Zero where there's none. A
-// file it can't read is a *hcldiag.Error, as one it can't make sense of is.
+// Load reads the terrace.hcl at path, which the caller found there: a repo
+// with none takes Zero without loading. A file gone since, or one it can't
+// read, is a *hcldiag.Error, as one it can't make sense of is.
 func Load(path string) (*Config, error) {
 	src, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Zero(), nil
-	}
 	if err != nil {
 		return nil, &hcldiag.Error{Diagnostics: hcl.Diagnostics{
-			hcldiag.At(hcldiag.FileStart(path), "Unreadable config", fmt.Sprintf("terrace can't read %s: %v.", path, err)),
+			hcldiag.At(hcldiag.FileStart(path), hcldiag.Message{
+				Summary: "Unreadable config",
+				Detail:  fmt.Sprintf("terrace can't read %s: %v.", path, err),
+			}),
 		}}
 	}
 	return Parse(src, path)

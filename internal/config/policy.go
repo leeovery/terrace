@@ -54,18 +54,46 @@ func (noUnitsError) Kind() errkind.Kind { return errkind.KindNoUnits }
 // NeverError refuses a run whose units include a tier that never allows
 // its verb.
 type NeverError struct {
-	Verb  Verb
+	Verb Verb
+	// Tiers are each tier that never allows Verb, with its units, in file
+	// order, the default after every tier.
+	Tiers []TierUnits
+}
+
+// TierUnits are a tier and those of a run's units that take it, in the
+// order given.
+type TierUnits struct {
 	Tier  TierName
 	Units []unit.Path
 }
 
 // Error is the error on one line, for a log; the CLI words it for people.
 func (e *NeverError) Error() string {
-	return fmt.Sprintf("tier %s never allows %s, for %d unit(s)", e.Tier, e.Verb, len(e.Units))
+	tiers := make([]string, len(e.Tiers))
+	for i, t := range e.Tiers {
+		tiers[i] = fmt.Sprintf("tier %s, for %d unit(s)", t.Tier, len(t.Units))
+	}
+	return fmt.Sprintf("%s is never allowed: %s", e.Verb, strings.Join(tiers, "; "))
 }
 
 // Kind is errkind.KindNever.
 func (e *NeverError) Kind() errkind.Kind { return errkind.KindNever }
+
+// NoAccountError refuses an apply or destroy, with the account guard set,
+// over units with no guard file above them, whose account terrace can't
+// check.
+type NoAccountError struct {
+	Verb  Verb
+	Units []unit.Path
+}
+
+// Error is the error on one line, for a log; the CLI words it for people.
+func (e *NoAccountError) Error() string {
+	return fmt.Sprintf("%s needs each unit's account, and %d unit(s) have no guard file above them", e.Verb, len(e.Units))
+}
+
+// Kind is errkind.KindNoAccount.
+func (e *NoAccountError) Kind() errkind.Kind { return errkind.KindNoAccount }
 
 // ProfilesError refuses a run whose units name different profiles for one
 // phase, or a profile made from the account of a unit with none.
@@ -117,9 +145,12 @@ func (e *ProfilesError) Error() string {
 // Kind is errkind.KindProfiles.
 func (e *ProfilesError) Kind() errkind.Kind { return errkind.KindProfiles }
 
-// Policy is what a run of v over units needs. It refuses a run that a tier
-// never allows with a *NeverError, ahead of any other refusal, and one
-// whose units can't share a profile for a phase with a *ProfilesError.
+// Policy is what a run of v over units needs. It refuses, in this order, a
+// run that a tier never allows with a *NeverError; an apply or destroy over
+// units with no account, with the account guard set, with a
+// *NoAccountError; and one whose units can't share a profile for a phase
+// with a *ProfilesError. A unit with a zero path is unit.ErrInvalidPath:
+// the root is unit.Root().
 func (c *Config) Policy(v Verb, units []Unit) (Policy, error) {
 	if len(units) == 0 {
 		return Policy{}, ErrNoUnits
@@ -129,11 +160,17 @@ func (c *Config) Policy(v Verb, units []Unit) (Policy, error) {
 	}
 	indexes := make([]int, len(units))
 	for i, u := range units {
+		if u.Path.IsZero() {
+			return Policy{}, fmt.Errorf("policy: unit %d has no path: %w", i, unit.ErrInvalidPath)
+		}
 		indexes[i] = c.tierIndex(u.Path)
 	}
 	p := c.strictest(v, units, indexes)
 	if p.Level == LevelNever {
-		return Policy{}, &NeverError{Verb: v, Tier: p.Tier, Units: p.Strictest}
+		return Policy{}, &NeverError{Verb: v, Tiers: c.byTier(units, indexes, v)}
+	}
+	if err := c.refuseAccountless(v, units); err != nil {
+		return Policy{}, err
 	}
 	profiles, err := c.profiles(v, units, indexes)
 	if err != nil {
@@ -160,6 +197,42 @@ func (c *Config) strictest(v Verb, units []Unit, indexes []int) Policy {
 		}
 	}
 	return p
+}
+
+// byTier are the tiers that never allow v, each with its units.
+func (c *Config) byTier(units []Unit, indexes []int, v Verb) []TierUnits {
+	var tiers []TierUnits
+	for _, i := range slices.Compact(slices.Sorted(slices.Values(indexes))) {
+		if c.tier(i).LevelFor(v) != LevelNever {
+			continue
+		}
+		t := TierUnits{Tier: c.tier(i).Name}
+		for n, u := range units {
+			if indexes[n] == i {
+				t.Units = append(t.Units, u.Path)
+			}
+		}
+		tiers = append(tiers, t)
+	}
+	return tiers
+}
+
+// refuseAccountless refuses an apply or destroy, with the guard set, over
+// units with no account, which the guard can't check before they change.
+func (c *Config) refuseAccountless(v Verb, units []Unit) error {
+	if c.guard == nil || v != VerbApply && v != VerbDestroy {
+		return nil
+	}
+	var accountless []unit.Path
+	for _, u := range units {
+		if u.Account == "" {
+			accountless = append(accountless, u.Path)
+		}
+	}
+	if len(accountless) == 0 {
+		return nil
+	}
+	return &NoAccountError{Verb: v, Units: accountless}
 }
 
 func (c *Config) shortestExpiry(indexes []int) time.Duration {

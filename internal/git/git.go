@@ -3,13 +3,13 @@
 package git
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/childenv"
 	"github.com/leeovery/terrace/internal/runner"
 )
 
@@ -27,6 +27,24 @@ type Runner interface {
 // Client runs git through Runner.
 type Client struct {
 	Runner Runner
+	// Environ is terrace's own environment, as os.Environ gives it. git
+	// sees only what it needs of it: nothing that could point it at another
+	// repo, as GIT_DIR or GIT_CEILING_DIRECTORIES would.
+	Environ []string
+}
+
+// passed are the variables git keeps from Environ: where to find itself and
+// the person's config, whose url.<base>.insteadOf rewrites a remote's URL.
+func passed() []string {
+	return []string{
+		"PATH", "HOME", "XDG_CONFIG_HOME",
+		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
+	}
+}
+
+// env is git's whole environment, the same for every call.
+func (c Client) env() []string {
+	return childenv.With(childenv.Only(c.Environ, passed()...), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
 }
 
 // Error is a git call that failed: where it ran, what git said, and the
@@ -82,31 +100,37 @@ func (c Client) Remotes(ctx context.Context, dir string) ([]Remote, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseRemotes(out), nil
+}
+
+// parseRemotes reads remote -v: a line per remote and direction, the name, a
+// tab, the URL, which may hold spaces, and " (fetch)" or " (push)".
+func parseRemotes(out []byte) []Remote {
 	var remotes []Remote
-	lines := bufio.NewScanner(bytes.NewReader(out))
-	for lines.Scan() {
-		name, rest, ok := strings.Cut(lines.Text(), "\t")
-		url, kind, found := strings.Cut(rest, " ")
-		if ok && found && kind == "(fetch)" {
+	for line := range strings.Lines(string(out)) {
+		name, rest, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
+		url, fetch := strings.CutSuffix(rest, " (fetch)")
+		if ok && fetch && name != "" && url != "" {
 			remotes = append(remotes, Remote{Name: name, URL: url})
 		}
 	}
-	return remotes, nil
+	return remotes
 }
 
+// line is the one line a call prints, as printed: a path may end in a space.
 func (c Client) line(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := c.run(ctx, dir, args...)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
-// run is every git call: git's surroundings pinned, and its failure read.
+// run is every git call: git's environment pinned, and its failure read.
 func (c Client) run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	res, err := c.Runner.Run(ctx, runner.Command{
 		Dir:  dir,
-		Env:  []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"},
+		Env:  c.env(),
 		Name: "git",
 		Args: args,
 	})

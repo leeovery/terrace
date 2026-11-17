@@ -1,12 +1,15 @@
 package repo
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // ErrClimbsFromMissing is returned, wrapped, for a path with a .. after a
@@ -65,30 +68,35 @@ func step(cur, name string) (string, error) {
 	return physical(target)
 }
 
-// listedName is name as cur lists it. Only a disk that ignores case holds a
-// name it lists under another spelling; a folder that can't be listed keeps
-// the spelling given.
+// listedName is name as cur lists it. Only a disk that ignores case or
+// Unicode normalisation holds a name it lists under another spelling: café
+// composed or decomposed, Infra or infra. The listing's own spelling wins,
+// then one equal once composed, then one equal ignoring case too; a folder
+// that can't be listed keeps the spelling given.
 func listedName(cur, name string) string {
 	dir, err := os.Open(cur)
 	if err != nil {
 		return name
 	}
 	defer func() { _ = dir.Close() }() // only read
-	folded := name
+	composed := norm.NFC.String(name)
+	var sameComposed, sameFolded string
 	for {
-		// In batches, so the usual case, the name spelled as listed, stops
-		// reading a large folder early.
+		// In batches, so a large folder isn't held at once; the name
+		// spelled as listed ends the read at the batch holding it.
 		batch, err := dir.Readdirnames(1024)
 		for _, listed := range batch {
-			if listed == name {
+			switch c := norm.NFC.String(listed); {
+			case listed == name:
 				return name
-			}
-			if strings.EqualFold(listed, name) {
-				folded = listed
+			case c == composed:
+				sameComposed = listed
+			case strings.EqualFold(c, composed):
+				sameFolded = listed
 			}
 		}
 		if err != nil {
-			return folded
+			return cmp.Or(sameComposed, sameFolded, name)
 		}
 	}
 }

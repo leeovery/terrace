@@ -9,6 +9,8 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
+
+	"github.com/leeovery/terrace/internal/errkind"
 )
 
 // Deps is what the commands need, built once by run.
@@ -42,6 +44,46 @@ type usageError struct{ err error }
 func (e usageError) Error() string { return e.err.Error() }
 func (e usageError) Unwrap() error { return e.err }
 
+// Kind is errkind.KindUsage.
+func (usageError) Kind() errkind.Kind { return errkind.KindUsage }
+
+// markUsage makes every check cobra makes of a command line, in c and every
+// command below it, return a usageError: its flags, its arguments, its
+// required flags and its flag groups. cobra checks the last two after the
+// pre-run hooks, so each command's PreRunE makes them first.
+func markUsage(c *cobra.Command) {
+	c.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
+	if args := c.Args; args != nil {
+		c.Args = func(cmd *cobra.Command, a []string) error { return asUsage(args(cmd, a)) }
+	}
+	preRunE, preRun := c.PreRunE, c.PreRun
+	c.PreRunE = func(cmd *cobra.Command, a []string) error {
+		if err := cmd.ValidateRequiredFlags(); err != nil {
+			return usageError{err}
+		}
+		if err := cmd.ValidateFlagGroups(); err != nil {
+			return usageError{err}
+		}
+		if preRunE != nil {
+			return preRunE(cmd, a)
+		}
+		if preRun != nil {
+			preRun(cmd, a)
+		}
+		return nil
+	}
+	for _, sub := range c.Commands() {
+		markUsage(sub)
+	}
+}
+
+func asUsage(err error) error {
+	if err == nil {
+		return nil
+	}
+	return usageError{err}
+}
+
 // interruptedStatus is the exit status of a command the person interrupted:
 // 128 and SIGINT's number, as a shell reports it.
 const interruptedStatus = 130
@@ -54,19 +96,17 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show func(
 		args = []string{} // given nil, cobra parses the process's own arguments
 	}
 	root.SetArgs(args)
-	// cobra checks the command, flags and argument count before the root's
-	// persistent hook runs, so an error before it is the caller's typing.
-	parsed := false
-	root.PersistentPreRunE = func(*cobra.Command, []string) error {
-		parsed = true
-		return nil
+	root.InitDefaultHelpCmd()
+	markUsage(root)
+	// cobra finds the command before it parses a flag; a command it can't
+	// find is the only error that finding gives.
+	if _, _, err := root.Find(args); err != nil {
+		show(usageError{err})
+		return 2
 	}
 	err := root.ExecuteContext(ctx)
 	if err == nil {
 		return 0
-	}
-	if !parsed {
-		err = usageError{err}
 	}
 	show(err)
 	if ctx.Err() != nil {

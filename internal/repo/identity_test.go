@@ -1,7 +1,9 @@
 package repo_test
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/git"
@@ -44,6 +46,8 @@ func TestIdentityNormalisesTheRemote(t *testing.T) {
 		{"lower-cases an scp-like host", "git@GitHub.com:acme/infra.git", "github.com/acme/infra"},
 		{"reads a path on disk", "/srv/git/infra.git", "/srv/git/infra"},
 		{"reads a file URL", "file:///srv/git/infra.git", "/srv/git/infra"},
+		{"folds the path to lower case", "https://github.com/Acme/Infra.git", "github.com/acme/infra"},
+		{"trims every .git suffix", "https://github.com/acme/infra.git.git/", "github.com/acme/infra"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,8 +75,71 @@ func TestIdentityReadsARelativeRemoteFromTheMainWorktree(t *testing.T) {
 
 	got := identity(t, repo.Finder{Git: g, Stop: base}, top)
 
-	if want := filepath.ToSlash(filepath.Join(base, "upstream")); got.Origin != want {
+	if want := strings.ToLower(filepath.ToSlash(filepath.Join(base, "upstream"))); got.Origin != want {
 		t.Errorf("identity with a relative remote = %q, want %q", got.Origin, want)
+	}
+}
+
+// A remote's path that could climb or skip a folder could name another
+// repo's state folder: it's refused, never cleaned into one.
+func TestIdentityRefusesARemotePathThatClimbs(t *testing.T) {
+	for _, remote := range []string{
+		"https://github.com/acme/../../../../tmp/x",
+		"git@github.com:acme/../infra.git",
+		"https://github.com/acme/./infra",
+		"https://github.com/acme//infra",
+		"https://github.com//acme/infra",
+		"https://github.com/acme/infra%2F..%2F..%2Fother",
+	} {
+		t.Run(remote, func(t *testing.T) {
+			top := tempDir(t)
+			g := newFakeGit()
+			g.workTree(top, filepath.Join(top, ".git"))
+			g.remotes[top] = []git.Remote{{Name: "origin", URL: remote}}
+			f := repo.Finder{Git: g, Stop: top}
+
+			got, err := f.Identity(t.Context(), find(t, f, top))
+
+			if !errors.Is(err, repo.ErrRemotePath) {
+				t.Errorf("Identity with remote %s = %+v, %v, want ErrRemotePath", remote, got, err)
+			}
+		})
+	}
+}
+
+func TestIdentityRefusesARemoteHostThatIsntAName(t *testing.T) {
+	for _, remote := range []string{"#:acme/infra.git", ".:acme/infra.git", "ssh://[::1]/acme/infra"} {
+		t.Run(remote, func(t *testing.T) {
+			top := tempDir(t)
+			g := newFakeGit()
+			g.workTree(top, filepath.Join(top, ".git"))
+			g.remotes[top] = []git.Remote{{Name: "origin", URL: remote}}
+			f := repo.Finder{Git: g, Stop: top}
+
+			got, err := f.Identity(t.Context(), find(t, f, top))
+
+			if !errors.Is(err, repo.ErrRemoteHost) {
+				t.Errorf("Identity with remote %s = %+v, %v, want ErrRemoteHost", remote, got, err)
+			}
+		})
+	}
+}
+
+// Two checkouts below one git top whose folders differ only in case share
+// an identity: it's lower case throughout.
+func TestIdentityFoldsTheRootsPathBelowTheGitTop(t *testing.T) {
+	top := tempDir(t)
+	root := filepath.Join(top, "Estates", "East")
+	mkdirs(t, root)
+	touch(t, filepath.Join(root, repo.ConfigFile))
+	g := newFakeGit()
+	g.workTree(top, filepath.Join(top, ".git"), root)
+	g.remotes[top] = []git.Remote{{Name: "origin", URL: "https://GitHub.com/Acme/Infra.git"}}
+
+	got := identity(t, repo.Finder{Git: g, Stop: top}, root)
+
+	if want := (repo.Identity{Origin: "github.com/acme/infra", Sub: subPath(t, "estates/east")}); got != want {
+		t.Errorf("identity = %+v, want %+v", got, want)
 	}
 }
 
@@ -114,7 +181,7 @@ func TestIdentityWithoutARemoteIsSharedByWorktrees(t *testing.T) {
 	g.workTree(worktree, filepath.Join(main, ".git"))
 	f := repo.Finder{Git: g, Stop: base}
 
-	want := repo.Identity{Origin: filepath.ToSlash(main), Sub: unit.Root()}
+	want := repo.Identity{Origin: strings.ToLower(filepath.ToSlash(main)), Sub: unit.Root()}
 	for _, dir := range []string{main, worktree} {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			if got := identity(t, f, dir); got != want {
@@ -136,7 +203,7 @@ func TestIdentityOfARootBelowTheGitTopInAWorktree(t *testing.T) {
 
 	got := identity(t, repo.Finder{Git: g, Stop: base}, east)
 
-	if want := (repo.Identity{Origin: filepath.ToSlash(main), Sub: subPath(t, "estates/east")}); got != want {
+	if want := (repo.Identity{Origin: strings.ToLower(filepath.ToSlash(main)), Sub: subPath(t, "estates/east")}); got != want {
 		t.Errorf("identity of %s = %+v, want %+v", east, got, want)
 	}
 }
@@ -174,7 +241,7 @@ func TestIdentityOutsideGitIsTheRootsPath(t *testing.T) {
 
 	got := identity(t, repo.Finder{Git: newFakeGit(), Stop: root}, root)
 
-	if want := (repo.Identity{Origin: filepath.ToSlash(root), Sub: unit.Root()}); got != want {
+	if want := (repo.Identity{Origin: strings.ToLower(filepath.ToSlash(root)), Sub: unit.Root()}); got != want {
 		t.Errorf("identity = %+v, want %+v", got, want)
 	}
 }

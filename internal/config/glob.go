@@ -71,21 +71,23 @@ func (g Glob) Match(u unit.Path) bool {
 	return matchSegments(g.segments, u.Names())
 }
 
+// matchSegments walks the segments once, keeping at[k]: whether the
+// segments so far can match names[:k]. Time is segments by names, however
+// many ** the glob holds.
 func matchSegments(segments, names []string) bool {
-	if len(segments) == 0 {
-		return len(names) == 0
-	}
-	if segments[0] == anyFolders {
-		for skip := 0; skip <= len(names); skip++ {
-			if matchSegments(segments[1:], names[skip:]) {
-				return true
+	at := make([]bool, len(names)+1)
+	at[0] = true
+	for _, s := range segments {
+		next := make([]bool, len(names)+1)
+		for k := range at {
+			switch {
+			case s == anyFolders:
+				next[k] = at[k] || k > 0 && next[k-1]
+			case k > 0 && at[k-1]:
+				next[k], _ = path.Match(s, names[k-1])
 			}
 		}
-		return false
+		at = next
 	}
-	if len(names) == 0 {
-		return false
-	}
-	ok, _ := path.Match(segments[0], names[0])
-	return ok && matchSegments(segments[1:], names[1:])
+	return at[len(names)]
 }

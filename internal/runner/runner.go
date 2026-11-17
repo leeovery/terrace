@@ -14,7 +14,8 @@ import (
 type Command struct {
 	// Dir is where it runs; "" for terrace's own directory.
 	Dir string
-	// Env is added to the environment the runner was given.
+	// Env is the whole environment the run gets, NAME=value each, and
+	// nothing else: nil is an empty one. internal/childenv builds it.
 	Env  []string
 	Name string
 	Args []string
@@ -46,19 +47,17 @@ func (e *ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code
 // Unwrap gives the run's own error, where there is one.
 func (e *ExitError) Unwrap() error { return e.Err }
 
-// Exec runs real processes. The processes it starts see Env, then each
-// command's own, and never the terminal: stdin is empty, and both output
-// streams are captured.
-type Exec struct {
-	Env []string
-}
+// Exec runs real processes. Each gets exactly its command's environment,
+// and never the terminal: stdin is empty, and both output streams are
+// captured. The binary is found on terrace's own PATH.
+type Exec struct{}
 
 // Run runs cmd and returns what it printed. A run that exits non-zero is an
 // *ExitError, with what it printed kept in the Result.
 func (x Exec) Run(ctx context.Context, cmd Command) (Result, error) {
 	c := exec.CommandContext(ctx, cmd.Name, cmd.Args...)
 	c.Dir = cmd.Dir
-	c.Env = append(append([]string{}, x.Env...), cmd.Env...)
+	c.Env = append([]string{}, cmd.Env...)
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr
 	err := c.Run()
