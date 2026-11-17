@@ -671,3 +671,15 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 The frames join the FINAL page, and `design/paper/round3/round3.py` stays the generator of record.
 
+---
+
+## 40. Detaching from a waiting run says what it waits for
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.** Detaching while a run waits at the approval question or the sign-in prints what it waits for, faint, as plain output does: `k7f2 waits for your click and sign-in · expires 15:02 · detached 14:05`. Then next: `to see it in full, and approve it there`, with `terrace watch k7f2`. Detaching mid-apply keeps `k7f2 still running · detached 14:17` (decision 39).
+
+**Why.** A waiting run isn't running, and the line should say what the person has to do.
+
+**Considered.** One line, "still running", for every detach: simpler, but wrong for a waiting run.
+
