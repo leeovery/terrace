@@ -26,9 +26,10 @@ const answersFile = "write-access.json"
 // the user alone, in a folder until then. Its other questions pass through.
 //
 // An answer is kept by the account and the credentials' fingerprint, which
-// costs an Identity call to find: a profile edited, another user signed in,
-// or a sign-in cached or ended is asked again, never given another's
-// answer. Credentials with no fingerprint are asked every time.
+// costs an Identity call to find: a profile edited, another user signed in
+// to it, or a sign-in cached or ended is asked again, never given another's
+// answer, and a renewal isn't. Credentials with no fingerprint are asked
+// every time.
 type Daily struct {
 	Cloud
 	dir string
@@ -66,8 +67,7 @@ type answerKey struct {
 }
 
 // WriteAccess is the answer kept for q where it's less than a day old, and
-// otherwise the cloud's, which it keeps unless it's transient. Errors are
-// never kept.
+// otherwise the cloud's, which it keeps. Errors are never kept.
 func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error) {
 	id, err := d.Identity(ctx, q.Credentials)
 	if err != nil {
@@ -86,9 +86,6 @@ func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAcces
 		return WriteAccess{}, err
 	}
 	a.CheckedAt = d.now()
-	if a.Transient {
-		return a, nil
-	}
 	if err := d.keep(keptAnswerOf(key, a)); err != nil {
 		return WriteAccess{}, err
 	}

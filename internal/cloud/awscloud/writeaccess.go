@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/aws/aws-sdk-go-v2/service/sso"
+	"github.com/aws/smithy-go"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
@@ -87,7 +88,7 @@ func (a *AWS) WriteAccess(ctx context.Context, q cloud.WriteAccessQuery) (cloud.
 	if err := s.check(ctx, q.Account, r, &t); err != nil {
 		return cloud.WriteAccess{}, err
 	}
-	answer := cloud.WriteAccess{Account: q.Account, Credentials: q.Credentials, CheckedAt: a.cfg.Now(), Transient: t.ended}
+	answer := cloud.WriteAccess{Account: q.Account, Credentials: q.Credentials, CheckedAt: a.cfg.Now()}
 	answer.CanDelete, answer.Unchecked, answer.Deleters = t.answer()
 	return answer, nil
 }
@@ -97,9 +98,6 @@ type tally struct {
 	deleters  []string
 	unchecked cloud.Unchecked
 	asked     bool
-	// ended reports whether a cached sign-in counted live turned out to
-	// have ended.
-	ended bool
 }
 
 func (t *tally) canDelete(name string) {
@@ -245,8 +243,8 @@ func permissionSetOf(name string) (string, bool) {
 // permissionSets are the permission sets every live cached sign-in reaches
 // in acct, each once. A sign-in renewed is asked with its new token; one
 // whose renewal is refused, or the portal no longer accepts, has ended and
-// reaches none, which t notes. A sign-in, or the folder of them, terrace
-// can't read or ask is noted in t too.
+// reaches none. A sign-in, or the folder of them, terrace can't read, renew
+// into its file or ask is noted in t.
 func (s *signIn) permissionSets(ctx context.Context, acct account.ID, t *tally) ([]string, error) {
 	cached, err := s.aws.cachedSignIns()
 	if err != nil {
@@ -263,11 +261,13 @@ func (s *signIn) permissionSets(ctx context.Context, acct account.ID, t *tally) 
 			continue
 		}
 		token, ok, err := s.liveToken(ctx, c, region)
-		if err != nil {
+		switch {
+		case errors.Is(err, cloud.ErrUnwritable):
+			t.cannotTell(cloud.UncheckedSignIn, filepath.Base(c.path))
+			continue
+		case err != nil:
 			return nil, err
-		}
-		if !ok {
-			t.ended = true
+		case !ok:
 			continue
 		}
 		reached, err := s.reachedSets(ctx, acct, region, token, t)
@@ -310,8 +310,8 @@ func (s *signIn) liveToken(ctx context.Context, c cachedSignIn, region cloud.Reg
 
 // reachedSets are the permission sets the sign-in of token reaches in acct.
 // Asked first, the portal's not accepting the token is a sign-in that has
-// ended, noted in t, and its not knowing the account one that reaches none
-// there; asked of a later page, either is a list terrace couldn't finish,
+// ended, and its not knowing the account one that reaches none there;
+// asked of a later page, any refusal is a list terrace couldn't finish,
 // noted in t, the sets already read still counted.
 func (s *signIn) reachedSets(ctx context.Context, acct account.ID, region cloud.Region, token secret, t *tally) ([]string, error) {
 	var sets []string
@@ -321,18 +321,16 @@ func (s *signIn) reachedSets(ctx context.Context, acct account.ID, region cloud.
 	})
 	for first := true; pages.HasMorePages(); first = false {
 		page, err := pages.NextPage(ctx)
+		_, fromAWS := errors.AsType[smithy.APIError](err)
 		switch {
 		case err == nil:
-		case first && hasCode(err, "UnauthorizedException"):
-			t.ended = true
+		case first && hasCode(err, "UnauthorizedException", "ResourceNotFoundException"):
 			return nil, nil
-		case first && hasCode(err, "ResourceNotFoundException"):
-			return nil, nil
-		case hasCode(err, "UnauthorizedException", "ResourceNotFoundException"):
+		case first, !fromAWS, failed(ctx, err) != nil:
+			return nil, s.cannotAsk(ctx, actionListAccountRoles, err, t)
+		default:
 			t.cannotTell(cloud.UncheckedSignIn, actionListAccountRoles+": "+codeOf(err))
 			return sets, nil
-		default:
-			return nil, s.cannotAsk(ctx, actionListAccountRoles, err, t)
 		}
 		for _, role := range page.RoleList {
 			sets = append(sets, aws.ToString(role.RoleName))
@@ -454,15 +452,17 @@ func missingContext(r iamtypes.EvaluationResult) string {
 }
 
 // cannotAsk sorts err from asking action: AWS out of reach, or the
-// question's context ending, is an error; AWS refusing the credentials is
-// a sign-out; and any other refusal is a question the check couldn't ask,
-// noted in t with AWS's code (spec 5.7.3).
+// question's context ending, is an error; AWS refusing the credentials, or
+// any error AWS didn't give, such as a credential source failing, is a
+// sign-out; and any other answer AWS gave is a question the check couldn't
+// ask, noted in t with AWS's code (spec 5.7.3).
 func (s *signIn) cannotAsk(ctx context.Context, action string, err error, t *tally) error {
 	if out := failed(ctx, err); out != nil {
 		return fmt.Errorf("write-access check for %s: %w", s.creds, out)
 	}
+	_, fromAWS := errors.AsType[smithy.APIError](err)
 	switch {
-	case hasCode(err, "UnauthorizedException", "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId"):
+	case !fromAWS, hasCode(err, "UnauthorizedException", "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId"):
 		return s.refused(ctx, err)
 	case hasCode(err, "AccessDenied", "AccessDeniedException"):
 		t.cannotTell(cloud.UncheckedDenied, action)

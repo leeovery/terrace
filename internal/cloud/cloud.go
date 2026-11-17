@@ -17,20 +17,38 @@
 // everyday principals are allowed a few delete actions on any resource
 // (spec 5.7.3). The principals are the links of the credentials' own chain
 // in the account, and every permission set a live cached Identity Center
-// sign-in reaches there (spec 5.7.4). It answers yes where any is allowed
-// one; couldn't tell where a decision turns on context the simulator
-// wasn't given, or AWS refused a question; and no otherwise.
+// sign-in reaches there (spec 5.7.4): every file in ~/.aws/sso/cache that
+// holds an accessToken, whichever tool cached it. It answers yes where any
+// is allowed one; no where every one it asked about was denied; and
+// couldn't tell, with its reason, where:
+//   - a decision turns on context the simulator wasn't given, as a Deny
+//     with a condition usually does, or AWS refused a question
+//   - the principal the chain starts from is unknown
+//   - a principal wasn't found, or is one the simulator can't be asked
+//     about, or there is no principal at all
+//   - a permission set has no role in the account
+//   - a sign-in, or the folder of them, can't be read, a sign-in names no
+//     region, or the sign-in of the credentials' own set reaches none
+//   - a list of permission sets was cut short
 //
 // It doesn't see:
-//   - principals in other accounts that may assume roles into this one
+//   - principals in other accounts that may assume roles into this one,
+//     and roles the everyday principals may assume beyond their own chain
 //   - role trust policies, and resource-based policies generally
 //   - grants scoped to particular resources, and Deny statements scoped
-//     with NotResource or conditions
+//     with NotResource
+//   - destructive actions beyond the few it asks about, such as deleting
+//     S3 objects or table items, or terminating instances
 //   - escalation through IAM or service roles (PassRole, Lambda, SSM,
 //     CloudFormation, CodeBuild, Step Functions), or through Identity
 //     Center administration
 //   - other profiles' static keys, the AWS CLI's role cache in
 //     ~/.aws/cli/cache, aws login sessions, and other tools' tokens
+//     beyond ~/.aws/sso/cache
+//   - the environment's own credentials, where the tier names a profile
+//   - a change after its answer: Daily keeps an answer up to a day, so a
+//     set assigned, or a sign-in made as another user to the same cached
+//     file, goes unseen until the next check
 //   - Daily's own file, which the agent can write without Setup 2
 package cloud
 
@@ -54,7 +72,8 @@ type Cloud interface {
 	// lasts. Its errors: a *SignedOutError for credentials missing, expired
 	// or refused; ErrOutOfReach, wrapped, for the cloud failing or
 	// throttling; ErrBadProfile, wrapped, for an AWS config that can't be
-	// read; ErrUnreadable, wrapped, for a sign-in file that can't be read;
+	// read; ErrUnreadable or ErrUnwritable, wrapped, for a sign-in file that
+	// can't be read or written;
 	// ErrNoCredentialsNamed for the zero Credentials; and ctx's own
 	// error where it ends. Any other is the cloud refusing the question
 	// itself.
@@ -154,9 +173,12 @@ type Identity struct {
 	// no sign-in, and for a sign-in that renews its own access token.
 	SignedInUntil time.Time
 	// Fingerprint is what the credentials resolve to, link by link, and the
-	// sign-ins cached beside them. It changes when the profile is edited,
-	// another user signs in, or a sign-in is cached or ends, so an answer
-	// kept for one is never given for another.
+	// sign-ins cached beside them, by what survives a renewal. It changes
+	// when the profile is edited, another user signs in to its own
+	// sign-in, or a sign-in is cached or ends, so an answer kept for one is
+	// never given for another. Another user signing in to a sign-in cached
+	// beside it, to the same file, doesn't change it: that is seen once the
+	// day's answer ages out.
 	Fingerprint string
 }
 
@@ -253,7 +275,8 @@ type UncheckedReason string
 
 // The reasons.
 const (
-	// UncheckedDenied is an action AWS denied terrace.
+	// UncheckedDenied is a question AWS refused terrace: an action denied,
+	// or any other error AWS answered with, its code named.
 	UncheckedDenied UncheckedReason = "denied"
 	// UncheckedMissingContext is a policy whose answer turns on context the
 	// simulator wasn't given.
@@ -264,7 +287,9 @@ const (
 	// simulator can't be asked about, or no principal at all.
 	UncheckedPrincipal UncheckedReason = "principal"
 	// UncheckedSignIn is a cached Identity Center sign-in terrace can't
-	// list, or a permission set's role whose sign-in it can't find.
+	// read, renew into its file or list in full, one that names no region,
+	// the folder of them unreadable, or a permission set's role whose
+	// sign-in it can't find.
 	UncheckedSignIn UncheckedReason = "sign_in"
 )
 
@@ -298,8 +323,4 @@ type WriteAccess struct {
 	Deleters []string
 	// CheckedAt is when the cloud was asked.
 	CheckedAt time.Time
-	// Transient is an answer Daily doesn't keep: one that counted a cached
-	// sign-in which turned out to have ended, so the next question may
-	// count it no more.
-	Transient bool
 }

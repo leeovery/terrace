@@ -3,7 +3,6 @@ package awscloud
 import (
 	"context"
 	"crypto/sha1"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
@@ -121,7 +120,8 @@ func (a *AWS) ssoToken(ctx context.Context, ic *cloud.IdentityCenter, client aws
 }
 
 // renew renews the sign-in cached at path, through region's OIDC service,
-// and caches the new access token there. A renewal the service refuses is
+// and caches the new access token there: a cache it can't write is
+// cloud.ErrUnwritable, wrapped. A renewal the service refuses is
 // an *expiredError with no end known, unless the file, read again, holds
 // an access token another renewal cached a moment earlier: the refresh
 // token terrace sent may be the one that renewal spent.
@@ -133,10 +133,13 @@ func (a *AWS) renew(ctx context.Context, path string, region cloud.Region, clien
 	if out := failed(ctx, err); out != nil {
 		return secret{}, fmt.Errorf("renew sign-in: %w", out)
 	}
+	if file, ok := errors.AsType[*fs.PathError](err); ok {
+		return secret{}, fmt.Errorf("%w: %w", cloud.ErrUnwritable, file)
+	}
 	if again, readErr := readTokenFile(path); readErr == nil && a.cfg.Now().Before(again.ExpiresAt) {
 		return again.AccessToken, nil
 	}
-	return secret{}, &expiredError{cause: err.Error()}
+	return secret{}, &expiredError{cause: words(err)}
 }
 
 // tokenPath is where the AWS CLI caches ic's sign-in: named for the SHA-1
@@ -157,9 +160,10 @@ type cachedToken struct {
 	AccessToken  secret
 	ExpiresAt    time.Time
 	RefreshToken secret
-	// Region is the region of the sign-in's Identity Center, empty where
-	// the file doesn't say.
-	Region cloud.Region
+	// Region is the region of the sign-in's Identity Center, and StartURL
+	// its start URL, each empty where the file doesn't say.
+	Region   cloud.Region
+	StartURL string
 }
 
 // tokenWire is the cache file's JSON.
@@ -168,6 +172,7 @@ type tokenWire struct {
 	ExpiresAt    string `json:"expiresAt"`
 	RefreshToken secret `json:"refreshToken"`
 	Region       string `json:"region"`
+	StartURL     string `json:"startUrl"`
 }
 
 var (
@@ -209,7 +214,7 @@ func cachedTokenOf(w tokenWire) (cachedToken, error) {
 	if err != nil {
 		return cachedToken{}, fmt.Errorf("%w: expiresAt: %w", errBadToken, err)
 	}
-	return cachedToken{AccessToken: w.AccessToken, ExpiresAt: expires, RefreshToken: w.RefreshToken, Region: cloud.Region(w.Region)}, nil
+	return cachedToken{AccessToken: w.AccessToken, ExpiresAt: expires, RefreshToken: w.RefreshToken, Region: cloud.Region(w.Region), StartURL: w.StartURL}, nil
 }
 
 // cachedSignIn is a sign-in the AWS CLI cached, and the file it's in.
@@ -222,18 +227,6 @@ type cachedSignIn struct {
 // unexpired, or renewable.
 func (c cachedSignIn) live(now time.Time) bool {
 	return now.Before(c.token.ExpiresAt) || c.token.RefreshToken.present()
-}
-
-// key identifies the sign-in, never revealing it: a SHA-256 of its
-// refresh token, or of its access token where it has none. Signing in
-// again, or as another user, changes it.
-func (c cachedSignIn) key() string {
-	token := c.token.RefreshToken
-	if !token.present() {
-		token = c.token.AccessToken
-	}
-	sum := sha256.Sum256([]byte(token.reveal()))
-	return hex.EncodeToString(sum[:])
 }
 
 // signInCacheView is what the cached sign-ins folder holds.
@@ -277,11 +270,13 @@ func (a *AWS) cachedSignIns() (signInCacheView, error) {
 }
 
 // keys identify what the folder holds, in order: each live sign-in by its
-// key, and each unreadable file by name.
+// file's name and its start URL, and each unreadable file by name. A
+// renewal, which rewrites a sign-in's tokens, keeps them; so does signing
+// in again, as the same user or another, to the same file.
 func (v signInCacheView) keys() []string {
 	keys := make([]string, 0, len(v.live)+len(v.unreadable))
 	for _, c := range v.live {
-		keys = append(keys, "sign-in "+c.key())
+		keys = append(keys, "sign-in "+filepath.Base(c.path)+" "+c.token.StartURL)
 	}
 	for _, name := range v.unreadable {
 		keys = append(keys, "unreadable "+name)

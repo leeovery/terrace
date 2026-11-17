@@ -24,6 +24,9 @@ var (
 	// ErrUnreadable is a sign-in file terrace may not read. Signing in
 	// doesn't fix it.
 	ErrUnreadable = errors.New("a sign-in file can't be read")
+	// ErrUnwritable is a sign-in terrace renewed but may not cache again.
+	// Signing in doesn't fix it.
+	ErrUnwritable = errors.New("a sign-in file can't be written")
 )
 
 // Why credentials don't work, each the Err of a *SignedOutError, wrapped.

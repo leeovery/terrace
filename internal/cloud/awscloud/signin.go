@@ -98,8 +98,11 @@ func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithHTTPClient(client), awsconfig.WithRetryMaxAttempts(a.retries))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", c, translate(cloud.ErrBadProfile, err))
+		return nil, fmt.Errorf("%s: %w", c, badConfig(err))
 	}
+	// The SDK adds the resolved profile's ca_bundle to the client, so
+	// terrace's own calls take the client back from it.
+	client = cfg.HTTPClient
 	s := &signIn{aws: a, creds: c, region: cloud.Region(cfg.Region), http: client}
 	if cfg.Region == "" {
 		cfg.Region = defaultRegion
@@ -159,10 +162,7 @@ func configSources(cfg aws.Config) (awsconfig.EnvConfig, *awsconfig.SharedConfig
 
 // environmentRefused is err, the environment's credentials failing, as the
 // contract's error. Where they come from an Identity Center sign-in, the
-// sign-in's own state says whether it has ended. An error that isn't AWS's
-// own answer is a credential source failing, such as a credential_process
-// or a container's endpoint, whose words may hold the very secret it
-// fetched, so they're left out.
+// sign-in's own state says whether it has ended.
 func (a *AWS) environmentRefused(ctx context.Context, s *signIn, err error) error {
 	if fromInstanceMetadata(err) {
 		return &cloud.SignedOutError{Credentials: s.creds, Err: translate(cloud.ErrNoCredentials, err)}
@@ -175,14 +175,8 @@ func (a *AWS) environmentRefused(ctx context.Context, s *signIn, err error) erro
 			return s.refused(ctx, tokErr)
 		}
 	}
-	if _, fromAWS := errors.AsType[smithy.APIError](err); !fromAWS {
-		return &cloud.SignedOutError{Credentials: s.creds, Err: fmt.Errorf("%w: %s", cloud.ErrRefused, sourceFailed)}
-	}
 	return s.refused(ctx, err)
 }
-
-// sourceFailed is the words for a credential source that failed.
-const sourceFailed = "the credential source failed; its own words are left out, as they may hold a secret"
 
 // fromInstanceMetadata reports whether err is the SDK's last resort, the
 // instance metadata service, failing: off EC2, or on it with no role, the
@@ -273,7 +267,7 @@ func lasting(a cloud.ARN) cloud.ARN {
 // The login command goes only with a sign-in missing, ended or no longer
 // accepted, which signing in again fixes.
 func (s *signIn) refused(ctx context.Context, err error) error {
-	if errors.Is(err, cloud.ErrUnreadable) {
+	if errors.Is(err, cloud.ErrUnreadable) || errors.Is(err, cloud.ErrUnwritable) {
 		return fmt.Errorf("%s: %w", s.creds, err)
 	}
 	if out := failed(ctx, err); out != nil {

@@ -34,7 +34,7 @@ func sharedProfile(ctx context.Context, home string, name config.ProfileName) (a
 		return awsconfig.SharedConfig{}, false, nil
 	}
 	if err != nil {
-		return awsconfig.SharedConfig{}, true, fmt.Errorf("profile %s: %w", name, translate(cloud.ErrBadProfile, err))
+		return awsconfig.SharedConfig{}, true, fmt.Errorf("profile %s: %w", name, badConfig(err))
 	}
 	return sc, true, nil
 }

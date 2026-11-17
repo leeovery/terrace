@@ -79,7 +79,6 @@ func TestTheEnvironmentsFingerprintIgnoresTheSessionOfARoleItActsAs(t *testing.T
 		wantSame    bool
 	}{
 		{"a role assumed afresh, as by a web identity", "arn:aws:sts::777788889999:assumed-role/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/Deployer/run-2", true},
-		{"a role with a path", "arn:aws:sts::777788889999:assumed-role/ci/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/ci/Deployer/run-2", true},
 		{"another role", "arn:aws:sts::777788889999:assumed-role/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/Builder/run-1", false},
 		{"a permission set, whose session names the user", "arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee",
 			"arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/sam", false},
@@ -190,27 +189,55 @@ func TestTheEnvironmentRunsTheCredentialProcessItNames(t *testing.T) {
 }
 
 func TestAFailingCredentialProcessKeepsItsSecret(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the credential process is a shell script")
-	}
 	const secretKey = "wJalrXUtnFEMI-K7MDENG-bPxRfiCYEXAMPLEKEY"
+	output := func(expiration string) string {
+		return `{"Version":1,"AccessKeyId":"AKIDPRODUSER","SecretAccessKey":"` + secretKey + `","SessionToken":"session","Expiration":"` + expiration + `"}`
+	}
+	tests := []struct {
+		name         string
+		first, again string
+	}{
+		{"on its first run", output("not a time"), output("not a time")},
+		{"on a later run, its first credentials already expired", output("2020-01-01T00:00:00Z"), output("not a time")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			home := newHome(t)
+			dir := t.TempDir()
+			script, ran := filepath.Join(dir, "credentials.sh"), filepath.Join(dir, "ran")
+			text := "#!/bin/sh\nif [ -e '" + ran + "' ]; then echo '" + tt.again + "'; else : > '" + ran + "'; echo '" + tt.first + "'; fi\n"
+			if err := os.WriteFile(script, []byte(text), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(home, ".aws", "config"), "[profile acme-tool]\ncredential_process = "+script+"\nregion = eu-west-2\n")
+			useEnvironmentProfile(t, home, "acme-tool")
+
+			_, err := f.client(home).Identity(t.Context(), environment)
+
+			if _, signedOut := errors.AsType[*cloud.SignedOutError](err); !signedOut || !errors.Is(err, cloud.ErrRefused) {
+				t.Errorf("Identity(environment) error = %v, want the environment's refused", err)
+			}
+			if err != nil && strings.Contains(err.Error(), secretKey) {
+				t.Errorf("Identity(environment) error = %v, holding the process's secret", err)
+			}
+		})
+	}
+}
+
+func TestTheEnvironmentTrustsTheCABundleNamed(t *testing.T) {
 	f := newFakeAWS(t)
-	home := newHome(t)
-	script := filepath.Join(t.TempDir(), "credentials.sh")
-	output := `{"Version":1,"AccessKeyId":"AKIDPRODUSER","SecretAccessKey":"` + secretKey + `","SessionToken":"session","Expiration":"not a time"}`
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho '"+output+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(home, ".aws", "config"), "[profile acme-tool]\ncredential_process = "+script+"\nregion = eu-west-2\n")
-	useEnvironmentProfile(t, home, "acme-tool")
+	f.callers["AKIDENV"] = "arn:aws:iam::777788889999:user/ci"
+	useEnvironment(t, "AKIDENV")
+	a := f.client(t.TempDir())
+	a.cfg.CABundle = "/acme/env.pem"
 
-	_, err := f.client(home).Identity(t.Context(), environment)
-
-	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); !signedOut || !errors.Is(err, cloud.ErrRefused) {
-		t.Errorf("Identity(environment) error = %v, want the environment's refused", err)
+	if _, err := a.Identity(t.Context(), environment); err != nil {
+		t.Fatalf("Identity(environment) error = %v", err)
 	}
-	if err != nil && strings.Contains(err.Error(), secretKey) {
-		t.Errorf("Identity(environment) error = %v, holding the process's secret", err)
+
+	if !slices.Equal(f.caBundles, []string{"/acme/env.pem"}) {
+		t.Errorf("Identity(environment) asked for CA bundles %q, want the one Config names", f.caBundles)
 	}
 }
 

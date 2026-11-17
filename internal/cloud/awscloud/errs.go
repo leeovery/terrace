@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
@@ -31,22 +33,54 @@ func failed(ctx context.Context, err error) error {
 	return nil
 }
 
-// translate is err, from the SDK, as kind: its words kept, and the SDK's
-// error itself left behind, so no caller comes to depend on the SDK.
+// translate is err, from the SDK, as kind, in words: the SDK's error
+// itself is left behind, so no caller comes to depend on the SDK.
 func translate(kind, err error) error {
-	return fmt.Errorf("%w: %s", kind, err.Error())
+	return fmt.Errorf("%w: %s", kind, words(err))
+}
+
+// badConfig is err, from reading the AWS config, as cloud.ErrBadProfile.
+// Its words are kept: reading the config runs no credential source.
+func badConfig(err error) error {
+	return fmt.Errorf("%w: %s", cloud.ErrBadProfile, err.Error())
+}
+
+// words is what may be shown of err, from the SDK: the words of AWS's
+// answer, or of a request that got none or only part of one. Any other
+// error may be a credential source failing, a credential_process among
+// them, whose words can hold the very secret it fetched; they're left
+// out.
+func words(err error) string {
+	if _, ok := errors.AsType[smithy.APIError](err); ok {
+		return err.Error()
+	}
+	if _, ok := errors.AsType[*smithyhttp.RequestSendError](err); ok {
+		return err.Error()
+	}
+	if _, ok := errors.AsType[*awshttp.ResponseError](err); ok {
+		return err.Error()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "no answer in time"
+	}
+	return "the credential source failed; its own words are left out, as they may hold a secret"
 }
 
 // unreachable reports whether err is AWS out of reach, failing,
 // throttling or slower than a call's deadline, rather than answering what
 // it was asked. A request that never got an answer is one the SDK wraps
-// in a *smithyhttp.RequestSendError; a local error, such as a file's, is
-// not, though the system's error numbers it carries pass for net.Errors.
+// in a *smithyhttp.RequestSendError; one whose connection dropped
+// mid-answer carries the *net.OpError, or the early end of its body. A
+// local error, such as a file's, is neither, though the system's error
+// numbers it carries pass for net.Errors.
 func unreachable(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
 	if _, ok := errors.AsType[*smithyhttp.RequestSendError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*net.OpError](err); ok {
 		return true
 	}
 	if re, ok := errors.AsType[*awshttp.ResponseError](err); ok {

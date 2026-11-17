@@ -206,25 +206,6 @@ func TestDailyKeepsNoAnswerForCredentialsWithNoFingerprint(t *testing.T) {
 	}
 }
 
-func TestDailyKeepsNoTransientAnswer(t *testing.T) {
-	fake := newFake()
-	fake.SetWriteAccess(cloud.WriteAccess{Account: prodID, CanDelete: cloud.CanDeleteNo, Transient: true})
-	d, _, dir := newDaily(t, fake)
-
-	got := ask(t, d, prodQuery)
-	ask(t, d, prodQuery)
-
-	if got.CanDelete != cloud.CanDeleteNo {
-		t.Errorf("WriteAccess(%+v) = %s, want %s", prodQuery, got.CanDelete, cloud.CanDeleteNo)
-	}
-	if n := fake.WriteAccessCalls(prodID); n != 2 {
-		t.Errorf("the cloud was asked %d times, want 2", n)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "write-access.json")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("write-access.json: %v, want none written", err)
-	}
-}
-
 func TestDailyAsksAgainForAnAnswerItCantReadWhole(t *testing.T) {
 	tests := []struct {
 		name   string

@@ -9,10 +9,14 @@
 // CA bundle Config names, or else the profile's own, which corporate
 // networks need (see package cloud).
 //
-// The write-access check reads, with the everyday credentials:
-// sts:GetCallerIdentity, sso:ListAccountRoles, iam:ListRoles, iam:GetRole
-// and iam:SimulatePrincipalPolicy, all of which the AWS managed
-// ReadOnlyAccess policy grants. Any it's denied makes the answer unknown.
+// The write-access check reads, with the everyday credentials,
+// sts:GetCallerIdentity, iam:ListRoles, iam:GetRole and
+// iam:SimulatePrincipalPolicy, all of which the AWS managed ReadOnlyAccess
+// policy grants; any it's denied makes the answer unknown. It lists each
+// cached sign-in's permission sets with sso:ListAccountRoles, which that
+// sign-in's own token authorises, and renews an expired one with
+// sso-oidc:CreateToken, which rewrites that sign-in's cache file, as the
+// AWS CLI does.
 package awscloud
 
 import (

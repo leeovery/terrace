@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -301,14 +302,17 @@ type fakeAWS struct {
 	renewal   int
 	onRenewal func()
 	// pageSize, where it's set, is how many items each page of a list
-	// holds, and revokeAt, where it's set, the marker of the page of
-	// permission sets from which the portal accepts no token.
-	pageSize int
-	revokeAt string
-	// status, where it's set, answers every request; hang, where it's
-	// set, answers none until the test ends, and timeout is how long the
-	// client waits.
+	// holds; revokeAt, where it's set, the marker of the page of
+	// permission sets the portal refuses, and revokeCode the code it
+	// refuses it with, UnauthorizedException where that's unset.
+	pageSize   int
+	revokeAt   string
+	revokeCode string
+	// status, where it's set, answers every request; drop, where it's
+	// set, drops the connection mid-answer; hang, where it's set, answers
+	// none until the test ends, and timeout is how long the client waits.
 	status  int
+	drop    bool
 	hang    bool
 	timeout time.Duration
 	done    chan struct{}
@@ -485,6 +489,11 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if f.drop {
+		f.record("dropped " + r.URL.Path)
+		f.dropMidAnswer(w)
+		return
+	}
 	if f.status != 0 {
 		f.record("failed " + r.URL.Path)
 		w.WriteHeader(f.status)
@@ -509,6 +518,33 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		f.t.Errorf("unexpected request %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// dropMidAnswer starts an answer, then resets the connection, as a network
+// that fails partway through does.
+func (f *fakeAWS) dropMidAnswer(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/xml")
+	w.Header().Set("Content-Length", "4096")
+	w.WriteHeader(http.StatusOK)
+	reply(w, "<Response>")
+	rc := http.NewResponseController(w)
+	if err := rc.Flush(); err != nil {
+		f.t.Errorf("flush: %v", err)
+		return
+	}
+	conn, _, err := rc.Hijack()
+	if err != nil {
+		f.t.Errorf("hijack: %v", err)
+		return
+	}
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		if err := tcp.SetLinger(0); err != nil {
+			f.t.Errorf("set linger: %v", err)
+		}
+	}
+	if err := conn.Close(); err != nil {
+		f.t.Errorf("close: %v", err)
 	}
 }
 
@@ -558,7 +594,11 @@ func (f *fakeAWS) listAccountRoles(w http.ResponseWriter, r *http.Request) {
 	}
 	marker := r.URL.Query().Get("next_token")
 	if f.revokeAt != "" && marker == f.revokeAt {
-		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
+		code, status := f.revokeCode, http.StatusForbidden
+		if code == "" {
+			code, status = "UnauthorizedException", http.StatusUnauthorized
+		}
+		portalError(w, status, code)
 		return
 	}
 	acct := r.URL.Query().Get("account_id")

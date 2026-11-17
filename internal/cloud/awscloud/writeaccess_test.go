@@ -51,10 +51,13 @@ func unknown(reason cloud.UncheckedReason, detail string) cloud.WriteAccess {
 
 var no = cloud.WriteAccess{CanDelete: cloud.CanDeleteNo}
 
-// transient is a, which Daily mustn't keep.
-func transient(a cloud.WriteAccess) cloud.WriteAccess {
-	a.Transient = true
-	return a
+// stagingWrite gives token's sign-in a write permission set in
+// acme-staging, which can delete.
+func stagingWrite(f *fakeAWS, token string) {
+	write := fakeRole{path: ssoPath, name: "AWSReservedSSO_Write_7777777777777777", account: "444455556666"}
+	f.reach[token] = map[account.ID][]string{stagingID: {"Write", "ReadOnly"}}
+	f.roles = append(f.roles, write)
+	f.deleters[write.arn()] = true
 }
 
 // reachOnly makes every set but the everyday ReadOnly unreachable from
@@ -126,24 +129,32 @@ func TestWriteAccessIsYesNoOrUnknown(t *testing.T) {
 			assignWriteSet(f, "tok-legacy")
 			cacheSignIn(f.t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: longGone, Region: "eu-west-2"})
 		}, no},
-		{"a cached sign-in the portal no longer accepts", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+		{"a cached sign-in the portal no longer accepts, whose sets are dropped", "acme-prod", prodID, func(f *fakeAWS, _ string) {
 			assignWriteSet(f, "tok-legacy")
 			f.tokens["tok-legacy"] = false
-		}, transient(no)},
-		{"a cached sign-in whose renewal is refused", "acme-keys", stagingID, func(f *fakeAWS, home string) {
+		}, no},
+		{"a cached sign-in whose renewal is refused, whose sets are dropped", "acme-keys", stagingID, func(f *fakeAWS, home string) {
 			f.renewal = http.StatusBadRequest
+			f.tokens["tok-old"] = true
+			stagingWrite(f, "tok-old")
+			stagingWrite(f, "tok-renewed")
 			cacheSignIn(f.t, home, sessionKey, renewable)
-		}, transient(no)},
+		}, no},
+		{"a cached sign-in renewed into a file terrace may not write", "acme-keys", stagingID, func(f *fakeAWS, home string) {
+			cacheSignIn(f.t, home, sessionKey, renewable)
+			readOnly(f.t, filepath.Join(home, ".aws", "sso", "cache"))
+		}, unknown(cloud.UncheckedSignIn, cacheFile(sessionKey))},
 		{"the portal refusing a later page of permission sets", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
 			f.reach["tok-legacy"] = map[account.ID][]string{stagingID: {"ReadOnly", "Write"}}
 			f.pageSize, f.revokeAt = 1, "1"
 		}, unknown(cloud.UncheckedSignIn, "sso:ListAccountRoles: UnauthorizedException")},
 		{"the portal refusing a later page, after a set that can delete", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
-			write := fakeRole{path: ssoPath, name: "AWSReservedSSO_Write_7777777777777777", account: "444455556666"}
-			f.reach["tok-legacy"] = map[account.ID][]string{stagingID: {"Write", "ReadOnly"}}
-			f.roles = append(f.roles, write)
-			f.deleters[write.arn()] = true
+			stagingWrite(f, "tok-legacy")
 			f.pageSize, f.revokeAt = 1, "1"
+		}, yes("Write")},
+		{"the portal forbidding a later page, after a set that can delete", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
+			stagingWrite(f, "tok-legacy")
+			f.pageSize, f.revokeAt, f.revokeCode = 1, "1", "ForbiddenException"
 		}, yes("Write")},
 		{"a cached sign-in that won't parse", "acme-keys", stagingID, func(f *fakeAWS, home string) {
 			writeFile(f.t, filepath.Join(home, ".aws", "sso", "cache", cacheFile("broken")), "{not json")
@@ -344,21 +355,32 @@ func TestWriteAccessOfASignedOutProfile(t *testing.T) {
 }
 
 func TestWriteAccessWithAWSOutOfReachIsNoAnswer(t *testing.T) {
-	f := newFakeAWS(t)
-	s, err := f.client(signedInHome(t)).signIn(t.Context(), named("acme-prod"))
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name string
+		edit func(f *fakeAWS)
+	}{
+		{"AWS failing", func(f *fakeAWS) { f.status = http.StatusServiceUnavailable }},
+		{"a connection dropped mid-answer", func(f *fakeAWS) { f.drop = true }},
 	}
-	r, err := s.resolve(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.status = http.StatusServiceUnavailable
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			s, err := f.client(signedInHome(t)).signIn(t.Context(), named("acme-prod"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := s.resolve(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.edit(f)
 
-	err = s.check(t.Context(), prodID, r, &tally{})
+			err = s.check(t.Context(), prodID, r, &tally{})
 
-	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrOutOfReach) {
-		t.Errorf("check(acme-prod) error = %v, want %v", err, cloud.ErrOutOfReach)
+			if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrOutOfReach) {
+				t.Errorf("check(acme-prod) error = %v, want %v", err, cloud.ErrOutOfReach)
+			}
+		})
 	}
 }
 
