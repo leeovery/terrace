@@ -5,3 +5,7 @@
 *.tfstate
 *.tfstate.*
 .state/
+/terrace
+dist/
+.claude/worktrees/
+.claude/settings.local.json

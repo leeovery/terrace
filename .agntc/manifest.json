@@ -1,0 +1,20 @@
+{
+  "leeovery/agentic-skills/go": {
+    "ref": "v0.2.7",
+    "commit": "98b630f8a83ee518595fdbcd874816d196176384",
+    "files": [
+      ".claude/skills/go-actions/",
+      ".claude/skills/go-architecture/",
+      ".claude/skills/go-concurrency/",
+      ".claude/skills/go-errors/",
+      ".claude/skills/go-interfaces/",
+      ".claude/skills/go-quality/",
+      ".claude/skills/go-testing/",
+      ".claude/skills/go-types/"
+    ],
+    "type": "pack",
+    "cloneUrl": "https://github.com/leeovery/agentic-skills.git",
+    "installedAt": "2026-11-17T17:05:56.066Z",
+    "constraint": "^0.2.7"
+  }
+}
