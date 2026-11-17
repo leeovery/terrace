@@ -6,9 +6,8 @@
 #
 # Its environment becomes world-exec's, and nothing else: the world's own,
 # with the demo's switches off until a tape turns one on. What a bash
-# startup file left goes too: aliases, functions and PROMPT_COMMAND, as
-# Ubuntu's /etc/bash.bashrc sets them even under --rcfile. Then colour as
-# Ghostty reports it, a bare prompt, and the estate as the working
+# startup file left goes too: aliases, functions and PROMPT_COMMAND. Then
+# colour as Ghostty reports it, a bare prompt, and the estate as the working
 # directory. A person opens a clean shell in the world with demo/shell.sh.
 [ -n "${BASH_VERSION:-}" ] || {
 	echo "demo/profile.sh: source it from bash, or run demo/shell.sh" >&2

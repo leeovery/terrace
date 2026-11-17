@@ -6,6 +6,10 @@
 	echo "demo/env.sh: source it from bash" >&2
 	return 1
 }
+[ "$(uname -s)" = Darwin ] || {
+	echo "demo/: the demo world runs on macOS only, as terrace does" >&2
+	return 1
+}
 
 # All a demo script takes of its caller's environment: where things are, the
 # terminal, and what finds the build's tools (PATH, mise's variables and

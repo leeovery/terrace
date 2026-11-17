@@ -50,8 +50,7 @@ demo_clean_shell "$0" "$@"
 set -euo pipefail
 
 # The applied world's HEAD, and the tree its index stages. A change to
-# demo/estate/ or demo/change/ changes them: check them again, here and on
-# Linux.
+# demo/estate/ or demo/change/ changes them: check them again.
 expected_head=0b7c359de6b01e478fe39aab4845bf76b6f17e08
 expected_tree=f31b3b83da436a10d436f34ca13ff7de6b331b0a
 

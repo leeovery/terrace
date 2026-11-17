@@ -17,8 +17,8 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
 ## The world
 
 - **Where:** `/tmp/terrace-demo`, named by its physical path, so the paths the tools print are the
-  same from any checkout: `/tmp/terrace-demo` on Linux and `/private/tmp/terrace-demo` on macOS,
-  which keeps `/tmp` there. `DEMO_WORLD` moves it, but the paths in a recording then name that
+  same from any checkout: `/private/tmp/terrace-demo`, since macOS keeps `/tmp` there. Like
+  terrace, the world is macOS only: `env.sh` refuses to load anywhere else. `DEMO_WORLD` moves it, but the paths in a recording then name that
   folder: record the art at the default. `env.sh` owns the default and how it's resolved, and
   refuses a `DEMO_WORLD` that's set but empty. Keep a world's path short: macOS limits a socket's
   path to 104 bytes, and a socket under the world's `tmp/` must fit.
@@ -58,7 +58,7 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
   pins, which `world.sh` checks by their `--version`, since a `mise.local.toml` or a
   `MISE_*_VERSION` can override a pin; git's own binary (`git --exec-path`), never a mise or asdf
   shim, checked by a `git --version` in the world; and terrace, built from the checkout with
-  `-trimpath -buildvcs=false -tags demo` at version 0.1.0, which CI checks with
+  `-trimpath -buildvcs=false -tags demo` at version 0.1.0, which `world.sh` checks with
   `world-exec terrace --version`. Terragrunt runs OpenTofu (`TG_TF_PATH=tofu`).
   `DEMO_SKIP_BUILD=1` builds the world without terrace.
 - **The cloud:** `home/.aws/config` holds an `acme` SSO session at AWS's documentation start URL
@@ -69,8 +69,7 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
 - **The environment:** the world's `env` file holds its whole environment, one `KEY=VALUE` a line,
   the same whoever builds it: `DEMO_WORLD`, `HOME`, `PATH=<world>/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
   `TMPDIR=<world>/tmp`, `USER=demo`, `LOGNAME=demo`, `SHELL=/bin/bash`,
-  `BASH_SILENCE_DEPRECATION_WARNING=1`, `LANG` and `LC_ALL` at `C.UTF-8` (on macOS and stock
-  Ubuntu alike), `TZ=UTC`, the git variables, `TG_TF_PATH` and `AWS_EC2_METADATA_DISABLED`.
+  `BASH_SILENCE_DEPRECATION_WARNING=1`, `LANG` and `LC_ALL` at `C.UTF-8`, `TZ=UTC`, the git variables, `TG_TF_PATH` and `AWS_EC2_METADATA_DISABLED`.
   `bin/world-exec <command>` runs a command in `~/infra` under it alone (`env -i`), adding only
   the caller's terminal (`TERM`, `TERMINFO` and `TERMINFO_DIRS`, so Ghostty's `xterm-ghostty`
   is known) and `TERRACE_DEMO_*` switches. Nothing else of the caller's gets through: no
@@ -83,8 +82,8 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
   `Who:`.
 - **A shell in it:** `shell.sh` opens a clean bash in the world from any shell, the bash that runs
   `shell.sh` rather than the world's `/bin/bash`, which on a Mac is Apple's 3.2: `world-exec`'s
-  environment, the switches off, no aliases, functions or `PROMPT_COMMAND` (which Ubuntu's
-  `/etc/bash.bashrc` sets even under `--rcfile`), `COLORTERM=truecolor`, a bare `❯ ` prompt,
+  environment, the switches off, no aliases, functions or `PROMPT_COMMAND` that a bash
+  startup file set, `COLORTERM=truecolor`, a bare `❯ ` prompt,
   `cd ~/infra` and `clear`. A tape gets the same from `profile.sh`, sourced into the bash vhs
   opens; sourced into a person's bash, it would keep that shell's options and history. Both refuse
   a world that isn't finished, and `profile.sh` any shell but bash: zsh would keep the user's own
@@ -200,8 +199,10 @@ Terragrunt logs a warning for each unit planned against them.
 
 ## Checking the world
 
-`check.sh` checks the world with the real tools, as CI does (`.github/workflows/demo-world.yml`)
-on Linux and macOS with the network cut off. It names every check it's given before building
+`check.sh` checks the world with the real tools. There's no CI: run it before a merge that touches
+`demo/`, under Apple's `/bin/bash` 3.2 and a current bash, and with the network cut off
+(`sandbox-exec -p '(version 1)(allow default)(deny network*)' demo/check.sh`), so a check that
+reaches it fails. It names every check it's given before building
 anything, builds its worlds without terrace in folders of its own under `/tmp`, and removes them
 after: whole only while they hold a world it made and nothing else. `DEMO_WORLD` names the world
 to use instead. It reads plan JSON with jq.
@@ -231,7 +232,7 @@ to use instead. It reads plan JSON with jq.
   shell options, `world-exec` passes exactly the world's variables, the terminal's and the switch.
 - **copy:** a copy of a world runs as itself, and its apply leaves the original's state alone.
 - **determinism:** worlds built at two paths make the commit and stage the tree whose hashes
-  `check.sh` holds, so Linux and macOS build the same world. A change to `demo/estate/` or
+  `check.sh` holds, so every build makes the same world. A change to `demo/estate/` or
   `demo/change/` changes them.
 
 ## The look

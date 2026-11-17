@@ -148,6 +148,17 @@ build_terrace() {
 }
 
 # Writes the marker whole or not at all: through the lock, beside the world.
+# Fails unless the terrace built, if there's one, reports the demo's version.
+check_terrace() {
+	local reported
+	[ -e "$world/bin/terrace" ] || return 0
+	reported="$(demo_in_world terrace --version)" || die "terrace --version failed in the world"
+	case "$reported" in
+	*"$version"*) ;;
+	*) die "the terrace built reports '$reported', not version $version" ;;
+	esac
+}
+
 mark() {
 	printf '%s\n%s\n' "$world" "$1" >"$lock/marker"
 	mv -f -- "$lock/marker" "$world/$demo_marker"
@@ -317,6 +328,7 @@ empty_world
 install_bin
 write_env
 demo_in_world git --version >/dev/null 2>&1 || die "$git doesn't run in the world"
+check_terrace
 write_gitconfig
 build_estate
 write_aws_config
