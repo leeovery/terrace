@@ -1,0 +1,318 @@
+package seam_test
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"flag"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+var update = flag.Bool("update", false, "write testdata/entries.jsonl from what the tests encode")
+
+var planned = time.Date(2026, 11, 17, 14, 2, 0, 0, time.UTC)
+
+func at(minutes int) time.Time { return planned.Add(time.Duration(minutes) * time.Minute) }
+
+func replaceDatabase() seam.Change {
+	return seam.Change{
+		Kind:    seam.ChangeKindReplace,
+		Address: "aws_db_instance.main",
+		Why:     "replace_because_cannot_update",
+		Attributes: []seam.Attribute{
+			{
+				Name:   "engine_version",
+				Before: jsontext.Value(`"15.4"`),
+				After:  jsontext.Value(`"16.1"`),
+				Why:    seam.AttributeWhyForcesReplacement,
+			},
+			{Name: "password", Sensitive: true},
+			{Name: "endpoint", Before: jsontext.Value(`"db.acme.internal"`), KnownAfterApply: true},
+		},
+	}
+}
+
+func moveRole() seam.Change {
+	return seam.Change{
+		Kind:    seam.ChangeKindMove,
+		Address: "aws_iam_role.read_only",
+		From:    "aws_iam_role.readonly",
+	}
+}
+
+// sampleEntries are one entry of every event type, with every field set, so a
+// field whose stored form changes or goes missing shows in the golden file.
+func sampleEntries() []seam.Entry {
+	failure := seam.Failure{
+		NotApplied: []seam.Change{replaceDatabase()},
+		Standing:   []string{"aws_db_instance.main"},
+		Diagnostic: []string{"╷", "│ Error: creating RDS DB Instance: InvalidParameterCombination", "╵"},
+	}
+	deletes := []seam.Deletion{{Unit: "acme-prod/production/api/database", Change: replaceDatabase()}}
+	waits := seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []string{"acme-prod/production/data/stream"}}
+	return []seam.Entry{
+		{Time: at(0), Event: seam.RunStarted{
+			Code:   "k7f2",
+			Verb:   seam.VerbApply,
+			Target: "acme-prod/production",
+			Flags:  seam.Flags{WithDeps: true, Local: true, Affected: true},
+			By:     seam.ByAgent,
+			Tier:   "production",
+			Levels: seam.TierLevels{Apply: seam.LevelHuman, Destroy: seam.LevelNever},
+			Units: []seam.Unit{
+				{Path: "acme-prod/production/eu-west-1/api/database", Name: "api/database"},
+				{Path: "acme-prod/production/eu-west-1/data/etl", Name: "data/etl"},
+			},
+			Region: "eu-west-1",
+			Count:  2,
+		}},
+		{Time: at(1), Event: seam.UnitStarted{Unit: "acme-prod/production/api/database", Phase: seam.PhasePlan, Round: 1}},
+		{Time: at(1), Event: seam.UnitOutput{Unit: "acme-prod/production/api/database", Line: "aws_db_instance.main: Refreshing state... [id=acme-prod-main]"}},
+		{Time: at(2), Event: seam.UnitPlanned{
+			Unit:     "acme-prod/production/api/database",
+			Round:    1,
+			Changes:  []seam.Change{replaceDatabase(), moveRole()},
+			Duration: 4100 * time.Millisecond,
+			Wait:     &waits,
+		}},
+		{Time: at(3), Event: seam.UnitApplied{
+			Unit:     "acme-prod/production/api/database",
+			Round:    1,
+			Changes:  []seam.Change{moveRole()},
+			Duration: 82 * time.Second,
+		}},
+		{Time: at(4), Event: seam.UnitFailed{
+			Unit:     "acme-prod/production/api/database",
+			Phase:    seam.PhaseApply,
+			Round:    1,
+			Applied:  3,
+			Planned:  4,
+			Duration: 65 * time.Second,
+			Failure:  failure,
+		}},
+		{Time: at(4), Event: seam.UnitSkipped{Unit: "acme-prod/production/api/service", Round: 1, Needs: "acme-prod/production/api/database"}},
+		{Time: at(0), Event: seam.UnitExcluded{Unit: "acme-prod/production/network/transit", Reason: "exclude block"}},
+		{Time: at(1), Event: seam.Progress{
+			Phase: seam.PhasePlan, Round: 1, Done: 31, Total: 40, Running: 3, Queued: 6, NoChanges: 15, NextRound: 1,
+			Left: 25 * time.Second,
+		}},
+		{Time: at(2), Event: seam.Summary{
+			Round:     1,
+			Rounds:    2,
+			PlannedAt: planned,
+			ExpiresAt: at(60),
+			Needs:     seam.NeedClickAndSignin,
+			Flags: []seam.Flag{
+				{
+					Level: seam.FlagLevelRed, Kind: seam.FlagKindReplace, Address: "aws_db_instance.main",
+					Unit: "acme-prod/production/api/database", ForcedBy: []string{"engine_version"}, HoldsData: true,
+				},
+				{
+					Level: seam.FlagLevelRed, Kind: seam.FlagKindImport, Address: "aws_s3_bucket.logs",
+					Unit: "acme-prod/production/ops/logs", Then: seam.ChangeKindDestroy,
+				},
+				{
+					Level: seam.FlagLevelNote, Kind: seam.FlagKindMove, Address: "aws_iam_role.read_only",
+					Unit: "acme-prod/production/iam", From: "aws_iam_role.readonly",
+				},
+				{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: "acme-prod/production/data/etl", Wait: &waits},
+				{Level: seam.FlagLevelAmber, Kind: seam.FlagKindDestroy, Count: 212},
+				{
+					Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: "acme-prod/production/ops/alarms",
+					Diagnostic: []string{"Error: Unsupported argument"},
+				},
+			},
+			Units:     []seam.UnitChanges{{Unit: "acme-prod/production/api/database", Changes: []seam.Change{replaceDatabase()}}},
+			Unchanged: []string{"acme-prod/production/api/cache"},
+			Excluded:  []seam.UnitExcluded{{Unit: "acme-prod/production/network/transit", Reason: "exclude block"}},
+		}},
+		{Time: at(3), Event: seam.NoteAttached{Text: "The upgrade is why this replaces the database."}},
+		{Time: at(2), Event: seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: at(60)}},
+		{Time: at(8), Event: seam.Answered{Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}},
+		{Time: at(15), Event: seam.CancelRequested{By: seam.ByAgent, Via: seam.ViaTerminal}},
+		{Time: at(8), Event: seam.SignInStarted{User: "acme-prod-delete", Deletes: deletes, CodeExpiresAt: at(18)}},
+		{Time: at(9), Event: seam.SignedIn{User: "acme-prod-delete"}},
+		{Time: at(12), Event: seam.RoundFinished{
+			Round:    1,
+			Applied:  []string{"acme-prod/production/api/database"},
+			Totals:   seam.Totals{Add: 15, Change: 20, Replace: 1, Destroy: 2, Import: 1, Move: 1, Forget: 1},
+			Duration: 4 * time.Minute,
+			Waiting:  []seam.UnitWait{{Unit: "acme-prod/production/data/etl", Wait: waits}},
+		}},
+		{Time: at(20), Event: seam.RunFinished{
+			End:      seam.StateFailed,
+			Round:    1,
+			Rounds:   2,
+			Duration: 18 * time.Minute,
+			Results: []seam.Result{
+				{
+					Unit: "acme-prod/production/api/database", Outcome: seam.OutcomeFailed, Duration: 65 * time.Second,
+					Applied: 3, Planned: 4, Needs: "acme-prod/production/platform/vpc", Failure: failure,
+				},
+			},
+			Totals:       seam.Totals{Add: 15, Change: 20, Replace: 1, Destroy: 2, Import: 1, Move: 1, Forget: 1},
+			Unchanged:    []string{"acme-prod/production/api/cache"},
+			StoppedWhile: seam.StateApplying,
+			Next:         []seam.Step{{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"}},
+		}},
+	}
+}
+
+func TestSampleEntriesCoverEveryEventType(t *testing.T) {
+	var got []seam.Type
+	for _, e := range sampleEntries() {
+		got = append(got, e.Event.Type())
+	}
+	slices.Sort(got)
+	want := seam.Types()
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("sample entries' types = %v, want one of each: %v", got, want)
+	}
+}
+
+func TestEntriesKeepTheirStoredForm(t *testing.T) {
+	var got bytes.Buffer
+	for _, e := range sampleEntries() {
+		b, err := seam.MarshalEntry(e)
+		if err != nil {
+			t.Fatalf("MarshalEntry(%s) error = %v", e.Event.Type(), err)
+		}
+		got.Write(b)
+		got.WriteByte('\n')
+	}
+	golden := filepath.Join("testdata", "entries.jsonl")
+	if *update {
+		if err := os.WriteFile(golden, got.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotLines, wantLines := strings.Split(got.String(), "\n"), strings.Split(string(want), "\n")
+	for i := range max(len(gotLines), len(wantLines)) {
+		g, w := lineAt(gotLines, i), lineAt(wantLines, i)
+		if g != w {
+			t.Errorf("line %d of the events file:\n got %s\nwant %s", i+1, g, w)
+		}
+	}
+}
+
+func lineAt(lines []string, i int) string {
+	if i < len(lines) {
+		return lines[i]
+	}
+	return "(none)"
+}
+
+func TestEntriesReadBackAsWritten(t *testing.T) {
+	for _, want := range sampleEntries() {
+		t.Run(string(want.Event.Type()), func(t *testing.T) {
+			b, err := seam.MarshalEntry(want)
+			if err != nil {
+				t.Fatalf("MarshalEntry() error = %v", err)
+			}
+			got, err := seam.UnmarshalEntry(b)
+			if err != nil {
+				t.Fatalf("UnmarshalEntry(%s) error = %v", b, err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("UnmarshalEntry(MarshalEntry(e)) = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestEntriesAreStoredInUTC(t *testing.T) {
+	local := time.Date(2026, 11, 17, 15, 2, 0, 0, time.FixedZone("CET", 3600))
+	b, err := seam.MarshalEntry(seam.Entry{Time: local, Event: seam.SignedIn{User: "acme-prod-delete"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"time":"2026-11-17T14:02:00Z"`; !strings.Contains(string(b), want) {
+		t.Errorf("MarshalEntry() = %s, want it to hold %s", b, want)
+	}
+}
+
+func TestUnitOutputReplacesInvalidUTF8(t *testing.T) {
+	b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.UnitOutput{Unit: "ops/sns", Line: "bad \xff byte"}})
+	if err != nil {
+		t.Fatalf("MarshalEntry() of a line with invalid UTF-8 error = %v, want it written", err)
+	}
+	e, err := seam.UnmarshalEntry(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := e.Event.(seam.UnitOutput).Line, "bad � byte"; got != want {
+		t.Errorf("the line read back = %q, want %q", got, want)
+	}
+}
+
+// SignInStarted holds that a sign-in is under way, never its link or code:
+// the record is writable by the agent (5.5.8).
+func TestSignInStartedHoldsNoLinkOrCode(t *testing.T) {
+	var started seam.SignInStarted
+	for _, e := range sampleEntries() {
+		if s, ok := e.Event.(seam.SignInStarted); ok {
+			started = s
+		}
+	}
+	b, err := json.Marshal(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Sorted(maps.Keys(fields))
+	if want := []string{"code_expires_at", "deletes", "user"}; !slices.Equal(got, want) {
+		t.Errorf("SignInStarted's fields = %v, want only %v", got, want)
+	}
+}
+
+func TestUnmarshalEntryRefusesWhatItDoesntKnow(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+	}{
+		{"an unknown event type", `{"type":"RunDeployed","time":"2026-11-17T14:02:00Z","payload":{}}`},
+		{"no event type", `{"time":"2026-11-17T14:02:00Z","payload":{}}`},
+		{"an unknown verb", `{"type":"RunStarted","time":"2026-11-17T14:02:00Z","payload":{"verb":"deploy"}}`},
+		{"an unknown answer", `{"type":"Answered","time":"2026-11-17T14:02:00Z","payload":{"answer":"approvedd"}}`},
+		{"an unknown end", `{"type":"RunFinished","time":"2026-11-17T14:02:00Z","payload":{"end":"finished"}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := seam.UnmarshalEntry([]byte(tt.line))
+			if !errors.Is(err, seam.ErrUnknownValue) {
+				t.Errorf("UnmarshalEntry(%s) error = %v, want ErrUnknownValue", tt.line, err)
+			}
+		})
+	}
+}
+
+func TestUnmarshalEntryRefusesADurationThatIsntSeconds(t *testing.T) {
+	line := `{"type":"UnitApplied","time":"2026-11-17T14:02:00Z","payload":{"unit":"ops/sns","duration":"4.1s"}}`
+	if _, err := seam.UnmarshalEntry([]byte(line)); err == nil {
+		t.Errorf("UnmarshalEntry(%s) error = nil, want a duration refused", line)
+	}
+}
+
+func TestMarshalEntryRefusesAnEntryWithNoEvent(t *testing.T) {
+	if _, err := seam.MarshalEntry(seam.Entry{Time: planned}); err == nil {
+		t.Error("MarshalEntry() of an entry with no event error = nil, want an error")
+	}
+}

@@ -1,0 +1,159 @@
+package record_test
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+// follower follows run in the background, gathering the types of the events
+// it's given, until stop.
+type follower struct {
+	mu    sync.Mutex
+	types []seam.Type
+	stop  func()
+}
+
+func follow(t *testing.T, run *record.Run) *follower {
+	ctx, cancel := context.WithCancel(t.Context())
+	f := &follower{}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for e, err := range run.Follow(ctx) {
+			if err != nil {
+				t.Errorf("Follow() error = %v", err)
+				return
+			}
+			f.mu.Lock()
+			f.types = append(f.types, e.Event.Type())
+			f.mu.Unlock()
+		}
+	})
+	f.stop = func() {
+		cancel()
+		wg.Wait()
+	}
+	return f
+}
+
+func (f *follower) seen() []seam.Type {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.types)
+}
+
+// 4.S16: a view replays every line settled so far, then follows.
+func TestFollowReplaysTheSettledLinesThenFollows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, newClock()), apply(api))
+		appendAll(t, run, seam.UnitStarted{Unit: api, Phase: seam.PhasePlan, Round: 1})
+		f := follow(t, run)
+		defer f.stop()
+
+		synctest.Wait()
+		replayed := f.seen()
+		appendAll(t, run, seam.UnitOutput{Unit: api, Line: "Refreshing state..."})
+		synctest.Sleep(time.Second)
+
+		if want := []seam.Type{seam.TypeRunStarted, seam.TypeUnitStarted}; !slices.Equal(replayed, want) {
+			t.Errorf("Follow() replayed %v, want %v", replayed, want)
+		}
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, seam.TypeUnitStarted, seam.TypeUnitOutput}; !slices.Equal(got, want) {
+			t.Errorf("Follow() gave %v, want %v", got, want)
+		}
+	})
+}
+
+func TestFollowWaitsForALinesNewline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, newClock()), apply(api))
+		f := follow(t, run)
+		defer f.stop()
+		synctest.Wait()
+
+		writeRaw(t, eventsFile(run), `{"type":"NoteAttached","time":"2026-11-17T14:01:00Z",`)
+		synctest.Sleep(time.Second)
+		half := f.seen()
+		writeRaw(t, eventsFile(run), `"payload":{"text":"whole"}}`+"\n")
+		synctest.Sleep(time.Second)
+
+		if want := []seam.Type{seam.TypeRunStarted}; !slices.Equal(half, want) {
+			t.Errorf("Follow() with a line half written gave %v, want %v", half, want)
+		}
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, seam.TypeNoteAttached}; !slices.Equal(got, want) {
+			t.Errorf("Follow() once the line ended gave %v, want %v", got, want)
+		}
+	})
+}
+
+func TestFollowReadsTheLineAppendedOverATornOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, newClock()), apply(api))
+		f := follow(t, run)
+		defer f.stop()
+		writeRaw(t, eventsFile(run), `{"type":"NoteAttached","time":"2026-11-17T14:01:00Z","payl`)
+		synctest.Sleep(time.Second)
+
+		appendAll(t, run, seam.NoteAttached{Text: "written over the tear"})
+		synctest.Sleep(time.Second)
+
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, seam.TypeNoteAttached}; !slices.Equal(got, want) {
+			t.Errorf("Follow() over a torn line gave %v, want %v", got, want)
+		}
+	})
+}
+
+// 4.6.6: a follower of a live run checks its process is still there, and
+// sees the run closed as failed once it's gone.
+func TestAFollowerSeesARunClosedOnceItsProcessGoes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, lease, err := openStore(t, newClock()).Start(apply(api), record.Facts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := follow(t, run)
+		defer f.stop()
+		synctest.Wait()
+
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Sleep(2 * time.Second)
+
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, seam.TypeRunFinished}; !slices.Equal(got, want) {
+			t.Errorf("Follow() of a run whose process went gave %v, want %v", got, want)
+		}
+	})
+}
+
+func TestFollowEndsWithItsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, newClock()), apply(api))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for _, err := range run.Follow(ctx) {
+				if err != nil {
+					t.Errorf("Follow() error = %v", err)
+				}
+			}
+		}()
+		synctest.Wait()
+
+		cancel()
+		synctest.Wait()
+
+		select {
+		case <-done:
+		default:
+			t.Error("Follow() still running after its context ended")
+		}
+	})
+}
