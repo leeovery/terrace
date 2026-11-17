@@ -810,7 +810,7 @@ Signing out doesn't revoke credentials already issued. The click level can be go
 **Decision.**
 - terrace supports macOS only. The release builds macOS arm64 and amd64, signed and notarised. No Linux targets, and no Linux-only code paths.
 - No CI until the repo goes public. The gates in CLAUDE.md run locally, on the whole, before every merge. A macOS check on pull requests can come back once there are contributors.
-- The release builds through Make, with its pre- and post-tag hooks doing the building and the upload, as Lee's other tools now do. The details settle at the release milestone.
+- The release runs through mint's own hooks, as Lee's other tools now do. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release. `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. The details settle at the release milestone, with `mint setup`.
 
 **Why.** Lee: "It's not possible really for me to support Linux properly because I don't use Linux." Supporting a platform no one runs means untested promises. Without Linux, CI adds nothing the local gates don't already do.
 
