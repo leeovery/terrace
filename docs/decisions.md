@@ -504,3 +504,17 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 - whether home fills spare rows on a tall terminal
 - whether `accounts` shows the delete sign-in and warns when the agent's credentials can write
 
+---
+
+## 29. Home shows recent runs in its spare rows
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Context.** On a tall terminal (173×53), home's columns end about 15 rows down and leave the rest empty, more so where folders are small.
+
+**Decision.** When there's room below the columns, home shows recent runs, newest first, with the same rows `terrace runs` prints: code, verb, target, state, time and who started it. The list is cut to the room it has, and left out when there's none.
+
+**Why.** Home is where Lee looks first. What happened lately belongs next to what's running now, which home already shows at the top. It costs nothing at the usual sizes, because it only appears where rows would be empty.
+
+**Considered.** Leaving the rows empty.
+
