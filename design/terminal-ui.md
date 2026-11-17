@@ -411,7 +411,7 @@ Every command in `docs/design.md` §4.7. "Not drawn" means no frame holds it yet
 
 **`output <target>`** (not drawn). A list that prints and exits: a unit at a time, its name bold, then each output's name and value faint, masked values as `(sensitive)`.
 
-**`watch [code]`.** Follows a run as its starter's terminal draws it, from its header on, with every line settled so far. With no code, it follows the current run, or waits for the next: `⠋ waiting for the next run in ~/infra`, the waiting time faint at the right edge, then `last run k7f2 · apply acme-prod/production · ✓ done 14:26` at column 3, and the key line `ctrl-c stop` (`idle-*`). Its keys answer the run's questions as `apply`'s do.
+**`watch [code]`.** Follows a run as its starter's terminal draws it, from its header on, with every line settled so far. With no code (decision 33), it follows the run waiting for approval, else the newest running; when that run ends, or with none going, it waits for the next run in the repo, until Ctrl-C: `⠋ waiting for the next run in ~/infra`, the waiting time faint at the right edge, then `last run k7f2 · apply acme-prod/production · ✓ done 14:26` at column 3, and the key line `ctrl-c stop` (`idle-*`). Its keys answer the run's questions as `apply`'s do.
 
 **`wait <code>`.** The agent's. With `--json` it returns the run's state and summary when the run ends or needs approval. It draws nothing.
 
@@ -545,13 +545,12 @@ Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parall
 
 Each is Lee's to settle, one at a time, with a recommendation.
 
-1. **What `terrace watch` follows with no code.** With several runs going, which one? After it closes, does watch wait for the next? Recommended: the run waiting for you first, else the newest running; after it closes, watch waits for the next until Ctrl-C, as `idle-*` suggests.
-2. **A plan's close, and the apply offered after it** (decision 19 keeps the offer). Recommended: the summary with no question, then `✓ k7f2 planned` and next: `to apply it, plan and ask again`, then `terrace apply acme-prod/production`. An apply plans again and asks anyway, so a next step offers it without a second question.
-3. **A destroy's summary.** When nearly every resource is destroyed, every one is an amber flag and a row under destroyed or replaced. Recommended: a destroy lists the red flags one by one, folds the amber ones into `▲ 212 resources destroyed`, and keeps destroyed or replaced in full.
-4. **`terrace approve`, and the sign-in after Claude Code's prompt.** What does `approve` show when Lee runs it in his pane, and where does the sign-in link show after a Yes on Claude Code's prompt? Recommended: in his pane, the summary and the question, as `watch` asks it. After the prompt's Yes, `approve` returns the link and code to the agent to paste into chat, and `watch` shows them too: a link without Lee's MFA is no use to the agent.
-5. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
-6. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
-7. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
+1. **A plan's close, and the apply offered after it** (decision 19 keeps the offer). Recommended: the summary with no question, then `✓ k7f2 planned` and next: `to apply it, plan and ask again`, then `terrace apply acme-prod/production`. An apply plans again and asks anyway, so a next step offers it without a second question.
+2. **A destroy's summary.** When nearly every resource is destroyed, every one is an amber flag and a row under destroyed or replaced. Recommended: a destroy lists the red flags one by one, folds the amber ones into `▲ 212 resources destroyed`, and keeps destroyed or replaced in full.
+3. **`terrace approve`, and the sign-in after Claude Code's prompt.** What does `approve` show when Lee runs it in his pane, and where does the sign-in link show after a Yes on Claude Code's prompt? Recommended: in his pane, the summary and the question, as `watch` asks it. After the prompt's Yes, `approve` returns the link and code to the agent to paste into chat, and `watch` shows them too: a link without Lee's MFA is no use to the agent.
+4. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
+5. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
+6. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
     - `plan`'s close; `destroy`; an apply in a tier that allows it; the flags `--with-deps`, `--local` and `--affected` on the start line
     - the sign-in once signed in (recommended: `✓ signed in 14:11 · acme-prod-delete` settles in the block's place) and once its code expires
     - a run that expires, is rejected or is cancelled, each with its close

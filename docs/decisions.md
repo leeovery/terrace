@@ -563,3 +563,15 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** The full path from the target, every segment kept: never ambiguous, but longer, and cut sooner on a narrow terminal.
 
+---
+
+## 33. What watch follows with no code
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.** `terrace watch` with no code follows the run waiting for approval, else the newest running. When that run ends, or when none is going, it waits for the next run in the repo, showing the last run's outcome, until Ctrl-C.
+
+**Why.** The run that needs Lee comes first, and a pane left on `watch` always shows whatever the agent starts next.
+
+**Considered.** Following the newest run only and exiting when it ends: Lee would restart `watch` after every run. Always asking which run: a step every time.
+
