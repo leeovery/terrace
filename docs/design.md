@@ -144,7 +144,7 @@ Decision log 19. The detail goes in the spec.
 | `ls [path]` | units and their tiers | the same |
 
 **A run's life:**
-1. **Start.** terrace lists the units under the target, checks their tiers and account logins, writes the run record, starts the run detached and gives it a short code.
+1. **Start.** terrace lists the units under the target, checks their tiers and account logins, writes the run record, starts the run detached and gives it a short code: four characters, letter-digit-letter-digit, with no look-alike characters (`k7f2`), unique among the repo's kept runs (decision log 43).
 2. **Follow.** In Lee's terminal the command shows the run live. Closing the terminal doesn't stop the run, and Ctrl-C asks whether to detach or cancel. The agent gets the code back at once, hands Lee `terrace watch <code>`, and waits with `terrace wait <code>` in the background.
 3. **Approve.** A run that needs a human stops after planning, shows its summary and waits.
 4. **Finish.** The agent reports the summary. The detail stays behind `terrace show <code>`, never a file path.

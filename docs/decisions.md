@@ -718,3 +718,17 @@ The frames join the FINAL page, and `design/paper/round3/round3.py` stays the ge
 - Queueing the new run until the units are free: smoother for the agent, but a queued apply can start long after Lee expects it.
 - No check of terrace's own: the least work, and the worst failure.
 
+---
+
+## 43. Run codes are four characters, like k7f2
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.** A run's code is four lowercase characters, letter-digit-letter-digit, such as `k7f2`. It leaves out the characters that look alike (`l`, `o`, `i`, `0`, `1`). A code is unique among the repo's kept runs, so it's reused only once a record is older than 30 days.
+
+**Why.** It's short to type and quick to read, even on a phone, and it can be read aloud or off a screen without mistakes. With about 30,000 codes, there are far more than 30 days of runs need.
+
+**Considered.**
+- A number counting up per repo: ordered, but easy to mix up (`142`, `124`), and it grows long.
+- Two words: memorable, but slower to type and wider in every column.
+
