@@ -15,6 +15,7 @@ func FuzzReadID(f *testing.F) {
 		"include \"root\" {\n  path = find_in_parent_folders()\n}\nlocals {\n  account_id = \"444455556666\"\n}\n",
 		"locals {\n  account_id = \n}\n",
 		"locals \"x\" {}\nlocals {\n  account_id = \"111122223333\"\n}\n",
+		"locals {\n  account_id = true ? 1.11122223333e11 : \"\"\n}\n",
 	} {
 		f.Add([]byte(seed))
 	}

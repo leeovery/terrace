@@ -68,7 +68,9 @@ func folded(origin, sub string) (Identity, error) {
 	return Identity{Origin: fold(origin), Sub: p}, nil
 }
 
-func fold(s string) string { return norm.NFC.String(strings.ToLower(s)) }
+// fold composes s before lowering it too, as a decomposed capital lowers
+// otherwise than its composed spelling: U+0130 and I with a dot above.
+func fold(s string) string { return norm.NFC.String(strings.ToLower(norm.NFC.String(s))) }
 
 // origin is the Identity's Origin for the git work tree at top.
 func (f Finder) origin(ctx context.Context, top string) (string, error) {

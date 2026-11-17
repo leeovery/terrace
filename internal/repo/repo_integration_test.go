@@ -272,3 +272,28 @@ func TestRealGitTargetRefusesAFolderGitCantPlace(t *testing.T) {
 		})
 	}
 }
+
+// With the root's own core.worktree set to its top, git places its git
+// folder in the work tree; terrace still refuses it.
+func TestRealGitTargetRefusesTheRootsGitFolderWithCoreWorktreeSet(t *testing.T) {
+	g, env := realGit(t)
+	top := tempDir(t)
+	newRepo(t, env, top)
+	gitIn(t, env, top, "config", "core.worktree", top)
+	f := repo.Finder{Git: g, Stop: top}
+	r := find(t, f, top)
+	gitDir := filepath.Join(top, ".git")
+
+	tests := []struct{ target, other string }{
+		{".git", gitDir},
+		{".git/objects", filepath.Join(gitDir, "objects")},
+		{".git/new", gitDir},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: tt.target})
+
+			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: tt.other, Err: repo.ErrGitFolder})
+		})
+	}
+}

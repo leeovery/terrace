@@ -124,19 +124,31 @@ func TestTopLevelInABrokenWorktreeIsAnError(t *testing.T) {
 	sample(t, "broken-worktree.stderr", err, base)
 }
 
-func TestTopLevelOfAGitFileLeadingNowhereIsBroken(t *testing.T) {
-	env := gitEnv(t)
-	dir := physicalTempDir(t)
-	if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+filepath.Join(dir, "gone")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+// A .git file that leads nowhere, holds junk, or names no path is broken.
+func TestTopLevelOfABrokenGitFileIsBroken(t *testing.T) {
+	tests := []struct {
+		name, content, sample string
+	}{
+		{"leading nowhere", "gitdir: gone\n", "git-file-leading-nowhere.stderr"},
+		{"holding junk", "not a gitfile\n", "git-file-invalid.stderr"},
+		{"naming no path", "gitdir: \n", "git-file-no-path.stderr"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := gitEnv(t)
+			dir := physicalTempDir(t)
+			if err := os.WriteFile(filepath.Join(dir, ".git"), []byte(tt.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
 
-	_, err := realClient(env).TopLevel(t.Context(), dir)
+			_, err := realClient(env).TopLevel(t.Context(), dir)
 
-	if !errors.Is(err, git.ErrBrokenRepository) {
-		t.Fatalf("TopLevel(a .git file leading nowhere) = %v, want ErrBrokenRepository", err)
+			if !errors.Is(err, git.ErrBrokenRepository) {
+				t.Fatalf("TopLevel(a .git file %s) = %v, want ErrBrokenRepository", tt.name, err)
+			}
+			sample(t, tt.sample, err, dir)
+		})
 	}
-	sample(t, "git-file-leading-nowhere.stderr", err, dir)
 }
 
 // Inside a bare repo, or inside a work tree's git folder, git finds a repo

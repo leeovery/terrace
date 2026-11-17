@@ -111,6 +111,56 @@ func TestExecuteExitsTwoForAnyErrorOfKindUsage(t *testing.T) {
 	}
 }
 
+// An argument check whose error has a kind of its own keeps it: only an
+// error with none is read as usage.
+func TestExecuteKeepsTheKindOfAnArgumentChecksError(t *testing.T) {
+	crossing := &repo.BoundaryError{Target: "estates/east", Root: "/srv/infra", Other: "/srv/infra/estates/east/terrace.hcl", Err: repo.ErrOtherConfig}
+	root := (&commands{}).root()
+	root.AddCommand(&cobra.Command{
+		Use:  "plan",
+		Args: func(*cobra.Command, []string) error { return crossing },
+		RunE: func(*cobra.Command, []string) error { return nil },
+	})
+
+	code, stdout, stderr := executeOn(t.Context(), t, root, "plan", "estates/east")
+
+	if want := "terrace: " + crossing.Error() + "\n"; code != 1 || stdout != "" || stderr != want {
+		t.Errorf("terrace plan = %d, stdout %q, stderr %q; want 1 and %q", code, stdout, stderr, want)
+	}
+}
+
+// --version is answered before any hook: a root hook that fails can't stop
+// it.
+func TestExecutePrintsTheVersionBeforeAnyHook(t *testing.T) {
+	c := &commands{hookErr: errors.New("the hook ran")}
+	root := c.root()
+	root.PersistentPreRunE = func(*cobra.Command, []string) error {
+		c.hookRan = true
+		return c.hookErr
+	}
+
+	code, stdout, stderr := executeOn(t.Context(), t, root, "--version")
+
+	if code != 0 || stdout != "terrace 1.2.3\n" || stderr != "" || c.hookRan {
+		t.Errorf("terrace --version = %d, stdout %q, stderr %q, hook ran %v; want 0, the version, and no hook", code, stdout, stderr, c.hookRan)
+	}
+}
+
+// help completes the commands, and no files, as cobra's own help does.
+func TestExecuteCompletesHelpsArgument(t *testing.T) {
+	const want = "approve\tApprove a plan\n" +
+		"help\tHelp about any command\n" +
+		"list\n" +
+		"show\n" +
+		":4\n"
+
+	code, stdout, _ := executeOn(t.Context(), t, (&commands{}).root(), "__complete", "help", "")
+
+	if code != 0 || stdout != want {
+		t.Errorf("terrace __complete help \"\" = %d, stdout %q; want 0 and %q", code, stdout, want)
+	}
+}
+
 func TestExecuteFailsARunsErrorWithOne(t *testing.T) {
 	c := &commands{runErr: errors.New("the plan expired")}
 

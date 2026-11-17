@@ -194,6 +194,8 @@ func TestFindRefusesAnIDItCantRead(t *testing.T) {
 		{"one digit short", accountFile("11112222333"), 3, "Invalid account ID"},
 		{"not digits", accountFile("1111-2222-3333"), 3, "Invalid account ID"},
 		{"a number", "locals {\n  account_id = 111122223333\n}\n", 2, "Invalid account ID"},
+		{"an expression giving a string", "locals {\n  account_id = true ? 1.11122223333e11 : \"\"\n}\n", 2, "Invalid account ID"},
+		{"a template of a literal", "locals {\n  account_id = \"${\"111122223333\"}\"\n}\n", 2, "Invalid account ID"},
 		{"a reference", "locals {\n  id         = \"111122223333\"\n  account_id = local.id\n}\n", 3, "Unreadable account ID"},
 		{"a function", "locals {\n  account_id = get_aws_account_id()\n}\n", 2, "Unreadable account ID"},
 		{"a template", "locals {\n  account_id = \"${local.id}\"\n}\n", 2, "Unreadable account ID"},

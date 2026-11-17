@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -23,19 +24,13 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root := &cobra.Command{
 		Use:               "terrace",
 		Short:             "Shared live runs over Terragrunt, with tiered policy and a human approval gate",
-		Args:              cobra.NoArgs,
+		Args:              versionFirst(deps.Version),
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 		// Execute's one renderer prints every error, so cobra prints none,
 		// and no usage, which would bury the error under it.
 		SilenceErrors: true,
 		SilenceUsage:  true,
-		// --version is terrace's own, not cobra's, which prints the version
-		// before it checks the arguments.
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if version, _ := cmd.Flags().GetBool("version"); version {
-				_, err := fmt.Fprintf(cmd.OutOrStdout(), "terrace %s\n", deps.Version)
-				return err
-			}
 			return cmd.Help()
 		},
 	}
@@ -44,11 +39,39 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	return root
 }
 
-// helpCommand is help for a command, refusing a topic that's none.
+// errVersionShown ends a run that printed the version, before any hook runs;
+// Execute reads it as success.
+var errVersionShown = errors.New("the version is shown")
+
+// versionFirst checks the root's arguments, then prints the version for
+// --version and ends the run with errVersionShown. It's terrace's own, not
+// cobra's, which prints the version before it checks the arguments; and
+// cobra checks arguments before any hook, so a hook that fails can't stop
+// it.
+func versionFirst(version string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := cobra.NoArgs(cmd, args); err != nil {
+			return err
+		}
+		if asked, _ := cmd.Flags().GetBool("version"); !asked {
+			return nil
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "terrace %s\n", version); err != nil {
+			return err
+		}
+		return errVersionShown
+	}
+}
+
+// helpCommand is help for a command, refusing a topic that's none. It
+// completes as cobra's own does.
 func helpCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "help [command]",
 		Short: "Help about any command",
+		Long: "Help provides help for any command in the application.\n" +
+			"Simply type terrace help [path to command] for full details.",
+		ValidArgsFunction: completeCommands,
 		RunE: func(c *cobra.Command, args []string) error {
 			cmd, rest, err := c.Root().Find(args)
 			if err != nil {
@@ -61,6 +84,22 @@ func helpCommand() *cobra.Command {
 			return cmd.Help()
 		},
 	}
+}
+
+// completeCommands completes help's argument with the commands below the
+// ones already given, as cobra's own help does.
+func completeCommands(c *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	cmd, _, err := c.Root().Find(args)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	var completions []cobra.Completion
+	for _, sub := range cmd.Commands() {
+		if (sub.IsAvailableCommand() || sub == c) && strings.HasPrefix(sub.Name(), toComplete) {
+			completions = append(completions, cobra.CompletionWithDesc(sub.Name(), sub.Short))
+		}
+	}
+	return completions, cobra.ShellCompDirectiveNoFileComp
 }
 
 // usageError is a command line terrace can't act on.
@@ -91,7 +130,7 @@ func markUsage(c *cobra.Command) {
 		}
 		for _, check := range checks {
 			if err := check(); err != nil {
-				return usageError{err}
+				return asUsage(err)
 			}
 		}
 		return nil
@@ -99,6 +138,15 @@ func markUsage(c *cobra.Command) {
 	for _, sub := range c.Commands() {
 		markUsage(sub)
 	}
+}
+
+// asUsage is err as a usage error, where it has no kind of its own: an
+// argument check that knows better keeps its kind.
+func asUsage(err error) error {
+	if _, ok := errkind.Of(err); ok {
+		return err
+	}
+	return usageError{err}
 }
 
 // interruptedStatus is the exit status of a command the person interrupted:
@@ -124,7 +172,7 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show func(
 	}
 	markUsage(root)
 	err := root.ExecuteContext(ctx)
-	if err == nil {
+	if err == nil || errors.Is(err, errVersionShown) {
 		return 0
 	}
 	show(err)

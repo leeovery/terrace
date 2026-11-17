@@ -203,6 +203,34 @@ func (f Finder) workTreeCrossing(ctx context.Context, r Repo, p string) (crossin
 	if !sameFolder(gitDir, rootGitDir) {
 		return crossing{Other: gitDir, Err: ErrOtherWorkTree}, nil
 	}
+	return f.gitFolderCrossing(ctx, r, crossingInput{Deepest: deepest, GitDir: rootGitDir})
+}
+
+// crossingInput is a folder to place against r's git folders.
+type crossingInput struct {
+	// Deepest is the target's deepest folder that exists.
+	Deepest string
+	// GitDir is r's own git folder.
+	GitDir string
+}
+
+// gitFolderCrossing refuses a folder at or below r's git folder or common
+// git folder, by identity. git places one there in no work tree, but for a
+// repo whose core.worktree is set, where it gives the top.
+func (f Finder) gitFolderCrossing(ctx context.Context, r Repo, in crossingInput) (crossing, error) {
+	common, err := f.Git.CommonDir(ctx, r.GitTop)
+	if err != nil {
+		return crossing{}, err
+	}
+	for _, dir := range []string{in.GitDir, common} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return crossing{}, err
+		}
+		if above(in.Deepest, info) != "" {
+			return crossing{Other: in.Deepest, Err: ErrGitFolder}, nil
+		}
+	}
 	return crossing{}, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -17,13 +18,12 @@ import (
 var ErrClimbsFromMissing = errors.New("a .. after a folder that doesn't exist")
 
 // ErrDanglingLink is returned, wrapped in a *DanglingLinkError, for a path
-// through a symlink whose destination doesn't exist. Where the link would
-// lead once it does is unknown, so the path is refused, never read from the
-// link's text.
-var ErrDanglingLink = errors.New("a symlink whose destination doesn't exist")
+// through a symlink that leads nowhere: its destination doesn't exist, or
+// links lead back round to it. Where it would lead once that changes is
+// unknown, so the path is refused, never read from the link's text.
+var ErrDanglingLink = errors.New("a symlink that leads nowhere")
 
-// DanglingLinkError is a path through Link, a symlink whose destination
-// doesn't exist.
+// DanglingLinkError is a path through Link, a symlink that leads nowhere.
 type DanglingLinkError struct {
 	Link string
 }
@@ -55,6 +55,9 @@ func physical(p string) (string, error) {
 		case "", ".":
 			continue
 		case "..":
+			if err := isFolder(cur); err != nil {
+				return "", err
+			}
 			cur = filepath.Dir(cur)
 			continue
 		}
@@ -81,7 +84,7 @@ func step(cur, name string) (string, error) {
 		return filepath.Join(cur, listedName(cur, name)), nil
 	}
 	target, err := filepath.EvalSymlinks(next)
-	if errors.Is(err, fs.ErrNotExist) {
+	if err != nil && leadsNowhere(next) {
 		return "", &DanglingLinkError{Link: filepath.Join(cur, listedName(cur, name))}
 	}
 	if err != nil {
@@ -121,6 +124,27 @@ func listedName(cur, name string) string {
 			return cmp.Or(sameComposed, sameFolded, name)
 		}
 	}
+}
+
+// leadsNowhere reports whether link, a symlink EvalSymlinks couldn't follow,
+// leads to nothing that exists, or round in a loop. EvalSymlinks words a
+// loop in an error of its own, so the OS's own following decides.
+func leadsNowhere(link string) bool {
+	_, err := os.Stat(link)
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP)
+}
+
+// isFolder is nil where cur, a physical path that exists, is a folder, and
+// ENOTDIR where it isn't, as the OS reads a .. after a file.
+func isFolder(cur string) error {
+	info, err := os.Lstat(cur)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return &fs.PathError{Op: "lstat", Path: cur, Err: syscall.ENOTDIR}
+	}
+	return nil
 }
 
 // beyond is base, a path that doesn't exist, with names added as written.

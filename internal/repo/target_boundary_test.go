@@ -74,10 +74,19 @@ func checkDanglingLink(t *testing.T, err error, want repo.TargetError, link stri
 // never a config file terrace failed to read.
 func TestTargetRefusesAFile(t *testing.T) {
 	root := tempDir(t)
-	touch(t, filepath.Join(root, "acme-prod", "app", "terragrunt.hcl"))
+	file := filepath.Join(root, "acme-prod", "app", "terragrunt.hcl")
+	touch(t, file)
+	if err := os.Symlink(file, filepath.Join(root, "filelink")); err != nil {
+		t.Fatal(err)
+	}
 	r := repo.Repo{Root: root}
 
-	for _, target := range []string{"acme-prod/app/terragrunt.hcl", "acme-prod/app/terragrunt.hcl/inner"} {
+	for _, target := range []string{
+		"acme-prod/app/terragrunt.hcl",
+		"acme-prod/app/terragrunt.hcl/inner",
+		"acme-prod/app/terragrunt.hcl/..",
+		"filelink/..",
+	} {
 		t.Run(target, func(t *testing.T) {
 			_, err := repo.Finder{Git: newFakeGit()}.Target(t.Context(), r, repo.TargetInput{Cwd: root, Target: target})
 
@@ -89,8 +98,8 @@ func TestTargetRefusesAFile(t *testing.T) {
 	}
 }
 
-// Outside the root, terrace reads no folder on the way: one it may not
-// read is no config error, and the target is simply outside.
+// A target outside the root, in a folder terrace may not read, is outside
+// the root, not a config file it failed to read.
 func TestTargetOutsideTheRootReadsNoConfig(t *testing.T) {
 	base := tempDir(t)
 	root := filepath.Join(base, "infra")
@@ -151,4 +160,57 @@ func TestTargetRefusesAFolderGitCantPlace(t *testing.T) {
 			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: dir, Err: tt.want})
 		})
 	}
+}
+
+// With core.worktree set, git gives the top for a folder in the root's own
+// git folder: it's still no part of the work tree.
+func TestTargetRefusesTheRootsGitFolderWhereGitGivesTheTop(t *testing.T) {
+	top := tempDir(t)
+	gitDir := filepath.Join(top, ".git")
+	objects := filepath.Join(gitDir, "objects")
+	mkdirs(t, objects)
+	g := newFakeGit()
+	g.workTree(top, gitDir, gitDir, objects)
+	r := repo.Repo{Root: top, GitTop: top}
+
+	for target, deepest := range map[string]string{".git": gitDir, ".git/objects": objects, ".git/new": gitDir} {
+		t.Run(target, func(t *testing.T) {
+			_, err := repo.Finder{Git: g}.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: target})
+
+			checkBoundaryError(t, err, repo.BoundaryError{Target: target, Root: top, Other: deepest, Err: repo.ErrGitFolder})
+		})
+	}
+}
+
+// A link that loops leads nowhere, as one to a missing folder does.
+func TestTargetRefusesALinkThatLoops(t *testing.T) {
+	root := tempDir(t)
+	for link, dest := range map[string]string{"loop": "loop", "a": "b", "b": "a"} {
+		if err := os.Symlink(dest, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := repo.Repo{Root: root}
+
+	for _, link := range []string{"loop", "a"} {
+		t.Run(link, func(t *testing.T) {
+			_, err := repo.Finder{Git: newFakeGit()}.Target(t.Context(), r, repo.TargetInput{Cwd: root, Target: link})
+
+			checkDanglingLink(t, err, repo.TargetError{Target: link, Root: root}, filepath.Join(root, link))
+		})
+	}
+}
+
+// A link inside the root's own estate to a folder not there yet is refused
+// too: once there, it could be anywhere.
+func TestTargetRefusesALinkWithAMissingDestinationInTheEstate(t *testing.T) {
+	root := tempDir(t)
+	mkdirs(t, filepath.Join(root, "acme-prod"))
+	if err := os.Symlink("../acme-staging/app", filepath.Join(root, "acme-prod", "new")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := repo.Finder{Git: newFakeGit()}.Target(t.Context(), repo.Repo{Root: root}, repo.TargetInput{Cwd: root, Target: "acme-prod/new"})
+
+	checkDanglingLink(t, err, repo.TargetError{Target: "acme-prod/new", Root: root}, filepath.Join(root, "acme-prod", "new"))
 }

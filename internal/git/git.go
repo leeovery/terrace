@@ -161,14 +161,14 @@ func failed(dir string, args []string, res runner.Result, err error) *Error {
 	switch {
 	case errors.Is(err, runner.ErrNotFound):
 		e.class = ErrNotInstalled
-	// Only the search finding no work tree above dir; a work tree whose git
-	// folder is broken says "not a git repository: <path>".
+	// Only the search finding no work tree above dir.
 	case bytes.Contains(res.Stderr, []byte("not a git repository (or any ")):
 		e.class = ErrNotRepository
 	case bytes.Contains(res.Stderr, []byte("must be run in a work tree")):
 		e.class = ErrNoWorkTree
 	case bytes.Contains(res.Stderr, []byte("gitfile does not point to a valid repository")),
-		bytes.Contains(res.Stderr, []byte("not a git repository: ")):
+		bytes.Contains(res.Stderr, []byte("invalid gitfile format")),
+		bytes.Contains(res.Stderr, []byte("no path in gitfile")):
 		e.class = ErrBrokenRepository
 	}
 	return e

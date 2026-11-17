@@ -5,6 +5,7 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclparse"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/leeovery/terrace/internal/hcldiag"
@@ -37,7 +38,7 @@ func readID(parser *hclparse.Parser, g guardSource) (ID, hcl.Diagnostics) {
 			Detail:  fmt.Sprintf("terrace reads %s as a literal string of 12 digits, and can't evaluate this expression without its context.", g.Attribute),
 		}))
 	}
-	if value.IsNull() || value.Type() != cty.String {
+	if !stringLiteral(attr.Expr) || value.IsNull() || value.Type() != cty.String {
 		return "", append(diags, invalidID(attr, g.Attribute))
 	}
 	id, err := ParseID(value.AsString())
@@ -47,10 +48,18 @@ func readID(parser *hclparse.Parser, g guardSource) (ID, hcl.Diagnostics) {
 	return id, diags
 }
 
+// stringLiteral reports whether expr is a string written out, with no
+// interpolation: an expression that only evaluates to one, such as
+// true ? 1.11122223333e11 : "", isn't.
+func stringLiteral(expr hcl.Expression) bool {
+	tmpl, ok := expr.(*hclsyntax.TemplateExpr)
+	return ok && tmpl.IsStringLiteral()
+}
+
 func invalidID(attr *hcl.Attribute, at AttributePath) *hcl.Diagnostic {
 	return hcldiag.At(attr.Expr.Range(), hcldiag.Message{
 		Summary: "Invalid account ID",
-		Detail:  fmt.Sprintf("%s must be a string of 12 digits, such as \"111122223333\".", at),
+		Detail:  fmt.Sprintf("%s must be a string of 12 digits, written out, such as \"111122223333\".", at),
 	})
 }
 

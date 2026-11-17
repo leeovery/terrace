@@ -20,7 +20,7 @@ type fakeGit struct {
 	common  map[string]string
 	remotes map[string][]git.Remote
 	// gitDirs are the git folders of folders whose own differs from their
-	// top's; any other folder's git folder is its top, a folder that exists.
+	// top's; any other folder's git folder is its top's common one.
 	gitDirs map[string]string
 	// errs are TopLevel's failures, by folder.
 	errs map[string]error
@@ -56,7 +56,7 @@ func (f *fakeGit) GitDir(_ context.Context, dir string) (string, error) {
 	if d, ok := f.gitDirs[dir]; ok {
 		return d, nil
 	}
-	return f.tops[dir], nil
+	return f.common[f.tops[dir]], nil
 }
 
 func (f *fakeGit) Remotes(_ context.Context, dir string) ([]git.Remote, error) {
@@ -66,6 +66,9 @@ func (f *fakeGit) Remotes(_ context.Context, dir string) ([]git.Remote, error) {
 // workTree seeds a work tree at top, holding each of dirs, with its git
 // folder at common.
 func (f *fakeGit) workTree(top, common string, dirs ...string) {
+	// git names only git folders that exist; one a test can't make reads as
+	// none, and fails the test that leans on it.
+	_ = os.MkdirAll(common, 0o755)
 	f.tops[top] = top
 	for _, d := range dirs {
 		f.tops[d] = top
