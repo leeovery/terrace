@@ -3,6 +3,9 @@ package seam
 import (
 	"encoding/json/jsontext"
 	"time"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Unit is a unit of a run. Events name a unit by its Path; RunStarted gives
@@ -10,7 +13,7 @@ import (
 type Unit struct {
 	// Path is the unit's slash path from the repo's root, which runs compare
 	// units by (4.2).
-	Path string `json:"path"`
+	Path unit.Path `json:"path"`
 	// Name is the unit as views show it (decision 32).
 	Name string `json:"name"`
 }
@@ -25,21 +28,14 @@ type Flags struct {
 // TierLevels are what each verb that changes needs in a run's tier; a plan
 // always runs.
 type TierLevels struct {
-	Apply   Level `json:"apply"`
-	Destroy Level `json:"destroy"`
+	Apply   config.Level `json:"apply"`
+	Destroy config.Level `json:"destroy"`
 }
 
-// For is what verb v needs.
-func (l TierLevels) For(v Verb) Level {
-	switch v {
-	case VerbApply:
-		return l.Apply
-	case VerbDestroy:
-		return l.Destroy
-	case VerbPlan:
-		return LevelAllow
-	}
-	return LevelAllow
+// For is what verb v needs, as the tier says: a verb it doesn't know needs
+// the unknown level, the strictest.
+func (l TierLevels) For(v config.Verb) config.Level {
+	return config.Tier{Apply: l.Apply, Destroy: l.Destroy}.LevelFor(v)
 }
 
 // Change is a resource's change in a plan or an apply (3.4.9).
@@ -142,8 +138,8 @@ func (t *Totals) count(k ChangeKind) *int {
 
 // UnitChanges are a unit's changes.
 type UnitChanges struct {
-	Unit    string   `json:"unit"`
-	Changes []Change `json:"changes"`
+	Unit    unit.Path `json:"unit"`
+	Changes []Change  `json:"changes"`
 }
 
 // Totals count the unit's changes by kind.
@@ -152,8 +148,8 @@ func (u UnitChanges) Totals() Totals { return Count(u.Changes) }
 // Deletion is a change that deletes a resource, and its unit: a destroy or a
 // replacement (7.2.3).
 type Deletion struct {
-	Unit   string `json:"unit"`
-	Change Change `json:"change"`
+	Unit   unit.Path `json:"unit"`
+	Change Change    `json:"change"`
 }
 
 // Flag is a flag on a plan (3.4.8, 7.3), with the facts its words come from.
@@ -161,7 +157,7 @@ type Flag struct {
 	Level   FlagLevel `json:"level"`
 	Kind    FlagKind  `json:"kind"`
 	Address string    `json:"address,omitempty"`
-	Unit    string    `json:"unit,omitempty"`
+	Unit    unit.Path `json:"unit,omitzero"`
 	// ForcedBy are the attributes that force a replacement.
 	ForcedBy []string `json:"forced_by,omitempty"`
 	// HoldsData is whether the resource holds data (7.4).
@@ -187,12 +183,12 @@ type Wait struct {
 	// From are the units the reason names: whose mock outputs it was planned
 	// against, whose outputs its plan reads and their apply changes, or which
 	// wait themselves.
-	From []string `json:"from,omitempty"`
+	From []unit.Path `json:"from,omitempty"`
 }
 
 // UnitWait is a unit that waits for the next round, and why.
 type UnitWait struct {
-	Unit string `json:"unit"`
+	Unit unit.Path `json:"unit"`
 	Wait
 }
 
@@ -207,14 +203,14 @@ type Failure struct {
 
 // Result is how a unit's part in a run ended (3.4.10).
 type Result struct {
-	Unit     string        `json:"unit"`
+	Unit     unit.Path     `json:"unit"`
 	Outcome  Outcome       `json:"outcome"`
 	Duration time.Duration `json:"duration,omitzero"`
 	// Applied is how many changes applied, of the Planned.
 	Applied int `json:"applied"`
 	Planned int `json:"planned"`
 	// Needs is the failed unit that kept a skipped unit from running.
-	Needs string `json:"needs,omitempty"`
+	Needs unit.Path `json:"needs,omitzero"`
 	Failure
 }
 

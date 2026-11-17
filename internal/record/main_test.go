@@ -1,82 +1,85 @@
 package record_test
 
 import (
+	"context"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 )
 
-// The test binary runs again as a writer or a run's process, where a test
-// needs another process: these name the part it plays.
-const (
-	appenderEnv = "RECORD_TEST_APPENDER"
-	holderEnv   = "RECORD_TEST_HOLDER"
+// The test binary runs again as another process where a test needs one:
+// these flags name the part it plays and what it plays it on.
+var (
+	helper       = flag.String("record.helper", "", "the part to play: append or hold")
+	helperDir    = flag.String("record.dir", "", "the state folder")
+	helperCode   = flag.String("record.code", "", "the run's code")
+	helperWriter = flag.String("record.writer", "", "the writer's name, the unit its lines are of")
+	helperLines  = flag.Int("record.lines", 0, "how many lines to append")
 )
 
 func TestMain(m *testing.M) {
-	if spec := os.Getenv(appenderEnv); spec != "" {
-		os.Exit(appender(spec))
+	flag.Parse()
+	switch *helper {
+	case "append":
+		appendLines()
+	case "hold":
+		hold()
+	default:
+		m.Run()
 	}
-	if os.Getenv(holderEnv) != "" {
-		os.Exit(holder())
-	}
-	os.Exit(m.Run())
 }
 
-// appender appends the lines of one writer to a run, as spec names them:
-// the state folder, the run's code, the writer and how many lines.
-func appender(spec string) int {
-	parts := strings.Split(spec, "|")
-	writer, count := parts[2], atoi(parts[3])
-	s, err := record.Open(record.Config{Dir: parts[0], Identity: identity})
-	if err == nil {
-		var run *record.Run
-		run, err = s.Run(parts[1])
-		for i := range count {
-			if err != nil {
-				break
-			}
-			_, err = run.Append(outputLine(writer, i))
-		}
-	}
+// again is a command that runs this test binary as another process playing
+// part, with flags of its own.
+func again(t *testing.T, part string, flags ...string) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		t.Fatal(err)
 	}
-	return 0
+	return exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^$", "-record.helper=" + part}, flags...)...)
 }
 
-func atoi(s string) int {
-	n, err := strconv.Atoi(s)
+// appendLines appends a writer's lines to a run. A failure panics, which
+// exits the process with an error the test sees.
+func appendLines() {
+	s, err := record.Open(record.Config{Dir: *helperDir, Identity: identity})
 	if err != nil {
 		panic(err)
 	}
-	return n
+	run, err := s.Run(*helperCode)
+	if err != nil {
+		panic(err)
+	}
+	for i := range *helperLines {
+		if _, err := run.Append(outputLine(*helperWriter, i)); err != nil {
+			panic(err)
+		}
+	}
 }
 
 // outputLine is writer's i-th line, far longer than any write the system
 // promises to keep whole.
 func outputLine(writer string, i int) seam.UnitOutput {
-	return seam.UnitOutput{Unit: writer, Line: fmt.Sprintf("%s %d %s", writer, i, strings.Repeat(writer, 64<<10/len(writer)))}
+	return seam.UnitOutput{Unit: path(writer), Line: fmt.Sprintf("%s %d %s", writer, i, strings.Repeat(writer, 64<<10/len(writer)))}
 }
 
-// holder plays a run's process: it takes up the lease handed to it as fd 3,
+// hold plays a run's process: it takes up the lease handed to it as fd 3,
 // starts a tool of its own, says the tool's pid, and waits to be killed.
-func holder() int {
+func hold() {
 	lease := record.AdoptLease(3)
-	tool := exec.Command("sleep", "60")
+	tool := exec.CommandContext(context.Background(), "sleep", "60")
 	if err := tool.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		panic(err)
 	}
 	fmt.Println(tool.Process.Pid)
-	_, _ = os.Stdin.Read(make([]byte, 1)) // blocks until the test kills this process
+	time.Sleep(time.Minute)
 	_ = lease.Close()
-	return 0
 }

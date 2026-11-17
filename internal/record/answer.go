@@ -1,6 +1,9 @@
 package record
 
-import "github.com/leeovery/terrace/internal/seam"
+import (
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/seam"
+)
 
 // answerKind is what an answer asks of a run.
 type answerKind int
@@ -65,8 +68,7 @@ func (r *Run) land(a answer) (RunState, error) {
 	if _, err := r.State(); err != nil {
 		return RunState{}, err
 	}
-	var refused error
-	st, err := r.transact(func(t *tx) error {
+	return r.transact(func(t *tx) error {
 		if t.st.lapsed(r.store.now()) {
 			if err := t.record(seam.Answered{Answer: seam.AnswerExpired}); err != nil {
 				return err
@@ -77,15 +79,10 @@ func (r *Run) land(a answer) (RunState, error) {
 		}
 		ev, err := r.check(a, t.st)
 		if err != nil {
-			refused = err
-			return nil
+			return err
 		}
 		return t.record(ev)
 	})
-	if err != nil {
-		return RunState{}, err
-	}
-	return st, refused
 }
 
 // check is what a lands as on a run in st, or why it's refused.
@@ -133,7 +130,7 @@ func (s *Store) offerClear(st RunState) error {
 	if err != nil {
 		return err
 	}
-	if other, ok := Overlap(others, seam.VerbApply, st.UnitPaths()); ok {
+	if other, ok := Overlap(others, config.VerbApply, st.UnitPaths()); ok {
 		return &OverlapError{Run: other}
 	}
 	return nil

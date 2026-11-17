@@ -10,6 +10,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 func exists(t *testing.T, path string) bool {
@@ -21,11 +22,11 @@ func exists(t *testing.T, path string) bool {
 	return err == nil
 }
 
-func planFile(t *testing.T, run *record.Run, round int, unit string) string {
+func planFile(t *testing.T, run *record.Run, round int, u unit.Path) string {
 	t.Helper()
-	p, err := run.PlanFile(round, unit)
+	p, err := run.PlanFile(round, u)
 	if err != nil {
-		t.Fatalf("PlanFile(%d, %s) error = %v", round, unit, err)
+		t.Fatalf("PlanFile(%d, %s) error = %v", round, u, err)
 	}
 	return p
 }
@@ -98,27 +99,27 @@ func TestAUnitsPlanFileGoesOnceItApplies(t *testing.T) {
 // 4.5.9, 4.5.10, 4.6.6: a run that ends, however it ends, keeps no plan file.
 func TestARunsPlanFilesGoWhenItEnds(t *testing.T) {
 	tests := []struct {
-		name string
-		end  func(t *testing.T, run *record.Run, lease *record.Lease)
+		name    string
+		arrange func(t *testing.T, run *record.Run, lease *record.Lease)
 	}{
-		{"done", func(t *testing.T, run *record.Run, _ *record.Lease) { appendAll(t, run, finished(seam.StateDone)) }},
-		{"failed", func(t *testing.T, run *record.Run, _ *record.Lease) { appendAll(t, run, finished(seam.StateFailed)) }},
-		{"rejected", func(t *testing.T, run *record.Run, _ *record.Lease) {
+		{name: "done", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) { appendAll(t, run, finished(seam.StateDone)) }},
+		{name: "failed", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) { appendAll(t, run, finished(seam.StateFailed)) }},
+		{name: "rejected", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) {
 			if _, err := run.Reject(seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"cancelled", func(t *testing.T, run *record.Run, _ *record.Lease) {
+		{name: "cancelled", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) {
 			if _, err := run.Cancel(seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"expired", func(t *testing.T, run *record.Run, _ *record.Lease) {
+		{name: "expired", arrange: func(t *testing.T, run *record.Run, _ *record.Lease) {
 			if _, err := run.Expire(); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"its process gone", func(t *testing.T, run *record.Run, lease *record.Lease) {
+		{name: "its process gone", arrange: func(t *testing.T, run *record.Run, lease *record.Lease) {
 			if err := lease.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +137,7 @@ func TestARunsPlanFilesGoWhenItEnds(t *testing.T) {
 			planFile(t, run, 1, database)
 			appendAll(t, run, seam.UnitPlanned{Unit: api, Round: 1}, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
 
-			tt.end(t, run, lease)
+			tt.arrange(t, run, lease)
 
 			if plansLeft(t, run) {
 				t.Errorf("a run %s kept its plan files, want them deleted", tt.name)

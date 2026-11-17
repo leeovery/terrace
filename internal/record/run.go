@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Run is a kept run's record.
@@ -139,7 +140,7 @@ func (t *tx) record(ev seam.Event) error {
 }
 
 // transact runs fn on the run's state under its lock, and is the state fn
-// leaves.
+// leaves, with fn's error.
 func (r *Run) transact(fn func(*tx) error) (RunState, error) {
 	j, err := openJournal(r.path(eventsFile))
 	if err != nil {
@@ -151,10 +152,8 @@ func (r *Run) transact(fn func(*tx) error) (RunState, error) {
 		return RunState{}, err
 	}
 	t := &tx{run: r, j: j, st: Fold(entries)}
-	if err := fn(t); err != nil {
-		return RunState{}, err
-	}
-	return t.st, nil
+	err = fn(t)
+	return t.st, err
 }
 
 // tidyPlans deletes the plan files e makes needless.
@@ -173,13 +172,13 @@ func (r *Run) tidyPlans(e seam.Event) error {
 // supersede deletes the unit's plan files of the rounds before round, now
 // its plan for round is saved, and keeps that one to the user alone, however
 // the tool wrote it.
-func (r *Run) supersede(round int, unit string) error {
+func (r *Run) supersede(round int, u unit.Path) error {
 	for earlier := 1; earlier < round; earlier++ {
-		if err := removeFile(r.planPath(earlier, unit)); err != nil {
+		if err := removeFile(r.planPath(earlier, u)); err != nil {
 			return err
 		}
 	}
-	err := os.Chmod(r.planPath(round, unit), fileMode)
+	err := os.Chmod(r.planPath(round, u), fileMode)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -200,48 +199,48 @@ func removeFile(path string) error {
 
 // planPath is where the unit's plan file for round lives. A unit's path
 // holds slashes, so it's escaped into one name.
-func (r *Run) planPath(round int, unit string) string {
-	return r.path(plansDir, strconv.Itoa(round), url.PathEscape(unit)+".tfplan")
+func (r *Run) planPath(round int, u unit.Path) string {
+	return r.path(plansDir, strconv.Itoa(round), url.PathEscape(u.String())+".tfplan")
 }
 
-func (r *Run) planJSONPath(round int, unit string) string {
-	return r.path(planJSONDir, strconv.Itoa(round), url.PathEscape(unit)+".json")
+func (r *Run) planJSONPath(round int, u unit.Path) string {
+	return r.path(planJSONDir, strconv.Itoa(round), url.PathEscape(u.String())+".json")
 }
 
 // PlanFile is the path to save the unit's plan for round to (-out), made
 // empty and readable by the user alone (7.5.3); recording the unit's
 // UnitPlanned keeps it so, however the tool wrote it.
-func (r *Run) PlanFile(round int, unit string) (string, error) {
-	p := r.planPath(round, unit)
+func (r *Run) PlanFile(round int, u unit.Path) (string, error) {
+	p := r.planPath(round, u)
 	if err := ensureDir(filepath.Dir(p)); err != nil {
-		return "", fmt.Errorf("make plan file for %s: %w", unit, err)
+		return "", fmt.Errorf("make plan file for %s: %w", u, err)
 	}
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fileMode)
 	if err != nil {
-		return "", fmt.Errorf("make plan file for %s: %w", unit, err)
+		return "", fmt.Errorf("make plan file for %s: %w", u, err)
 	}
 	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("make plan file for %s: %w", unit, err)
+		return "", fmt.Errorf("make plan file for %s: %w", u, err)
 	}
 	return p, nil
 }
 
 // SavePlanJSON keeps the unit's plan JSON for round, its sensitive values
 // masked by the caller, so show works once the plan files are gone (7.5.2).
-func (r *Run) SavePlanJSON(round int, unit string, masked []byte) error {
-	p := r.planJSONPath(round, unit)
+func (r *Run) SavePlanJSON(round int, u unit.Path, masked []byte) error {
+	p := r.planJSONPath(round, u)
 	if err := ensureDir(filepath.Dir(p)); err != nil {
-		return fmt.Errorf("keep plan JSON for %s: %w", unit, err)
+		return fmt.Errorf("keep plan JSON for %s: %w", u, err)
 	}
 	if err := writeFile(p, masked); err != nil {
-		return fmt.Errorf("keep plan JSON for %s: %w", unit, err)
+		return fmt.Errorf("keep plan JSON for %s: %w", u, err)
 	}
 	return nil
 }
 
 // PlanJSON is the unit's kept plan JSON for round.
-func (r *Run) PlanJSON(round int, unit string) ([]byte, error) {
-	return os.ReadFile(r.planJSONPath(round, unit))
+func (r *Run) PlanJSON(round int, u unit.Path) ([]byte, error) {
+	return os.ReadFile(r.planJSONPath(round, u))
 }
 
 // LogFile opens the run's raw log to append to, to hand to the tools as their

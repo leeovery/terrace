@@ -51,7 +51,7 @@ func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 	if _, err := run.Approve(seam.ByYou, seam.ViaTerminal); err != nil {
 		t.Fatal(err)
 	}
-	process := exec.Command("sleep", "60")
+	process := exec.CommandContext(t.Context(), "sleep", "60")
 	handOff(t, process, lease)
 	if got := stateOf(t, run).State; got != seam.StateApplying {
 		t.Fatalf("the run with its process alive is %s, want applying", got)
@@ -103,13 +103,7 @@ func TestAToolLeftRunningCantKeepADeadRunAlive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	process := exec.Command(os.Args[0], "-test.run=^$")
-	process.Env = append(os.Environ(), holderEnv+"=1")
-	stdin, err := process.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = stdin.Close() }()
+	process := again(t, "hold")
 	stdout, err := process.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

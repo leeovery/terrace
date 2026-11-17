@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/seam"
 )
 
@@ -63,8 +64,8 @@ func TestTotalsAreZeroOnlyWithNoChange(t *testing.T) {
 
 func TestSummaryTotalsEveryUnitsChanges(t *testing.T) {
 	s := seam.Summary{Units: []seam.UnitChanges{
-		{Unit: "api/database", Changes: []seam.Change{change(seam.ChangeKindReplace, "aws_db_instance.main")}},
-		{Unit: "ops/sns", Changes: []seam.Change{
+		{Unit: path("api/database"), Changes: []seam.Change{change(seam.ChangeKindReplace, "aws_db_instance.main")}},
+		{Unit: path("ops/sns"), Changes: []seam.Change{
 			change(seam.ChangeKindAdd, "aws_sns_topic.oncall"),
 			change(seam.ChangeKindAdd, "aws_sns_topic.pager"),
 		}},
@@ -77,12 +78,12 @@ func TestSummaryTotalsEveryUnitsChanges(t *testing.T) {
 
 func TestSummaryDeletionsListReplacementsFirstThenDestroys(t *testing.T) {
 	s := seam.Summary{Units: []seam.UnitChanges{
-		{Unit: "api/database", Changes: []seam.Change{
+		{Unit: path("api/database"), Changes: []seam.Change{
 			change(seam.ChangeKindDestroy, "aws_db_parameter_group.old"),
 			change(seam.ChangeKindReplace, "aws_db_instance.main"),
 			change(seam.ChangeKindAdd, "aws_db_parameter_group.new"),
 		}},
-		{Unit: "ops/sns", Changes: []seam.Change{
+		{Unit: path("ops/sns"), Changes: []seam.Change{
 			change(seam.ChangeKindReplace, "aws_sns_topic.oncall"),
 			change(seam.ChangeKindForget, "aws_s3_bucket.cloudtrail_2019"),
 		}},
@@ -91,9 +92,9 @@ func TestSummaryDeletionsListReplacementsFirstThenDestroys(t *testing.T) {
 	got := s.Deletions()
 
 	want := []seam.Deletion{
-		{Unit: "api/database", Change: change(seam.ChangeKindReplace, "aws_db_instance.main")},
-		{Unit: "ops/sns", Change: change(seam.ChangeKindReplace, "aws_sns_topic.oncall")},
-		{Unit: "api/database", Change: change(seam.ChangeKindDestroy, "aws_db_parameter_group.old")},
+		{Unit: path("api/database"), Change: change(seam.ChangeKindReplace, "aws_db_instance.main")},
+		{Unit: path("ops/sns"), Change: change(seam.ChangeKindReplace, "aws_sns_topic.oncall")},
+		{Unit: path("api/database"), Change: change(seam.ChangeKindDestroy, "aws_db_parameter_group.old")},
 	}
 	if !slices.EqualFunc(got, want, func(a, b seam.Deletion) bool {
 		return a.Unit == b.Unit && a.Change.Kind == b.Change.Kind && a.Change.Address == b.Change.Address
@@ -119,14 +120,14 @@ func TestOnlyReplacementsAndDestroysDelete(t *testing.T) {
 }
 
 func TestTierLevelsForEachVerb(t *testing.T) {
-	levels := seam.TierLevels{Apply: seam.LevelHuman, Destroy: seam.LevelNever}
+	levels := seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever}
 	tests := []struct {
-		verb seam.Verb
-		want seam.Level
+		verb config.Verb
+		want config.Level
 	}{
-		{seam.VerbPlan, seam.LevelAllow},
-		{seam.VerbApply, seam.LevelHuman},
-		{seam.VerbDestroy, seam.LevelNever},
+		{config.VerbPlan, config.LevelAllow},
+		{config.VerbApply, config.LevelHuman},
+		{config.VerbDestroy, config.LevelNever},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.verb), func(t *testing.T) {
@@ -175,6 +176,7 @@ func TestStatesReadAsTheirPartOfARun(t *testing.T) {
 // parser, and that the parser refuses the empty string and one it doesn't
 // know.
 func vocabulary[E ~string](t *testing.T, members []E, parse func(string) (E, error)) {
+	t.Helper()
 	for _, m := range members {
 		if got, err := parse(string(m)); err != nil || got != m {
 			t.Errorf("parse(%q) = %q, %v, want %q", m, got, err, m)
@@ -189,8 +191,6 @@ func vocabulary[E ~string](t *testing.T, members []E, parse func(string) (E, err
 
 func TestVocabulariesReadEveryMemberAndRefuseTheRest(t *testing.T) {
 	t.Run("Type", func(t *testing.T) { vocabulary(t, seam.Types(), seam.ParseType) })
-	t.Run("Verb", func(t *testing.T) { vocabulary(t, seam.Verbs(), seam.ParseVerb) })
-	t.Run("Level", func(t *testing.T) { vocabulary(t, seam.Levels(), seam.ParseLevel) })
 	t.Run("State", func(t *testing.T) { vocabulary(t, seam.States(), seam.ParseState) })
 	t.Run("Phase", func(t *testing.T) { vocabulary(t, seam.Phases(), seam.ParsePhase) })
 	t.Run("Need", func(t *testing.T) { vocabulary(t, seam.Needs(), seam.ParseNeed) })

@@ -1,9 +1,7 @@
 package record_test
 
 import (
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -12,6 +10,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 func TestAppendRefusesAStartAndTheAnswers(t *testing.T) {
@@ -76,8 +75,8 @@ func TestConcurrentWritersNeverInterleave(t *testing.T) {
 	for w := range writers {
 		writer := "process" + strconv.Itoa(w)
 		wg.Go(func() {
-			cmd := exec.Command(os.Args[0], "-test.run=^$")
-			cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%s|%s|%s|%d", appenderEnv, stateDir, run.Code(), writer, lines))
+			cmd := again(t, "append", "-record.dir="+stateDir, "-record.code="+run.Code(),
+				"-record.writer="+writer, "-record.lines="+strconv.Itoa(lines))
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Errorf("%s: %v\n%s", writer, err, out)
 			}
@@ -89,10 +88,10 @@ func TestConcurrentWritersNeverInterleave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Entries() error = %v", err)
 	}
-	next := map[string]int{}
+	next := map[unit.Path]int{}
 	for _, e := range entries[1:] {
 		out := e.Event.(seam.UnitOutput)
-		if want := outputLine(out.Unit, next[out.Unit]); out != want {
+		if want := outputLine(out.Unit.String(), next[out.Unit]); out != want {
 			t.Fatalf("a line of %s reads %.40q…, want its line %d whole", out.Unit, out.Line, next[out.Unit])
 		}
 		next[out.Unit]++

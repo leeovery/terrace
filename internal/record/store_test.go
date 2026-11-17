@@ -1,10 +1,8 @@
 package record_test
 
 import (
-	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +11,7 @@ import (
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 func env(vars map[string]string) func(string) string {
@@ -48,17 +47,18 @@ func TestStateDirNeedsAHome(t *testing.T) {
 
 func TestOpenNamesTheRepoFolderReadablyAndApart(t *testing.T) {
 	dir := t.TempDir()
-	open := func(id string) string {
+	open := func(id repo.Identity) string {
 		s, err := record.Open(record.Config{Dir: dir, Identity: id})
 		if err != nil {
-			t.Fatalf("Open(%q) error = %v", id, err)
+			t.Fatalf("Open(%+v) error = %v", id, err)
 		}
 		return filepath.Base(s.Dir())
 	}
 
-	infra := open("github.com/acme/infra")
-	upper := open("github.com/acme/Infra")
-	local := open("/home/acme/infra")
+	infra := open(identity)
+	upper := open(repo.Identity{Origin: "github.com/acme/Infra", Sub: unit.Root()})
+	local := open(repo.Identity{Origin: "/home/acme/infra", Sub: unit.Root()})
+	east := open(repo.Identity{Origin: "github.com/acme/infra", Sub: path("estates/east")})
 
 	if !strings.HasPrefix(infra, "github.com-acme-infra-") {
 		t.Errorf("folder of github.com/acme/infra = %q, want it to start github.com-acme-infra-", infra)
@@ -66,8 +66,24 @@ func TestOpenNamesTheRepoFolderReadablyAndApart(t *testing.T) {
 	if !strings.HasPrefix(local, "home-acme-infra-") {
 		t.Errorf("folder of /home/acme/infra = %q, want it to start home-acme-infra-", local)
 	}
-	if infra == upper {
-		t.Errorf("identities that differ in case share folder %q, want two", infra)
+	if !strings.HasPrefix(east, "github.com-acme-infra-estates-east-") {
+		t.Errorf("folder of github.com/acme/infra's estates/east = %q, want it to start github.com-acme-infra-estates-east-", east)
+	}
+	if infra == upper || infra == east {
+		t.Errorf("folders %q, %q and %q, want one for each identity", infra, upper, east)
+	}
+}
+
+// 10.S2: the clones of one repo, SSH and HTTPS, share its identity, and so
+// its runs.
+func TestOneIdentitySharesItsRuns(t *testing.T) {
+	stateDir, clk := t.TempDir(), newClock()
+	first := openStoreIn(t, stateDir, clk)
+	second := openStoreIn(t, stateDir, clk)
+	run := startRun(t, first, apply(api))
+
+	if _, err := second.Run(run.Code()); err != nil {
+		t.Errorf("another store's Run(%s) error = %v, want the run", run.Code(), err)
 	}
 }
 
@@ -158,103 +174,11 @@ func TestOpenTightensALooseFolder(t *testing.T) {
 	}
 }
 
-// isolateGit keeps the user's git config out of the test's git commands.
-func isolateGit(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-}
-
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
-}
-
-// identityOf is the identity of the repo at dir, a fresh git repo with
-// remote origin, where remote isn't empty.
-func identityOf(t *testing.T, dir string) string {
-	t.Helper()
-	r, err := repo.Find(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := r.Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
-func clone(t *testing.T, remote string) string {
-	t.Helper()
-	dir := t.TempDir()
-	git(t, dir, "init", "-q")
-	git(t, dir, "remote", "add", "origin", remote)
-	return dir
-}
-
-// 10.S2: SSH and HTTPS clones of one repo see the same runs.
-func TestSSHAndHTTPSClonesShareTheirRuns(t *testing.T) {
-	isolateGit(t)
-	stateDir := t.TempDir()
-	clk := newClock()
-	ssh, err := record.Open(record.Config{
-		Dir: stateDir, Identity: identityOf(t, clone(t, "git@github.com:acme/infra.git")), Now: clk.Now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	https, err := record.Open(record.Config{
-		Dir: stateDir, Identity: identityOf(t, clone(t, "https://github.com/acme/infra")), Now: clk.Now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := startRun(t, ssh, apply(api))
-
-	if _, err := https.Run(run.Code()); err != nil {
-		t.Errorf("the HTTPS clone's Run(%s) error = %v, want the SSH clone's run", run.Code(), err)
-	}
-}
-
-// 4.S4: an apply waiting in one worktree refuses an overlapping apply from a
-// second worktree of the same repo.
-func TestAWorktreeSeesTheRunsOfAnother(t *testing.T) {
-	isolateGit(t)
-	main := filepath.Join(t.TempDir(), "infra")
-	if err := os.Mkdir(main, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	git(t, main, "init", "-q")
-	git(t, main, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
-	worktree := filepath.Join(filepath.Dir(main), "infra-feature")
-	git(t, main, "worktree", "add", "-q", worktree)
-	stateDir, clk := t.TempDir(), newClock()
-	first, err := record.Open(record.Config{Dir: stateDir, Identity: identityOf(t, main), Now: clk.Now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := record.Open(record.Config{Dir: stateDir, Identity: identityOf(t, worktree), Now: clk.Now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	waiting := waitingRun(t, first, seam.NeedClick, api, database)
-
-	_, _, err = second.Start(apply(database), record.Facts{})
-
-	overlap, ok := errors.AsType[*record.OverlapError](err)
-	if !ok || overlap.Run.Code != waiting.Code() {
-		t.Errorf("Start() from the second worktree error = %v, want an overlap naming %s", err, waiting.Code())
-	}
-}
-
 func TestRunRefusesACodeNoKeptRunHas(t *testing.T) {
 	s := openStore(t, newClock())
 	for _, code := range []string{"k7f2", "nope", "K7F2"} {
 		_, err := s.Run(code)
-		if kind, _ := errkind.Of(err); kind != errkind.NotFound {
+		if kind, _ := errkind.Of(err); kind != errkind.KindNotFound {
 			t.Errorf("Run(%q) error = %v, want kind not_found", code, err)
 		}
 	}

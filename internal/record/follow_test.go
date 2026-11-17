@@ -21,6 +21,7 @@ type follower struct {
 }
 
 func follow(t *testing.T, run *record.Run) *follower {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	f := &follower{}
 	var wg sync.WaitGroup

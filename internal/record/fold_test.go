@@ -6,6 +6,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // stance is what a test checks of a folded run.
@@ -21,8 +22,8 @@ func stanceOf(s record.RunState) stance {
 }
 
 func TestFoldFollowsARunThroughItsLife(t *testing.T) {
-	roundOne := seam.RoundFinished{Round: 1, Applied: []string{database},
-		Waiting: []seam.UnitWait{{Unit: etl, Reason: seam.WaitReasonMockOutputs, From: []string{stream}}}}
+	roundOne := seam.RoundFinished{Round: 1, Applied: []unit.Path{database},
+		Waiting: []seam.UnitWait{{Unit: etl, Reason: seam.WaitReasonMockOutputs, From: []unit.Path{stream}}}}
 	tests := []struct {
 		name   string
 		events []seam.Event
@@ -61,7 +62,7 @@ func TestFoldFollowsARunThroughItsLife(t *testing.T) {
 			stance{seam.StateApplying, 1, 1, seam.NeedClick, true, true}},
 		{"an apply approved and applied is done",
 			[]seam.Event{apply(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), approved,
-				seam.UnitApplied{Unit: api, Round: 1}, seam.RoundFinished{Round: 1, Applied: []string{api}}, finished(seam.StateDone)},
+				seam.UnitApplied{Unit: api, Round: 1}, seam.RoundFinished{Round: 1, Applied: []unit.Path{api}}, finished(seam.StateDone)},
 			stance{seam.StateDone, 1, 1, seam.NeedClick, false, false}},
 		{"an apply rejected",
 			[]seam.Event{apply(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), rejected},

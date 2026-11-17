@@ -30,45 +30,6 @@ func unmarshal[E ~string](p *E, b []byte, members []E) error {
 	return nil
 }
 
-// Verb is what a run does to its units.
-type Verb string
-
-// The verbs a run takes.
-const (
-	VerbPlan    Verb = "plan"
-	VerbApply   Verb = "apply"
-	VerbDestroy Verb = "destroy"
-)
-
-// Verbs are the verbs a run takes.
-func Verbs() []Verb { return []Verb{VerbPlan, VerbApply, VerbDestroy} }
-
-// ParseVerb reads a verb from its stored form.
-func ParseVerb(s string) (Verb, error) { return parse(s, Verbs()) }
-
-// UnmarshalText decodes a verb, refusing a string that names none.
-func (v *Verb) UnmarshalText(b []byte) error { return unmarshal(v, b, Verbs()) }
-
-// Level is what a verb needs in a tier (2.3).
-type Level string
-
-// The levels: allow runs with no approval, human waits for a person, and
-// never refuses the run before it starts.
-const (
-	LevelAllow Level = "allow"
-	LevelHuman Level = "human"
-	LevelNever Level = "never"
-)
-
-// Levels are the levels, least strict first.
-func Levels() []Level { return []Level{LevelAllow, LevelHuman, LevelNever} }
-
-// ParseLevel reads a level from its stored form.
-func ParseLevel(s string) (Level, error) { return parse(s, Levels()) }
-
-// UnmarshalText decodes a level, refusing a string that names none.
-func (l *Level) UnmarshalText(b []byte) error { return unmarshal(l, b, Levels()) }
-
 // State is where a run is in its life (3.4.4).
 type State string
 

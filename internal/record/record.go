@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/leeovery/terrace/internal/repo"
 )
 
 // The layout of a repo's folder:
@@ -70,8 +72,8 @@ type Config struct {
 	// Dir is the state folder, as StateDir gives it, which Open keeps to the
 	// user alone.
 	Dir string
-	// Identity is the repo's, as repo.Repo.Identity gives it.
-	Identity string
+	// Identity is the repo's, as repo.Finder.Identity gives it.
+	Identity repo.Identity
 	// Now is the clock; time.Now where nil.
 	Now func() time.Time
 	// NewCode draws a candidate code for a run, which the store gives it only
@@ -90,10 +92,10 @@ type Store struct {
 // tightening the folders to the user alone where it finds them looser
 // (10.3.1).
 func Open(cfg Config) (*Store, error) {
-	if cfg.Dir == "" || cfg.Identity == "" {
+	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() {
 		return nil, errors.New("open run records: a state folder and the repo's identity are needed")
 	}
-	s := &Store{dir: filepath.Join(cfg.Dir, folderName(cfg.Identity)), now: cfg.Now, newCode: cfg.NewCode}
+	s := &Store{dir: filepath.Join(cfg.Dir, folderName(identityKey(cfg.Identity))), now: cfg.Now, newCode: cfg.NewCode}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -105,7 +107,7 @@ func Open(cfg Config) (*Store, error) {
 			return nil, fmt.Errorf("open run records: %w", err)
 		}
 	}
-	if err := claim(s.dir, cfg.Identity); err != nil {
+	if err := claim(s.dir, identityKey(cfg.Identity)); err != nil {
 		return nil, fmt.Errorf("open run records: %w", err)
 	}
 	return s, nil
@@ -113,6 +115,13 @@ func Open(cfg Config) (*Store, error) {
 
 // Dir is the repo's folder.
 func (s *Store) Dir() string { return s.dir }
+
+// identityKey is id written whole, the form its folder's name and identity
+// file are made from: the origin and the root's path below the git top,
+// parted by a NUL, which neither can hold.
+func identityKey(id repo.Identity) string {
+	return id.Origin + "\x00" + id.Sub.String()
+}
 
 // folderName is the name of the folder of the repo with identity id: a
 // readable slug of it, then a hash of the whole, so two identities never

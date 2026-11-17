@@ -5,11 +5,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
-const identity = "github.com/acme/infra"
+// identity is the repo the tests' runs are of.
+var identity = repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()}
 
 var epoch = time.Date(2026, 11, 17, 14, 0, 0, 0, time.UTC)
 
@@ -50,50 +54,59 @@ func openStoreIn(t *testing.T, dir string, clk *clock) *record.Store {
 
 // started is a run of verb over units, in a tier where apply and destroy
 // need a person.
-func started(verb seam.Verb, units ...string) seam.RunStarted {
+func started(verb config.Verb, units ...unit.Path) seam.RunStarted {
 	ev := seam.RunStarted{
 		Verb:   verb,
-		Target: "acme-prod/production",
+		Target: path("acme-prod/production"),
 		By:     seam.ByAgent,
 		Tier:   "production",
-		Levels: seam.TierLevels{Apply: seam.LevelHuman, Destroy: seam.LevelHuman},
+		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelHuman},
 		Count:  len(units),
 	}
 	for _, u := range units {
-		ev.Units = append(ev.Units, seam.Unit{Path: u, Name: u})
+		ev.Units = append(ev.Units, seam.Unit{Path: u, Name: u.String()})
 	}
 	return ev
 }
 
-func apply(units ...string) seam.RunStarted { return started(seam.VerbApply, units...) }
+func apply(units ...unit.Path) seam.RunStarted { return started(config.VerbApply, units...) }
 
-func plan(units ...string) seam.RunStarted { return started(seam.VerbPlan, units...) }
+func plan(units ...unit.Path) seam.RunStarted { return started(config.VerbPlan, units...) }
 
-func destroy(units ...string) seam.RunStarted { return started(seam.VerbDestroy, units...) }
+func destroy(units ...unit.Path) seam.RunStarted { return started(config.VerbDestroy, units...) }
 
 // allowed is ev in a tier that allows apply and destroy.
 func allowed(ev seam.RunStarted) seam.RunStarted {
-	ev.Levels = seam.TierLevels{Apply: seam.LevelAllow, Destroy: seam.LevelAllow}
+	ev.Levels = seam.TierLevels{Apply: config.LevelAllow, Destroy: config.LevelAllow}
 	return ev
 }
 
-const (
-	api      = "acme-prod/production/api"
-	database = "acme-prod/production/api/database"
-	etl      = "acme-prod/production/data/etl"
-	stream   = "acme-prod/production/data/stream"
+var (
+	api      = path("acme-prod/production/api")
+	database = path("acme-prod/production/api/database")
+	etl      = path("acme-prod/production/data/etl")
+	stream   = path("acme-prod/production/data/stream")
 )
+
+// path is s as a unit path, which a test gives as a constant.
+func path(s string) unit.Path {
+	p, err := unit.ParsePath(s)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
 
 // summary is round's summary of one change to unit, which needs need and
 // expires an hour after epoch.
-func summary(round, rounds int, need seam.Need, unit string) seam.Summary {
+func summary(round, rounds int, need seam.Need, u unit.Path) seam.Summary {
 	return seam.Summary{
 		Round:     round,
 		Rounds:    rounds,
 		PlannedAt: epoch,
 		ExpiresAt: epoch.Add(time.Hour),
 		Needs:     need,
-		Units: []seam.UnitChanges{{Unit: unit, Changes: []seam.Change{
+		Units: []seam.UnitChanges{{Unit: u, Changes: []seam.Change{
 			{Kind: seam.ChangeKindChange, Address: "aws_iam_role.deploy"},
 		}}},
 	}
@@ -155,7 +168,7 @@ func appendAll(t *testing.T, run *record.Run, events ...seam.Event) {
 }
 
 // waitingRun starts an apply of units on s that waits for need.
-func waitingRun(t *testing.T, s *record.Store, need seam.Need, units ...string) *record.Run {
+func waitingRun(t *testing.T, s *record.Store, need seam.Need, units ...unit.Path) *record.Run {
 	t.Helper()
 	run := startRun(t, s, apply(units...))
 	appendAll(t, run, summary(1, 1, need, units[0]), asks(1, need))

@@ -1,19 +1,24 @@
 package seam
 
-import "time"
+import (
+	"time"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/unit"
+)
 
 // RunStarted is a run's start. Who started it is By, and when is its entry's
 // time.
 type RunStarted struct {
-	Code   string `json:"code"`
-	Verb   Verb   `json:"verb"`
-	Target string `json:"target"`
-	Flags  Flags  `json:"flags"`
-	By     By     `json:"by"`
+	Code   string      `json:"code"`
+	Verb   config.Verb `json:"verb"`
+	Target unit.Path   `json:"target"`
+	Flags  Flags       `json:"flags"`
+	By     By          `json:"by"`
 	// Tier is the strictest tier across the run's units, and Levels what
 	// each verb needs there.
-	Tier   string     `json:"tier"`
-	Levels TierLevels `json:"levels"`
+	Tier   config.TierName `json:"tier"`
+	Levels TierLevels      `json:"levels"`
 	// Units are in run order.
 	Units []Unit `json:"units"`
 	// Region is the segment every unit's path shares, which views name once
@@ -25,22 +30,22 @@ type RunStarted struct {
 
 // UnitStarted is a unit starting to plan or apply.
 type UnitStarted struct {
-	Unit  string `json:"unit"`
-	Phase Phase  `json:"phase"`
-	Round int    `json:"round"`
+	Unit  unit.Path `json:"unit"`
+	Phase Phase     `json:"phase"`
+	Round int       `json:"round"`
 }
 
 // UnitOutput is one line of the tools' own output for a unit. The run's log
 // keeps the bytes as written (10.2.4); a line here that isn't valid UTF-8 has
 // its stray bytes replaced.
 type UnitOutput struct {
-	Unit string `json:"unit"`
-	Line string `json:"line"`
+	Unit unit.Path `json:"unit"`
+	Line string    `json:"line"`
 }
 
 // UnitPlanned is a unit's plan, saved.
 type UnitPlanned struct {
-	Unit     string        `json:"unit"`
+	Unit     unit.Path     `json:"unit"`
 	Round    int           `json:"round"`
 	Changes  []Change      `json:"changes,omitempty"`
 	Duration time.Duration `json:"duration"`
@@ -54,7 +59,7 @@ func (u UnitPlanned) Totals() Totals { return Count(u.Changes) }
 
 // UnitApplied is a unit's apply, done.
 type UnitApplied struct {
-	Unit     string        `json:"unit"`
+	Unit     unit.Path     `json:"unit"`
 	Round    int           `json:"round"`
 	Changes  []Change      `json:"changes,omitempty"`
 	Duration time.Duration `json:"duration"`
@@ -62,9 +67,9 @@ type UnitApplied struct {
 
 // UnitFailed is a unit that failed to plan or apply.
 type UnitFailed struct {
-	Unit  string `json:"unit"`
-	Phase Phase  `json:"phase"`
-	Round int    `json:"round"`
+	Unit  unit.Path `json:"unit"`
+	Phase Phase     `json:"phase"`
+	Round int       `json:"round"`
 	// Applied is how many changes applied, of the Planned.
 	Applied  int           `json:"applied"`
 	Planned  int           `json:"planned"`
@@ -74,15 +79,15 @@ type UnitFailed struct {
 
 // UnitSkipped is a unit that didn't run because a unit it needs failed.
 type UnitSkipped struct {
-	Unit  string `json:"unit"`
-	Round int    `json:"round"`
-	Needs string `json:"needs"`
+	Unit  unit.Path `json:"unit"`
+	Round int       `json:"round"`
+	Needs unit.Path `json:"needs"`
 }
 
 // UnitExcluded is a unit the run leaves out, and why, in Terragrunt's words.
 type UnitExcluded struct {
-	Unit   string `json:"unit"`
-	Reason string `json:"reason"`
+	Unit   unit.Path `json:"unit"`
+	Reason string    `json:"reason"`
 }
 
 // Progress is how far a round's plan or apply has got.
@@ -110,7 +115,7 @@ type Summary struct {
 	Needs     Need           `json:"needs"`
 	Flags     []Flag         `json:"flags,omitempty"`
 	Units     []UnitChanges  `json:"units,omitempty"`
-	Unchanged []string       `json:"unchanged,omitempty"`
+	Unchanged []unit.Path    `json:"unchanged,omitempty"`
 	Excluded  []UnitExcluded `json:"excluded,omitempty"`
 }
 
@@ -185,7 +190,7 @@ type SignedIn struct {
 // RoundFinished is a round's apply done.
 type RoundFinished struct {
 	Round    int           `json:"round"`
-	Applied  []string      `json:"applied,omitempty"`
+	Applied  []unit.Path   `json:"applied,omitempty"`
 	Totals   Totals        `json:"totals"`
 	Duration time.Duration `json:"duration"`
 	// Waiting are the units that wait for the next round.
@@ -202,8 +207,8 @@ type RunFinished struct {
 	Duration time.Duration `json:"duration"`
 	Results  []Result      `json:"results,omitempty"`
 	// Totals count what applied.
-	Totals    Totals   `json:"totals"`
-	Unchanged []string `json:"unchanged,omitempty"`
+	Totals    Totals      `json:"totals"`
+	Unchanged []unit.Path `json:"unchanged,omitempty"`
 	// StoppedWhile is set where the run's process stopped without closing
 	// it: what the run was doing then (4.6.6).
 	StoppedWhile State  `json:"stopped_while,omitempty"`

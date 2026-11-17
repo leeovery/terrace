@@ -15,6 +15,7 @@ import (
 
 // drawing draws codes in the order given, failing the test once they run out.
 func drawing(t *testing.T, codes ...string) func() (string, error) {
+	t.Helper()
 	var mu sync.Mutex
 	return func() (string, error) {
 		mu.Lock()

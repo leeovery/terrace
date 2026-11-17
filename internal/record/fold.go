@@ -3,7 +3,9 @@ package record
 import (
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // RunState is a run as its events leave it (3.4.3, 3.4.4).
@@ -97,7 +99,7 @@ func (s RunState) Live() bool { return s.State != "" && !s.State.Ended() }
 // destroys: an apply or destroy from its start to its end, while it plans,
 // waits and applies, and a plan once its offer is taken (4.2.3, 4.2.5).
 func (s RunState) Holds() bool {
-	return s.Live() && (s.Verb != seam.VerbPlan || s.OfferTaken)
+	return s.Live() && (s.Verb != config.VerbPlan || s.OfferTaken)
 }
 
 // Changing reports whether the run is changing the units it holds, which
@@ -111,7 +113,7 @@ func (s RunState) AwaitsApproval() bool {
 }
 
 // UnitPaths are the paths of the run's units.
-func (s RunState) UnitPaths() []string { return unitPaths(s.Units) }
+func (s RunState) UnitPaths() []unit.Path { return unitPaths(s.Units) }
 
 // lapsed reports whether the run's question has outlived its plan at now.
 func (s RunState) lapsed(now time.Time) bool {
@@ -126,7 +128,7 @@ func (s *RunState) start(ev seam.RunStarted, at time.Time) {
 	s.StartedAt = at
 	s.Round, s.Rounds = 1, 1
 	s.State = seam.StatePlanning
-	if ev.Verb != seam.VerbPlan && ev.Levels.For(ev.Verb) == seam.LevelAllow {
+	if ev.Verb != config.VerbPlan && ev.Levels.For(ev.Verb) == config.LevelAllow {
 		s.State = s.applyState()
 	}
 }
@@ -151,7 +153,7 @@ func (s *RunState) ask(ev seam.ApprovalWaiting) {
 	s.ExpiresAt = ev.ExpiresAt
 	s.Answer = nil
 	s.State = seam.StateWaiting
-	if s.Verb == seam.VerbPlan && !s.OfferTaken {
+	if s.Verb == config.VerbPlan && !s.OfferTaken {
 		s.State = seam.StatePlanned
 	}
 }
@@ -227,14 +229,14 @@ func (s *RunState) end(state seam.State, at time.Time) {
 // applyState is the state of the run while it applies: destroying for a
 // destroy, applying otherwise.
 func (s RunState) applyState() seam.State {
-	if s.Verb == seam.VerbDestroy {
+	if s.Verb == config.VerbDestroy {
 		return seam.StateDestroying
 	}
 	return seam.StateApplying
 }
 
-func unitPaths(units []seam.Unit) []string {
-	paths := make([]string, len(units))
+func unitPaths(units []seam.Unit) []unit.Path {
+	paths := make([]unit.Path, len(units))
 	for i, u := range units {
 		paths[i] = u.Path
 	}

@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // line is an entry as a run's events file holds it.
@@ -16,8 +19,10 @@ type line struct {
 	Payload jsontext.Value `json:"payload"`
 }
 
-// codec is the stored form's: times in UTC, durations in seconds, and a stray
-// byte of invalid UTF-8 in the tools' output replaced rather than refused.
+// codec is the stored form's: times in UTC, durations in seconds, unit paths,
+// verbs and levels as their text, each refused where it isn't one, and a
+// stray byte of invalid UTF-8 in the tools' output replaced rather than
+// refused.
 var codec = json.JoinOptions(
 	json.WithMarshalers(json.JoinMarshalers(
 		json.MarshalToFunc(func(enc *jsontext.Encoder, t time.Time) error {
@@ -26,10 +31,60 @@ var codec = json.JoinOptions(
 		json.MarshalToFunc(func(enc *jsontext.Encoder, d time.Duration) error {
 			return enc.WriteToken(jsontext.Float(d.Seconds()))
 		}),
+		textMarshaler(func(p unit.Path) (string, error) {
+			if p.IsZero() {
+				return "", unit.ErrInvalidPath
+			}
+			return p.String(), nil
+		}),
+		textMarshaler(func(v config.Verb) (string, error) {
+			_, err := config.ParseVerb(string(v))
+			return string(v), err
+		}),
+		textMarshaler(func(l config.Level) (string, error) {
+			_, err := config.ParseLevel(string(l))
+			return string(l), err
+		}),
 	)),
-	json.WithUnmarshalers(json.UnmarshalFromFunc(decodeSeconds)),
+	json.WithUnmarshalers(json.JoinUnmarshalers(
+		json.UnmarshalFromFunc(decodeSeconds),
+		textUnmarshaler(unit.ParsePath),
+		textUnmarshaler(config.ParseVerb),
+		textUnmarshaler(config.ParseLevel),
+	)),
 	jsontext.AllowInvalidUTF8(true),
 )
+
+// textMarshaler writes a T as the JSON string text gives it, refusing a T
+// text refuses.
+func textMarshaler[T any](text func(T) (string, error)) *json.Marshalers {
+	return json.MarshalToFunc(func(enc *jsontext.Encoder, v T) error {
+		s, err := text(v)
+		if err != nil {
+			return err
+		}
+		return enc.WriteToken(jsontext.String(s))
+	})
+}
+
+// textUnmarshaler reads a T from a JSON string through parse.
+func textUnmarshaler[T any](parse func(string) (T, error)) *json.Unmarshalers {
+	return json.UnmarshalFromFunc(func(dec *jsontext.Decoder, v *T) error {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() != '"' {
+			return fmt.Errorf("%T: a %s, not a string", *v, tok.Kind())
+		}
+		parsed, err := parse(tok.String())
+		if err != nil {
+			return err
+		}
+		*v = parsed
+		return nil
+	})
+}
 
 func decodeSeconds(dec *jsontext.Decoder, d *time.Duration) error {
 	tok, err := dec.ReadToken()

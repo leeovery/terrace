@@ -11,6 +11,7 @@ import (
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // notWaiting is the run err refuses an answer with, failing the test where
@@ -21,7 +22,7 @@ func notWaiting(t *testing.T, err error) record.RunState {
 	if !ok {
 		t.Fatalf("error = %v, want a *NotWaitingError", err)
 	}
-	if kind, _ := errkind.Of(err); kind != errkind.NotWaiting {
+	if kind, _ := errkind.Of(err); kind != errkind.KindNotWaiting {
 		t.Errorf("error's kind = %q, want not_waiting", kind)
 	}
 	return refusal.Run
@@ -35,12 +36,12 @@ func plansLeft(t *testing.T, run *record.Run) bool {
 
 // withPlan saves a plan file for unit in round 1, as the engine does before
 // its UnitPlanned.
-func withPlan(t *testing.T, run *record.Run, unit string) {
+func withPlan(t *testing.T, run *record.Run, u unit.Path) {
 	t.Helper()
-	if _, err := run.PlanFile(1, unit); err != nil {
+	if _, err := run.PlanFile(1, u); err != nil {
 		t.Fatal(err)
 	}
-	appendAll(t, run, seam.UnitPlanned{Unit: unit, Round: 1})
+	appendAll(t, run, seam.UnitPlanned{Unit: u, Round: 1})
 }
 
 func TestApproveLandsTheClick(t *testing.T) {
@@ -95,16 +96,16 @@ func TestApproveRefusesARunThatIsntWaiting(t *testing.T) {
 		arrange func(t *testing.T, run *record.Run)
 		want    seam.State
 	}{
-		{"planning", func(*testing.T, *record.Run) {}, seam.StatePlanning},
-		{"waiting for the sign-in", func(t *testing.T, run *record.Run) {
+		{name: "planning", arrange: func(*testing.T, *record.Run) {}, want: seam.StatePlanning},
+		{name: "waiting for the sign-in", arrange: func(t *testing.T, run *record.Run) {
 			appendAll(t, run, summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin))
 			if _, err := run.Approve(seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
-		}, seam.StateSigningIn},
-		{"done", func(t *testing.T, run *record.Run) {
+		}, want: seam.StateSigningIn},
+		{name: "done", arrange: func(t *testing.T, run *record.Run) {
 			appendAll(t, run, summary(1, 1, seam.NeedNone, api), finished(seam.StateDone))
-		}, seam.StateDone},
+		}, want: seam.StateDone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

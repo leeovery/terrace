@@ -8,6 +8,9 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/gohcl"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/hcldiag"
 )
 
 var fileSchema = &hcl.BodySchema{
@@ -23,35 +26,46 @@ var fileSchema = &hcl.BodySchema{
 	},
 }
 
-// settings are the attributes the default block and every tier share.
-var settings = []hcl.AttributeSchema{
-	{Name: "apply"},
-	{Name: "destroy"},
-	{Name: "plan_args"},
-	{Name: "output_args"},
-	{Name: "plan_expiry"},
-	{Name: "plan_profile"},
-	{Name: "apply_profile"},
-	{Name: "delete_signin"},
+// settingsSchema is the attributes the default block and every tier share,
+// with extra ahead of them.
+func settingsSchema(extra ...hcl.AttributeSchema) *hcl.BodySchema {
+	attrs := append(extra,
+		hcl.AttributeSchema{Name: "apply"},
+		hcl.AttributeSchema{Name: "destroy"},
+		hcl.AttributeSchema{Name: "plan_args"},
+		hcl.AttributeSchema{Name: "output_args"},
+		hcl.AttributeSchema{Name: "plan_expiry"},
+	)
+	for _, p := range Phases() {
+		attrs = append(attrs, hcl.AttributeSchema{Name: p.attribute()})
+	}
+	return &hcl.BodySchema{Attributes: attrs}
 }
 
-var defaultSchema = &hcl.BodySchema{Attributes: settings}
+var (
+	defaultSchema = settingsSchema()
+	tierSchema    = settingsSchema(hcl.AttributeSchema{Name: "match", Required: true})
+	guardSchema   = &hcl.BodySchema{
+		Attributes: []hcl.AttributeSchema{
+			{Name: "file", Required: true},
+			{Name: "attribute", Required: true},
+		},
+	}
+)
 
-var tierSchema = &hcl.BodySchema{
-	Attributes: append([]hcl.AttributeSchema{{Name: "match", Required: true}}, settings...),
-}
-
-var guardSchema = &hcl.BodySchema{
-	Attributes: []hcl.AttributeSchema{
-		{Name: "file", Required: true},
-		{Name: "attribute", Required: true},
-	},
+// inherited are what a block takes where it leaves them out.
+type inherited struct {
+	apply, destroy Level
+	expiry         time.Duration
 }
 
 // decoder gathers every diagnostic of a file, so one reading reports them
 // all.
 type decoder struct {
 	diags hcl.Diagnostics
+	// accountProfiles are the profile attributes that use {account}, an
+	// error where there's no account guard to name an account.
+	accountProfiles []*hcl.Attribute
 }
 
 func decode(body hcl.Body) (*Config, hcl.Diagnostics) {
@@ -71,13 +85,17 @@ func decode(body hcl.Body) (*Config, hcl.Diagnostics) {
 		}
 	}
 	if defaults != nil {
-		cfg.Default = d.settings(defaults.Body, defaultSchema, cfg.Default, cfg.Default)
+		cfg.defaultTier = d.settings(defaults.Body, defaultSchema, inherited{LevelHuman, LevelHuman, DefaultPlanExpiry})
 	}
+	cfg.defaultTier.Name = DefaultTier
 	if guard != nil {
-		cfg.Guard = d.guard(guard)
+		cfg.guard = d.guard(guard)
 	}
-	cfg.Tiers = d.tiers(tiers, cfg.Default)
+	cfg.tiers = d.tiers(tiers, cfg.defaultTier)
 	d.topLevel(content.Attributes, cfg)
+	if cfg.guard == nil {
+		d.refuseAccountProfiles()
+	}
 	return cfg, d.diags
 }
 
@@ -93,12 +111,12 @@ func (d *decoder) single(block, first *hcl.Block) *hcl.Block {
 }
 
 // tiers decodes the tier blocks. A tier takes apply and destroy from the
-// default block where it leaves them out.
+// default block where it leaves them out, and nothing else.
 func (d *decoder) tiers(blocks []*hcl.Block, defaults Tier) []Tier {
 	var tiers []Tier
-	seen := map[string]*hcl.Block{}
+	seen := map[TierName]*hcl.Block{}
 	for _, block := range blocks {
-		name := block.Labels[0]
+		name := TierName(block.Labels[0])
 		switch first, dup := seen[name]; {
 		case name == "":
 			d.errorAt(block.LabelRanges[0], "Invalid tier name", "A tier's name can't be empty.")
@@ -111,29 +129,36 @@ func (d *decoder) tiers(blocks []*hcl.Block, defaults Tier) []Tier {
 		default:
 			seen[name] = block
 		}
-		inherit := Tier{Apply: defaults.Apply, Destroy: defaults.Destroy, PlanExpiry: DefaultPlanExpiry}
-		tiers = append(tiers, d.settings(block.Body, tierSchema, inherit, Tier{Name: name}))
+		t := d.settings(block.Body, tierSchema, inherited{defaults.Apply, defaults.Destroy, DefaultPlanExpiry})
+		t.Name = name
+		tiers = append(tiers, t)
 	}
 	return tiers
 }
 
-// settings decodes a tier's or the default block's body into t, taking the
-// levels and expiry it leaves out from inherit.
-func (d *decoder) settings(body hcl.Body, schema *hcl.BodySchema, inherit, t Tier) Tier {
+// settings decodes a tier's or the default block's body.
+func (d *decoder) settings(body hcl.Body, schema *hcl.BodySchema, inherit inherited) Tier {
 	content, diags := body.Content(schema)
 	d.diags = append(d.diags, diags...)
 	attrs := content.Attributes
-	t.Apply = d.level(attrs["apply"], inherit.Apply)
-	t.Destroy = d.level(attrs["destroy"], inherit.Destroy)
-	t.PlanExpiry = d.expiry(attrs["plan_expiry"], inherit.PlanExpiry)
+	t := Tier{
+		Apply:      d.level(attrs["apply"], inherit.apply),
+		Destroy:    d.level(attrs["destroy"], inherit.destroy),
+		PlanExpiry: d.expiry(attrs["plan_expiry"], inherit.expiry),
+	}
 	if attr := attrs["match"]; attr != nil {
 		t.Match = d.globs(attr)
 	}
 	t.PlanArgs, _ = decodeValue[[]string](d, attrs["plan_args"])
 	t.OutputArgs, _ = decodeValue[[]string](d, attrs["output_args"])
-	t.PlanProfile = d.profile(attrs["plan_profile"])
-	t.ApplyProfile = d.profile(attrs["apply_profile"])
-	t.DeleteSignin = d.profile(attrs["delete_signin"])
+	for _, p := range Phases() {
+		if profile := d.profile(attrs[p.attribute()]); profile != "" {
+			if t.Profiles == nil {
+				t.Profiles = map[Phase]ProfileTemplate{}
+			}
+			t.Profiles[p] = profile
+		}
+	}
 	return t
 }
 
@@ -142,14 +167,13 @@ func (d *decoder) level(attr *hcl.Attribute, inherit Level) Level {
 	if !ok {
 		return inherit
 	}
-	for l, name := range levelNames {
-		if s == name {
-			return Level(l)
-		}
+	l, err := ParseLevel(s)
+	if err != nil {
+		d.errorAt(attr.Expr.Range(), "Invalid "+attr.Name,
+			fmt.Sprintf("%s must be %q, %q or %q, not %q.", attr.Name, LevelAllow, LevelHuman, LevelNever, s))
+		return inherit
 	}
-	d.errorAt(attr.Expr.Range(), "Invalid "+attr.Name,
-		fmt.Sprintf("%s must be \"allow\", \"human\" or \"never\", not %q.", attr.Name, s))
-	return inherit
+	return l
 }
 
 func (d *decoder) expiry(attr *hcl.Attribute, inherit time.Duration) time.Duration {
@@ -183,33 +207,46 @@ func (d *decoder) globs(attr *hcl.Attribute) []Glob {
 	return globs
 }
 
-// accountPlaceholder in a profile's name is the name of the unit's account.
-const accountPlaceholder = "{account}"
-
-func (d *decoder) profile(attr *hcl.Attribute) string {
+func (d *decoder) profile(attr *hcl.Attribute) ProfileTemplate {
 	s, ok := decodeValue[string](d, attr)
-	if ok && strings.ContainsAny(strings.ReplaceAll(s, accountPlaceholder, ""), "{}") {
+	if !ok {
+		return ""
+	}
+	profile := ProfileTemplate(s)
+	if strings.ContainsAny(strings.ReplaceAll(s, accountPlaceholder, ""), "{}") {
 		d.errorAt(attr.Expr.Range(), "Invalid "+attr.Name,
 			fmt.Sprintf("%s can hold %s and no other braces, not %q.", attr.Name, accountPlaceholder, s))
 	}
-	return s
+	if profile.NeedsAccount() {
+		d.accountProfiles = append(d.accountProfiles, attr)
+	}
+	return profile
 }
 
-func (d *decoder) guard(block *hcl.Block) *Guard {
+// refuseAccountProfiles refuses each profile made from an account's name in
+// a config with no account guard, where no unit has an account.
+func (d *decoder) refuseAccountProfiles() {
+	for _, attr := range d.accountProfiles {
+		d.errorAt(attr.Expr.Range(), "Profile needs an account guard",
+			fmt.Sprintf("%s uses %s, the name of the unit's account, but with no account_guard block no unit has one.", attr.Name, accountPlaceholder))
+	}
+}
+
+func (d *decoder) guard(block *hcl.Block) *account.Guard {
 	content, diags := block.Body.Content(guardSchema)
 	d.diags = append(d.diags, diags...)
 	fileAttr, attributeAttr := content.Attributes["file"], content.Attributes["attribute"]
 	file, ok := decodeValue[string](d, fileAttr)
 	if ok && !plainFileName(file) {
 		d.errorAt(fileAttr.Expr.Range(), "Invalid file",
-			fmt.Sprintf("file must be a file's name, looked for in each unit's folder and the folders above it, not %q.", file))
+			fmt.Sprintf("file must be a file's name, looked for in the folders above each unit, not %q.", file))
 	}
 	attribute, ok := decodeValue[string](d, attributeAttr)
 	if ok && !attributePath(attribute) {
 		d.errorAt(attributeAttr.Expr.Range(), "Invalid attribute",
 			fmt.Sprintf("attribute must be a dotted path of names, such as \"locals.account_id\", not %q.", attribute))
 	}
-	return &Guard{File: file, Attribute: attribute}
+	return &account.Guard{File: file, Attribute: attribute}
 }
 
 func plainFileName(s string) bool {
@@ -226,14 +263,14 @@ func attributePath(s string) bool {
 }
 
 func (d *decoder) topLevel(attrs hcl.Attributes, cfg *Config) {
-	cfg.DataHolding, _ = decodeValue[[]string](d, attrs["data_holding"])
-	cfg.SourceMap, _ = decodeValue[map[string]string](d, attrs["source_map"])
+	cfg.dataHolding, _ = decodeValue[[]string](d, attrs["data_holding"])
+	cfg.sourceMap, _ = decodeValue[map[string]string](d, attrs["source_map"])
 	parallelism, ok := decodeValue[int](d, attrs["parallelism"])
 	if ok && parallelism < 1 {
 		d.errorAt(attrs["parallelism"].Expr.Range(), "Invalid parallelism",
 			fmt.Sprintf("parallelism must be a whole number above zero, not %d.", parallelism))
 	}
-	cfg.Parallelism = parallelism
+	cfg.parallelism = parallelism
 }
 
 // decodeValue is attr's value as a T, and whether there was one: false
@@ -258,10 +295,5 @@ func elementRange(expr hcl.Expression, i int) hcl.Range {
 }
 
 func (d *decoder) errorAt(subject hcl.Range, summary, detail string) {
-	d.diags = append(d.diags, &hcl.Diagnostic{
-		Severity: hcl.DiagError,
-		Summary:  summary,
-		Detail:   detail,
-		Subject:  &subject,
-	})
+	d.diags = append(d.diags, hcldiag.At(subject, summary, detail))
 }

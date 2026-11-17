@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 var update = flag.Bool("update", false, "write testdata/entries.jsonl from what the tests encode")
@@ -58,41 +60,41 @@ func sampleEntries() []seam.Entry {
 		Standing:   []string{"aws_db_instance.main"},
 		Diagnostic: []string{"╷", "│ Error: creating RDS DB Instance: InvalidParameterCombination", "╵"},
 	}
-	deletes := []seam.Deletion{{Unit: "acme-prod/production/api/database", Change: replaceDatabase()}}
-	waits := seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []string{"acme-prod/production/data/stream"}}
+	deletes := []seam.Deletion{{Unit: path("acme-prod/production/api/database"), Change: replaceDatabase()}}
+	waits := seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{path("acme-prod/production/data/stream")}}
 	return []seam.Entry{
 		{Time: at(0), Event: seam.RunStarted{
 			Code:   "k7f2",
-			Verb:   seam.VerbApply,
-			Target: "acme-prod/production",
+			Verb:   config.VerbApply,
+			Target: path("acme-prod/production"),
 			Flags:  seam.Flags{WithDeps: true, Local: true, Affected: true},
 			By:     seam.ByAgent,
 			Tier:   "production",
-			Levels: seam.TierLevels{Apply: seam.LevelHuman, Destroy: seam.LevelNever},
+			Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
 			Units: []seam.Unit{
-				{Path: "acme-prod/production/eu-west-1/api/database", Name: "api/database"},
-				{Path: "acme-prod/production/eu-west-1/data/etl", Name: "data/etl"},
+				{Path: path("acme-prod/production/eu-west-1/api/database"), Name: "api/database"},
+				{Path: path("acme-prod/production/eu-west-1/data/etl"), Name: "data/etl"},
 			},
 			Region: "eu-west-1",
 			Count:  2,
 		}},
-		{Time: at(1), Event: seam.UnitStarted{Unit: "acme-prod/production/api/database", Phase: seam.PhasePlan, Round: 1}},
-		{Time: at(1), Event: seam.UnitOutput{Unit: "acme-prod/production/api/database", Line: "aws_db_instance.main: Refreshing state... [id=acme-prod-main]"}},
+		{Time: at(1), Event: seam.UnitStarted{Unit: path("acme-prod/production/api/database"), Phase: seam.PhasePlan, Round: 1}},
+		{Time: at(1), Event: seam.UnitOutput{Unit: path("acme-prod/production/api/database"), Line: "aws_db_instance.main: Refreshing state... [id=acme-prod-main]"}},
 		{Time: at(2), Event: seam.UnitPlanned{
-			Unit:     "acme-prod/production/api/database",
+			Unit:     path("acme-prod/production/api/database"),
 			Round:    1,
 			Changes:  []seam.Change{replaceDatabase(), moveRole()},
 			Duration: 4100 * time.Millisecond,
 			Wait:     &waits,
 		}},
 		{Time: at(3), Event: seam.UnitApplied{
-			Unit:     "acme-prod/production/api/database",
+			Unit:     path("acme-prod/production/api/database"),
 			Round:    1,
 			Changes:  []seam.Change{moveRole()},
 			Duration: 82 * time.Second,
 		}},
 		{Time: at(4), Event: seam.UnitFailed{
-			Unit:     "acme-prod/production/api/database",
+			Unit:     path("acme-prod/production/api/database"),
 			Phase:    seam.PhaseApply,
 			Round:    1,
 			Applied:  3,
@@ -100,8 +102,8 @@ func sampleEntries() []seam.Entry {
 			Duration: 65 * time.Second,
 			Failure:  failure,
 		}},
-		{Time: at(4), Event: seam.UnitSkipped{Unit: "acme-prod/production/api/service", Round: 1, Needs: "acme-prod/production/api/database"}},
-		{Time: at(0), Event: seam.UnitExcluded{Unit: "acme-prod/production/network/transit", Reason: "exclude block"}},
+		{Time: at(4), Event: seam.UnitSkipped{Unit: path("acme-prod/production/api/service"), Round: 1, Needs: path("acme-prod/production/api/database")}},
+		{Time: at(0), Event: seam.UnitExcluded{Unit: path("acme-prod/production/network/transit"), Reason: "exclude block"}},
 		{Time: at(1), Event: seam.Progress{
 			Phase: seam.PhasePlan, Round: 1, Done: 31, Total: 40, Running: 3, Queued: 6, NoChanges: 15, NextRound: 1,
 			Left: 25 * time.Second,
@@ -115,26 +117,26 @@ func sampleEntries() []seam.Entry {
 			Flags: []seam.Flag{
 				{
 					Level: seam.FlagLevelRed, Kind: seam.FlagKindReplace, Address: "aws_db_instance.main",
-					Unit: "acme-prod/production/api/database", ForcedBy: []string{"engine_version"}, HoldsData: true,
+					Unit: path("acme-prod/production/api/database"), ForcedBy: []string{"engine_version"}, HoldsData: true,
 				},
 				{
 					Level: seam.FlagLevelRed, Kind: seam.FlagKindImport, Address: "aws_s3_bucket.logs",
-					Unit: "acme-prod/production/ops/logs", Then: seam.ChangeKindDestroy,
+					Unit: path("acme-prod/production/ops/logs"), Then: seam.ChangeKindDestroy,
 				},
 				{
 					Level: seam.FlagLevelNote, Kind: seam.FlagKindMove, Address: "aws_iam_role.read_only",
-					Unit: "acme-prod/production/iam", From: "aws_iam_role.readonly",
+					Unit: path("acme-prod/production/iam"), From: "aws_iam_role.readonly",
 				},
-				{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: "acme-prod/production/data/etl", Wait: &waits},
+				{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: path("acme-prod/production/data/etl"), Wait: &waits},
 				{Level: seam.FlagLevelAmber, Kind: seam.FlagKindDestroy, Count: 212},
 				{
-					Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: "acme-prod/production/ops/alarms",
+					Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: path("acme-prod/production/ops/alarms"),
 					Diagnostic: []string{"Error: Unsupported argument"},
 				},
 			},
-			Units:     []seam.UnitChanges{{Unit: "acme-prod/production/api/database", Changes: []seam.Change{replaceDatabase()}}},
-			Unchanged: []string{"acme-prod/production/api/cache"},
-			Excluded:  []seam.UnitExcluded{{Unit: "acme-prod/production/network/transit", Reason: "exclude block"}},
+			Units:     []seam.UnitChanges{{Unit: path("acme-prod/production/api/database"), Changes: []seam.Change{replaceDatabase()}}},
+			Unchanged: []unit.Path{path("acme-prod/production/api/cache")},
+			Excluded:  []seam.UnitExcluded{{Unit: path("acme-prod/production/network/transit"), Reason: "exclude block"}},
 		}},
 		{Time: at(3), Event: seam.NoteAttached{Text: "The upgrade is why this replaces the database."}},
 		{Time: at(2), Event: seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: at(60)}},
@@ -144,10 +146,10 @@ func sampleEntries() []seam.Entry {
 		{Time: at(9), Event: seam.SignedIn{User: "acme-prod-delete"}},
 		{Time: at(12), Event: seam.RoundFinished{
 			Round:    1,
-			Applied:  []string{"acme-prod/production/api/database"},
+			Applied:  []unit.Path{path("acme-prod/production/api/database")},
 			Totals:   seam.Totals{Add: 15, Change: 20, Replace: 1, Destroy: 2, Import: 1, Move: 1, Forget: 1},
 			Duration: 4 * time.Minute,
-			Waiting:  []seam.UnitWait{{Unit: "acme-prod/production/data/etl", Wait: waits}},
+			Waiting:  []seam.UnitWait{{Unit: path("acme-prod/production/data/etl"), Wait: waits}},
 		}},
 		{Time: at(20), Event: seam.RunFinished{
 			End:      seam.StateFailed,
@@ -156,12 +158,12 @@ func sampleEntries() []seam.Entry {
 			Duration: 18 * time.Minute,
 			Results: []seam.Result{
 				{
-					Unit: "acme-prod/production/api/database", Outcome: seam.OutcomeFailed, Duration: 65 * time.Second,
-					Applied: 3, Planned: 4, Needs: "acme-prod/production/platform/vpc", Failure: failure,
+					Unit: path("acme-prod/production/api/database"), Outcome: seam.OutcomeFailed, Duration: 65 * time.Second,
+					Applied: 3, Planned: 4, Needs: path("acme-prod/production/platform/vpc"), Failure: failure,
 				},
 			},
 			Totals:       seam.Totals{Add: 15, Change: 20, Replace: 1, Destroy: 2, Import: 1, Move: 1, Forget: 1},
-			Unchanged:    []string{"acme-prod/production/api/cache"},
+			Unchanged:    []unit.Path{path("acme-prod/production/api/cache")},
 			StoppedWhile: seam.StateApplying,
 			Next:         []seam.Step{{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"}},
 		}},
@@ -247,7 +249,7 @@ func TestEntriesAreStoredInUTC(t *testing.T) {
 }
 
 func TestUnitOutputReplacesInvalidUTF8(t *testing.T) {
-	b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.UnitOutput{Unit: "ops/sns", Line: "bad \xff byte"}})
+	b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.UnitOutput{Unit: path("ops/sns"), Line: "bad \xff byte"}})
 	if err != nil {
 		t.Fatalf("MarshalEntry() of a line with invalid UTF-8 error = %v, want it written", err)
 	}
@@ -269,15 +271,17 @@ func TestSignInStartedHoldsNoLinkOrCode(t *testing.T) {
 			started = s
 		}
 	}
-	b, err := json.Marshal(started)
+	b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: started})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(b, &fields); err != nil {
+	var line struct {
+		Payload map[string]jsontext.Value `json:"payload"`
+	}
+	if err := json.Unmarshal(b, &line); err != nil {
 		t.Fatal(err)
 	}
-	got := slices.Sorted(maps.Keys(fields))
+	got := slices.Sorted(maps.Keys(line.Payload))
 	if want := []string{"code_expires_at", "deletes", "user"}; !slices.Equal(got, want) {
 		t.Errorf("SignInStarted's fields = %v, want only %v", got, want)
 	}
@@ -287,18 +291,19 @@ func TestUnmarshalEntryRefusesWhatItDoesntKnow(t *testing.T) {
 	tests := []struct {
 		name string
 		line string
+		want error
 	}{
-		{"an unknown event type", `{"type":"RunDeployed","time":"2026-11-17T14:02:00Z","payload":{}}`},
-		{"no event type", `{"time":"2026-11-17T14:02:00Z","payload":{}}`},
-		{"an unknown verb", `{"type":"RunStarted","time":"2026-11-17T14:02:00Z","payload":{"verb":"deploy"}}`},
-		{"an unknown answer", `{"type":"Answered","time":"2026-11-17T14:02:00Z","payload":{"answer":"approvedd"}}`},
-		{"an unknown end", `{"type":"RunFinished","time":"2026-11-17T14:02:00Z","payload":{"end":"finished"}}`},
+		{"an unknown event type", `{"type":"RunDeployed","time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownValue},
+		{"no event type", `{"time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownValue},
+		{"an unknown verb", `{"type":"RunStarted","time":"2026-11-17T14:02:00Z","payload":{"verb":"deploy"}}`, config.ErrUnknownVerb},
+		{"an unknown answer", `{"type":"Answered","time":"2026-11-17T14:02:00Z","payload":{"answer":"approvedd"}}`, seam.ErrUnknownValue},
+		{"an unknown end", `{"type":"RunFinished","time":"2026-11-17T14:02:00Z","payload":{"end":"finished"}}`, seam.ErrUnknownValue},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := seam.UnmarshalEntry([]byte(tt.line))
-			if !errors.Is(err, seam.ErrUnknownValue) {
-				t.Errorf("UnmarshalEntry(%s) error = %v, want ErrUnknownValue", tt.line, err)
+			if !errors.Is(err, tt.want) {
+				t.Errorf("UnmarshalEntry(%s) error = %v, want %v", tt.line, err, tt.want)
 			}
 		})
 	}
@@ -315,4 +320,13 @@ func TestMarshalEntryRefusesAnEntryWithNoEvent(t *testing.T) {
 	if _, err := seam.MarshalEntry(seam.Entry{Time: planned}); err == nil {
 		t.Error("MarshalEntry() of an entry with no event error = nil, want an error")
 	}
+}
+
+// path is s as a unit path, which a test gives as a constant.
+func path(s string) unit.Path {
+	p, err := unit.ParsePath(s)
+	if err != nil {
+		panic(err)
+	}
+	return p
 }
