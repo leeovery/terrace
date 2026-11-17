@@ -534,3 +534,15 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** Showing the delete sign-in only. Showing sign-in state only.
 
+---
+
+## 31. When home's recent runs show
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.** Home shows recent runs only where there's room for a blank row, the title and two runs. The columns take the rows the longest list in the whole tree needs, not the open folder's, so recent runs stay put as the cursor moves.
+
+**Why.** `home-108x24` stays as signed off, and the list doesn't jump while browsing.
+
+**Considered.** Showing them whenever one run fits, with the columns shrinking to the open folder: more runs, but the list moves with the cursor.
+
