@@ -97,9 +97,10 @@ What's agreed: every run writes a record holding the raw log, per-unit events (s
 
 **Location** (decision log 41): a per-user state folder (`$XDG_STATE_HOME/terrace`, by default `~/.local/state/terrace`), with a folder per repo, identified by its git remote, so every clone and worktree of a repo shares its runs. The folder is the user's alone. Plan files are deleted once applied or expired. Records are kept 30 days.
 
+**Overlapping runs** (decision log 42). terrace checks before a run starts, across every clone and worktree. An apply or destroy that overlaps units held by a run that's applying, destroying or waiting for approval is refused, naming that run and what it's doing, with `terrace watch` and `terrace cancel` as next steps, and the same in `--json`. A plan may overlap plans and waiting runs; it's refused only while an apply or destroy is changing its units. Runs on other machines are left to the state lock.
+
 Still to decide:
-- **Format:** of the events and the summary.
-- **Concurrency:** what happens when two runs hit the same target.
+- **Format:** of the events and the summary. This is the implementer's call, within the terminal-UI spec's seam (`design/terminal-ui.md`, "The output seam").
 - **Plan files:** these hold sensitive values in plain text, so they need restricted permissions and deletion after the apply (see §7).
 
 ### 4.6 Surfaces — Agreed (2026-11-03)
@@ -367,7 +368,7 @@ a approve, then sign in   r reject   d details
 
 | Decision | Status |
 |---|---|
-| Run records: format and concurrent runs (§4.5); location agreed, decision log 41 | Open |
+| Run records (§4.5): location and overlapping runs agreed (decision log 41, 42); the format is the implementer's | Agreed |
 | Testing without a cloud account: a fixture repo on the local backend with `null`/`terraform_data` resources, and golden tests for parsing Terragrunt's output | Open |
 | Release: goreleaser, a Homebrew tap, versioning | Open |
 | Which predecessor behaviours carry over: environment hygiene (unsetting stray cloud credentials and provider-cache variables), tool version pinning (or leaving it to mise and similar), never logging in | Open |

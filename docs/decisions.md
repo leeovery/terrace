@@ -700,3 +700,21 @@ The frames join the FINAL page, and `design/paper/round3/round3.py` stays the ge
 
 **Considered.** A gitignored `.terrace/runs/` inside the repo: easy to find, but split per worktree, and it puts plan files in the working tree.
 
+---
+
+## 42. Overlapping runs are refused before they start
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.**
+- Before a run starts, terrace checks the other runs of the repo, across every clone and worktree (decision 41).
+- An apply or destroy that overlaps units held by a run that's applying, destroying or waiting for approval is refused. The refusal names that run and what it's doing, with `terrace watch` and `terrace cancel` as next steps. `--json` says the same, so the agent can `terrace wait` and try again.
+- A plan may overlap plans and waiting runs, since it only reads. It's refused only while an apply or destroy is changing its units.
+- Runs on other machines are left to the cloud's state lock.
+
+**Why.** The state lock stops two writes at once, but only as a lock error partway through a run. Two approvals pending for the same units would leave Lee reading two summaries, one of which OpenTofu would then refuse as stale.
+
+**Considered.**
+- Queueing the new run until the units are free: smoother for the agent, but a queued apply can start long after Lee expects it.
+- No check of terrace's own: the least work, and the worst failure.
+
