@@ -69,7 +69,7 @@ One Go binary holds the engine and the CLI. The CLI includes the terminal UI and
 - **Verbs:** `plan`, `apply`, `destroy`, `output`. Each runs as `terragrunt run --all <verb>` from the target directory. Terragrunt orders the units and passes real outputs between them.
 - **Discovery:** `terragrunt find --json --dependencies --dag` lists every unit with its dependencies, in run order. The target browser, tier matching and run progress all come from that.
 - **Run data:** Terragrunt's `--log-format json` gives one JSON object per line, prefixed with the unit's path, carrying OpenTofu's output. `--report-file <file>.json` gives one row per unit: name, start, end, result (succeeded, failed, excluded, early exit), reason and cause. Between them they are the run record's events and summary, produced by Terragrunt itself.
-- **Provisional plans:** a unit planned against mock outputs is marked provisional in the summary.
+- **Plans against mock outputs:** a unit planned against mock outputs waits for the next round, and the summary says so (§7).
 - **Parallelism:** must be controllable. Planning about 90 units at once in one account hit AWS SSO's credential rate limit (HTTP 429).
 
 ### 4.3 Terragrunt only — Agreed (2026-10-29)
@@ -93,7 +93,7 @@ Probed on Terragrunt 1.1.6 (`spikes/stacks-probe/`):
 
 ### 4.5 Run records — Open
 
-What's agreed: every run writes a record holding the raw log, per-unit events (started, planned with add/change/destroy counts, applied, failed, provisional) and a summary, plus a pointer to the current run. Every surface reads the same record while the run is live.
+What's agreed: every run writes a record holding the raw log, per-unit events (started, planned with add/change/destroy counts, applied, failed, waiting for the next round) and a summary, plus a pointer to the current run. Every surface reads the same record while the run is live.
 
 Still to decide:
 - **Location:** inside the repo and gitignored (`.runs/<id>/`), or a per-user state directory.
