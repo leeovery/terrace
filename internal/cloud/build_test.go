@@ -1,7 +1,6 @@
 package cloud_test
 
 import (
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -13,8 +12,9 @@ const module = "github.com/leeovery/terrace"
 // goList is go list's answer for args, offline.
 func goList(t *testing.T, args ...string) []string {
 	t.Helper()
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOFLAGS", "-mod=readonly")
 	cmd := exec.CommandContext(t.Context(), "go", append([]string{"list"}, args...)...)
-	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=readonly")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list %v: %v", args, err)

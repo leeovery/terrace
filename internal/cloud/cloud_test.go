@@ -29,16 +29,16 @@ func TestCheckAccountRefusesAnotherAccount(t *testing.T) {
 	if *mismatch != want {
 		t.Errorf("CheckAccount(%s) = %+v, want %+v", prodID, *mismatch, want)
 	}
-	if kind, _ := errkind.Of(err); kind != errkind.AccountMismatch {
-		t.Errorf("CheckAccount(%s) kind = %q, want %q", prodID, kind, errkind.AccountMismatch)
+	if kind, _ := errkind.Of(err); kind != errkind.KindAccountMismatch {
+		t.Errorf("CheckAccount(%s) kind = %q, want %q", prodID, kind, errkind.KindAccountMismatch)
 	}
 }
 
 func TestSignedOutErrorIsOfKindSignedOut(t *testing.T) {
 	err := error(&SignedOutError{Profile: "acme-shared", Login: "aws sso login --profile acme-shared", Err: ErrExpired})
 
-	if kind, _ := errkind.Of(err); kind != errkind.SignedOut {
-		t.Errorf("errkind.Of(%v) = %q, want %q", err, kind, errkind.SignedOut)
+	if kind, _ := errkind.Of(err); kind != errkind.KindSignedOut {
+		t.Errorf("errkind.Of(%v) = %q, want %q", err, kind, errkind.KindSignedOut)
 	}
 	if !errors.Is(err, ErrExpired) {
 		t.Errorf("errors.Is(%v, ErrExpired) = false, want true", err)
@@ -80,15 +80,15 @@ func TestProfileReadsTheAWSConfig(t *testing.T) {
 
 func TestProfileOfOneTheConfigLacks(t *testing.T) {
 	tests := []struct {
-		name string
-		home func(t *testing.T) string
+		name  string
+		setup func(t *testing.T) string
 	}{
-		{"a profile the config doesn't have", newHome},
-		{"no AWS config at all", func(t *testing.T) string { return t.TempDir() }},
+		{name: "a profile the config doesn't have", setup: newHome},
+		{name: "no AWS config at all", setup: func(t *testing.T) string { return t.TempDir() }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, ok, err := New(Config{Home: tt.home(t)}).Profile(t.Context(), "acme-missing")
+			_, ok, err := New(Config{Home: tt.setup(t)}).Profile(t.Context(), "acme-missing")
 
 			if ok || err != nil {
 				t.Errorf("Profile(acme-missing) = %t, %v, want false, nil", ok, err)

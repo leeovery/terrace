@@ -152,8 +152,8 @@ func TestWriteAccessOfASignedOutProfile(t *testing.T) {
 
 	_, err := f.client(newHome(t)).WriteAccess(t.Context(), q)
 
-	if kind, _ := errkind.Of(err); kind != errkind.SignedOut {
-		t.Errorf("WriteAccess(%+v) error = %v, want kind %s", q, err, errkind.SignedOut)
+	if kind, _ := errkind.Of(err); kind != errkind.KindSignedOut {
+		t.Errorf("WriteAccess(%+v) error = %v, want kind %s", q, err, errkind.KindSignedOut)
 	}
 	if asked := f.requests(); len(asked) != 0 {
 		t.Errorf("WriteAccess(%+v) sent %v, want nothing", q, asked)

@@ -100,25 +100,25 @@ func TestIdentityOfASignedOutProfile(t *testing.T) {
 	tests := []struct {
 		name      string
 		profile   string
-		edit      func(t *testing.T, home string, f *fakeAWS)
+		setup     func(t *testing.T, home string, f *fakeAWS)
 		wantErr   error
 		wantLogin string
 		// wantAsked is whether terrace asks AWS before it knows.
 		wantAsked bool
 	}{
 		{"an Identity Center profile never signed in", "acme-prod", nil, ErrSignedOut, ssoLogin + "acme-prod", false},
-		{"an Identity Center sign-in that has expired", "acme-prod", func(t *testing.T, home string, _ *fakeAWS) {
+		{name: "an Identity Center sign-in that has expired", profile: "acme-prod", setup: func(t *testing.T, home string, _ *fakeAWS) {
 			cacheSignIn(t, home, sessionKey, ssoCache{AccessToken: "tok-acme", ExpiresAt: longGone})
-		}, ErrExpired, ssoLogin + "acme-prod", false},
-		{"a legacy sign-in that has expired, which can't refresh", "acme-staging", func(t *testing.T, home string, _ *fakeAWS) {
+		}, wantErr: ErrExpired, wantLogin: ssoLogin + "acme-prod", wantAsked: false},
+		{name: "a legacy sign-in that has expired, which can't refresh", profile: "acme-staging", setup: func(t *testing.T, home string, _ *fakeAWS) {
 			cacheSignIn(t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: longGone, RefreshToken: "refresh-1"})
-		}, ErrExpired, ssoLogin + "acme-staging", false},
-		{"an Identity Center sign-in the portal refuses", "acme-prod", func(t *testing.T, home string, _ *fakeAWS) {
+		}, wantErr: ErrExpired, wantLogin: ssoLogin + "acme-staging", wantAsked: false},
+		{name: "an Identity Center sign-in the portal refuses", profile: "acme-prod", setup: func(t *testing.T, home string, _ *fakeAWS) {
 			cacheSignIn(t, home, sessionKey, ssoCache{AccessToken: "tok-revoked", ExpiresAt: stillValid})
-		}, nil, ssoLogin + "acme-prod", true},
-		{"static keys STS refuses, with no login command", "acme-keys", func(_ *testing.T, _ string, f *fakeAWS) {
+		}, wantErr: nil, wantLogin: ssoLogin + "acme-prod", wantAsked: true},
+		{name: "static keys STS refuses, with no login command", profile: "acme-keys", setup: func(_ *testing.T, _ string, f *fakeAWS) {
 			f.refusedKeys["AKIDKEYS"] = true
-		}, nil, "", true},
+		}, wantErr: nil, wantLogin: "", wantAsked: true},
 		{"a profile the AWS config doesn't have", "acme-missing", nil, ErrNoProfile, "", false},
 		{"a profile with no credentials", "acme-bare", nil, ErrNoCredentials, "", false},
 		{"a profile whose credentials come from a command", "acme-process", nil, ErrNoCredentials, "", false},
@@ -127,8 +127,8 @@ func TestIdentityOfASignedOutProfile(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			home := newHome(t)
 			f := newFakeAWS(t)
-			if tt.edit != nil {
-				tt.edit(t, home, f)
+			if tt.setup != nil {
+				tt.setup(t, home, f)
 			}
 
 			_, err := f.client(home).Identity(t.Context(), tt.profile)
@@ -143,8 +143,8 @@ func TestIdentityOfASignedOutProfile(t *testing.T) {
 			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
 				t.Errorf("Identity(%q) error = %v, want %v", tt.profile, err, tt.wantErr)
 			}
-			if kind, _ := errkind.Of(err); kind != errkind.SignedOut {
-				t.Errorf("Identity(%q) error kind = %q, want %q", tt.profile, kind, errkind.SignedOut)
+			if kind, _ := errkind.Of(err); kind != errkind.KindSignedOut {
+				t.Errorf("Identity(%q) error kind = %q, want %q", tt.profile, kind, errkind.KindSignedOut)
 			}
 			if asked := len(f.requests()) > 0; asked != tt.wantAsked {
 				t.Errorf("Identity(%q) sent %v, want requests sent: %v", tt.profile, f.requests(), tt.wantAsked)

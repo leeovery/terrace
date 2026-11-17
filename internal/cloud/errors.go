@@ -42,8 +42,8 @@ func (e *SignedOutError) Error() string {
 
 func (e *SignedOutError) Unwrap() error { return e.Err }
 
-// Kind is errkind.SignedOut.
-func (e *SignedOutError) Kind() errkind.Kind { return errkind.SignedOut }
+// Kind is errkind.KindSignedOut.
+func (e *SignedOutError) Kind() errkind.Kind { return errkind.KindSignedOut }
 
 // AccountMismatchError is credentials in another account than a unit
 // expects.
@@ -63,5 +63,5 @@ func (e *AccountMismatchError) Error() string {
 	return fmt.Sprintf("unit %s expects account %s, %s", e.Unit, e.Expected, reaches)
 }
 
-// Kind is errkind.AccountMismatch.
-func (e *AccountMismatchError) Kind() errkind.Kind { return errkind.AccountMismatch }
+// Kind is errkind.KindAccountMismatch.
+func (e *AccountMismatchError) Kind() errkind.Kind { return errkind.KindAccountMismatch }

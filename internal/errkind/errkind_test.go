@@ -20,8 +20,8 @@ func TestOf(t *testing.T) {
 		want   errkind.Kind
 		wantOK bool
 	}{
-		{"kinded", kindedError{errkind.Config}, errkind.Config, true},
-		{"wrapped", fmt.Errorf("loading: %w", kindedError{errkind.NoRepo}), errkind.NoRepo, true},
+		{"kinded", kindedError{errkind.KindConfig}, errkind.KindConfig, true},
+		{"wrapped", fmt.Errorf("loading: %w", kindedError{errkind.KindNoRepo}), errkind.KindNoRepo, true},
 		{"plain", errors.New("plain"), "", false},
 		{"nil", nil, "", false},
 	}

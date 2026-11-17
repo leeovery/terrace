@@ -4,121 +4,206 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
-func identity(t *testing.T, dir string) string {
+func identity(t *testing.T, f repo.Finder, dir string) repo.Identity {
 	t.Helper()
-	r, err := repo.Find(dir)
+	id, err := f.Identity(t.Context(), find(t, f, dir))
 	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := r.Identity()
-	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Identity of %s error = %v", dir, err)
 	}
 	return id
 }
 
-func TestIdentityNormalisesRemotes(t *testing.T) {
-	isolateGit(t)
+func subPath(t *testing.T, s string) unit.Path {
+	t.Helper()
+	p, err := unit.ParsePath(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestIdentityNormalisesTheRemote(t *testing.T) {
 	tests := []struct {
 		name, remote, want string
 	}{
-		{"scp-like", "git@github.com:acme/infra.git", "github.com/acme/infra"},
-		{"scp-like without .git", "git@github.com:acme/infra", "github.com/acme/infra"},
-		{"scp-like without a user", "github.com:acme/infra.git", "github.com/acme/infra"},
-		{"https", "https://github.com/acme/infra", "github.com/acme/infra"},
-		{"https with .git", "https://github.com/acme/infra.git", "github.com/acme/infra"},
-		{"https with a trailing slash", "https://github.com/acme/infra/", "github.com/acme/infra"},
-		{"https with a user and port", "https://someone@github.com:443/acme/infra.git", "github.com/acme/infra"},
-		{"ssh", "ssh://git@github.com/acme/infra.git", "github.com/acme/infra"},
-		{"ssh with a port", "ssh://git@github.com:22/acme/infra", "github.com/acme/infra"},
-		{"upper-case host", "https://GitHub.COM/acme/infra.git", "github.com/acme/infra"},
-		{"upper-case scp-like host", "git@GitHub.com:acme/infra.git", "github.com/acme/infra"},
-		{"a path on disk", "/srv/git/infra.git", "/srv/git/infra"},
-		{"a file URL", "file:///srv/git/infra.git", "/srv/git/infra"},
+		{"reads scp-like", "git@github.com:acme/infra.git", "github.com/acme/infra"},
+		{"reads scp-like without .git", "git@github.com:acme/infra", "github.com/acme/infra"},
+		{"reads scp-like without a user", "github.com:acme/infra.git", "github.com/acme/infra"},
+		{"reads https", "https://github.com/acme/infra", "github.com/acme/infra"},
+		{"reads https with .git", "https://github.com/acme/infra.git", "github.com/acme/infra"},
+		{"reads https with a trailing slash", "https://github.com/acme/infra/", "github.com/acme/infra"},
+		{"drops a user and port", "https://someone@github.com:443/acme/infra.git", "github.com/acme/infra"},
+		{"reads ssh", "ssh://git@github.com/acme/infra.git", "github.com/acme/infra"},
+		{"reads ssh with a port", "ssh://git@github.com:22/acme/infra", "github.com/acme/infra"},
+		{"lower-cases the host", "https://GitHub.COM/acme/infra.git", "github.com/acme/infra"},
+		{"lower-cases an scp-like host", "git@GitHub.com:acme/infra.git", "github.com/acme/infra"},
+		{"reads a path on disk", "/srv/git/infra.git", "/srv/git/infra"},
+		{"reads a file URL", "file:///srv/git/infra.git", "/srv/git/infra"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			top := tempDir(t)
-			gitInit(t, top)
-			gitIn(t, top, "remote", "add", "origin", tt.remote)
-			if got := identity(t, top); got != tt.want {
-				t.Errorf("identity with remote %s = %q, want %q", tt.remote, got, tt.want)
+			g := newFakeGit()
+			g.workTree(top, filepath.Join(top, ".git"))
+			g.remotes[top] = []git.Remote{{Name: "origin", URL: tt.remote}}
+
+			got := identity(t, repo.Finder{Git: g, Stop: top}, top)
+
+			if want := (repo.Identity{Origin: tt.want, Sub: unit.Root()}); got != want {
+				t.Errorf("identity with remote %s = %+v, want %+v", tt.remote, got, want)
 			}
 		})
 	}
 }
 
-func TestIdentityPrefersOrigin(t *testing.T) {
-	isolateGit(t)
-	top := tempDir(t)
-	gitInit(t, top)
-	gitIn(t, top, "remote", "add", "alpha", "https://github.com/acme/alpha.git")
-	gitIn(t, top, "remote", "add", "origin", "https://github.com/acme/infra.git")
-	gitIn(t, top, "remote", "add", "beta", "https://github.com/acme/beta.git")
+func TestIdentityReadsARelativeRemoteFromTheMainWorktree(t *testing.T) {
+	base := tempDir(t)
+	top := filepath.Join(base, "infra")
+	mkdirs(t, top, filepath.Join(base, "upstream"))
+	g := newFakeGit()
+	g.workTree(top, filepath.Join(top, ".git"))
+	g.remotes[top] = []git.Remote{{Name: "origin", URL: "../upstream.git"}}
 
-	if got, want := identity(t, top), "github.com/acme/infra"; got != want {
-		t.Errorf("identity = %q, want origin's %q", got, want)
+	got := identity(t, repo.Finder{Git: g, Stop: base}, top)
+
+	if want := filepath.ToSlash(filepath.Join(base, "upstream")); got.Origin != want {
+		t.Errorf("identity with a relative remote = %q, want %q", got.Origin, want)
+	}
+}
+
+func TestIdentityPrefersOrigin(t *testing.T) {
+	top := tempDir(t)
+	g := newFakeGit()
+	g.workTree(top, filepath.Join(top, ".git"))
+	g.remotes[top] = []git.Remote{
+		{Name: "alpha", URL: "https://github.com/acme/alpha.git"},
+		{Name: "origin", URL: "https://github.com/acme/infra.git"},
+	}
+
+	if got := identity(t, repo.Finder{Git: g, Stop: top}, top); got.Origin != "github.com/acme/infra" {
+		t.Errorf("identity = %q, want origin's github.com/acme/infra", got.Origin)
 	}
 }
 
 func TestIdentityTakesTheFirstRemoteWithoutOrigin(t *testing.T) {
-	isolateGit(t)
 	top := tempDir(t)
-	gitInit(t, top)
-	gitIn(t, top, "remote", "add", "upstream", "https://github.com/acme/upstream.git")
-	gitIn(t, top, "remote", "add", "fork", "https://github.com/acme/fork.git")
+	g := newFakeGit()
+	g.workTree(top, filepath.Join(top, ".git"))
+	g.remotes[top] = []git.Remote{
+		{Name: "fork", URL: "https://github.com/acme/fork.git"},
+		{Name: "upstream", URL: "https://github.com/acme/upstream.git"},
+	}
 
-	if got, want := identity(t, top), "github.com/acme/fork"; got != want {
-		t.Errorf("identity = %q, want the first remote git lists, %q", got, want)
+	if got := identity(t, repo.Finder{Git: g, Stop: top}, top); got.Origin != "github.com/acme/fork" {
+		t.Errorf("identity = %q, want the first remote's github.com/acme/fork", got.Origin)
 	}
 }
 
-func TestIdentityWithoutRemoteIsSharedByWorktrees(t *testing.T) {
-	isolateGit(t)
+func TestIdentityWithoutARemoteIsSharedByWorktrees(t *testing.T) {
 	base := tempDir(t)
-	top := filepath.Join(base, "infra")
-	mkdirs(t, top)
-	gitInit(t, top)
-	gitIn(t, top, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
+	main := filepath.Join(base, "infra")
 	worktree := filepath.Join(base, "infra-feature")
-	gitIn(t, top, "worktree", "add", "-q", worktree)
+	mkdirs(t, filepath.Join(main, ".git"), worktree)
+	g := newFakeGit()
+	g.workTree(main, filepath.Join(main, ".git"))
+	g.workTree(worktree, filepath.Join(main, ".git"))
+	f := repo.Finder{Git: g, Stop: base}
 
-	if got := identity(t, top); got != top {
-		t.Errorf("main worktree's identity = %q, want its root %q", got, top)
-	}
-	if got := identity(t, worktree); got != top {
-		t.Errorf("linked worktree's identity = %q, want the main worktree's root %q", got, top)
+	want := repo.Identity{Origin: filepath.ToSlash(main), Sub: unit.Root()}
+	for _, dir := range []string{main, worktree} {
+		t.Run(filepath.Base(dir), func(t *testing.T) {
+			if got := identity(t, f, dir); got != want {
+				t.Errorf("identity of %s = %+v, want the main worktree's %+v", dir, got, want)
+			}
+		})
 	}
 }
 
-func TestIdentityOfARootBelowTheGitTop(t *testing.T) {
-	isolateGit(t)
+func TestIdentityOfARootBelowTheGitTopInAWorktree(t *testing.T) {
+	base := tempDir(t)
+	main := filepath.Join(base, "infra")
+	worktree := filepath.Join(base, "infra-feature")
+	mkdirs(t, filepath.Join(main, ".git"))
+	east := filepath.Join(worktree, "estates", "east")
+	touch(t, filepath.Join(east, repo.ConfigFile))
+	g := newFakeGit()
+	g.workTree(worktree, filepath.Join(main, ".git"), east)
+
+	got := identity(t, repo.Finder{Git: g, Stop: base}, east)
+
+	if want := (repo.Identity{Origin: filepath.ToSlash(main), Sub: subPath(t, "estates/east")}); got != want {
+		t.Errorf("identity of %s = %+v, want %+v", east, got, want)
+	}
+}
+
+func TestIdentityKeepsTwoRootsInOneWorkTreeApart(t *testing.T) {
 	top := tempDir(t)
-	gitInit(t, top)
-	gitIn(t, top, "remote", "add", "origin", "git@github.com:acme/infra.git")
-	touch(t, filepath.Join(top, "estates", "east", repo.ConfigFile))
-	touch(t, filepath.Join(top, "estates", "west", repo.ConfigFile))
+	east, west := filepath.Join(top, "estates", "east"), filepath.Join(top, "estates", "west")
+	touch(t, filepath.Join(east, repo.ConfigFile))
+	touch(t, filepath.Join(west, repo.ConfigFile))
+	g := newFakeGit()
+	g.workTree(top, filepath.Join(top, ".git"), east, west)
+	g.remotes[top] = []git.Remote{{Name: "origin", URL: "git@github.com:acme/infra.git"}}
+	f := repo.Finder{Git: g, Stop: top}
 
-	if got, want := identity(t, filepath.Join(top, "estates", "east")), "github.com/acme/infra/estates/east"; got != want {
-		t.Errorf("east's identity = %q, want %q", got, want)
+	tests := []struct {
+		dir  string
+		want repo.Identity
+	}{
+		{east, repo.Identity{Origin: "github.com/acme/infra", Sub: subPath(t, "estates/east")}},
+		{west, repo.Identity{Origin: "github.com/acme/infra", Sub: subPath(t, "estates/west")}},
+		{top, repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()}},
 	}
-	if got, want := identity(t, filepath.Join(top, "estates", "west")), "github.com/acme/infra/estates/west"; got != want {
-		t.Errorf("west's identity = %q, want %q", got, want)
-	}
-	if got, want := identity(t, top), "github.com/acme/infra"; got != want {
-		t.Errorf("the git top's identity = %q, want %q", got, want)
+	for _, tt := range tests {
+		t.Run(filepath.Base(tt.dir), func(t *testing.T) {
+			if got := identity(t, f, tt.dir); got != tt.want {
+				t.Errorf("identity of %s = %+v, want %+v", tt.dir, got, tt.want)
+			}
+		})
 	}
 }
 
-func TestIdentityOutsideGit(t *testing.T) {
-	isolateGit(t)
+func TestIdentityOutsideGitIsTheRootsPath(t *testing.T) {
 	root := tempDir(t)
 	touch(t, filepath.Join(root, repo.ConfigFile))
 
-	if got := identity(t, root); got != root {
-		t.Errorf("identity = %q, want the root's path %q", got, root)
+	got := identity(t, repo.Finder{Git: newFakeGit(), Stop: root}, root)
+
+	if want := (repo.Identity{Origin: filepath.ToSlash(root), Sub: unit.Root()}); got != want {
+		t.Errorf("identity = %+v, want %+v", got, want)
+	}
+}
+
+func TestIdentityRefusesARootOutsideItsGitTop(t *testing.T) {
+	base := tempDir(t)
+	r := repo.Repo{Root: filepath.Join(base, "infra"), GitTop: filepath.Join(base, "other")}
+
+	if got, err := (repo.Finder{Git: newFakeGit()}).Identity(t.Context(), r); err == nil {
+		t.Errorf("Identity(%+v) = %+v, want an error", r, got)
+	}
+}
+
+// D5: the repo's name comes from its identity, never the checkout's folder.
+func TestIdentityName(t *testing.T) {
+	tests := []struct {
+		name string
+		id   repo.Identity
+		want string
+	}{
+		{"is the remote's last name", repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()}, "infra"},
+		{"is the main worktree's folder", repo.Identity{Origin: "/srv/infra", Sub: unit.Root()}, "infra"},
+		{"is the root's folder below the git top", repo.Identity{Origin: "github.com/acme/infra", Sub: subPath(t, "estates/east")}, "east"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.id.Name(); got != tt.want {
+				t.Errorf("%+v.Name() = %q, want %q", tt.id, got, tt.want)
+			}
+		})
 	}
 }

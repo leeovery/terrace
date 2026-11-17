@@ -96,7 +96,7 @@ func (d *Daily) read() ([]WriteAccess, error) {
 	}
 	var file answersFile
 	if json.Unmarshal(data, &file) != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // an answer file terrace can't parse holds no answers, and is written over
 	}
 	return fromAnswersFile(file), nil
 }

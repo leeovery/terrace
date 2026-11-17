@@ -3,7 +3,10 @@
 package main
 
 import (
+	"context"
+	"io"
 	"os"
+	"os/signal"
 
 	"github.com/leeovery/terrace/internal/cli"
 )
@@ -11,6 +14,16 @@ import (
 // version is set at build time with -ldflags "-X main.version=…".
 var version = "dev"
 
-func main() {
-	os.Exit(cli.Execute(cli.NewRootCommand(version)))
+func main() { os.Exit(run(context.Background(), os.Args[1:], os.Getenv, os.Stdout, os.Stderr)) }
+
+// run builds terrace from the process it's given, runs args, and returns the
+// exit status. Nothing below it reads the process itself.
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+
+	root := cli.NewRootCommand(cli.Deps{Version: version})
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	return cli.Execute(ctx, root, args, cli.ShowError(stderr))
 }
