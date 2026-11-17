@@ -974,15 +974,16 @@ def count_run_text(text):
 # The delete sign-in for each account, read from the AWS config: (its user, set up).
 DELETE_SIGNIN = {'acme-prod': ('acme-prod-delete', True), 'acme-staging': ('acme-staging-delete', True),
                  'acme-shared': ('acme-shared-delete', False)}
-# What terrace found asking AWS whether each production-tier account's everyday
-# credentials may delete: True, or None where it isn't allowed to ask.
+# What terrace found asking AWS whether the everyday credentials may delete, for
+# each account in a tier where a human approves: True, or None where it isn't
+# allowed to ask.
 CAN_DELETE = [('acme-prod', True), ('acme-shared', None)]
 
 
 def write_warnings(f):
-    """Above the accounts (decision 30): a ▲ line for each production-tier
-    account whose everyday credentials can delete, with what fixes it; a
-    faint line for each terrace couldn't check."""
+    """Above the accounts (decisions 30 and 39): a ▲ line for each account in
+    a tier where a human approves whose everyday credentials can delete, with
+    what fixes it in that tier; a faint line for each terrace couldn't check."""
     c, e = f.c, f.e
     for acct, can in CAN_DELETE:
         if can:
@@ -1935,8 +1936,9 @@ def prompt(w):
 # staging's api at 14:36, in a tier that needs no approval; b6m3, Lee's plan
 # of acme-prod/production at 14:45, which finds nothing left to change; r6d9,
 # the agent's destroy of staging's data at 15:05. The plan's offer, the
-# rejection, the cancel and the sign-in's states are k7f2 going other ways, as
-# round three's failure is; u3k9 is the morning's click-only apply.
+# rejection, the cancel, the detach and the sign-in's states are k7f2 going
+# other ways, as round three's failure is; u3k9 is the morning's click-only
+# apply.
 PLAN_REST = [('api/service', '9.3s'), ('data/warehouse', '12.8s'), ('web/cdn', '44.0s'), ('api/dns', '5.6s'),
              ('web/dns', '4.9s'), ('data/alarms', '3.8s'), ('ops/alarms', '4.4s'), ('ops/dashboards', '3.1s'),
              ('web/service', '7.1s')]
@@ -2184,6 +2186,20 @@ def cancelled(w):
         unit_line(f, r1.MARK['applied'], u, r1.count_parts(PLAN[u]), changes_of(PLAN[u]), [(t, 'dim')])
     f.gap()
     cancel_close(f)
+    return f.frame()
+
+
+DETACHED = '14:17'  # Ctrl-C, then d, 6m 41s into the apply, as CANCELLED is for c
+
+
+def detached(w):
+    """d at the question: the run goes on, and the live block clears to one
+    line saying so, then next, as a run with no terminal ends (decision 39)."""
+    f = Flow(w)
+    apply_settled(f)
+    f.groups([[(f'{CODE} still running', 'dim')], [(f'detached {DETACHED}', 'dim')]])
+    f.gap()
+    next_steps(f, [('follow the apply', f'terrace watch {CODE}')])
     return f.frame()
 
 
@@ -2753,7 +2769,7 @@ def readme(w=108):
 
 def readme4(w=108):
     """Round 4's READ ME: what's new, a row a screen with the decisions each
-    shows, and what the round settles for Lee to check."""
+    shows, and what the sign-off settled."""
     c = r1.Screen(w, 90)
     y = 1
 
@@ -2766,12 +2782,14 @@ def readme4(w=108):
     def para(text, style=None, x=2):
         say(*r1.wrap(text, w - x - 2), style=style, x=x)
 
-    say('terrace · terminal look · round 4 · the remaining screens', style='bold')
+    say('terrace · terminal look · the remaining screens · signed off 2026-11-17', style='bold')
     y += 1
     para("Every screen the spec describes that round three didn't draw, in the signed-off look, from round3.py, the "
-         'generator of record. A row a screen, widths left to right: in the flow at 52, 73 and 108 columns, and 138 '
-         'where its 120-column form differs; full screen at 52×30, 73×36, 108×24 and 138×15, and home at 173×53 too. '
-         f"{['No', 'One', 'Two', 'Three', 'Four'][len(CHANGED4)]} rows are round three's frames, drawn again because they changed.")
+         "generator of record. Signed off by Lee on 17 November 2026 (decision 39); round three's frames are on the "
+         'FINAL page before this one. A row a screen, widths left to right: in the flow at 52, 73 and 108 columns, '
+         'and 138 where its 120-column form differs; full screen at 52×30, 73×36, 108×24 and 138×15, and home at '
+         f"173×53 too. {['No', 'One', 'Two', 'Three', 'Four'][len(CHANGED4)]} rows are round three's frames, drawn "
+         'again because they changed: they replace the versions that were on that page, now removed from it.')
     y += 1
     c.run(2, y, [('The rows', 'bold'), (' ' * 52, None), ('decisions', 'dim')])
     y += 1
@@ -2784,8 +2802,11 @@ def readme4(w=108):
         c.put(64, y, dec, 'dim')
         y += 1
     y += 1
-    c.put(2, y, 'Settled here, for Lee to check', 'bold')
+    c.put(2, y, 'Settled here, and signed off with the round', 'bold')
     y += 1
+    row_of = {name: i for i, (name, _) in enumerate(rows, 1)}
+    warn_row, approve_row, detach_row = (row_of[n] for n in (
+        'accounts, the delete sign-in', "approve's answer to the agent, with the sign-in", 'Ctrl-C, then detach'))
     for text in [
         "Each phase of a run opens on the run's header: the plan, the summary and its question, the apply (rows 16 "
         "and 17). Every signed-off frame already draws its phase so; round 2 opens on its title.",
@@ -2797,6 +2818,12 @@ def readme4(w=108):
         'Cancel lets the running units finish what they started, and starts no more (rows 11, 12, 28).',
         'Home shows runs before today in recent runs, their start as an age; below the one-line form, the rows '
         'take runs\' two-line and three-line forms (rows 18, 21).',
+        'The write-access warning covers every tier where a human approves, so acme-shared carries it too '
+        f'(row {warn_row}).',
+        "approve tells the agent the run waits for the delete sign-in in the user's terminal, since terrace knows "
+        f'no names (row {approve_row}).',
+        'Detaching at Ctrl-C clears the live block to one faint line, then next with terrace watch '
+        f'(row {detach_row}).',
     ]:
         c.put(2, y, '·', 'dim')
         lines = r1.wrap(text, w - 8)
@@ -2808,9 +2835,9 @@ def readme4(w=108):
     y += 1
     para("Round three's, carried on: k7f2 is done at 14:26. Then p2g7, Lee's apply of staging's api at 14:36, in a "
          "tier that needs no approval; b6m3, Lee's plan of acme-prod/production at 14:45, with nothing left to "
-         "change; r6d9, the agent's destroy of staging's data at 15:05. The plan's offer, the rejection, the cancel "
-         "and the sign-in's states are k7f2 going other ways, as round three's failure is; u3k9 is the morning's "
-         'click-only apply, and h3w8 the run that expired.')
+         "change; r6d9, the agent's destroy of staging's data at 15:05. The plan's offer, the rejection, the cancel, "
+         "the detach and the sign-in's states are k7f2 going other ways, as round three's failure is; u3k9 is the "
+         "morning's click-only apply, and h3w8 the run that expired.")
     return crop(c, y + 1)
 
 
@@ -2861,7 +2888,7 @@ SCREENS4 = [  # (key, name, title, draw, sizes, kind, decisions): kind 'flow', '
     ('apply-free', 'an apply that needs no approval', f'terrace apply {FREE_TARGET} --with-deps --local --affected',
      apply_free, FLOW4, 'flow', '19, 32'),
     ('signin-done', 'signed in', WATCH, lambda w: signin(w, 'done'), FLOW4, 'flow', '21'),
-    ('signin-expired', "the sign-in's code expired", WATCH, lambda w: signin(w, 'expired'), FLOW4, 'flow', 'new'),
+    ('signin-expired', "the sign-in's code expired", WATCH, lambda w: signin(w, 'expired'), FLOW4, 'flow', '39'),
     ('expired', 'a run expired', 'terrace watch h3w8', run_expired, FLOW4, 'flow', '20'),
     ('rejected', 'a run rejected', WATCH, run_rejected, FLOW4, 'flow', '37'),
     ('ctrlc', 'Ctrl-C, detach or cancel', WATCH, ctrlc, FLOW4, 'flow', '19, 38'),
@@ -2870,7 +2897,7 @@ SCREENS4 = [  # (key, name, title, draw, sizes, kind, decisions): kind 'flow', '
     ('one-round', 'a run with one round', 'terrace watch u3k9', one_round, FLOW4, 'flow', '28'),
     ('short', 'the live block, short of rows', WATCH, short_block, SHORT_SIZES, 'screen', '23'),
     ('watch-join', 'watch joining mid-apply', WATCH, lambda w: whole_run(w, 'join'), FLOW4, 'flow', '19, 23'),
-    ('run', 'one run, plan to close', WATCH, whole_run, FLOW4, 'flow', 'new'),
+    ('run', 'one run, plan to close', WATCH, whole_run, FLOW4, 'flow', '39'),
     ('home-idle', 'home, no run going', 'terrace', lambda w, h: home(w, h, HOME_IDLE), FULL, 'full', '29, 31'),
     ('home-finding', 'home, finding units', 'terrace', lambda w, h: home(w, h, HOME_FINDING), FULL, 'full', 'spec'),
     ('home-signed', 'home, every account signed in', 'terrace', lambda w, h: home(w, h, HOME_SIGNED), FULL, 'full',
@@ -2889,6 +2916,7 @@ SCREENS4 = [  # (key, name, title, draw, sizes, kind, decisions): kind 'flow', '
     ('approved-signin', "approve's answer to the agent, with the sign-in", "Claude Code, the agent's Bash call",
      lambda w: approve_text(w, CODE), FLOW4, 'text', '36'),
     ('runs-empty', 'runs, none today', 'terrace runs', runs_empty, FLOW4, 'flow', 'spec'),
+    ('detached', 'Ctrl-C, then detach', WATCH, detached, FLOW4, 'flow', '19, 39'),
 ]
 # Round three's frames that change, drawn again on round 4's page after its own
 # rows' screens: (after which screen, the frames, what changed, decisions).
