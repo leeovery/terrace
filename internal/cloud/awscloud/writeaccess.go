@@ -24,7 +24,6 @@ const (
 	actionListRoles        = "iam:ListRoles"
 	actionGetRole          = "iam:GetRole"
 	actionSimulate         = "iam:SimulatePrincipalPolicy"
-	actionAssumeRole       = "sts:AssumeRole"
 )
 
 // ssoRolePath is the IAM path of the roles Identity Center makes for its
@@ -64,22 +63,14 @@ func deleteActions() []string {
 	}
 }
 
-// simulatedActions are the delete actions, and sts:AssumeRole.
-func simulatedActions() []string {
-	return append(deleteActions(), actionAssumeRole)
-}
-
 // WriteAccess asks IAM's policy simulator (iam:SimulatePrincipalPolicy)
-// about every principal the everyday credentials can act as in the
-// account, as package cloud's doc says. The principals are each link of
-// the credentials' chain in the account, found with sts:GetCallerIdentity
-// and iam:GetRole, and the role of every permission set each live cached
-// Identity Center sign-in reaches there (sso:ListAccountRoles, then
-// iam:ListRoles). Each is simulated with no region, and in the region the
-// profile or the environment names; then its identity policies, inline
-// and attached and a user's groups' too, are read for a grant scoped to
-// resources, which the simulator can't see. The package's doc lists the
-// permissions all this needs.
+// whether the principals the everyday credentials can act as in the
+// account are allowed a delete action, as package cloud's doc says. The
+// principals are each link of the credentials' chain in the account,
+// found with sts:GetCallerIdentity and iam:GetRole, and the role of every
+// permission set each live cached Identity Center sign-in reaches there
+// (sso:ListAccountRoles, then iam:ListRoles). Each is simulated with no
+// region, and in the region the profile or the environment names.
 func (a *AWS) WriteAccess(ctx context.Context, q cloud.WriteAccessQuery) (cloud.WriteAccess, error) {
 	s, err := a.signIn(ctx, q.Credentials)
 	if err != nil {
@@ -140,9 +131,6 @@ type principal struct {
 	// root is the account's root user, which can do anything and which the
 	// simulator can't be asked about.
 	root bool
-	// next is the role the chain assumes with the principal's credentials,
-	// empty where it assumes none.
-	next cloud.ARN
 }
 
 func (s *signIn) check(ctx context.Context, acct account.ID, r resolved, t *tally) error {
@@ -154,12 +142,8 @@ func (s *signIn) check(ctx context.Context, acct account.ID, r resolved, t *tall
 	if err != nil {
 		return err
 	}
-	policies := newPolicyReader(s.iam)
 	for _, p := range principals {
 		if err := s.simulate(ctx, p, t); err != nil || len(t.deleters) > 0 {
-			return err
-		}
-		if err := s.scan(ctx, policies, p, t); err != nil {
 			return err
 		}
 	}
@@ -178,17 +162,16 @@ func (s *signIn) principals(ctx context.Context, acct account.ID, r resolved, se
 			return nil, err
 		}
 		if ok {
-			p.next = s.chain.nextRole(-1)
 			out = append(out, p)
 		}
 	}
-	for i, role := range s.chain.roles {
+	for _, role := range s.chain.roles {
 		parsed, kind, path := parseARN(role.arn)
 		switch {
 		case parsed.Service != "iam" || kind != "role":
 			t.cannotTell(cloud.UncheckedPrincipal, string(role.arn))
 		case account.ID(parsed.AccountID) == acct:
-			out = append(out, principal{name: path[strings.LastIndex(path, "/")+1:], arn: role.arn, next: s.chain.nextRole(i)})
+			out = append(out, principal{name: path[strings.LastIndex(path, "/")+1:], arn: role.arn})
 		}
 	}
 	setRoles, err := s.setRoles(ctx, sets, t)
@@ -388,26 +371,18 @@ func permissionSetRoles(roles []iamtypes.Role, set string) []iamtypes.Role {
 }
 
 // simulate asks IAM's policy simulator whether p is allowed any delete
-// action, or to assume any role, on the resource *, in each of the
-// contexts.
+// action, in each of the contexts.
 func (s *signIn) simulate(ctx context.Context, p principal, t *tally) error {
 	t.asked = true
 	if p.root {
 		t.canDelete(p.name)
 		return nil
 	}
-	allowed := func(action string) {
-		if action == actionAssumeRole {
-			t.cannotTell(cloud.UncheckedAssumesRoles, p.name)
-			return
-		}
-		t.canDelete(p.name)
-	}
 	for _, entries := range s.contexts() {
 		in := &iam.SimulatePrincipalPolicyInput{
-			PolicySourceArn: aws.String(string(p.arn)), ActionNames: simulatedActions(), ContextEntries: entries,
+			PolicySourceArn: aws.String(string(p.arn)), ActionNames: deleteActions(), ContextEntries: entries,
 		}
-		if err := s.ask(ctx, in, t, allowed); err != nil || len(t.deleters) > 0 {
+		if err := s.ask(ctx, in, t, func() { t.canDelete(p.name) }); err != nil || len(t.deleters) > 0 {
 			return err
 		}
 	}
@@ -428,9 +403,10 @@ func (s *signIn) contexts() [][]iamtypes.ContextEntry {
 	return out
 }
 
-// ask runs in through the simulator, every page, calling allowed with each
-// action allowed and noting in t a denial it can't read whole.
-func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, t *tally, allowed func(action string)) error {
+// ask runs in through the simulator, every page, calling allowed for a
+// decision that allows and noting in t a denial that turns on context the
+// simulator wasn't given.
+func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, t *tally, allowed func()) error {
 	pages := iam.NewSimulatePrincipalPolicyPaginator(s.iam, in)
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
@@ -439,34 +415,23 @@ func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, 
 		}
 		for _, r := range page.EvaluationResults {
 			if r.EvalDecision == iamtypes.PolicyEvaluationDecisionTypeAllowed {
-				allowed(aws.ToString(r.EvalActionName))
+				allowed()
 				continue
 			}
-			if reason, detail := unclean(r); reason != "" {
-				t.cannotTell(reason, detail)
+			if missing := missingContext(r); missing != "" {
+				t.cannotTell(cloud.UncheckedMissingContext, missing)
 			}
 		}
 	}
 	return nil
 }
 
-// unclean is why a denial can't be read as the principal's own policies
-// denying: a decision that turns on context the simulator wasn't given, or
-// one an organization policy or a permissions boundary took. It's empty
-// for a clean denial.
-func unclean(r iamtypes.EvaluationResult) (cloud.UncheckedReason, string) {
-	action := aws.ToString(r.EvalActionName)
-	switch {
-	case len(r.MissingContextValues) > 0:
-		missing := slices.Clone(r.MissingContextValues)
-		slices.Sort(missing)
-		return cloud.UncheckedMissingContext, strings.Join(slices.Compact(missing), ",")
-	case r.OrganizationsDecisionDetail != nil && !r.OrganizationsDecisionDetail.AllowedByOrganizations:
-		return cloud.UncheckedOrganizations, action
-	case r.PermissionsBoundaryDecisionDetail != nil && !r.PermissionsBoundaryDecisionDetail.AllowedByPermissionsBoundary:
-		return cloud.UncheckedPermissionsBoundary, action
-	}
-	return "", ""
+// missingContext is the context keys a decision turns on that the
+// simulator wasn't given, joined; empty for none.
+func missingContext(r iamtypes.EvaluationResult) string {
+	missing := slices.Clone(r.MissingContextValues)
+	slices.Sort(missing)
+	return strings.Join(slices.Compact(missing), ",")
 }
 
 // cannotAsk sorts err from asking action: AWS denying the action is a

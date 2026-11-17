@@ -285,20 +285,12 @@ type fakeAWS struct {
 	// regionLocked those allowed only where the region is given.
 	deleters     map[string]bool
 	regionLocked map[string]bool
-	// assumers are the ARNs allowed to assume any role.
-	assumers map[string]bool
 	// missingContext are the context keys each ARN's decision turns on.
 	missingContext map[string][]string
-	// orgDenied are the ARNs an organization policy denies, and
-	// boundaryDenied those a permissions boundary denies.
-	orgDenied      map[string]bool
-	boundaryDenied map[string]bool
 	// denied are the IAM actions AWS denies, and deniedFor the ARNs whose
 	// simulation it denies.
 	denied    map[string]bool
 	deniedFor map[string]bool
-	// policies are the identity policies IAM holds.
-	policies fakePolicies
 	// renewed is the access token a renewal hands out, and renewal, where
 	// it's set, the status a renewal fails with.
 	renewed string
@@ -363,13 +355,9 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 		},
 		deleters:       map[string]bool{},
 		regionLocked:   map[string]bool{},
-		assumers:       map[string]bool{},
 		missingContext: map[string][]string{},
-		orgDenied:      map[string]bool{},
-		boundaryDenied: map[string]bool{},
 		denied:         map[string]bool{},
 		deniedFor:      map[string]bool{},
-		policies:       defaultPolicies(),
 		renewed:        "tok-renewed",
 	}
 	f.srv = httptest.NewServer(f)
@@ -602,9 +590,7 @@ func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
 	case "SimulatePrincipalPolicy":
 		f.simulate(w, r)
 	default:
-		if !f.policyQuery(w, r, action) {
-			f.t.Errorf("unexpected action %s", action)
-		}
+		f.t.Errorf("unexpected action %s", action)
 	}
 }
 
@@ -676,24 +662,15 @@ func (f *fakeAWS) simulate(w http.ResponseWriter, r *http.Request) {
 func (f *fakeAWS) evaluate(sim simulation, action string, i int) string {
 	source, decision, detail := sim.source, "implicitDeny", ""
 	switch {
-	case len(sim.resources) != 0 || !slices.Equal(sim.actions, simulatedActions()):
-		f.t.Errorf("simulated %v on %v, want %v on no resource", sim.actions, sim.resources, simulatedActions())
-	case action == actionAssumeRole:
-		if f.assumers[source] {
-			decision = "allowed"
-		}
+	case len(sim.resources) != 0 || !slices.Equal(sim.actions, deleteActions()):
+		f.t.Errorf("simulated %v on %v, want %v on no resource", sim.actions, sim.resources, deleteActions())
 	case f.regionLocked[source] && len(sim.context) == 0:
 		detail = "<MissingContextValues><member>aws:RequestedRegion</member></MissingContextValues>"
 	case (f.deleters[source] || f.regionLocked[source]) && i == len(deleteActions())-1:
 		decision = "allowed"
 	}
-	switch {
-	case len(f.missingContext[source]) > 0:
-		detail += "<MissingContextValues><member>" + strings.Join(f.missingContext[source], "</member><member>") + "</member></MissingContextValues>"
-	case f.orgDenied[source]:
-		decision, detail = "explicitDeny", "<OrganizationsDecisionDetail><AllowedByOrganizations>false</AllowedByOrganizations></OrganizationsDecisionDetail>"
-	case f.boundaryDenied[source]:
-		detail = "<PermissionsBoundaryDecisionDetail><AllowedByPermissionsBoundary>false</AllowedByPermissionsBoundary></PermissionsBoundaryDecisionDetail>"
+	if keys := f.missingContext[source]; len(keys) > 0 {
+		detail += "<MissingContextValues><member>" + strings.Join(keys, "</member><member>") + "</member></MissingContextValues>"
 	}
 	return fmt.Sprintf(`<member><EvalActionName>%s</EvalActionName><EvalResourceName>*</EvalResourceName><EvalDecision>%s</EvalDecision>%s</member>`, action, decision, detail)
 }

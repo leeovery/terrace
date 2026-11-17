@@ -11,13 +11,8 @@
 //
 // The write-access check reads, with the everyday credentials:
 // sts:GetCallerIdentity, sso:ListAccountRoles, iam:ListRoles, iam:GetRole
-// and iam:SimulatePrincipalPolicy; and, to read each principal's identity
-// policies, iam:ListRolePolicies, iam:GetRolePolicy,
-// iam:ListAttachedRolePolicies, iam:ListUserPolicies, iam:GetUserPolicy,
-// iam:ListAttachedUserPolicies, iam:ListGroupsForUser,
-// iam:ListGroupPolicies, iam:GetGroupPolicy, iam:ListAttachedGroupPolicies,
-// iam:GetPolicy and iam:GetPolicyVersion. The AWS managed ReadOnlyAccess
-// policy grants them all. Any it's denied makes the answer unknown.
+// and iam:SimulatePrincipalPolicy, all of which the AWS managed
+// ReadOnlyAccess policy grants. Any it's denied makes the answer unknown.
 package awscloud
 
 import (

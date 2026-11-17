@@ -170,15 +170,13 @@ func TestStrayVariablesAreTheOnesThatRedirectCredentials(t *testing.T) {
 
 func TestOnlyTheReasonsAreKnown(t *testing.T) {
 	for _, r := range []cloud.UncheckedReason{
-		"", cloud.UncheckedDenied, cloud.UncheckedMissingContext, cloud.UncheckedNoRole, cloud.UncheckedPrincipal,
-		cloud.UncheckedOrganizations, cloud.UncheckedPermissionsBoundary, cloud.UncheckedAssumesRoles, cloud.UncheckedSignIn,
-		cloud.UncheckedScopedGrant, cloud.UncheckedPolicyUnreadable,
+		"", cloud.UncheckedDenied, cloud.UncheckedMissingContext, cloud.UncheckedNoRole, cloud.UncheckedPrincipal, cloud.UncheckedSignIn,
 	} {
 		if !r.Known() {
 			t.Errorf("UncheckedReason(%q).Known() = false, want true", r)
 		}
 	}
-	if r := cloud.UncheckedReason("guessed"); r.Known() {
+	if r := cloud.UncheckedReason("scoped_grant"); r.Known() {
 		t.Errorf("UncheckedReason(%q).Known() = true, want false", r)
 	}
 }

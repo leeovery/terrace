@@ -8,25 +8,31 @@
 // credential, profile, config-file, role, container or endpoint variables.
 // The environment's own credentials are the one case read as the
 // environment has them. A proxy and the TLS roots the environment names
-// (AWS_CA_BUNDLE, passed in through Config, and Go's SSL_CERT_FILE and
-// SSL_CERT_DIR) still apply to every call: corporate networks need them,
-// and like any deliberate act of the same user they are outside what the
-// gate stops (spec 1.4.9).
+// (AWS_CA_BUNDLE, passed in through Config, and, on Linux, Go's
+// SSL_CERT_FILE and SSL_CERT_DIR) still apply to every call: corporate
+// networks need them, and like any deliberate act of the same user they
+// are outside what the gate stops (spec 1.4.9).
 //
-// The write-access check is exact where it can read the answer whole and
-// unknown everywhere else, so that its no can be trusted (spec 6.4.5). It
-// answers yes once any principal the everyday credentials can act as in the
-// account is allowed a delete action. It answers no only when every such
-// principal was found and simulated, every simulation was denied cleanly
-// (by the principal's own policies, with no context missing, and no
-// organization policy or permissions boundary taking the decision), the
-// principal may assume no role beyond its own chain, and no identity policy
-// of its grants a delete or sts:AssumeRole on resources narrower than *,
-// which the simulator, asking of the resource *, can't see. Anything less
-// is unknown, with its reason. The known limits: a resource-based policy,
-// such as a bucket policy that lets the principal delete, isn't read; and a
-// principal allowed to write IAM could make itself a deleter, which the
-// check doesn't follow.
+// The write-access check is a tripwire for the setups spec 6.4.2–6.4.4
+// describe, not a proof: it asks AWS's policy simulator whether the
+// everyday principals are allowed a few delete actions on any resource
+// (spec 5.7.3). The principals are the links of the credentials' own chain
+// in the account, and every permission set a live cached Identity Center
+// sign-in reaches there (spec 5.7.4). It answers yes where any is allowed
+// one; couldn't tell where a decision turns on context the simulator
+// wasn't given, or AWS refused a question; and no otherwise.
+//
+// It doesn't see:
+//   - principals in other accounts that may assume roles into this one
+//   - role trust policies, and resource-based policies generally
+//   - grants scoped to particular resources, and Deny statements scoped
+//     with NotResource or conditions
+//   - escalation through IAM or service roles (PassRole, Lambda, SSM,
+//     CloudFormation, CodeBuild, Step Functions), or through Identity
+//     Center administration
+//   - other profiles' static keys, the AWS CLI's role cache in
+//     ~/.aws/cli/cache, aws login sessions, and other tools' tokens
+//   - Daily's own file, which the agent can write without Setup 2
 package cloud
 
 import (
@@ -250,32 +256,15 @@ const (
 	// UncheckedPrincipal is a principal terrace couldn't find or the
 	// simulator can't be asked about, or no principal at all.
 	UncheckedPrincipal UncheckedReason = "principal"
-	// UncheckedOrganizations is a denial an organization policy decided.
-	UncheckedOrganizations UncheckedReason = "organizations"
-	// UncheckedPermissionsBoundary is a denial a permissions boundary
-	// decided.
-	UncheckedPermissionsBoundary UncheckedReason = "permissions_boundary"
-	// UncheckedAssumesRoles is a principal allowed to assume roles beyond
-	// its own chain, one of which might delete.
-	UncheckedAssumesRoles UncheckedReason = "assumes_roles"
 	// UncheckedSignIn is a cached Identity Center sign-in terrace can't
 	// list, or a permission set's role whose sign-in it can't find.
 	UncheckedSignIn UncheckedReason = "sign_in"
-	// UncheckedScopedGrant is an identity policy that grants a delete, or
-	// sts:AssumeRole beyond the principal's own chain, on resources
-	// narrower than *: the simulator can't see it.
-	UncheckedScopedGrant UncheckedReason = "scoped_grant"
-	// UncheckedPolicyUnreadable is an identity policy terrace may not read,
-	// or can't parse.
-	UncheckedPolicyUnreadable UncheckedReason = "policy_unreadable"
 )
 
 // Known reports whether r is one of the reasons, or the empty string.
 func (r UncheckedReason) Known() bool {
 	switch r {
-	case "", UncheckedDenied, UncheckedMissingContext, UncheckedNoRole, UncheckedPrincipal,
-		UncheckedOrganizations, UncheckedPermissionsBoundary, UncheckedAssumesRoles, UncheckedSignIn,
-		UncheckedScopedGrant, UncheckedPolicyUnreadable:
+	case "", UncheckedDenied, UncheckedMissingContext, UncheckedNoRole, UncheckedPrincipal, UncheckedSignIn:
 		return true
 	}
 	return false
@@ -283,7 +272,7 @@ func (r UncheckedReason) Known() bool {
 
 // Unchecked is why the write-access check couldn't tell, and what about:
 // the action denied, the context keys missing, the permission set with no
-// role, the principal, the sign-in, or the principal and its policy.
+// role, the principal, or the sign-in.
 type Unchecked struct {
 	Reason UncheckedReason
 	Detail string
