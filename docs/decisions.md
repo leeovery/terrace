@@ -628,3 +628,15 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** Returning the link and code to the agent for chat: convenient, but it opens that hole.
 
+---
+
+## 37. A rejected run reads with the cancelled mark
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.** A run rejected at the question shows `■`, as a cancelled run does, with its own words: `rejected 14:10 by you`. The record and `--json` keep `rejected` and `cancelled` apart, so the agent knows Lee said no.
+
+**Why.** `■` means a person stopped the run, and the words say how. That's one mark fewer to learn.
+
+**Considered.** A state with a mark of its own: more precise at a glance, but one more mark.
+

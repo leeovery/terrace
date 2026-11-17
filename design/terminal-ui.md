@@ -52,7 +52,7 @@ Every state has a mark of its own, so a frame read as `.txt` says all a coloured
 | `◌` | faint | a unit its exclude block leaves out |
 | `?` | yellow bold | a run waiting for your click or your sign-in; yellow before a code in a rollup or a tree row (`? k7f2`) |
 | `◷` | faint | a run whose plan expired before anyone approved it |
-| `■` | faint | a run cancelled |
+| `■` | faint | a run a person stopped: `cancelled 10:42 by you`, or `rejected 14:10 by you` (decision 37). The record and `--json` keep rejected and cancelled apart |
 | `+` | green | add; in a diff, a line or value added |
 | `~` | normal ink | change; faint at the head of an attribute known only after apply |
 | `±` | red | replace: delete, then create |
@@ -550,9 +550,8 @@ Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parall
 
 Each is Lee's to settle, one at a time, with a recommendation.
 
-1. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
-2. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
-3. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
+1. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
+2. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
     - `plan`'s close; `destroy`; an apply in a tier that allows it; the flags `--with-deps`, `--local` and `--affected` on the start line
     - the sign-in once signed in (recommended: `✓ signed in 14:11 · acme-prod-delete` settles in the block's place) and once its code expires
     - a run that expires, is rejected or is cancelled, each with its close
