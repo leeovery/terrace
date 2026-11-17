@@ -777,3 +777,24 @@ The frames join the FINAL page, and `design/paper/round3/round3.py` stays the ge
 
 **Why.** The gate depends on runs using the profiles the user chose, so nothing in the environment may change which account a run reaches. Lee pins tools with mise, and a second pinning mechanism would fight it.
 
+---
+
+## 47. Setup 2 comes into v1, once a spike proves it
+
+**Date:** 2026-11-17 · **Status:** agreed. Amends 21, which left Setup 2 for later.
+
+**Context.** A cold review of the build spec found that an agent deliberately hostile and running as the same user can:
+- read the delete credentials from the environment of the apply that uses them (MFA guards their issue, not their use)
+- write the run record, so a sign-in link read from it could be swapped
+
+Signing out doesn't revoke credentials already issued. The click level can be got round by a script, which decision 21's model already allows for.
+
+**Decision.** v1 brings Setup 2 in as the recommended setup: Claude Code's sandbox, with terrace excluded from it, denies the agent's commands reading `~/.aws`, inspecting terrace's processes, and writing terrace's state folder.
+- A spike comes first, and it must show that the sandbox closes both gaps.
+- If it can't, both gaps are documented as known limits of v1.
+- Without Setup 2, the gate still stops mistakes and a careless agent.
+
+**Why.** The delete sign-in exists to resist deliberate circumvention, and without the sandbox that holds only until a delete is applying.
+
+**Considered.** Keeping v1 as it is, with the gaps documented as known limits.
+
