@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs a command in a demo world, in its estate (~/infra), under the
 # environment world.sh wrote to the world's env file. Of the caller's own
-# environment it keeps only TERM and the demo's TERRACE_DEMO_* switches.
+# environment it keeps only the terminal (TERM, TERMINFO, TERMINFO_DIRS) and
+# the demo's TERRACE_DEMO_* switches.
 #
 # world.sh installs it as <world>/bin/world-exec. The env file's paths start
 # with the path the world was built at (its DEMO_WORLD); world-exec puts the
@@ -10,8 +11,27 @@
 # never from the env file, whose paths name the world it was built as.
 #
 # Usage:  <world>/bin/world-exec <command> [<argument>...]
+
+# Adds to vars the caller's variables world-exec keeps, as NAME=value.
+keep_callers() {
+	local names name
+	names="$(compgen -e)"
+	while IFS= read -r name; do
+		case "$name" in
+		TERM | TERMINFO | TERMINFO_DIRS | TERRACE_DEMO_*) vars+=("$name=${!name}") ;;
+		esac
+	done <<<"$names"
+}
+
+# Runs again first in the same bash holding none of the caller's shell, as
+# demo/env.sh's demo_clean_shell does, since a world holds no env.sh.
+if [ "${DEMO_CLEAN_SHELL:-}" != "$$" ]; then
+	vars=()
+	keep_callers
+	exec /usr/bin/env -i ${vars[@]+"${vars[@]}"} PATH=/usr/bin:/bin DEMO_CLEAN_SHELL="$$" "$BASH" --noprofile --norc "$0" "$@"
+fi
+unset DEMO_CLEAN_SHELL
 set -euo pipefail
-unset CDPATH
 
 world="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
 [ -f "$world/env" ] || {
@@ -32,11 +52,7 @@ while IFS= read -r line; do
 	esac
 	vars+=("${line%%=*}=$value")
 done <"$world/env"
-for name in $(compgen -e); do
-	case "$name" in
-	TERM | TERRACE_DEMO_*) vars+=("$name=${!name}") ;;
-	esac
-done
+keep_callers
 
 cd -- "$world/home/infra"
-exec env -i "${vars[@]}" "$@"
+exec /usr/bin/env -i "${vars[@]}" "$@"

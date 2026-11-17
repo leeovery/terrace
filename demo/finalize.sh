@@ -13,9 +13,11 @@
 #         demo/finalize.sh --still <name>...   a still each
 # Input:  demo/out/<name>/   the frames vhs demo/<name>.tape wrote
 # Output: art/<name>.webp, and for a clip, art/<name>.mp4
+# shellcheck source=demo/env.sh
+source "$(dirname -- "$0")/env.sh" || exit 1
+demo_clean_shell "$0" "$@"
 set -euo pipefail
 
-unset CDPATH
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 art="$(dirname "$here")/art"
 fps=30 # the tapes' Framerate

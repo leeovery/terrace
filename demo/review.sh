@@ -10,9 +10,11 @@
 #
 # Usage:  demo/review.sh                every review tape
 #         demo/review.sh plan apply     the review tapes named
+# shellcheck source=demo/env.sh
+source "$(dirname -- "$0")/env.sh" || exit 1
+demo_clean_shell "$0" "$@"
 set -euo pipefail
 
-unset CDPATH
 cd -P -- "$(dirname -- "$0")/.."
 
 names=("$@")

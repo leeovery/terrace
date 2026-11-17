@@ -19,15 +19,20 @@
 #   hold           with TERRACE_DEMO_HOLD naming a file, a plan and an apply
 #                  hold until the file goes, then finish; a relative path is
 #                  refused
+#   cancel         a held apply, interrupted through its process group, ends
+#                  within seconds with its unit failed
 #   slow           TERRACE_DEMO_SLOW=<seconds> makes a plan take that long
 #   failure        TERRACE_DEMO_FAIL=1 fails an apply of acme-prod/production
 #                  on api/database, so api/service and ops/alarms don't run,
 #                  in an applied world and in a fresh one
 #   guard          world.sh refuses a world holding a foreign entry, a copy of
-#                  a world, HOME and a folder holding it, and a linked marker,
-#                  and leaves each as it was
+#                  a world, HOME and a world holding it, a linked marker, and
+#                  a folder that isn't a world under a caller's shell options,
+#                  IFS and functions, and leaves each as it was; it builds in
+#                  a folder holding only .DS_Store
 #   env            world-exec, under a poisoned environment, passes the
-#                  world's variables, TERM and the switches, and nothing else
+#                  world's variables, the terminal and the switches, and
+#                  nothing else
 #   copy           a copy of a world runs as itself, and leaves the original's
 #                  state alone
 #   determinism    worlds built at two paths make the commits and stage the
@@ -39,20 +44,20 @@
 #
 # Usage:  demo/check.sh                every check
 #         demo/check.sh fresh failure  the checks named
+# shellcheck source=demo/env.sh
+source "$(dirname -- "$0")/env.sh" || exit 1
+demo_clean_shell "$0" "$@"
 set -euo pipefail
-unset CDPATH
 
 # The applied world's HEAD, and the tree its index stages. A change to
 # demo/estate/ or demo/change/ changes them: check them again, here and on
 # Linux.
-expected_head=14d0c4502a65c9b7ab1518b331aa0eb7c7b4ed60
-expected_tree=45a3c601ac52b4add89086a50f47384f598f1718
+expected_head=0b7c359de6b01e478fe39aab4845bf76b6f17e08
+expected_tree=f31b3b83da436a10d436f34ca13ff7de6b331b0a
 
-all_checks="fresh applied output-change hold slow failure guard env copy determinism"
+all_checks="fresh applied output-change hold cancel slow failure guard env copy determinism"
 
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
-# shellcheck source=demo/env.sh
-source "$here/env.sh"
 
 fail() {
 	echo "check.sh: $*" >&2
@@ -68,7 +73,6 @@ for check in "${checks[@]}"; do
 	esac
 done
 command -v jq >/dev/null || fail "jq isn't installed; the checks read plan JSON with it"
-demo_switches_off
 export DEMO_SKIP_BUILD=1
 
 # The folders the checks made, each removed as check.sh exits.
@@ -104,6 +108,7 @@ remove_all_made() {
 	done
 }
 trap remove_all_made EXIT
+trap 'exit 130' INT TERM
 
 # A new, empty folder under /tmp, by its physical path, in the variable $1:
 # short, so a socket under it stays within macOS's 104-byte limit.
@@ -201,7 +206,8 @@ check_applied() {
 
 	plan_json . "$work/plans"
 	changed="$(changed_units "$work/plans")"
-	staged="$(cd -- "$here/change" && find . -name main.tf -exec dirname {} \; | sed 's|^\./||' | sort)"
+	staged="$(cd -- "$here/change" && find . \( -name main.tf -o -name terragrunt.hcl \) -exec dirname {} \; |
+		sed 's|^\./||' | sort -u)"
 	[ "$changed" = "$staged" ] ||
 		fail "applied: the estate's plan changes other units than demo/change/ touches:"$'\n'"$changed"
 
@@ -238,21 +244,32 @@ check_output_change() {
 	expect "api/service's second plan" "$log" 'database_endpoint = "acme-prod-api\.c9x2k4mzt1qa[^"]*" -> "acme-prod-api-pg16\.c9x2k4mzt1qa'
 }
 
-# A run of OpenTofu's command $1 over dns/zones, held until the checks let
-# it go, which then finishes printing the line matching $2.
-expect_held() {
-	local hold="$work/hold" log="$work/hold-$1.log" pid tries=0
+# Starts a run of OpenTofu's command $1 over dns/zones, held by the file
+# $hold, its log in $log, in a process group of its own, as a terminal runs
+# a command; its id in $pid. Returns once the run is held, or fails the
+# check $2.
+start_held() {
+	local tries=0
 	touch "$hold"
+	set -m
 	TERRACE_DEMO_HOLD="$hold" run_all acme-shared/shared/dns/eu-west-1/zones "$1" >"$log" &
 	pid=$!
+	set +m
 	until grep -qF "holding while $hold exists" "$log"; do
 		tries=$((tries + 1))
 		[ "$tries" -lt 600 ] || {
 			rm -f "$hold"
-			fail "hold: the $1 never reached the hold:"$'\n'"$(cat "$log")"
+			fail "$2: the $1 never reached the hold:"$'\n'"$(cat "$log")"
 		}
 		sleep 0.1
 	done
+}
+
+# A run of OpenTofu's command $1 over dns/zones, held until the checks let
+# it go, which then finishes printing the line matching $2.
+expect_held() {
+	local hold="$work/hold" log="$work/hold-$1.log" pid
+	start_held "$1" hold
 	sleep 1
 	if ! kill -0 "$pid" 2>/dev/null || grep -qE 'tofu: (Plan:|Apply complete)' "$log"; then
 		rm -f "$hold"
@@ -274,12 +291,30 @@ check_hold() {
 	expect "relative hold" "$log" 'TERRACE_DEMO_HOLD names relative/hold, not an absolute path'
 }
 
+# A held apply cancelled as a terminal cancels it, with an interrupt to its
+# process group, ends within seconds with its unit failed, though Terragrunt
+# exits 0.
+check_cancel() {
+	local hold log pid started
+	world fresh
+	hold="$work/hold" log="$work/cancel.log"
+	start_held apply cancel
+	started=$SECONDS
+	kill -INT -- "-$pid"
+	wait "$pid" || true
+	rm -f "$hold"
+	[ $((SECONDS - started)) -le 5 ] || fail "cancel: the cancelled apply took over 5 seconds to end"
+	expect "cancelled apply" "$(cat "$log")" 'Hook "demo_hold" .*exit code'
+	expect "cancelled apply" "$(cat "$log")" '^ *Failed +1$'
+}
+
 check_slow() {
 	local log started
 	world fresh
 	started=$SECONDS
 	log="$(TERRACE_DEMO_SLOW=3 run_all acme-shared/shared/dns/eu-west-1/zones plan)" || fail "slow: the plan failed:"$'\n'"$log"
 	[ $((SECONDS - started)) -ge 3 ] || fail "slow: the plan took under 3 seconds"
+	expect "slow plan" "$log" 'Executing hook: demo_slow'
 }
 
 # Fails unless an apply of acme-prod/production with the failure switch on
@@ -304,43 +339,86 @@ check_failure() {
 	expect_failure 15.4
 }
 
-# Fails unless world.sh, with the environment's assignments in $2 and
-# DEMO_WORLD the folder $3, refuses with a message holding $1.
+# Every path in the folder $1, each link's target, and each file's
+# checksum, so a check sees anything a refused build changed.
+fingerprint() {
+	(
+		cd -- "$1" || exit 1
+		command find . -print | LC_ALL=C sort
+		command find . -type l -exec sh -c 'for link; do printf "%s -> %s\n" "$link" "$(readlink "$link")"; done' sh {} + |
+			LC_ALL=C sort
+		command find . -type f -exec cksum {} + | LC_ALL=C sort
+	)
+}
+
+# Fails unless world.sh, with DEMO_WORLD the folder $2 and the environment's
+# assignments after it, refuses, saying $1, and leaves the folder as it was.
+# It runs in this bash, so a function this bash exports reaches it.
 expect_refused() {
-	local why="$1" assignments="$2" folder="$3" out
-	# shellcheck disable=SC2086 # the assignments, one word each
-	if out="$(env $assignments DEMO_WORLD="$folder" "$here/world.sh" fresh 2>&1)"; then
-		fail "guard: world.sh built at $folder, which $why"
+	local reason="$1" folder="$2" before out
+	shift 2
+	before="$(fingerprint "$folder")"
+	if out="$(env "$@" DEMO_WORLD="$folder" "$BASH" "$here/world.sh" fresh 2>&1)"; then
+		fail "guard: world.sh built at $folder, where it should have said: $reason"
 	fi
-	grep -qF -- "$folder" <<<"$out" || fail "guard: world.sh failed at $folder, which $why, without naming it:"$'\n'"$out"
+	grep -qF -- "$reason" <<<"$out" || fail "guard: world.sh refused $folder without saying '$reason':"$'\n'"$out"
+	[ "$(fingerprint "$folder")" = "$before" ] || fail "guard: world.sh changed $folder, which it refused"
 }
 
 check_guard() {
-	local copy home link
+	local copy decoy home link outside target before finder
 	world fresh
 
 	touch "$DEMO_WORLD/foreign"
-	expect_refused "holds a foreign entry" "" "$DEMO_WORLD"
-	[ -e "$DEMO_WORLD/foreign" ] || fail "guard: the refused world lost its foreign entry"
+	expect_refused "holds foreign, which no world makes" "$DEMO_WORLD"
 	rm "$DEMO_WORLD/foreign"
 
 	new_folder copy
 	cp -R "$DEMO_WORLD/." "$copy"
-	expect_refused "is a copy of a world" "" "$copy"
-	[ -d "$copy/home/infra" ] || fail "guard: the refused copy lost its estate"
+	expect_refused "holds something other than a demo world" "$copy"
 
+	# With HOME in a world, or HOME the world, guard_path alone refuses: the
+	# world holds nothing else, and an empty folder nothing at all.
+	mkdir "$DEMO_WORLD/home/user"
+	expect_refused "is or holds $DEMO_WORLD/home/user" "$DEMO_WORLD" HOME="$DEMO_WORLD/home/user"
+	rmdir "$DEMO_WORLD/home/user"
 	new_folder home
-	mkdir "$home/user"
-	expect_refused "is HOME" "HOME=$home/user" "$home/user"
-	expect_refused "holds HOME" "HOME=$home/user" "$home"
-	[ -d "$home/user" ] || fail "guard: the refused HOME is gone"
-	rmdir "$home/user"
+	expect_refused "is or holds $home" "$home" HOME="$home"
 
+	# A marker linked to a file that names the folder: world.sh must neither
+	# take it as a world's nor write through it.
 	new_folder link
-	ln -s "$DEMO_WORLD/$demo_marker" "$link/$demo_marker"
-	expect_refused "has a linked marker" "" "$link"
-	[ -L "$link/$demo_marker" ] || fail "guard: the refused folder lost its linked marker"
-	rm "$link/$demo_marker"
+	new_folder outside
+	target="$outside/marker"
+	printf '%s\nfresh\n' "$link" >"$target"
+	ln -s "$target" "$link/$demo_marker"
+	before="$(cksum <"$target")"
+	expect_refused "holds something other than a demo world" "$link"
+	[ "$(cksum <"$target")" = "$before" ] || fail "guard: world.sh wrote through a linked marker"
+	rm "$link/$demo_marker" "$target"
+
+	# A folder that isn't a world, whatever the caller's shell sets: bash
+	# takes options, IFS and functions from the environment, any of which
+	# could empty the guard's listing.
+	new_folder decoy
+	mkdir "$decoy/bin" "$decoy/home"
+	echo tool >"$decoy/bin/mytool"
+	echo notes >"$decoy/home/notes"
+	expect_refused "holds something other than a demo world" "$decoy" SHELLOPTS=noglob
+	expect_refused "holds something other than a demo world" "$decoy" BASHOPTS=failglob
+	expect_refused "holds something other than a demo world" "$decoy" IFS=/
+	(
+		# shellcheck disable=SC2329 # exported, for world.sh's bash to take
+		find() { :; }
+		export -f find
+		expect_refused "holds something other than a demo world" "$decoy"
+	)
+	rm -r "${decoy:?}/bin" "${decoy:?}/home"
+
+	# A folder holding only Finder's .DS_Store counts as empty.
+	new_folder finder
+	touch "$finder/.DS_Store"
+	DEMO_WORLD="$finder" "$here/world.sh" fresh >/dev/null || fail "guard: world.sh refused a folder holding only .DS_Store"
 }
 
 check_env() {
@@ -348,9 +426,10 @@ check_env() {
 	world fresh
 	names="$(env OTEL_EXPORTER_OTLP_ENDPOINT=http://collector XDG_STATE_HOME=/state TOFU_X=1 OPENTOFU_X=1 \
 		CLICOLOR_FORCE=1 TRACEPARENT=00 TF_PLUGIN_CACHE_DIR=/cache TG_PROVIDER_CACHE=1 AWS_PROFILE=admin \
-		AWS_ACCESS_KEY_ID=AKIA LANG=C LC_ALL=C USER=someone NO_COLOR=1 TERM=xterm-256color \
-		TERRACE_DEMO_FAIL=1 "$DEMO_WORLD/bin/world-exec" env | cut -d= -f1 | sort | tr '\n' ' ')"
-	[ "$names" = "AWS_EC2_METADATA_DISABLED DEMO_WORLD GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM HOME LANG LC_ALL LOGNAME PATH SHELL TERM TERRACE_DEMO_FAIL TG_TF_PATH TMPDIR TZ USER " ] ||
+		AWS_ACCESS_KEY_ID=AKIA LANG=C LC_ALL=C USER=someone NO_COLOR=1 SHELLOPTS=noglob BASH_ENV=/dev/null \
+		TERM=xterm-256color TERMINFO=/terminfo TERMINFO_DIRS=/terminfo-dirs TERRACE_DEMO_FAIL=1 \
+		"$DEMO_WORLD/bin/world-exec" env | cut -d= -f1 | sort | tr '\n' ' ')"
+	[ "$names" = "AWS_EC2_METADATA_DISABLED BASH_SILENCE_DEPRECATION_WARNING DEMO_WORLD GIT_ATTR_NOSYSTEM GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM HOME LANG LC_ALL LOGNAME PATH SHELL TERM TERMINFO TERMINFO_DIRS TERRACE_DEMO_FAIL TG_TF_PATH TMPDIR TZ USER " ] ||
 		fail "env: world-exec passed: $names"
 	# shellcheck disable=SC2016 # expanded by the world's shell
 	[ "$(USER=someone LC_ALL=C demo_in_world sh -c 'printf "%s\n" "$USER" "$LC_ALL" "$TMPDIR" "$PATH"')" = \

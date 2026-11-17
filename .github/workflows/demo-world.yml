@@ -47,6 +47,8 @@ jobs:
         if: hashFiles('cmd/terrace/*.go') != ''
         with:
           go-version-file: go.mod
-      - name: The world builds terrace from the checkout
+      - name: The world builds terrace from the checkout, at the demo's version
         if: hashFiles('cmd/terrace/*.go') != ''
-        run: demo/world.sh fresh
+        run: |
+          demo/world.sh fresh
+          /tmp/terrace-demo/bin/world-exec terrace --version | grep -F 0.1.0

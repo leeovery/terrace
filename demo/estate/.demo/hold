@@ -8,6 +8,9 @@ case "$TERRACE_DEMO_HOLD" in
 	exit 1
 	;;
 esac
+# A cancelled run's interrupt ends the hold at once, as it would a unit's
+# OpenTofu.
+trap 'exit 1' INT TERM
 echo "holding while $TERRACE_DEMO_HOLD exists" >&2
 while [ -e "$TERRACE_DEMO_HOLD" ]; do
 	sleep 0.1

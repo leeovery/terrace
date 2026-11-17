@@ -1,10 +1,46 @@
 # shellcheck shell=bash
-# What world.sh, check.sh, profile.sh and shell.sh share: where the world is,
+# What the demo's scripts share: a clean shell to run in, where the world is,
 # how a folder is known to be one, and how to run in it. Bash only: zsh has
 # neither BASH_SOURCE nor compgen, and would keep the user's own environment.
 [ -n "${BASH_VERSION:-}" ] || {
 	echo "demo/env.sh: source it from bash" >&2
 	return 1
+}
+
+# All a demo script takes of its caller's environment: where things are, the
+# terminal, and what finds the build's tools (PATH, mise's variables and
+# folders, Go's caches and proxy). A pattern ending in * takes every name it
+# starts.
+demo_inputs=(HOME PATH TMPDIR DEMO_WORLD DEMO_SKIP_BUILD TERM TERMINFO TERMINFO_DIRS
+	'MISE_*' XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME GOPATH GOMODCACHE GOCACHE GOPROXY)
+
+# Runs the script $1 again, with the arguments after it, in the same bash
+# holding nothing of its caller's shell but the variables demo_inputs names.
+# Bash takes options (SHELLOPTS, BASHOPTS), functions, GLOBIGNORE and
+# BASH_ENV from the environment, any of which can turn a guard's listing of
+# a folder into nothing. exec keeps the process, so its id marks the shell
+# that's been run again. Written to hold under any options the caller set:
+# no process substitution (off in posix mode), no unquoted expansion, no
+# empty array (unbound under nounset in bash 3.2).
+demo_clean_shell() {
+	local names name pattern vars=()
+	if [ "${DEMO_CLEAN_SHELL:-}" = "$$" ]; then
+		unset DEMO_CLEAN_SHELL
+		return 0
+	fi
+	names="$(compgen -e)"
+	while IFS= read -r name; do
+		for pattern in "${demo_inputs[@]}"; do
+			# shellcheck disable=SC2254 # a pattern, as demo_inputs says
+			case "$name" in
+			$pattern)
+				vars+=("$name=${!name}")
+				break
+				;;
+			esac
+		done
+	done <<<"$names"
+	exec /usr/bin/env -i ${vars[@]+"${vars[@]}"} DEMO_CLEAN_SHELL="$$" "$BASH" --noprofile --norc "$@"
 }
 
 # The tapes' world. A world is named by its physical path, as git names a
@@ -40,39 +76,55 @@ demo_is_finished_world() {
 	demo_is_world "$1" && [ "$(sed -n 2p "$1/$demo_marker")" != building ]
 }
 
-# The names in the folder $1, one a line, read by glob rather than ls, whose
-# output a CLICOLOR_FORCE would colour.
+# The names in the folder $1, one a line, as find lists them: never by glob,
+# which a caller's options can empty, or by ls, whose output a CLICOLOR_FORCE
+# colours. Fails if find can't list the folder, or a name holds a newline,
+# which would read as two.
 demo_list() {
-	local entry
-	for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-		[ -e "$entry" ] || [ -L "$entry" ] || continue
-		printf '%s\n' "${entry##*/}"
-	done
+	local names odd
+	names="$(find "$1" -mindepth 1 -maxdepth 1 -print)" || return 1
+	odd="$(find "$1" -mindepth 1 -maxdepth 1 -name "*"$'\n'"*" -print)" || return 1
+	[ -z "$odd" ] || return 1
+	[ -z "$names" ] || printf '%s\n' "$names" | sed 's|.*/||'
 }
 
-# The first name in the folder $1 that no world makes, if there's one.
+# The first name in the folder $1 that no world makes, if there's one. A
+# folder it can't list holds one, so a guard fails closed.
 demo_foreign_entry() {
-	local entry
-	while IFS= read -r entry; do
+	local names name
+	names="$(demo_list "$1")" || {
+		echo "an entry find can't list"
+		return 0
+	}
+	while IFS= read -r name; do
 		case " $demo_entries " in
-		*" $entry "*) ;;
+		*" $name "*) ;;
 		*)
-			printf '%s\n' "$entry"
+			printf '%s\n' "$name"
 			return 0
 			;;
 		esac
-	done < <(demo_list "$1")
+	done <<<"$names"
 	return 1
+}
+
+# Whether the folder $1 holds nothing, or nothing but a Finder's .DS_Store.
+# A folder it can't list isn't empty.
+demo_is_empty() {
+	local names
+	names="$(demo_list "$1")" || return 1
+	[ -z "$names" ] || [ "$names" = .DS_Store ]
 }
 
 # Turns off the demo's TERRACE_DEMO_* switches in this shell.
 demo_switches_off() {
-	local name
-	for name in $(compgen -e); do
+	local names name
+	names="$(compgen -e)"
+	while IFS= read -r name; do
 		case "$name" in
 		TERRACE_DEMO_*) unset "$name" ;;
 		esac
-	done
+	done <<<"$names"
 }
 
 # Runs a command in the world at DEMO_WORLD.
