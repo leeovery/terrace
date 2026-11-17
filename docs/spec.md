@@ -1,6 +1,6 @@
 # terrace: build spec
 
-This is the spec terrace v1 is built from, and the plan of milestones it's built in. It turns the design (`docs/design.md`), the decision log (`docs/decisions.md`, entries 1 to 46) and the terminal-UI spec (`design/terminal-ui.md`) into checkable points, one to a numbered line.
+This is the spec terrace v1 is built from, and the plan of milestones it's built in. It turns the design (`docs/design.md`), the decision log (`docs/decisions.md`, entries 1 to 47) and the terminal-UI spec (`design/terminal-ui.md`) into checkable points, one to a numbered line.
 
 How to read it:
 
@@ -129,7 +129,7 @@ Examples use the frames' world: a repo at `~/infra` with the accounts acme-prod,
 
 2.3.1 `terrace.hcl` is HCL, decoded with HashiCorp's `hcl/v2`, and `terragrunt hcl format` formats it. [decision 9; docs/design.md §5]
 
-2.3.2 It holds only what terrace can't work out from the tools: which units are dangerous and what each verb needs there, extra arguments per tier, the profiles each tier uses, and where each unit's expected cloud account comes from. Units, dependencies and run order come from Terragrunt. [docs/design.md §5; decision 21]
+2.3.2 It holds only what terrace can't work out from the tools: which units are dangerous and what each verb needs there, extra arguments per tier, each tier's plan expiry, the profiles each tier uses, where each unit's expected cloud account comes from, the resource types it adds to the data-holding list, the module source map `--local` uses, and how many units run at once. Units, dependencies and run order come from Terragrunt. [docs/design.md §4.2, §5; decisions 12, 19, 21, 22; that the cap on units at once lives here is Claude's proposal]
 
 2.3.3 A `default` block sets what applies to units that match no tier. [docs/design.md §5]
 
@@ -248,7 +248,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.6.6 The engine talks to Terragrunt through one narrow internal interface: list units, plan, apply, read results. Terragrunt's CLI details live in one place, and engine tests run against a fake. [decision 16; docs/design.md §4.3]
 
-2.6.7 Left to the builder: whether and how discovery is cached between commands, provided home shows what it has found while discovery runs. [design/terminal-ui.md, "The full-screen views"]
+2.6.7 Left to the builder: whether and how discovery is cached between commands, provided every run takes its units, and so its tiers, from a discovery made as it starts, never from a cache; a cache may serve home's browsing alone, and home shows what it has found while discovery runs. [design/terminal-ui.md, "The full-screen views"; the proviso on runs is Claude's derivation, from 1.1.7]
 
 ### 2.7 Unit names
 
@@ -286,7 +286,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 3.1 Commands
 
-3.1.1 The commands are `terrace` (home), `plan`, `apply`, `destroy`, `output`, `watch`, `wait`, `show`, `runs`, `note`, `approve`, `cancel`, `accounts` and `ls`. [decision 19; docs/design.md §4.7]
+3.1.1 The commands are `terrace` (home), `plan`, `apply`, `destroy`, `output`, `watch`, `wait`, `show`, `runs`, `note`, `approve`, `cancel`, `accounts` and `ls`, the fourteen of the design, and `setup`, `hook` and `guide` for the agent's side (3.1.18 to 3.1.20): seventeen in all. [decision 19; docs/design.md §4.7; decision 21 for `setup`; `hook`, `guide` and the name `setup` are Claude's proposal]
 
 3.1.2 Every command works from flags alone, with no prompts, so the agent runs the same CLI the person does. [decision 17]
 
@@ -338,7 +338,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.2.3 `--affected` takes only the units changed between main and the current branch, as Terragrunt's `--filter-affected`. [decision 19]
 
-3.2.4 The three flags work on `plan`, `apply` and `destroy`. A run names them on its start line after its tier, and its next steps carry them. [design/terminal-ui.md, "Per command", "Next"]
+3.2.4 The three flags work on `plan`, `apply` and `destroy`. A run names them on its start line after its tier, and its next steps carry them. [design/terminal-ui.md, "Per command", "Next"; that they work on these three commands alone is Claude's proposal]
 
 3.2.5 `--json` works on `plan`, `apply`, `destroy`, `output`, `wait`, `show`, `runs`, `cancel`, `accounts` and `ls`. `terrace`, `watch`, `note` and `approve` take none. [design/terminal-ui.md, "Per command"; Claude's derivation]
 
@@ -366,9 +366,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.4.5 `rejected` and `cancelled` stay apart, so the agent knows when a person said no. [decision 37]
 
-3.4.6 Once a run has planned, it also carries `summary` and `compact`. `compact` is the compact summary as one text field, which the agent pastes unchanged. [design/terminal-ui.md, "Scope"; decision 22]
+3.4.6 Once a run has planned, it also carries `summary`, and the summary carries `compact`: the compact summary as one text field, which the agent pastes unchanged. [design/terminal-ui.md, "Scope"; decision 22; the field's name is Claude's proposal]
 
-3.4.7 `summary` holds `round`, `planned_at`, `expires_at`, `needs`, `flags`, `totals`, `destroyed_or_replaced`, `units`, `unchanged`, `excluded` and `notes`. [decision 22; design/terminal-ui.md, "The output seam"; Claude's proposal]
+3.4.7 `summary` holds `round`, `planned_at`, `expires_at`, `needs`, `flags`, `totals`, `destroyed_or_replaced`, `units`, `unchanged`, `excluded`, `notes` and `compact`. [decision 22; design/terminal-ui.md, "Scope", "The output seam"; Claude's proposal]
 
 3.4.8 A flag holds `level` (`red`, `amber`, `note` or `error`), `kind`, `address`, `unit`, and the facts its words come from: the attributes that force a replacement, whether the resource holds data, the unit a mock output came from, a folded count. An error flag holds OpenTofu's diagnostic lines verbatim. [decision 22; design/terminal-ui.md, "The output seam"; Claude's proposal]
 
@@ -424,7 +424,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 4.1 Start
 
-4.1.1 A run starts in this order: find the root and read the config; generate stacks and list the units under the target; settle each verb's tier; check the tool versions; check the profiles, the logins and the account guard; check for overlapping runs; give the run its code and write its record; start it detached. [docs/design.md §4.7; decisions 19, 42, 46; the order is Claude's derivation]
+4.1.1 A run starts in this order: check the tool versions, before Terragrunt runs anything; find the root and read the config; generate stacks and list the units under the target; settle each verb's tier; check the profiles, the logins and the account guard; check for overlapping runs; give the run its code and write its record; start it detached. [docs/design.md §4.7; decisions 19, 42, 46; the order is Claude's derivation]
 
 4.1.2 A check that fails refuses the run before anything runs. A refused run gets no code and no record. [Claude's proposal]
 
@@ -448,7 +448,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.2.2 An apply or destroy that overlaps units held by a run that's applying, destroying or waiting for approval is refused. The refusal names that run and what it's doing, with `terrace watch` and `terrace cancel` as next steps. `--json` says the same, so the agent can `terrace wait` and try again. [decision 42]
 
-4.2.3 An apply or destroy holds its units from its start to its close, its plan phase included, so two approvals for the same units are never pending at once. [decision 42; Claude's derivation]
+4.2.3 A run holds its units against applies and destroys only while it's applying, destroying or waiting for approval; an apply or destroy that's still planning holds none. A plan is refused only while an apply or destroy is changing its units. Two applies of the same units may both plan; whichever applies second finds stale the plans of units whose state the first changed, and those are planned again and asked again (4.5.3). [decision 42; the last sentence is Claude's derivation]
 
 4.2.4 A plan may overlap plans and waiting runs, since it only reads. It's refused only while an apply or destroy is changing its units. [decision 42]
 
@@ -488,9 +488,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.4.4 An expired run closes as expired and not approved, and its plan files are deleted. Its next step is to plan again and ask again. [decisions 12, 41; design/terminal-ui.md, "The close"]
 
-4.4.5 A Yes given after the plan expires approves nothing: terrace plans again and asks again. [decision 20]
+4.4.5 A Yes given after the plan expires, such as on a Claude Code prompt left open, approves nothing. The run has already closed as expired (4.4.4), so planning again and asking again is a new run, which its next step starts. [decision 20; that asking again is a new run is Claude's derivation]
 
-4.4.6 `approve` on an expired run starts a new run of the same verb, target and flags, and returns its code: `expired 12:21, nothing approved; planning again as r4t6: terrace watch r4t6`. [Claude's proposal]
+4.4.6 `approve` acts only on a run waiting for the click or a plan whose offer stands (4.7.9). On an expired run it approves nothing and starts nothing: it says `h3w8 expired 12:21, nothing approved`, with the run's own command as next, `terrace apply acme-shared/shared`, which plans again and asks again (5.4.6). [Claude's proposal]
 
 4.4.7 Before applying, terrace checks the apply profile's login again. If it has expired, the run doesn't apply: it says to log in, gives the command, and holds the click until the plan expires. [Claude's proposal]
 
@@ -515,6 +515,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 4.5.8 A delete sign-in holds for every round of its run while its credentials last. A later round that deletes asks only for the click while they're live, and for the sign-in again once they've expired. [decision 21; Claude's proposal]
 
 4.5.9 Plan files are deleted once applied or expired. [decision 41]
+
+4.5.10 A run that's rejected, cancelled or failed deletes the plan files it still holds as it closes, as an expired one does. A unit's plan file that's superseded, by a plan of the unit in a later round or after OpenTofu refused it as stale, is deleted as soon as its replacement is saved. [Claude's proposal]
 
 ### 4.6 Failure
 
@@ -548,7 +550,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.7.8 A plan with no changes asks nothing. A plan started with `--json` never asks, but `watch` on it shows the offer, since the person watching is who'd approve it. [decision 34]
 
-4.7.9 `approve <code>` on a plan whose offer stands takes the offer, as `a` does. [Claude's proposal]
+4.7.9 `approve <code>` on a plan whose offer stands takes the offer, as `a` does. `approve` and the hook count an offer that stands as waiting for approval (4.4.6, 5.4.6, 5.6.7). [Claude's proposal]
 
 4.7.10 `watch` with no code doesn't follow a plan's open offer; `watch <code>` does. [Claude's proposal]
 
@@ -572,7 +574,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 4.9 The end of a run
 
-4.9.1 A run ends done, failed, cancelled, rejected or expired, and each ending prints its close and its next steps. [design/terminal-ui.md, "The close"]
+4.9.1 A run ends done, failed, cancelled, rejected or expired, and each ending prints its close, then its next steps. A plan with no changes is the one exception: its close, `✓ b6m3 planned · no changes`, has no next (4.3.9). [design/terminal-ui.md, "The close"]
 
 4.9.2 A rejected run reads with `■`, as a cancelled one does, with its own words: `rejected 14:10 by you`. [decision 37]
 
@@ -588,7 +590,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.S4 Given an apply waiting in one worktree, when the agent applies an overlapping folder from a second worktree of the same repo, then terrace refuses it, naming the first run. (2.1.4, 4.2.1, 10.1.2)
 
-4.S5 Given the agent's apply of acme-prod/production still planning, when the person starts an apply of the same target, then terrace refuses the second, naming the first and that it's planning. (4.2.3)
+4.S5 Given the agent's apply of acme-prod/production still planning, when the person starts an apply of the same target, then the second starts, since a run that's planning holds no units; once the first waits for approval, a third apply of the target is refused, naming the first. (4.2.2, 4.2.3)
 
 4.S6 Given data/stream doesn't exist yet and data/etl reads its outputs, when k7f2 plans, then data/etl is flagged as waiting for round 2; round 1 applies the rest; data/etl is planned again against data/stream's real outputs; and the run asks again with a summary of round 2 alone. (4.3.5, 4.5.4, 7.3.4)
 
@@ -596,7 +598,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.S8 Given h3w8 waiting for the click in a tier with the default expiry, when no one answers for an hour, then it closes as `◷ h3w8 expired 12:21 · not approved`, its plan files are deleted, and next is `terrace apply acme-shared/shared`. (4.4.3, 4.4.4, 4.5.9)
 
-4.S9 Given h3w8 has expired, when the person says Yes to the agent's `terrace approve h3w8`, then nothing is approved, and a new run of the same target plans and asks again, its code returned to the agent. (4.4.5, 4.4.6)
+4.S9 Given the agent's `terrace approve h3w8` raised Claude Code's prompt while h3w8 waited, when the person says Yes after h3w8 has expired, then nothing is approved and nothing starts, and the agent is told `h3w8 expired 12:21, nothing approved`, with `terrace apply acme-shared/shared` as next. (4.4.5, 4.4.6)
 
 4.S10 Given k7f2 approved, when another tool changes api/cache's state before api/cache applies, then OpenTofu refuses api/cache's plan as stale, and api/cache is planned again in the next round and asked again. (4.5.2, 4.5.3)
 
@@ -608,7 +610,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.S14 Given k7f2 applying with four units running, when the person runs `terrace cancel k7f2`, then the four units finish what they started, no more start, and the command prints `■ k7f2 cancelled 14:17 by you` with what applied and what didn't run. (4.8.2, 4.8.4)
 
-4.S15 Given k7f2 waiting for approval, when the agent runs `terrace cancel k7f2`, then the run ends at once as cancelled, and the starter's view answers its question `cancelled`. (4.8.3, 4.8.8)
+4.S15 Given k7f2 waiting for approval and the person following it with `terrace watch k7f2`, when the agent runs `terrace cancel k7f2`, then the run ends at once as cancelled, and the person's `watch` answers its question `cancelled`, then prints the close. (4.8.3, 4.8.8)
 
 4.S16 Given the person's terminal closes mid-apply, then the run goes on, and `terrace watch k7f2` shows every line settled so far, then the live block. (4.1.5, 4.8.7)
 
@@ -662,7 +664,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.4.1 Run by the person in a terminal, `approve` prints the run's summary under the run's own header and asks the question, then follows to the sign-in where one is needed. After a click-only approval it ends on next: `follow the apply`, `terrace watch <code>`. [design/terminal-ui.md, "Per command"]
 
-5.4.2 Run by the agent, with no terminal, `approve` records the click. It's only reachable through Claude Code's prompt, which the ask rule and the hook ensure. [decision 20; design/terminal-ui.md, "Per command"]
+5.4.2 Run by the agent, with no terminal, `approve` records the click. The ask rule and the hook put every `approve` the agent runs through Claude Code's tools behind Claude Code's prompt. That stops mistakes and accidental approvals, not a hostile agent: an `approve` run inside a script, or by another agent or process running as the same user, reaches terrace with no prompt. That's why deletes and replacements also need the delete sign-in, whose credentials the agent doesn't hold (1.4.9, 5.5.1). [decisions 20, 21; docs/design.md §6; design/terminal-ui.md, "Per command"]
 
 5.4.3 After a Yes on the prompt, `approve` returns `approved; u3k9 is applying: terrace watch u3k9` for a click-only run, and `approved; waiting for the delete sign-in in the user's terminal: terrace watch k7f2` for a run that needs the sign-in. It never returns the sign-in's link or code. [decisions 36, 39]
 
@@ -670,7 +672,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.4.5 With no terminal, `approve` refuses in a repo whose `.claude/settings.json` lacks terrace's ask rule and hook, naming `terrace setup`, since without them nothing stops the agent approving. [Claude's proposal]
 
-5.4.6 `approve` on a run that isn't waiting approves nothing and says what the run is doing. [Claude's derivation]
+5.4.6 `approve` on a run that's neither waiting for the click nor holding a plan's offer approves nothing and starts nothing, and says what the run is doing, or how and when it ended. [Claude's proposal]
 
 ### 5.5 The delete sign-in
 
@@ -682,17 +684,21 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.4 The sign-in view says to enter only a code shown there, never one from chat. [decision 36]
 
-5.5.5 The sign-in starts as soon as the click is recorded, and shows in every view of the run that's open or opens later. [Claude's proposal]
+5.5.5 Once the click is recorded, each view of the run in the person's terminal, open then or opened later, starts the sign-in itself (5.5.8). The first sign-in to finish unlocks the run, and the others clear. [Claude's proposal]
 
 5.5.6 When the code expires unused, the click holds until the plan expires, and `s` starts a new sign-in with a new link and code. [decision 39]
 
 5.5.7 A sign-in by a user who can't take the delete permission set in the run's account approves nothing. terrace says who signed in and that the delete user must, and `s` starts again. [Claude's proposal]
 
-5.5.8 The run's record holds the sign-in's link and user code for its views. The device code that collects the token, and the credentials, stay in the run's own process. [Claude's proposal]
+5.5.8 The sign-in's link and code come only from the terrace process in the person's own terminal: the view that shows them (the run's view, `watch`, or `approve` run by the person) starts the device sign-in itself and shows what AWS returned to it, never a link or code read from the run's record, which the agent can write. The record holds only that a sign-in is under way; the seam's `SignInStarted` carries the link and code within that view alone. The device code that collects the token stays in that process, and the credentials pass from it to the run's process without touching disk. [decision 36; Claude's proposal]
 
-5.5.9 When the run closes, terrace drops the credentials and signs the delete user's session out of AWS. [decision 21; signing out is Claude's proposal]
+5.5.9 When the run closes, terrace drops the credentials and signs the delete user's session out of AWS. A known limit where Setup 2 isn't in place (5.5.11): signing out ends the sign-in's session, but doesn't revoke the role credentials already issued, which stay valid until they expire. [decisions 21, 47; signing out is Claude's proposal]
 
-5.5.10 While a delete applies, its credentials are in the tools' environment, which other processes of the same user can read. The delete user's MFA, and a short session for its permission set (6.4.7), bound that. [docs/design.md §6; Claude's derivation]
+5.5.10 A known limit where Setup 2 isn't in place (5.5.11): while a delete applies, its credentials are in the tools' environment, where any process of the same user, the agent's included, can read them and use them until they expire. The delete user's MFA guards their issuing, not their use. A short session for the delete permission set (6.4.7) shortens that window; it doesn't close it. [docs/design.md §6; decisions 21, 47]
+
+5.5.11 Setup 2 is meant to close both limits, as the spike must prove (5.5.12): Claude Code's sandbox, with terrace excluded from it, denies the agent's commands reading `~/.aws`, inspecting terrace's processes, and writing terrace's state folder. [decisions 21, 47]
+
+5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment, and the agent writing terrace's records or reading `~/.aws`. If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
 
 ### 5.6 The hook
 
@@ -708,7 +714,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.6.6 For `terrace approve <code>`, the hook answers "ask", with the run's one-line summary as the reason. [decision 20]
 
-5.6.7 For `terrace approve` on a code whose run isn't waiting, the hook refuses, saying what the run is doing, so the person isn't asked about nothing. [Claude's proposal]
+5.6.7 For `terrace approve` on a code whose run is neither waiting for the click nor holding a plan's offer, the hook refuses, saying what the run is doing or how it ended, as 5.4.6 does, so the person isn't asked about nothing. [Claude's proposal]
 
 5.6.8 For a shell command that writes `terrace.hcl` or the repo's `.claude/settings.json` (a redirect into it, `sed -i`, `tee`, `cp`, `mv`, `rm`, or git restoring it), the hook answers "ask", naming the file. [decision 21; Claude's proposal]
 
@@ -724,7 +730,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.7.3 terrace checks by asking AWS whether the everyday role is allowed a few delete actions. The check is read-only, runs at most once a day, keeps its answer until then, and says so when it isn't allowed to ask. [decision 30]
 
-5.7.4 The everyday credentials are the profiles the tier names for plans and applies; where it names none, the environment's own. [Claude's proposal]
+5.7.4 The everyday credentials are every permission set the everyday sign-in can reach in the accounts of a tier where a human approves, not only the profiles the tier names: one Identity Center sign-in reaches every permission set assigned to its user, whichever profile a command names, so a write set assigned for an exception (6.4.4) is the agent's at any time. Where the tier names no profile, they're the environment's own. [decision 21; Claude's proposal]
 
 5.7.5 The warning informs and never blocks a run. [decision 30]
 
@@ -770,6 +776,12 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.S19 Given the agent's `terrace approve k7f2` with no `.claude/settings.json` rules in the repo, then terrace refuses it and names `terrace setup`. (5.4.5)
 
+5.S20 Given h3w8 has expired, when the agent runs `terrace approve h3w8`, then the hook refuses it before any prompt, saying h3w8 expired at 12:21, and nothing starts. (4.4.6, 5.6.7)
+
+5.S21 Given k7f2's plan offer left standing after `q`, when the agent runs `terrace approve k7f2`, then the hook answers "ask", and the person's Yes takes the offer. (4.7.9, 5.6.6, 5.6.7)
+
+5.S22 Given acme-prod in a human tier whose profiles can't delete, and a write permission set assigned to the everyday user there for an exception, when the person runs `terrace accounts`, then acme-prod carries the `▲` warning. (5.7.2, 5.7.4)
+
 ## 6. Credentials and the environment
 
 ### 6.1 Profiles
@@ -784,13 +796,15 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 6.2 A clean environment
 
-6.2.1 Every run gets a clean environment. Before the tools start, terrace removes stray credential variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, and an `AWS_PROFILE` that would override the tier's) and the provider-cache variables that break parallel runs, and logs what it removed in the run's record. [decision 46]
+6.2.1 Every run gets a clean environment. Before the tools start, terrace removes stray credential variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, an `AWS_PROFILE` that would override the tier's, and the rest of 6.2.5) and the provider-cache variables that break parallel runs, and logs what it removed in the run's record. [decision 46; the reference to 6.2.5 is Claude's proposal]
 
 6.2.2 Nothing in the environment may change which account a run reaches: the gate depends on runs using the profiles the user chose. [decision 46]
 
 6.2.3 terrace removes the credential variables only where the tier names a profile. Where it names none, they are the run's credentials (6.1.3). [Claude's proposal]
 
 6.2.4 Left to the builder: the full list of provider-cache variables, starting with `TF_PLUGIN_CACHE_DIR`. [decision 46]
+
+6.2.5 The stray credential variables are every AWS variable that selects or supplies credentials, a profile, a role or a config file, and Terragrunt's IAM-role variables. Today that's `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN` and `AWS_CREDENTIAL_EXPIRATION`; `AWS_PROFILE` and `AWS_DEFAULT_PROFILE`; `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` and `AWS_SDK_LOAD_CONFIG`; `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME` and `AWS_WEB_IDENTITY_TOKEN_FILE`; `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN` and `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`; `AWS_EC2_METADATA_SERVICE_ENDPOINT` and `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE`; `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_STS`, `AWS_ENDPOINT_URL_SSO` and `AWS_ENDPOINT_URL_SSO_OIDC`, which choose where credentials and the account check's answer come from; and Terragrunt's `TG_IAM_ASSUME_ROLE`, `TG_IAM_ASSUME_ROLE_DURATION`, `TG_IAM_ASSUME_ROLE_SESSION_NAME`, `TG_IAM_ASSUME_ROLE_WEB_IDENTITY_TOKEN` and `TG_AUTH_PROVIDER_CMD`, with their older `TERRAGRUNT_` names. terrace and the tools then read the AWS config and credentials files from their default places, and terrace sets `AWS_PROFILE` to the tier's profile. The builder keeps the list current as the AWS SDKs and Terragrunt add variables. [decision 46; the list is Claude's proposal]
 
 ### 6.3 Logins
 
@@ -819,6 +833,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 6.4.6 The docs give the AWS config for each account's delete sign-in, as `accounts` shows it: a profile with `sso_session`, `sso_account_id` and `sso_role_name`. [design/terminal-ui.md, "The lists"]
 
 6.4.7 The setup is a docs page of its own, `docs/credentials.md`, with the IAM policies as examples, and it recommends the shortest session AWS allows, one hour, for the delete permission set. [Claude's proposal]
+
+6.4.8 The docs say that a write permission set assigned to the everyday user for an exception is the agent's for as long as it's assigned, whichever profile the agent's session names, since one sign-in reaches every set its user has; that the write-access check warns about it until it's removed (5.7.4); and to remove it when the job is done. [decision 21; Claude's proposal]
+
+6.4.9 `docs/credentials.md` gives Setup 2 (5.5.11) as the recommended setup once the spike proves it, and otherwise documents the known limits of 5.5.9 and 5.5.10. [decision 47; the page is Claude's proposal]
 
 ## 6-S. Scenarios for §6
 
@@ -854,7 +872,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 7.3 Flags
 
-7.3.1 terrace sets every flag from the plan JSON. [docs/design.md §8; decision 22]
+7.3.1 terrace sets every flag from the plan JSON, apart from the note that a unit was planned against mock outputs, which it takes from Terragrunt's log (4.3.5). [docs/design.md §7, §8; decisions 12, 22]
 
 7.3.2 Red: a destroy or replacement of a resource that holds data (databases, buckets, volumes, file systems, keys, secrets, DNS zones, clusters), and an import that the same apply would replace or destroy. [docs/design.md §8]
 
@@ -932,7 +950,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 7.S8 Given `aws_route53_record.www` in both api/dns and web/dns, when the agent runs `terrace show k7f2 aws_route53_record.www`, then terrace refuses, naming both units, with `terrace show k7f2 web/dns aws_route53_record.www` as next. (7.6.7)
 
-7.S9 Given k7f2 waiting, when the agent reads `wait --json`, then `compact` holds the lines of 7.7.2 as plain text, ending with `terrace watch k7f2`. (3.4.6, 7.7.1, 7.7.2)
+7.S9 Given the agent waiting on k7f2 with `wait --json`, when k7f2 reaches its question, then the summary's `compact` holds the lines of 7.7.2 as plain text, ending with `terrace watch k7f2`. (3.4.6, 7.7.1, 7.7.2)
 
 ## 8. The terminal UI
 
@@ -992,7 +1010,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ## 8-S. Scenarios for §8
 
-8.S1 Given a 138-column terminal, when a run draws, then its lines stop at column 120, as `plan-138` shows. (8.4.1)
+8.S1 Given a 138-column terminal, when a run draws, then it draws as at 120 columns, and what's set on the right ends at column 118, as `plan-138` shows. (8.4.1)
 
 8.S2 Given `NO_COLOR` set, when a run draws in a terminal, then no colour, bold, faint or reversed cell appears, every state still has its mark, and the live region still redraws. (8.3.3, 8.3.4)
 
@@ -1020,7 +1038,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 9.1.8 It says that an overlap refusal names the run in the way, and that the agent waits for that run and tries again. [decision 42]
 
-9.1.9 It says that housekeeping (init, format, caches) goes to Terragrunt directly, that imports, moves and removals go through OpenTofu's blocks, and that raw applies, destroys and state commands are refused. [decisions 19, 20]
+9.1.9 It says that housekeeping (init, format, caches) goes to Terragrunt directly, that imports, moves and removals go through OpenTofu's blocks, and that raw applies, destroys and the state commands that write are refused, while `state list`, `state show` and `state pull` stay allowed (5.6.3). [decisions 19, 20; the reads allowed are Claude's proposal, as 5.6.3 is]
 
 9.1.10 It documents every `--json` shape and exit status (§3.4, §3.5). [Claude's proposal]
 
@@ -1038,7 +1056,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 9.2.6 The agent waits in the background and is told when the run finishes or needs approval; in Claude Code, `wait` runs as a background command, which tells the agent when it exits. [decision 17; the Claude Code detail is Claude's derivation]
 
-9.2.7 For a plan, `wait` returns when planning ends, with the offer standing as state `planned`, and returns at once on a plan already planned. [decision 34; Claude's derivation]
+9.2.7 For a plan, `wait` returns when planning ends, with state `planned` where the offer stands, and exits 0, since a plan needs no one to finish (3.5.1). On a plan whose offer already stands, `wait` blocks as 9.2.3 says: until the offer is taken and the apply ends or asks again, or the plan expires. [decision 34; Claude's proposal]
 
 ### 9.3 note
 
@@ -1064,9 +1082,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ## 9-S. Scenarios for §9
 
-9.S1 Given the agent started k7f2 and runs `terrace wait k7f2 --json` in the background, when k7f2 reaches its question, then `wait` returns the run with state `waiting`, its summary and `compact`, and exits 4. (3.5.5, 9.2.1)
+9.S1 Given the agent started k7f2 and runs `terrace wait k7f2 --json` in the background, when k7f2 reaches its question, then `wait` returns the run with state `waiting` and its summary, `compact` within it, and exits 4. (3.5.5, 9.2.1)
 
-9.S2 Given k7f2 waiting and the agent waiting on it again, when the person approves in their own pane and the run finishes, then `wait` returns once, at the end, with state `done`. (9.2.2, 9.2.3)
+9.S2 Given k7f2 waiting at round 1's question and the agent waiting on it again, when the person approves in their own pane, then `wait` returns when round 2 asks, with state `waiting` and round 2's summary, and exits 4; waited on again, it returns once round 2 is approved and the run ends, with state `done`. (9.2.2, 9.2.3)
 
 9.S3 Given the agent's approve of k7f2 got a Yes and the run waits for the sign-in, when the agent waits on k7f2, then `wait` doesn't return until the run applies and ends, or asks again. (9.2.4)
 
@@ -1146,7 +1164,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 11.S1 Given a new Terragrunt release that changes its JSON log, when the fixtures are captured again at the new version, then the parsing tests fail before anything ships. (11.1.1)
 
-11.S2 Given CI with no network, when the tests run, then a plan, an allow-tier apply, a click-level apply, two rounds, an expiry, an overlap refusal, a failure and a cancel all run end to end against the fixture estate. (11.1.2, 11.1.4)
+11.S2 Given CI with no network, when the tests run, then a plan, an allow-tier apply, a click-level apply, a replacement through the click and the delete sign-in, a destroy, a rejection, two rounds, an expiry, an overlap refusal, a failure and a cancel all run end to end against the fixture estate, the sign-in against the cloud fake. (11.1.2, 11.1.4)
+
+11.S3 Given CI with no network, when the tests run, then the account check (matching and not), a signed-out login, the write-access check, and delete sign-ins that succeed, expire unused and come from the wrong user all run against the cloud fake, and nothing reaches AWS. (11.1.4)
 
 ## 12. Release
 
@@ -1178,29 +1198,33 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 13.1.1 v1 is built in five milestones. They start in order, some run alongside each other as each one says, and each is a stack of pull requests reviewed as they land, ending with something Lee can run. [Claude's proposal]
 
-13.1.2 They revise `docs/design.md` §10 for what's been decided since it was written: no MCP server, the terminal as the only human surface, the hook, and the terminal UI's six slices. The agent's side stays a milestone of its own and gains the hook. The terminal UI splits by its slices into two milestones, with no polish milestone, since the golden frames hold each slice to the signed-off look as it lands. [docs/design.md §10; Claude's proposal]
+13.1.2 They revise `docs/design.md` §10 for what's been decided since it was written: no MCP server, the terminal as the only human surface, the hook, and the terminal UI's six slices. The agent's side stays a milestone of its own and gains the hook, but moves from M2 to M3, since the hook's reason needs slice 4's one-line summary (13.4.3). The terminal UI moves from M3 to M2 and M4, split by its slices, with no polish milestone, since the golden frames hold each slice to the signed-off look as it lands. [docs/design.md §10; Claude's proposal]
 
 ### 13.2 M1: the engine, headless
 
-13.2.1 Delivers: the config and tiers, discovery with stacks, unit names, the Terragrunt interface, the run's process and record (slice 1: events, queries and answers), codes, the overlap check, saved plans, rounds, expiry, cancel, failure, the clean environment, the version check, the account guard, profiles and logins, the write-access check behind the cloud interface with its fake, and `--json` for every command that takes it, with `wait`, `note`, `approve` without a terminal, the exit statuses, and the fixture estate in CI. [Claude's proposal]
+13.2.1 Delivers: the config and tiers, discovery with stacks, unit names, the Terragrunt interface, the run's process and record (slice 1: events, queries and answers), codes, the overlap check, saved plans, rounds, expiry, cancel, failure, the clean environment, the version check, the account guard, profiles and logins, the write-access check behind the cloud interface with its fake, and `--json` for every command that takes it, its summary without `compact` (13.2.4), with `wait`, `note`, the exit statuses, and the fixture estate in CI. [Claude's proposal]
 
-13.2.2 Done when: the scenarios of §2, §3, §4 and §10 that need no terminal pass against the fixture estate in CI, with the JSON goldens; and read-only plans with `--json` run on a real multi-account estate. [Claude's proposal]
+13.2.2 Done when: the scenarios of §2, §3, §4 and §10 that `--json` can show pass against the fixture estate in CI, with the JSON goldens; and read-only plans with `--json` run on a real multi-account estate. Those that need plain output or a terminal, 3.S2 among them, pass in M2, and those that need the agent's `approve` in M3. [Claude's proposal]
 
 13.2.3 In parallel: slice 2, the demo world and its tapes, which is also the fixture estate (11.1.3). [design/terminal-ui.md, "Build"; Claude's proposal]
 
+13.2.4 Until M2, `--json`'s summary has no `compact`, which joins it with slice 4. Until M3, `approve` run with no terminal refuses and approves nothing, since without the hook and the settings check (5.4.5) nothing would stop the agent approving its own runs. M1's tests drive the engine's approve and reject answers directly, and on a real estate M1 runs only plans, which need no approval. [design/terminal-ui.md, "Build"; Claude's proposal]
+
 ### 13.3 M2: runs in the terminal
 
-13.3.1 Delivers: slices 3 and 4: the in-flow renderer and its live region, plain output, the summary, the questions and their answers, rounds, the plan's offer, detach and cancel, `watch`, `approve` in a terminal, the delete sign-in from start to finish, and the compact and one-line summaries. [design/terminal-ui.md, "Build"; Claude's proposal]
+13.3.1 Delivers: slices 3 and 4: the in-flow renderer and its live region, plain output, the summary, the questions and their answers, rounds, the plan's offer, detach and cancel, `watch`, `approve` in a terminal, the delete sign-in from start to finish, and the compact and one-line summaries, with `compact` joining `--json`'s summary. [design/terminal-ui.md, "Build"; Claude's proposal]
 
-13.3.2 Done when: the golden frames and text goldens of slices 3 and 4 pass, the width sweep is clean, the `tour`, `signin` and `failure` tapes are checked by eye at Lee's sizes, and a click-level approval of something harmless runs on a real estate. [design/terminal-ui.md, "Build", "Pictures"; Claude's proposal]
+13.3.2 Done when: the golden frames and text goldens of slices 3 and 4 pass, the width sweep is clean, the `tour`, `signin` and `failure` tapes are checked by eye at Lee's sizes, the scenarios M1 left for plain output and the terminal pass, and a click-level approval of something harmless runs on a real estate. [design/terminal-ui.md, "Build", "Pictures"; Claude's proposal]
 
 13.3.3 In parallel: M3, from the start of M2; and M4's slices 5 and 6, once slice 3 has landed. [design/terminal-ui.md, "Build"; Claude's proposal]
 
+13.3.4 Before M2's delete sign-in work: the Setup 2 spike (5.5.12), which shows whether Claude Code's sandbox, with terrace excluded, stops the agent's commands reading the apply's environment and `~/.aws` and writing terrace's state folder. If it does, the sign-in is built and checked under Setup 2, and M5's `docs/credentials.md` recommends it; if not, M5's docs give the known limits. [decision 47; its place in the milestones is Claude's proposal]
+
 ### 13.4 M3: the agent's side
 
-13.4.1 Delivers: `terrace hook`, `terrace setup`, the guide (`terrace guide` and the skill), and `approve`'s check of the repo's settings. [Claude's proposal]
+13.4.1 Delivers: `terrace hook`, `terrace setup`, the guide (`terrace guide` and the skill), and `approve` run by the agent with no terminal, with its check of the repo's settings. [Claude's proposal]
 
-13.4.2 Done when: the hook's table tests pass, and in a Claude Code session on the demo world the agent plans and applies in an allow tier; applies in a human tier with Lee's Yes on a prompt that shows terrace's one-line summary; has a raw `tofu apply` and a disguised approve refused; and leaves a replacement waiting for the sign-in in Lee's terminal. [Claude's proposal]
+13.4.2 Done when: the hook's table tests and the scenarios M1 left for the agent's `approve` pass, and in a Claude Code session on the demo world the agent plans and applies in an allow tier; applies in a human tier with Lee's Yes on a prompt that shows terrace's one-line summary; has a raw `tofu apply` and a disguised approve refused; and leaves a replacement waiting for the sign-in in Lee's terminal. [Claude's proposal]
 
 13.4.3 In parallel: with M2. The hook's reason uses slice 4's one-line summary, so the hook lands after slice 4. [Claude's proposal]
 
