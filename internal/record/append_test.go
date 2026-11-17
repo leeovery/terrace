@@ -205,7 +205,7 @@ func TestConcurrentWritersNeverInterleave(t *testing.T) {
 	}
 	for w := range writers {
 		writer := "process" + strconv.Itoa(w)
-		cmd := again(t, "append", "-record.dir="+stateDir, "-record.code="+run.Code(),
+		cmd := again(t, "append", "-record.dir="+stateDir, "-record.code="+string(run.Code()),
 			"-record.writer="+writer, "-record.lines="+strconv.Itoa(lines))
 		wg.Go(func() {
 			if out, err := cmd.CombinedOutput(); err != nil {

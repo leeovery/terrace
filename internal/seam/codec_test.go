@@ -346,10 +346,17 @@ func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
 		{"an expiry by someone", seam.Answered{
 			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerExpired, By: seam.ByYou, Via: seam.ViaTerminal,
 		}},
-		{"an unknown verb", seam.RunStarted{Verb: "deploy", Target: path("acme-prod"), By: seam.ByYou}},
+		{"an unknown verb", seam.RunStarted{
+			Code: "k7f2", Verb: "deploy", Target: path("acme-prod"), By: seam.ByYou,
+			Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
+		}},
 		{"an unknown level", seam.RunStarted{
-			Verb: config.VerbApply, Target: path("acme-prod"), By: seam.ByYou,
+			Code: "k7f2", Verb: config.VerbApply, Target: path("acme-prod"), By: seam.ByYou,
 			Levels: seam.TierLevels{Apply: "sometimes", Destroy: config.LevelNever},
+		}},
+		{"a code of another form", seam.RunStarted{
+			Code: "k1f2", Verb: config.VerbApply, Target: path("acme-prod"), By: seam.ByYou,
+			Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
 		}},
 	}
 	for _, tt := range tests {

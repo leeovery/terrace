@@ -192,7 +192,7 @@ func TestAToolLeftRunningCantKeepADeadRunAlive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	process := again(t, "hold", "-record.dir="+stateDir, "-record.code="+run.Code())
+	process := again(t, "hold", "-record.dir="+stateDir, "-record.code="+string(run.Code()))
 	stdout, err := process.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

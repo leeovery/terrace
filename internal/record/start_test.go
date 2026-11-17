@@ -16,10 +16,10 @@ import (
 )
 
 // drawing draws codes in the order given, failing the test once they run out.
-func drawing(t *testing.T, codes ...string) func() (string, error) {
+func drawing(t *testing.T, codes ...seam.Code) func() (seam.Code, error) {
 	t.Helper()
 	var mu sync.Mutex
-	return func() (string, error) {
+	return func() (seam.Code, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if len(codes) == 0 {
@@ -32,7 +32,7 @@ func drawing(t *testing.T, codes ...string) func() (string, error) {
 	}
 }
 
-func openDrawing(t *testing.T, clk *clock, codes ...string) *record.Store {
+func openDrawing(t *testing.T, clk *clock, codes ...seam.Code) *record.Store {
 	t.Helper()
 	s, err := record.Open(record.Config{Dir: t.TempDir(), Identity: identity, Now: clk.Now, NewCode: drawing(t, codes...), Host: here})
 	if err != nil {
@@ -41,13 +41,13 @@ func openDrawing(t *testing.T, clk *clock, codes ...string) *record.Store {
 	return s
 }
 
-func codesOf(t *testing.T, s *record.Store) []string {
+func codesOf(t *testing.T, s *record.Store) []seam.Code {
 	t.Helper()
 	runs, err := s.List(t.Context())
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	var codes []string
+	var codes []seam.Code
 	for _, r := range runs {
 		codes = append(codes, r.Code)
 	}
@@ -138,7 +138,7 @@ func TestStartsRacingForTheSameUnitsLetExactlyOneThrough(t *testing.T) {
 		close(ready)
 		wg.Wait()
 
-		var winners []string
+		var winners []seam.Code
 		for i, err := range errs {
 			if err == nil {
 				winners = append(winners, runs[i].Code())
@@ -403,7 +403,7 @@ func TestStartRefusesACodeOfTheWrongForm(t *testing.T) {
 }
 
 func TestStartGivesUpWhenEveryCodeDrawnIsTaken(t *testing.T) {
-	codes := []string{"k7f2"}
+	codes := []seam.Code{"k7f2"}
 	for range 100 {
 		codes = append(codes, "k7f2")
 	}
@@ -424,7 +424,7 @@ func TestListIsNewestFirst(t *testing.T) {
 	clk.advance(time.Minute)
 	startRun(t, s, plan(api))
 
-	if got, want := codesOf(t, s), []string{"b6m3", "h3w8", "k7f2"}; !slices.Equal(got, want) {
+	if got, want := codesOf(t, s), []seam.Code{"b6m3", "h3w8", "k7f2"}; !slices.Equal(got, want) {
 		t.Errorf("List() = %v, want %v", got, want)
 	}
 }

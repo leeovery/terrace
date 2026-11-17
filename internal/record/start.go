@@ -41,7 +41,7 @@ func (s *Store) Start(ctx context.Context, started seam.RunStarted, facts Facts)
 	if err != nil {
 		return nil, nil, err
 	}
-	taken := make(map[string]bool, len(codes))
+	taken := make(map[seam.Code]bool, len(codes))
 	for _, c := range codes {
 		taken[c] = true
 	}
@@ -213,14 +213,14 @@ func (s *Store) List(ctx context.Context) ([]RunState, error) {
 		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {
 			return c
 		}
-		return strings.Compare(a.Code, b.Code)
+		return strings.Compare(string(a.Code), string(b.Code))
 	})
 	return runs, nil
 }
 
 // states is every kept run but skip's, as it stands, those it can't read
 // included. A run pruned as it's read is passed over.
-func (s *Store) states(ctx context.Context, skip string) ([]RunState, error) {
+func (s *Store) states(ctx context.Context, skip seam.Code) ([]RunState, error) {
 	codes, err := s.codes()
 	if err != nil {
 		return nil, err
@@ -243,15 +243,15 @@ func (s *Store) states(ctx context.Context, skip string) ([]RunState, error) {
 }
 
 // codes are the codes of the runs the repo's folder holds.
-func (s *Store) codes() ([]string, error) {
+func (s *Store) codes() ([]seam.Code, error) {
 	entries, err := os.ReadDir(s.path(runsDir))
 	if err != nil {
 		return nil, err
 	}
-	var codes []string
+	var codes []seam.Code
 	for _, e := range entries {
-		if e.IsDir() && validCode(e.Name()) {
-			codes = append(codes, e.Name())
+		if code, err := seam.ParseCode(e.Name()); err == nil && e.IsDir() {
+			codes = append(codes, code)
 		}
 	}
 	return codes, nil

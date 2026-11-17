@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/leeovery/terrace/internal/seam"
 )
 
 const (
@@ -168,7 +170,7 @@ func (r *Run) takeLease() (*Lease, error) {
 // lease isn't passed to the processes this one starts, so a tool left
 // running can't keep a dead run looking alive. fd is kept as it is, never
 // wrapped in a file whose collection would close it.
-func (s *Store) Adopt(code string, fd uintptr) (*Run, error) {
+func (s *Store) Adopt(code seam.Code, fd uintptr) (*Run, error) {
 	r, err := s.Run(code)
 	if err != nil {
 		return nil, err

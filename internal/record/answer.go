@@ -173,7 +173,7 @@ func (a answer) decide(st RunState) (seam.Event, error) {
 // offerClear refuses the taking of a plan's offer where another run holds
 // its units: taken, the offer is an apply, which must hold them (4.2.5).
 // code is the plan's own; the caller holds the repo's lock.
-func (s *Store) offerClear(ctx context.Context, code string, st RunState) error {
+func (s *Store) offerClear(ctx context.Context, code seam.Code, st RunState) error {
 	others, err := s.states(ctx, code)
 	if err != nil {
 		return err

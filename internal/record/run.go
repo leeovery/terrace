@@ -14,7 +14,7 @@ import (
 // Run is a kept run's record. A Run is safe for use by several goroutines.
 type Run struct {
 	store *Store
-	code  string
+	code  seam.Code
 	// mu guards seen, the record as the handle last read it under the run's
 	// lock, which its next change reads on from.
 	mu   sync.Mutex
@@ -23,9 +23,9 @@ type Run struct {
 
 // Run is the kept run with code. Its error is a *NotFoundError where no kept
 // run has it.
-func (s *Store) Run(code string) (*Run, error) {
+func (s *Store) Run(code seam.Code) (*Run, error) {
 	r := s.run(code)
-	if !validCode(code) {
+	if _, err := seam.ParseCode(string(code)); err != nil {
 		return nil, &NotFoundError{Code: code}
 	}
 	if _, err := os.Stat(r.path(eventsFile)); err != nil {
@@ -34,10 +34,10 @@ func (s *Store) Run(code string) (*Run, error) {
 	return r, nil
 }
 
-func (s *Store) run(code string) *Run { return &Run{store: s, code: code} }
+func (s *Store) run(code seam.Code) *Run { return &Run{store: s, code: code} }
 
 // Code is the run's code.
-func (r *Run) Code() string { return r.code }
+func (r *Run) Code() seam.Code { return r.code }
 
 // Dir is the run's folder.
 func (r *Run) Dir() string { return r.path() }
@@ -47,7 +47,7 @@ func (s *Store) path(name ...string) string {
 }
 
 func (r *Run) path(name ...string) string {
-	return r.store.path(append([]string{runsDir, r.code}, name...)...)
+	return r.store.path(append([]string{runsDir, string(r.code)}, name...)...)
 }
 
 // Entries are the run's events, in the order they were recorded.

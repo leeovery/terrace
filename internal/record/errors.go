@@ -10,7 +10,7 @@ import (
 
 // NotFoundError is a code no kept run has.
 type NotFoundError struct {
-	Code string
+	Code seam.Code
 }
 
 func (e *NotFoundError) Error() string { return fmt.Sprintf("no kept run has code %q", e.Code) }
@@ -111,7 +111,7 @@ func (e *RecordedError) Unwrap() error { return e.Err }
 // read, most likely one a later terrace wrote: it can't be answered,
 // cancelled or written to here.
 type UnreadableError struct {
-	Code string
+	Code seam.Code
 	Err  error
 }
 

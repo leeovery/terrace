@@ -12,7 +12,7 @@ import (
 // RunStarted is a run's start. Who started it is By, and when is its entry's
 // time.
 type RunStarted struct {
-	Code   string      `json:"code"`
+	Code   Code        `json:"code"`
 	Verb   config.Verb `json:"verb"`
 	Target unit.Path   `json:"target"`
 	Flags  Flags       `json:"flags"`

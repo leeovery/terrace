@@ -83,7 +83,7 @@ type Config struct {
 	Now func() time.Time
 	// NewCode draws a candidate code for a run, which the store gives it only
 	// where no kept run has it; nil draws one at random from crypto/rand.
-	NewCode func() (string, error)
+	NewCode func() (seam.Code, error)
 	// Host is the machine this process runs on, as machine.This gives it,
 	// which runs started here record. Its Boot is needed: a run whose boot
 	// isn't this one has lost its process (4.6.6).
@@ -94,7 +94,7 @@ type Config struct {
 type Store struct {
 	dir     string
 	now     func() time.Time
-	newCode func() (string, error)
+	newCode func() (seam.Code, error)
 	host    seam.Host
 }
 
@@ -126,7 +126,7 @@ func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store
 		host:    cfg.Host,
 	}
 	if s.newCode == nil {
-		s.newCode = randomCode
+		s.newCode = seam.RandomCode
 	}
 	runs := filepath.Join(s.dir, runsDir)
 	for _, dir := range []string{cfg.Dir, s.dir, runs} {

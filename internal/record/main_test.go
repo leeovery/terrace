@@ -73,7 +73,7 @@ func helperStore() *record.Store {
 }
 
 func helperRun() *record.Run {
-	run, err := helperStore().Run(*helperCode)
+	run, err := helperStore().Run(seam.Code(*helperCode))
 	if err != nil {
 		panic(err)
 	}
@@ -113,7 +113,7 @@ func approveFirst(ctx context.Context) {
 // hold plays a run's process: it takes up the lease handed to it as fd 3,
 // starts a tool of its own, says the tool's pid, and waits to be killed.
 func hold(ctx context.Context) {
-	if _, err := helperStore().Adopt(*helperCode, 3); err != nil {
+	if _, err := helperStore().Adopt(seam.Code(*helperCode), 3); err != nil {
 		panic(err)
 	}
 	started := tool(ctx)

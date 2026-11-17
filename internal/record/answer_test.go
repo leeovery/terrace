@@ -632,7 +632,7 @@ func TestAnswersFromSeparateProcessesLetTheFirstWin(t *testing.T) {
 	outs := make([]string, answers)
 	var wg sync.WaitGroup
 	for i := range answers {
-		answer := again(t, "approve", "-record.dir="+stateDir, "-record.code="+run.Code())
+		answer := again(t, "approve", "-record.dir="+stateDir, "-record.code="+string(run.Code()))
 		wg.Go(func() {
 			out, err := answer.Output()
 			if err != nil {

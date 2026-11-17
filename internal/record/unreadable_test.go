@@ -59,7 +59,7 @@ func TestAnUnreadableRunIsListedAsFarAsItCanBeRead(t *testing.T) {
 		t.Fatalf("List() error = %v", err)
 	}
 
-	byCode := map[string]record.RunState{}
+	byCode := map[seam.Code]record.RunState{}
 	for _, r := range runs {
 		byCode[r.Code] = r
 	}

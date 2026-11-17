@@ -227,12 +227,17 @@ func TestOpenTightensALooseFolder(t *testing.T) {
 	}
 }
 
+// A code no kept run has, or one of another form, names no run, even one
+// that names a kept run's folder by another path.
 func TestRunRefusesACodeNoKeptRunHas(t *testing.T) {
-	s := openStore(t, newClock())
-	for _, code := range []string{"k7f2", "nope", "K7F2"} {
-		_, err := s.Run(code)
-		if kind, _ := errkind.Of(err); kind != errkind.KindNotFound {
-			t.Errorf("Run(%q) error = %v, want kind not_found", code, err)
-		}
+	s := openDrawing(t, newClock(), "k7f2")
+	startRun(t, s, apply(api))
+	for _, code := range []seam.Code{"k7f3", "nope", "K7F2", "../runs/k7f2"} {
+		t.Run(string(code), func(t *testing.T) {
+			_, err := s.Run(code)
+			if kind, _ := errkind.Of(err); kind != errkind.KindNotFound {
+				t.Errorf("Run(%q) error = %v, want kind not_found", code, err)
+			}
+		})
 	}
 }
