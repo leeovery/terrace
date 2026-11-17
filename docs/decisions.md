@@ -640,3 +640,15 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** A state with a mark of its own: more precise at a glance, but one more mark.
 
+---
+
+## 38. The approval question has no default key
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Decision.** Enter answers nothing at the approval question, and keys typed before it's drawn are thrown away. Only `a`, `r` and `d` answer it.
+
+**Why.** A stray Enter in a busy pane must never approve a change, nor reject a plan Lee meant to approve.
+
+**Considered.** Enter rejects: safe, but a stray Enter throws away a plan. Enter approves: never, for this question.
+

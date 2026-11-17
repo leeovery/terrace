@@ -195,7 +195,7 @@ A blank row follows the flags, where there are any.
 
 ## Questions
 
-**The question.** Bold at column 1: `Apply k7f2 to acme-prod/production?`. The key line under it: each key bold in the accent, what it does faint, three spaces between. One keypress answers. Keys typed before the question is drawn are thrown away. There's no default, so Enter answers nothing.
+**The question.** Bold at column 1: `Apply k7f2 to acme-prod/production?`. The key line under it: each key bold in the accent, what it does faint, three spaces between. One keypress answers. Keys typed before the question is drawn are thrown away. There's no default, so Enter answers nothing (decision 38).
 - `a approve`, or `a approve, then sign in` when the run needs the sign-in
 - `r reject`
 - `d details` opens the drill-down at the summary, and Esc there comes back to the question
@@ -550,8 +550,7 @@ Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parall
 
 Each is Lee's to settle, one at a time, with a recommendation.
 
-1. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
-2. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
+1. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
     - `plan`'s close; `destroy`; an apply in a tier that allows it; the flags `--with-deps`, `--local` and `--affected` on the start line
     - the sign-in once signed in (recommended: `✓ signed in 14:11 · acme-prod-delete` settles in the block's place) and once its code expires
     - a run that expires, is rejected or is cancelled, each with its close
