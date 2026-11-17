@@ -90,3 +90,5 @@ termgrid's `Round` takes each frame's theme, so the Dayfox row is drawn in the s
 ## In Paper
 
 All 72 artboards are drawn from the jobs: the READ ME, 68 frames on Nordfox and 3 on Dayfox, laid out one row a screen, widths left to right. Each was checked row by row against its `rows.txt` with the tree summary, and by screenshot. Every row matched as drawn; none needed replacing. Signed off by Lee on 17 November 2026, with the defaults the frames draw (decision log 28). The page is renamed "FINAL · terminal look · signed off 2026-11-17", and rounds one and two are marked superseded. `round3.py` is the generator of record: a change to the look starts there, and its `frames/` are the golden frames the build is held to.
+
+Changed since sign-off, in `round3.py`, not yet redrawn in Paper: the search tree's fold says `4 more folders` (decision 32), in `search-52x30`, `search-73x36`, `search-108x24` and `search-173x53`. They're redrawn with the next batch of frames.

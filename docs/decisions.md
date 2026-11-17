@@ -546,3 +546,20 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** Showing them whenever one run fits, with the columns shrinking to the open folder: more runs, but the list moves with the cursor.
 
+---
+
+## 32. Unit names come from the folder tree alone
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Context.** The frames named units without their region (`api/database`, with `eu-west-1` in the header) and folded folders as "projects", which assumes a layout. terrace assumes none (`docs/design.md` §3), so it can't know a folder is a region or a project.
+
+**Decision.**
+- A unit's name is its path from the run's target, less any segment every unit in the run shares at the same depth. The header names that segment once.
+- In the columns, a chain of folders that each hold one folder shows as one row: `api · eu-west-1`.
+- The search tree folds into "folders", not "projects".
+
+**Why.** These rules give the frames' names in the usual case without knowing what any folder means, and keep the region in names when a run spans regions.
+
+**Considered.** The full path from the target, every segment kept: never ambiguous, but longer, and cut sooner on a narrow terminal.
+

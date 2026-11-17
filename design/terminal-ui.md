@@ -102,7 +102,7 @@ Below 70 columns, the changes go to the line under the name: at column 5 in a ru
 
 **A unit waiting for round 2.** `↻ data/etl`, then `waits for round 2` in the normal ink and `planned against mock outputs from data/stream` faint, parted by ` · `. Where it has counts (a plan's settled row) they sit in the counts column and the words start at the changes column; without counts (in an apply), the words start at the counts column plus 2. Where the words don't fit on the line, the second part goes to the next line: at the counts column where there are counts, under the first part where there aren't (`plan-73`, `apply-73`). Below 70 columns, the words go under the name at column 5.
 
-**Unit names.** A unit is named by its path from the run's target, with the region left out (`api/database`, not `api/eu-west-1/database`); the header names the region once. This rule assumes a layout; see Open for Lee.
+**Unit names** (decision 32). Names come from the folder tree alone, since terrace assumes no layout. A unit is named by its path from the run's target, less any segment every unit in the run shares at the same depth, which the header names once instead: in a run whose units all sit under `eu-west-1`, `api/database` and `eu-west-1 · k7f2`. A run across two regions keeps the region in each name. In the columns, a chain of folders that each hold one folder shows as one row: `api · eu-west-1`.
 
 ## The live region
 
@@ -288,7 +288,7 @@ A line's second part joins it where there's room, goes under it where there are 
 - an account: its name bold, its tier faint, and its rollup: `40 units · 4 match · ▲1 · ? k7f2`, or `no match` faint
 - a folder with a match: `├─ api · eu-west-1`, then `8 units · ▲1`
 - a matching unit: `│  ├─ database`, then its tier, its last apply, the run that applied it, `▲ drift` yellow, and `? k7f2 +1 ~2 ±1` for a run that holds it
-- `└─ 7 more` for a folder's other units, and `└─ 4 more projects` for an account's other folders
+- `└─ 7 more` for a folder's other units, and `└─ 4 more folders` for an account's other folders
 
 The guides are faint. From 100 columns the tree shows tier, applied, by and flags. From 70, applied and flags. Below 70, flags alone, and the rollup leaves out the unit count. From 160, the tree keeps the form it has at 108 columns, and the unit under the cursor shows beside it. Under the tree, the search: `/` bold in the accent, the text bold, the cursor a reversed cell, and on the right `7 of 63 units match · esc clears` (`esc` bold in the accent), or `7 match · esc clears`. Short of rows, search gives way in this order, each only as far as the tree needs to keep 10 rows: the blank row above the keys, the blank row above the logins, the headings, the blank row above the search. Past that, the tree scrolls with `▼ 15 more below`. Esc clears the search and goes back to the columns.
 
@@ -545,14 +545,13 @@ Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parall
 
 Each is Lee's to settle, one at a time, with a recommendation.
 
-1. **Names that assume a layout.** The frames leave the region out of unit names and name it in the header (`api/database`, `eu-west-1 · k7f2`), and the search tree says `4 more projects`. terrace assumes no layout (`docs/design.md` §3), so it can't tell a region from any other folder. Recommended: names come from the folder tree alone. A chain of folders with one child each shows as one name, and a run's names leave out a segment every unit in the run shares, which the header names. The tree says `4 more folders`, which changes the `search-*` frames by that word.
-2. **What `terrace watch` follows with no code.** With several runs going, which one? After it closes, does watch wait for the next? Recommended: the run waiting for you first, else the newest running; after it closes, watch waits for the next until Ctrl-C, as `idle-*` suggests.
-3. **A plan's close, and the apply offered after it** (decision 19 keeps the offer). Recommended: the summary with no question, then `✓ k7f2 planned` and next: `to apply it, plan and ask again`, then `terrace apply acme-prod/production`. An apply plans again and asks anyway, so a next step offers it without a second question.
-4. **A destroy's summary.** When nearly every resource is destroyed, every one is an amber flag and a row under destroyed or replaced. Recommended: a destroy lists the red flags one by one, folds the amber ones into `▲ 212 resources destroyed`, and keeps destroyed or replaced in full.
-5. **`terrace approve`, and the sign-in after Claude Code's prompt.** What does `approve` show when Lee runs it in his pane, and where does the sign-in link show after a Yes on Claude Code's prompt? Recommended: in his pane, the summary and the question, as `watch` asks it. After the prompt's Yes, `approve` returns the link and code to the agent to paste into chat, and `watch` shows them too: a link without Lee's MFA is no use to the agent.
-6. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
-7. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
-8. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
+1. **What `terrace watch` follows with no code.** With several runs going, which one? After it closes, does watch wait for the next? Recommended: the run waiting for you first, else the newest running; after it closes, watch waits for the next until Ctrl-C, as `idle-*` suggests.
+2. **A plan's close, and the apply offered after it** (decision 19 keeps the offer). Recommended: the summary with no question, then `✓ k7f2 planned` and next: `to apply it, plan and ask again`, then `terrace apply acme-prod/production`. An apply plans again and asks anyway, so a next step offers it without a second question.
+3. **A destroy's summary.** When nearly every resource is destroyed, every one is an amber flag and a row under destroyed or replaced. Recommended: a destroy lists the red flags one by one, folds the amber ones into `▲ 212 resources destroyed`, and keeps destroyed or replaced in full.
+4. **`terrace approve`, and the sign-in after Claude Code's prompt.** What does `approve` show when Lee runs it in his pane, and where does the sign-in link show after a Yes on Claude Code's prompt? Recommended: in his pane, the summary and the question, as `watch` asks it. After the prompt's Yes, `approve` returns the link and code to the agent to paste into chat, and `watch` shows them too: a link without Lee's MFA is no use to the agent.
+5. **What a reject leaves.** Is a rejected run a state of its own, or cancelled? Recommended: `■`, with the words `rejected 14:10 by you`, so `runs` keeps one mark for a run stopped by a person.
+6. **No default key on the approval question.** Enter answers nothing, so a stray Enter never approves. Recommended: keep.
+7. **Screens no frame draws yet.** Recommended: draw each in `round3.py` before the slice that builds it, and show Lee:
     - `plan`'s close; `destroy`; an apply in a tier that allows it; the flags `--with-deps`, `--local` and `--affected` on the start line
     - the sign-in once signed in (recommended: `✓ signed in 14:11 · acme-prod-delete` settles in the block's place) and once its code expires
     - a run that expires, is rejected or is cancelled, each with its close

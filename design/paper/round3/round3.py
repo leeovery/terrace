@@ -1220,7 +1220,7 @@ def tree_rows():
             if left:
                 out.append(('more', dict(guide=stem + '└─', text=f'{left} more')))
         if rest and hits:
-            out.append(('more', dict(guide='└─', text=f'{rest} more {"projects" if rest > 1 else "project"}')))
+            out.append(('more', dict(guide='└─', text=f'{rest} more {"folders" if rest > 1 else "folder"}')))
     return out, matched
 
 
