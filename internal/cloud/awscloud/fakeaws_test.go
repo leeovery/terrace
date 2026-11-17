@@ -308,6 +308,11 @@ type fakeAWS struct {
 	pageSize   int
 	revokeAt   string
 	revokeCode string
+	// garbled are the requests, by name as recorded, answered with a 200
+	// and a page that isn't AWS's, as a TLS proxy's sign-in page is; and
+	// empty those answered with a 200 and no body.
+	garbled map[string]bool
+	empty   map[string]bool
 	// status, where it's set, answers every request; drop, where it's
 	// set, drops the connection mid-answer; hang, where it's set, answers
 	// none until the test ends, and timeout is how long the client waits.
@@ -392,6 +397,8 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 		missingContext: map[string][]string{},
 		denials:        map[string]denial{},
 		refused:        map[string]string{},
+		garbled:        map[string]bool{},
+		empty:          map[string]bool{},
 		deniedFor:      map[string]bool{},
 		renewed:        "tok-renewed",
 		done:           make(chan struct{}),
@@ -499,25 +506,52 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(f.status)
 		return
 	}
-	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/federation/credentials":
-		f.record("sso:GetRoleCredentials")
-		f.roleCredentials(w, r)
-	case r.Method == http.MethodGet && r.URL.Path == "/assignment/roles":
-		f.record("sso:ListAccountRoles")
-		f.listAccountRoles(w, r)
-	case r.Method == http.MethodPost && r.URL.Path == "/token":
-		f.record("sso-oidc:CreateToken")
-		f.createToken(w)
-	case r.Method == http.MethodPost && r.URL.Path == "/":
-		if err := r.ParseForm(); err != nil {
-			f.t.Errorf("parse form: %v", err)
-			return
-		}
-		f.query(w, r)
-	default:
+	name, ok := f.requestName(r)
+	if !ok {
 		f.t.Errorf("unexpected request %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	f.record(name)
+	switch {
+	case f.garbled[name]:
+		w.Header().Set("Content-Type", "text/html")
+		reply(w, "<html><body>Sign in to the proxy</body></html>")
+	case f.empty[name]:
+		w.WriteHeader(http.StatusOK)
+	case name == "sso:GetRoleCredentials":
+		f.roleCredentials(w, r)
+	case name == "sso:ListAccountRoles":
+		f.listAccountRoles(w, r)
+	case name == "sso-oidc:CreateToken":
+		f.createToken(w)
+	default:
+		f.query(w, r)
+	}
+}
+
+// requestName is the request's service and action, as "sts:AssumeRole",
+// and false for one the fake doesn't serve.
+func (f *fakeAWS) requestName(r *http.Request) (string, bool) {
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/federation/credentials":
+		return "sso:GetRoleCredentials", true
+	case r.Method == http.MethodGet && r.URL.Path == "/assignment/roles":
+		return "sso:ListAccountRoles", true
+	case r.Method == http.MethodPost && r.URL.Path == "/token":
+		return "sso-oidc:CreateToken", true
+	case r.Method != http.MethodPost || r.URL.Path != "/":
+		return "", false
+	}
+	if err := r.ParseForm(); err != nil {
+		f.t.Errorf("parse form: %v", err)
+		return "", false
+	}
+	switch action := r.PostForm.Get("Action"); action {
+	case "GetCallerIdentity", "AssumeRole":
+		return "sts:" + action, true
+	default:
+		return "iam:" + action, true
 	}
 }
 
@@ -647,9 +681,7 @@ func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
 	key := accessKey(r)
 	switch action {
 	case "GetCallerIdentity", "AssumeRole":
-		f.record("sts:" + action)
 	default:
-		f.record("iam:" + action)
 		if code := f.refused["iam:"+action]; code != "" {
 			status := http.StatusBadRequest
 			if code == "AccessDenied" {

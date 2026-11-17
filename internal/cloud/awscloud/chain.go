@@ -26,8 +26,8 @@ type chain struct {
 // base is where a chain's credentials start: static keys, an Identity
 // Center sign-in, or a source terrace doesn't take apart.
 type base struct {
-	// keyID is the static keys' access key ID, empty for any other base.
-	keyID string
+	// keys describes static keys, empty for any other base.
+	keys string
 	// ic is the Identity Center sign-in, nil for any other base.
 	ic *cloud.IdentityCenter
 	// creds are the base's own credentials, nil where terrace can't get
@@ -54,7 +54,7 @@ func (a *AWS) chainOf(sc *awsconfig.SharedConfig, client aws.HTTPClient) chain {
 	var ch chain
 	switch ic := identityCenterOf(root); {
 	case root.Credentials.HasKeys():
-		ch.base = base{keyID: root.Credentials.AccessKeyID, creds: credentials.StaticCredentialsProvider{Value: root.Credentials}}
+		ch.base = base{keys: keysLink(root.Credentials), creds: credentials.StaticCredentialsProvider{Value: root.Credentials}}
 	case ic != nil:
 		ch.base = base{ic: ic}
 		if ic.Complete() {
@@ -67,6 +67,16 @@ func (a *AWS) chainOf(sc *awsconfig.SharedConfig, client aws.HTTPClient) chain {
 		}
 	}
 	return ch
+}
+
+// keysLink describes keys in a chain's links: long-term keys by their ID;
+// temporary keys, which a tool such as aws-vault refreshes hourly, alike,
+// the principal they act as telling them apart.
+func keysLink(c aws.Credentials) string {
+	if c.SessionToken != "" {
+		return "temporary keys"
+	}
+	return "keys " + c.AccessKeyID
 }
 
 // provider is the chain's credentials, each role assumed in turn. A chain
@@ -119,8 +129,8 @@ func (a *AWS) ssoCredentials(ic *cloud.IdentityCenter, client aws.HTTPClient) aw
 func (ch chain) links() []string {
 	var out []string
 	switch b := ch.base; {
-	case b.keyID != "":
-		out = append(out, "keys "+b.keyID)
+	case b.keys != "":
+		out = append(out, b.keys)
 	case b.ic != nil:
 		out = append(out, strings.Join([]string{"sign-in", b.ic.Session, b.ic.StartURL, string(b.ic.AccountID), b.ic.RoleName}, " "))
 	default:

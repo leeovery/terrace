@@ -424,12 +424,98 @@ func TestIdentityWithAWSOutOfReach(t *testing.T) {
 
 func TestIdentityRefusedOutrightIsNotOutOfReach(t *testing.T) {
 	f := newFakeAWS(t)
-	f.status = http.StatusBadRequest
+	f.refusedKeys["AKIDKEYS"] = true
 
 	_, err := f.client(signedInHome(t)).Identity(t.Context(), named("acme-keys"))
 
 	if err == nil || errors.Is(err, cloud.ErrOutOfReach) {
 		t.Errorf("Identity(acme-keys) error = %v, want a refusal, not %v", err, cloud.ErrOutOfReach)
+	}
+}
+
+func TestIdentityOfAnAnswerThatIsntAWSsIsOutOfReach(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(f *fakeAWS)
+	}{
+		{"a garbled 200 from STS, such as a proxy's page", func(f *fakeAWS) { f.garbled["sts:GetCallerIdentity"] = true }},
+		{"a 400 with no body", func(f *fakeAWS) { f.status = http.StatusBadRequest }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			tt.edit(f)
+
+			_, err := f.client(signedInHome(t)).Identity(t.Context(), named("acme-keys"))
+
+			if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrOutOfReach) {
+				t.Errorf("Identity(acme-keys) error = %v, want %v and no sign-out", err, cloud.ErrOutOfReach)
+			}
+		})
+	}
+}
+
+func TestASignInFileThatHoldsNoSignInIsSignedOut(t *testing.T) {
+	tests := []struct {
+		name, content string
+	}{
+		{"empty", ""},
+		{"cut short", `{"accessToken":"tok-acme","expiresAt":"2099-01-01T00:00:00Z"`},
+		{"garbled", "not a sign-in"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			home := newHome(t)
+			writeFile(t, filepath.Join(home, ".aws", "sso", "cache", cacheFile(sessionKey)), tt.content)
+
+			_, err := f.client(home).Identity(t.Context(), named("acme-prod"))
+
+			out, ok := errors.AsType[*cloud.SignedOutError](err)
+			if !ok || !errors.Is(err, cloud.ErrSignedOut) || out.Login != ssoLogin+"acme-prod" {
+				t.Errorf("Identity(acme-prod) error = %v, want signed out, with its login command", err)
+			}
+		})
+	}
+}
+
+func TestARenewalWhoseCacheFileVanishesIsSignedOut(t *testing.T) {
+	f := newFakeAWS(t)
+	home := newHome(t)
+	cacheSignIn(t, home, sessionKey, renewable)
+	f.onRenewal = func() {
+		if err := os.Remove(filepath.Join(home, ".aws", "sso", "cache", cacheFile(sessionKey))); err != nil {
+			t.Errorf("remove the sign-in: %v", err)
+		}
+	}
+
+	_, err := f.client(home).Identity(t.Context(), named("acme-prod"))
+
+	out, ok := errors.AsType[*cloud.SignedOutError](err)
+	if !ok || !errors.Is(err, cloud.ErrSignedOut) || out.Login != ssoLogin+"acme-prod" {
+		t.Errorf("Identity(acme-prod) error = %v, want signed out, with its login command", err)
+	}
+}
+
+func TestARenewalTerraceCantMoveIntoPlaceIsUnwritable(t *testing.T) {
+	f := newFakeAWS(t)
+	home := newHome(t)
+	cacheSignIn(t, home, sessionKey, renewable)
+	f.onRenewal = func() {
+		path := filepath.Join(home, ".aws", "sso", "cache", cacheFile(sessionKey))
+		err := os.Remove(path)
+		if err == nil {
+			err = os.MkdirAll(filepath.Join(path, "in-the-way"), 0o700)
+		}
+		if err != nil {
+			t.Errorf("put a folder in the sign-in's place: %v", err)
+		}
+	}
+
+	_, err := f.client(home).Identity(t.Context(), named("acme-prod"))
+
+	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrUnwritable) {
+		t.Errorf("Identity(acme-prod) error = %v, want %v and no sign-out", err, cloud.ErrUnwritable)
 	}
 }
 
@@ -476,6 +562,10 @@ func TestTheFingerprintChangesWithWhatTheCredentialsResolveTo(t *testing.T) {
 				"role_arn = arn:aws:iam::111122223333:role/Deployer\nsource_profile = acme-prod",
 				"role_arn = arn:aws:iam::111122223333:role/Hop\nsource_profile = acme-prod", 1))
 		}},
+		{"the profile's region changes", "acme-keys", func(f *fakeAWS, home string) {
+			writeFile(f.t, filepath.Join(home, ".aws", "config"), strings.Replace(testConfig,
+				"[profile acme-keys]\nregion = eu-west-2", "[profile acme-keys]\nregion = us-east-1", 1))
+		}},
 		{"the keys are replaced", "acme-keys", func(f *fakeAWS, home string) {
 			f.callers["AKIDOTHER"] = f.callers["AKIDKEYS"]
 			writeFile(f.t, filepath.Join(home, ".aws", "credentials"), strings.Replace(testCredentials, "AKIDKEYS", "AKIDOTHER", 1))
@@ -513,51 +603,54 @@ func TestTheFingerprintChangesWithWhatTheCredentialsResolveTo(t *testing.T) {
 	}
 }
 
-func TestTheFingerprintSurvivesWhatKeepsTheSignInFile(t *testing.T) {
-	tests := []struct {
-		name   string
-		change func(f *fakeAWS, home string)
-	}{
-		{"a renewal, which rewrites the sign-in's tokens", func(f *fakeAWS, home string) {
-			if _, err := f.client(home).Identity(f.t.Context(), named("acme-prod")); err != nil {
-				f.t.Fatal(err)
-			}
-			if !slices.Contains(f.requests(), "sso-oidc:CreateToken") {
-				f.t.Fatalf("Identity(acme-prod) sent %v, want a renewal", f.requests())
-			}
-		}},
-		{"signing in again to the same file, seen once the day's answer ages out", func(f *fakeAWS, home string) {
-			cacheSignIn(f.t, home, sessionKey, signedIn("tok-acme-again"))
-		}},
+func TestTheFingerprintSurvivesARenewal(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	cacheSignIn(t, home, sessionKey, renewable)
+	before := fingerprintOf(t, f, home, "acme-keys")
+	if _, err := f.client(home).Identity(t.Context(), named("acme-prod")); err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFakeAWS(t)
-			home := signedInHome(t)
-			cacheSignIn(t, home, sessionKey, renewable)
-			before := fingerprintOf(t, f, home, "acme-keys")
+	if !slices.Contains(f.requests(), "sso-oidc:CreateToken") {
+		t.Fatalf("Identity(acme-prod) sent %v, want a renewal", f.requests())
+	}
 
-			tt.change(f, home)
+	if after := fingerprintOf(t, f, home, "acme-keys"); after != before {
+		t.Errorf("Identity(acme-keys) fingerprint changed with a renewal: %s, then %s", before, after)
+	}
+}
 
-			if after := fingerprintOf(t, f, home, "acme-keys"); after != before {
-				t.Errorf("Identity(acme-keys) fingerprint changed: %s, then %s", before, after)
-			}
-		})
+// TestTheFingerprintSurvivesSigningInAgainToTheSameFile pins the day's lag
+// the docs name: a sign-in made again to the same file is seen once the
+// day's answer ages out.
+func TestTheFingerprintSurvivesSigningInAgainToTheSameFile(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	before := fingerprintOf(t, f, home, "acme-keys")
+
+	cacheSignIn(t, home, sessionKey, signedIn("tok-acme-again"))
+
+	if after := fingerprintOf(t, f, home, "acme-keys"); after != before {
+		t.Errorf("Identity(acme-keys) fingerprint changed with a sign-in to the same file: %s, then %s", before, after)
 	}
 }
 
 func TestLastingDropsAnAssumedRolesSessionAlone(t *testing.T) {
 	tests := []struct {
+		name      string
 		arn, want cloud.ARN
 	}{
-		{"arn:aws:sts::111122223333:assumed-role/Deployer/run-1", "arn:aws:sts::111122223333:assumed-role/Deployer"},
-		{"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee", "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee"},
-		{"arn:aws:iam::111122223333:role/ci/Deployer", "arn:aws:iam::111122223333:role/ci/Deployer"},
-		{"arn:aws:iam::111122223333:role/ci/Builder", "arn:aws:iam::111122223333:role/ci/Builder"},
-		{"arn:aws:iam::111122223333:user/ci/deployer", "arn:aws:iam::111122223333:user/ci/deployer"},
+		{"a role's session, which a role assumed afresh names anew",
+			"arn:aws:sts::111122223333:assumed-role/Deployer/run-1", "arn:aws:sts::111122223333:assumed-role/Deployer"},
+		{"another role's, which keeps its role's name",
+			"arn:aws:sts::111122223333:assumed-role/Builder/run-1", "arn:aws:sts::111122223333:assumed-role/Builder"},
+		{"a permission set's session, which names the user",
+			"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee",
+			"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee"},
+		{"a user", "arn:aws:iam::111122223333:user/ci/deployer", "arn:aws:iam::111122223333:user/ci/deployer"},
 	}
 	for _, tt := range tests {
-		t.Run(string(tt.arn), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			if got := lasting(tt.arn); got != tt.want {
 				t.Errorf("lasting(%s) = %s, want %s", tt.arn, got, tt.want)
 			}

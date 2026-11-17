@@ -1,8 +1,13 @@
 package awscloud
 
 import (
+	"context"
+	"crypto/tls"
+	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +15,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
@@ -185,6 +193,81 @@ func TestTheEnvironmentRunsTheCredentialProcessItNames(t *testing.T) {
 
 	if err != nil || got.ARN != builderARN {
 		t.Errorf("Identity(environment) = %+v, %v, want the process's user", got, err)
+	}
+}
+
+func TestTheEnvironmentsKeysAreInTheFingerprintWhereTheyreLongTerm(t *testing.T) {
+	tests := []struct {
+		name         string
+		sessionToken string
+		wantSame     bool
+	}{
+		{"temporary keys refreshed, as aws-vault does", "session", true},
+		{"long-term keys replaced", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			f.callers["AKIDENV1"] = "arn:aws:sts::777788889999:assumed-role/Deployer/ci"
+			f.callers["AKIDENV2"] = f.callers["AKIDENV1"]
+			a := f.client(t.TempDir())
+			useEnvironment(t, "AKIDENV1")
+			if tt.sessionToken != "" {
+				t.Setenv("AWS_SESSION_TOKEN", tt.sessionToken)
+			}
+			first, err := a.Identity(t.Context(), environment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			useEnvironment(t, "AKIDENV2")
+
+			then, err := a.Identity(t.Context(), environment)
+
+			if err != nil || (then.Fingerprint == first.Fingerprint) != tt.wantSame {
+				t.Errorf("Identity(environment) fingerprint = %s, then %s, %v; want the same: %t", first.Fingerprint, then.Fingerprint, err, tt.wantSame)
+			}
+		})
+	}
+}
+
+// TestTheEnvironmentsProfileTrustsItsOwnCABundle sends every call over
+// TLS to a server whose certificate the profile's ca_bundle alone
+// trusts, so terrace's own calls succeed only on the client the SDK gave
+// that bundle.
+func TestTheEnvironmentsProfileTrustsItsOwnCABundle(t *testing.T) {
+	f := newFakeAWS(t)
+	srv := httptest.NewTLSServer(f)
+	t.Cleanup(srv.Close)
+	bundle := filepath.Join(t.TempDir(), "ca.pem")
+	writeFile(t, bundle, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})))
+	home := signedInHome(t)
+	other := renewable
+	other.AccessToken = "tok-legacy-old"
+	cacheSignIn(t, home, legacyKey, other)
+	writeFile(t, filepath.Join(home, ".aws", "config"),
+		strings.Replace(testConfig, "[profile acme-prod]\n", "[profile acme-prod]\nca_bundle = "+bundle+"\n", 1))
+	useEnvironmentProfile(t, home, "acme-prod")
+	a := f.client(home)
+	a.client = func(string) (aws.HTTPClient, error) {
+		return awshttp.NewBuildableClient().WithTransportOptions(func(tr *http.Transport) {
+			tr.Proxy = nil
+			tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+			}
+			tr.TLSClientConfig = &tls.Config{ServerName: "example.com", MinVersion: tls.VersionTLS12}
+		}), nil
+	}
+
+	_, err := a.WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: environment})
+
+	if err != nil {
+		t.Fatalf("WriteAccess(environment) error = %v", err)
+	}
+	for _, call := range []string{"sso:ListAccountRoles", "sso-oidc:CreateToken"} {
+		if !slices.Contains(f.requests(), call) {
+			t.Errorf("WriteAccess(environment) sent %v, want %s among them", f.requests(), call)
+		}
 	}
 }
 

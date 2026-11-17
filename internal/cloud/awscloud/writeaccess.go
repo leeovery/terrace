@@ -13,7 +13,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/aws/aws-sdk-go-v2/service/sso"
-	"github.com/aws/smithy-go"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
@@ -225,7 +224,11 @@ func (s *signIn) role(ctx context.Context, name string, session cloud.ARN, t *ta
 	if err != nil {
 		return principal{}, false, s.cannotAsk(ctx, actionGetRole, err, t)
 	}
-	return principal{name: name, arn: cloud.ARN(aws.ToString(out.Role.Arn))}, true, nil
+	if out.Role == nil || out.Role.Arn == nil {
+		t.cannotTell(cloud.UncheckedPrincipal, string(session))
+		return principal{}, false, nil
+	}
+	return principal{name: name, arn: cloud.ARN(*out.Role.Arn)}, true, nil
 }
 
 // permissionSetOf is the permission set whose role is called name, and
@@ -244,7 +247,8 @@ func permissionSetOf(name string) (string, bool) {
 // in acct, each once. A sign-in renewed is asked with its new token; one
 // whose renewal is refused, or the portal no longer accepts, has ended and
 // reaches none. A sign-in, or the folder of them, terrace can't read, renew
-// into its file or ask is noted in t.
+// into its file or ask is noted in t; AWS out of reach for one is an error
+// that names its file, never the credentials asked about.
 func (s *signIn) permissionSets(ctx context.Context, acct account.ID, t *tally) ([]string, error) {
 	cached, err := s.aws.cachedSignIns()
 	if err != nil {
@@ -262,15 +266,15 @@ func (s *signIn) permissionSets(ctx context.Context, acct account.ID, t *tally) 
 		}
 		token, ok, err := s.liveToken(ctx, c, region)
 		switch {
-		case errors.Is(err, cloud.ErrUnwritable):
+		case err != nil && (ctx.Err() != nil || errors.Is(err, cloud.ErrOutOfReach)):
+			return nil, s.signInFailed(c, err)
+		case err != nil:
 			t.cannotTell(cloud.UncheckedSignIn, filepath.Base(c.path))
 			continue
-		case err != nil:
-			return nil, err
 		case !ok:
 			continue
 		}
-		reached, err := s.reachedSets(ctx, acct, region, token, t)
+		reached, err := s.reachedSets(ctx, c, acct, token, t)
 		if err != nil {
 			return nil, err
 		}
@@ -296,40 +300,46 @@ func (s *signIn) regionOf(c cachedSignIn) cloud.Region {
 }
 
 // liveToken is c's access token, renewed where it has expired, and false
-// where the renewal was refused.
+// where the renewal was refused or the sign-in is gone.
 func (s *signIn) liveToken(ctx context.Context, c cachedSignIn, region cloud.Region) (secret, bool, error) {
 	if s.aws.cfg.Now().Before(c.token.ExpiresAt) {
 		return c.token.AccessToken, true, nil
 	}
 	token, err := s.aws.renew(ctx, c.path, region, s.http)
-	if _, ended := errors.AsType[*expiredError](err); ended {
+	if errors.Is(err, cloud.ErrExpired) || errors.Is(err, cloud.ErrSignedOut) {
 		return secret{}, false, nil
 	}
 	return token, err == nil, err
 }
 
-// reachedSets are the permission sets the sign-in of token reaches in acct.
-// Asked first, the portal's not accepting the token is a sign-in that has
-// ended, and its not knowing the account one that reaches none there;
-// asked of a later page, any refusal is a list terrace couldn't finish,
-// noted in t, the sets already read still counted.
-func (s *signIn) reachedSets(ctx context.Context, acct account.ID, region cloud.Region, token secret, t *tally) ([]string, error) {
+// signInFailed is err, from asking about the cached sign-in c, as an error
+// that names c's file rather than the credentials asked about.
+func (s *signIn) signInFailed(c cachedSignIn, err error) error {
+	return fmt.Errorf("write-access check for %s: sign-in %s: %w", s.creds, filepath.Base(c.path), err)
+}
+
+// reachedSets are the permission sets the cached sign-in c, of token,
+// reaches in acct. Asked first, the portal's not accepting the token is a
+// sign-in that has ended, and its not knowing the account one that
+// reaches none there. Any other failure but AWS out of reach is a list
+// terrace couldn't finish, noted in t by c's file, the sets already read
+// still counted.
+func (s *signIn) reachedSets(ctx context.Context, c cachedSignIn, acct account.ID, token secret, t *tally) ([]string, error) {
 	var sets []string
-	pages := sso.NewListAccountRolesPaginator(s.aws.ssoClient(region, s.http), &sso.ListAccountRolesInput{
+	pages := sso.NewListAccountRolesPaginator(s.aws.ssoClient(s.regionOf(c), s.http), &sso.ListAccountRolesInput{
 		AccessToken: aws.String(token.reveal()),
 		AccountId:   aws.String(string(acct)),
 	})
 	for first := true; pages.HasMorePages(); first = false {
 		page, err := pages.NextPage(ctx)
-		_, fromAWS := errors.AsType[smithy.APIError](err)
 		switch {
 		case err == nil:
+		case failed(ctx, err) != nil:
+			return nil, s.signInFailed(c, failed(ctx, err))
 		case first && hasCode(err, "UnauthorizedException", "ResourceNotFoundException"):
 			return nil, nil
-		case first, !fromAWS, failed(ctx, err) != nil:
-			return nil, s.cannotAsk(ctx, actionListAccountRoles, err, t)
 		default:
-			t.cannotTell(cloud.UncheckedSignIn, actionListAccountRoles+": "+codeOf(err))
+			t.cannotTell(cloud.UncheckedSignIn, filepath.Base(c.path)+": "+actionListAccountRoles+": "+codeOf(err))
 			return sets, nil
 		}
 		for _, role := range page.RoleList {
@@ -422,14 +432,17 @@ func (s *signIn) contexts() [][]iamtypes.ContextEntry {
 
 // ask runs in through the simulator, every page, calling allowed for a
 // decision that allows and noting in t a denial that turns on context the
-// simulator wasn't given.
+// simulator wasn't given, or an answer with fewer results than actions
+// asked about.
 func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, t *tally, allowed func()) error {
 	pages := iam.NewSimulatePrincipalPolicyPaginator(s.iam, in)
+	results := 0
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
 		if err != nil {
 			return s.cannotAsk(ctx, actionSimulate, err, t)
 		}
+		results += len(page.EvaluationResults)
 		for _, r := range page.EvaluationResults {
 			if r.EvalDecision == iamtypes.PolicyEvaluationDecisionTypeAllowed {
 				allowed()
@@ -439,6 +452,9 @@ func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, 
 				t.cannotTell(cloud.UncheckedMissingContext, missing)
 			}
 		}
+	}
+	if results < len(in.ActionNames) {
+		t.cannotTell(cloud.UncheckedDenied, "an incomplete answer")
 	}
 	return nil
 }
@@ -460,9 +476,8 @@ func (s *signIn) cannotAsk(ctx context.Context, action string, err error, t *tal
 	if out := failed(ctx, err); out != nil {
 		return fmt.Errorf("write-access check for %s: %w", s.creds, out)
 	}
-	_, fromAWS := errors.AsType[smithy.APIError](err)
 	switch {
-	case !fromAWS, hasCode(err, "UnauthorizedException", "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId"):
+	case originOf(err) != answered, hasCode(err, "UnauthorizedException", "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId"):
 		return s.refused(ctx, err)
 	case hasCode(err, "AccessDenied", "AccessDeniedException"):
 		t.cannotTell(cloud.UncheckedDenied, action)

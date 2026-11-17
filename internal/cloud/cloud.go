@@ -21,14 +21,16 @@
 // holds an accessToken, whichever tool cached it. It answers yes where any
 // is allowed one; no where every one it asked about was denied; and
 // couldn't tell, with its reason, where:
-//   - a decision turns on context the simulator wasn't given, as a Deny
-//     with a condition usually does, or AWS refused a question
+//   - a decision turns on context the simulator wasn't given, as an Allow
+//     with a condition does, or AWS refused a question or gave an
+//     incomplete answer
 //   - the principal the chain starts from is unknown
 //   - a principal wasn't found, or is one the simulator can't be asked
 //     about, or there is no principal at all
 //   - a permission set has no role in the account
-//   - a sign-in, or the folder of them, can't be read, a sign-in names no
-//     region, or the sign-in of the credentials' own set reaches none
+//   - a sign-in, or the folder of them, can't be read, a sign-in renewed
+//     into a file terrace can't write, a sign-in names no region, or the
+//     sign-in of the credentials' own set reaches none
 //   - a list of permission sets was cut short
 //
 // It doesn't see:
@@ -36,7 +38,9 @@
 //     and roles the everyday principals may assume beyond their own chain
 //   - role trust policies, and resource-based policies generally
 //   - grants scoped to particular resources, and Deny statements scoped
-//     with NotResource
+//     with NotResource or conditions; the simulator treats a condition on
+//     a key it isn't given as not matching, so a conditional Deny beside an
+//     Allow over-reports yes
 //   - destructive actions beyond the few it asks about, such as deleting
 //     S3 objects or table items, or terminating instances
 //   - escalation through IAM or service roles (PassRole, Lambda, SSM,
@@ -47,8 +51,9 @@
 //     beyond ~/.aws/sso/cache
 //   - the environment's own credentials, where the tier names a profile
 //   - a change after its answer: Daily keeps an answer up to a day, so a
-//     set assigned, or a sign-in made as another user to the same cached
-//     file, goes unseen until the next check
+//     set assigned, or a sign-in that renews itself once its session has
+//     ended or someone signs in again to the same file, goes unseen until
+//     the next check
 //   - Daily's own file, which the agent can write without Setup 2
 package cloud
 
@@ -172,13 +177,14 @@ type Identity struct {
 	// credentials ends, zero where that can't be known: for credentials of
 	// no sign-in, and for a sign-in that renews its own access token.
 	SignedInUntil time.Time
-	// Fingerprint is what the credentials resolve to, link by link, and the
-	// sign-ins cached beside them, by what survives a renewal. It changes
-	// when the profile is edited, another user signs in to its own
-	// sign-in, or a sign-in is cached or ends, so an answer kept for one is
-	// never given for another. Another user signing in to a sign-in cached
-	// beside it, to the same file, doesn't change it: that is seen once the
-	// day's answer ages out.
+	// Fingerprint is what the credentials resolve to, link by link, the
+	// region the check simulates in, and the sign-ins cached beside them,
+	// by what survives a renewal. It changes when the profile is edited,
+	// another user signs in to its own sign-in, a sign-in is cached, or one
+	// that can't renew itself ends, so an answer kept for one is never
+	// given for another. A sign-in that renews itself, once its session has
+	// ended or someone signs in again to the same file, doesn't change it:
+	// that is seen once the day's answer ages out.
 	Fingerprint string
 }
 

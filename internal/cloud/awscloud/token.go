@@ -120,11 +120,11 @@ func (a *AWS) ssoToken(ctx context.Context, ic *cloud.IdentityCenter, client aws
 }
 
 // renew renews the sign-in cached at path, through region's OIDC service,
-// and caches the new access token there: a cache it can't write is
-// cloud.ErrUnwritable, wrapped. A renewal the service refuses is
-// an *expiredError with no end known, unless the file, read again, holds
-// an access token another renewal cached a moment earlier: the refresh
-// token terrace sent may be the one that renewal spent.
+// and caches the new access token there: a local file failing is sorted by
+// cacheFileError. A renewal the service refuses is an *expiredError with
+// no end known, unless the file, read again, holds an access token another
+// renewal cached a moment earlier: the refresh token terrace sent may be
+// the one that renewal spent.
 func (a *AWS) renew(ctx context.Context, path string, region cloud.Region, client aws.HTTPClient) (secret, error) {
 	tok, err := ssocreds.NewSSOTokenProvider(a.oidcClient(region, client), path).RetrieveBearerToken(ctx)
 	if err == nil {
@@ -133,8 +133,8 @@ func (a *AWS) renew(ctx context.Context, path string, region cloud.Region, clien
 	if out := failed(ctx, err); out != nil {
 		return secret{}, fmt.Errorf("renew sign-in: %w", out)
 	}
-	if file, ok := errors.AsType[*fs.PathError](err); ok {
-		return secret{}, fmt.Errorf("%w: %w", cloud.ErrUnwritable, file)
+	if local := cacheFileError(path, err); local != nil {
+		return secret{}, local
 	}
 	if again, readErr := readTokenFile(path); readErr == nil && a.cfg.Now().Before(again.ExpiresAt) {
 		return again.AccessToken, nil

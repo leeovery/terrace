@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
@@ -147,7 +148,7 @@ func TestWriteAccessIsYesNoOrUnknown(t *testing.T) {
 		{"the portal refusing a later page of permission sets", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
 			f.reach["tok-legacy"] = map[account.ID][]string{stagingID: {"ReadOnly", "Write"}}
 			f.pageSize, f.revokeAt = 1, "1"
-		}, unknown(cloud.UncheckedSignIn, "sso:ListAccountRoles: UnauthorizedException")},
+		}, unknown(cloud.UncheckedSignIn, cacheFile(legacyKey)+": sso:ListAccountRoles: UnauthorizedException")},
 		{"the portal refusing a later page, after a set that can delete", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
 			stagingWrite(f, "tok-legacy")
 			f.pageSize, f.revokeAt = 1, "1"
@@ -169,6 +170,14 @@ func TestWriteAccessIsYesNoOrUnknown(t *testing.T) {
 			unknown(cloud.UncheckedDenied, "iam:ListRoles")},
 		{"AWS denies the policy simulator", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.refused["iam:SimulatePrincipalPolicy"] = "AccessDenied" },
 			unknown(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy")},
+		{"an empty 200 from the simulator, for a set that can delete", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			f.deleters[applyRole] = true
+			f.empty["iam:SimulatePrincipalPolicy"] = true
+		}, unknown(cloud.UncheckedDenied, "an incomplete answer")},
+		{"an empty 200 from IAM for the role the keys act as", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
+			f.callers["AKIDKEYS"] = "arn:aws:sts::444455556666:assumed-role/Deployer/ci"
+			f.empty["iam:GetRole"] = true
+		}, unknown(cloud.UncheckedPrincipal, "arn:aws:sts::444455556666:assumed-role/Deployer/ci")},
 		{"AWS refuses a question with an error the check doesn't list", "acme-prod", prodID, func(f *fakeAWS, _ string) {
 			f.refused["iam:SimulatePrincipalPolicy"] = "InvalidInput"
 		}, unknown(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy: InvalidInput")},
@@ -354,6 +363,18 @@ func TestWriteAccessOfASignedOutProfile(t *testing.T) {
 	}
 }
 
+func TestAGarbledAnswerForACachedSignInNamesItsFile(t *testing.T) {
+	f := newFakeAWS(t)
+	f.garbled["sso:ListAccountRoles"] = true
+
+	_, err := f.client(signedInHome(t)).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: stagingID, Credentials: named("acme-keys")})
+
+	_, signedOut := errors.AsType[*cloud.SignedOutError](err)
+	if signedOut || !errors.Is(err, cloud.ErrOutOfReach) || err == nil || !strings.Contains(err.Error(), ".json") {
+		t.Errorf("WriteAccess(acme-keys) error = %v, want %v naming the sign-in's file, and no sign-out", err, cloud.ErrOutOfReach)
+	}
+}
+
 func TestWriteAccessWithAWSOutOfReachIsNoAnswer(t *testing.T) {
 	tests := []struct {
 		name string
@@ -361,6 +382,7 @@ func TestWriteAccessWithAWSOutOfReachIsNoAnswer(t *testing.T) {
 	}{
 		{"AWS failing", func(f *fakeAWS) { f.status = http.StatusServiceUnavailable }},
 		{"a connection dropped mid-answer", func(f *fakeAWS) { f.drop = true }},
+		{"a garbled 200 from the simulator", func(f *fakeAWS) { f.garbled["iam:SimulatePrincipalPolicy"] = true }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

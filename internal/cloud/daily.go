@@ -27,9 +27,11 @@ const answersFile = "write-access.json"
 //
 // An answer is kept by the account and the credentials' fingerprint, which
 // costs an Identity call to find: a profile edited, another user signed in
-// to it, or a sign-in cached or ended is asked again, never given another's
-// answer, and a renewal isn't. Credentials with no fingerprint are asked
-// every time.
+// to it, a sign-in cached, or one that can't renew itself ending is asked
+// again, never given another's answer, and a renewal isn't. A sign-in that
+// renews itself, once its session has ended or someone signs in again to
+// the same file, goes unseen until the day's answer ages out. Credentials
+// with no fingerprint are asked every time.
 type Daily struct {
 	Cloud
 	dir string

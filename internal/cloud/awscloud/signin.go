@@ -132,7 +132,7 @@ func (a *AWS) environmentChain(cfg aws.Config, client aws.HTTPClient) (chain, *c
 	env, shared := configSources(cfg)
 	switch {
 	case env.Credentials.HasKeys():
-		return chain{base: base{keyID: env.Credentials.AccessKeyID, creds: cfg.Credentials}}, nil
+		return chain{base: base{keys: keysLink(env.Credentials), creds: cfg.Credentials}}, nil
 	case env.WebIdentityTokenFilePath != "" || shared == nil:
 		return chain{base: base{creds: cfg.Credentials}}, nil
 	}
@@ -165,7 +165,7 @@ func configSources(cfg aws.Config) (awsconfig.EnvConfig, *awsconfig.SharedConfig
 // sign-in's own state says whether it has ended.
 func (a *AWS) environmentRefused(ctx context.Context, s *signIn, err error) error {
 	if fromInstanceMetadata(err) {
-		return &cloud.SignedOutError{Credentials: s.creds, Err: translate(cloud.ErrNoCredentials, err)}
+		return &cloud.SignedOutError{Credentials: s.creds, Err: fmt.Errorf("%w: no credentials found in the environment", cloud.ErrNoCredentials)}
 	}
 	if out := failed(ctx, err); out != nil {
 		return fmt.Errorf("%s: %w", s.creds, out)
@@ -236,17 +236,25 @@ func (s *signIn) whoAmI(ctx context.Context, client *sts.Client) (caller, error)
 	if err != nil {
 		return caller{}, s.refused(ctx, err)
 	}
-	return caller{arn: cloud.ARN(aws.ToString(out.Arn)), account: account.ID(aws.ToString(out.Account))}, nil
+	if out.Arn == nil || out.Account == nil {
+		return caller{}, fmt.Errorf("%s: %w: STS named no principal", s.creds, cloud.ErrOutOfReach)
+	}
+	return caller{arn: cloud.ARN(*out.Arn), account: account.ID(*out.Account)}, nil
 }
 
+// fingerprintVersion is the form of the fingerprint: a new one gives
+// every answer kept in an older form a new key, so it's asked again.
+const fingerprintVersion = "v3"
+
 // fingerprint is r's, with the sign-ins cached beside the credentials: the
-// chain link by link, the principal its base acts as, and each live
-// sign-in, by its key.
+// chain link by link, the principal its base acts as, the region the check
+// simulates in, and each live sign-in, by its key.
 func (s *signIn) fingerprint(r resolved, cached signInCacheView) string {
-	parts := append([]string{s.creds.String()}, s.chain.links()...)
+	parts := append([]string{fingerprintVersion, s.creds.String()}, s.chain.links()...)
 	if r.baseKnown {
 		parts = append(parts, "acts as "+string(lasting(r.base.arn)))
 	}
+	parts = append(parts, "region "+string(s.region))
 	return fingerprint(append(parts, cached.keys()...))
 }
 
