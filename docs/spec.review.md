@@ -1,0 +1,533 @@
+# Review record: terrace: build spec
+
+As of 2026-11-17: 57 of 500 lines approved explicitly, 315 assessed by Claude and not ticked, 0 with an open conversation, 128 passed without review.
+
+A line ticked is the person's explicit approval. A line Claude assessed is Claude's approval, from a fresh pass, which the person let stand. A line not reviewed is carried through implicitly: it stands, but nobody has said yes to it.
+
+## Approved explicitly
+
+- 1.1.1 – 1.1.4
+- 1.3.4
+- 2.1.2 – 2.1.3
+- 2.3.2
+- 2.3.4
+- 2.3.7 – 2.3.9
+- 2.3.11
+- 2.3.13 – 2.3.20
+- 2.4.4 – 2.4.6
+- 2.5.5 – 2.5.6
+- 4.1.2
+- 4.1.7
+- 4.2.3
+- 6.1.2 – 6.1.3
+- 10.S2
+- 11.1.8 – 11.1.10
+- 12.1.5
+- 12.1.7 – 12.1.9
+- 13.1.1 – 13.6.2
+
+## Assessed by Claude, not ticked
+
+- 1.1.5: restates decision 2
+- 1.1.6: restates decisions 7 and 32
+- 1.1.7: restates decision 10 and design §3's strict-by-default
+- 1.1.8: restates design §3, the tools' own words
+- 1.1.9: restates design §3 and §8, impact not output
+- 1.1.10: restates decision 46, never logging in
+- 1.2.1: restates decision 15 and design §2
+- 1.2.2: restates decision 5
+- 1.2.3: restates decision 8 and CLAUDE.md's naming rule
+- 1.2.4: restates CLAUDE.md; demo world per round3 README
+- 1.3.1: restates decisions 14 and 16
+- 1.3.2: restates decision 21: Identity Center first, other setups are adapters
+- 1.3.3: restates decision 46 on tool versions
+- 1.3.5: restates decisions 41 and 42
+- 1.4.1: restates decision 17
+- 1.4.2: restates decision 18
+- 1.4.3: restates decision 19's dropped housekeeping menus
+- 1.4.4: restates decision 19: import, moved and removed blocks
+- 1.4.5: restates decision 19's dropped deploy and name echo
+- 1.4.6: restates decision 42, queueing considered and rejected
+- 1.4.7: restates decision 26 and terminal-ui's Out of scope
+- 1.4.8: restates decisions 21 and 30
+- 1.4.9: restates design §6 and decisions 20, 21
+- 1.S1: follows decision 10's zero-config rules
+- 1.S2: follows decision 46; 1.0 is below any proposed minimum
+- 1.S3: follows 1.3.1 and 2.6.5
+- 2.1.1: restates decision 9 and design §5, walking up like git
+- 2.1.4: follows decisions 41, 42: cross-worktree overlap needs root-relative identity
+- 2.2.1: restates decision 10
+- 2.2.2: restates decision 10
+- 2.2.3: restates decision 10 and design §5
+- 2.2.4: restates design §5's zero-config paragraph
+- 2.3.1: restates decision 9, Lee's call on file name and format
+- 2.3.3: restates decision 9's default block
+- 2.3.5: restates decision 9, first match wins
+- 2.3.6: restates decision 9 and design §5
+- 2.3.10: restates decision 12's expiry
+- 2.3.12: restates decision 21
+- 2.4.1: restates decision 9 and design §5
+- 2.4.2: follows decision 20 and design §5's production tier (destroy never)
+- 2.4.3: follows decision 9's strictest-across-units rule
+- 2.5.1: restates design §6's two layers
+- 2.5.2: restates design §5 rule 5 and decision 9
+- 2.5.3: restates design §6's pre-flight with a clear message
+- 2.5.4: restates design §6: the pre-flight is optional
+- 2.6.1: restates decision 7 and design §4.2
+- 2.6.2: restates decision 16 and design §4.4
+- 2.6.3: restates decision 19's flags
+- 2.6.4: restates terminal-ui's summary on excluded units
+- 2.6.5: follows 2.6.1: nothing to run
+- 2.6.6: restates decision 16 and design §4.3
+- 2.6.7: Engineering left to the builder; runs always discover fresh, keeping tiers strict (1.1.7).
+- 2.7.1: restates decision 32
+- 2.7.2: restates decision 32
+- 2.7.3: restates terminal-ui's Per command on --with-deps
+- 2.S1: follows 2.3.6 and 2.4.1
+- 2.S2: follows 2.3.5
+- 2.S3: follows 2.4.1
+- 2.S6: follows 2.5.3
+- 2.S8: follows 2.4.2 and decision 20
+- 2.S9: follows 2.6.2
+- 2.S10: follows 2.7.1
+- 3.1.2: restates decision 17
+- 3.1.3: restates terminal-ui's Scope and Per command
+- 3.1.4: restates decisions 19 and 34
+- 3.1.5: restates decisions 12 and 19
+- 3.1.6: restates decisions 19 and 20
+- 3.1.7: follows terminal-ui: output is a list, no code in its header
+- 3.1.8: restates decision 33 and terminal-ui's watch
+- 3.1.10: restates decisions 17 and 20
+- 3.1.11: restates decision 22's drill-down
+- 3.1.12: restates decision 39 and terminal-ui's lists
+- 3.1.13: restates decision 22
+- 3.1.14: restates decision 20
+- 3.1.15: restates decision 39
+- 3.1.16: restates decisions 19 and 30
+- 3.2.1: restates decision 19
+- 3.2.2: restates decision 19
+- 3.2.3: restates decision 19
+- 3.2.5: follows terminal-ui's Per command --json column
+- 3.3.1: restates terminal-ui's Scope
+- 3.3.2: restates terminal-ui's Scope on questions
+- 3.3.3: restates terminal-ui's Scope on machine output
+- 3.3.4: restates decision 17
+- 3.4.2: restates terminal-ui's Scope and decisions 17, 22
+- 3.4.5: restates decision 37
+- 3.5.7: restates terminal-ui's Scope
+- 4.1.1: Orders decision 19's start with decision 42's overlap and 46's version checks.
+- 4.1.3: Restates decision 43 word for word.
+- 4.1.4: Restates decision 43; codes expire with 30-day records.
+- 4.1.5: Restates decisions 17 and 19.
+- 4.1.6: Restates decisions 17 and 19: live in a terminal, code at once with --json.
+- 4.1.8: Restates decision 46.
+- 4.1.9: Engineering only; visible behaviour is fixed by 4.1.5 and 4.6.6.
+- 4.2.1: Restates decision 42.
+- 4.2.2: Restates decision 42 word for word.
+- 4.2.4: Restates decision 42.
+- 4.2.6: Restates decision 42.
+- 4.2.7: Engineering only, bounded by the no-double-pass condition.
+- 4.3.1: Restates decisions 12 and 34 and design §7.
+- 4.3.2: Follows from decision 12: OpenTofu saves a destroy plan only with -destroy.
+- 4.3.3: Restates decision 12 and terminal-ui apply-free behaviour.
+- 4.3.4: Restates decision 3 and design §4.2.
+- 4.3.5: Restates decision 12 and design §7.
+- 4.3.6: Restates decision 12 and design §7.
+- 4.3.8: Follows from 4.3.6 and dependency order: a waiting unit's outputs may change.
+- 4.3.9: Restates decision 34 and terminal-ui 'The close'.
+- 4.4.1: Restates decision 19.
+- 4.4.2: Restates decision 20.
+- 4.4.3: Restates decision 20, with reject from decision 38's keys.
+- 4.4.4: Restates terminal-ui's expired close and decision 41's deletion.
+- 4.4.8: The one consistent rule for concurrent answers; fits 5.2.3.
+- 4.5.1: Restates decision 12 and design §7.
+- 4.5.2: Restates decision 12.
+- 4.5.4: Restates decisions 12 and 28.
+- 4.5.5: Follows from terminal-ui's round 2 summary line and decision 20's per-plan level.
+- 4.5.6: Follows from decision 34: a plan with no changes asks nothing.
+- 4.6.1: Restates design §8 and terminal-ui 'Failure'.
+- 4.6.2: Restates terminal-ui 'Failure'.
+- 4.6.3: Restates terminal-ui 'Failure'.
+- 4.6.4: Restates terminal-ui's close after a failure.
+- 4.6.5: Restates terminal-ui 'Next' after a failure.
+- 4.7.1: Restates decision 34.
+- 4.7.2: Restates decision 34 word for word.
+- 4.7.3: Restates decision 34.
+- 4.7.4: Follows from 4.7.3: the offer's approval is the tier's, here none.
+- 4.7.5: Restates decision 34.
+- 4.7.6: Restates decision 34.
+- 4.7.8: Restates decision 34 and terminal-ui 'Per command'.
+- 4.8.1: Restates decisions 19 and 38 and terminal-ui 'Questions'.
+- 4.8.2: Restates decision 39 word for word.
+- 4.8.3: Follows from 4.8.2: with nothing running, there's nothing to wait for.
+- 4.8.4: Restates terminal-ui's cancelled close.
+- 4.8.5: Restates decision 39.
+- 4.8.6: Restates decision 40.
+- 4.8.7: Restates terminal-ui 'The live region'.
+- 4.8.8: Restates design §4.7's cancel row: the agent's is the same.
+- 4.9.1: Matches terminal-ui 'The close': every ending has next, bar the no-change plan.
+- 4.9.2: Restates decision 37.
+- 4.9.3: Restates decision 19.
+- 4.S1: Proves 4.2.2, straight from decision 42.
+- 4.S2: Proves 4.2.4, from decision 42.
+- 4.S3: Proves 4.2.4, from decision 42.
+- 4.S4: Proves decisions 41 and 42 across worktrees.
+- 4.S6: Proves decisions 12 and 28's rounds.
+- 4.S8: Proves terminal-ui's expired close and decision 41.
+- 4.S11: Proves 4.7.4 and 4.7.5, from decision 34.
+- 4.S12: Proves decision 34's offer in watch.
+- 4.S14: Proves decision 39 and terminal-ui's cancel close.
+- 4.S15: Proves derivation 4.8.3 and design §4.7's cancel for the agent, seen in watch.
+- 4.S16: Proves decision 19 and terminal-ui's watch-join.
+- 4.S17: Proves terminal-ui 'Failure'.
+- 4.S19: Proves decision 43.
+- 4.S20: Proves decision 12 and terminal-ui apply-free.
+- 5.1.1: Restates decision 20's None level.
+- 5.1.2: Decision 20, design §6; drill-down `a` per terminal-ui full-screen views.
+- 5.1.3: Decisions 20 and 21: deletes, replaces, destroys need click plus sign-in.
+- 5.1.4: Decision 20; sound derivation, matches design §8's note flags.
+- 5.1.5: Restates decision 20.
+- 5.2.1: Restates decision 38.
+- 5.2.2: Design §8 and terminal-ui Questions.
+- 5.2.3: Restates terminal-ui Questions.
+- 5.2.4: Follows from decision 19: no reject command; the agent cancels (4.8.8).
+- 5.3.1: Restates decision 20.
+- 5.3.2: Restates decision 20.
+- 5.3.3: Restates decision 20's fail-closed point.
+- 5.3.4: Restates decision 20.
+- 5.4.1: Restates terminal-ui Per command, approve.
+- 5.4.3: Decisions 36 and 39; matches the approved-* frames.
+- 5.4.4: Restates decision 39.
+- 5.5.1: Restates decision 21; device sign-in per decisions 28 and 36.
+- 5.5.2: Restates decision 21.
+- 5.5.3: Restates decision 36.
+- 5.5.4: Restates decision 36.
+- 5.5.6: Restates decision 39, point 3.
+- 5.5.10: Restates decision 47's environment gap; a short session only narrows it.
+- 5.5.11: Restates decision 47's Setup 2 and its spike.
+- 5.6.1: Restates decision 20 and design §6.
+- 5.6.2: Restates decision 20.
+- 5.6.4: Restates decision 20.
+- 5.6.6: Restates decision 20.
+- 5.7.1: Restates decision 30.
+- 5.7.2: Decision 30 as widened by decision 39, point 6.
+- 5.7.3: Decision 30; answer kept per terminal-ui The lists.
+- 5.7.5: Restates decision 30.
+- 5.7.6: Builder detail within decision 30's 'a few delete actions'.
+- 5.S1: Proves 5.1.1, decision 20.
+- 5.S2: Proves decision 20's click level.
+- 5.S3: Proves 5.1.3, decision 20.
+- 5.S4: Proves decision 20: any destroy in a human tier.
+- 5.S5: Proves 5.1.5, decision 20.
+- 5.S6: Proves decision 20's fail closed.
+- 5.S7: Proves decision 20's ask rule and hook reason.
+- 5.S8: Proves decision 20's headless refusal.
+- 5.S9: Proves decision 38.
+- 5.S10: Proves decisions 36 and 39.
+- 5.S12: Proves decision 39, point 3.
+- 5.S17: Proves decisions 30 and 39.
+- 6.2.2: Restates decision 46's why.
+- 6.2.4: Builder detail named by decision 46.
+- 6.3.1: Restates decision 46.
+- 6.3.2: Design §4.7 and decision 19's login check.
+- 6.3.4: Restates design §6.
+- 6.4.1: Restates decision 21.
+- 6.4.2: Restates decision 21.
+- 6.4.3: Restates decision 21.
+- 6.4.5: Restates decisions 30 and 39.
+- 6.4.6: Restates terminal-ui The lists, accounts-delete frames.
+- 6.S1: Proves decision 46's clean environment.
+- 6.S2: Proves decision 46 and the pre-run login check.
+- 7.1.1: Restates decision 22.
+- 7.2.1: Design §8 order, decision 25.
+- 7.2.2: Design §8 and decision 28.
+- 7.2.3: Design §8 and decision 28.
+- 7.2.4: Restates design §8.
+- 7.2.5: Restates terminal-ui The summary.
+- 7.2.6: Restates decision 28.
+- 7.2.7: Design §8 and decision 22.
+- 7.3.2: Restates design §8.
+- 7.3.3: Restates design §8.
+- 7.3.4: Restates design §8.
+- 7.3.5: Restates design §8.
+- 7.3.6: Restates decision 35.
+- 7.3.7: Sound derivation of design §8's 'drift the apply would put back'.
+- 7.4.1: Restates decision 22.
+- 7.5.1: Decision 22; `(sensitive)` per terminal-ui.
+- 7.5.3: Restates decision 41.
+- 7.6.1: Restates decision 22.
+- 7.6.2: Restates design §8.
+- 7.6.3: Restates design §8.
+- 7.6.4: Restates design §8.
+- 7.6.5: Restates decision 22.
+- 7.6.6: Restates decision 22.
+- 7.6.9: Restates terminal-ui Scope.
+- 7.7.1: Decisions 22 and 28.
+- 7.7.2: Restates terminal-ui Text outside the terminal.
+- 7.7.3: Restates terminal-ui Text outside the terminal.
+- 7.7.4: Decision 20; restates terminal-ui one-line summary.
+- 7.7.5: Restates terminal-ui The output seam.
+- 7.S1: Proves design §8's red flag wording.
+- 7.S2: Proves design §8's import red flag.
+- 7.S3: Proves design §8's drift flag.
+- 7.S4: Proves decision 35.
+- 7.S5: Proves decision 28.
+- 8.1.1: Restates terminal-ui.md: the doc and its frames are the UI spec.
+- 8.1.2: Restates decisions 28 and 39 and terminal-ui.md: frames are the truth.
+- 8.1.3: Restates terminal-ui.md's order for changing the look.
+- 8.1.4: Matches terminal-ui.md "Testing": legends and Claude Code's frames aren't goldens.
+- 8.2.1: Restates decision 23 on runs drawing in the flow.
+- 8.2.2: Restates decision 23 on home and the drill-down full screen.
+- 8.2.3: Decision 23's lists, plus output as terminal-ui.md "Scope" lists it.
+- 8.2.4: Design §4.5 and the output seam: every view reads one record.
+- 8.2.5: Restates design §4.6's lesson: nothing opens unasked.
+- 8.3.1: Restates decision 26.
+- 8.3.2: Restates decisions 26 and 27: values and background detection order.
+- 8.3.3: Decision 26 and terminal-ui.md's marks: meaning never rests on colour.
+- 8.3.4: Restates terminal-ui.md "Colour" on NO_COLOR and FORCE_COLOR.
+- 8.4.1: Restates decision 28 and terminal-ui.md "The frame": 120 cap, 52 least.
+- 8.4.2: Restates decision 28.
+- 8.4.3: Restates terminal-ui.md "Scope" on plain output.
+- 8.4.4: Design §4.6 on reflow; sweep sizes match terminal-ui.md "Testing".
+- 8.5.1: Restates decisions 29, 31 and 39 on home's recent runs.
+- 8.6.1: Matches terminal-ui.md "Build": six slices, each owning its frames.
+- 8.6.2: Restates terminal-ui.md "Build" review of each slice.
+- 8.6.3: terminal-ui.md leaves the library to the implementer; no visible consequence.
+- 8.S1: Matches terminal-ui 'The frame': at 138 it draws as 120, right side ends at 118.
+- 8.S2: Proves 8.3.4 as terminal-ui.md "Colour" states it.
+- 8.S3: Proves 8.2.4: both panes read one record.
+- 8.S4: Proves 8.3.2 against the -dayfox frames.
+- 9.1.1: Restates decision 17.
+- 9.1.3: Restates decisions 17 and 19 on how the agent follows a run.
+- 9.1.4: Restates decision 22 on the compact summary and the agent's read.
+- 9.1.5: Restates decision 20; "alone" follows the ask rule and hook.
+- 9.1.6: Restates decision 36.
+- 9.1.7: Restates decision 19: report the summary, point to show, never a file.
+- 9.1.8: Restates decision 42: wait on the run in the way, then retry.
+- 9.2.1: Restates decisions 17 and 20 and terminal-ui.md on wait.
+- 9.2.2: Restates decision 20.
+- 9.2.5: Derivation with one defensible answer: nothing left to wait for.
+- 9.2.6: Decision 17; Claude Code's background commands notify on exit.
+- 9.3.1: Decision 22; show carries the summary, which holds the note (design §8).
+- 9.3.2: Matches terminal-ui.md "Per command" wording for note.
+- 9.3.3: Follows terminal-ui.md "The summary": later notes print as new blocks.
+- 9.4.4: Decision 30, widened by 39, is decision 21's write warning.
+- 9.4.5: Syntax only; 9.4.1 and the hook fix what the rules do.
+- 9.S4: Proves 9.3.1 as terminal-ui.md draws the agent's note.
+- 9.S6: Proves decision 21's ask rule on terrace.hcl edits.
+- 10.2.1: Restates design §4.5 and decision 3.
+- 10.2.2: Restates design §4.5 and the output seam: format is the implementer's.
+- 10.2.3: Decision 46 plus the seam's RunStarted and Answered fields.
+- 10.2.4: Restates terminal-ui.md "Width": display rules only, log keeps bytes.
+- 10.3.1: Restates decision 41.
+- 10.3.2: Restates decision 41.
+- 10.3.3: Restates decision 41.
+- 10.3.4: Engineering within decision 41's limits; nothing Lee sees.
+- 10.S1: Proves decision 41: clones and worktrees share runs.
+- 10.S3: Proves decision 41 on plan files and permissions.
+- 10.S4: Proves decisions 41 and 43 on retention and code reuse.
+- 11.1.1: Restates decision 44 on parsing fixtures.
+- 11.1.2: Restates decision 44 on the offline fixture estate.
+- 11.1.3: Decision 44 and terminal-ui.md "Pictures": the demo world is the fixture.
+- 11.1.4: Decision 44; login status joins as another cloud question (1.3.2).
+- 11.1.5: Restates decision 16's narrow interface and its fake.
+- 11.1.6: Restates decisions 44 and 45 on the proving run.
+- 11.1.7: Decision 44 and terminal-ui.md "Testing".
+- 11.1.11: Engineering; terminal-ui.md's rule that the binary never imports fakes.
+- 11.S1: Proves 11.1.1: an upgrade shows as a failing fixture.
+- 11.S2: Proves decision 44: the run paths offline, the sign-in on the cloud fake.
+- 11.S3: Proves 11.1.4, from decision 44: every cloud call runs on the fake.
+- 12.1.1: Restates decision 45.
+- 12.1.2: Restates decision 45.
+- 12.1.3: Restates decision 45.
+- 12.1.4: Restates decision 45.
+- 12.1.6: Restates decision 45.
+- 12.S1: Proves decision 45: a failed build stops the release first.
+
+## Passed without review
+
+- 2.S4 – 2.S5
+- 2.S7
+- 2.S11 – 3.1.1
+- 3.1.9
+- 3.1.17 – 3.1.22
+- 3.2.4
+- 3.2.6
+- 3.4.1
+- 3.4.3 – 3.4.4
+- 3.4.6 – 3.5.6
+- 3.S1 – 3.S6
+- 4.2.5
+- 4.3.7
+- 4.4.5 – 4.4.7
+- 4.5.3
+- 4.5.7 – 4.5.10
+- 4.6.6
+- 4.7.7
+- 4.7.9 – 4.7.10
+- 4.S5
+- 4.S7
+- 4.S9 – 4.S10
+- 4.S13
+- 4.S18
+- 4.S21
+- 5.1.6
+- 5.4.2
+- 5.4.5 – 5.4.6
+- 5.5.5
+- 5.5.7 – 5.5.9
+- 5.5.12
+- 5.6.3
+- 5.6.5
+- 5.6.7 – 5.6.10
+- 5.7.4
+- 5.S11
+- 5.S13 – 5.S16
+- 5.S18 – 6.1.1
+- 6.1.4 – 6.2.1
+- 6.2.3
+- 6.2.5
+- 6.3.3
+- 6.3.5
+- 6.4.4
+- 6.4.7 – 6.4.9
+- 6.S3 – 6.S4
+- 7.3.1
+- 7.4.2
+- 7.5.2
+- 7.6.7 – 7.6.8
+- 7.S6 – 7.S9
+- 9.1.2
+- 9.1.9 – 9.1.10
+- 9.2.3 – 9.2.4
+- 9.2.7
+- 9.3.4 – 9.4.3
+- 9.S1 – 9.S3
+- 9.S5
+- 10.1.1 – 10.1.4
+
+## Of those, flagged by Claude for you to read
+
+- 2.S4: proves 2.3.7, Claude's proposal
+- 2.S5: proves 2.3.19, Claude's proposal
+- 2.S7: proves 2.3.14 and 2.4.5, Claude's proposals
+- 2.S11: proves 2.4.4, Claude's proposal
+- 3.1.1: Claude's proposal: hook, guide and the name setup are commands people type.
+- 3.1.9: Claude's proposal: watch's pick among several waiting runs
+- 3.1.17: Claude's proposal: ls defaults to the current directory
+- 3.1.18: Claude's proposal: command name setup
+- 3.1.19: Claude's proposal: command name hook
+- 3.1.20: Claude's proposal: command name guide
+- 3.1.21: Claude's proposal: --version and --help
+- 3.1.22: Claude's proposal: target required, . for the current directory
+- 3.2.4: stretches terminal-ui: no source limits the flags to plan, apply, destroy
+- 3.2.6: Claude's proposal: --log refused with --json
+- 3.4.1: Claude's proposal: JSON envelope and time formats
+- 3.4.3: Claude's proposal: JSON run field names
+- 3.4.4: Claude's proposal: JSON state values
+- 3.4.6: Claude's proposal: the field name compact, a JSON shape the agent relies on.
+- 3.4.7: Claude's proposal: the summary's JSON field names, a released shape.
+- 3.4.8: Claude's proposal: flag field names and levels
+- 3.4.9: Claude's proposal: totals field names
+- 3.4.10: Claude's proposal: results field names and outcomes
+- 3.4.11: Claude's proposal: wait and runs JSON shapes
+- 3.4.12: Claude's proposal: show JSON shapes
+- 3.4.13: Claude's proposal: accounts JSON shape
+- 3.4.14: Claude's proposal: ls JSON shape
+- 3.4.15: Claude's proposal: output JSON shape
+- 3.4.16: Claude's proposal: error shape and kinds
+- 3.4.17: Claude's proposal; field shapes the agent reads are a one-way door
+- 3.5.1: Claude's proposal: exit status 0
+- 3.5.2: Claude's proposal: exit status 1
+- 3.5.3: Claude's proposal: exit status 2
+- 3.5.4: Claude's proposal: exit status 3
+- 3.5.5: Claude's proposal: exit status 4
+- 3.5.6: Claude's proposal: exit status 5
+- 3.S1: proves 3.4.3 and 3.5.1, Claude's proposals
+- 3.S2: proves exit 4 (3.5.5), Claude's proposal
+- 3.S3: proves 3.2.6 and 3.5.3, Claude's proposals
+- 3.S4: proves 3.4.16 and 3.5.4, Claude's proposals
+- 3.S5: proves exit 5 (3.5.6), Claude's proposal
+- 3.S6: proves 3.4.12's "sensitive" field, Claude's proposal
+- 4.2.5: Claude's proposal.
+- 4.3.7: Claude's proposal; adds rounds beyond design §7's 'an output it reads'.
+- 4.4.6: Claude's proposal wording; any expired run, however old, starts a new run.
+- 4.4.7: Claude's proposal; unclear whether logging in resumes the apply by itself.
+- 4.5.3: Claude's proposal.
+- 4.5.7: Claude's proposal.
+- 4.5.8: Claude's proposal; extends the delete sign-in across rounds.
+- 4.5.9: Decision 41's words, silent on rejected, cancelled and superseded plan files.
+- 4.5.10: Claude's proposal: extends decision 41's plan-file deletion to reject, cancel, failure, supersession.
+- 4.6.6: Claude's proposal.
+- 4.7.7: Claude's proposal; changes what q means day to day.
+- 4.7.9: Claude's proposal: approve, the agent's included, can take a plan's offer.
+- 4.7.10: Claude's proposal; narrows decision 33's 'run waiting for approval'.
+- 4.S5: Proves 4.2.3's derivation that a planning apply holds its units.
+- 4.S7: Proves proposal 4.3.7.
+- 4.S9: Proves 4.4.5's derivation and 4.4.6's proposed wording.
+- 4.S10: Proves proposal 4.5.3.
+- 4.S13: Rests on proposal 4.7.7.
+- 4.S18: Proves proposal 4.6.6.
+- 4.S21: Proves proposal 4.4.7.
+- 5.1.6: Claude's proposal: a run whose sign-in isn't set up can't be approved.
+- 5.4.5: Claude's proposal; checks the settings file, not that the prompt ran.
+- 5.4.6: Claude's proposal; approve on any expired run, even weeks old, starts a new run.
+- 5.5.5: Claude's proposal: every view of the run starts its own sign-in; first wins.
+- 5.5.7: Claude's proposal: a sign-in by the wrong user.
+- 5.5.8: Claude's proposal; keeps SignInStarted out of the record, departing from terminal-ui's seam.
+- 5.5.9: Claude's proposal: signing the delete user out; issued credentials outlive it.
+- 5.6.3: Claude's proposal; misses `refresh`, `workspace`, and wrappers like `make apply`.
+- 5.6.5: Claude's proposal: the one form the hook lets through.
+- 5.6.7: Claude's proposal: the hook refuses approve on a run not waiting.
+- 5.6.8: Claude's proposal, extending decision 21's ask rule to shell writes.
+- 5.6.9: Claude's proposal: what refusals tell the agent.
+- 5.6.10: Refusing unreadable commands may block everyday agent commands; scope unstated.
+- 5.7.4: Claude's proposal: checks every permission set the sign-in reaches, widening decision 30.
+- 5.S11: Proves 5.5.5, a Claude's proposal.
+- 5.S13: Proves 5.5.7, a Claude's proposal.
+- 5.S14: Proves 5.6.5 and 5.6.9, Claude's proposals.
+- 5.S15: Proves 5.6.3 and 5.6.9, Claude's proposals.
+- 5.S16: Proves 5.6.8, a Claude's proposal.
+- 5.S18: Proves 5.1.6, a Claude's proposal.
+- 5.S19: Proves 5.4.5, a Claude's proposal.
+- 5.S20: Proves proposals 4.4.6 and 5.6.7.
+- 5.S21: Proves proposal 4.7.9: the agent's approve takes a plan's offer.
+- 5.S22: Proves proposal 5.7.4.
+- 6.1.1: Derivation; unclear whether delete creds apply every unit or only deleting ones.
+- 6.1.4: Claude's proposal; a provider's own role bypasses the tier's profile.
+- 6.2.1: Partly Claude's proposal: pulls in 6.2.5's list, wider than decision 46's four.
+- 6.2.3: Claude's proposal.
+- 6.2.5: Claude's proposal; stripping AWS_CONFIG_FILE and endpoints changes users' setups.
+- 6.3.3: Claude's proposal.
+- 6.3.5: Partly Claude's proposal: wording for non-Identity-Center profiles.
+- 6.4.4: Gap: a write set assigned to the everyday user is the agent's anytime (decision 21).
+- 6.4.7: Claude's proposal: the docs page and one-hour session.
+- 6.4.8: Claude's proposal; recasts decision 21's session switch as assigning, then removing, a set.
+- 6.S3: Proves 6.1.3 and 6.2.3, Claude's proposals.
+- 6.S4: Proves 5.5.9 and 6.1.1, both open.
+- 7.4.2: Claude's proposal: the shipped AWS type list.
+- 7.5.2: Keeps plan JSON 30 days on disk; masking must cover variables, prior_state.
+- 7.6.7: Claude's proposal; adds a three-argument `show` form people type.
+- 7.6.8: Rests on 7.5.2's kept plan JSON, itself open.
+- 7.S6: Fixes `data_holding`, a proposed terrace.hcl name (2.3.16).
+- 7.S7: Proves 7.5.2 and 7.6.8, both open.
+- 7.S8: Proves 7.6.7, a Claude's proposal.
+- 7.S9: Proves 3.4.6's compact field, Claude's proposal.
+- 9.1.2: Claude's proposal; new command names and a skill path in projects.
+- 9.1.9: Claude's proposal: allows state reads, where decision 20's hook refuses state commands.
+- 9.1.10: Claude's proposal.
+- 9.2.3: Claude's proposal.
+- 9.2.4: Claude's proposal.
+- 9.2.7: Claude's proposal: wait's return and exit 0 at a plan's offer.
+- 9.3.4: Claude's proposal.
+- 9.4.1: Rules projects carry on disk; faithful to decision 21.
+- 9.4.2: Claude's proposal.
+- 9.4.3: Claude's proposal.
+- 9.S1: Proves proposals: state waiting (3.4.4), exit 4 (3.5.5), compact (3.4.6).
+- 9.S2: Proves proposals 9.2.3 and exit 4 (3.5.5).
+- 9.S3: Proves 9.2.4, Claude's proposal.
+- 9.S5: Proves 9.4.3 and the setup name, both Claude's proposals.
+- 10.1.1: Persisted location every install keeps; faithful to decision 41.
+- 10.1.2: Persisted per-repo identity a migration must keep; faithful to decision 41.
+- 10.1.3: Claude's proposal; fixes how repo identity is persisted.
+- 10.1.4: Claude's proposal; fixes the on-disk location on macOS.
