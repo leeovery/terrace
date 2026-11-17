@@ -24,68 +24,118 @@ var (
 	applyRole    = ssoRole("AWSReservedSSO_Apply_2222222222222222")
 	writeRole    = ssoRole("AWSReservedSSO_Write_5555555555555555")
 	prodDeployer = "arn:aws:iam::111122223333:role/Deployer"
+	prodHop      = "arn:aws:iam::111122223333:role/Hop"
 )
 
-// assignWriteSet gives the everyday user a write permission set in
-// acme-prod, as for an exception (spec 6.4.4), which can delete.
-func assignWriteSet(f *fakeAWS) {
-	f.accountRoles[prodID] = append(f.accountRoles[prodID], "Write")
+// assignWriteSet gives the user of token's sign-in a write permission set
+// in acme-prod, as for an exception (spec 6.4.4), which can delete.
+func assignWriteSet(f *fakeAWS, token string) {
+	reach := map[account.ID][]string{}
+	for acct, sets := range f.reach[token] {
+		reach[acct] = slices.Clone(sets)
+	}
+	reach[prodID] = append(reach[prodID], "Write")
+	f.reach[token] = reach
 	f.roles = append(f.roles, fakeRole{path: ssoPath, name: "AWSReservedSSO_Write_5555555555555555", account: "111122223333"})
 	f.deleters[writeRole] = true
 }
 
-func TestWriteAccessAnswers(t *testing.T) {
-	yes := func(deleters ...string) cloud.WriteAccess {
-		return cloud.WriteAccess{CanDelete: cloud.CanDeleteYes, Deleters: deleters}
-	}
-	unknown := func(reason cloud.UncheckedReason, detail string) cloud.WriteAccess {
-		return cloud.WriteAccess{CanDelete: cloud.CanDeleteUnknown, Unchecked: cloud.Unchecked{Reason: reason, Detail: detail}}
-	}
-	no := cloud.WriteAccess{CanDelete: cloud.CanDeleteNo}
+func yes(deleters ...string) cloud.WriteAccess {
+	return cloud.WriteAccess{CanDelete: cloud.CanDeleteYes, Deleters: deleters}
+}
+
+func unknown(reason cloud.UncheckedReason, detail string) cloud.WriteAccess {
+	return cloud.WriteAccess{CanDelete: cloud.CanDeleteUnknown, Unchecked: cloud.Unchecked{Reason: reason, Detail: detail}}
+}
+
+var no = cloud.WriteAccess{CanDelete: cloud.CanDeleteNo}
+
+func TestWriteAccessIsYesNoOrUnknown(t *testing.T) {
 	tests := []struct {
 		name    string
 		profile config.ProfileName
 		account account.ID
-		edit    func(f *fakeAWS)
+		edit    func(f *fakeAWS, home string)
 		want    cloud.WriteAccess
 	}{
-		{"no permission set the sign-in reaches can delete", "acme-prod", prodID, nil, no},
-		{"the apply permission set can delete (5.S17)", "acme-prod", prodID, func(f *fakeAWS) { f.deleters[applyRole] = true }, yes("Apply")},
-		{"a write set assigned for an exception, which no profile names (5.S22)", "acme-prod", prodID, assignWriteSet, yes("Write")},
-		{"a write set reached through a role chained from the sign-in", "acme-chain", prodID, assignWriteSet, yes("Write")},
-		{"a write set reached through a role the sign-in's profile assumes", "acme-sso-role", prodID, assignWriteSet, yes("Write")},
-		{"the chained role itself can delete", "acme-chain", prodID, func(f *fakeAWS) { f.deleters[prodDeployer] = true }, yes("Deployer")},
-		{"a set with two roles, the second of which can delete", "acme-prod", prodID, func(f *fakeAWS) {
-			f.roles = append(f.roles, fakeRole{path: "/aws-reserved/sso.amazonaws.com/us-east-1/", name: "AWSReservedSSO_Apply_6666666666666666", account: "111122223333"})
-			f.deleters[fakeRole{path: "/aws-reserved/sso.amazonaws.com/us-east-1/", name: "AWSReservedSSO_Apply_6666666666666666", account: "111122223333"}.arn()] = true
+		{"no permission set any sign-in reaches can delete", "acme-prod", prodID, nil, no},
+		{"the apply permission set can delete (5.S17)", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.deleters[applyRole] = true }, yes("Apply")},
+		{"a write set assigned for an exception, which no profile names (5.S22)", "acme-prod", prodID, func(f *fakeAWS, _ string) { assignWriteSet(f, "tok-acme") }, yes("Write")},
+		{"a write set reached through a role chained from the sign-in", "acme-chain", prodID, func(f *fakeAWS, _ string) { assignWriteSet(f, "tok-acme") }, yes("Write")},
+		{"a write set reached through a role the sign-in's profile assumes", "acme-sso-role", prodID, func(f *fakeAWS, _ string) { assignWriteSet(f, "tok-acme") }, yes("Write")},
+		{"a write set a second cached sign-in reaches", "acme-prod", prodID, func(f *fakeAWS, _ string) { assignWriteSet(f, "tok-legacy") }, yes("Write")},
+		{"a write set a cached sign-in reaches, its token renewed", "acme-keys", stagingID, func(f *fakeAWS, home string) {
+			write := fakeRole{path: ssoPath, name: "AWSReservedSSO_Write_7777777777777777", account: "444455556666"}
+			f.reach["tok-renewed"] = map[account.ID][]string{stagingID: {"Write"}}
+			f.roles = append(f.roles, write)
+			f.deleters[write.arn()] = true
+			cacheSignIn(f.t, home, sessionKey, renewable)
+		}, yes("Write")},
+		{"the chained role itself can delete", "acme-chain", prodID, func(f *fakeAWS, _ string) { f.deleters[prodDeployer] = true }, yes("Deployer")},
+		{"the user a chain starts from can delete", "acme-hop", prodID, func(f *fakeAWS, _ string) { f.deleters[string(builderARN)] = true }, yes("builder")},
+		{"a role in the middle of a chain can delete", "acme-hop-deployer", prodID, func(f *fakeAWS, _ string) { f.deleters[prodHop] = true }, yes("Hop")},
+		{"static keys that win over Identity Center settings, whose user can delete", "acme-keys-sso", prodID, func(f *fakeAWS, _ string) {
+			f.deleters[string(builderARN)] = true
+		}, yes("builder")},
+		{"a set with two roles, the second of which can delete", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			second := fakeRole{path: "/aws-reserved/sso.amazonaws.com/us-east-1/", name: "AWSReservedSSO_Apply_6666666666666666", account: "111122223333"}
+			f.roles = append(f.roles, second)
+			f.deleters[second.arn()] = true
 		}, yes("Apply")},
-		{"one principal denied, another can delete", "acme-prod", prodID, func(f *fakeAWS) {
+		{"one principal denied, another can delete", "acme-prod", prodID, func(f *fakeAWS, _ string) {
 			f.deniedFor[readOnlyRole] = true
 			f.deleters[applyRole] = true
 		}, yes("Apply")},
-		{"AWS denies listing the roles", "acme-prod", prodID, func(f *fakeAWS) { f.denied["iam:ListRoles"] = true }, unknown(cloud.UncheckedDenied, "iam:ListRoles")},
-		{"AWS denies the policy simulator", "acme-prod", prodID, func(f *fakeAWS) { f.denied["iam:SimulatePrincipalPolicy"] = true }, unknown(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy")},
-		{"a decision that turns on context the simulator lacks", "acme-prod", prodID, func(f *fakeAWS) { f.missingContext[applyRole] = []string{"aws:SourceIp"} },
+		{"a set allowed in the profile's region alone", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.regionLocked[applyRole] = true }, yes("Apply")},
+		{"a set allowed in one region, the profile naming none", "acme-prod-noregion", prodID, func(f *fakeAWS, _ string) { f.regionLocked[applyRole] = true },
+			unknown(cloud.UncheckedMissingContext, "aws:RequestedRegion")},
+		{"an organization policy denying", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.orgDenied[applyRole] = true },
+			unknown(cloud.UncheckedOrganizations, "rds:DeleteDBInstance")},
+		{"a permissions boundary denying", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.boundaryDenied[readOnlyRole] = true },
+			unknown(cloud.UncheckedPermissionsBoundary, "rds:DeleteDBInstance")},
+		{"a set that can assume any role", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.assumers[readOnlyRole] = true },
+			unknown(cloud.UncheckedAssumesRoles, "ReadOnly")},
+		{"a decision that turns on context the simulator lacks", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.missingContext[applyRole] = []string{"aws:SourceIp"} },
 			unknown(cloud.UncheckedMissingContext, "aws:SourceIp")},
-		{"a permission set with no role", "acme-prod", prodID, func(f *fakeAWS) { f.accountRoles[prodID] = append(f.accountRoles[prodID], "Gone") },
-			unknown(cloud.UncheckedNoRole, "Gone")},
-		{"a user of static keys that can delete", "acme-keys", stagingID, func(f *fakeAWS) { f.deleters["arn:aws:iam::444455556666:user/ci/deployer"] = true }, yes("deployer")},
+		{"the signed-in set no cached sign-in reaches", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.reach["tok-acme"] = nil },
+			unknown(cloud.UncheckedSignIn, "AWSReservedSSO_ReadOnly_1111111111111111")},
+		{"a cached sign-in that names no region", "acme-keys", stagingID, func(f *fakeAWS, home string) {
+			cacheSignIn(f.t, home, "another", ssoCache{AccessToken: "tok-another", ExpiresAt: stillValid})
+		}, unknown(cloud.UncheckedSignIn, cacheFile("another"))},
+		{"a cached sign-in that has ended reaches nothing", "acme-prod", prodID, func(f *fakeAWS, home string) {
+			assignWriteSet(f, "tok-legacy")
+			cacheSignIn(f.t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: longGone, Region: "eu-west-2"})
+		}, no},
+		{"AWS denies listing the roles", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.denied["iam:ListRoles"] = true },
+			unknown(cloud.UncheckedDenied, "iam:ListRoles")},
+		{"AWS denies the policy simulator", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.denied["iam:SimulatePrincipalPolicy"] = true },
+			unknown(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy")},
+		{"a permission set with no role", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			f.reach["tok-acme"] = map[account.ID][]string{prodID: {"ReadOnly", "Apply", "Gone"}}
+		}, unknown(cloud.UncheckedNoRole, "Gone")},
+		{"a user of static keys that can delete", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
+			f.deleters["arn:aws:iam::444455556666:user/ci/deployer"] = true
+		}, yes("deployer")},
 		{"a user of static keys that can't", "acme-keys", stagingID, nil, no},
-		{"the root user", "acme-keys", stagingID, func(f *fakeAWS) { f.callers["AKIDKEYS"] = "arn:aws:iam::444455556666:root" }, yes("root")},
-		{"a federated user, which the simulator can't be asked about", "acme-keys", stagingID, func(f *fakeAWS) {
+		{"the root user", "acme-keys", stagingID, func(f *fakeAWS, _ string) { f.callers["AKIDKEYS"] = "arn:aws:iam::444455556666:root" }, yes("root")},
+		{"a federated user, which the simulator can't be asked about", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
 			f.callers["AKIDKEYS"] = "arn:aws:sts::444455556666:federated-user/ci"
 		}, unknown(cloud.UncheckedPrincipal, "arn:aws:sts::444455556666:federated-user/ci")},
-		{"a role assumed from static keys, which can delete", "acme-shared", sharedID, func(f *fakeAWS) { f.deleters["arn:aws:iam::777788889999:role/Deployer"] = true }, yes("Deployer")},
+		{"a role assumed from static keys, which can delete", "acme-shared", sharedID, func(f *fakeAWS, _ string) {
+			f.deleters["arn:aws:iam::777788889999:role/Deployer"] = true
+		}, yes("Deployer")},
+		{"a role assumed from static keys, which can't", "acme-shared", sharedID, nil, no},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFakeAWS(t)
+			home := signedInHome(t)
 			if tt.edit != nil {
-				tt.edit(f)
+				tt.edit(f, home)
 			}
 			q := cloud.WriteAccessQuery{Account: tt.account, Credentials: named(tt.profile)}
 
-			got, err := f.client(signedInHome(t)).WriteAccess(t.Context(), q)
+			got, err := f.client(home).WriteAccess(t.Context(), q)
 
 			if err != nil {
 				t.Fatalf("WriteAccess(%s) error = %v", tt.profile, err)
@@ -99,44 +149,82 @@ func TestWriteAccessAnswers(t *testing.T) {
 	}
 }
 
-func TestWriteAccessAsksOfEveryPermissionSetTheSignInReaches(t *testing.T) {
-	f := newFakeAWS(t)
-	assignWriteSet(f)
-	f.deleters[writeRole] = false
-
-	if _, err := f.client(signedInHome(t)).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: named("acme-prod")}); err != nil {
-		t.Fatalf("WriteAccess(acme-prod) error = %v", err)
+// sources are the principals simulations asked about, each once.
+func sources(sims []simulation) []string {
+	var out []string
+	for _, s := range sims {
+		out = append(out, s.source)
 	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
 
-	want := []string{
-		"sso:GetRoleCredentials", "sso:ListAccountRoles", "iam:ListRoles",
-		"iam:SimulatePrincipalPolicy", "iam:SimulatePrincipalPolicy", "iam:SimulatePrincipalPolicy",
+func TestWriteAccessSimulatesEveryPrincipal(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile config.ProfileName
+		want    []string
+	}{
+		{"every permission set the sign-ins reach", "acme-prod", []string{applyRole, writeRole, readOnlyRole}},
+		{"every link of a chain, and the sets", "acme-hop-deployer", []string{prodDeployer, prodHop, applyRole, writeRole, readOnlyRole, string(builderARN)}},
 	}
-	if got := f.requests(); !slices.Equal(got, want) {
-		t.Errorf("WriteAccess(acme-prod) sent %v, want %v", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			assignWriteSet(f, "tok-acme")
+			f.deleters[writeRole] = false
+
+			got, err := f.client(signedInHome(t)).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: named(tt.profile)})
+
+			if err != nil || got.CanDelete != cloud.CanDeleteNo {
+				t.Fatalf("WriteAccess(%s) = %+v, %v, want no", tt.profile, got, err)
+			}
+			want := slices.Sorted(slices.Values(tt.want))
+			if asked := sources(f.simulated()); !slices.Equal(asked, want) {
+				t.Errorf("WriteAccess(%s) simulated %v, want %v", tt.profile, asked, want)
+			}
+		})
 	}
 }
 
-func TestWriteAccessSimulatesInTheProfilesRegion(t *testing.T) {
-	f := newFakeAWS(t)
-
-	if _, err := f.client(signedInHome(t)).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: named("acme-prod")}); err != nil {
-		t.Fatalf("WriteAccess(acme-prod) error = %v", err)
+func TestWriteAccessSimulatesWithNoRegionAndInTheProfilesOwn(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile config.ProfileName
+		want    [][]string
+	}{
+		{"a profile that names its region", "acme-prod", [][]string{nil, {"aws:RequestedRegion=eu-west-2"}}},
+		{"a profile that names none", "acme-prod-noregion", [][]string{nil}},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
 
-	if len(f.contexts) == 0 {
-		t.Fatal("WriteAccess(acme-prod) ran no simulation")
-	}
-	for _, entries := range f.contexts {
-		if want := []string{"aws:RequestedRegion=eu-west-2"}; !slices.Equal(entries, want) {
-			t.Errorf("a simulation was sent context %v, want %v", entries, want)
-		}
+			if _, err := f.client(signedInHome(t)).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: named(tt.profile)}); err != nil {
+				t.Fatalf("WriteAccess(%s) error = %v", tt.profile, err)
+			}
+
+			var deletes, assumes [][]string
+			for _, s := range f.simulated() {
+				if s.source != readOnlyRole {
+					continue
+				}
+				if slices.Equal(s.actions, []string{actionAssumeRole}) {
+					assumes = append(assumes, s.context)
+				} else {
+					deletes = append(deletes, s.context)
+				}
+			}
+			if !reflect.DeepEqual(deletes, tt.want) || !reflect.DeepEqual(assumes, tt.want) {
+				t.Errorf("WriteAccess(%s) simulated deletes in %v and assuming in %v, want each in %v", tt.profile, deletes, assumes, tt.want)
+			}
+		})
 	}
 }
 
 func TestWriteAccessReadsEveryPage(t *testing.T) {
 	f := newFakeAWS(t)
-	assignWriteSet(f)
+	assignWriteSet(f, "tok-acme")
 	f.pageSize = 1
 
 	got, err := f.client(signedInHome(t)).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: named("acme-prod")})
@@ -146,24 +234,6 @@ func TestWriteAccessReadsEveryPage(t *testing.T) {
 	}
 	if got.CanDelete != cloud.CanDeleteYes || !slices.Equal(got.Deleters, []string{"Write"}) {
 		t.Errorf("WriteAccess(acme-prod) read a page at a time = %+v, want Write to delete", got)
-	}
-}
-
-func TestWriteAccessOfTheEnvironmentsOwnRole(t *testing.T) {
-	f := newFakeAWS(t)
-	f.callers["AKIDENV"] = "arn:aws:sts::777788889999:assumed-role/Deployer/ci"
-	f.deleters["arn:aws:iam::777788889999:role/Deployer"] = true
-	useEnvironment(t, "AKIDENV")
-	q := cloud.WriteAccessQuery{Account: sharedID, Credentials: cloud.EnvironmentCredentials()}
-
-	got, err := f.client(t.TempDir()).WriteAccess(t.Context(), q)
-
-	if err != nil {
-		t.Fatalf("WriteAccess(environment) error = %v", err)
-	}
-	want := cloud.WriteAccess{Account: sharedID, Credentials: q.Credentials, CanDelete: cloud.CanDeleteYes, Deleters: []string{"Deployer"}, CheckedAt: testNow}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("WriteAccess(environment) = %+v, want %+v", got, want)
 	}
 }
 
@@ -210,21 +280,20 @@ func TestWriteAccessOfASignedOutProfile(t *testing.T) {
 
 func TestWriteAccessWithAWSOutOfReachIsNoAnswer(t *testing.T) {
 	f := newFakeAWS(t)
-	home := signedInHome(t)
-	c := f.client(home)
-	s, err := c.signIn(t.Context(), named("acme-prod"))
+	s, err := f.client(signedInHome(t)).signIn(t.Context(), named("acme-prod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.resolve(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.status = http.StatusServiceUnavailable
 
-	err = s.check(t.Context(), prodID, &tally{})
+	err = s.check(t.Context(), prodID, r, &tally{})
 
-	if err == nil {
-		t.Fatal("check(acme-prod) error = nil, want AWS out of reach")
-	}
-	if _, ok := errors.AsType[*cloud.SignedOutError](err); ok {
-		t.Errorf("check(acme-prod) error = %v, want no *SignedOutError", err)
+	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrOutOfReach) {
+		t.Errorf("check(acme-prod) error = %v, want %v", err, cloud.ErrOutOfReach)
 	}
 }
 
@@ -233,6 +302,8 @@ func TestPermissionSetRolesTellSetsWithUnderscoresApart(t *testing.T) {
 		{RoleName: new("AWSReservedSSO_Apply_Extra_4444444444444444")},
 		{RoleName: new("AWSReservedSSO_Apply_2222222222222222")},
 		{RoleName: new("AWSReservedSSO_Apply_6666666666666666")},
+		{RoleName: new("AWSReservedSSO_Apply_")},
+		{RoleName: new("Apply_7777777777777777")},
 	}
 	tests := []struct {
 		set  string
@@ -252,5 +323,15 @@ func TestPermissionSetRolesTellSetsWithUnderscoresApart(t *testing.T) {
 				t.Errorf("permissionSetRoles(%q) = %v, want %v", tt.set, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestATallyOfNoPrincipalIsUnknown(t *testing.T) {
+	var none tally
+
+	got, unchecked, deleters := none.answer()
+
+	if got != cloud.CanDeleteUnknown || unchecked.Reason != cloud.UncheckedPrincipal || deleters != nil {
+		t.Errorf("answer() of no principal = %s, %+v, %v, want unknown for want of a principal", got, unchecked, deleters)
 	}
 }

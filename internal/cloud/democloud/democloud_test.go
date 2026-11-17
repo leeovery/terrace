@@ -10,7 +10,10 @@ import (
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 const (
 	prodID    account.ID = "111122223333"
@@ -19,10 +22,10 @@ const (
 )
 
 var (
-	testNow       = time.Date(2026, time.November, 17, 9, 0, 0, 0, time.UTC)
-	fixedUntil    = time.Date(2099, time.December, 31, 23, 59, 0, 0, time.UTC)
-	prodReadOnly  = "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_0123456789abcdef/demo"
-	sharedDefault = "arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_0123456789abcdef/demo"
+	testNow                 = time.Date(2026, time.November, 17, 9, 0, 0, 0, time.UTC)
+	fixedUntil              = time.Date(2099, time.December, 31, 23, 59, 0, 0, time.UTC)
+	prodReadOnly  cloud.ARN = "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_0123456789abcdef/demo"
+	sharedDefault cloud.ARN = "arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_0123456789abcdef/demo"
 )
 
 // worldConfig is the demo world's AWS config, in its shape.
@@ -108,8 +111,8 @@ func TestDemoIdentityIsTheProfilesAccount(t *testing.T) {
 			got, err := newDemo(t, tt.file).Identity(t.Context(), tt.creds)
 
 			want := tt.want
-			want.Credentials = tt.creds
-			if err != nil || got != want {
+			want.Credentials, want.Fingerprint = tt.creds, got.Fingerprint
+			if err != nil || got != want || got.Fingerprint == "" {
 				t.Errorf("Identity(%s) = %+v, %v, want %+v", tt.creds, got, err, want)
 			}
 		})
@@ -118,27 +121,50 @@ func TestDemoIdentityIsTheProfilesAccount(t *testing.T) {
 
 func TestDemoIdentityOfSignedOutCredentials(t *testing.T) {
 	tests := []struct {
-		name      string
-		creds     cloud.Credentials
-		file      string
-		wantErr   error
-		wantLogin string
+		name          string
+		creds         cloud.Credentials
+		file          string
+		wantErr       error
+		wantLogin     string
+		wantExpiredAt time.Time
 	}{
-		{"a profile the file signs out", cloud.ProfileCredentials("acme-staging"), `{"signed_out": ["acme-staging"]}`, cloud.ErrExpired, "aws sso login --profile acme-staging"},
-		{"every profile, the file's time past", cloud.ProfileCredentials("acme-prod"), `{"signed_in_until": "2026-11-17T08:00:00Z"}`, cloud.ErrExpired, "aws sso login --profile acme-prod"},
-		{"the environment's own, the file signing them out", cloud.EnvironmentCredentials(), `{"environment_signed_out": true}`, cloud.ErrExpired, "aws sso login --profile default"},
-		{"a profile the config doesn't have", cloud.ProfileCredentials("acme-missing"), "", cloud.ErrNoProfile, ""},
-		{"a profile with no account", cloud.ProfileCredentials("acme-keys"), "", cloud.ErrNoCredentials, ""},
+		{"a profile the file signs out, its end unknown", cloud.ProfileCredentials("acme-staging"), `{"signed_out": ["acme-staging"]}`,
+			cloud.ErrExpired, "aws sso login --profile acme-staging", time.Time{}},
+		{"every profile, the file's time past", cloud.ProfileCredentials("acme-prod"), `{"signed_in_until": "2026-11-17T08:00:00Z"}`,
+			cloud.ErrExpired, "aws sso login --profile acme-prod", time.Date(2026, time.November, 17, 8, 0, 0, 0, time.UTC)},
+		{"the environment's own, the file signing them out", cloud.EnvironmentCredentials(), `{"environment_signed_out": true}`,
+			cloud.ErrExpired, "aws sso login --profile default", time.Time{}},
+		{"a profile the config doesn't have", cloud.ProfileCredentials("acme-missing"), "", cloud.ErrNoProfile, "", time.Time{}},
+		{"a profile with no account", cloud.ProfileCredentials("acme-keys"), "", cloud.ErrNoCredentials, "", time.Time{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := newDemo(t, tt.file).Identity(t.Context(), tt.creds)
 
 			out, ok := errors.AsType[*cloud.SignedOutError](err)
-			if !ok || !errors.Is(err, tt.wantErr) || out.Login != tt.wantLogin {
-				t.Errorf("Identity(%s) error = %+v, want %v with login %q", tt.creds, err, tt.wantErr, tt.wantLogin)
+			if !ok || !errors.Is(err, tt.wantErr) || out.Login != tt.wantLogin || !out.ExpiredAt.Equal(tt.wantExpiredAt) {
+				t.Errorf("Identity(%s) error = %+v, want %v with login %q, ended %s", tt.creds, err, tt.wantErr, tt.wantLogin, tt.wantExpiredAt)
 			}
 		})
+	}
+}
+
+func TestDemoFingerprintsDifferByProfile(t *testing.T) {
+	d := newDemo(t, "")
+
+	prod, errProd := d.Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
+	del, errDel := d.Identity(t.Context(), cloud.ProfileCredentials("acme-prod-delete"))
+
+	if errProd != nil || errDel != nil || prod.Fingerprint == del.Fingerprint {
+		t.Errorf("fingerprints = %q, %q (%v, %v), want two that differ", prod.Fingerprint, del.Fingerprint, errProd, errDel)
+	}
+}
+
+func TestADemoWorldTerraceCantReadIsABadProfile(t *testing.T) {
+	_, err := newDemo(t, "{not json").Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
+
+	if !errors.Is(err, cloud.ErrBadProfile) {
+		t.Errorf("Identity(acme-prod) error = %v, want %v", err, cloud.ErrBadProfile)
 	}
 }
 
@@ -161,7 +187,7 @@ func TestDemoProfileReadsTheWorldsConfig(t *testing.T) {
 	}
 }
 
-func TestDemoWriteAccess(t *testing.T) {
+func TestDemoWriteAccessIsYesForTheAccountsTheFileNames(t *testing.T) {
 	tests := []struct {
 		name string
 		file string

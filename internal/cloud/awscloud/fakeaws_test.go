@@ -17,10 +17,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 var testNow = time.Date(2026, time.November, 17, 12, 0, 0, 0, time.UTC)
 
@@ -50,6 +55,11 @@ sso_account_id = 111122223333
 sso_role_name = Apply
 region = eu-west-2
 
+[profile acme-prod-noregion]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = ReadOnly
+
 [profile acme-staging]
 sso_start_url = https://acme.awsapps.com/start
 sso_region = eu-west-2
@@ -60,6 +70,12 @@ region = eu-west-2
 [profile acme-keys]
 region = eu-west-2
 
+[profile acme-keys-sso]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = ReadOnly
+region = eu-west-2
+
 [profile acme-shared]
 role_arn = arn:aws:iam::777788889999:role/Deployer
 source_profile = acme-keys
@@ -68,6 +84,19 @@ region = eu-west-2
 [profile acme-chain]
 role_arn = arn:aws:iam::111122223333:role/Deployer
 source_profile = acme-prod
+region = eu-west-2
+
+[profile acme-hop]
+role_arn = arn:aws:iam::111122223333:role/Hop
+source_profile = acme-prod-keys
+region = eu-west-2
+
+[profile acme-hop-deployer]
+role_arn = arn:aws:iam::111122223333:role/Deployer
+source_profile = acme-hop
+region = eu-west-2
+
+[profile acme-prod-keys]
 region = eu-west-2
 
 [profile acme-sso-role]
@@ -101,8 +130,18 @@ source_profile = acme-gone
 region = eu-west-2
 `
 
+// testCredentials hold the static keys: acme-keys-sso's win over its
+// Identity Center settings.
 const testCredentials = `[acme-keys]
 aws_access_key_id = AKIDKEYS
+aws_secret_access_key = secret
+
+[acme-keys-sso]
+aws_access_key_id = AKIDPRODUSER
+aws_secret_access_key = secret
+
+[acme-prod-keys]
+aws_access_key_id = AKIDPRODUSER
 aws_secret_access_key = secret
 `
 
@@ -159,8 +198,19 @@ func cacheSignIn(t *testing.T, home, key string, c ssoCache) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(home, ".aws", "sso", "cache", cacheFile(key)), string(data))
+}
+
+// cacheFile is the name of the file the AWS CLI caches key's sign-in in.
+func cacheFile(key string) string {
 	sum := sha1.Sum([]byte(key))
-	writeFile(t, filepath.Join(home, ".aws", "sso", "cache", hex.EncodeToString(sum[:])+".json"), string(data))
+	return hex.EncodeToString(sum[:]) + ".json"
+}
+
+// signedIn is a sign-in valid until long after the tests, cached as the AWS
+// CLI caches it.
+func signedIn(token string) ssoCache {
+	return ssoCache{AccessToken: token, ExpiresAt: stillValid, Region: "eu-west-2", StartURL: legacyKey}
 }
 
 // renewable is a session's sign-in whose access token has expired and can
@@ -175,36 +225,30 @@ var renewable = ssoCache{
 func signedInHome(t *testing.T) string {
 	t.Helper()
 	home := newHome(t)
-	cacheSignIn(t, home, sessionKey, ssoCache{AccessToken: "tok-acme", ExpiresAt: stillValid})
-	cacheSignIn(t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: stillValid})
+	cacheSignIn(t, home, sessionKey, signedIn("tok-acme"))
+	cacheSignIn(t, home, legacyKey, signedIn("tok-legacy"))
 	return home
 }
 
-// sdkVariables are the variables the AWS SDK's config loader reads, beyond
-// the stray ones, and the proxy and TLS ones Go reads.
-func sdkVariables() []string {
-	return []string{
-		"AWS_ACCOUNT_ID", "AWS_ACCOUNT_ID_ENDPOINT_MODE", "AWS_AUTH_SCHEME_PREFERENCE", "AWS_CA_BUNDLE",
-		"AWS_DEFAULT_REGION", "AWS_DEFAULTS_MODE", "AWS_DISABLE_CLOCK_SKEW_CORRECTION", "AWS_DISABLE_REQUEST_COMPRESSION",
-		"AWS_EC2_METADATA_V1_DISABLED", "AWS_ENABLE_ENDPOINT_DISCOVERY", "AWS_MAX_ATTEMPTS", "AWS_REGION",
-		"AWS_REQUEST_CHECKSUM_CALCULATION", "AWS_REQUEST_MIN_COMPRESSION_SIZE_BYTES", "AWS_RESPONSE_CHECKSUM_VALIDATION",
-		"AWS_RESTRICT_FILE_PERMISSIONS", "AWS_RETRY_MODE", "AWS_SDK_UA_APP_ID", "AWS_USE_DUALSTACK_ENDPOINT", "AWS_USE_FIPS_ENDPOINT",
-		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
-	}
-}
-
-// cleanEnvironment empties every variable the SDK reads, so no test runs
-// with the developer's shell: files the environment names don't exist, and
-// instance metadata is off.
+// cleanEnvironment points the AWS config files the environment names at
+// nothing, so a test that reads the environment reads only what it sets.
+// testguard has already cleared every AWS variable and turned instance
+// metadata off.
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, v := range append(cloud.StrayCredentialVariables(), sdkVariables()...) {
-		t.Setenv(v, "")
-	}
 	none := filepath.Join(t.TempDir(), "none")
 	t.Setenv("AWS_CONFIG_FILE", none)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", none)
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+}
+
+// simulation is one call of the policy simulator: its actions, resources
+// and context entries, as key=value.
+type simulation struct {
+	source    string
+	actions   []string
+	resources []string
+	context   []string
 }
 
 // fakeAWS stands in for STS, IAM, the Identity Center portal and its OIDC
@@ -214,32 +258,41 @@ type fakeAWS struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu    sync.Mutex
-	asked []string
-	hosts []string
-	// contexts are the context entries each simulation was sent, as
-	// key=value.
-	contexts [][]string
+	mu          sync.Mutex
+	asked       []string
+	hosts       []string
+	simulations []simulation
+	caBundles   []string
 
 	// tokens are the access tokens the portal accepts.
 	tokens map[string]bool
 	// roleKeys are the access key the portal hands out for each
-	// account/permission set.
-	roleKeys map[string]string
+	// account/permission set, and unassigned, where it's set, the error
+	// code it refuses any other with, ResourceNotFoundException where not.
+	roleKeys   map[string]string
+	unassigned string
 	// callers are the principal each access key acts as.
 	callers map[string]string
 	// refusedKeys are access keys STS refuses as invalid.
 	refusedKeys map[string]bool
 	// assumable are the access key each role ARN's credentials carry.
 	assumable map[string]string
-	// accountRoles are the permission sets the sign-in reaches in each
-	// account.
-	accountRoles map[account.ID][]string
-	roles        []fakeRole
-	// deleters are the role and user ARNs allowed to delete.
-	deleters map[string]bool
+	// reach are the permission sets each access token's sign-in reaches
+	// in each account.
+	reach map[string]map[account.ID][]string
+	roles []fakeRole
+	// deleters are the role and user ARNs allowed to delete;
+	// regionLocked those allowed only where the region is given.
+	deleters     map[string]bool
+	regionLocked map[string]bool
+	// assumers are the ARNs allowed to assume any role.
+	assumers map[string]bool
 	// missingContext are the context keys each ARN's decision turns on.
 	missingContext map[string][]string
+	// orgDenied are the ARNs an organization policy denies, and
+	// boundaryDenied those a permissions boundary denies.
+	orgDenied      map[string]bool
+	boundaryDenied map[string]bool
 	// denied are the IAM actions AWS denies, and deniedFor the ARNs whose
 	// simulation it denies.
 	denied    map[string]bool
@@ -267,6 +320,7 @@ const ssoPath = "/aws-reserved/sso.amazonaws.com/eu-west-2/"
 func newFakeAWS(t *testing.T) *fakeAWS {
 	t.Helper()
 	cleanEnvironment(t)
+	prodSets := map[account.ID][]string{prodID: {"ReadOnly", "Apply"}}
 	f := &fakeAWS{
 		t:      t,
 		tokens: map[string]bool{"tok-acme": true, "tok-legacy": true},
@@ -276,28 +330,41 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 			"444455556666/ReadOnly": "AKIDSTAGINGRO",
 		},
 		callers: map[string]string{
-			"AKIDPRODRO":    "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/terrace",
-			"AKIDPRODAPPLY": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Apply_2222222222222222/terrace",
-			"AKIDSTAGINGRO": "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/terrace",
+			"AKIDPRODRO":    "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee",
+			"AKIDPRODAPPLY": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Apply_2222222222222222/lee",
+			"AKIDSTAGINGRO": "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee",
 			"AKIDKEYS":      "arn:aws:iam::444455556666:user/ci/deployer",
+			"AKIDPRODUSER":  "arn:aws:iam::111122223333:user/ci/builder",
 			"AKIDSHARED":    "arn:aws:sts::777788889999:assumed-role/Deployer/terrace",
 			"AKIDCHAIN":     "arn:aws:sts::111122223333:assumed-role/Deployer/terrace",
+			"AKIDHOP":       "arn:aws:sts::111122223333:assumed-role/Hop/terrace",
 		},
 		refusedKeys: map[string]bool{},
 		assumable: map[string]string{
 			"arn:aws:iam::777788889999:role/Deployer": "AKIDSHARED",
 			"arn:aws:iam::111122223333:role/Deployer": "AKIDCHAIN",
+			"arn:aws:iam::111122223333:role/Hop":      "AKIDHOP",
 		},
-		accountRoles: map[account.ID][]string{prodID: {"ReadOnly", "Apply"}},
+		reach: map[string]map[account.ID][]string{
+			"tok-acme":    prodSets,
+			"tok-renewed": prodSets,
+			"tok-legacy":  {stagingID: {"ReadOnly"}},
+		},
 		roles: []fakeRole{
 			{path: ssoPath, name: "AWSReservedSSO_ReadOnly_1111111111111111", account: "111122223333"},
 			{path: ssoPath, name: "AWSReservedSSO_Apply_2222222222222222", account: "111122223333"},
 			{path: ssoPath, name: "AWSReservedSSO_Apply_Extra_4444444444444444", account: "111122223333"},
+			{path: ssoPath, name: "AWSReservedSSO_ReadOnly_3333333333333333", account: "444455556666"},
 			{path: "/", name: "Deployer", account: "111122223333"},
+			{path: "/", name: "Hop", account: "111122223333"},
 			{path: "/", name: "Deployer", account: "777788889999"},
 		},
 		deleters:       map[string]bool{},
+		regionLocked:   map[string]bool{},
+		assumers:       map[string]bool{},
 		missingContext: map[string][]string{},
+		orgDenied:      map[string]bool{},
+		boundaryDenied: map[string]bool{},
 		denied:         map[string]bool{},
 		deniedFor:      map[string]bool{},
 		renewed:        "tok-renewed",
@@ -319,14 +386,21 @@ func (f *fakeAWS) Do(req *http.Request) (*http.Response, error) {
 	return f.srv.Client().Do(out)
 }
 
-// client is the release build's adapter, every request sent to f.
+// client is the release build's adapter, every request sent to f, and
+// every CA bundle asked for recorded.
 func (f *fakeAWS) client(home string) *AWS {
 	f.t.Helper()
 	a, err := New(cloud.Config{Home: home, Now: func() time.Time { return testNow }})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	a.http, a.retries = f, 1
+	a.client = func(caBundle string) (aws.HTTPClient, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.caBundles = append(f.caBundles, caBundle)
+		return f, nil
+	}
+	a.retries = 1
 	return a
 }
 
@@ -343,6 +417,12 @@ func (f *fakeAWS) hostsAsked() []string {
 	hosts := slices.Clone(f.hosts)
 	slices.Sort(hosts)
 	return slices.Compact(hosts)
+}
+
+func (f *fakeAWS) simulated() []simulation {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.simulations)
 }
 
 func (f *fakeAWS) record(request string) {
@@ -398,21 +478,26 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeAWS) validToken(r *http.Request) bool {
+func (f *fakeAWS) token(r *http.Request) (string, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.tokens[r.Header.Get("X-Amz-Sso_bearer_token")]
+	token := r.Header.Get("X-Amz-Sso_bearer_token")
+	return token, f.tokens[token]
 }
 
 func (f *fakeAWS) roleCredentials(w http.ResponseWriter, r *http.Request) {
-	if !f.validToken(r) {
+	if _, ok := f.token(r); !ok {
 		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
 		return
 	}
 	q := r.URL.Query()
 	key, ok := f.roleKeys[q.Get("account_id")+"/"+q.Get("role_name")]
-	if !ok {
-		portalError(w, http.StatusForbidden, "ForbiddenException")
+	switch {
+	case !ok && f.unassigned == "ForbiddenException":
+		portalError(w, http.StatusForbidden, f.unassigned)
+		return
+	case !ok:
+		portalError(w, http.StatusNotFound, "ResourceNotFoundException")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -432,12 +517,13 @@ func (f *fakeAWS) page(n int, marker string) (from, to int, next string) {
 }
 
 func (f *fakeAWS) listAccountRoles(w http.ResponseWriter, r *http.Request) {
-	if !f.validToken(r) {
+	token, ok := f.token(r)
+	if !ok {
 		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
 		return
 	}
 	acct := r.URL.Query().Get("account_id")
-	sets := f.accountRoles[account.ID(acct)]
+	sets := f.reach[token][account.ID(acct)]
 	from, to, next := f.page(len(sets), r.URL.Query().Get("next_token"))
 	var list []string
 	for _, set := range sets[from:to] {
@@ -553,38 +639,61 @@ func truncation(next string) string {
 	return `<IsTruncated>true</IsTruncated><Marker>` + next + `</Marker>`
 }
 
-func (f *fakeAWS) simulate(w http.ResponseWriter, r *http.Request) {
-	source := r.PostForm.Get("PolicySourceArn")
-	var actions []string
-	for i := 1; r.PostForm.Has(fmt.Sprintf("ActionNames.member.%d", i)); i++ {
-		actions = append(actions, r.PostForm.Get(fmt.Sprintf("ActionNames.member.%d", i)))
+// members are the values of the form's list name.member.1, .2, ….
+func members(r *http.Request, name string) []string {
+	var out []string
+	for i := 1; r.PostForm.Has(fmt.Sprintf("%s.member.%d", name, i)); i++ {
+		out = append(out, r.PostForm.Get(fmt.Sprintf("%s.member.%d", name, i)))
 	}
-	var contexts []string
+	return out
+}
+
+func (f *fakeAWS) simulate(w http.ResponseWriter, r *http.Request) {
+	sim := simulation{source: r.PostForm.Get("PolicySourceArn"), actions: members(r, "ActionNames"), resources: members(r, "ResourceArns")}
 	for i := 1; r.PostForm.Has(fmt.Sprintf("ContextEntries.member.%d.ContextKeyName", i)); i++ {
 		prefix := fmt.Sprintf("ContextEntries.member.%d.", i)
-		contexts = append(contexts, r.PostForm.Get(prefix+"ContextKeyName")+"="+r.PostForm.Get(prefix+"ContextKeyValues.member.1"))
+		sim.context = append(sim.context, r.PostForm.Get(prefix+"ContextKeyName")+"="+r.PostForm.Get(prefix+"ContextKeyValues.member.1"))
 	}
 	f.mu.Lock()
-	f.contexts = append(f.contexts, contexts)
+	f.simulations = append(f.simulations, sim)
 	f.mu.Unlock()
-	if !slices.Equal(actions, deleteActions()) {
-		f.t.Errorf("simulated %v, want %v", actions, deleteActions())
-	}
-	from, to, next := f.page(len(actions), r.PostForm.Get("Marker"))
+	from, to, next := f.page(len(sim.actions), r.PostForm.Get("Marker"))
 	var results strings.Builder
-	for i, a := range actions[from:to] {
-		decision, missing := "implicitDeny", ""
-		// A deleter is allowed only its last action, so a page of the first
-		// holds no allowed decision.
-		if f.deleters[source] && from+i == len(actions)-1 {
-			decision = "allowed"
-		}
-		if keys := f.missingContext[source]; len(keys) > 0 {
-			missing = "<MissingContextValues><member>" + strings.Join(keys, "</member><member>") + "</member></MissingContextValues>"
-		}
-		reply(&results, `<member><EvalActionName>%s</EvalActionName><EvalResourceName>*</EvalResourceName><EvalDecision>%s</EvalDecision>%s</member>`, a, decision, missing)
+	for i, a := range sim.actions[from:to] {
+		results.WriteString(f.evaluate(sim, a, from+i == len(sim.actions)-1))
 	}
 	queryResult(w, "SimulatePrincipalPolicy", truncation(next)+`<EvaluationResults>`+results.String()+`</EvaluationResults>`)
+}
+
+// evaluate is the simulator's result for action, last reporting whether
+// it's the call's last. A deleter is allowed only its last action, so a
+// page of the first holds no allowed decision.
+func (f *fakeAWS) evaluate(sim simulation, action string, last bool) string {
+	source, decision, detail := sim.source, "implicitDeny", ""
+	switch {
+	case action == "sts:AssumeRole":
+		if !slices.Equal(sim.resources, []string{"arn:aws:iam::" + strings.Split(source, ":")[4] + ":role/" + probeRole}) {
+			f.t.Errorf("simulated sts:AssumeRole on %v, want the probe role alone", sim.resources)
+		}
+		if f.assumers[source] {
+			decision = "allowed"
+		}
+	case len(sim.resources) != 0 || !slices.Equal(sim.actions, deleteActions()):
+		f.t.Errorf("simulated %v on %v, want %v on no resource", sim.actions, sim.resources, deleteActions())
+	case f.regionLocked[source] && len(sim.context) == 0:
+		detail = "<MissingContextValues><member>aws:RequestedRegion</member></MissingContextValues>"
+	case (f.deleters[source] || f.regionLocked[source]) && last:
+		decision = "allowed"
+	}
+	switch {
+	case len(f.missingContext[source]) > 0:
+		detail += "<MissingContextValues><member>" + strings.Join(f.missingContext[source], "</member><member>") + "</member></MissingContextValues>"
+	case f.orgDenied[source]:
+		decision, detail = "explicitDeny", "<OrganizationsDecisionDetail><AllowedByOrganizations>false</AllowedByOrganizations></OrganizationsDecisionDetail>"
+	case f.boundaryDenied[source]:
+		detail = "<PermissionsBoundaryDecisionDetail><AllowedByPermissionsBoundary>false</AllowedByPermissionsBoundary></PermissionsBoundaryDecisionDetail>"
+	}
+	return fmt.Sprintf(`<member><EvalActionName>%s</EvalActionName><EvalResourceName>*</EvalResourceName><EvalDecision>%s</EvalDecision>%s</member>`, action, decision, detail)
 }
 
 func queryResult(w http.ResponseWriter, action, body string) {

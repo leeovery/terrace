@@ -44,7 +44,7 @@ func (c awsConfig) profile(name config.ProfileName) (cloud.Profile, bool) {
 	if !ok {
 		return cloud.Profile{}, false
 	}
-	p := cloud.Profile{Name: name, Region: keys["region"], RoleARN: keys["role_arn"]}
+	p := cloud.Profile{Name: name, Region: cloud.Region(keys["region"]), RoleARN: cloud.ARN(keys["role_arn"])}
 	session, legacy := keys["sso_session"], keys["sso_start_url"]
 	if session == "" && legacy == "" {
 		return p, true
@@ -52,13 +52,13 @@ func (c awsConfig) profile(name config.ProfileName) (cloud.Profile, bool) {
 	ic := &cloud.IdentityCenter{
 		Profile:   name,
 		StartURL:  legacy,
-		Region:    keys["sso_region"],
+		Region:    cloud.Region(keys["sso_region"]),
 		AccountID: account.ID(keys["sso_account_id"]),
 		RoleName:  keys["sso_role_name"],
 	}
 	if session != "" {
 		s := c["sso-session "+session]
-		ic.Session, ic.StartURL, ic.Region = session, s["sso_start_url"], s["sso_region"]
+		ic.Session, ic.StartURL, ic.Region = session, s["sso_start_url"], cloud.Region(s["sso_region"])
 	}
 	p.IdentityCenter = ic
 	return p, true

@@ -5,12 +5,18 @@
 // and credentials files under the home folder, never through the SDK's
 // config loader, which reads the environment: so no credential, profile,
 // config-file, role, container or endpoint variable changes what they reach
-// (spec 6.2.2). They do use the HTTP proxy and TLS roots the environment
-// names, which corporate networks need (see package cloud).
+// (spec 6.2.2). They do use the HTTP proxy the environment names, and the
+// CA bundle Config names, or else the profile's own, which corporate
+// networks need (see package cloud).
 package awscloud
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"net/http"
+	"os"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -24,35 +30,69 @@ import (
 // so one deadline serves them all.
 const callTimeout = 30 * time.Second
 
-// defaultRegion is the region of a profile that names none.
+// defaultRegion is the region a client is built for where nothing names
+// one.
 const defaultRegion = "us-east-1"
 
 // AWS is the cloud as AWS answers it.
 type AWS struct {
 	cfg cloud.Config
-	// http sends every request, and retries is how many times a request is
-	// tried, 0 for the SDK's default. Tests set both.
-	http    aws.HTTPClient
+	// client is the HTTP client that sends a sign-in's requests, trusting
+	// the CA bundle named, or Go's own roots where none is; retries is how
+	// many times a request is tried, 0 for the SDK's default. Tests set
+	// both.
+	client  func(caBundle string) (aws.HTTPClient, error)
 	retries int
 }
-
-var _ cloud.Cloud = (*AWS)(nil)
 
 // New is AWS, reading the AWS config under cfg.Home.
 func New(cfg cloud.Config) (*AWS, error) {
 	if err := cfg.Check(); err != nil {
 		return nil, err
 	}
-	return &AWS{cfg: cfg, http: awshttp.NewBuildableClient().WithTimeout(callTimeout)}, nil
+	return &AWS{cfg: cfg, client: httpClient}, nil
 }
 
-// Identity asks STS's GetCallerIdentity.
+// httpClient trusts the CA bundle's roots alone where one is named, as the
+// SDK does with AWS_CA_BUNDLE, and Go's own where none is.
+func httpClient(caBundle string) (aws.HTTPClient, error) {
+	client := awshttp.NewBuildableClient().WithTimeout(callTimeout)
+	if caBundle == "" {
+		return client, nil
+	}
+	pem, err := os.ReadFile(caBundle)
+	if err != nil {
+		return nil, fmt.Errorf("%w: CA bundle: %w", cloud.ErrBadProfile, err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("%w: CA bundle %s holds no certificate", cloud.ErrBadProfile, caBundle)
+	}
+	return client.WithTransportOptions(func(tr *http.Transport) {
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		tr.TLSClientConfig.RootCAs = roots
+	}), nil
+}
+
+// Identity asks STS's GetCallerIdentity, of the credentials and, where
+// they assume roles, of their chain's base.
 func (a *AWS) Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error) {
 	s, err := a.signIn(ctx, c)
 	if err != nil {
 		return cloud.Identity{}, err
 	}
-	return s.identity(ctx)
+	r, err := s.resolve(ctx)
+	if err != nil {
+		return cloud.Identity{}, err
+	}
+	signIns, err := a.cachedSignIns()
+	if err != nil {
+		return cloud.Identity{}, err
+	}
+	r.id.Fingerprint = s.fingerprint(r, signIns)
+	return r.id, nil
 }
 
 // Profile reads the AWS config and credentials files under the home folder.

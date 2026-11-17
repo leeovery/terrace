@@ -4,7 +4,7 @@ package cloudtest
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -13,16 +13,13 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 )
 
-// ErrOutOfReach is the cloud out of reach, for credentials set with
-// OutOfReach.
-var ErrOutOfReach = errors.New("cloud out of reach")
-
 // Fake answers from what its test set, failing as a driver does:
 // credentials it holds no identity for are cloud.ErrNoProfile, signed-out
 // credentials are a *cloud.SignedOutError, and the write-access check of an
 // account the credentials aren't in is a *cloud.AccountMismatchError. An
-// account it holds no write-access answer for can't delete. Its methods
-// are safe to call from several goroutines.
+// account it holds no write-access answer for is unknown, as a driver
+// answers what it couldn't read whole. Its methods are safe to call from
+// several goroutines.
 type Fake struct {
 	mu          sync.Mutex
 	identities  map[cloud.Credentials]cloud.Identity
@@ -49,10 +46,14 @@ func New() *Fake {
 	}
 }
 
-// SetIdentity signs id.Credentials in as id.
+// SetIdentity signs id.Credentials in as id. An id with no fingerprint
+// gets one of its credentials, account and ARN.
 func (f *Fake) SetIdentity(id cloud.Identity) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if id.Fingerprint == "" {
+		id.Fingerprint = fmt.Sprintf("%s|%s|%s", id.Credentials, id.Account, id.ARN)
+	}
 	f.identities[id.Credentials] = id
 	delete(f.signedOut, id.Credentials)
 }
@@ -65,7 +66,8 @@ func (f *Fake) SignOut(c cloud.Credentials) {
 	f.signedOut[c] = true
 }
 
-// OutOfReach makes every question asked with c fail with ErrOutOfReach.
+// OutOfReach makes every question asked with c fail with
+// cloud.ErrOutOfReach, wrapped.
 func (f *Fake) OutOfReach(c cloud.Credentials) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -101,7 +103,7 @@ func (f *Fake) identity(c cloud.Credentials) (cloud.Identity, error) {
 	case !named && !c.IsEnvironment():
 		return cloud.Identity{}, cloud.ErrNoCredentialsNamed
 	case f.unreachable[c]:
-		return cloud.Identity{}, ErrOutOfReach
+		return cloud.Identity{}, fmt.Errorf("%s: %w", c, cloud.ErrOutOfReach)
 	case f.signedOut[c]:
 		return cloud.Identity{}, &cloud.SignedOutError{Credentials: c, Login: f.profiles[name].LoginCommand(), Err: cloud.ErrExpired}
 	}
@@ -136,7 +138,8 @@ func (f *Fake) WriteAccess(_ context.Context, q cloud.WriteAccessQuery) (cloud.W
 	}
 	a, ok := f.access[q.Account]
 	if !ok {
-		a = cloud.WriteAccess{Account: q.Account, CanDelete: cloud.CanDeleteNo}
+		a = cloud.WriteAccess{Account: q.Account, CanDelete: cloud.CanDeleteUnknown,
+			Unchecked: cloud.Unchecked{Reason: cloud.UncheckedPrincipal, Detail: "no answer set in the fake"}}
 	}
 	a.Credentials = q.Credentials
 	a.Deleters = slices.Clone(a.Deleters)

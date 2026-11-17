@@ -10,12 +10,20 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// ErrNoCredentialsNamed is a question asked with the zero Credentials,
-// which name neither a profile nor the environment.
-var ErrNoCredentialsNamed = errors.New("no profile named, and not the environment's credentials")
+var (
+	// ErrNoCredentialsNamed is a question asked with the zero Credentials,
+	// which name neither a profile nor the environment.
+	ErrNoCredentialsNamed = errors.New("no profile named, and not the environment's credentials")
+	// ErrOutOfReach is the cloud failing or throttling: no answer about the
+	// credentials either way.
+	ErrOutOfReach = errors.New("the cloud is out of reach")
+	// ErrBadProfile is an AWS config terrace can't read: a profile whose
+	// source_profile is missing, a file it can't parse, or a CA bundle it
+	// can't load. Signing in doesn't fix it.
+	ErrBadProfile = errors.New("the AWS config can't be read")
+)
 
 // Why credentials don't work, each the Err of a *SignedOutError, wrapped.
-// Credentials AWS refused carry AWS's own error instead.
 var (
 	// ErrNoProfile is a profile the AWS config doesn't have.
 	ErrNoProfile = errors.New("no such profile in the AWS config")
@@ -23,22 +31,28 @@ var (
 	// holds no static keys, Identity Center sign-in, or role assumed from a
 	// profile that holds one; or an environment that holds none.
 	ErrNoCredentials = errors.New("no credentials terrace can use")
-	// ErrSignedOut is an Identity Center profile with no sign-in.
+	// ErrSignedOut is an Identity Center profile with no sign-in, or one
+	// the cloud no longer accepts.
 	ErrSignedOut = errors.New("not signed in")
 	// ErrExpired is an Identity Center sign-in that has ended.
 	ErrExpired = errors.New("sign-in expired")
-	// ErrRoleRefused is a permission set the signed-in user no longer has
-	// in the account, which signing in again doesn't fix.
-	ErrRoleRefused = errors.New("permission set not assigned to the signed-in user")
+	// ErrRoleRefused is a role the credentials may not take: a permission
+	// set the signed-in user no longer has, or a role that refuses the
+	// credentials assuming it. Signing in again doesn't fix it.
+	ErrRoleRefused = errors.New("role refused to these credentials")
+	// ErrRefused is credentials the cloud refused for any other reason,
+	// such as static keys it no longer accepts.
+	ErrRefused = errors.New("credentials refused")
 )
 
 // SignedOutError is credentials that don't work.
 type SignedOutError struct {
 	Credentials Credentials
-	// Login is the command that signs the profile in, empty where that
-	// wouldn't help.
+	// Login is the command that signs the profile in, given only where
+	// signing in helps: a sign-in missing, expired or no longer accepted.
 	Login string
-	// ExpiredAt is when an expired sign-in ended, zero otherwise.
+	// ExpiredAt is when an expired sign-in ended, zero where that isn't
+	// known.
 	ExpiredAt time.Time
 	Err       error
 }

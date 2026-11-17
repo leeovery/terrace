@@ -1,10 +1,13 @@
 package awscloud
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,11 +28,13 @@ func TestNewRefusesAHomeThatIsntAbsolute(t *testing.T) {
 	}
 }
 
+const (
+	prodRO      cloud.ARN = "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee"
+	deployerARN cloud.ARN = "arn:aws:sts::111122223333:assumed-role/Deployer/terrace"
+	builderARN  cloud.ARN = "arn:aws:iam::111122223333:user/ci/builder"
+)
+
 func TestIdentityIsWhoseCredentialsAProfileHolds(t *testing.T) {
-	const (
-		prodRO   = "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/terrace"
-		deployer = "arn:aws:sts::111122223333:assumed-role/Deployer/terrace"
-	)
 	tests := []struct {
 		name    string
 		profile config.ProfileName
@@ -37,11 +42,12 @@ func TestIdentityIsWhoseCredentialsAProfileHolds(t *testing.T) {
 	}{
 		{"an Identity Center profile, until its sign-in ends", "acme-prod", cloud.Identity{Account: prodID, ARN: prodRO, SignedInUntil: validUntil}},
 		{"a legacy Identity Center profile", "acme-staging", cloud.Identity{Account: stagingID, SignedInUntil: validUntil,
-			ARN: "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/terrace"}},
+			ARN: "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee"}},
 		{"static keys, with no end known", "acme-keys", cloud.Identity{Account: stagingID, ARN: "arn:aws:iam::444455556666:user/ci/deployer"}},
+		{"static keys that win over the profile's Identity Center settings", "acme-keys-sso", cloud.Identity{Account: prodID, ARN: builderARN}},
 		{"a role assumed from static keys", "acme-shared", cloud.Identity{Account: sharedID, ARN: "arn:aws:sts::777788889999:assumed-role/Deployer/terrace"}},
-		{"a role assumed from an Identity Center profile, until its sign-in ends", "acme-chain", cloud.Identity{Account: prodID, ARN: deployer, SignedInUntil: validUntil}},
-		{"a role an Identity Center profile assumes itself", "acme-sso-role", cloud.Identity{Account: prodID, ARN: deployer, SignedInUntil: validUntil}},
+		{"a role assumed from an Identity Center profile, until its sign-in ends", "acme-chain", cloud.Identity{Account: prodID, ARN: deployerARN, SignedInUntil: validUntil}},
+		{"a role an Identity Center profile assumes itself", "acme-sso-role", cloud.Identity{Account: prodID, ARN: deployerARN, SignedInUntil: validUntil}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -52,8 +58,11 @@ func TestIdentityIsWhoseCredentialsAProfileHolds(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Identity(%s) error = %v", tt.profile, err)
 			}
+			if got.Fingerprint == "" {
+				t.Errorf("Identity(%s) has no fingerprint", tt.profile)
+			}
 			want := tt.want
-			want.Credentials = named(tt.profile)
+			want.Credentials, want.Fingerprint = named(tt.profile), got.Fingerprint
 			if got != want {
 				t.Errorf("Identity(%s) = %+v, want %+v", tt.profile, got, want)
 			}
@@ -61,7 +70,7 @@ func TestIdentityIsWhoseCredentialsAProfileHolds(t *testing.T) {
 	}
 }
 
-func TestIdentityAsksSTSOnce(t *testing.T) {
+func TestIdentityAsksSTSOnceWhereNoRoleIsAssumed(t *testing.T) {
 	f := newFakeAWS(t)
 
 	if _, err := f.client(signedInHome(t)).Identity(t.Context(), named("acme-prod")); err != nil {
@@ -71,6 +80,19 @@ func TestIdentityAsksSTSOnce(t *testing.T) {
 	want := []string{"sso:GetRoleCredentials", "sts:GetCallerIdentity"}
 	if got := f.requests(); !slices.Equal(got, want) {
 		t.Errorf("Identity(acme-prod) sent %v, want %v", got, want)
+	}
+}
+
+func TestStaticKeysWinOverIdentityCenterSettingsWithNoSignIn(t *testing.T) {
+	f := newFakeAWS(t)
+
+	got, err := f.client(newHome(t)).Identity(t.Context(), named("acme-keys-sso"))
+
+	if err != nil || got.ARN != builderARN {
+		t.Fatalf("Identity(acme-keys-sso) = %+v, %v, want the keys' user, signed in to nothing", got, err)
+	}
+	if want := []string{"sts:GetCallerIdentity"}; !slices.Equal(f.requests(), want) {
+		t.Errorf("Identity(acme-keys-sso) sent %v, want %v", f.requests(), want)
 	}
 }
 
@@ -190,11 +212,11 @@ func TestIdentityOfAProfileTerraceCantTakeCredentialsFrom(t *testing.T) {
 	}
 }
 
-func TestIdentityOfARoleWhoseSourceIsMissingIsNoMissingProfile(t *testing.T) {
+func TestIdentityOfARoleWhoseSourceIsMissingIsABadProfile(t *testing.T) {
 	_, err := newFakeAWS(t).client(newHome(t)).Identity(t.Context(), named("acme-orphan"))
 
-	if _, ok := errors.AsType[*cloud.SignedOutError](err); !ok || errors.Is(err, cloud.ErrNoProfile) {
-		t.Errorf("Identity(acme-orphan) error = %v, want signed out, not %v", err, cloud.ErrNoProfile)
+	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrBadProfile) {
+		t.Errorf("Identity(acme-orphan) error = %v, want %v and no sign-out", err, cloud.ErrBadProfile)
 	}
 }
 
@@ -202,43 +224,51 @@ func TestIdentityOfCredentialsAWSRefuses(t *testing.T) {
 	tests := []struct {
 		name      string
 		profile   config.ProfileName
-		token     string
-		refuse    string
+		edit      func(f *fakeAWS)
+		wantErr   error
 		wantLogin string
 	}{
-		{"an Identity Center sign-in the portal refuses", "acme-prod", "tok-revoked", "", ssoLogin + "acme-prod"},
-		{"static keys STS refuses, with no login command", "acme-keys", "tok-acme", "AKIDKEYS", ""},
+		{"an Identity Center sign-in the portal no longer accepts", "acme-prod", func(f *fakeAWS) { delete(f.tokens, "tok-acme") },
+			cloud.ErrSignedOut, ssoLogin + "acme-prod"},
+		{"static keys STS refuses", "acme-keys", func(f *fakeAWS) { f.refusedKeys["AKIDKEYS"] = true }, cloud.ErrRefused, ""},
+		{"a role whose trust refuses its source", "acme-shared", func(f *fakeAWS) { delete(f.assumable, "arn:aws:iam::777788889999:role/Deployer") },
+			cloud.ErrRoleRefused, ""},
+		{"a role chained from a sign-in, refused", "acme-chain", func(f *fakeAWS) { delete(f.assumable, "arn:aws:iam::111122223333:role/Deployer") },
+			cloud.ErrRoleRefused, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			home := newHome(t)
-			cacheSignIn(t, home, sessionKey, ssoCache{AccessToken: tt.token, ExpiresAt: stillValid})
 			f := newFakeAWS(t)
-			f.refusedKeys[tt.refuse] = true
+			tt.edit(f)
 
-			_, err := f.client(home).Identity(t.Context(), named(tt.profile))
+			_, err := f.client(signedInHome(t)).Identity(t.Context(), named(tt.profile))
 
 			out, ok := errors.AsType[*cloud.SignedOutError](err)
-			if !ok || out.Login != tt.wantLogin {
-				t.Errorf("Identity(%s) error = %+v, want signed out with login %q", tt.profile, err, tt.wantLogin)
+			if !ok || !errors.Is(err, tt.wantErr) || out.Login != tt.wantLogin {
+				t.Errorf("Identity(%s) error = %+v, want %v with login %q", tt.profile, err, tt.wantErr, tt.wantLogin)
 			}
 		})
 	}
 }
 
 func TestIdentityOfAPermissionSetNoLongerAssigned(t *testing.T) {
-	f := newFakeAWS(t)
-	delete(f.roleKeys, "111122223333/Apply")
+	for _, code := range []string{"ResourceNotFoundException", "ForbiddenException"} {
+		t.Run(code, func(t *testing.T) {
+			f := newFakeAWS(t)
+			delete(f.roleKeys, "111122223333/Apply")
+			f.unassigned = code
 
-	_, err := f.client(signedInHome(t)).Identity(t.Context(), named("acme-prod-apply"))
+			_, err := f.client(signedInHome(t)).Identity(t.Context(), named("acme-prod-apply"))
 
-	out, ok := errors.AsType[*cloud.SignedOutError](err)
-	if !ok || !errors.Is(err, cloud.ErrRoleRefused) || out.Login != "" {
-		t.Errorf("Identity(acme-prod-apply) error = %+v, want ErrRoleRefused with no login command", err)
+			out, ok := errors.AsType[*cloud.SignedOutError](err)
+			if !ok || !errors.Is(err, cloud.ErrRoleRefused) || out.Login != "" {
+				t.Errorf("Identity(acme-prod-apply) error = %+v, want ErrRoleRefused with no login command", err)
+			}
+		})
 	}
 }
 
-func TestARenewalAWSRefusesIsAnExpiredSignIn(t *testing.T) {
+func TestARenewalAWSRefusesIsAnExpiredSignInWithNoEndKnown(t *testing.T) {
 	home := newHome(t)
 	cacheSignIn(t, home, sessionKey, renewable)
 	f := newFakeAWS(t)
@@ -247,12 +277,12 @@ func TestARenewalAWSRefusesIsAnExpiredSignIn(t *testing.T) {
 	_, err := f.client(home).Identity(t.Context(), named("acme-prod"))
 
 	out, ok := errors.AsType[*cloud.SignedOutError](err)
-	if !ok || !errors.Is(err, cloud.ErrExpired) || out.Login != ssoLogin+"acme-prod" || !out.ExpiredAt.Equal(goneAt) {
-		t.Errorf("Identity(acme-prod) error = %+v, want expired at %s with its login command", err, goneAt)
+	if !ok || !errors.Is(err, cloud.ErrExpired) || out.Login != ssoLogin+"acme-prod" || !out.ExpiredAt.IsZero() {
+		t.Errorf("Identity(acme-prod) error = %+v, want expired, no end known, with its login command", err)
 	}
 }
 
-func TestIdentityWithAWSOutOfReachIsNoSignOut(t *testing.T) {
+func TestIdentityWithAWSOutOfReach(t *testing.T) {
 	tests := []struct {
 		name    string
 		profile config.ProfileName
@@ -260,6 +290,7 @@ func TestIdentityWithAWSOutOfReachIsNoSignOut(t *testing.T) {
 	}{
 		{"the portal", "acme-prod", func(f *fakeAWS) { f.status = http.StatusServiceUnavailable }},
 		{"STS", "acme-keys", func(f *fakeAWS) { f.status = http.StatusServiceUnavailable }},
+		{"STS throttling", "acme-keys", func(f *fakeAWS) { f.status = http.StatusTooManyRequests }},
 		{"a renewal", "acme-prod", func(f *fakeAWS) { f.renewal = http.StatusServiceUnavailable }},
 	}
 	for _, tt := range tests {
@@ -271,13 +302,32 @@ func TestIdentityWithAWSOutOfReachIsNoSignOut(t *testing.T) {
 
 			_, err := f.client(home).Identity(t.Context(), named(tt.profile))
 
-			if err == nil {
-				t.Fatalf("Identity(%s) error = nil, want AWS out of reach", tt.profile)
-			}
-			if _, ok := errors.AsType[*cloud.SignedOutError](err); ok {
-				t.Errorf("Identity(%s) error = %v, want no *SignedOutError", tt.profile, err)
+			if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrOutOfReach) {
+				t.Errorf("Identity(%s) error = %v, want %v and no sign-out", tt.profile, err, cloud.ErrOutOfReach)
 			}
 		})
+	}
+}
+
+func TestIdentityRefusedOutrightIsNotOutOfReach(t *testing.T) {
+	f := newFakeAWS(t)
+	f.status = http.StatusBadRequest
+
+	_, err := f.client(signedInHome(t)).Identity(t.Context(), named("acme-keys"))
+
+	if err == nil || errors.Is(err, cloud.ErrOutOfReach) {
+		t.Errorf("Identity(acme-keys) error = %v, want a refusal, not %v", err, cloud.ErrOutOfReach)
+	}
+}
+
+func TestIdentityOfACancelledQuestionIsTheContextsError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := newFakeAWS(t).client(signedInHome(t)).Identity(ctx, named("acme-keys"))
+
+	if !errors.Is(err, context.Canceled) || errors.Is(err, cloud.ErrOutOfReach) {
+		t.Errorf("Identity(acme-keys) error = %v, want %v alone", err, context.Canceled)
 	}
 }
 
@@ -286,6 +336,70 @@ func TestIdentityRefusesCredentialsNamingNothing(t *testing.T) {
 
 	if !errors.Is(err, cloud.ErrNoCredentialsNamed) {
 		t.Errorf(`Identity(ProfileCredentials("")) error = %v, want %v`, err, cloud.ErrNoCredentialsNamed)
+	}
+}
+
+// fingerprintOf is the fingerprint of profile's identity in home.
+func fingerprintOf(t *testing.T, f *fakeAWS, home string, profile config.ProfileName) string {
+	t.Helper()
+	id, err := f.client(home).Identity(t.Context(), named(profile))
+	if err != nil {
+		t.Fatalf("Identity(%s) error = %v", profile, err)
+	}
+	return id.Fingerprint
+}
+
+func TestTheFingerprintChangesWithWhatTheCredentialsResolveTo(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile config.ProfileName
+		change  func(f *fakeAWS, home string)
+	}{
+		{"another user signs in to the profile", "acme-prod", func(f *fakeAWS, _ string) {
+			f.callers["AKIDPRODRO"] = strings.Replace(f.callers["AKIDPRODRO"], "/lee", "/sam", 1)
+		}},
+		{"the profile is edited to assume another role", "acme-chain", func(f *fakeAWS, home string) {
+			writeFile(f.t, filepath.Join(home, ".aws", "config"), strings.Replace(testConfig,
+				"role_arn = arn:aws:iam::111122223333:role/Deployer\nsource_profile = acme-prod",
+				"role_arn = arn:aws:iam::111122223333:role/Hop\nsource_profile = acme-prod", 1))
+		}},
+		{"the keys are replaced", "acme-keys", func(f *fakeAWS, home string) {
+			f.callers["AKIDOTHER"] = f.callers["AKIDKEYS"]
+			writeFile(f.t, filepath.Join(home, ".aws", "credentials"), strings.Replace(testCredentials, "AKIDKEYS", "AKIDOTHER", 1))
+		}},
+		{"another sign-in is cached", "acme-keys", func(f *fakeAWS, home string) {
+			cacheSignIn(f.t, home, "another", signedIn("tok-another"))
+		}},
+		{"a cached sign-in ends", "acme-keys", func(f *fakeAWS, home string) {
+			cacheSignIn(f.t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: longGone})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			home := signedInHome(t)
+			before := fingerprintOf(t, f, home, tt.profile)
+			if again := fingerprintOf(t, f, home, tt.profile); again != before {
+				t.Fatalf("Identity(%s) fingerprint changed with nothing else: %s, then %s", tt.profile, before, again)
+			}
+
+			tt.change(f, home)
+
+			if after := fingerprintOf(t, f, home, tt.profile); after == before {
+				t.Errorf("Identity(%s) fingerprint stayed %s", tt.profile, after)
+			}
+		})
+	}
+}
+
+func TestTheFingerprintIgnoresTheSessionARoleIsAssumedIn(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	before := fingerprintOf(t, f, home, "acme-chain")
+	f.callers["AKIDCHAIN"] = strings.Replace(f.callers["AKIDCHAIN"], "/terrace", "/aws-go-sdk-1", 1)
+
+	if after := fingerprintOf(t, f, home, "acme-chain"); after != before {
+		t.Errorf("Identity(acme-chain) fingerprint changed with the session's name: %s, then %s", before, after)
 	}
 }
 
@@ -305,6 +419,10 @@ func TestProfileReadsTheAWSConfig(t *testing.T) {
 			Name: "acme-chain", Region: "eu-west-2", RoleARN: "arn:aws:iam::111122223333:role/Deployer", IdentityCenter: session,
 		}, ssoLogin + "acme-prod"},
 		{"a profile of static keys", "acme-keys", cloud.Profile{Name: "acme-keys", Region: "eu-west-2"}, ""},
+		{"a profile whose static keys win over its Identity Center settings", "acme-keys-sso", cloud.Profile{Name: "acme-keys-sso", Region: "eu-west-2"}, ""},
+		{"a profile that names no region", "acme-prod-noregion", cloud.Profile{Name: "acme-prod-noregion", IdentityCenter: &cloud.IdentityCenter{
+			Profile: "acme-prod-noregion", Session: "acme", StartURL: legacyKey, Region: "eu-west-2", AccountID: prodID, RoleName: "ReadOnly",
+		}}, ssoLogin + "acme-prod-noregion"},
 	}
 	f := newFakeAWS(t)
 	c := f.client(newHome(t))
@@ -341,5 +459,13 @@ func TestProfileOfOneTheConfigLacks(t *testing.T) {
 				t.Errorf("Profile(acme-missing) = %t, %v, want false, nil", ok, err)
 			}
 		})
+	}
+}
+
+func TestProfileOfABrokenOneIsABadProfile(t *testing.T) {
+	_, _, err := newFakeAWS(t).client(newHome(t)).Profile(t.Context(), "acme-orphan")
+
+	if !errors.Is(err, cloud.ErrBadProfile) {
+		t.Errorf("Profile(acme-orphan) error = %v, want %v", err, cloud.ErrBadProfile)
 	}
 }

@@ -3,16 +3,22 @@ package awscloud
 import (
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
 )
 
 // envEndpoint is where the environment sends its requests, a host the fake
 // records and answers.
 const envEndpoint = "https://endpoint.environment.test"
+
+var environment = cloud.EnvironmentCredentials()
 
 // useEnvironment gives the clean environment the credentials of accessKey,
 // sending every request to envEndpoint.
@@ -24,22 +30,58 @@ func useEnvironment(t *testing.T, accessKey string) {
 	t.Setenv("AWS_ENDPOINT_URL", envEndpoint)
 }
 
+// useEnvironmentProfile makes profile, of home's AWS config, the one the
+// environment's credentials come from, as AWS_PROFILE does.
+func useEnvironmentProfile(t *testing.T, home string, profile config.ProfileName) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(home, ".aws", "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(home, ".aws", "credentials"))
+	t.Setenv("AWS_PROFILE", string(profile))
+}
+
 func TestIdentityOfTheEnvironmentsOwnCredentials(t *testing.T) {
 	f := newFakeAWS(t)
 	f.callers["AKIDENV"] = "arn:aws:iam::777788889999:user/ci"
 	useEnvironment(t, "AKIDENV")
 
-	got, err := f.client(t.TempDir()).Identity(t.Context(), cloud.EnvironmentCredentials())
+	got, err := f.client(t.TempDir()).Identity(t.Context(), environment)
 
 	if err != nil {
 		t.Fatalf("Identity(environment) error = %v", err)
 	}
-	want := cloud.Identity{Credentials: cloud.EnvironmentCredentials(), Account: sharedID, ARN: "arn:aws:iam::777788889999:user/ci"}
-	if got != want {
-		t.Errorf("Identity(environment) = %+v, want %+v", got, want)
+	want := cloud.Identity{Credentials: environment, Account: sharedID, ARN: "arn:aws:iam::777788889999:user/ci", Fingerprint: got.Fingerprint}
+	if got != want || got.Fingerprint == "" {
+		t.Errorf("Identity(environment) = %+v, want %+v with a fingerprint", got, want)
 	}
 	if hosts := f.hostsAsked(); !slices.Equal(hosts, []string{"endpoint.environment.test"}) {
 		t.Errorf("Identity(environment) asked %v, want the environment's endpoint alone", hosts)
+	}
+}
+
+func TestIdentityOfTheEnvironmentsProfile(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	useEnvironmentProfile(t, home, "acme-prod")
+
+	got, err := f.client(home).Identity(t.Context(), environment)
+
+	if err != nil || got.Account != prodID || got.ARN != prodRO {
+		t.Errorf("Identity(environment) = %+v, %v, want acme-prod's", got, err)
+	}
+}
+
+func TestIdentityOfAnEnvironmentProfileWhoseSignInEnded(t *testing.T) {
+	f := newFakeAWS(t)
+	home := newHome(t)
+	cacheSignIn(t, home, sessionKey, ssoCache{AccessToken: "tok-acme", ExpiresAt: longGone})
+	useEnvironmentProfile(t, home, "acme-chain")
+
+	_, err := f.client(home).Identity(t.Context(), environment)
+
+	out, ok := errors.AsType[*cloud.SignedOutError](err)
+	if !ok || !errors.Is(err, cloud.ErrExpired) || out.Login != ssoLogin+"acme-prod" || !out.ExpiredAt.Equal(goneAt) {
+		t.Errorf("Identity(environment) error = %+v, want expired at %s, signed in with acme-prod", err, goneAt)
 	}
 }
 
@@ -48,46 +90,127 @@ func TestIdentityOfRefusedEnvironmentCredentialsIsSignedOut(t *testing.T) {
 	f.refusedKeys["AKIDENV"] = true
 	useEnvironment(t, "AKIDENV")
 
-	_, err := f.client(t.TempDir()).Identity(t.Context(), cloud.EnvironmentCredentials())
+	_, err := f.client(t.TempDir()).Identity(t.Context(), environment)
 
 	out, ok := errors.AsType[*cloud.SignedOutError](err)
-	if !ok || out.Login != "" || !out.Credentials.IsEnvironment() {
-		t.Errorf("Identity(environment) error = %+v, want the environment's signed out, with no login command", err)
-	}
-	if want := "the environment's credentials: "; ok && !strings.HasPrefix(err.Error(), want) {
-		t.Errorf("Identity(environment) error = %q, want it to start %q", err, want)
+	if !ok || out.Login != "" || out.Credentials != environment || !errors.Is(err, cloud.ErrRefused) {
+		t.Errorf("Identity(environment) error = %+v, want the environment's refused, with no login command", err)
 	}
 }
 
 func TestIdentityOfAnEnvironmentWithNoCredentials(t *testing.T) {
 	f := newFakeAWS(t)
 
-	_, err := f.client(t.TempDir()).Identity(t.Context(), cloud.EnvironmentCredentials())
+	_, err := f.client(t.TempDir()).Identity(t.Context(), environment)
 
 	if _, ok := errors.AsType[*cloud.SignedOutError](err); !ok || !errors.Is(err, cloud.ErrNoCredentials) {
 		t.Errorf("Identity(environment) error = %v, want signed out with %v", err, cloud.ErrNoCredentials)
 	}
 }
 
-func TestIdentityOfTheEnvironmentWithAWSOutOfReachIsNoSignOut(t *testing.T) {
+func TestIdentityOfTheEnvironmentWithAWSOutOfReach(t *testing.T) {
 	f := newFakeAWS(t)
 	f.status = http.StatusServiceUnavailable
 	useEnvironment(t, "AKIDENV")
 
-	_, err := f.client(t.TempDir()).Identity(t.Context(), cloud.EnvironmentCredentials())
+	_, err := f.client(t.TempDir()).Identity(t.Context(), environment)
 
-	if _, ok := errors.AsType[*cloud.SignedOutError](err); ok || err == nil {
-		t.Errorf("Identity(environment) error = %v, want AWS out of reach", err)
+	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrOutOfReach) {
+		t.Errorf("Identity(environment) error = %v, want %v", err, cloud.ErrOutOfReach)
 	}
 }
 
-func TestIdentityOfAnEnvironmentNamingAMissingProfileIsAConfigError(t *testing.T) {
+func TestIdentityOfAnEnvironmentNamingAMissingProfileIsABadProfile(t *testing.T) {
 	f := newFakeAWS(t)
 	t.Setenv("AWS_PROFILE", "acme-missing")
 
-	_, err := f.client(t.TempDir()).Identity(t.Context(), cloud.EnvironmentCredentials())
+	_, err := f.client(t.TempDir()).Identity(t.Context(), environment)
 
-	if _, ok := errors.AsType[*cloud.SignedOutError](err); ok || err == nil {
-		t.Errorf("Identity(environment) error = %v, want the environment's config refused", err)
+	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrBadProfile) {
+		t.Errorf("Identity(environment) error = %v, want %v", err, cloud.ErrBadProfile)
+	}
+}
+
+// TestTheEnvironmentRunsTheCredentialProcessItNames pins a decision: the
+// environment's own credentials are whatever the SDK resolves, a
+// credential_process too, which a named profile never runs.
+func TestTheEnvironmentRunsTheCredentialProcessItNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the credential process is a shell script")
+	}
+	f := newFakeAWS(t)
+	home := newHome(t)
+	script := filepath.Join(t.TempDir(), "credentials.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho '{\"Version\":1,\"AccessKeyId\":\"AKIDPRODUSER\",\"SecretAccessKey\":\"secret\"}'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(home, ".aws", "config"), "[profile acme-tool]\ncredential_process = "+script+"\nregion = eu-west-2\n")
+	useEnvironmentProfile(t, home, "acme-tool")
+
+	got, err := f.client(home).Identity(t.Context(), environment)
+
+	if err != nil || got.ARN != builderARN {
+		t.Errorf("Identity(environment) = %+v, %v, want the process's user", got, err)
+	}
+}
+
+func TestWriteAccessOfTheEnvironmentsCredentials(t *testing.T) {
+	yes := func(deleters ...string) cloud.WriteAccess {
+		return cloud.WriteAccess{CanDelete: cloud.CanDeleteYes, Deleters: deleters}
+	}
+	tests := []struct {
+		name    string
+		account cloud.WriteAccessQuery
+		setup   func(t *testing.T, f *fakeAWS) string
+		want    cloud.WriteAccess
+	}{
+		{name: "the environment's own role, which can delete", account: cloud.WriteAccessQuery{Account: sharedID},
+			setup: func(t *testing.T, f *fakeAWS) string {
+				f.callers["AKIDENV"] = "arn:aws:sts::777788889999:assumed-role/Deployer/ci"
+				f.deleters["arn:aws:iam::777788889999:role/Deployer"] = true
+				useEnvironment(t, "AKIDENV")
+				return t.TempDir()
+			}, want: yes("Deployer")},
+		{name: "a profile the environment names, whose sign-in reaches a write set", account: cloud.WriteAccessQuery{Account: prodID},
+			setup: func(t *testing.T, f *fakeAWS) string {
+				assignWriteSet(f, "tok-acme")
+				home := signedInHome(t)
+				useEnvironmentProfile(t, home, "acme-prod")
+				return home
+			}, want: yes("Write")},
+		{name: "the user a profile the environment names starts its chain from, which can delete", account: cloud.WriteAccessQuery{Account: prodID},
+			setup: func(t *testing.T, f *fakeAWS) string {
+				f.deleters[string(builderARN)] = true
+				home := newHome(t)
+				useEnvironmentProfile(t, home, "acme-hop")
+				return home
+			}, want: yes("builder")},
+		{name: "keys of a permission set whose sign-in terrace can't find", account: cloud.WriteAccessQuery{Account: prodID},
+			setup: func(t *testing.T, f *fakeAWS) string {
+				f.callers["AKIDENV"] = string(prodRO)
+				useEnvironment(t, "AKIDENV")
+				return t.TempDir()
+			}, want: cloud.WriteAccess{CanDelete: cloud.CanDeleteUnknown, Unchecked: cloud.Unchecked{
+				Reason: cloud.UncheckedSignIn, Detail: "AWSReservedSSO_ReadOnly_1111111111111111",
+			}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			home := tt.setup(t, f)
+			q := tt.account
+			q.Credentials = environment
+
+			got, err := f.client(home).WriteAccess(t.Context(), q)
+
+			if err != nil {
+				t.Fatalf("WriteAccess(environment) error = %v", err)
+			}
+			want := tt.want
+			want.Account, want.Credentials, want.CheckedAt = q.Account, environment, testNow
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("WriteAccess(environment) = %+v, want %+v", got, want)
+			}
+		})
 	}
 }

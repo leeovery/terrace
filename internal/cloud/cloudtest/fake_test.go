@@ -8,7 +8,10 @@ import (
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/cloud/cloudtest"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 const (
 	prodID    account.ID = "111122223333"
@@ -22,13 +25,26 @@ var (
 
 func TestFakeIdentityIsTheOneSet(t *testing.T) {
 	f := cloudtest.New()
-	want := cloud.Identity{Credentials: prod, Account: prodID, ARN: "arn:aws:sts::111122223333:assumed-role/ReadOnly/terrace"}
+	want := cloud.Identity{Credentials: prod, Account: prodID, ARN: "arn:aws:sts::111122223333:assumed-role/ReadOnly/terrace", Fingerprint: "fp"}
 	f.SetIdentity(want)
 
 	got, err := f.Identity(t.Context(), prod)
 
 	if err != nil || got != want {
 		t.Errorf("Identity(acme-prod) = %+v, %v, want %+v", got, err, want)
+	}
+}
+
+func TestFakeIdentityHasAFingerprintOfItsOwn(t *testing.T) {
+	f := cloudtest.New()
+	f.SetIdentity(cloud.Identity{Credentials: prod, Account: prodID, ARN: "arn:aws:iam::111122223333:user/ci"})
+	f.SetIdentity(cloud.Identity{Credentials: shared, Account: prodID, ARN: "arn:aws:iam::111122223333:user/ci"})
+
+	a, errA := f.Identity(t.Context(), prod)
+	b, errB := f.Identity(t.Context(), shared)
+
+	if errA != nil || errB != nil || a.Fingerprint == "" || a.Fingerprint == b.Fingerprint {
+		t.Errorf("Identity fingerprints = %q, %q (%v, %v), want two that differ", a.Fingerprint, b.Fingerprint, errA, errB)
 	}
 }
 
@@ -67,7 +83,7 @@ func TestFakeIdentityFails(t *testing.T) {
 	}{
 		{"of a profile never set", cloud.ProfileCredentials("acme-missing"), nil, cloud.ErrNoProfile},
 		{"of credentials naming nothing", cloud.ProfileCredentials(""), nil, cloud.ErrNoCredentialsNamed},
-		{"with the cloud out of reach", prod, func(f *cloudtest.Fake) { f.OutOfReach(prod) }, cloudtest.ErrOutOfReach},
+		{"with the cloud out of reach", prod, func(f *cloudtest.Fake) { f.OutOfReach(prod) }, cloud.ErrOutOfReach},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,8 +112,9 @@ func TestFakeWriteAccessIsTheAnswerSet(t *testing.T) {
 			cloud.WriteAccess{Account: prodID, Credentials: prod, CanDelete: cloud.CanDeleteNo}},
 		{"couldn't tell", &cloud.WriteAccess{Account: prodID, CanDelete: cloud.CanDeleteUnknown, Unchecked: cloud.Unchecked{Reason: cloud.UncheckedDenied, Detail: "iam:ListRoles"}},
 			cloud.WriteAccess{Account: prodID, Credentials: prod, CanDelete: cloud.CanDeleteUnknown, Unchecked: cloud.Unchecked{Reason: cloud.UncheckedDenied, Detail: "iam:ListRoles"}}},
-		{"none set, which can't delete", nil,
-			cloud.WriteAccess{Account: prodID, Credentials: prod, CanDelete: cloud.CanDeleteNo}},
+		{"none set, which is unknown, as a driver answers what it couldn't read whole", nil,
+			cloud.WriteAccess{Account: prodID, Credentials: prod, CanDelete: cloud.CanDeleteUnknown,
+				Unchecked: cloud.Unchecked{Reason: cloud.UncheckedPrincipal, Detail: "no answer set in the fake"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

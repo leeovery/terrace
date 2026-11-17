@@ -9,7 +9,10 @@ import (
 
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/cloud/cloudbuild"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 const module = "github.com/leeovery/terrace"
 
@@ -49,17 +52,18 @@ func TestTheReleaseBuildCarriesNoStandIn(t *testing.T) {
 	}
 }
 
-// TestTheDemoBuildCarriesNoAWS holds the stand-in off the network: the demo
-// build links none of the SDK, so no config loader, credential chain or
-// instance metadata can run in it.
-func TestTheDemoBuildCarriesNoAWS(t *testing.T) {
+// TestTheDemoBuildCarriesNoAWSNorNetwork holds the stand-in off the
+// network: the demo build's cloud links none of the SDK and no network
+// package, so no config loader, credential chain, instance metadata or
+// request can run in it.
+func TestTheDemoBuildCarriesNoAWSNorNetwork(t *testing.T) {
 	got := deps(t, "demo", module+"/internal/cloud/cloudbuild")
 
 	if !slices.Contains(got, module+"/internal/cloud/democloud") {
 		t.Errorf("the demo build's cloud imports %v, want democloud", got)
 	}
 	for _, d := range got {
-		if strings.HasPrefix(d, "github.com/aws/") || d == module+"/internal/cloud/awscloud" {
+		if strings.HasPrefix(d, "github.com/aws/") || d == module+"/internal/cloud/awscloud" || d == "net" || d == "net/http" {
 			t.Errorf("the demo build's cloud imports %s", d)
 		}
 	}

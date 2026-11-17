@@ -1,7 +1,9 @@
 package cloud_test
 
 import (
+	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/cloud/cloudtest"
+	"github.com/leeovery/terrace/internal/testguard"
 )
 
 var (
@@ -23,10 +26,14 @@ type clock struct{ now time.Time }
 
 func (c *clock) Now() time.Time { return c.now }
 
-// newFake is a cloud where acme-prod is signed in to acme-prod.
+func TestMain(m *testing.M) { testguard.Main(m) }
+
+// newFake is a cloud where acme-prod is signed in to acme-prod, and can't
+// delete there.
 func newFake() *cloudtest.Fake {
 	f := cloudtest.New()
-	f.SetIdentity(cloud.Identity{Credentials: prodCreds, Account: prodID})
+	f.SetIdentity(cloud.Identity{Credentials: prodCreds, Account: prodID, Fingerprint: "fp-prod"})
+	f.SetWriteAccess(cloud.WriteAccess{Account: prodID, CanDelete: cloud.CanDeleteNo})
 	return f
 }
 
@@ -146,28 +153,85 @@ func TestDailyAsksForEachAccountAndProfile(t *testing.T) {
 	}
 }
 
-func TestDailyKeepsTheEnvironmentsAnswerByPrincipal(t *testing.T) {
+func TestDailyKeepsAnAnswerByTheCredentialsFingerprint(t *testing.T) {
 	tests := []struct {
 		name      string
+		q         cloud.WriteAccessQuery
 		second    string
 		wantCalls int
 	}{
-		{"the same principal again", "arn:aws:iam::111122223333:user/ci", 1},
-		{"another principal, as in another shell", "arn:aws:iam::111122223333:user/admin", 2},
+		{"the same profile, resolving the same", prodQuery, "fp-prod", 1},
+		{"the profile edited, or signed in as another user", prodQuery, "fp-prod-edited", 2},
+		{"the environment's credentials, the same principal", envQuery, "fp-env", 1},
+		{"the environment's credentials, another principal, as in another shell", envQuery, "fp-env-admin", 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := newFake()
-			env := cloud.EnvironmentCredentials()
-			fake.SetIdentity(cloud.Identity{Credentials: env, Account: prodID, ARN: "arn:aws:iam::111122223333:user/ci"})
+			fake.SetIdentity(cloud.Identity{Credentials: envQuery.Credentials, Account: prodID, Fingerprint: "fp-env"})
 			d, _, _ := newDaily(t, fake)
-			ask(t, d, envQuery)
-			fake.SetIdentity(cloud.Identity{Credentials: env, Account: prodID, ARN: tt.second})
+			ask(t, d, tt.q)
+			fake.SetIdentity(cloud.Identity{Credentials: tt.q.Credentials, Account: prodID, Fingerprint: tt.second})
 
-			ask(t, d, envQuery)
+			ask(t, d, tt.q)
 
 			if n := fake.WriteAccessCalls(prodID); n != tt.wantCalls {
 				t.Errorf("the cloud was asked %d times, want %d", n, tt.wantCalls)
+			}
+		})
+	}
+}
+
+// unprinted is a cloud whose identities carry no fingerprint.
+type unprinted struct{ *cloudtest.Fake }
+
+func (u unprinted) Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error) {
+	id, err := u.Fake.Identity(ctx, c)
+	id.Fingerprint = ""
+	return id, err
+}
+
+func TestDailyKeepsNoAnswerForCredentialsWithNoFingerprint(t *testing.T) {
+	fake := newFake()
+	d, _, dir := newDaily(t, unprinted{fake})
+
+	ask(t, d, prodQuery)
+	ask(t, d, prodQuery)
+
+	if n := fake.WriteAccessCalls(prodID); n != 2 {
+		t.Errorf("the cloud was asked %d times, want 2", n)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "write-access.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("write-access.json: %v, want none written", err)
+	}
+}
+
+func TestDailyAsksAgainForAnAnswerItCantReadWhole(t *testing.T) {
+	tests := []struct {
+		name   string
+		answer string
+	}{
+		{"a reason it doesn't know", `"can_delete":"unknown","unchecked":"guessed"`},
+		{"unknown, with no reason", `"can_delete":"unknown"`},
+		{"no, with a reason", `"can_delete":"no","unchecked":"denied"`},
+		{"an answer it doesn't know", `"can_delete":"maybe"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFake()
+			d, _, dir := newDaily(t, fake)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			kept := `{"answers":[{"account":"111122223333","fingerprint":"fp-prod",` + tt.answer + `,"checked_at":"2026-11-17T09:00:00Z"}]}`
+			if err := os.WriteFile(filepath.Join(dir, "write-access.json"), []byte(kept), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			ask(t, d, prodQuery)
+
+			if n := fake.WriteAccessCalls(prodID); n != 1 {
+				t.Errorf("the cloud was asked %d times, want 1", n)
 			}
 		})
 	}
@@ -200,7 +264,7 @@ func TestDailyWritesItsAnswersInTheirStoredForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"answers":[{"account":"111122223333","profile":"acme-prod","can_delete":"unknown","unchecked":"no_role","detail":"Write","checked_at":"2026-11-17T09:00:00Z"}]}`
+	want := `{"answers":[{"account":"111122223333","fingerprint":"fp-prod","can_delete":"unknown","unchecked":"no_role","detail":"Write","checked_at":"2026-11-17T09:00:00Z"}]}`
 	if string(got) != want {
 		t.Errorf("write-access.json = %s, want %s", got, want)
 	}
@@ -220,7 +284,7 @@ func TestDailyDropsAnswersADayOld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"answers":[{"account":"111122223333","profile":"acme-prod","can_delete":"no","checked_at":"2026-11-18T10:00:00Z"}]}`
+	want := `{"answers":[{"account":"111122223333","fingerprint":"fp-prod","can_delete":"no","checked_at":"2026-11-18T10:00:00Z"}]}`
 	if string(got) != want {
 		t.Errorf("write-access.json = %s, want %s", got, want)
 	}
@@ -244,17 +308,34 @@ func TestDailyAsksAgainWhereItsFileIsUnreadable(t *testing.T) {
 }
 
 func TestDailyKeepsNoError(t *testing.T) {
-	fake := newFake()
-	fake.OutOfReach(prodCreds)
-	d, _, _ := newDaily(t, fake)
-
-	for range 2 {
-		if _, err := d.WriteAccess(t.Context(), prodQuery); !errors.Is(err, cloudtest.ErrOutOfReach) {
-			t.Fatalf("WriteAccess(%+v) error = %v, want %v", prodQuery, err, cloudtest.ErrOutOfReach)
-		}
+	tests := []struct {
+		name    string
+		edit    func(f *cloudtest.Fake)
+		wantErr error
+		calls   func(f *cloudtest.Fake) int
+	}{
+		{"the cloud out of reach", func(f *cloudtest.Fake) { f.OutOfReach(prodCreds) }, cloud.ErrOutOfReach,
+			func(f *cloudtest.Fake) int { return f.IdentityCalls(prodCreds) }},
+		{"the check failing once the identity is known", func(f *cloudtest.Fake) {
+			f.SetIdentity(cloud.Identity{Credentials: prodCreds, Account: stagingID, Fingerprint: "fp-prod"})
+		}, nil, func(f *cloudtest.Fake) int { return f.WriteAccessCalls(prodID) }},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFake()
+			tt.edit(fake)
+			d, _, _ := newDaily(t, fake)
 
-	if n := fake.WriteAccessCalls(prodID); n != 2 {
-		t.Errorf("the cloud was asked %d times, want 2", n)
+			for range 2 {
+				_, err := d.WriteAccess(t.Context(), prodQuery)
+				if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+					t.Fatalf("WriteAccess(%+v) error = %v, want %v", prodQuery, err, tt.wantErr)
+				}
+			}
+
+			if n := tt.calls(fake); n != 2 {
+				t.Errorf("the cloud was asked %d times, want 2", n)
+			}
+		})
 	}
 }

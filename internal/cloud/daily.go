@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
-	"github.com/leeovery/terrace/internal/config"
 )
 
 // answerLife is how long the write-access check keeps an answer.
@@ -26,9 +25,10 @@ const answersFile = "write-access.json"
 // day for each account and credentials, and keeps its answer, readable by
 // the user alone, in a folder until then. Its other questions pass through.
 //
-// A named profile's answer is kept by the profile's name. The environment's
-// own credentials can be anyone's from one shell to the next, so theirs is
-// kept by the principal they act as, which costs an Identity call to find.
+// An answer is kept by the account and the credentials' fingerprint, which
+// costs an Identity call to find: a profile edited, another user signed in,
+// or a sign-in cached or ended is asked again, never given another's
+// answer. Credentials with no fingerprint are asked every time.
 type Daily struct {
 	Cloud
 	dir string
@@ -61,20 +61,18 @@ func NewDaily(in DailyInput) (*Daily, error) {
 
 // answerKey is what an answer is kept by.
 type answerKey struct {
-	account account.ID
-	profile config.ProfileName
-	// principal is the ARN the environment's own credentials act as, empty
-	// for a named profile.
-	principal string
+	account     account.ID
+	fingerprint string
 }
 
 // WriteAccess is the answer kept for q where it's less than a day old, and
 // otherwise the cloud's, which it keeps. Errors are never kept.
 func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error) {
-	key, err := d.keyOf(ctx, q)
+	id, err := d.Identity(ctx, q.Credentials)
 	if err != nil {
 		return WriteAccess{}, err
 	}
+	key := answerKey{account: q.Account, fingerprint: id.Fingerprint}
 	kept, ok, err := d.kept(key)
 	if err != nil {
 		return WriteAccess{}, err
@@ -93,25 +91,16 @@ func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAcces
 	return a, nil
 }
 
-func (d *Daily) keyOf(ctx context.Context, q WriteAccessQuery) (answerKey, error) {
-	if name, ok := q.Credentials.Profile(); ok {
-		return answerKey{account: q.Account, profile: name}, nil
-	}
-	if !q.Credentials.IsEnvironment() {
-		return answerKey{}, ErrNoCredentialsNamed
-	}
-	id, err := d.Identity(ctx, q.Credentials)
-	if err != nil {
-		return answerKey{}, err
-	}
-	return answerKey{account: q.Account, principal: id.ARN}, nil
-}
-
 func (d *Daily) fresh(a keptAnswer, now time.Time) bool {
 	return !now.Before(a.CheckedAt) && now.Sub(a.CheckedAt) < answerLife
 }
 
+// kept is the fresh answer kept by key, and false where there's none or
+// key has no fingerprint.
 func (d *Daily) kept(key answerKey) (keptAnswer, bool, error) {
+	if key.fingerprint == "" {
+		return keptAnswer{}, false, nil
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	answers, err := d.read()
@@ -128,8 +117,11 @@ func (d *Daily) kept(key answerKey) (keptAnswer, bool, error) {
 }
 
 // keep adds a, replacing the answer kept by its key, and drops every answer
-// a day old.
+// a day old. An answer with no fingerprint isn't kept.
 func (d *Daily) keep(a keptAnswer) error {
+	if a.Fingerprint == "" {
+		return nil
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	answers, err := d.read()
@@ -192,36 +184,37 @@ type answersWire struct {
 
 // keptAnswer is an answer as the file holds it.
 type keptAnswer struct {
-	Account   account.ID         `json:"account"`
-	Profile   config.ProfileName `json:"profile,omitempty"`
-	Principal string             `json:"principal,omitempty"`
-	CanDelete CanDelete          `json:"can_delete"`
-	Unchecked UncheckedReason    `json:"unchecked,omitempty"`
-	Detail    string             `json:"detail,omitempty"`
-	Deleters  []string           `json:"deleters,omitempty"`
-	CheckedAt time.Time          `json:"checked_at"`
+	Account     account.ID      `json:"account"`
+	Fingerprint string          `json:"fingerprint"`
+	CanDelete   CanDelete       `json:"can_delete"`
+	Unchecked   UncheckedReason `json:"unchecked,omitempty"`
+	Detail      string          `json:"detail,omitempty"`
+	Deleters    []string        `json:"deleters,omitempty"`
+	CheckedAt   time.Time       `json:"checked_at"`
 }
 
 func keptAnswerOf(key answerKey, a WriteAccess) keptAnswer {
 	return keptAnswer{
-		Account:   key.account,
-		Profile:   key.profile,
-		Principal: key.principal,
-		CanDelete: a.CanDelete,
-		Unchecked: a.Unchecked.Reason,
-		Detail:    a.Unchecked.Detail,
-		Deleters:  slices.Clone(a.Deleters),
-		CheckedAt: a.CheckedAt,
+		Account:     key.account,
+		Fingerprint: key.fingerprint,
+		CanDelete:   a.CanDelete,
+		Unchecked:   a.Unchecked.Reason,
+		Detail:      a.Unchecked.Detail,
+		Deleters:    slices.Clone(a.Deleters),
+		CheckedAt:   a.CheckedAt,
 	}
 }
 
 func (k keptAnswer) key() answerKey {
-	return answerKey{account: k.Account, profile: k.Profile, principal: k.Principal}
+	return answerKey{account: k.Account, fingerprint: k.Fingerprint}
 }
 
-// valid reports whether terrace can read k's answer; one it can't is asked
-// again.
+// valid reports whether terrace can read k's answer whole; one it can't is
+// asked again.
 func (k keptAnswer) valid() bool {
+	if k.Fingerprint == "" || !k.Unchecked.Known() || (k.CanDelete == CanDeleteUnknown) != (k.Unchecked != "") {
+		return false
+	}
 	switch k.CanDelete {
 	case CanDeleteYes, CanDeleteNo, CanDeleteUnknown:
 		return true

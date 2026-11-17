@@ -8,9 +8,21 @@
 // credential, profile, config-file, role, container or endpoint variables.
 // The environment's own credentials are the one case read as the
 // environment has them. A proxy and the TLS roots the environment names
-// still apply to every call: corporate networks need them, and like any
-// deliberate act of the same user they are outside what the gate stops
-// (spec 1.4.9).
+// (AWS_CA_BUNDLE, passed in through Config, and Go's SSL_CERT_FILE and
+// SSL_CERT_DIR) still apply to every call: corporate networks need them,
+// and like any deliberate act of the same user they are outside what the
+// gate stops (spec 1.4.9).
+//
+// The write-access check is exact where it can read the answer whole and
+// unknown everywhere else, so that its no can be trusted (spec 6.4.5). It
+// answers yes once any principal the everyday credentials can act as in the
+// account is allowed a delete action. It answers no only when every such
+// principal was found and simulated, and every simulation was denied
+// cleanly: by the principal's own policies, with no context missing, no
+// organization policy or permissions boundary taking the decision, and no
+// right to assume roles beyond the principal's own chain. Anything less is
+// unknown, with its reason. A known limit: a principal allowed to write IAM
+// could make itself a deleter, which the check doesn't follow.
 package cloud
 
 import (
@@ -30,17 +42,22 @@ import (
 // Cloud is everything terrace asks the cloud.
 type Cloud interface {
 	// Identity is whose credentials c are, and until when their sign-in
-	// lasts, in one question to the cloud. Credentials that are missing,
-	// expired or refused are a *SignedOutError; any other error is the
-	// cloud out of reach.
+	// lasts. Its errors: a *SignedOutError for credentials missing, expired
+	// or refused; ErrOutOfReach, wrapped, for the cloud failing or
+	// throttling; ErrBadProfile, wrapped, for an AWS config that can't be
+	// read; ErrNoCredentialsNamed for the zero Credentials; and ctx's own
+	// error where it ends. Any other is the cloud refusing the question
+	// itself.
 	Identity(ctx context.Context, c Credentials) (Identity, error)
 	// Profile is what the AWS config says of the named profile, read
 	// without signing in, and false where the config has no such profile.
+	// Its error is ErrBadProfile, wrapped.
 	Profile(ctx context.Context, name config.ProfileName) (Profile, bool, error)
 	// WriteAccess is whether the everyday credentials can delete in q's
-	// account, asked with read-only calls, and unknown where terrace
-	// couldn't tell. It informs and never blocks a run; Daily keeps its
-	// answers.
+	// account, asked with read-only calls as the package's doc says. It
+	// informs and never blocks a run; Daily keeps its answers. Its errors
+	// are Identity's, and an *AccountMismatchError for credentials that
+	// reach another account than q's.
 	WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error)
 }
 
@@ -51,6 +68,9 @@ type Config struct {
 	Home string
 	// Now is the time, which decides when a sign-in has ended.
 	Now func() time.Time
+	// CABundle is the file of TLS roots AWS_CA_BUNDLE names, empty for
+	// none. Where it's empty, a profile's own ca_bundle applies.
+	CABundle string
 }
 
 // ErrBadConfig is returned, wrapped, for a Config a driver can't use.
@@ -106,16 +126,28 @@ func (c Credentials) String() string {
 	return "no credentials"
 }
 
+type (
+	// ARN is an Amazon Resource Name: a role's, a user's or a session's.
+	ARN string
+	// Region is a cloud region, such as eu-west-2.
+	Region string
+)
+
 // Identity is whose credentials a question was asked with.
 type Identity struct {
 	Credentials Credentials
 	Account     account.ID
 	// ARN is the principal the credentials act as.
-	ARN string
+	ARN ARN
 	// SignedInUntil is when the Identity Center sign-in behind the
 	// credentials ends, zero where that can't be known: for credentials of
 	// no sign-in, and for a sign-in that renews its own access token.
 	SignedInUntil time.Time
+	// Fingerprint is what the credentials resolve to, link by link, and the
+	// sign-ins cached beside them. It changes when the profile is edited,
+	// another user signs in, or a sign-in is cached or ends, so an answer
+	// kept for one is never given for another.
+	Fingerprint string
 }
 
 // CheckAccount is nil where the identity is in the account u expects, and
@@ -129,14 +161,16 @@ func (id Identity) CheckAccount(u unit.Path, expected account.ID) error {
 
 // Profile is what the AWS config says of a named profile.
 type Profile struct {
-	Name   config.ProfileName
-	Region string
+	Name config.ProfileName
+	// Region is the profile's region, empty where it names none.
+	Region Region
 	// RoleARN is the role the profile assumes on top of its credentials,
 	// empty where it assumes none.
-	RoleARN string
+	RoleARN ARN
 	// IdentityCenter is the Identity Center sign-in the profile's
 	// credentials come from: its own, or that of the profile at the root of
-	// its source_profile chain. It's nil where they come from none.
+	// its source_profile chain. It's nil where they come from none, as for
+	// a profile whose static keys win over its Identity Center settings.
 	IdentityCenter *IdentityCenter
 }
 
@@ -149,7 +183,7 @@ type IdentityCenter struct {
 	// form, which names its start URL itself.
 	Session   string
 	StartURL  string
-	Region    string
+	Region    Region
 	AccountID account.ID
 	// RoleName is the permission set it takes.
 	RoleName string
@@ -178,9 +212,9 @@ func shellQuote(s string) string {
 // account.
 type WriteAccessQuery struct {
 	Account account.ID
-	// Credentials are the everyday credentials that reach Account. Where
-	// they come from an Identity Center sign-in, every permission set that
-	// sign-in reaches in Account counts too (spec 5.7.4).
+	// Credentials are the everyday credentials that reach Account. Every
+	// permission set a cached Identity Center sign-in reaches in Account
+	// counts too (spec 5.7.4).
 	Credentials Credentials
 }
 
@@ -209,13 +243,35 @@ const (
 	UncheckedMissingContext UncheckedReason = "missing_context"
 	// UncheckedNoRole is a permission set with no role in the account.
 	UncheckedNoRole UncheckedReason = "no_role"
-	// UncheckedPrincipal is a principal the simulator can't be asked about.
+	// UncheckedPrincipal is a principal terrace couldn't find or the
+	// simulator can't be asked about, or no principal at all.
 	UncheckedPrincipal UncheckedReason = "principal"
+	// UncheckedOrganizations is a denial an organization policy decided.
+	UncheckedOrganizations UncheckedReason = "organizations"
+	// UncheckedPermissionsBoundary is a denial a permissions boundary
+	// decided.
+	UncheckedPermissionsBoundary UncheckedReason = "permissions_boundary"
+	// UncheckedAssumesRoles is a principal allowed to assume roles beyond
+	// its own chain, one of which might delete.
+	UncheckedAssumesRoles UncheckedReason = "assumes_roles"
+	// UncheckedSignIn is a cached Identity Center sign-in terrace can't
+	// list, or a permission set's role whose sign-in it can't find.
+	UncheckedSignIn UncheckedReason = "sign_in"
 )
+
+// Known reports whether r is one of the reasons, or the empty string.
+func (r UncheckedReason) Known() bool {
+	switch r {
+	case "", UncheckedDenied, UncheckedMissingContext, UncheckedNoRole, UncheckedPrincipal,
+		UncheckedOrganizations, UncheckedPermissionsBoundary, UncheckedAssumesRoles, UncheckedSignIn:
+		return true
+	}
+	return false
+}
 
 // Unchecked is why the write-access check couldn't tell, and what about:
 // the action denied, the context keys missing, the permission set with no
-// role, or the principal's ARN.
+// role, the principal, or the sign-in.
 type Unchecked struct {
 	Reason UncheckedReason
 	Detail string

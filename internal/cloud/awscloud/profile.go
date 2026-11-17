@@ -26,17 +26,15 @@ func awsFiles(home string) func(*awsconfig.LoadSharedConfigOptions) {
 // sharedProfile is the named profile as the files under home have it, and
 // false where they don't have it. Files that are missing read as empty. A
 // profile whose source_profile is missing or holds no credentials is there,
-// and broken: an error.
+// and broken: cloud.ErrBadProfile.
 func sharedProfile(ctx context.Context, home string, name config.ProfileName) (awsconfig.SharedConfig, bool, error) {
 	sc, err := awsconfig.LoadSharedConfigProfile(ctx, string(name), awsFiles(home))
-	if _, broken := errors.AsType[awsconfig.SharedConfigAssumeRoleError](err); broken {
-		return awsconfig.SharedConfig{}, true, fmt.Errorf("read the AWS config: %w", err)
-	}
-	if _, missing := errors.AsType[awsconfig.SharedConfigProfileNotExistError](err); missing {
+	_, missing := errors.AsType[awsconfig.SharedConfigProfileNotExistError](err)
+	if _, broken := errors.AsType[awsconfig.SharedConfigAssumeRoleError](err); missing && !broken {
 		return awsconfig.SharedConfig{}, false, nil
 	}
 	if err != nil {
-		return awsconfig.SharedConfig{}, false, fmt.Errorf("read the AWS config: %w", err)
+		return awsconfig.SharedConfig{}, true, fmt.Errorf("profile %s: %w", name, translate(cloud.ErrBadProfile, err))
 	}
 	return sc, true, nil
 }
@@ -53,34 +51,63 @@ func rootOf(sc *awsconfig.SharedConfig) *awsconfig.SharedConfig {
 func profileOf(sc *awsconfig.SharedConfig) cloud.Profile {
 	return cloud.Profile{
 		Name:           config.ProfileName(sc.Profile),
-		Region:         sc.Region,
-		RoleARN:        sc.RoleARN,
-		IdentityCenter: ownIdentityCenter(rootOf(sc)),
+		Region:         cloud.Region(sc.Region),
+		RoleARN:        cloud.ARN(sc.RoleARN),
+		IdentityCenter: identityCenterOf(rootOf(sc)),
 	}
 }
 
+// identityCenterOf is the Identity Center setup a root profile's
+// credentials come from, nil where they come from elsewhere. The SDK takes
+// static keys, a credential source and a web identity first, so a profile
+// that holds one of those and Identity Center settings too signs in with
+// the first.
+func identityCenterOf(root *awsconfig.SharedConfig) *cloud.IdentityCenter {
+	if root.Credentials.HasKeys() || root.CredentialSource != "" || root.WebIdentityTokenFile != "" {
+		return nil
+	}
+	return ownIdentityCenter(root)
+}
+
 // ownIdentityCenter is the Identity Center setup sc names itself, nil where
-// it names neither an sso_session nor the legacy sso_start_url.
+// it names none, as the SDK tells: an sso_session, or any of the legacy
+// form's settings.
 func ownIdentityCenter(sc *awsconfig.SharedConfig) *cloud.IdentityCenter {
-	if sc.SSOSession == nil && sc.SSOStartURL == "" {
+	if sc.SSOSessionName == "" && sc.SSOStartURL == "" && sc.SSORegion == "" && sc.SSOAccountID == "" && sc.SSORoleName == "" {
 		return nil
 	}
 	ic := &cloud.IdentityCenter{
 		Profile:   config.ProfileName(sc.Profile),
 		StartURL:  sc.SSOStartURL,
-		Region:    sc.SSORegion,
+		Region:    cloud.Region(sc.SSORegion),
 		AccountID: account.ID(sc.SSOAccountID),
 		RoleName:  sc.SSORoleName,
 	}
 	if s := sc.SSOSession; s != nil {
-		ic.Session, ic.StartURL, ic.Region = s.Name, s.SSOStartURL, s.SSORegion
+		ic.Session, ic.StartURL, ic.Region = s.Name, s.SSOStartURL, cloud.Region(s.SSORegion)
 	}
 	return ic
 }
 
-func regionOf(sc *awsconfig.SharedConfig) string {
-	if sc.Region == "" {
+// complete reports whether ic names all the SDK needs to sign in with it.
+func complete(ic *cloud.IdentityCenter) bool {
+	return ic.Region != "" && ic.AccountID != "" && ic.RoleName != "" && ic.StartURL != ""
+}
+
+// clientRegion is the region a client is built for: r, or the default
+// where r is empty.
+func clientRegion(r cloud.Region) string {
+	if r == "" {
 		return defaultRegion
 	}
-	return sc.Region
+	return string(r)
+}
+
+// caBundleOf is the CA bundle a named profile's clients trust: the one the
+// environment names, else the profile's own, as the SDK has it.
+func caBundleOf(cfg cloud.Config, sc *awsconfig.SharedConfig) string {
+	if cfg.CABundle != "" {
+		return cfg.CABundle
+	}
+	return sc.CustomCABundle
 }

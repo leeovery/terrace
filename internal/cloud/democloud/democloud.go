@@ -51,8 +51,6 @@ type Demo struct {
 	cfg cloud.Config
 }
 
-var _ cloud.Cloud = (*Demo)(nil)
-
 // New is the demo world's stand-in, reading the world under cfg.Home.
 func New(cfg cloud.Config) (*Demo, error) {
 	if err := cfg.Check(); err != nil {
@@ -78,7 +76,7 @@ func (d *Demo) read() (world, error) {
 	dir := filepath.Join(d.cfg.Home, ".aws")
 	text, err := os.ReadFile(filepath.Join(dir, "config"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return world{}, err
+		return world{}, fmt.Errorf("%w: %w", cloud.ErrBadProfile, err)
 	}
 	w := world{config: parseAWSConfig(string(text)), file: demoFile{SignedInUntil: defaultSignedInUntil()}}
 	path := filepath.Join(dir, "terrace-demo.json")
@@ -87,15 +85,24 @@ func (d *Demo) read() (world, error) {
 		return w, nil
 	}
 	if err != nil {
-		return world{}, err
+		return world{}, fmt.Errorf("%w: %w", cloud.ErrBadProfile, err)
 	}
-	if err := json.Unmarshal(data, &w.file); err != nil {
-		return world{}, fmt.Errorf("read %s: %w", path, err)
-	}
-	if w.file.SignedInUntil.IsZero() {
-		w.file.SignedInUntil = defaultSignedInUntil()
+	if err := parseDemoFile(data, &w.file); err != nil {
+		return world{}, fmt.Errorf("%w: read %s: %w", cloud.ErrBadProfile, path, err)
 	}
 	return w, nil
+}
+
+// parseDemoFile reads data over f, keeping the default end of the sign-ins
+// where data names none.
+func parseDemoFile(data []byte, f *demoFile) error {
+	if err := json.Unmarshal(data, f); err != nil {
+		return err
+	}
+	if f.SignedInUntil.IsZero() {
+		f.SignedInUntil = defaultSignedInUntil()
+	}
+	return nil
 }
 
 // Identity is the profile's sso_account_id, acting as its sso_role_name.
@@ -125,14 +132,18 @@ func (d *Demo) signedIn(w world, c cloud.Credentials) (cloud.Identity, *cloud.Id
 	if ic == nil || ic.AccountID == "" {
 		return cloud.Identity{}, nil, &cloud.SignedOutError{Credentials: c, Err: cloud.ErrNoCredentials}
 	}
-	if w.signedOut(c, name) || !d.cfg.Now().Before(w.file.SignedInUntil) {
+	switch {
+	case w.signedOut(c, name):
+		return cloud.Identity{}, nil, &cloud.SignedOutError{Credentials: c, Login: p.LoginCommand(), Err: cloud.ErrExpired}
+	case !d.cfg.Now().Before(w.file.SignedInUntil):
 		return cloud.Identity{}, nil, &cloud.SignedOutError{Credentials: c, Login: p.LoginCommand(), ExpiredAt: w.file.SignedInUntil, Err: cloud.ErrExpired}
 	}
 	return cloud.Identity{
 		Credentials:   c,
 		Account:       ic.AccountID,
-		ARN:           fmt.Sprintf("arn:aws:sts::%s:assumed-role/AWSReservedSSO_%s_0123456789abcdef/demo", ic.AccountID, ic.RoleName),
+		ARN:           cloud.ARN(fmt.Sprintf("arn:aws:sts::%s:assumed-role/AWSReservedSSO_%s_0123456789abcdef/demo", ic.AccountID, ic.RoleName)),
 		SignedInUntil: w.file.SignedInUntil,
+		Fingerprint:   fmt.Sprintf("%s|%s|%s|%s", c, ic.Profile, ic.AccountID, ic.RoleName),
 	}, ic, nil
 }
 
