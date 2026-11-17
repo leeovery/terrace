@@ -87,7 +87,7 @@ func (a *AWS) WriteAccess(ctx context.Context, q cloud.WriteAccessQuery) (cloud.
 	if err := s.check(ctx, q.Account, r, &t); err != nil {
 		return cloud.WriteAccess{}, err
 	}
-	answer := cloud.WriteAccess{Account: q.Account, Credentials: q.Credentials, CheckedAt: a.cfg.Now()}
+	answer := cloud.WriteAccess{Account: q.Account, Credentials: q.Credentials, CheckedAt: a.cfg.Now(), Transient: t.ended}
 	answer.CanDelete, answer.Unchecked, answer.Deleters = t.answer()
 	return answer, nil
 }
@@ -97,6 +97,9 @@ type tally struct {
 	deleters  []string
 	unchecked cloud.Unchecked
 	asked     bool
+	// ended reports whether a cached sign-in counted live turned out to
+	// have ended.
+	ended bool
 }
 
 func (t *tally) canDelete(name string) {
@@ -222,7 +225,7 @@ func (s *signIn) role(ctx context.Context, name string, session cloud.ARN, t *ta
 		return principal{}, false, nil
 	}
 	if err != nil {
-		return principal{}, false, s.cannotAsk(actionGetRole, err, t)
+		return principal{}, false, s.cannotAsk(ctx, actionGetRole, err, t)
 	}
 	return principal{name: name, arn: cloud.ARN(aws.ToString(out.Role.Arn))}, true, nil
 }
@@ -242,14 +245,18 @@ func permissionSetOf(name string) (string, bool) {
 // permissionSets are the permission sets every live cached sign-in reaches
 // in acct, each once. A sign-in renewed is asked with its new token; one
 // whose renewal is refused, or the portal no longer accepts, has ended and
-// reaches none. One terrace can't ask is noted in t.
+// reaches none, which t notes. A sign-in, or the folder of them, terrace
+// can't read or ask is noted in t too.
 func (s *signIn) permissionSets(ctx context.Context, acct account.ID, t *tally) ([]string, error) {
-	signIns, err := s.aws.cachedSignIns()
+	cached, err := s.aws.cachedSignIns()
 	if err != nil {
-		return nil, err
+		t.cannotTell(cloud.UncheckedSignIn, "the cached sign-ins")
+	}
+	for _, name := range cached.unreadable {
+		t.cannotTell(cloud.UncheckedSignIn, name)
 	}
 	var sets []string
-	for _, c := range signIns {
+	for _, c := range cached.live {
 		region := s.regionOf(c)
 		if region == "" {
 			t.cannotTell(cloud.UncheckedSignIn, filepath.Base(c.path))
@@ -260,6 +267,7 @@ func (s *signIn) permissionSets(ctx context.Context, acct account.ID, t *tally) 
 			return nil, err
 		}
 		if !ok {
+			t.ended = true
 			continue
 		}
 		reached, err := s.reachedSets(ctx, acct, region, token, t)
@@ -301,19 +309,30 @@ func (s *signIn) liveToken(ctx context.Context, c cachedSignIn, region cloud.Reg
 }
 
 // reachedSets are the permission sets the sign-in of token reaches in acct.
+// Asked first, the portal's not accepting the token is a sign-in that has
+// ended, noted in t, and its not knowing the account one that reaches none
+// there; asked of a later page, either is a list terrace couldn't finish,
+// noted in t, the sets already read still counted.
 func (s *signIn) reachedSets(ctx context.Context, acct account.ID, region cloud.Region, token secret, t *tally) ([]string, error) {
 	var sets []string
 	pages := sso.NewListAccountRolesPaginator(s.aws.ssoClient(region, s.http), &sso.ListAccountRolesInput{
 		AccessToken: aws.String(token.reveal()),
 		AccountId:   aws.String(string(acct)),
 	})
-	for pages.HasMorePages() {
+	for first := true; pages.HasMorePages(); first = false {
 		page, err := pages.NextPage(ctx)
 		switch {
-		case hasCode(err, "UnauthorizedException", "ResourceNotFoundException"):
+		case err == nil:
+		case first && hasCode(err, "UnauthorizedException"):
+			t.ended = true
 			return nil, nil
-		case err != nil:
-			return nil, s.cannotAsk(actionListAccountRoles, err, t)
+		case first && hasCode(err, "ResourceNotFoundException"):
+			return nil, nil
+		case hasCode(err, "UnauthorizedException", "ResourceNotFoundException"):
+			t.cannotTell(cloud.UncheckedSignIn, actionListAccountRoles+": "+codeOf(err))
+			return sets, nil
+		default:
+			return nil, s.cannotAsk(ctx, actionListAccountRoles, err, t)
 		}
 		for _, role := range page.RoleList {
 			sets = append(sets, aws.ToString(role.RoleName))
@@ -330,7 +349,7 @@ func (s *signIn) setRoles(ctx context.Context, sets []string, t *tally) ([]princ
 	}
 	roles, err := s.ssoRoles(ctx)
 	if err != nil {
-		return nil, s.cannotAsk(actionListRoles, err, t)
+		return nil, s.cannotAsk(ctx, actionListRoles, err, t)
 	}
 	var out []principal
 	for _, set := range sets {
@@ -411,7 +430,7 @@ func (s *signIn) ask(ctx context.Context, in *iam.SimulatePrincipalPolicyInput, 
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
 		if err != nil {
-			return s.cannotAsk(actionSimulate, err, t)
+			return s.cannotAsk(ctx, actionSimulate, err, t)
 		}
 		for _, r := range page.EvaluationResults {
 			if r.EvalDecision == iamtypes.PolicyEvaluationDecisionTypeAllowed {
@@ -434,18 +453,21 @@ func missingContext(r iamtypes.EvaluationResult) string {
 	return strings.Join(slices.Compact(missing), ",")
 }
 
-// cannotAsk sorts err from asking action: AWS denying the action is a
-// question the check can't answer, noted in t; AWS refusing the
-// credentials is a sign-out; anything else is an error.
-func (s *signIn) cannotAsk(action string, err error, t *tally) error {
+// cannotAsk sorts err from asking action: AWS out of reach, or the
+// question's context ending, is an error; AWS refusing the credentials is
+// a sign-out; and any other refusal is a question the check couldn't ask,
+// noted in t with AWS's code (spec 5.7.3).
+func (s *signIn) cannotAsk(ctx context.Context, action string, err error, t *tally) error {
+	if out := failed(ctx, err); out != nil {
+		return fmt.Errorf("write-access check for %s: %w", s.creds, out)
+	}
 	switch {
-	case failed(err) != nil:
-		return fmt.Errorf("write-access check for %s: %w", s.creds, failed(err))
+	case hasCode(err, "UnauthorizedException", "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId"):
+		return s.refused(ctx, err)
 	case hasCode(err, "AccessDenied", "AccessDeniedException"):
 		t.cannotTell(cloud.UncheckedDenied, action)
-		return nil
-	case hasCode(err, "UnauthorizedException", "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId"):
-		return s.refused(err)
+	default:
+		t.cannotTell(cloud.UncheckedDenied, action+": "+codeOf(err))
 	}
-	return fmt.Errorf("write-access check for %s: %s: %s", s.creds, action, err.Error())
+	return nil
 }

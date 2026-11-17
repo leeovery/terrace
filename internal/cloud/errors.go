@@ -21,6 +21,9 @@ var (
 	// source_profile is missing, a file it can't parse, or a CA bundle it
 	// can't load. Signing in doesn't fix it.
 	ErrBadProfile = errors.New("the AWS config can't be read")
+	// ErrUnreadable is a sign-in file terrace may not read. Signing in
+	// doesn't fix it.
+	ErrUnreadable = errors.New("a sign-in file can't be read")
 )
 
 // Why credentials don't work, each the Err of a *SignedOutError, wrapped.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -62,17 +63,17 @@ func (a *AWS) named(ctx context.Context, c cloud.Credentials, name config.Profil
 	if ic := s.chain.base.ic; ic != nil && s.chain.base.creds != nil {
 		tok, err := a.ssoToken(ctx, ic, client)
 		if err != nil {
-			return nil, s.refused(err)
+			return nil, s.refused(ctx, err)
 		}
 		s.until = tok.signedInUntil
 	}
 	provider, err := a.provider(s.chain, client)
 	if err != nil {
-		return nil, s.refused(err)
+		return nil, s.refused(ctx, err)
 	}
 	creds := aws.NewCredentialsCache(provider)
 	if _, err := creds.Retrieve(ctx); err != nil {
-		return nil, s.refused(err)
+		return nil, s.refused(ctx, err)
 	}
 	s.sts, s.iam = a.stsClient(creds, s.region, client), iam.New(iam.Options{
 		Region: clientRegion(s.region), Credentials: creds, HTTPClient: client, RetryMaxAttempts: a.retries,
@@ -91,7 +92,7 @@ func (a *AWS) stsClient(creds aws.CredentialsProvider, region cloud.Region, clie
 // principals behind them and the login command that signs them in.
 func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 	c := cloud.EnvironmentCredentials()
-	client, err := a.client("")
+	client, err := a.client(a.cfg.CABundle)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", c, err)
 	}
@@ -110,6 +111,11 @@ func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 	}
 	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
 		return nil, a.environmentRefused(ctx, s, err)
+	}
+	if ic := s.chain.base.ic; ic != nil {
+		if tok, err := a.ssoToken(ctx, ic, client); err == nil {
+			s.until = tok.signedInUntil
+		}
 	}
 	s.sts, s.iam = sts.NewFromConfig(cfg), iam.NewFromConfig(cfg)
 	return s, nil
@@ -153,18 +159,30 @@ func configSources(cfg aws.Config) (awsconfig.EnvConfig, *awsconfig.SharedConfig
 
 // environmentRefused is err, the environment's credentials failing, as the
 // contract's error. Where they come from an Identity Center sign-in, the
-// sign-in's own state says whether it has ended.
+// sign-in's own state says whether it has ended. An error that isn't AWS's
+// own answer is a credential source failing, such as a credential_process
+// or a container's endpoint, whose words may hold the very secret it
+// fetched, so they're left out.
 func (a *AWS) environmentRefused(ctx context.Context, s *signIn, err error) error {
 	if fromInstanceMetadata(err) {
 		return &cloud.SignedOutError{Credentials: s.creds, Err: translate(cloud.ErrNoCredentials, err)}
 	}
-	if ic := s.chain.base.ic; ic != nil && failed(err) == nil {
+	if out := failed(ctx, err); out != nil {
+		return fmt.Errorf("%s: %w", s.creds, out)
+	}
+	if ic := s.chain.base.ic; ic != nil {
 		if _, tokErr := a.ssoToken(ctx, ic, s.http); tokErr != nil {
-			return s.refused(tokErr)
+			return s.refused(ctx, tokErr)
 		}
 	}
-	return s.refused(err)
+	if _, fromAWS := errors.AsType[smithy.APIError](err); !fromAWS {
+		return &cloud.SignedOutError{Credentials: s.creds, Err: fmt.Errorf("%w: %s", cloud.ErrRefused, sourceFailed)}
+	}
+	return s.refused(ctx, err)
 }
+
+// sourceFailed is the words for a credential source that failed.
+const sourceFailed = "the credential source failed; its own words are left out, as they may hold a secret"
 
 // fromInstanceMetadata reports whether err is the SDK's last resort, the
 // instance metadata service, failing: off EC2, or on it with no role, the
@@ -222,28 +240,43 @@ func (s *signIn) resolve(ctx context.Context) (resolved, error) {
 func (s *signIn) whoAmI(ctx context.Context, client *sts.Client) (caller, error) {
 	out, err := client.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
-		return caller{}, s.refused(err)
+		return caller{}, s.refused(ctx, err)
 	}
 	return caller{arn: cloud.ARN(aws.ToString(out.Arn)), account: account.ID(aws.ToString(out.Account))}, nil
 }
 
 // fingerprint is r's, with the sign-ins cached beside the credentials: the
-// chain link by link, the principal its base acts as, which names the
-// signed-in user, and each live sign-in's file. It leaves out the session
-// the credentials act as, which a role assumed afresh names anew.
-func (s *signIn) fingerprint(r resolved, signIns []cachedSignIn) string {
+// chain link by link, the principal its base acts as, and each live
+// sign-in, by its key.
+func (s *signIn) fingerprint(r resolved, cached signInCacheView) string {
 	parts := append([]string{s.creds.String()}, s.chain.links()...)
 	if r.baseKnown {
-		parts = append(parts, "acts as "+string(r.base.arn))
+		parts = append(parts, "acts as "+string(lasting(r.base.arn)))
 	}
-	return fingerprint(append(parts, signInNames(signIns)...))
+	return fingerprint(append(parts, cached.keys()...))
+}
+
+// lasting is a principal's ARN less what changes from one session to the
+// next: an assumed role's session name, which a role assumed afresh, or a
+// web identity, names anew. A permission set's session keeps it, as it
+// names the signed-in user.
+func lasting(a cloud.ARN) cloud.ARN {
+	_, kind, rest := parseARN(a)
+	role, _, _ := strings.Cut(rest, "/")
+	if kind != "assumed-role" || strings.HasPrefix(role, ssoRolePrefix) {
+		return a
+	}
+	return cloud.ARN(strings.TrimSuffix(string(a), strings.TrimPrefix(rest, role)))
 }
 
 // refused is err, from signing in or asking STS, as the contract's error.
 // The login command goes only with a sign-in missing, ended or no longer
 // accepted, which signing in again fixes.
-func (s *signIn) refused(err error) error {
-	if out := failed(err); out != nil {
+func (s *signIn) refused(ctx context.Context, err error) error {
+	if errors.Is(err, cloud.ErrUnreadable) {
+		return fmt.Errorf("%s: %w", s.creds, err)
+	}
+	if out := failed(ctx, err); out != nil {
 		return fmt.Errorf("%s: %w", s.creds, out)
 	}
 	out := &cloud.SignedOutError{Credentials: s.creds}

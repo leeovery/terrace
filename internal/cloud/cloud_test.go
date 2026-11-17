@@ -105,12 +105,44 @@ func TestLoginCommandQuotesAnUnusualProfileName(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.profile), func(t *testing.T) {
-			p := cloud.Profile{IdentityCenter: &cloud.IdentityCenter{Profile: tt.profile}}
+			p := cloud.Profile{IdentityCenter: identityCenter(tt.profile)}
 
 			if got := p.LoginCommand(); got != tt.want {
 				t.Errorf("LoginCommand() for %q = %q, want %q", tt.profile, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLoginCommandIsNoneForAnIncompleteSetup(t *testing.T) {
+	tests := []struct {
+		name   string
+		strip  func(*cloud.IdentityCenter)
+		wantOK bool
+	}{
+		{"complete", func(*cloud.IdentityCenter) {}, true},
+		{"no start URL", func(ic *cloud.IdentityCenter) { ic.StartURL = "" }, false},
+		{"no region", func(ic *cloud.IdentityCenter) { ic.Region = "" }, false},
+		{"no account", func(ic *cloud.IdentityCenter) { ic.AccountID = "" }, false},
+		{"no permission set", func(ic *cloud.IdentityCenter) { ic.RoleName = "" }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ic := identityCenter("acme-prod")
+			tt.strip(ic)
+			p := cloud.Profile{IdentityCenter: ic}
+
+			if got := p.LoginCommand() != ""; got != tt.wantOK {
+				t.Errorf("LoginCommand() = %q, want one: %t", p.LoginCommand(), tt.wantOK)
+			}
+		})
+	}
+}
+
+// identityCenter is a complete Identity Center setup for profile.
+func identityCenter(profile config.ProfileName) *cloud.IdentityCenter {
+	return &cloud.IdentityCenter{
+		Profile: profile, StartURL: "https://acme.awsapps.com/start", Region: "eu-west-2", AccountID: "111122223333", RoleName: "ReadOnly",
 	}
 }
 

@@ -160,6 +160,21 @@ func TestDemoFingerprintsDifferByProfile(t *testing.T) {
 	}
 }
 
+func TestADemoFingerprintChangesWithTheDemosFile(t *testing.T) {
+	d := newDemo(t, `{"can_delete": []}`)
+	before, err := d.Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(d.cfg.Home, ".aws", "terrace-demo.json"), `{"can_delete": ["111122223333"]}`)
+
+	after, err := d.Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
+
+	if err != nil || after.Fingerprint == before.Fingerprint {
+		t.Errorf("Identity(acme-prod) fingerprint = %q, then %q (%v), want a new one once can_delete changes", before.Fingerprint, after.Fingerprint, err)
+	}
+}
+
 func TestADemoWorldTerraceCantReadIsABadProfile(t *testing.T) {
 	_, err := newDemo(t, "{not json").Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
 

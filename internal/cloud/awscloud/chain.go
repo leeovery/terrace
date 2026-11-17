@@ -57,7 +57,7 @@ func (a *AWS) chainOf(sc *awsconfig.SharedConfig, client aws.HTTPClient) chain {
 		ch.base = base{keyID: root.Credentials.AccessKeyID, creds: credentials.StaticCredentialsProvider{Value: root.Credentials}}
 	case ic != nil:
 		ch.base = base{ic: ic}
-		if complete(ic) {
+		if ic.Complete() {
 			ch.base.creds = a.ssoCredentials(ic, client)
 		}
 	}

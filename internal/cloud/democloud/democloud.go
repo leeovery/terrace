@@ -26,6 +26,8 @@ package democloud
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -63,6 +65,8 @@ func New(cfg cloud.Config) (*Demo, error) {
 type world struct {
 	config awsConfig
 	file   demoFile
+	// fileSum is a SHA-256 of the stand-in file, empty where there's none.
+	fileSum string
 }
 
 type demoFile struct {
@@ -90,6 +94,8 @@ func (d *Demo) read() (world, error) {
 	if err := parseDemoFile(data, &w.file); err != nil {
 		return world{}, fmt.Errorf("%w: read %s: %w", cloud.ErrBadProfile, path, err)
 	}
+	sum := sha256.Sum256(data)
+	w.fileSum = hex.EncodeToString(sum[:])
 	return w, nil
 }
 
@@ -143,7 +149,7 @@ func (d *Demo) signedIn(w world, c cloud.Credentials) (cloud.Identity, *cloud.Id
 		Account:       ic.AccountID,
 		ARN:           cloud.ARN(fmt.Sprintf("arn:aws:sts::%s:assumed-role/AWSReservedSSO_%s_0123456789abcdef/demo", ic.AccountID, ic.RoleName)),
 		SignedInUntil: w.file.SignedInUntil,
-		Fingerprint:   fmt.Sprintf("%s|%s|%s|%s", c, ic.Profile, ic.AccountID, ic.RoleName),
+		Fingerprint:   fmt.Sprintf("%s|%s|%s|%s|%s", c, ic.Profile, ic.AccountID, ic.RoleName, w.fileSum),
 	}, ic, nil
 }
 

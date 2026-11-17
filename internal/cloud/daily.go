@@ -66,7 +66,8 @@ type answerKey struct {
 }
 
 // WriteAccess is the answer kept for q where it's less than a day old, and
-// otherwise the cloud's, which it keeps. Errors are never kept.
+// otherwise the cloud's, which it keeps unless it's transient. Errors are
+// never kept.
 func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error) {
 	id, err := d.Identity(ctx, q.Credentials)
 	if err != nil {
@@ -85,6 +86,9 @@ func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAcces
 		return WriteAccess{}, err
 	}
 	a.CheckedAt = d.now()
+	if a.Transient {
+		return a, nil
+	}
 	if err := d.keep(keptAnswerOf(key, a)); err != nil {
 		return WriteAccess{}, err
 	}

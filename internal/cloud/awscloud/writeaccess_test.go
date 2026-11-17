@@ -3,6 +3,7 @@ package awscloud
 import (
 	"errors"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -50,6 +51,18 @@ func unknown(reason cloud.UncheckedReason, detail string) cloud.WriteAccess {
 
 var no = cloud.WriteAccess{CanDelete: cloud.CanDeleteNo}
 
+// transient is a, which Daily mustn't keep.
+func transient(a cloud.WriteAccess) cloud.WriteAccess {
+	a.Transient = true
+	return a
+}
+
+// reachOnly makes every set but the everyday ReadOnly unreachable from
+// the sign-ins.
+func reachOnly(f *fakeAWS, sets ...string) {
+	f.reach["tok-acme"] = map[account.ID][]string{prodID: sets}
+}
+
 func TestWriteAccessIsYesNoOrUnknown(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -59,6 +72,19 @@ func TestWriteAccessIsYesNoOrUnknown(t *testing.T) {
 		want    cloud.WriteAccess
 	}{
 		{"no permission set any sign-in reaches can delete", "acme-prod", prodID, nil, no},
+		{"the everyday ReadOnly set alone (Setup 1)", "acme-prod", prodID, func(f *fakeAWS, _ string) { reachOnly(f, "ReadOnly") }, no},
+		{"Setup 1's apply set in production: Allow *, its deletes denied on *", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			f.deleters[applyRole] = true
+			f.denials[applyRole] = explicitDeny
+		}, no},
+		{"an organization policy denying the deletes", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			f.deleters[applyRole] = true
+			f.denials[applyRole] = orgDeny
+		}, no},
+		{"a permissions boundary leaving the deletes out", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			f.deleters[applyRole] = true
+			f.denials[applyRole] = boundaryDeny
+		}, no},
 		{"the apply permission set can delete (5.S17)", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.deleters[applyRole] = true }, yes("Apply")},
 		{"a write set assigned for an exception, which no profile names (5.S22)", "acme-prod", prodID, func(f *fakeAWS, _ string) { assignWriteSet(f, "tok-acme") }, yes("Write")},
 		{"a write set reached through a role chained from the sign-in", "acme-chain", prodID, func(f *fakeAWS, _ string) { assignWriteSet(f, "tok-acme") }, yes("Write")},
@@ -100,10 +126,41 @@ func TestWriteAccessIsYesNoOrUnknown(t *testing.T) {
 			assignWriteSet(f, "tok-legacy")
 			cacheSignIn(f.t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: longGone, Region: "eu-west-2"})
 		}, no},
-		{"AWS denies listing the roles", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.denied["iam:ListRoles"] = true },
+		{"a cached sign-in the portal no longer accepts", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			assignWriteSet(f, "tok-legacy")
+			f.tokens["tok-legacy"] = false
+		}, transient(no)},
+		{"a cached sign-in whose renewal is refused", "acme-keys", stagingID, func(f *fakeAWS, home string) {
+			f.renewal = http.StatusBadRequest
+			cacheSignIn(f.t, home, sessionKey, renewable)
+		}, transient(no)},
+		{"the portal refusing a later page of permission sets", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
+			f.reach["tok-legacy"] = map[account.ID][]string{stagingID: {"ReadOnly", "Write"}}
+			f.pageSize, f.revokeAt = 1, "1"
+		}, unknown(cloud.UncheckedSignIn, "sso:ListAccountRoles: UnauthorizedException")},
+		{"the portal refusing a later page, after a set that can delete", "acme-keys", stagingID, func(f *fakeAWS, _ string) {
+			write := fakeRole{path: ssoPath, name: "AWSReservedSSO_Write_7777777777777777", account: "444455556666"}
+			f.reach["tok-legacy"] = map[account.ID][]string{stagingID: {"Write", "ReadOnly"}}
+			f.roles = append(f.roles, write)
+			f.deleters[write.arn()] = true
+			f.pageSize, f.revokeAt = 1, "1"
+		}, yes("Write")},
+		{"a cached sign-in that won't parse", "acme-keys", stagingID, func(f *fakeAWS, home string) {
+			writeFile(f.t, filepath.Join(home, ".aws", "sso", "cache", cacheFile("broken")), "{not json")
+		}, unknown(cloud.UncheckedSignIn, cacheFile("broken"))},
+		{"a cached sign-in whose end won't parse", "acme-keys", stagingID, func(f *fakeAWS, home string) {
+			cacheSignIn(f.t, home, "broken", ssoCache{AccessToken: "tok-broken", ExpiresAt: "tomorrow"})
+		}, unknown(cloud.UncheckedSignIn, cacheFile("broken"))},
+		{"a client registration cached beside the sign-ins", "acme-keys", stagingID, func(f *fakeAWS, home string) {
+			writeFile(f.t, filepath.Join(home, ".aws", "sso", "cache", "botocore-client-id-eu-west-2.json"), `{"clientId":"client","clientSecret":"client-secret"}`)
+		}, no},
+		{"AWS denies listing the roles", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.refused["iam:ListRoles"] = "AccessDenied" },
 			unknown(cloud.UncheckedDenied, "iam:ListRoles")},
-		{"AWS denies the policy simulator", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.denied["iam:SimulatePrincipalPolicy"] = true },
+		{"AWS denies the policy simulator", "acme-prod", prodID, func(f *fakeAWS, _ string) { f.refused["iam:SimulatePrincipalPolicy"] = "AccessDenied" },
 			unknown(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy")},
+		{"AWS refuses a question with an error the check doesn't list", "acme-prod", prodID, func(f *fakeAWS, _ string) {
+			f.refused["iam:SimulatePrincipalPolicy"] = "InvalidInput"
+		}, unknown(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy: InvalidInput")},
 		{"a permission set with no role", "acme-prod", prodID, func(f *fakeAWS, _ string) {
 			f.reach["tok-acme"] = map[account.ID][]string{prodID: {"ReadOnly", "Apply", "Gone"}}
 		}, unknown(cloud.UncheckedNoRole, "Gone")},
@@ -211,6 +268,10 @@ func TestWriteAccessSimulatesWithNoRegionAndInTheProfilesOwn(t *testing.T) {
 	}
 }
 
+// TestWriteAccessReadsEveryPage pages every list the check reads an item
+// at a time. The write set is the last the portal lists, its role the
+// last IAM lists, and the delete it's allowed the last the simulator
+// answers, so stopping short of any list's last page loses the yes.
 func TestWriteAccessReadsEveryPage(t *testing.T) {
 	f := newFakeAWS(t)
 	assignWriteSet(f, "tok-acme")
@@ -224,6 +285,21 @@ func TestWriteAccessReadsEveryPage(t *testing.T) {
 	if got.CanDelete != cloud.CanDeleteYes || !slices.Equal(got.Deleters, []string{"Write"}) {
 		t.Errorf("WriteAccess(acme-prod) read a page at a time = %+v, want Write to delete", got)
 	}
+	for _, list := range []string{"sso:ListAccountRoles", "iam:ListRoles", "iam:SimulatePrincipalPolicy"} {
+		if n := count(f.requests(), list); n < 2 {
+			t.Errorf("WriteAccess(acme-prod) asked %s %d times, want every page", list, n)
+		}
+	}
+}
+
+func count(requests []string, request string) int {
+	n := 0
+	for _, r := range requests {
+		if r == request {
+			n++
+		}
+	}
+	return n
 }
 
 func TestWriteAccessInAnotherAccountThanTheCredentials(t *testing.T) {

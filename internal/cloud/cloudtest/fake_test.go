@@ -54,7 +54,9 @@ func TestFakeIdentityOfASignedOutProfile(t *testing.T) {
 		profile   cloud.Profile
 		wantLogin string
 	}{
-		{"an Identity Center profile", cloud.Profile{Name: "acme-shared", IdentityCenter: &cloud.IdentityCenter{Profile: "acme-shared", Session: "acme"}}, "aws sso login --profile acme-shared"},
+		{"an Identity Center profile", cloud.Profile{Name: "acme-shared", IdentityCenter: &cloud.IdentityCenter{
+			Profile: "acme-shared", Session: "acme", StartURL: "https://acme.awsapps.com/start", Region: "eu-west-2", AccountID: "777788889999", RoleName: "ReadOnly",
+		}}, "aws sso login --profile acme-shared"},
 		{"a profile of keys", cloud.Profile{Name: "acme-shared"}, ""},
 	}
 	for _, tt := range tests {

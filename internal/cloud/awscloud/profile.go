@@ -89,11 +89,6 @@ func ownIdentityCenter(sc *awsconfig.SharedConfig) *cloud.IdentityCenter {
 	return ic
 }
 
-// complete reports whether ic names all the SDK needs to sign in with it.
-func complete(ic *cloud.IdentityCenter) bool {
-	return ic.Region != "" && ic.AccountID != "" && ic.RoleName != "" && ic.StartURL != ""
-}
-
 // clientRegion is the region a client is built for: r, or the default
 // where r is empty.
 func clientRegion(r cloud.Region) string {

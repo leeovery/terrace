@@ -287,20 +287,50 @@ type fakeAWS struct {
 	regionLocked map[string]bool
 	// missingContext are the context keys each ARN's decision turns on.
 	missingContext map[string][]string
-	// denied are the IAM actions AWS denies, and deniedFor the ARNs whose
-	// simulation it denies.
-	denied    map[string]bool
+	// denials are the decisions, over any other, the simulator takes for
+	// each ARN's every action.
+	denials map[string]denial
+	// refused are the IAM actions AWS refuses, with the code it refuses
+	// each with, and deniedFor the ARNs whose simulation it denies.
+	refused   map[string]string
 	deniedFor map[string]bool
 	// renewed is the access token a renewal hands out, and renewal, where
-	// it's set, the status a renewal fails with.
-	renewed string
-	renewal int
+	// it's set, the status a renewal fails with, after onRenewal, where
+	// it's set, has run.
+	renewed   string
+	renewal   int
+	onRenewal func()
 	// pageSize, where it's set, is how many items each page of a list
-	// holds.
+	// holds, and revokeAt, where it's set, the marker of the page of
+	// permission sets from which the portal accepts no token.
 	pageSize int
-	// status, where it's set, answers every request.
-	status int
+	revokeAt string
+	// status, where it's set, answers every request; hang, where it's
+	// set, answers none until the test ends, and timeout is how long the
+	// client waits.
+	status  int
+	hang    bool
+	timeout time.Duration
+	done    chan struct{}
 }
+
+// denial is a decision the simulator takes, with its detail.
+type denial struct{ decision, detail string }
+
+var (
+	// explicitDeny is a Deny statement of the principal's own.
+	explicitDeny = denial{decision: "explicitDeny"}
+	// orgDeny is an organization policy denying.
+	orgDeny = denial{
+		decision: "explicitDeny",
+		detail:   "<OrganizationsDecisionDetail><AllowedByOrganizations>false</AllowedByOrganizations></OrganizationsDecisionDetail>",
+	}
+	// boundaryDeny is a permissions boundary leaving the action out.
+	boundaryDeny = denial{
+		decision: "implicitDeny",
+		detail:   "<PermissionsBoundaryDecisionDetail><AllowedByPermissionsBoundary>false</AllowedByPermissionsBoundary></PermissionsBoundaryDecisionDetail>",
+	}
+)
 
 type fakeRole struct{ path, name, account string }
 
@@ -356,12 +386,15 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 		deleters:       map[string]bool{},
 		regionLocked:   map[string]bool{},
 		missingContext: map[string][]string{},
-		denied:         map[string]bool{},
+		denials:        map[string]denial{},
+		refused:        map[string]string{},
 		deniedFor:      map[string]bool{},
 		renewed:        "tok-renewed",
+		done:           make(chan struct{}),
 	}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
+	t.Cleanup(func() { close(f.done) })
 	return f
 }
 
@@ -374,7 +407,9 @@ func (f *fakeAWS) Do(req *http.Request) (*http.Response, error) {
 	out := req.Clone(req.Context())
 	out.URL.Scheme, out.URL.Host = "http", strings.TrimPrefix(f.srv.URL, "http://")
 	out.Host = req.URL.Host
-	return f.srv.Client().Do(out)
+	client := *f.srv.Client()
+	client.Timeout = f.timeout
+	return client.Do(out)
 }
 
 // client is the release build's adapter, every request sent to f, and
@@ -442,6 +477,14 @@ func (f *fakeAWS) accountOf(key string) string {
 }
 
 func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.hang {
+		f.record("hung " + r.URL.Path)
+		select {
+		case <-r.Context().Done():
+		case <-f.done:
+		}
+		return
+	}
 	if f.status != 0 {
 		f.record("failed " + r.URL.Path)
 		w.WriteHeader(f.status)
@@ -513,9 +556,14 @@ func (f *fakeAWS) listAccountRoles(w http.ResponseWriter, r *http.Request) {
 		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
 		return
 	}
+	marker := r.URL.Query().Get("next_token")
+	if f.revokeAt != "" && marker == f.revokeAt {
+		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
+		return
+	}
 	acct := r.URL.Query().Get("account_id")
 	sets := f.reach[token][account.ID(acct)]
-	from, to, next := f.page(len(sets), r.URL.Query().Get("next_token"))
+	from, to, next := f.page(len(sets), marker)
 	var list []string
 	for _, set := range sets[from:to] {
 		list = append(list, fmt.Sprintf(`{"accountId":%q,"roleName":%q}`, acct, set))
@@ -529,6 +577,9 @@ func (f *fakeAWS) listAccountRoles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeAWS) createToken(w http.ResponseWriter) {
+	if f.onRenewal != nil {
+		f.onRenewal()
+	}
 	if f.renewal != 0 {
 		code := "InternalServerException"
 		if f.renewal < http.StatusInternalServerError {
@@ -559,7 +610,15 @@ func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
 		f.record("sts:" + action)
 	default:
 		f.record("iam:" + action)
-		if f.denied["iam:"+action] || (action == "SimulatePrincipalPolicy" && f.deniedFor[r.PostForm.Get("PolicySourceArn")]) {
+		if code := f.refused["iam:"+action]; code != "" {
+			status := http.StatusBadRequest
+			if code == "AccessDenied" {
+				status = http.StatusForbidden
+			}
+			queryError(w, status, code)
+			return
+		}
+		if action == "SimulatePrincipalPolicy" && f.deniedFor[r.PostForm.Get("PolicySourceArn")] {
 			queryError(w, http.StatusForbidden, "AccessDenied")
 			return
 		}
@@ -668,6 +727,9 @@ func (f *fakeAWS) evaluate(sim simulation, action string, i int) string {
 		detail = "<MissingContextValues><member>aws:RequestedRegion</member></MissingContextValues>"
 	case (f.deleters[source] || f.regionLocked[source]) && i == len(deleteActions())-1:
 		decision = "allowed"
+	}
+	if d, ok := f.denials[source]; ok {
+		decision, detail = d.decision, d.detail
 	}
 	if keys := f.missingContext[source]; len(keys) > 0 {
 		detail += "<MissingContextValues><member>" + strings.Join(keys, "</member><member>") + "</member></MissingContextValues>"

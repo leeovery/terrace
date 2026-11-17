@@ -92,11 +92,11 @@ func (a *AWS) Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity
 	if err != nil {
 		return cloud.Identity{}, err
 	}
-	signIns, err := a.cachedSignIns()
-	if err != nil {
-		return cloud.Identity{}, err
+	// A cache folder terrace may not read leaves no fingerprint, so Daily
+	// asks every time, and fails no question that needs no sign-in.
+	if cached, err := a.cachedSignIns(); err == nil {
+		r.id.Fingerprint = s.fingerprint(r, cached)
 	}
-	r.id.Fingerprint = s.fingerprint(r, signIns)
 	return r.id, nil
 }
 

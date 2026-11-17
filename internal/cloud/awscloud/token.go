@@ -3,6 +3,7 @@ package awscloud
 import (
 	"context"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
@@ -87,16 +88,19 @@ func (e *expiredError) Unwrap() error { return cloud.ErrExpired }
 
 // ssoToken is ic's sign-in. An access token that has expired is renewed
 // where the sign-in allows it: a session's, cached with a refresh token. A
-// sign-in that's missing is cloud.ErrSignedOut, wrapped, and one that has
-// ended an *expiredError.
+// sign-in that's missing, or that holds no sign-in terrace can read, is
+// cloud.ErrSignedOut, wrapped; one that has ended an *expiredError; and a
+// file terrace may not read cloud.ErrUnreadable, wrapped.
 func (a *AWS) ssoToken(ctx context.Context, ic *cloud.IdentityCenter, client aws.HTTPClient) (ssoToken, error) {
 	path := a.tokenPath(ic)
 	cached, err := readTokenFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return ssoToken{}, cloud.ErrSignedOut
-	}
-	if err != nil {
+	case errors.Is(err, errBadToken):
 		return ssoToken{}, fmt.Errorf("%w: %w", cloud.ErrSignedOut, err)
+	case err != nil:
+		return ssoToken{}, fmt.Errorf("%w: %w", cloud.ErrUnreadable, err)
 	}
 	renews := ic.Session != "" && cached.RefreshToken.present()
 	if a.cfg.Now().Before(cached.ExpiresAt) {
@@ -118,14 +122,19 @@ func (a *AWS) ssoToken(ctx context.Context, ic *cloud.IdentityCenter, client aws
 
 // renew renews the sign-in cached at path, through region's OIDC service,
 // and caches the new access token there. A renewal the service refuses is
-// an *expiredError with no end known.
+// an *expiredError with no end known, unless the file, read again, holds
+// an access token another renewal cached a moment earlier: the refresh
+// token terrace sent may be the one that renewal spent.
 func (a *AWS) renew(ctx context.Context, path string, region cloud.Region, client aws.HTTPClient) (secret, error) {
 	tok, err := ssocreds.NewSSOTokenProvider(a.oidcClient(region, client), path).RetrieveBearerToken(ctx)
 	if err == nil {
 		return newSecret(tok.Value), nil
 	}
-	if out := failed(err); out != nil {
+	if out := failed(ctx, err); out != nil {
 		return secret{}, fmt.Errorf("renew sign-in: %w", out)
+	}
+	if again, readErr := readTokenFile(path); readErr == nil && a.cfg.Now().Before(again.ExpiresAt) {
+		return again.AccessToken, nil
 	}
 	return secret{}, &expiredError{cause: err.Error()}
 }
@@ -161,10 +170,17 @@ type tokenWire struct {
 	Region       string `json:"region"`
 }
 
-// errNoAccessToken is a cache file that holds no sign-in, such as the
-// client registration the AWS CLI caches beside them.
-var errNoAccessToken = errors.New("no accessToken")
+var (
+	// errBadToken is a cache file terrace can't read as a sign-in.
+	errBadToken = errors.New("not a sign-in terrace can read")
+	// errNoAccessToken is a cache file that holds no sign-in, such as the
+	// client registration the AWS CLI caches beside them. It's an
+	// errBadToken too.
+	errNoAccessToken = fmt.Errorf("%w: no accessToken", errBadToken)
+)
 
+// readTokenFile is the sign-in cached at path. A file it can't parse is
+// errBadToken, wrapped; one it can't read is the file system's error.
 func readTokenFile(path string) (cachedToken, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -180,7 +196,7 @@ func readTokenFile(path string) (cachedToken, error) {
 func parseToken(data []byte) (cachedToken, error) {
 	var wire tokenWire
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return cachedToken{}, err
+		return cachedToken{}, fmt.Errorf("%w: %w", errBadToken, err)
 	}
 	return cachedTokenOf(wire)
 }
@@ -191,7 +207,7 @@ func cachedTokenOf(w tokenWire) (cachedToken, error) {
 	}
 	expires, err := time.Parse(time.RFC3339, w.ExpiresAt)
 	if err != nil {
-		return cachedToken{}, fmt.Errorf("expiresAt: %w", err)
+		return cachedToken{}, fmt.Errorf("%w: expiresAt: %w", errBadToken, err)
 	}
 	return cachedToken{AccessToken: w.AccessToken, ExpiresAt: expires, RefreshToken: w.RefreshToken, Region: cloud.Region(w.Region)}, nil
 }
@@ -208,38 +224,68 @@ func (c cachedSignIn) live(now time.Time) bool {
 	return now.Before(c.token.ExpiresAt) || c.token.RefreshToken.present()
 }
 
-// cachedSignIns are the sign-ins cached under the home folder that are
-// live at now, in the order of their files' names. A file terrace can't
-// read as one is left out: the SDK can't use it either.
-func (a *AWS) cachedSignIns() ([]cachedSignIn, error) {
+// key identifies the sign-in, never revealing it: a SHA-256 of its
+// refresh token, or of its access token where it has none. Signing in
+// again, or as another user, changes it.
+func (c cachedSignIn) key() string {
+	token := c.token.RefreshToken
+	if !token.present() {
+		token = c.token.AccessToken
+	}
+	sum := sha256.Sum256([]byte(token.reveal()))
+	return hex.EncodeToString(sum[:])
+}
+
+// signInCacheView is what the cached sign-ins folder holds.
+type signInCacheView struct {
+	// live are the sign-ins live at now, in the order of their files'
+	// names.
+	live []cachedSignIn
+	// unreadable are the files, by name, that terrace can't read as
+	// sign-ins, beyond the ones that hold none.
+	unreadable []string
+}
+
+// cachedSignIns are the sign-ins cached under the home folder. A folder
+// terrace may not read is cloud.ErrUnreadable, wrapped.
+func (a *AWS) cachedSignIns() (signInCacheView, error) {
 	entries, err := os.ReadDir(a.signInCache())
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return signInCacheView{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read the cached sign-ins: %w", err)
+		return signInCacheView{}, fmt.Errorf("%w: %w", cloud.ErrUnreadable, err)
 	}
 	now := a.cfg.Now()
-	var out []cachedSignIn
+	var view signInCacheView
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
 		path := filepath.Join(a.signInCache(), e.Name())
 		tok, err := readTokenFile(path)
-		if c := (cachedSignIn{path: path, token: tok}); err == nil && c.live(now) {
-			out = append(out, c)
+		c := cachedSignIn{path: path, token: tok}
+		switch {
+		case errors.Is(err, errNoAccessToken):
+		case err != nil:
+			view.unreadable = append(view.unreadable, e.Name())
+		case c.live(now):
+			view.live = append(view.live, c)
 		}
 	}
-	return out, nil
+	return view, nil
 }
 
-// signInNames are the files of the live cached sign-ins, by name.
-func signInNames(signIns []cachedSignIn) []string {
-	names := make([]string, 0, len(signIns))
-	for _, c := range signIns {
-		names = append(names, filepath.Base(c.path))
+// keys identify what the folder holds, in order: each live sign-in by its
+// key, and each unreadable file by name.
+func (v signInCacheView) keys() []string {
+	keys := make([]string, 0, len(v.live)+len(v.unreadable))
+	for _, c := range v.live {
+		keys = append(keys, "sign-in "+c.key())
 	}
-	slices.Sort(names)
-	return names
+	for _, name := range v.unreadable {
+		keys = append(keys, "unreadable "+name)
+	}
+	slices.Sort(keys)
+	return keys
 }

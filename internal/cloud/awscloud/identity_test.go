@@ -2,8 +2,10 @@ package awscloud
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -282,6 +284,90 @@ func TestARenewalAWSRefusesIsAnExpiredSignInWithNoEndKnown(t *testing.T) {
 	}
 }
 
+func TestARefusedRenewalReadsTheSignInAgain(t *testing.T) {
+	home := newHome(t)
+	cacheSignIn(t, home, sessionKey, renewable)
+	f := newFakeAWS(t)
+	f.renewal = http.StatusBadRequest
+	f.onRenewal = func() {
+		data, err := json.Marshal(signedIn("tok-acme"))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(home, ".aws", "sso", "cache", cacheFile(sessionKey)), data, 0o600)
+		}
+		if err != nil {
+			t.Errorf("renew the sign-in beside terrace: %v", err)
+		}
+	}
+
+	got, err := f.client(home).Identity(t.Context(), named("acme-prod"))
+
+	if err != nil || got.ARN != prodRO {
+		t.Errorf("Identity(acme-prod) = %+v, %v, want acme-prod's, with the token renewed beside it", got, err)
+	}
+}
+
+// unreadable makes path unreadable to the test, as it is to terrace where
+// another user owns it.
+func unreadable(t *testing.T, path string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(path, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestASignInFileTerraceMayNotReadIsNoSignOut(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	unreadable(t, filepath.Join(home, ".aws", "sso", "cache", cacheFile(sessionKey)))
+
+	_, err := f.client(home).Identity(t.Context(), named("acme-prod"))
+
+	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrUnreadable) {
+		t.Errorf("Identity(acme-prod) error = %v, want %v and no sign-out", err, cloud.ErrUnreadable)
+	}
+	if asked := f.requests(); len(asked) != 0 {
+		t.Errorf("Identity(acme-prod) sent %v, want nothing", asked)
+	}
+}
+
+func TestACacheFolderTerraceMayNotRead(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	unreadable(t, filepath.Join(home, ".aws", "sso", "cache"))
+	a := f.client(home)
+
+	t.Run("fails no static keys' identity, and leaves no fingerprint", func(t *testing.T) {
+		got, err := a.Identity(t.Context(), named("acme-keys"))
+
+		if err != nil || got.Account != stagingID || got.Fingerprint != "" {
+			t.Errorf("Identity(acme-keys) = %+v, %v, want staging's, with no fingerprint", got, err)
+		}
+	})
+	t.Run("is a write-access check that couldn't tell", func(t *testing.T) {
+		got, err := a.WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: stagingID, Credentials: named("acme-keys")})
+
+		want := cloud.Unchecked{Reason: cloud.UncheckedSignIn, Detail: "the cached sign-ins"}
+		if err != nil || got.CanDelete != cloud.CanDeleteUnknown || got.Unchecked != want {
+			t.Errorf("WriteAccess(acme-keys) = %+v, %v, want unknown for %+v", got, err, want)
+		}
+	})
+	t.Run("is an Identity Center profile's local error", func(t *testing.T) {
+		_, err := a.Identity(t.Context(), named("acme-prod"))
+
+		if _, signedOut := errors.AsType[*cloud.SignedOutError](err); signedOut || !errors.Is(err, cloud.ErrUnreadable) {
+			t.Errorf("Identity(acme-prod) error = %v, want %v and no sign-out", err, cloud.ErrUnreadable)
+		}
+	})
+}
+
 func TestIdentityWithAWSOutOfReach(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -292,6 +378,8 @@ func TestIdentityWithAWSOutOfReach(t *testing.T) {
 		{"STS", "acme-keys", func(f *fakeAWS) { f.status = http.StatusServiceUnavailable }},
 		{"STS throttling", "acme-keys", func(f *fakeAWS) { f.status = http.StatusTooManyRequests }},
 		{"a renewal", "acme-prod", func(f *fakeAWS) { f.renewal = http.StatusServiceUnavailable }},
+		{"a call that takes longer than a call may", "acme-keys", func(f *fakeAWS) { f.hang, f.timeout = true, 50*time.Millisecond }},
+		{"AWS not answering at all", "acme-keys", func(f *fakeAWS) { f.srv.Close() }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -373,6 +461,17 @@ func TestTheFingerprintChangesWithWhatTheCredentialsResolveTo(t *testing.T) {
 		{"a cached sign-in ends", "acme-keys", func(f *fakeAWS, home string) {
 			cacheSignIn(f.t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: longGone})
 		}},
+		{"a cached sign-in is signed in again, in the same file", "acme-keys", func(f *fakeAWS, home string) {
+			cacheSignIn(f.t, home, legacyKey, signedIn("tok-legacy-again"))
+		}},
+		{"a sign-in that renews itself is signed in again", "acme-keys", func(f *fakeAWS, home string) {
+			again := renewable
+			again.RefreshToken = "refresh-again"
+			cacheSignIn(f.t, home, sessionKey, again)
+		}},
+		{"a sign-in that won't parse is cached", "acme-keys", func(f *fakeAWS, home string) {
+			writeFile(f.t, filepath.Join(home, ".aws", "sso", "cache", cacheFile("broken")), "{not json")
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -389,6 +488,21 @@ func TestTheFingerprintChangesWithWhatTheCredentialsResolveTo(t *testing.T) {
 				t.Errorf("Identity(%s) fingerprint stayed %s", tt.profile, after)
 			}
 		})
+	}
+}
+
+func TestTheFingerprintKeysASignInByItsTokenNotItsFile(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	cacheSignIn(t, home, sessionKey, renewable)
+	before := fingerprintOf(t, f, home, "acme-keys")
+	again := renewable
+	again.AccessToken = "tok-elsewhere"
+
+	cacheSignIn(t, home, sessionKey, again)
+
+	if after := fingerprintOf(t, f, home, "acme-keys"); after != before {
+		t.Errorf("Identity(acme-keys) fingerprint changed with the access token of a sign-in its refresh token keys: %s, then %s", before, after)
 	}
 }
 

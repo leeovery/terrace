@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/cloud"
@@ -66,8 +67,42 @@ func TestIdentityOfTheEnvironmentsProfile(t *testing.T) {
 
 	got, err := f.client(home).Identity(t.Context(), environment)
 
-	if err != nil || got.Account != prodID || got.ARN != prodRO {
-		t.Errorf("Identity(environment) = %+v, %v, want acme-prod's", got, err)
+	if err != nil || got.Account != prodID || got.ARN != prodRO || !got.SignedInUntil.Equal(validUntil) {
+		t.Errorf("Identity(environment) = %+v, %v, want acme-prod's, signed in until %s", got, err, validUntil)
+	}
+}
+
+func TestTheEnvironmentsFingerprintIgnoresTheSessionOfARoleItActsAs(t *testing.T) {
+	tests := []struct {
+		name        string
+		first, then cloud.ARN
+		wantSame    bool
+	}{
+		{"a role assumed afresh, as by a web identity", "arn:aws:sts::777788889999:assumed-role/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/Deployer/run-2", true},
+		{"a role with a path", "arn:aws:sts::777788889999:assumed-role/ci/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/ci/Deployer/run-2", true},
+		{"another role", "arn:aws:sts::777788889999:assumed-role/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/Builder/run-1", false},
+		{"a permission set, whose session names the user", "arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee",
+			"arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/sam", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			useEnvironment(t, "AKIDENV")
+			a := f.client(t.TempDir())
+			f.callers["AKIDENV"] = string(tt.first)
+			first, err := a.Identity(t.Context(), environment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.callers["AKIDENV"] = string(tt.then)
+
+			then, err := a.Identity(t.Context(), environment)
+
+			if err != nil || (then.Fingerprint == first.Fingerprint) != tt.wantSame {
+				t.Errorf("Identity(environment) fingerprint acting as %s, then %s: %s, then %s, %v; want the same: %t",
+					tt.first, tt.then, first.Fingerprint, then.Fingerprint, err, tt.wantSame)
+			}
+		})
 	}
 }
 
@@ -151,6 +186,31 @@ func TestTheEnvironmentRunsTheCredentialProcessItNames(t *testing.T) {
 
 	if err != nil || got.ARN != builderARN {
 		t.Errorf("Identity(environment) = %+v, %v, want the process's user", got, err)
+	}
+}
+
+func TestAFailingCredentialProcessKeepsItsSecret(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the credential process is a shell script")
+	}
+	const secretKey = "wJalrXUtnFEMI-K7MDENG-bPxRfiCYEXAMPLEKEY"
+	f := newFakeAWS(t)
+	home := newHome(t)
+	script := filepath.Join(t.TempDir(), "credentials.sh")
+	output := `{"Version":1,"AccessKeyId":"AKIDPRODUSER","SecretAccessKey":"` + secretKey + `","SessionToken":"session","Expiration":"not a time"}`
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho '"+output+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(home, ".aws", "config"), "[profile acme-tool]\ncredential_process = "+script+"\nregion = eu-west-2\n")
+	useEnvironmentProfile(t, home, "acme-tool")
+
+	_, err := f.client(home).Identity(t.Context(), environment)
+
+	if _, signedOut := errors.AsType[*cloud.SignedOutError](err); !signedOut || !errors.Is(err, cloud.ErrRefused) {
+		t.Errorf("Identity(environment) error = %v, want the environment's refused", err)
+	}
+	if err != nil && strings.Contains(err.Error(), secretKey) {
+		t.Errorf("Identity(environment) error = %v, holding the process's secret", err)
 	}
 }
 

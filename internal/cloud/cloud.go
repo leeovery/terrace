@@ -7,11 +7,10 @@
 // A driver takes nothing from the environment for a named profile: not its
 // credential, profile, config-file, role, container or endpoint variables.
 // The environment's own credentials are the one case read as the
-// environment has them. A proxy and the TLS roots the environment names
-// (AWS_CA_BUNDLE, passed in through Config, and, on Linux, Go's
-// SSL_CERT_FILE and SSL_CERT_DIR) still apply to every call: corporate
-// networks need them, and like any deliberate act of the same user they
-// are outside what the gate stops (spec 1.4.9).
+// environment has them. A proxy, and the TLS roots AWS_CA_BUNDLE names,
+// passed in through Config, still apply to every call: corporate networks
+// need them, and like any deliberate act of the same user they are outside
+// what the gate stops (spec 1.4.9).
 //
 // The write-access check is a tripwire for the setups spec 6.4.2–6.4.4
 // describe, not a proof: it asks AWS's policy simulator whether the
@@ -55,7 +54,8 @@ type Cloud interface {
 	// lasts. Its errors: a *SignedOutError for credentials missing, expired
 	// or refused; ErrOutOfReach, wrapped, for the cloud failing or
 	// throttling; ErrBadProfile, wrapped, for an AWS config that can't be
-	// read; ErrNoCredentialsNamed for the zero Credentials; and ctx's own
+	// read; ErrUnreadable, wrapped, for a sign-in file that can't be read;
+	// ErrNoCredentialsNamed for the zero Credentials; and ctx's own
 	// error where it ends. Any other is the cloud refusing the question
 	// itself.
 	Identity(ctx context.Context, c Credentials) (Identity, error)
@@ -199,10 +199,17 @@ type IdentityCenter struct {
 	RoleName string
 }
 
+// Complete reports whether ic names all a sign-in needs: its start URL,
+// region, account and permission set.
+func (ic *IdentityCenter) Complete() bool {
+	return ic.StartURL != "" && ic.Region != "" && ic.AccountID != "" && ic.RoleName != ""
+}
+
 // LoginCommand is the command that signs the profile in, empty where its
-// credentials come from no sign-in terrace knows.
+// credentials come from no sign-in terrace knows, or from a setup too
+// incomplete for signing in to help.
 func (p Profile) LoginCommand() string {
-	if p.IdentityCenter == nil {
+	if p.IdentityCenter == nil || !p.IdentityCenter.Complete() {
 		return ""
 	}
 	return "aws sso login --profile " + shellQuote(string(p.IdentityCenter.Profile))
@@ -291,4 +298,8 @@ type WriteAccess struct {
 	Deleters []string
 	// CheckedAt is when the cloud was asked.
 	CheckedAt time.Time
+	// Transient is an answer Daily doesn't keep: one that counted a cached
+	// sign-in which turned out to have ended, so the next question may
+	// count it no more.
+	Transient bool
 }
