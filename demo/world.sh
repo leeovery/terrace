@@ -6,13 +6,16 @@
 # every plan and apply runs offline.
 #
 #   .terrace-demo-world  the marker: the world's path, and its mode
+#   applied.log          the apply an applied world was built with
 #   bin/                 terrace, built from this checkout at a pinned
 #                        version; the Terragrunt and OpenTofu mise.toml pins;
-#                        world-exec, which runs a command in the world
+#                        git; world-exec, which runs a command in the world
+#   check/               what check.sh writes
 #   env                  the world's environment, one KEY=VALUE a line
 #   gitconfig            the world's own git config (GIT_CONFIG_GLOBAL)
 #   home/.aws/config     every profile terrace.hcl's tiers name
 #   home/infra/          the estate, copied from demo/estate/, as a git repo
+#   tmp/                 the world's TMPDIR
 #
 # Every commit is dated, so every hash is the same on every build.
 #
@@ -28,9 +31,6 @@ unset CDPATH
 
 # The release the header shows.
 version=0.1.0
-# All a world's folder may hold. A folder holding anything else is never
-# emptied; check.sh keeps what it writes in check/.
-entries=".terrace-demo-world applied.log bin check env gitconfig home"
 
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 root="$(dirname -- "$here")"
@@ -50,48 +50,84 @@ fresh | applied) mode="$1" ;;
 	;;
 esac
 
-# The demo's switches reach nothing the build runs.
-for name in $(compgen -e); do
-	case "$name" in
-	TERRACE_DEMO_*) unset "$name" ;;
+# The world's folder, by its physical path. A newline in it would split
+# every list of paths the build makes.
+resolve_world() {
+	local target="${DEMO_WORLD-$demo_default_world}"
+	[ -n "$target" ] || die "DEMO_WORLD is set but empty"
+	case "$target" in
+	*$'\n'*) die "DEMO_WORLD holds a newline" ;;
 	esac
-done
+	mkdir -p -- "$target"
+	world="$(demo_world)" || die "can't reach $target"
+	case "$world" in
+	*$'\n'*) die "$world holds a newline" ;;
+	esac
+}
 
-# Refuses a folder world.sh mustn't empty, whatever it holds: the root, and
-# the user's home, the checkout, or a folder holding either.
+# Refuses a folder world.sh mustn't empty, whatever it holds: one of
+# another user's, and the user's home, the checkout, or a folder holding
+# either, compared as folders rather than as paths, which a case change or a
+# firmlink would get past.
 guard_path() {
-	local home held
-	[ "$world" != / ] || die "DEMO_WORLD names /; set it to a folder of its own"
-	home="$(cd -P -- "$HOME" && pwd)" || die "can't reach HOME, $HOME"
-	for held in "$home" "$root"; do
-		case "$held/" in
-		"$world"/*) die "$world is or holds $held; set DEMO_WORLD to a folder of its own" ;;
-		esac
+	local protected folder
+	[ -O "$world" ] || die "$world isn't yours; set DEMO_WORLD to a folder of your own"
+	for protected in "$HOME" "$root"; do
+		folder="$(cd -P -- "$protected" && pwd)" || die "can't reach $protected"
+		while :; do
+			[ ! "$world" -ef "$folder" ] || die "$world is or holds $protected; set DEMO_WORLD to a folder of its own"
+			[ "$folder" != / ] || break
+			folder="$(dirname -- "$folder")"
+		done
 	done
+}
+
+# Keeps a second world.sh off this world until this one ends.
+take_lock() {
+	lock="$world.lock"
+	if ! mkdir -- "$lock" 2>/dev/null; then
+		[ ! -d "$lock" ] || die "another world.sh is building $world; if none is, remove $lock"
+		die "can't make $lock beside the world: $(mkdir -- "$lock" 2>&1)"
+	fi
+	trap 'rm -rf -- "$lock"' EXIT
 }
 
 # Refuses a folder holding anything but a world: a marker that isn't the
 # world's own, or an entry no world makes.
 guard_contents() {
-	local listing entry
-	listing="$(ls -A -- "$world")" || die "can't list $world"
-	[ -n "$listing" ] || return 0
+	local foreign
+	[ -r "$world" ] && [ -x "$world" ] || die "can't list $world"
+	[ -n "$(demo_list "$world")" ] || return 0
 	demo_is_world "$world" ||
 		die "$world holds something other than a demo world; set DEMO_WORLD to an empty folder"
-	while IFS= read -r entry; do
-		case " $entries " in
-		*" $entry "*) ;;
-		*) die "$world holds $entry, which no world makes; set DEMO_WORLD to a folder of its own" ;;
-		esac
-	done <<<"$listing"
+	if foreign="$(demo_foreign_entry "$world")"; then
+		die "$world holds $foreign, which no world makes; set DEMO_WORLD to a folder of its own"
+	fi
 }
 
-# Terragrunt and OpenTofu at the versions mise.toml pins.
+# Fails unless the tool at $1 is the version mise.toml pins for $2, which a
+# mise.local.toml or a MISE_*_VERSION could override.
+check_pin() {
+	local pin version_line
+	pin="$(sed -n "s/^$2 *= *\"\(.*\)\"/\1/p" "$root/mise.toml")"
+	[ -n "$pin" ] || die "mise.toml pins no $2"
+	version_line="$("$1" --version)" || die "$1 --version failed"
+	version_line="${version_line%%$'\n'*}"
+	case "$version_line" in
+	*" v$pin") ;;
+	*) die "$1 is '$version_line', not the v$pin mise.toml pins; is a mise.local.toml or MISE_*_VERSION overriding it?" ;;
+	esac
+}
+
+# Terragrunt and OpenTofu at the versions mise.toml pins, and git.
 resolve_tools() {
 	terragrunt="$(mise -C "$root" which terragrunt)" ||
 		die "mise has no Terragrunt at the version mise.toml pins: run 'mise install' in $root"
 	tofu="$(mise -C "$root" which tofu)" ||
 		die "mise has no OpenTofu at the version mise.toml pins: run 'mise install' in $root"
+	check_pin "$terragrunt" terragrunt
+	check_pin "$tofu" opentofu
+	git="$(command -v git)" || die "no git on PATH"
 }
 
 # terrace, built into the lock until the old world is gone.
@@ -107,35 +143,50 @@ mark() {
 	printf '%s\n%s\n' "$world" "$1" >"$world/$demo_marker"
 }
 
+# Deletes the old world's entries, never the folder, with the marker saying
+# "building" throughout, so a delete that fails or is cut short leaves a
+# world the next build empties. Read-only folders, such as Go's module
+# cache makes, are made writable first.
 empty_world() {
 	local entry
-	for entry in $entries; do
+	mark building
+	for entry in $demo_entries; do
+		[ "$entry" != "$demo_marker" ] || continue
+		[ -e "$world/$entry" ] || [ -L "$world/$entry" ] || continue
+		[ -L "$world/$entry" ] || chmod -R u+w -- "$world/$entry" 2>/dev/null || true
 		rm -rf -- "${world:?}/$entry"
 	done
 }
 
 install_bin() {
-	mkdir -p "$world/bin"
+	mkdir -p "$world/bin" "$world/tmp"
 	ln -s "$terragrunt" "$world/bin/terragrunt"
 	ln -s "$tofu" "$world/bin/tofu"
+	ln -s "$git" "$world/bin/git"
 	[ ! -f "$lock/terrace" ] || mv "$lock/terrace" "$world/bin/terrace"
 	cp "$here/world-exec" "$world/bin/world-exec"
 	chmod +x "$world/bin/world-exec"
 }
 
-# The world's whole environment. world-exec adds the caller's terminal,
-# locale, user, shell, TMPDIR and TERRACE_DEMO_* switches, and nothing else:
-# XDG_STATE_HOME stays unset, so terrace keeps its records under the world's
-# HOME.
+# The world's whole environment, the same whoever builds it and wherever.
+# world-exec adds the caller's TERM and TERRACE_DEMO_* switches, and nothing
+# else: XDG_STATE_HOME stays unset, so terrace keeps its records under the
+# world's HOME.
 write_env() {
 	cat >"$world/env" <<EOF
 DEMO_WORLD=$world
 HOME=$world/home
-PATH=$world/bin:$PATH
+PATH=$world/bin:/usr/bin:/bin:/usr/sbin:/sbin
+TMPDIR=$world/tmp
+USER=demo
+LOGNAME=demo
+SHELL=/bin/bash
+LANG=C.UTF-8
+LC_ALL=C.UTF-8
+TZ=UTC
 GIT_CONFIG_GLOBAL=$world/gitconfig
 GIT_CONFIG_NOSYSTEM=1
 TG_TF_PATH=tofu
-TZ=UTC
 AWS_EC2_METADATA_DISABLED=true
 EOF
 }
@@ -152,32 +203,30 @@ write_gitconfig() {
 EOF
 }
 
-in_world() {
-	"$world/bin/world-exec" "$@"
-}
-
-# The files under demo/$1 that the checkout's git doesn't ignore, copied
-# into the estate, so state, caches and a Finder's .DS_Store left there
-# never reach the world or its commits.
+# The files under demo/$1 in the checkout's index, copied into the estate,
+# listed by a git that reads none of the user's config. They take the time
+# they're copied as their mtime, since Terragrunt keeps a unit's cache while
+# its files' mtimes stand still.
 copy_in() {
-	(cd -- "$here/$1" && git ls-files -co --exclude-standard -z | tar --null -T - -cf -) |
-		tar -C "$world/home/infra" -xf -
+	(cd -- "$here/$1" && env -i PATH="$PATH" HOME="$world/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+		git ls-files -c -z | tar --null -T - -cf -) |
+		tar -C "$world/home/infra" -xmf -
 }
 
 # A commit dated $1 of the paths after $2, with the message $2.
 commit() {
 	local date="$1" message="$2"
 	shift 2
-	in_world git add -- "$@"
-	in_world env GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" git commit -qm "$message"
+	demo_in_world git add -- "$@"
+	demo_in_world env GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" git commit -qm "$message"
 }
 
 # The estate and its history, as demo/estate/ holds it.
 build_estate() {
 	mkdir -p "$world/home/infra"
 	copy_in estate
-	in_world git init -q
-	commit 2026-09-01T09:00:00Z "Start the estate" .gitignore root.hcl terrace.hcl
+	demo_in_world git init -q
+	commit 2026-09-01T09:00:00Z "Start the estate" .gitignore .demo root.hcl terrace.hcl
 	commit 2026-09-02T09:00:00Z "Add acme-shared" acme-shared
 	commit 2026-09-03T09:00:00Z "Add acme-prod" acme-prod
 	commit 2026-09-04T09:00:00Z "Add acme-staging" acme-staging
@@ -207,28 +256,30 @@ aws_profile() {
 }
 
 # Everything applied, then the change staged on top. The apply's log stays
-# in the world, and is shown only when the apply fails.
+# in the world, and is shown only when the apply fails. The apply's caches
+# go before the change comes in, so no unit runs a copy older than the
+# change.
 apply_and_stage() {
-	in_world terragrunt run --all --non-interactive apply >"$world/applied.log" 2>&1 || {
+	demo_in_world terragrunt run --all --non-interactive apply >"$world/applied.log" 2>&1 || {
 		cat "$world/applied.log" >&2
 		die "applying the estate failed"
 	}
+	find "$world/home/infra" -type d -name .terragrunt-cache -prune -exec rm -rf {} +
 	copy_in change
-	in_world git add -A
+	demo_in_world git add -A
 }
 
-mkdir -p -- "${DEMO_WORLD:-$demo_default_world}"
-world="$(demo_world)" || die "can't reach ${DEMO_WORLD:-$demo_default_world}"
+demo_switches_off
+[ ! -f "$HOME/../$demo_marker" ] ||
+	die "this shell is inside a demo world (HOME is $HOME); run world.sh from a shell outside it"
+resolve_world
+DEMO_WORLD="$world"
 guard_path
-lock="$world.lock"
-mkdir -- "$lock" 2>/dev/null ||
-	die "$world is being built by another world.sh; if none is running, remove $lock"
-trap 'rm -rf -- "$lock"' EXIT
+take_lock
 guard_contents
 resolve_tools
 build_terrace
 empty_world
-mark building
 install_bin
 write_env
 write_gitconfig

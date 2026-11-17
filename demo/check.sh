@@ -14,18 +14,28 @@
 #                  and then the estate plans with no change at all
 #   output-change  in acme-prod/production's plan JSON only data/stream's new
 #                  output changes; with TERRACE_DEMO_OUTPUT_CHANGE=1,
-#                  api/database's endpoint changes too
-#   hold           with TERRACE_DEMO_HOLD naming a file, a plan holds until
-#                  the file goes, then finishes
+#                  api/database's endpoint changes too, and api/service's
+#                  input changes once api/database applies
+#   hold           with TERRACE_DEMO_HOLD naming a file, a plan and an apply
+#                  hold until the file goes, then finish; a relative path is
+#                  refused
+#   slow           TERRACE_DEMO_SLOW=<seconds> makes a plan take that long
 #   failure        TERRACE_DEMO_FAIL=1 fails an apply of acme-prod/production
 #                  on api/database, so api/service and ops/alarms don't run,
 #                  in an applied world and in a fresh one
+#   guard          world.sh refuses a world holding a foreign entry, a copy of
+#                  a world, HOME and a folder holding it, and a linked marker,
+#                  and leaves each as it was
+#   env            world-exec, under a poisoned environment, passes the
+#                  world's variables, TERM and the switches, and nothing else
+#   copy           a copy of a world runs as itself, and leaves the original's
+#                  state alone
 #   determinism    worlds built at two paths make the commits and stage the
 #                  tree whose hashes this file holds
 #
-# The checks build their worlds in a temporary folder of their own, removed
-# after, or at DEMO_WORLD where it's set; never without terrace. They read
-# plan JSON with jq.
+# The checks build worlds without terrace, at DEMO_WORLD where it's set, and
+# otherwise in folders of their own under /tmp, removed after. They read plan
+# JSON with jq.
 #
 # Usage:  demo/check.sh                every check
 #         demo/check.sh fresh failure  the checks named
@@ -35,8 +45,10 @@ unset CDPATH
 # The applied world's HEAD, and the tree its index stages. A change to
 # demo/estate/ or demo/change/ changes them: check them again, here and on
 # Linux.
-expected_head=50257967f89205feedf0a048e38c28833ff0b9c2
-expected_tree=381d18794a929c51fe482af058226186f55890c8
+expected_head=14d0c4502a65c9b7ab1518b331aa0eb7c7b4ed60
+expected_tree=45a3c601ac52b4add89086a50f47384f598f1718
+
+all_checks="fresh applied output-change hold slow failure guard env copy determinism"
 
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=demo/env.sh
@@ -47,45 +59,74 @@ fail() {
 	exit 1
 }
 
-command -v jq >/dev/null || fail "jq isn't installed; the checks read plan JSON with it"
-for name in $(compgen -e); do
-	case "$name" in
-	TERRACE_DEMO_*) unset "$name" ;;
+checks=("$@")
+[ ${#checks[@]} -gt 0 ] || read -r -a checks <<<"$all_checks"
+for check in "${checks[@]}"; do
+	case " $all_checks " in
+	*" $check "*) ;;
+	*) fail "no check '$check': $all_checks" ;;
 	esac
 done
+command -v jq >/dev/null || fail "jq isn't installed; the checks read plan JSON with it"
+demo_switches_off
+export DEMO_SKIP_BUILD=1
 
-# Removes a folder the checks made: whole where world.sh made it a world,
-# and otherwise only if it's empty.
-remove_world() {
-	if demo_is_world "$1"; then
+# The folders the checks made, each removed as check.sh exits.
+made=()
+
+is_made() {
+	local folder
+	for folder in ${made[@]+"${made[@]}"}; do
+		[ "$folder" != "$1" ] || return 0
+	done
+	return 1
+}
+
+# Removes a folder the checks made: whole while it holds a world's entries
+# alone, its marker naming it, a copy's original among the folders they made,
+# or DEMO_WORLD; and otherwise only if it's empty.
+remove_made() {
+	local named
+	named="$([ ! -f "$1/$demo_marker" ] || head -n 1 "$1/$demo_marker")"
+	if [ -n "$named" ] && [ ! -L "$1/$demo_marker" ] && ! demo_foreign_entry "$1" >/dev/null &&
+		{ is_made "$named" || [ "$named" = "$DEMO_WORLD" ]; }; then
+		chmod -R u+w -- "$1" 2>/dev/null || true
 		rm -rf -- "$1"
 	else
-		rmdir -- "$1" 2>/dev/null || true
+		rmdir -- "$1" 2>/dev/null || echo "check.sh: left $1, which holds more than a world" >&2
 	fi
 }
 
-if [ -z "${DEMO_WORLD:-}" ]; then
-	DEMO_WORLD="$(mktemp -d "${TMPDIR:-/tmp}/terrace-demo-check.XXXXXX")"
-	trap 'remove_world "$DEMO_WORLD"' EXIT
-fi
-mkdir -p -- "$DEMO_WORLD"
-DEMO_WORLD="$(demo_world)"
-export DEMO_WORLD DEMO_SKIP_BUILD=1
-# What the checks write, inside the world, where world.sh allows it.
-work="$DEMO_WORLD/check"
+remove_all_made() {
+	local folder
+	for folder in ${made[@]+"${made[@]}"}; do
+		remove_made "$folder"
+	done
+}
+trap remove_all_made EXIT
 
-checks=(fresh applied output-change hold failure determinism)
-[ $# -eq 0 ] || checks=("$@")
-
-world() {
-	"$here/world.sh" "$1" >/dev/null
-	mkdir -p "$work"
+# A new, empty folder under /tmp, by its physical path, in the variable $1:
+# short, so a socket under it stays within macOS's 104-byte limit.
+new_folder() {
+	local folder
+	folder="$(mktemp -d /tmp/terrace-demo-check.XXXXXX)" || fail "mktemp failed"
+	folder="$(cd -P -- "$folder" && pwd)" || fail "can't reach $folder"
+	made+=("$folder")
+	printf -v "$1" '%s' "$folder"
 }
 
-# The command given, in the world's estate and environment, with the demo's
-# switches as the caller sets them.
-in_world() {
-	"$DEMO_WORLD/bin/world-exec" "$@"
+if [ -z "${DEMO_WORLD+set}" ]; then
+	new_folder DEMO_WORLD
+fi
+DEMO_WORLD="$(demo_world)" || fail "can't reach DEMO_WORLD"
+export DEMO_WORLD
+
+# A world at DEMO_WORLD in the mode $1, and the folder for what the checks
+# write in it.
+world() {
+	"$here/world.sh" "$1" >/dev/null || fail "world.sh $1 failed at $DEMO_WORLD"
+	work="$DEMO_WORLD/check"
+	mkdir -p "$work"
 }
 
 # Terragrunt's `run --all` of the OpenTofu command $2 over the folder $1, its
@@ -93,7 +134,7 @@ in_world() {
 run_all() {
 	local folder="$1" command="$2"
 	shift 2
-	in_world terragrunt run --all --non-interactive --no-color --working-dir "$folder" "$@" "$command" 2>&1
+	demo_in_world terragrunt run --all --non-interactive --no-color --working-dir "$folder" "$@" "$command" 2>&1
 }
 
 # Fails unless the log $2 holds a line matching the extended regex $3; $1
@@ -177,9 +218,10 @@ check_applied() {
 
 # Off, the only output that changes is the new data/stream's, so data/etl
 # alone waits for round 2; on, api/database's endpoint changes too, so
-# api/service and ops/alarms wait with it.
+# api/service and ops/alarms wait with it, and api/service's second plan
+# reads the new endpoint.
 check_output_change() {
-	local changes stream="data/eu-west-1/stream stream_arn create"
+	local changes log stream="data/eu-west-1/stream stream_arn create"
 	world applied
 	plan_json acme-prod/production "$work/plans"
 	changes="$(changed_outputs "$work/plans")"
@@ -189,30 +231,55 @@ check_output_change() {
 	changes="$(changed_outputs "$work/plans")"
 	[ "$changes" = "api/eu-west-1/database endpoint update"$'\n'"$stream" ] ||
 		fail "output-change: with the switch on, outputs change:"$'\n'"$changes"
+	log="$(TERRACE_DEMO_OUTPUT_CHANGE=1 run_all acme-prod/production/api/eu-west-1/database apply)" ||
+		fail "output-change: api/database didn't apply:"$'\n'"$log"
+	log="$(TERRACE_DEMO_OUTPUT_CHANGE=1 run_all acme-prod/production/api/eu-west-1/service plan)" ||
+		fail "output-change: api/service's second plan failed:"$'\n'"$log"
+	expect "api/service's second plan" "$log" 'database_endpoint = "acme-prod-api\.c9x2k4mzt1qa[^"]*" -> "acme-prod-api-pg16\.c9x2k4mzt1qa'
 }
 
-check_hold() {
-	local hold="$work/hold" log="$work/hold.log" pid tries=0
-	world fresh
+# A run of OpenTofu's command $1 over dns/zones, held until the checks let
+# it go, which then finishes printing the line matching $2.
+expect_held() {
+	local hold="$work/hold" log="$work/hold-$1.log" pid tries=0
 	touch "$hold"
-	TERRACE_DEMO_HOLD="$hold" run_all acme-shared/shared/dns/eu-west-1/zones plan >"$log" &
+	TERRACE_DEMO_HOLD="$hold" run_all acme-shared/shared/dns/eu-west-1/zones "$1" >"$log" &
 	pid=$!
-	until grep -q "holding while $hold exists" "$log"; do
+	until grep -qF "holding while $hold exists" "$log"; do
 		tries=$((tries + 1))
 		[ "$tries" -lt 600 ] || {
 			rm -f "$hold"
-			fail "hold: the plan never reached the hold:"$'\n'"$(cat "$log")"
+			fail "hold: the $1 never reached the hold:"$'\n'"$(cat "$log")"
 		}
 		sleep 0.1
 	done
 	sleep 1
-	if ! kill -0 "$pid" 2>/dev/null || grep -q 'tofu: Plan:' "$log"; then
+	if ! kill -0 "$pid" 2>/dev/null || grep -qE 'tofu: (Plan:|Apply complete)' "$log"; then
 		rm -f "$hold"
-		fail "hold: the plan didn't wait while held:"$'\n'"$(cat "$log")"
+		fail "hold: the $1 didn't wait while held:"$'\n'"$(cat "$log")"
 	fi
 	rm "$hold"
-	wait "$pid" || fail "hold: the plan failed once released:"$'\n'"$(cat "$log")"
-	expect "released plan" "$(cat "$log")" 'tofu: Plan: 1 to add'
+	wait "$pid" || fail "hold: the $1 failed once released:"$'\n'"$(cat "$log")"
+	expect "released $1" "$(cat "$log")" "$2"
+}
+
+check_hold() {
+	local log
+	world fresh
+	expect_held plan 'tofu: Plan: 1 to add'
+	expect_held apply 'tofu: Apply complete! Resources: 1 added'
+	if log="$(TERRACE_DEMO_HOLD=relative/hold run_all acme-shared/shared/dns/eu-west-1/zones plan)"; then
+		fail "hold: a relative TERRACE_DEMO_HOLD didn't fail the plan"
+	fi
+	expect "relative hold" "$log" 'TERRACE_DEMO_HOLD names relative/hold, not an absolute path'
+}
+
+check_slow() {
+	local log started
+	world fresh
+	started=$SECONDS
+	log="$(TERRACE_DEMO_SLOW=3 run_all acme-shared/shared/dns/eu-west-1/zones plan)" || fail "slow: the plan failed:"$'\n'"$log"
+	[ $((SECONDS - started)) -ge 3 ] || fail "slow: the plan took under 3 seconds"
 }
 
 # Fails unless an apply of acme-prod/production with the failure switch on
@@ -237,41 +304,95 @@ check_failure() {
 	expect_failure 15.4
 }
 
+# Fails unless world.sh, with the environment's assignments in $2 and
+# DEMO_WORLD the folder $3, refuses with a message holding $1.
+expect_refused() {
+	local why="$1" assignments="$2" folder="$3" out
+	# shellcheck disable=SC2086 # the assignments, one word each
+	if out="$(env $assignments DEMO_WORLD="$folder" "$here/world.sh" fresh 2>&1)"; then
+		fail "guard: world.sh built at $folder, which $why"
+	fi
+	grep -qF -- "$folder" <<<"$out" || fail "guard: world.sh failed at $folder, which $why, without naming it:"$'\n'"$out"
+}
+
+check_guard() {
+	local copy home link
+	world fresh
+
+	touch "$DEMO_WORLD/foreign"
+	expect_refused "holds a foreign entry" "" "$DEMO_WORLD"
+	[ -e "$DEMO_WORLD/foreign" ] || fail "guard: the refused world lost its foreign entry"
+	rm "$DEMO_WORLD/foreign"
+
+	new_folder copy
+	cp -R "$DEMO_WORLD/." "$copy"
+	expect_refused "is a copy of a world" "" "$copy"
+	[ -d "$copy/home/infra" ] || fail "guard: the refused copy lost its estate"
+
+	new_folder home
+	mkdir "$home/user"
+	expect_refused "is HOME" "HOME=$home/user" "$home/user"
+	expect_refused "holds HOME" "HOME=$home/user" "$home"
+	[ -d "$home/user" ] || fail "guard: the refused HOME is gone"
+	rmdir "$home/user"
+
+	new_folder link
+	ln -s "$DEMO_WORLD/$demo_marker" "$link/$demo_marker"
+	expect_refused "has a linked marker" "" "$link"
+	[ -L "$link/$demo_marker" ] || fail "guard: the refused folder lost its linked marker"
+	rm "$link/$demo_marker"
+}
+
+check_env() {
+	local names
+	world fresh
+	names="$(env OTEL_EXPORTER_OTLP_ENDPOINT=http://collector XDG_STATE_HOME=/state TOFU_X=1 OPENTOFU_X=1 \
+		CLICOLOR_FORCE=1 TRACEPARENT=00 TF_PLUGIN_CACHE_DIR=/cache TG_PROVIDER_CACHE=1 AWS_PROFILE=admin \
+		AWS_ACCESS_KEY_ID=AKIA LANG=C LC_ALL=C USER=someone NO_COLOR=1 TERM=xterm-256color \
+		TERRACE_DEMO_FAIL=1 "$DEMO_WORLD/bin/world-exec" env | cut -d= -f1 | sort | tr '\n' ' ')"
+	[ "$names" = "AWS_EC2_METADATA_DISABLED DEMO_WORLD GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM HOME LANG LC_ALL LOGNAME PATH SHELL TERM TERRACE_DEMO_FAIL TG_TF_PATH TMPDIR TZ USER " ] ||
+		fail "env: world-exec passed: $names"
+	# shellcheck disable=SC2016 # expanded by the world's shell
+	[ "$(USER=someone LC_ALL=C demo_in_world sh -c 'printf "%s\n" "$USER" "$LC_ALL" "$TMPDIR" "$PATH"')" = \
+		"demo"$'\n'"C.UTF-8"$'\n'"$DEMO_WORLD/tmp"$'\n'"$DEMO_WORLD/bin:/usr/bin:/bin:/usr/sbin:/sbin" ] ||
+		fail "env: world-exec's USER, LC_ALL, TMPDIR or PATH isn't the world's"
+}
+
+check_copy() {
+	local copy state before log
+	world applied
+	new_folder copy
+	cp -R "$DEMO_WORLD/." "$copy"
+	[ "$("$copy/bin/world-exec" printenv HOME)" = "$copy/home" ] || fail "copy: the copy's HOME isn't its own"
+	state=home/infra/.state/acme-prod/production/api/eu-west-1/database/tofu.tfstate
+	before="$(cksum <"$DEMO_WORLD/$state")"
+	log="$("$copy/bin/world-exec" terragrunt run --all --non-interactive --no-color \
+		--working-dir acme-prod/production/api/eu-west-1/database apply 2>&1)" || fail "copy: the copy's apply failed:"$'\n'"$log"
+	[ "$(cksum <"$copy/$state")" != "$before" ] || fail "copy: the copy's apply left its own state as it was"
+	[ "$(cksum <"$DEMO_WORLD/$state")" = "$before" ] || fail "copy: the copy's apply changed the original's state"
+}
+
 # The world's HEAD and the tree its index stages.
 hashes() {
-	in_world git rev-parse HEAD
-	in_world git write-tree
+	demo_in_world git rev-parse HEAD && demo_in_world git write-tree
 }
 
 # The second world is built at another path, so a path of the world's own
 # written into the estate would show.
 check_determinism() {
-	local expected="$expected_head"$'\n'"$expected_tree" here_hashes other other_hashes
+	local expected="$expected_head"$'\n'"$expected_tree" got other
 	world applied
-	here_hashes="$(hashes)" || fail "determinism: can't read the world's hashes"
-	[ "$here_hashes" = "$expected" ] ||
-		fail "determinism: the world's hashes are"$'\n'"$here_hashes"$'\n'"not"$'\n'"$expected"
-	other="$(DEMO_WORLD="$(mktemp -d "${TMPDIR:-/tmp}/terrace-demo-check.XXXXXX")" demo_world)"
-	other_hashes="$(
-		set -e
-		DEMO_WORLD="$other"
-		work="$other/check"
-		world applied
-		hashes
-	)" || {
-		remove_world "$other"
-		fail "determinism: building a second world failed"
-	}
-	remove_world "$other"
-	[ "$other_hashes" = "$expected" ] ||
-		fail "determinism: a world at another path has the hashes"$'\n'"$other_hashes"
+	got="$(hashes)" || fail "determinism: can't read the world's hashes"
+	[ "$got" = "$expected" ] || fail "determinism: the world's hashes are"$'\n'"$got"$'\n'"not"$'\n'"$expected"
+	new_folder other
+	got="$(DEMO_WORLD="$other" && world applied && hashes)" || fail "determinism: building a world at $other failed"
+	[ "$got" = "$expected" ] || fail "determinism: a world at another path has the hashes"$'\n'"$got"
 }
 
 for check in "${checks[@]}"; do
 	case "$check" in
-	fresh | applied | hold | failure | determinism) "check_$check" ;;
 	output-change) check_output_change ;;
-	*) fail "no check '$check': fresh, applied, output-change, hold, failure or determinism" ;;
+	*) "check_$check" ;;
 	esac
 	echo "check.sh: $check ok"
 done

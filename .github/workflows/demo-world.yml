@@ -20,10 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
+        with:
+          version: 2026.11.7
 
       - name: The scripts pass shellcheck
-        if: runner.os == 'Linux'
-        run: shellcheck -x demo/*.sh demo/world-exec
+        run: shellcheck -x demo/*.sh demo/world-exec demo/estate/.demo/hold
 
       - name: The estate is formatted
         run: |

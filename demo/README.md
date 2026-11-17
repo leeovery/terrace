@@ -8,8 +8,7 @@ end-to-end tests run against it, so the tests and the tapes share one world.
 ```bash
 demo/world.sh fresh          # the estate with nothing applied
 demo/world.sh applied        # everything applied, then a change staged
-demo/shell.sh                # a bash shell in the world, from any shell
-source demo/profile.sh       # the same, in the bash a tape runs
+demo/shell.sh                # a clean bash shell in the world, from any shell
 demo/check.sh                # check the world runs as the tapes and tests need
 demo/record.sh               # every tape: record it, then make its art
 demo/review.sh               # every review tape's screenshots, in demo/out/review/
@@ -17,60 +16,81 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
 
 ## The world
 
-- **Where:** `/tmp/terrace-demo`, named by its physical path, so every path the tools print is the
-  same on every machine; macOS keeps `/tmp` at `/private/tmp`, so there it prints
-  `/private/tmp/terrace-demo`. `DEMO_WORLD` moves it, but the paths in a recording then name that
-  folder: record the art at the default. `env.sh` owns the default and how it's resolved.
+- **Where:** `/tmp/terrace-demo`, named by its physical path, so the paths the tools print are the
+  same from any checkout: `/tmp/terrace-demo` on Linux and `/private/tmp/terrace-demo` on macOS,
+  which keeps `/tmp` there. `DEMO_WORLD` moves it, but the paths in a recording then name that
+  folder: record the art at the default. `env.sh` owns the default and how it's resolved, and
+  refuses a `DEMO_WORLD` that's set but empty. Keep a world's path short: macOS limits a socket's
+  path to 104 bytes, and a socket under the world's `tmp/` must fit.
 - **The guard:** `world.sh` empties a world before it builds, so it refuses a folder that holds
   anything but one:
-  - `/`, the user's home, the checkout, and any folder holding either, whatever they hold
+  - a folder of another user's; the user's home, the checkout, and any folder holding either,
+    compared as folders (`-ef`), so a case change or a firmlink's path doesn't get past
   - a folder whose `.terrace-demo-world` isn't a regular file of the user's own, not a link, naming
-    the folder's own physical path
-  - a folder holding anything a world doesn't make (`.terrace-demo-world`, `applied.log`, `bin`,
-    `check`, `env`, `gitconfig`, `home`)
+    the folder's own physical path, as a copy's names its original
+  - a folder holding anything a world doesn't make: `.terrace-demo-world`, `.DS_Store` (which
+    Finder writes), `applied.log`, `bin`, `check`, `env`, `gitconfig`, `home` and `tmp`
+  - a path with a newline in it, and a run from a shell inside a world
 
-  It deletes those entries, never the folder. `<world>.lock` keeps two builds of one world apart.
-  It checks Terragrunt, OpenTofu and the terrace build before deleting anything. The marker names
-  the mode on its second line, and "building" until the build is done.
+  It checks the tool versions and the terrace build before deleting anything, marks the world
+  "building" before it deletes, and deletes those entries, never the folder, so a build cut short
+  leaves a world the next build empties. `<world>.lock` keeps two builds of one world apart.
 - **Home and git:** `HOME` is the world's `home/`. Git reads only the world's `gitconfig`
   (`GIT_CONFIG_GLOBAL`, with `GIT_CONFIG_NOSYSTEM=1`), and every commit is dated, so every hash is
-  the same on every build.
-- **Tools:** `bin/` holds the Terragrunt and OpenTofu that the repository's `mise.toml` pins, and
-  terrace, built from the checkout with `-tags demo` at version 0.1.0. Terragrunt runs OpenTofu
-  (`TG_TF_PATH=tofu`). `DEMO_SKIP_BUILD=1` builds the world without terrace.
+  the same on every build. The estate is copied from the checkout's index, as a git reading none of
+  the user's config lists it: a file in `demo/estate/` or `demo/change/` reaches the world once
+  it's `git add`ed.
+- **Tools:** `bin/` holds links to the Terragrunt and OpenTofu that the repository's `mise.toml`
+  pins, which `world.sh` checks by their `--version`, since a `mise.local.toml` or a
+  `MISE_*_VERSION` can override a pin; git; and terrace, built from the checkout with `-tags demo`
+  at version 0.1.0. Terragrunt runs OpenTofu (`TG_TF_PATH=tofu`). `DEMO_SKIP_BUILD=1` builds the
+  world without terrace.
 - **The cloud:** `home/.aws/config` holds an `acme` SSO session at AWS's documentation start URL
   and the profiles the tiers name, one for plans, applies and the delete sign-in in each account.
   Nothing in the world reaches AWS, and `AWS_EC2_METADATA_DISABLED=true` keeps the SDKs off the
   instance metadata service.
-- **The environment:** the world's `env` file holds its whole environment, one `KEY=VALUE` a line:
-  `DEMO_WORLD`, `HOME`, `PATH` with the world's `bin/` first, the git variables, `TG_TF_PATH`,
-  `TZ=UTC` and `AWS_EC2_METADATA_DISABLED`. `bin/world-exec <command>` runs a command in
-  `~/infra` under it alone (`env -i`), adding only the caller's `TERM`, `LANG`, `LC_*`, `USER`,
-  `LOGNAME`, `SHELL`, `TMPDIR` and `TERRACE_DEMO_*` switches. Nothing else of the caller's gets
-  through: no credentials, plugin caches, tracing endpoints or `NO_COLOR`, and no
-  `XDG_STATE_HOME`, so terrace keeps its run records under the world's `HOME`. Tests read `env`,
-  or run `world-exec`, rather than building the environment again.
-- **A shell in it:** `profile.sh`, sourced from bash, takes `world-exec`'s environment and nothing
-  else, turns the switches off, and adds `COLORTERM=truecolor`, a bare `❯ ` prompt, `cd ~/infra`
-  and `clear`. It refuses a world that isn't finished, and any shell but bash: zsh would keep the
-  user's own environment. `shell.sh` opens a bash with it from any shell.
+- **The environment:** the world's `env` file holds its whole environment, one `KEY=VALUE` a line,
+  the same whoever builds it: `DEMO_WORLD`, `HOME`, `PATH=<world>/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+  `TMPDIR=<world>/tmp`, `USER=demo`, `LOGNAME=demo`, `SHELL=/bin/bash`, `LANG` and `LC_ALL` at
+  `C.UTF-8` (on macOS and stock Ubuntu alike), `TZ=UTC`, the git variables, `TG_TF_PATH` and
+  `AWS_EC2_METADATA_DISABLED`. `bin/world-exec <command>` runs a command in `~/infra` under it
+  alone (`env -i`), adding only the caller's `TERM` and `TERRACE_DEMO_*` switches. Nothing else of
+  the caller's gets through: no credentials, plugin caches, tracing endpoints, locale, login or
+  `NO_COLOR`, and no `XDG_STATE_HOME`, so terrace keeps its run records under the world's `HOME`.
+  A test takes its environment from `<world>/bin/world-exec env`, never from `env` itself, whose
+  paths name the world as it was built.
+- **A shell in it:** `shell.sh` opens a clean bash in the world from any shell: `world-exec`'s
+  environment, the switches off, `COLORTERM=truecolor`, a bare `❯ ` prompt, `cd ~/infra` and
+  `clear`. A tape gets the same from `profile.sh`, sourced into the bash vhs opens; sourced into
+  a person's bash, it would keep that shell's aliases, functions, `PROMPT_COMMAND` and history.
+  Both refuse a world that isn't finished, and `profile.sh` any shell but bash: zsh would keep the
+  user's own environment.
 - **A copy:** a world copied with `cp -R` plans and applies as itself through its own
-  `world-exec`, which rewrites `env`'s paths from the world's `DEMO_WORLD` to the copy's, so tests
-  can build one world and copy it for each test. Its marker still names the original, so
-  `world.sh` won't rebuild it in place.
+  `world-exec`, which puts the copy's path where `env` has the world's `DEMO_WORLD`, so tests can
+  build one world and copy it for each test. Its marker still names the original, so `world.sh`
+  won't rebuild it in place.
 - **The switches,** each read as a run starts, so nothing in git changes:
   - `TERRACE_DEMO_FAIL=1` fails acme-prod's api/database wherever an apply creates or replaces it,
     through a `local-exec` provisioner that exits 1 with the error AWS's CLI gives for an unknown
-    engine version, in a fresh world and an applied one. It changes no plan.
+    engine version, in a fresh world and an applied one. It changes no plan, and only `1` turns it
+    on.
   - `TERRACE_DEMO_OUTPUT_CHANGE=1` takes api/database's `endpoint` output from its instance
-    (`get_env` in its `terragrunt.hcl`), so in an applied world, where the change replaces the
-    instance, the plan changes the output that api/service reads, and api/service and ops/alarms
-    wait for round 2 with data/etl (spec 4.S7).
-  - `TERRACE_DEMO_HOLD=<file>` holds every unit's plan and apply, before OpenTofu starts, while
-    the file exists (a `before_hook` in `root.hcl`), so a test keeps units running for as long as
-    it needs, to cancel a run, close its terminal or overlap it, then deletes the file.
-  - `TERRACE_DEMO_SLOW=<seconds>` makes each unit's plan and apply that much slower, so a tape
-    shows units running.
+    (`get_env` in its `terragrunt.hcl`), naming the engine's major version, so in an applied
+    world, where the change upgrades the instance, the plan changes the output api/service reads,
+    and api/service and ops/alarms wait for round 2 with data/etl (spec 4.S7). Once api/database
+    applies, api/service's second plan reads `-pg16` in the endpoint.
+  - `TERRACE_DEMO_HOLD=<absolute path>` holds every unit's plan, apply and destroy while the file
+    exists, once OpenTofu's init is done (a `before_hook` in `root.hcl` running `.demo/hold`), so
+    a test keeps units running for as long as it needs, to cancel a run, close its terminal or
+    overlap it, then deletes the file. A relative path fails the unit. A unit cancelled while held
+    ends as a failed hook (`context canceled`), so a test that wants a clean cancel deletes the
+    file first.
+  - `TERRACE_DEMO_SLOW=<seconds>` makes each unit's plan, apply and destroy that much slower, so a
+    tape shows units running.
+
+  Terragrunt logs `Executing hook: demo_hold` or `demo_slow` at INFO for each unit a switch acts
+  on, and the hold its `holding while …` line, and has no setting that drops them: a tape that
+  shows a run's log with a switch on shows them.
 
 ## The estate
 
@@ -80,7 +100,9 @@ account, environment, folder, region, unit, so terrace names `acme-prod/producti
 
 ```
 infra/
-├── root.hcl              every unit's local backend, its state under .state/, ignored
+├── .demo/hold            the hold switch's wait
+├── root.hcl              every unit's local backend, its state under .state/, ignored;
+│                         the hold and slow switches' hooks
 ├── terrace.hcl           the tiers, the account guard, terraform_data as data-holding
 ├── acme-prod/            111122223333
 │   ├── account.hcl
@@ -125,8 +147,9 @@ Terragrunt logs a warning for each unit planned against them.
 `demo/change/` over the estate and stages it:
 - acme-prod: api/database's engine goes from 15.4 to 16.1, which replaces its instance, adds a
   parameter group and changes its security group, its outputs unchanged; api/alb destroys its
-  legacy redirect; api/service and ops/alarms change; data/stream is new, and the new data/etl
-  reads its outputs, so it plans against mocks and alone waits for round 2, as k7f2 does.
+  legacy redirect and changes its HTTPS listener's TLS policy; api/service and ops/alarms change;
+  data/stream is new, and the new data/etl reads its outputs, so it plans against mocks and alone
+  waits for round 2, as k7f2 does.
 - acme-shared: iam/sso moves `readonly` to `read_only` and changes its policy; logs/archive forgets
   `cloudtrail_2019` without destroying it; ecr/repos adds a repository and changes its lifecycle.
 - acme-staging: api/service changes.
@@ -148,22 +171,30 @@ Terragrunt logs a warning for each unit planned against them.
 ## Checking the world
 
 `check.sh` checks the world with the real tools, as CI does (`.github/workflows/demo-world.yml`)
-on Linux and macOS with the network cut off. It builds its worlds, without terrace, in a
-temporary folder of its own, removed after, so two checkouts can check at once; `DEMO_WORLD`
-names one instead. It reads plan JSON with jq.
+on Linux and macOS with the network cut off. It names every check it's given before building
+anything, builds its worlds without terrace in folders of its own under `/tmp`, and removes them
+after: whole only while they hold a world it made and nothing else. `DEMO_WORLD` names the world
+to use instead. It reads plan JSON with jq.
 - **fresh:** the estate plans, its dependents against mock outputs.
 - **applied:** acme-prod/production's plan replaces api/database, destroys the redirect and
   creates data/stream, and data/etl alone plans against mocks; acme-shared/shared's moves, forgets
-  and excludes; the estate's plan changes exactly the units `demo/change/` touches; once
-  data/stream applies, data/etl plans against its real outputs; the change applies, and then the
-  estate's plan changes nothing, no output either.
+  and excludes; the estate's plan changes exactly the units `demo/change/` touches, so a change
+  Terragrunt didn't see fails it; once data/stream applies, data/etl plans against its real
+  outputs; the change applies, and then the estate's plan changes nothing, no output either.
 - **output-change:** in acme-prod/production's plan JSON, only data/stream's new output changes;
-  with `TERRACE_DEMO_OUTPUT_CHANGE=1`, api/database's `endpoint` changes too.
-- **hold:** with `TERRACE_DEMO_HOLD` naming a file, a plan waits while the file exists and
-  finishes once it's gone.
+  with `TERRACE_DEMO_OUTPUT_CHANGE=1`, api/database's `endpoint` changes too, and api/service's
+  second plan reads the new endpoint.
+- **hold:** with `TERRACE_DEMO_HOLD` naming a file, a plan and an apply wait while the file exists
+  and finish once it's gone; a relative path fails the plan.
+- **slow:** `TERRACE_DEMO_SLOW=3` makes a plan take 3 seconds or more.
 - **failure:** `TERRACE_DEMO_FAIL=1` fails an apply of acme-prod/production on api/database,
   naming the `aws rds create-db-instance` call, and api/service and ops/alarms don't run, applied
   and fresh.
+- **guard:** `world.sh` refuses a world holding a foreign entry, a copy of a world, `HOME` and a
+  folder holding it, and a linked marker, and leaves each as it was.
+- **env:** under an environment poisoned with credentials, caches, tracing, a locale and a login,
+  `world-exec` passes exactly the world's variables, `TERM` and the switch.
+- **copy:** a copy of a world runs as itself, and its apply leaves the original's state alone.
 - **determinism:** worlds built at two paths make the commit and stage the tree whose hashes
   `check.sh` holds, so Linux and macOS build the same world. A change to `demo/estate/` or
   `demo/change/` changes them.
@@ -211,13 +242,19 @@ with the change it shows. `demo/out/`, the frames and review screenshots, is nev
 
 ```bash
 brew install mise jq         # mise, which installs the pinned tools; jq, for check.sh
-mise install                 # the Terragrunt and OpenTofu mise.toml pins
+mise install                 # the Terragrunt, OpenTofu and shellcheck mise.toml pins
 brew install vhs ffmpeg webp # vhs 0.12 or later
 ls ~/Library/Fonts /Library/Fonts | grep JetBrainsMono-Regular
 ```
 
 ## Gotchas
 
+- **Terragrunt's cache and mtimes.** Terragrunt 1.1.6 copies a unit into `.terragrunt-cache` and
+  copies it again only when its fingerprint of the unit changes, which follows the files' mtimes.
+  A fresh checkout can write `demo/estate/` and `demo/change/` in the same second, so a change
+  copied with its mtime kept can look unchanged, and the unit plans its old copy. `world.sh`
+  copies files in with the time they're copied (`tar -m`), and deletes every cache after the
+  initial apply, before the change comes in.
 - **The sandbox.** vhs drives a headless browser that connects to ttyd over loopback, which an
   agent's sandbox can refuse (`could not open ttyd: ... ERR_CONNECTION_REFUSED`): run `record.sh`
   and `review.sh` with the sandbox off then.

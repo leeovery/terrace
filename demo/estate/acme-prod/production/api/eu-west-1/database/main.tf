@@ -9,7 +9,7 @@ variable "endpoint_from_instance" {
 
 locals {
   identifier     = "acme-prod-api"
-  endpoint       = "${local.identifier}.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"
+  host           = "c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"
   engine_version = "15.4"
 }
 
@@ -18,7 +18,6 @@ resource "terraform_data" "main" {
 
   input = {
     identifier           = local.identifier
-    endpoint             = local.endpoint
     engine               = "postgres"
     engine_version       = local.engine_version
     parameter_group_name = "acme-prod-api-pg15"
@@ -31,7 +30,7 @@ resource "terraform_data" "main" {
   # command, which the shell never runs, reads as the call it stands in for.
   provisioner "local-exec" {
     quiet       = true
-    interpreter = ["/bin/sh", "-c", "[ -z \"$TERRACE_DEMO_FAIL\" ] || { echo \"$ERROR\" >&2; exit 1; }", "aws"]
+    interpreter = ["/bin/sh", "-c", "[ \"$TERRACE_DEMO_FAIL\" != 1 ] || { echo \"$ERROR\" >&2; exit 1; }", "aws"]
     command     = "aws rds create-db-instance --db-instance-identifier ${self.input.identifier} --engine postgres --engine-version ${self.input.engine_version}"
     environment = {
       ERROR = "An error occurred (InvalidParameterCombination) when calling the CreateDBInstance operation: Cannot find version ${self.input.engine_version} for postgres"
@@ -47,8 +46,12 @@ resource "terraform_data" "security_group" {
   }
 }
 
-# A replaced instance's output is known only after the apply, so taken from
-# the instance the endpoint changes whenever the database is replaced.
+# Taken from the instance, the endpoint names its engine's major version, so
+# a replacement that upgrades the engine changes it, known only after the
+# apply.
 output "endpoint" {
-  value = var.endpoint_from_instance ? terraform_data.main.output.endpoint : local.endpoint
+  value = (var.endpoint_from_instance
+    ? "${local.identifier}-pg${split(".", terraform_data.main.output.engine_version)[0]}.${local.host}"
+    : "${local.identifier}.${local.host}"
+  )
 }

@@ -532,8 +532,8 @@ A flow view wider than 120 is judged at 120. What the design draws on purpose th
 - **The cloud:** the account check and the delete sign-in reach a local stand-in, never AWS. It answers the device sign-in a few seconds after it starts, so a tape shows the wait. How terrace reaches it is the implementer's call.
 - **Switches,** each read as a run starts:
   - `TERRACE_DEMO_FAIL=1` makes one unit's apply fail (a `local-exec` provisioner that exits 1).
-  - `TERRACE_DEMO_OUTPUT_CHANGE=1` makes api/database's replacement change an output api/service reads, so api/service and its dependants wait for round 2 with data/etl.
-  - `TERRACE_DEMO_HOLD=<file>` holds every unit's plan and apply while the file exists, so a test decides when a running unit stops. `TERRACE_DEMO_SLOW=<seconds>` makes each take that much longer, so a tape shows units running.
+  - `TERRACE_DEMO_OUTPUT_CHANGE=1` makes api/database's replacement change an output api/service reads, so api/service and ops/alarms, the units that depend on api/database, wait for round 2 with data/etl.
+  - `TERRACE_DEMO_HOLD=<file>` holds every unit's plan, apply and destroy while the file exists, so a test decides when a running unit stops. `TERRACE_DEMO_SLOW=<seconds>` makes each take that much longer, so a tape shows units running.
 
   Drift needs a real remote object, so the world doesn't show it; the frames hold it. Every resource is data-holding, so the world's flags are red only; the frames hold amber.
 - **Modes,** one per starting state: `world.sh fresh` (nothing applied yet), and `world.sh applied` (everything applied, with a change staged that replaces, destroys and moves, and adds an output that a new unit reads, so the apply needs a second round).

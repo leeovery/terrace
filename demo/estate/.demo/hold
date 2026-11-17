@@ -1,0 +1,14 @@
+#!/bin/sh
+# The demo's hold switch, run by root.hcl before each unit's plan, apply and
+# destroy: waits while the file TERRACE_DEMO_HOLD names exists.
+case "$TERRACE_DEMO_HOLD" in
+/*) ;;
+*)
+	echo "TERRACE_DEMO_HOLD names $TERRACE_DEMO_HOLD, not an absolute path" >&2
+	exit 1
+	;;
+esac
+echo "holding while $TERRACE_DEMO_HOLD exists" >&2
+while [ -e "$TERRACE_DEMO_HOLD" ]; do
+	sleep 0.1
+done

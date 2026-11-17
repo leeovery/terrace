@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Runs a command in a demo world, in its estate (~/infra), under the
 # environment world.sh wrote to the world's env file. Of the caller's own
-# environment it keeps only the terminal, locale, user, shell, TMPDIR and the
-# demo's TERRACE_DEMO_* switches.
+# environment it keeps only TERM and the demo's TERRACE_DEMO_* switches.
 #
 # world.sh installs it as <world>/bin/world-exec. The env file's paths start
-# with the path the world was built at (its DEMO_WORLD); in a copy of a world
-# that prefix becomes the copy's own path, so a copied world runs as itself.
+# with the path the world was built at (its DEMO_WORLD); world-exec puts the
+# path it runs from in that prefix's place, so a copy of a world runs as
+# itself. A test takes its environment from `<world>/bin/world-exec env`,
+# never from the env file, whose paths name the world it was built as.
 #
 # Usage:  <world>/bin/world-exec <command> [<argument>...]
 set -euo pipefail
@@ -33,7 +34,7 @@ while IFS= read -r line; do
 done <"$world/env"
 for name in $(compgen -e); do
 	case "$name" in
-	TERM | LANG | LC_* | USER | LOGNAME | SHELL | TMPDIR | TERRACE_DEMO_*) vars+=("$name=${!name}") ;;
+	TERM | TERRACE_DEMO_*) vars+=("$name=${!name}") ;;
 	esac
 done
 
