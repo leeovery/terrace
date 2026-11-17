@@ -575,3 +575,23 @@ The Paper page is "FINAL · terminal look · signed off 2026-11-17". `design/pap
 
 **Considered.** Following the newest run only and exiting when it ends: Lee would restart `watch` after every run. Always asking which run: a step every time.
 
+---
+
+## 34. A plan offers to apply its own saved plan
+
+**Date:** 2026-11-17 · **Status:** agreed.
+
+**Context.** Decision 19 keeps the predecessor's offer of an apply after a plan. Its form was open.
+
+**Decision.**
+- `terrace plan` saves its plan files, as an apply does.
+- In a terminal, a plan with changes ends with its summary and `Apply k7f2's plan to acme-prod/production?`: `a` applies, `q` finishes, with no default.
+- The approval is the tier's, as for `apply`: `a` is the click, and a delete or replacement goes on to the sign-in.
+- It applies exactly the plan files the summary came from, with no second plan.
+- The offer lasts until the plan expires, then is withdrawn, and next says to plan again.
+- A plan with no changes asks nothing. A plan started with `--json` never asks, but `watch` on it shows the offer.
+
+**Why.** It saves a second plan, minutes on a large folder, and keeps what's approved and what's applied in the same files (decision 12).
+
+**Considered.** No question, with next pointing to `terrace apply`, which plans again: `plan` stays strictly read-only, but every apply after a plan costs a second plan.
+

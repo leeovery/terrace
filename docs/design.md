@@ -260,6 +260,7 @@ account_guard {
 
 **Decision:**
 - **Tiers that need a human apply from saved plans.** terrace plans every unit with `-out`, builds the summary from those plan files, and after approval applies exactly those files.
+- **A plan keeps its plan files too.** In a terminal, a plan with changes ends by offering to apply them, under the tier's approval, until they expire (decision log 34).
 - **Units whose saved plan is wrong wait for another round.** That's a unit planned against mock outputs, or one whose dependency's apply in the same run changes an output it reads. terrace detects both: Terragrunt's log flags mock-output plans, and each plan's JSON lists output changes. terrace applies the rest, re-plans the waiting units against real outputs, and asks again. A routine change is one round; building from nothing is roughly one round per layer of the dependency graph.
 - **A stale plan never applies.** OpenTofu refuses it. terrace plans again and asks again.
 - **Plans expire.** One hour by default, configurable per tier.
