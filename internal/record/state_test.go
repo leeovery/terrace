@@ -10,6 +10,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // checkpoint is a run's state file, read as its header and its lines, each
@@ -93,6 +94,62 @@ func folded(t *testing.T, run *record.Run) record.RunState {
 		t.Fatal(err)
 	}
 	return record.Fold(entries)
+}
+
+// A reader folds a run from its state file, which holds the events the
+// state folds from, not the tools' output; what it reads is what the whole
+// events file folds to.
+func TestTheStateFileFoldsAsTheEventsDo(t *testing.T) {
+	stateDir, clk := t.TempDir(), newClock()
+	run := startRun(t, openStoreIn(t, stateDir, clk), apply(database, etl))
+	appendAll(t, run, seam.UnitStarted{Unit: database, Phase: seam.PhasePlan, Round: 1},
+		seam.UnitOutput{Unit: database, Line: "Refreshing state..."}, summary(1, 2, seam.NeedClick, database),
+		asks(1, seam.NeedClick), seam.NoteAttached{Text: "the role change is expected"})
+	approve(t, run, q1)
+	appendAll(t, run, seam.UnitApplied{Unit: database, Round: 1},
+		seam.RoundFinished{Round: 1, Applied: []unit.Path{database}, Waiting: []seam.UnitWait{waits(etl)}},
+		progress(2), seam.UnitOutput{Unit: etl, Line: "Refreshing state..."})
+	entries, err := run.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fresh, err := openStoreIn(t, stateDir, clk).Run(run.Code())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := stateOf(t, fresh)
+
+	if want := record.Fold(entries); !reflect.DeepEqual(got, want) {
+		t.Errorf("State() from the state file = %+v, want what the events fold to, %+v", got, want)
+	}
+	b, err := os.ReadFile(stateFile(run))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "UnitOutput") || strings.Contains(string(b), "Progress") {
+		t.Errorf("the state file holds output or progress:\n%s", b)
+	}
+}
+
+func TestAMissingStateFileIsWrittenAgainFromTheEvents(t *testing.T) {
+	stateDir, clk := t.TempDir(), newClock()
+	run := waitingRun(t, openStoreIn(t, stateDir, clk), seam.NeedClick, api)
+	if err := os.Remove(stateFile(run)); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := openStoreIn(t, stateDir, clk).Run(run.Code())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := stateOf(t, fresh).State; got != seam.StateWaiting {
+		t.Errorf("State() with no state file = %s, want waiting", got)
+	}
+	approve(t, fresh, q1)
+	if _, err := os.Stat(stateFile(run)); err != nil {
+		t.Errorf("the state file after the next write: %v, want it written again", err)
+	}
 }
 
 // A state file that names an event the events file doesn't hold where it
