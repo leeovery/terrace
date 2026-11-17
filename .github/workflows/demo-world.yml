@@ -26,6 +26,8 @@ jobs:
         run: demo/check.sh fresh
       - name: An applied world plans its staged change, and applies it
         run: demo/check.sh applied
+      - name: The output-change switch changes api/database's endpoint
+        run: demo/check.sh output-change
       - name: The failure switch fails an apply
         run: demo/check.sh failure
       - name: Two builds make the same commits

@@ -4,18 +4,22 @@
 #
 #   fresh        a fresh world's estate plans, its dependents against mock
 #                outputs
-#   applied      in an applied world, a plan of acme-prod/production
-#                replaces api/database, destroys an ALB rule, changes an
-#                output, and plans the new data/etl against the new
-#                data/stream's mock outputs; a plan of acme-shared/shared
-#                moves, forgets and excludes; once data/stream applies,
-#                data/etl plans against its real outputs; the staged change
-#                applies, and then plans with no changes
-#   failure      TERRACE_DEMO_FAIL=1 fails an apply of acme-prod/production,
-#                in an applied world and in a fresh one
-#   determinism  two builds make the same commits and stage the same tree
+#   applied        in an applied world, a plan of acme-prod/production
+#                  replaces api/database, destroys an ALB rule, and plans the
+#                  new data/etl against the new data/stream's mock outputs; a
+#                  plan of acme-shared/shared moves, forgets and excludes;
+#                  once data/stream applies, data/etl plans against its real
+#                  outputs; the staged change applies, and then plans with no
+#                  changes
+#   output-change  api/database's plan, replacing it, changes its endpoint
+#                  output with TERRACE_DEMO_OUTPUT_CHANGE=1, and no output
+#                  without it
+#   failure        TERRACE_DEMO_FAIL=1 fails an apply of acme-prod/production,
+#                  in an applied world and in a fresh one
+#   determinism    two builds make the same commits and stage the same tree
 #
-# Each builds the worlds it needs, without terrace.
+# Each builds the worlds it needs, without terrace. It reads plan JSON with
+# jq.
 #
 # Usage:  demo/check.sh                every check
 #         demo/check.sh fresh failure  the checks named
@@ -25,8 +29,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "${DEMO_WORLD:-/tmp/terrace-demo}"
 DEMO_WORLD="$(cd -P "${DEMO_WORLD:-/tmp/terrace-demo}" && pwd)"
 export DEMO_WORLD DEMO_SKIP_BUILD=1
-unset TERRACE_DEMO_FAIL
-checks=(fresh applied failure determinism)
+unset TERRACE_DEMO_FAIL TERRACE_DEMO_OUTPUT_CHANGE
+checks=(fresh applied output-change failure determinism)
 [ $# -eq 0 ] || checks=("$@")
 
 fail() {
@@ -38,14 +42,16 @@ world() {
 	"$here/world.sh" "$1" >/dev/null
 }
 
-# The command given, in the world's estate and environment, with the failure
-# switch on where the caller turns it on.
+# The command given, in the world's estate and environment, with the demo's
+# switches on where the caller turns them on.
 in_world() {
 	(
-		switch="${TERRACE_DEMO_FAIL:-}"
+		fail="${TERRACE_DEMO_FAIL:-}"
+		output_change="${TERRACE_DEMO_OUTPUT_CHANGE:-}"
 		# shellcheck source=demo/env.sh
 		source "$here/env.sh"
-		[ -z "$switch" ] || export TERRACE_DEMO_FAIL="$switch"
+		[ -z "$fail" ] || export TERRACE_DEMO_FAIL="$fail"
+		[ -z "$output_change" ] || export TERRACE_DEMO_OUTPUT_CHANGE="$output_change"
 		cd ~/infra
 		"$@"
 	)
@@ -78,7 +84,6 @@ check_applied() {
 	world applied
 	log="$(run_all acme-prod/production plan)" || fail "applied: acme-prod/production's plan failed:"$'\n'"$log"
 	expect "acme-prod plan" "$log" '\[api/eu-west-1/database\] tofu: +# terraform_data\.main must be replaced'
-	expect "acme-prod plan" "$log" '\[api/eu-west-1/database\] tofu: +~ engine_version = "15\.4" -> '
 	expect "acme-prod plan" "$log" '\[api/eu-west-1/alb\] tofu: +# terraform_data\.legacy_redirect will be destroyed'
 	expect "acme-prod plan" "$log" '\[data/eu-west-1/stream\] tofu: +# terraform_data\.events will be created'
 	expect "acme-prod plan" "$log" '\[data/eu-west-1/etl\] Config .*/data/eu-west-1/stream/.* mock outputs provided'
@@ -98,6 +103,33 @@ check_applied() {
 	log="$(run_all . apply)" || fail "applied: the staged change didn't apply:"$'\n'"$log"
 	log="$(run_all . plan)" || fail "applied: the plan after the apply failed:"$'\n'"$log"
 	! grep -qE 'tofu: Plan: ' <<<"$log" || fail "applied: changes left after the staged change applied:"$'\n'"$log"
+}
+
+# The outputs that change in acme-prod/production's plan JSON, one
+# "unit output action" a line, sorted.
+output_changes() {
+	local plans="$DEMO_WORLD/plans" log plan
+	rm -rf "$plans"
+	log="$(run_all acme-prod/production plan --json-out-dir "$plans")" ||
+		fail "output-change: acme-prod/production's plan failed:"$'\n'"$log"
+	for plan in $(cd "$plans" && find . -name tfplan.json); do
+		jq -r --arg unit "$(dirname "${plan#./}")" '(.output_changes // {}) | to_entries[]
+			| select(.value.actions != ["no-op"]) | "\($unit) \(.key) \(.value.actions | join(","))"' "$plans/$plan"
+	done | sort
+}
+
+# Off, the only output that changes is the new data/stream's, so data/etl
+# alone waits for round 2; on, api/database's endpoint changes too, so
+# api/service and ops/alarms wait with it.
+check_output_change() {
+	local changes stream="data/eu-west-1/stream stream_arn create"
+	world applied
+	changes="$(output_changes)"
+	[ "$changes" = "$stream" ] ||
+		fail "output-change: with the switch off, outputs change:"$'\n'"$changes"
+	changes="$(TERRACE_DEMO_OUTPUT_CHANGE=1 output_changes)"
+	[ "$changes" = "api/eu-west-1/database endpoint update"$'\n'"$stream" ] ||
+		fail "output-change: with the switch on, outputs change:"$'\n'"$changes"
 }
 
 # Fails unless an apply of acme-prod/production with the failure switch on
@@ -141,7 +173,8 @@ check_determinism() {
 for check in "${checks[@]}"; do
 	case "$check" in
 	fresh | applied | failure | determinism) "check_$check" ;;
-	*) fail "no check '$check': fresh, applied, failure or determinism" ;;
+	output-change) check_output_change ;;
+	*) fail "no check '$check': fresh, applied, output-change, failure or determinism" ;;
 	esac
 	echo "check.sh: $check ok"
 done

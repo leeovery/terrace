@@ -2,8 +2,14 @@ variable "vpc_id" {
   type = string
 }
 
+variable "endpoint_from_instance" {
+  type    = bool
+  default = false
+}
+
 locals {
   identifier     = "acme-prod-api"
+  endpoint       = "${local.identifier}.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"
   engine_version = "16.1"
 }
 
@@ -12,6 +18,7 @@ resource "terraform_data" "main" {
 
   input = {
     identifier           = local.identifier
+    endpoint             = local.endpoint
     engine               = "postgres"
     engine_version       = local.engine_version
     parameter_group_name = "acme-prod-api-pg16"
@@ -44,10 +51,8 @@ resource "terraform_data" "security_group" {
   }
 }
 
+# A replaced instance's output is known only after the apply, so taken from
+# the instance the endpoint changes whenever the database is replaced.
 output "endpoint" {
-  value = "${local.identifier}.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"
-}
-
-output "engine_version" {
-  value = terraform_data.main.output.engine_version
+  value = var.endpoint_from_instance ? terraform_data.main.output.endpoint : local.endpoint
 }

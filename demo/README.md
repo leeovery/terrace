@@ -33,9 +33,14 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
   shell carries that could change a run: every `AWS_*`, `GIT_*`, `TF_*`, `TG_*`, `TERRAGRUNT_*` and
   `TERRACE_*` variable. `world.sh` builds in it; `profile.sh` adds `TZ=UTC`,
   `COLORTERM=truecolor`, no `NO_COLOR`, a bare `❯ ` prompt, `cd ~/infra` and `clear`.
-- **The failure switch:** `TERRACE_DEMO_FAIL=1` fails acme-prod's api/database wherever an apply
-  creates or replaces it, through a `local-exec` provisioner that exits 1 with an RDS-like error,
-  in a fresh world and an applied one. It changes no plan.
+- **The switches,** each read as a run starts, so nothing in git changes:
+  - `TERRACE_DEMO_FAIL=1` fails acme-prod's api/database wherever an apply creates or replaces it,
+    through a `local-exec` provisioner that exits 1 with an RDS-like error, in a fresh world and an
+    applied one. It changes no plan.
+  - `TERRACE_DEMO_OUTPUT_CHANGE=1` takes api/database's `endpoint` output from its instance
+    (`get_env` in its `terragrunt.hcl`), so in an applied world, where the change replaces the
+    instance, the plan changes the output that api/service reads, and api/service and ops/alarms
+    wait for round 2 with data/etl (spec 4.S7).
 
 ## The estate
 
@@ -51,8 +56,8 @@ infra/
 │   ├── account.hcl
 │   └── production/
 │       ├── platform/eu-west-1/vpc
-│       ├── api/eu-west-1/database    ← vpc       the replacement, the failure switch
-│       ├── api/eu-west-1/service     ← database  waits on database's changed output
+│       ├── api/eu-west-1/database    ← vpc       the replacement, both switches
+│       ├── api/eu-west-1/service     ← database  round 1, or 2 with the output-change switch
 │       ├── api/eu-west-1/alb         ← vpc       the destroy
 │       ├── ops/eu-west-1/alarms      ← database
 │       ├── web/eu-west-1/cdn         ← alb       no changes
@@ -89,27 +94,32 @@ Terragrunt logs a warning for each unit planned against them.
 **`applied`** applies everything (network/transit, excluded, never runs), then copies
 `demo/change/` over the estate and stages it:
 - acme-prod: api/database's engine goes from 15.4 to 16.1, which replaces its instance, adds a
-  parameter group, changes its security group and changes its `engine_version` output; api/alb
-  destroys its legacy redirect; api/service and ops/alarms change; data/stream is new, and the new
-  data/etl reads its outputs, so it plans against mocks and waits for round 2.
+  parameter group and changes its security group, its outputs unchanged; api/alb destroys its
+  legacy redirect; api/service and ops/alarms change; data/stream is new, and the new data/etl
+  reads its outputs, so it plans against mocks and alone waits for round 2, as k7f2 does.
 - acme-shared: iam/sso moves `readonly` to `read_only` and changes its policy; logs/archive forgets
   `cloudtrail_2019` without destroying it; ecr/repos adds a repository and changes its lifecycle.
 - acme-staging: api/service changes.
 
-**What it can't show.** Every resource is a `terraform_data`, which `terrace.hcl` makes
-data-holding, so every destroy and replacement raises a red flag: none is amber. Drift needs a
-remote object that changes outside OpenTofu. A clean import needs a resource whose imported state
-matches its config, which a `terraform_data` with an `input` never does.
+**What it can't show.**
+- Amber flags: every resource is a `terraform_data`, which `terrace.hcl` makes data-holding, so
+  every destroy and replacement is red. The golden frames hold the amber look.
+- Drift: it needs a remote object that changes outside OpenTofu.
+- A clean import: it needs a resource whose imported state matches its config, which a
+  `terraform_data` with an `input` never does.
 
 ## Checking the world
 
 `check.sh` builds the worlds it needs, without terrace, and checks them with the real tools, as CI
 does (`.github/workflows/demo-world.yml`) on Linux and macOS:
 - **fresh:** the estate plans, its dependents against mock outputs.
-- **applied:** acme-prod/production's plan replaces api/database, destroys the redirect, changes an
-  output, creates data/stream and plans data/etl against mocks; acme-shared/shared's moves, forgets
-  and excludes; the change applies, and a plan after it has no changes.
-- **failure:** the switch fails an apply of acme-prod/production, applied and fresh.
+- **applied:** acme-prod/production's plan replaces api/database, destroys the redirect, creates
+  data/stream and plans data/etl against mocks; acme-shared/shared's moves, forgets and excludes;
+  once data/stream applies, data/etl plans against its real outputs; the change applies, and a plan
+  after it has no changes.
+- **output-change:** in acme-prod/production's plan JSON, only data/stream's new output changes;
+  with `TERRACE_DEMO_OUTPUT_CHANGE=1`, api/database's `endpoint` changes too.
+- **failure:** `TERRACE_DEMO_FAIL=1` fails an apply of acme-prod/production, applied and fresh.
 - **determinism:** two worlds, at two paths, make the same commits and stage the same tree.
 
 ## The look
@@ -155,6 +165,7 @@ with the change it shows. `demo/out/`, the frames and review screenshots, is nev
 
 ```bash
 mise install                 # the pinned Terragrunt and OpenTofu
+brew install jq              # check.sh reads plan JSON with it
 brew install vhs ffmpeg webp # vhs 0.12 or later
 ls ~/Library/Fonts /Library/Fonts | grep JetBrainsMono-Regular
 ```

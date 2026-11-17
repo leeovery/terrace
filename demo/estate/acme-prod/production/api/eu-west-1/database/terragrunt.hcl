@@ -11,4 +11,7 @@ dependency "vpc" {
 
 inputs = {
   vpc_id = dependency.vpc.outputs.vpc_id
+  # The demo's output-change switch: TERRACE_DEMO_OUTPUT_CHANGE=1 takes the
+  # endpoint from the instance, so replacing it changes the endpoint output.
+  endpoint_from_instance = get_env("TERRACE_DEMO_OUTPUT_CHANGE", "") == "1"
 }
