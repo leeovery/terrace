@@ -19,27 +19,16 @@ type fakeGit struct {
 	tops    map[string]string
 	common  map[string]string
 	remotes map[string][]git.Remote
-	// gitDirs are the git folders of folders whose own differs from their
-	// top's; any other folder's git folder is its top's common one.
-	gitDirs map[string]string
-	// errs are TopLevel's failures, by folder.
-	errs map[string]error
-	err  error
+	err     error
 }
 
 func newFakeGit() *fakeGit {
-	return &fakeGit{
-		tops: map[string]string{}, common: map[string]string{}, remotes: map[string][]git.Remote{},
-		gitDirs: map[string]string{}, errs: map[string]error{},
-	}
+	return &fakeGit{tops: map[string]string{}, common: map[string]string{}, remotes: map[string][]git.Remote{}}
 }
 
 func (f *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 	if f.err != nil {
 		return "", f.err
-	}
-	if err, ok := f.errs[dir]; ok {
-		return "", fmt.Errorf("git rev-parse in %s: %w", dir, err)
 	}
 	top, ok := f.tops[dir]
 	if !ok {
@@ -50,13 +39,6 @@ func (f *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 
 func (f *fakeGit) CommonDir(_ context.Context, dir string) (string, error) {
 	return f.common[dir], nil
-}
-
-func (f *fakeGit) GitDir(_ context.Context, dir string) (string, error) {
-	if d, ok := f.gitDirs[dir]; ok {
-		return d, nil
-	}
-	return f.common[f.tops[dir]], nil
 }
 
 func (f *fakeGit) Remotes(_ context.Context, dir string) ([]git.Remote, error) {

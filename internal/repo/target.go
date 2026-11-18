@@ -46,27 +46,19 @@ var (
 	// ErrOtherConfig is returned, wrapped, for a target under a ConfigFile
 	// other than its root's, which sets another estate's rules.
 	ErrOtherConfig = errors.New("under another " + ConfigFile)
-	// ErrOtherWorkTree is returned, wrapped, for a target in a git work tree
-	// other than its root's: a nested worktree, clone or submodule, or a
-	// clone whose work tree is set to the root's.
+	// ErrOtherWorkTree is returned, wrapped, for a target git places in a
+	// work tree other than its root's, as a nested worktree, clone or
+	// submodule is, or in none.
 	ErrOtherWorkTree = errors.New("in another git work tree")
-	// ErrGitFolder is returned, wrapped, for a target git places in a repo
-	// but no work tree: a nested bare repo, or a git folder.
-	ErrGitFolder = errors.New("in a git folder, not a work tree")
-	// ErrBrokenWorkTree is returned, wrapped, for a target below a .git file
-	// that points at no repo.
-	ErrBrokenWorkTree = errors.New("below a .git that points at no repo")
 )
 
 // BoundaryError is a target inside the root's folder that the root's rules
-// don't hold: under another ConfigFile, in another git work tree, or in
-// none git can name.
+// don't hold: under another ConfigFile, or in another git work tree.
 type BoundaryError struct {
 	Target string
 	Root   string
-	// Other is the other ConfigFile; the other work tree's top, or its git
-	// folder where only that differs; or the folder git can't place. It's
-	// empty for a folder git places in no repo.
+	// Other is the other ConfigFile, or the other work tree's top. It's
+	// empty for a folder git places in no work tree.
 	Other string
 	Err   error
 }
@@ -76,8 +68,8 @@ func (e *BoundaryError) Error() string {
 	return fmt.Sprintf("target %s in the repo at %s is %v: %s", e.Target, e.Root, e.Err, e.Other)
 }
 
-// Unwrap gives why the target is refused: ErrOtherConfig, ErrOtherWorkTree,
-// ErrGitFolder or ErrBrokenWorkTree.
+// Unwrap gives why the target is refused: ErrOtherConfig or
+// ErrOtherWorkTree.
 func (e *BoundaryError) Unwrap() error { return e.Err }
 
 // Kind is errkind.KindConfig.
@@ -171,65 +163,20 @@ type crossing struct {
 }
 
 // workTreeCrossing is the boundary between r's work tree and the one git
-// places p's deepest folder that exists in. Where the tops are one folder,
-// the git folders must be too, or a clone whose work tree is set to the
-// root's would pass. Outside git there's nothing to compare.
+// places p's deepest folder that exists in. Outside git there's nothing to
+// compare.
 func (f Finder) workTreeCrossing(ctx context.Context, r Repo, p string) (crossing, error) {
 	if r.GitTop == "" {
 		return crossing{}, nil
 	}
-	deepest := deepestFolder(p)
-	top, err := f.Git.TopLevel(ctx, deepest)
+	top, err := f.Git.TopLevel(ctx, deepestFolder(p))
 	switch {
 	case errors.Is(err, git.ErrNotRepository):
 		return crossing{Err: ErrOtherWorkTree}, nil
-	case errors.Is(err, git.ErrNoWorkTree):
-		return crossing{Other: deepest, Err: ErrGitFolder}, nil
-	case errors.Is(err, git.ErrBrokenRepository):
-		return crossing{Other: deepest, Err: ErrBrokenWorkTree}, nil
 	case err != nil:
 		return crossing{}, err
 	case !sameFolder(top, r.GitTop):
 		return crossing{Other: top, Err: ErrOtherWorkTree}, nil
-	}
-	gitDir, err := f.Git.GitDir(ctx, deepest)
-	if err != nil {
-		return crossing{}, err
-	}
-	rootGitDir, err := f.Git.GitDir(ctx, r.GitTop)
-	if err != nil {
-		return crossing{}, err
-	}
-	if !sameFolder(gitDir, rootGitDir) {
-		return crossing{Other: gitDir, Err: ErrOtherWorkTree}, nil
-	}
-	return f.gitFolderCrossing(ctx, r, crossingInput{Deepest: deepest, GitDir: rootGitDir})
-}
-
-// crossingInput is a folder to place against r's git folders.
-type crossingInput struct {
-	// Deepest is the target's deepest folder that exists.
-	Deepest string
-	// GitDir is r's own git folder.
-	GitDir string
-}
-
-// gitFolderCrossing refuses a folder at or below r's git folder or common
-// git folder, by identity. git places one there in no work tree, but for a
-// repo whose core.worktree is set, where it gives the top.
-func (f Finder) gitFolderCrossing(ctx context.Context, r Repo, in crossingInput) (crossing, error) {
-	common, err := f.Git.CommonDir(ctx, r.GitTop)
-	if err != nil {
-		return crossing{}, err
-	}
-	for _, dir := range []string{in.GitDir, common} {
-		info, err := os.Stat(dir)
-		if err != nil {
-			return crossing{}, err
-		}
-		if above(in.Deepest, info) != "" {
-			return crossing{Other: in.Deepest, Err: ErrGitFolder}, nil
-		}
 	}
 	return crossing{}, nil
 }

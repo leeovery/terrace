@@ -16,14 +16,6 @@ import (
 // ErrNotRepository is returned, wrapped, for a folder in no git work tree.
 var ErrNotRepository = errors.New("not in a git work tree")
 
-// ErrNoWorkTree is returned, wrapped, for a folder git finds a repo at but
-// no work tree: inside a bare repo, or inside a git folder.
-var ErrNoWorkTree = errors.New("in a git folder, not a work tree")
-
-// ErrBrokenRepository is returned, wrapped, for a folder whose .git file
-// points at no repo.
-var ErrBrokenRepository = errors.New("its .git points at no repo")
-
 // ErrNotInstalled is returned, wrapped, when git isn't on the PATH.
 var ErrNotInstalled = errors.New("git isn't on the PATH; install git")
 
@@ -95,13 +87,6 @@ func (c Client) CommonDir(ctx context.Context, dir string) (string, error) {
 	return c.line(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
-// GitDir is the git folder of the work tree holding dir, as an absolute
-// path: .git at its top, or a linked worktree's own folder in the common
-// one.
-func (c Client) GitDir(ctx context.Context, dir string) (string, error) {
-	return c.line(ctx, dir, "rev-parse", "--absolute-git-dir")
-}
-
 // Remote is one of a repo's remotes, with the URL git fetches from, after
 // any url.<base>.insteadOf rewriting.
 type Remote struct {
@@ -164,12 +149,6 @@ func failed(dir string, args []string, res runner.Result, err error) *Error {
 	// Only the search finding no work tree above dir.
 	case bytes.Contains(res.Stderr, []byte("not a git repository (or any ")):
 		e.class = ErrNotRepository
-	case bytes.Contains(res.Stderr, []byte("must be run in a work tree")):
-		e.class = ErrNoWorkTree
-	case bytes.Contains(res.Stderr, []byte("gitfile does not point to a valid repository")),
-		bytes.Contains(res.Stderr, []byte("invalid gitfile format")),
-		bytes.Contains(res.Stderr, []byte("no path in gitfile")):
-		e.class = ErrBrokenRepository
 	}
 	return e
 }

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/errkind"
-	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/repo"
 )
 
@@ -114,71 +113,6 @@ func TestTargetOutsideTheRootReadsNoConfig(t *testing.T) {
 
 	if !errors.Is(err, repo.ErrOutsideRoot) {
 		t.Errorf("Target(../locked) = %v, want ErrOutsideRoot", err)
-	}
-}
-
-// A clone whose work tree is set to the root's gives the root's top, but a
-// git folder of its own.
-func TestTargetRefusesACloneWorkingInTheRootsTree(t *testing.T) {
-	top := tempDir(t)
-	clone := filepath.Join(top, "vendor", "modules")
-	cloneGit := filepath.Join(clone, ".git")
-	mkdirs(t, cloneGit)
-	g := newFakeGit()
-	g.workTree(top, filepath.Join(top, ".git"), clone)
-	g.gitDirs[clone] = cloneGit
-	r := repo.Repo{Root: top, GitTop: top}
-
-	_, err := repo.Finder{Git: g}.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "vendor/modules"})
-
-	checkBoundaryError(t, err, repo.BoundaryError{Target: "vendor/modules", Root: top, Other: cloneGit, Err: repo.ErrOtherWorkTree})
-}
-
-// A folder git finds a repo at but no work tree, or whose .git leads
-// nowhere, is no part of the root's tree.
-func TestTargetRefusesAFolderGitCantPlace(t *testing.T) {
-	top := tempDir(t)
-	tests := []struct {
-		name, target string
-		gitErr, want error
-	}{
-		{"a nested bare repo", "modules.git", git.ErrNoWorkTree, repo.ErrGitFolder},
-		{"the git folder", ".git", git.ErrNoWorkTree, repo.ErrGitFolder},
-		{"a folder in the git folder", ".git/objects", git.ErrNoWorkTree, repo.ErrGitFolder},
-		{"a .git file leading nowhere", "broken", git.ErrBrokenRepository, repo.ErrBrokenWorkTree},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := filepath.Join(top, tt.target)
-			mkdirs(t, dir)
-			g := newFakeGit()
-			g.workTree(top, filepath.Join(top, ".git"))
-			g.errs[dir] = tt.gitErr
-
-			_, err := repo.Finder{Git: g}.Target(t.Context(), repo.Repo{Root: top, GitTop: top}, repo.TargetInput{Cwd: top, Target: tt.target})
-
-			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: dir, Err: tt.want})
-		})
-	}
-}
-
-// With core.worktree set, git gives the top for a folder in the root's own
-// git folder: it's still no part of the work tree.
-func TestTargetRefusesTheRootsGitFolderWhereGitGivesTheTop(t *testing.T) {
-	top := tempDir(t)
-	gitDir := filepath.Join(top, ".git")
-	objects := filepath.Join(gitDir, "objects")
-	mkdirs(t, objects)
-	g := newFakeGit()
-	g.workTree(top, gitDir, gitDir, objects)
-	r := repo.Repo{Root: top, GitTop: top}
-
-	for target, deepest := range map[string]string{".git": gitDir, ".git/objects": objects, ".git/new": gitDir} {
-		t.Run(target, func(t *testing.T) {
-			_, err := repo.Finder{Git: g}.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: target})
-
-			checkBoundaryError(t, err, repo.BoundaryError{Target: target, Root: top, Other: deepest, Err: repo.ErrGitFolder})
-		})
 	}
 }
 

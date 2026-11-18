@@ -36,7 +36,6 @@ type Repo struct {
 type Git interface {
 	TopLevel(ctx context.Context, dir string) (string, error)
 	CommonDir(ctx context.Context, dir string) (string, error)
-	GitDir(ctx context.Context, dir string) (string, error)
 	Remotes(ctx context.Context, dir string) ([]git.Remote, error)
 }
 
