@@ -41,6 +41,22 @@ func TestStreamWritesTheSeededFilesThenTheOutput(t *testing.T) {
 	}
 }
 
+func TestStreamHandsOverTheSeededIDsFirst(t *testing.T) {
+	fake := runnertest.New()
+	started := runner.Started{Pid: 4242, Group: 4242}
+	fake.SeedStream("/srv/infra", "terragrunt run", runnertest.Streamed{Started: started, Stdout: []byte("out\n")})
+	var out bytes.Buffer
+	var got []runner.Started
+	var wroteFirst bool
+	onStart := func(s runner.Started) { got, wroteFirst = append(got, s), out.Len() > 0 }
+
+	_, err := fake.Stream(t.Context(), runner.Command{Dir: "/srv/infra", Name: "terragrunt", Args: []string{"run"}}, runner.Output{Stdout: &out, OnStart: onStart})
+
+	if err != nil || len(got) != 1 || got[0] != started || wroteFirst {
+		t.Errorf("Stream() handed over %+v, %v, output first %v, want %+v alone, before any output", got, err, wroteFirst, started)
+	}
+}
+
 func TestStreamRefusesAnUnseededCommand(t *testing.T) {
 	cmd := runner.Command{Dir: "/srv/infra", Name: "terragrunt", Args: []string{"find"}}
 

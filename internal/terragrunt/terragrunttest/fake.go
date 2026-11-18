@@ -15,28 +15,38 @@ import (
 	"sync"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// Run is a scripted run: what it streams and saves, then how it ends.
+// Run is a scripted run: how it starts, what it streams and saves, then
+// how it ends.
 type Run struct {
+	// Started are the ids handed to the run's OnStart as it starts.
+	Started runner.Started
 	// Events are streamed to the run's Events, each text a line of its
-	// Log, in order. A unit's results read their diagnostic and the mock
-	// outputs it read from them, as the real run's do.
+	// Log, in order. A unit's results read their diagnostic, the mock
+	// outputs it read, and whether it read one outside the root, a
+	// mock read from the zero Path, from them, as the real run's do.
 	Events []terragrunt.Event
 	// Plans are each unit's plan JSON, saved by a plan where the real one
 	// saves it, beside a plan file of its own.
 	Plans map[unit.Path][]byte
 	// Hold, where it's set, keeps the run going once its events are
-	// streamed, until Hold closes or the run's context ends; a run whose
-	// context ends first is signalled, as the real one is.
+	// streamed, until Hold closes or the run's context ends.
 	Hold <-chan struct{}
-	// Results are the units' results the run reports, their Diagnostic
-	// and MockFrom read from Events. A unit of the run with none reads as
-	// not run, as the real one's does, and one Exclude leaves out of the
-	// run's command as excluded.
+	// Results are the units' results the run reports, of any status, as
+	// unknown or cancelled for an interrupted run's, and stale where
+	// they're scripted so, their Diagnostic, MockFrom and MockOutside read
+	// from Events. A unit of the run with none reads as not run, with
+	// terragrunt.ErrUnreported, as a run that ended cleanly reads it, or
+	// unknown where it was signalled or Left; and one Exclude leaves out
+	// of the run's command as excluded.
 	Results []terragrunt.Result
+	// Left and LogErr are the Outcome's.
+	Left   bool
+	LogErr error
 	// Err is the run's error, where it has one.
 	Err error
 }
@@ -53,15 +63,17 @@ var ErrOutsideRun = errors.New("terragrunttest: scripted for a unit outside the 
 const (
 	CallTerragruntVersion = "TerragruntVersion"
 	CallDiscover          = "Discover"
+	CallRediscover        = "Rediscover"
 	CallValidate          = "Validate"
 	CallToolVersions      = "ToolVersions"
 	CallPlan              = "Plan"
 	CallApply             = "Apply"
 )
 
-// Fake answers from what its test scripted: the versions, one discovery,
-// a validation, and plans and applies in the order they were queued. Its
-// methods are safe to call from several goroutines.
+// Fake answers from what its test scripted: the versions, one discovery
+// and what the run's own environment finds again, a validation, and plans
+// and applies in the order they were queued. Its methods are safe to call
+// from several goroutines.
 type Fake struct {
 	mu            sync.Mutex
 	environ       []string
@@ -71,12 +83,17 @@ type Fake struct {
 	toolsErr      error
 	discovery     terragrunt.Discovery
 	discoverErr   error
+	// rediscovery, where it's set, are the units Rediscover finds.
+	rediscovery   []terragrunt.Unit
+	rediscovered  bool
+	rediscoverErr error
 	validateErr   error
 	excluded      map[string][]unit.Path
 	plans         []Run
 	applies       []Run
 	calls         []string
 	discovered    []terragrunt.DiscoverInput
+	rediscoveries []terragrunt.RediscoverInput
 	validated     []terragrunt.RunInput
 	versioned     []terragrunt.RunInput
 	planned       []terragrunt.PlanInput
@@ -118,6 +135,14 @@ func (f *Fake) SetDiscovery(d terragrunt.Discovery, err error) {
 	defer f.mu.Unlock()
 	f.discovery = terragrunt.Discovery{Units: slices.Clone(d.Units), Removed: slices.Clone(d.Removed)}
 	f.discoverErr = err
+}
+
+// SetRediscovery has every Rediscover find units under the run's own
+// environment, or fail with err; unset, it finds the discovery's units.
+func (f *Fake) SetRediscovery(units []terragrunt.Unit, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rediscovery, f.rediscovered, f.rediscoverErr = slices.Clone(units), true, err
 }
 
 // SetValidation answers every Validate with err.
@@ -174,6 +199,34 @@ func (f *Fake) Discover(ctx context.Context, in terragrunt.DiscoverInput) (terra
 	return terragrunt.Discovery{Units: slices.Clone(f.discovery.Units), Removed: slices.Clone(f.discovery.Removed)}, f.discoverErr
 }
 
+// Rediscover answers as SetRediscovery scripted, and records in. As the
+// real one does, it refuses units other than in.Found with a
+// *terragrunt.ChangedUnitsError.
+func (f *Fake) Rediscover(ctx context.Context, in terragrunt.RediscoverInput) ([]terragrunt.Unit, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, CallRediscover)
+	f.rediscoveries = append(f.rediscoveries, in)
+	units := f.discovery.Units
+	if f.rediscovered {
+		units = f.rediscovery
+	}
+	if f.rediscoverErr != nil {
+		return nil, f.rediscoverErr
+	}
+	found := make([]unit.Path, len(units))
+	for i, u := range units {
+		found[i] = u.Path
+	}
+	if err := terragrunt.ChangedUnits(in.Found, found); err != nil {
+		return nil, err
+	}
+	return slices.Clone(units), nil
+}
+
 // Validate answers as SetValidation scripted, and records in. It refuses
 // no units, as the real one does.
 func (f *Fake) Validate(ctx context.Context, in terragrunt.RunInput) error {
@@ -218,19 +271,27 @@ func (f *Fake) ToolVersions(ctx context.Context, in terragrunt.RunInput) (map[un
 }
 
 // Plan runs the next scripted plan, and records in. As the real one does,
-// it clears the units' earlier plans, saves the plans under in.Dir/plans
-// where the real one lays them out, gives those of the units whose plan
-// succeeded, a destroy's JSON alone, and leaves no other there.
+// it refuses a destroy's plan narrowed by its arguments, no units and a
+// folder that isn't an absolute path, clears in.Dir/plans before it checks
+// its context, saves the plans there where the real one lays them out,
+// gives those of the units whose plan succeeded, a destroy's JSON alone,
+// and leaves no other there.
 func (f *Fake) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Outcome, error) {
+	if narrowing := terragrunt.Narrowing(in.Args); in.Destroy && len(narrowing) > 0 {
+		return terragrunt.Outcome{}, &terragrunt.NarrowedDestroyError{Args: narrowing}
+	}
 	if len(in.Units) == 0 {
 		return terragrunt.Outcome{}, terragrunt.ErrNothingToRun
 	}
-	if err := ctx.Err(); err != nil {
-		return terragrunt.Outcome{Signalled: true}, fmt.Errorf("plan: %w", err)
+	if !filepath.IsAbs(in.Dir) {
+		return terragrunt.Outcome{}, &terragrunt.FolderError{Err: fmt.Errorf("terragrunttest: %q isn't an absolute path", in.Dir)}
 	}
 	planDir := terragrunt.PlanDir(in.Dir)
-	if err := clearPlans(planDir, in.Units); err != nil {
-		return terragrunt.Outcome{}, err
+	if err := os.RemoveAll(planDir); err != nil {
+		return terragrunt.Outcome{}, fmt.Errorf("terragrunttest: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return terragrunt.Outcome{Signalled: true}, fmt.Errorf("plan: %w", err)
 	}
 	r, err := f.next(&f.plans, in.RunInput, func() { f.calls, f.planned = append(f.calls, CallPlan), append(f.planned, in) })
 	if err != nil {
@@ -277,8 +338,8 @@ func (f *Fake) Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrunt.
 }
 
 // Calls are the calls made, by name, in order: TerragruntVersion,
-// Discover, Validate, ToolVersions, Plan and Apply, each that reached
-// what it was scripted with.
+// Discover, Rediscover, Validate, ToolVersions, Plan and Apply, each that
+// reached what it was scripted with.
 func (f *Fake) Calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -290,6 +351,13 @@ func (f *Fake) Discovered() []terragrunt.DiscoverInput {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.discovered)
+}
+
+// Rediscovered are the discoveries asked for again, in order.
+func (f *Fake) Rediscovered() []terragrunt.RediscoverInput {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.rediscoveries)
 }
 
 // Validated are the validations asked for, in order.
@@ -361,10 +429,14 @@ func (r Run) within(units []terragrunt.Unit) error {
 	return nil
 }
 
-// run streams r's events into in, holds where r says, and ends as r does,
-// or signalled where ctx ends while it holds. Its results are command's,
-// the units Exclude leaves out of it reported excluded.
+// run hands in's OnStart r's ids, streams r's events into in, holds where
+// r says, and ends as r does, or signalled where ctx has ended once its
+// events are streamed or it's held, with ctx's error. Its results are
+// command's, the units Exclude leaves out of it reported excluded.
 func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, r Run) (terragrunt.Outcome, error) {
+	if in.OnStart != nil {
+		in.OnStart(r.Started)
+	}
 	for _, e := range r.Events {
 		if in.Events != nil {
 			in.Events(e)
@@ -373,26 +445,29 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 			_, _ = io.WriteString(in.Log, e.Text+"\n") // a test's log takes what it's given
 		}
 	}
-	f.mu.Lock()
-	results, unreported := resultsOf(r, in.Units, func(u unit.Path) bool { return f.excludedFrom(command, u) })
-	removed := terragrunt.CleanEnvironment(f.environ, in.Profile).Removed
-	f.mu.Unlock()
-	o := terragrunt.Outcome{Results: results, Removed: removed}
 	if r.Hold != nil {
 		select {
 		case <-r.Hold:
 		case <-ctx.Done():
-			o.Signalled = true
-			return o, ctx.Err()
 		}
+	}
+	signalled := ctx.Err() != nil
+	f.mu.Lock()
+	results, unreported := resultsOf(r, in.Units, func(u unit.Path) bool { return f.excludedFrom(command, u) }, signalled || r.Left)
+	removed := terragrunt.CleanEnvironment(f.environ, in.Profile).Removed
+	f.mu.Unlock()
+	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, LogErr: r.LogErr}
+	if signalled {
+		return o, fmt.Errorf("%s: %w", command, ctx.Err())
 	}
 	return o, errors.Join(r.Err, unreported)
 }
 
 // resultsOf are r's results, each read from r's events, then those of
-// units r gives none: excluded where excluded says, else StatusNotRun,
-// with terragrunt.ErrUnreported, as the real run's are.
-func resultsOf(r Run, units []terragrunt.Unit, excluded func(unit.Path) bool) ([]terragrunt.Result, error) {
+// units r gives none: excluded where excluded says, else unknown where
+// the run didn't end cleanly, else StatusNotRun, with
+// terragrunt.ErrUnreported, as the real run's are.
+func resultsOf(r Run, units []terragrunt.Unit, excluded func(unit.Path) bool, unclean bool) ([]terragrunt.Result, error) {
 	var results []terragrunt.Result
 	for _, res := range r.Results {
 		if !excluded(res.Unit) {
@@ -405,6 +480,8 @@ func resultsOf(r Run, units []terragrunt.Unit, excluded func(unit.Path) bool) ([
 		case slices.ContainsFunc(results, func(res terragrunt.Result) bool { return res.Unit == u.Path }):
 		case excluded(u.Path):
 			results = append(results, terragrunt.Result{Unit: u.Path, Status: terragrunt.StatusExcluded, Reason: terragrunt.ReasonExcludeBlock})
+		case unclean:
+			results = append(results, terragrunt.Result{Unit: u.Path, Status: terragrunt.StatusUnknown})
 		default:
 			results = append(results, terragrunt.Result{Unit: u.Path, Status: terragrunt.StatusNotRun})
 			missing = append(missing, u.Path.String())
@@ -418,9 +495,10 @@ func resultsOf(r Run, units []terragrunt.Unit, excluded func(unit.Path) bool) ([
 
 // readFrom is res with its unit's diagnostic and the mock outputs it read
 // taken from events, as the real run takes them from its log: the lines
-// of the unit's stderr and of Terragrunt's errors about it.
+// of the unit's stderr and of Terragrunt's errors about it, and a mock
+// read from the zero Path one outside the root.
 func readFrom(res terragrunt.Result, events []terragrunt.Event) terragrunt.Result {
-	res.Diagnostic, res.MockFrom = nil, nil
+	res.Diagnostic, res.MockFrom, res.MockOutside = nil, nil, false
 	for _, e := range events {
 		if e.Unit != res.Unit {
 			continue
@@ -428,6 +506,8 @@ func readFrom(res terragrunt.Result, events []terragrunt.Event) terragrunt.Resul
 		switch {
 		case e.Kind == terragrunt.EventDiagnostic, e.Kind == terragrunt.EventLog && e.Level == terragrunt.LevelError:
 			res.Diagnostic = append(res.Diagnostic, e.Text)
+		case e.Kind == terragrunt.EventMockOutputs && e.MockFrom.IsZero():
+			res.MockOutside = true
 		case e.Kind == terragrunt.EventMockOutputs && !slices.Contains(res.MockFrom, e.MockFrom):
 			res.MockFrom = append(res.MockFrom, e.MockFrom)
 		}
@@ -437,7 +517,7 @@ func readFrom(res terragrunt.Result, events []terragrunt.Event) terragrunt.Resul
 
 // reviewed refuses in's units where in.Plans holds no reviewed plan of
 // one, as the real Apply does: the plan file an apply applies, or the JSON
-// a destroy's plan keeps.
+// a destroy's plan keeps, with no plan file beside it.
 func reviewed(in terragrunt.ApplyInput) error {
 	if in.Plans == "" {
 		return nil
@@ -445,11 +525,13 @@ func reviewed(in terragrunt.ApplyInput) error {
 	var missing []unit.Path
 	for _, u := range in.Units {
 		plan := terragrunt.SavedPlanOf(in.Plans, u.Path)
-		file := plan.File
+		_, fileErr := os.Stat(plan.File)
+		ok := fileErr == nil
 		if in.Verb == config.VerbDestroy {
-			file = plan.JSON
+			_, jsonErr := os.Stat(plan.JSON)
+			ok = jsonErr == nil && errors.Is(fileErr, os.ErrNotExist)
 		}
-		if _, err := os.Stat(file); err != nil {
+		if !ok {
 			missing = append(missing, u.Path)
 		}
 	}

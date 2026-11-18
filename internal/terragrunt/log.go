@@ -60,7 +60,7 @@ type Event struct {
 	// Text is the line, verbatim.
 	Text string
 	// MockFrom is, for EventMockOutputs, the dependency whose mock outputs
-	// the unit read.
+	// the unit read: the zero Path for one outside the root.
 	MockFrom unit.Path
 }
 

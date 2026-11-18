@@ -94,6 +94,54 @@ func TestVersionsLeaveOutTheUnitsTerragruntExcludes(t *testing.T) {
 	}
 }
 
+// A unit whose version command doesn't succeed is refused in Terragrunt's
+// own words: of kind version where a unit's version constraint refuses
+// its tool or Terragrunt, which Terragrunt says of no unit's row, and of
+// kind config where its config fails, as a module source it can't fetch.
+func TestVersionsRefuseAUnitWhoseVersionCommandFails(t *testing.T) {
+	tests := []struct {
+		name, hcl string
+		kind      errkind.Kind
+		class     error
+	}{
+		{"of its tool's constraint", "terraform_version_constraint = \">= 99.0\"\n", errkind.KindVersion, terragrunt.ErrVersionConstraint},
+		{"of Terragrunt's constraint", "terragrunt_version_constraint = \">= 99.0\"\n", errkind.KindVersion, terragrunt.ErrVersionConstraint},
+		{"of a module source it can't fetch", "terraform {\n  source = \"file:///no/such/module\"\n}\n", errkind.KindConfig, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newDemo(t, "fresh")
+			writeScratch(t, d, map[string]string{"u": tt.hcl})
+			c := d.client()
+			units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/u")})
+
+			_, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
+
+			if e, ok := errors.AsType[*terragrunt.Error](err); !ok || e.Said == "" || tt.class != nil && !errors.Is(err, tt.class) {
+				t.Errorf("ToolVersions(%s) = %v, want a *terragrunt.Error in Terragrunt's words, and %v", tt.name, err, tt.class)
+			}
+			wantKind(t, err, tt.kind)
+		})
+	}
+}
+
+// A hook that runs beside the version command prints what it likes: the
+// unit's version is what the version command printed.
+func TestVersionsReadTheVersionCommandsOwnOutput(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{
+		"u": "terraform {\n  before_hook \"say\" {\n    commands = [\"version\"]\n    execute  = [\"echo\", \"OpenTofu v9.9.9\"]\n  }\n}\n",
+	})
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/u")})
+
+	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
+
+	if v := got[mustPath(t, "scratch/u")]; err != nil || v.Tool != terragrunt.ToolOpenTofu || v.Version.String() == "9.9.9" {
+		t.Errorf("ToolVersions(scratch/u) = %+v, %v, want the OpenTofu the world pins", v, err)
+	}
+}
+
 // addStack copies the stacks probe's stack into the estate at folder, its
 // catalog in a folder of the world's outside the estate, as an estate's
 // catalog is a repo of its own: find takes a catalog's units for units.
@@ -263,26 +311,34 @@ func TestDiscoverTakesTheUnitsChangedFromTheDefaultBranch(t *testing.T) {
 
 // A git work tree checked out inside the estate, as an agent's is under
 // .claude/worktrees, holds another checkout's units: discovery leaves them
-// out, and a plan of the root's units runs the estate's alone. So does a
-// repo git's index records with no submodule of it named.
+// out, and a plan of the root's units runs the estate's alone. So does one
+// added through the root spelled in another case, which git keeps as it
+// was typed; a repo git's index records with no submodule of it named; and
+// a clone of the estate git doesn't track.
 func TestDiscoverLeavesOutTheCheckoutsInsideTheEstate(t *testing.T) {
 	tests := []struct {
 		name string
 		// add are the git commands that add the checkout, each its
-		// arguments, the estate's root as <root>.
+		// arguments, the estate's root as <root>, and in capitals as
+		// <ROOT>.
 		add [][]string
 	}{
 		{"a work tree", [][]string{{"worktree", "add", "-q", "-b", "agent", "<root>/.claude/worktrees/agent"}}},
+		{"a work tree added in another case", [][]string{{"worktree", "add", "-q", "-b", "agent", "<ROOT>/.claude/worktrees/agent"}}},
 		{"a repo the index records", [][]string{{"clone", "-q", "<root>", "<root>/scratch/embedded"}, {"add", "scratch/embedded"}}},
+		{"a clone git doesn't track", [][]string{{"clone", "-q", "<root>", "<root>/acme-prod/clone"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := newDemo(t, "fresh")
+			if _, err := os.Stat(strings.ToUpper(d.root)); err != nil {
+				t.Skipf("the disk under the temporary folder takes %s in capitals as another folder", d.root)
+			}
 			c := d.client()
 			before := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
 			for _, args := range tt.add {
 				for i, a := range args {
-					args[i] = strings.ReplaceAll(a, "<root>", d.root)
+					args[i] = strings.NewReplacer("<root>", d.root, "<ROOT>", strings.ToUpper(d.root)).Replace(a)
 				}
 				d.git(t, args...)
 			}
@@ -298,6 +354,44 @@ func TestDiscoverLeavesOutTheCheckoutsInsideTheEstate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// find evaluates a unit's config, its dependencies' config_path among it:
+// found again under the run's profile, a unit's dependencies are those its
+// config names under that profile.
+func TestRediscoverFindsTheDependenciesTheRunsProfileNames(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{
+		"a": "",
+		"b": "",
+		"c": "dependency \"x\" {\n  config_path  = get_env(\"AWS_PROFILE\", \"\") == \"acme-staging\" ? \"../a\" : \"../b\"\n  mock_outputs = { o = \"m\" }\n}\n",
+	})
+	c := d.client("AWS_PROFILE=acme-shared")
+	in := terragrunt.DiscoverInput{Repo: d.repo(t), Target: mustPath(t, "scratch")}
+	first, err := c.Discover(t.Context(), in)
+	if err != nil {
+		t.Fatalf("Discover(scratch) error = %v", err)
+	}
+
+	got, err := c.Rediscover(t.Context(), terragrunt.RediscoverInput{DiscoverInput: in, Profile: "acme-staging", Found: unitPaths(first.Units)})
+
+	unitC := mustPath(t, "scratch/c")
+	if want := mustPaths(t, "scratch/b"); !slices.Equal(dependenciesOf(first.Units, unitC), want) {
+		t.Fatalf("Discover(scratch) gave scratch/c %v, want %v", dependenciesOf(first.Units, unitC), want)
+	}
+	if want := mustPaths(t, "scratch/a"); err != nil || !slices.Equal(dependenciesOf(got, unitC), want) {
+		t.Errorf("Rediscover(scratch) under acme-staging = %v, gave scratch/c %v, want %v", err, dependenciesOf(got, unitC), want)
+	}
+}
+
+// dependenciesOf are u's dependencies among units.
+func dependenciesOf(units []terragrunt.Unit, u unit.Path) []unit.Path {
+	for _, found := range units {
+		if found.Path == u {
+			return found.Dependencies
+		}
+	}
+	return nil
 }
 
 // A unit removed on the branch has no config in the work tree: --affected
@@ -570,6 +664,114 @@ func TestApplyFromSavedPlansReportsAFailureAndWhatItStopped(t *testing.T) {
 	d.sample(t, "apply/production-fail.report.json", report, runDir, sampleRun, planDir, samplePlanRun)
 }
 
+// Interrupted as a unit applies, Terragrunt waits for OpenTofu, which
+// finishes, then reports the unit failed for its own context alone: it
+// reads unknown, as it may have applied, and the units that needed it
+// cancelled. The run's error is its context's, of no kind.
+func TestApplyInterruptedReadsTheUnitItStoppedWaitingForAsUnknown(t *testing.T) {
+	d := newDemo(t, "fresh")
+	dep := func(on string) string {
+		return "dependency \"" + on + "\" {\n  config_path  = \"../" + on + "\"\n  mock_outputs = { o = \"m\" }\n}\n"
+	}
+	writeScratch(t, d, map[string]string{"quick": "", "after": dep("quick"), "last": dep("after")})
+	writeFile(t, filepath.Join(d.root, "scratch", "quick", "main.tf"),
+		"resource \"terraform_data\" \"x\" {\n  input = \"x\"\n  provisioner \"local-exec\" {\n    command = \"sleep 4\"\n  }\n}\n\noutput \"o\" {\n  value = \"v\"\n}\n")
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	quick := mustPath(t, "scratch/quick")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	interrupt := func(e terragrunt.Event) {
+		if e.Unit == quick && e.Command == "apply" && strings.Contains(e.Text, "Creating...") {
+			cancel()
+		}
+	}
+	runDir := physicalTempDir(t)
+	var log bytes.Buffer
+
+	got, err := c.Apply(ctx, terragrunt.ApplyInput{
+		Root: d.root, Units: units, Dir: runDir, Events: interrupt, Log: &log, Verb: config.VerbApply})
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Apply(interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+	}
+	wantKind(t, err, "")
+	want := map[unit.Path]terragrunt.Status{
+		quick:                        terragrunt.StatusUnknown,
+		mustPath(t, "scratch/after"): terragrunt.StatusCancelled,
+		mustPath(t, "scratch/last"):  terragrunt.StatusCancelled,
+	}
+	for _, r := range got.Results {
+		if r.Status != want[r.Unit] {
+			t.Errorf("Apply(interrupted) read %s %s, cause %q, want %s", r.Unit, r.Status, r.Cause, want[r.Unit])
+		}
+	}
+	d.sample(t, "apply/cancelled.log", log.Bytes(), runDir, sampleRun)
+	report, err := os.ReadFile(filepath.Join(runDir, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sample(t, "apply/cancelled.report.json", report, runDir, sampleRun)
+}
+
+// A saved plan the state changed after is refused by OpenTofu as stale:
+// the unit's result says so.
+func TestApplyOfAStalePlanSaysSo(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{"u": ""})
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/u")})
+	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
+		Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply, Plans: plan.PlanDir})
+
+	if err != nil || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusFailed || !got.Results[0].Stale {
+		t.Errorf("Apply(a stale plan) = %+v, %v, want the unit failed, its plan stale", got.Results, err)
+	}
+}
+
+// Terragrunt never sets an input already set as a TF_VAR_ variable, so
+// one left in terrace's environment would beat the estate's own, an
+// account among them: the run never gets it, and its record names it.
+func TestRunNeverGetsAnInputFromTheEnvironment(t *testing.T) {
+	d := newDemo(t, "fresh")
+	u := filepath.Join(d.root, "scratch", "u")
+	writeFile(t, filepath.Join(u, "main.tf"), "variable \"account_id\" {}\n\noutput \"account_id\" {\n  value = var.account_id\n}\n")
+	writeFile(t, filepath.Join(u, "terragrunt.hcl"), "inputs = {\n  account_id = \"111122223333\"\n}\n")
+	c := d.client("TF_VAR_account_id=444455556666")
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/u")})
+
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
+
+	if err != nil || len(got.Plans) != 1 || !slices.Contains(got.Removed, "TF_VAR_account_id") {
+		t.Fatalf("Plan() = %d plans, removing %q, %v, want its plan, TF_VAR_account_id removed", len(got.Plans), got.Removed, err)
+	}
+	b, err := os.ReadFile(got.Plans[mustPath(t, "scratch/u")].JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planned struct {
+		PlannedValues struct {
+			Outputs map[string]struct {
+				Value string `json:"value"`
+			} `json:"outputs"`
+		} `json:"planned_values"`
+	}
+	if err := json.Unmarshal(b, &planned); err != nil {
+		t.Fatal(err)
+	}
+	if got := planned.PlannedValues.Outputs["account_id"].Value; got != "111122223333" {
+		t.Errorf("Plan() planned the account %q, want the estate's 111122223333", got)
+	}
+}
+
 // writeBroken writes a unit whose config Terragrunt can't read at
 // scratch/broken in d, and is its path.
 func writeBroken(t *testing.T, d demo) unit.Path {
@@ -580,9 +782,9 @@ func writeBroken(t *testing.T, d demo) unit.Path {
 	return mustPath(t, "scratch/broken")
 }
 
-// find evaluates no config, so discovery takes a unit whose config
-// Terragrunt can't read; hcl validate refuses it, before any unit runs,
-// with HCL's own diagnostics.
+// find lists a unit whose config Terragrunt can't read, so discovery
+// takes it; hcl validate refuses it, before any unit runs, with HCL's own
+// diagnostics.
 func TestValidateRefusesAConfigTerragruntCantRead(t *testing.T) {
 	d := newDemo(t, "fresh")
 	broken := writeBroken(t, d)

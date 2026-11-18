@@ -149,15 +149,6 @@ func (d demo) sample(t *testing.T, name string, data []byte, swaps ...string) {
 	}
 }
 
-func physicalTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
 func moduleRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()

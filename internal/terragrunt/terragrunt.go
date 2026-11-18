@@ -5,9 +5,13 @@
 // with no plan phase, and reads what Terragrunt reports: its JSON log as
 // events naming their units, and its report as a result per unit.
 //
-// Terragrunt's version is checked before it runs anything else. Discovery
-// evaluates no config, so needs no credentials. What does evaluate it runs
-// under the run's own environment, as a plan does: hcl validate, which
+// Terragrunt's version is checked before it runs anything else. find, as
+// it reads the units' dependencies, evaluates their config, which may read
+// credentials or run commands. Discovery runs it under no profile of the
+// run's, and the run's tiers are settled on the units it finds;
+// Rediscover runs it again under the run's own environment, as a plan
+// does, its units and their dependencies the run's, and refuses units
+// other than those the tiers were settled on. So do hcl validate, which
 // refuses a config Terragrunt can't read before any unit runs, with HCL's
 // own diagnostics, and the check of each unit's OpenTofu or Terraform, by
 // running each unit's version command alone, its dependencies' outputs
@@ -15,12 +19,16 @@
 // experiment, its report saying which units it excluded.
 //
 // Discovery is Terragrunt's own: its find lists the units, with the
-// checkouts git knows of within the target's reach, linked work trees and
-// the repos git's index records, left out by a negated filter each, and
-// --affected read from git by --filter-affected's own filter, the changes
-// between the repo's default branch and HEAD, the branch found as
-// Terragrunt finds it. A second find, of the units --affected found, in
-// the work tree, tells those there from those removed on the branch.
+// checkouts git knows of within the target's reach left out by a negated
+// filter each: linked work trees, the repos git's index records, and the
+// folders git lists untracked or ignored that hold a .git, as a clone of
+// the estate inside itself, each spelled as the disk holds it. git lists
+// a folder wholly untracked or ignored as one, without looking inside it,
+// so a repo inside such a folder goes unseen. --affected is read from git
+// by --filter-affected's own filter, the changes between the repo's
+// default branch and HEAD, the branch found as Terragrunt finds it. A
+// second find, of the units --affected found, in the work tree, tells
+// those there from those removed on the branch.
 //
 // Every run starts in the repo's root and names its units with a --filter
 // each, so it runs exactly the units discovery found, and Terragrunt lays
@@ -39,12 +47,22 @@
 // would run one an exclude block leaves out of plans alone, or one whose
 // plan failed.
 //
+// A run's reading of its units follows how it ended. One that ended
+// cleanly, exiting 0 or 1 by itself with a report and nothing left
+// running, reads a unit its report leaves out as not run. One that didn't
+// may have run such a unit, which reads unknown. Interrupted, Terragrunt
+// waits for OpenTofu, then reports a unit still running failed for its own
+// context alone, though it may have applied: such a unit reads unknown,
+// and the early exits that needed it cancelled.
+//
 // A unit's mock outputs are read from the warning Terragrunt logs as it
-// returns them. A dependency set to skip_outputs logs the same warning, so
-// a unit that warns has its config rendered, and a dependency every block
+// returns them, a dependency outside the root flagged apart, as no unit
+// names it. A dependency set to skip_outputs logs the same warning, so a
+// unit that warns has its config rendered, and a dependency every block
 // of which skips its outputs is dropped. A dependency whose
 // mock_outputs_merge_strategy_with_state merges mock outputs into real
-// ones logs nothing at all, so that read goes unseen.
+// ones logs nothing at all, so that read goes unseen: a plan can show a
+// mock value as the dependency's own, with no word of it.
 //
 // A run's environment is terrace's own, cleaned (spec 6.2):
 //   - where the tier names a profile, the stray credential variables
@@ -61,9 +79,13 @@
 //     with go: TF_WORKSPACE, TF_CLI_ARGS and every TF_CLI_ARGS_<command>,
 //     TF_REATTACH_PROVIDERS, TF_CLI_CONFIG_FILE and its older
 //     TERRAFORM_CONFIG; the state's: TF_CLOUD_ORGANIZATION,
-//     TF_CLOUD_HOSTNAME, TF_CLOUD_PROJECT, TF_ENCRYPTION and
-//     TOFU_X_EXPERIMENTAL_RUNTIME; and every TF_LOG variable, whose
-//     debugging would read as the tool's diagnostics
+//     TF_CLOUD_HOSTNAME, TF_CLOUD_PROJECT and TOFU_X_EXPERIMENTAL_RUNTIME;
+//     and every TF_LOG variable, whose debugging would read as the tool's
+//     diagnostics. TF_ENCRYPTION, the state's encryption keys, stays
+//   - every TF_VAR_ input goes: Terragrunt never sets a TF_VAR_ already
+//     set, so a stray one would win over the estate's inputs, its account
+//     among them (decision 46). An estate that reads a variable of its own
+//     reads it in its config, with get_env
 //   - since Terragrunt reads the repo's root and its changes through git,
 //     the variables that point git at another repo, its files or its
 //     folders go (removedGit), as does config given as variables:
@@ -71,7 +93,7 @@
 //     and GIT_CONFIG_VALUE_<n>; the person's own config files, named by
 //     GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM and GIT_CONFIG_NOSYSTEM, stay
 //   - the proxy and CA variables stay, as everything else does: providers'
-//     own credentials, TF_VAR_ inputs, and what a config reads with get_env
+//     own credentials, and what a config reads with get_env
 package terragrunt
 
 import (
@@ -100,6 +122,14 @@ var ErrToolNotFound = errors.New("terragrunt can't find the OpenTofu or Terrafor
 // Terragrunt that has dropped or changed it.
 var ErrRefusedExperiment = errors.New("terragrunt refuses the optional-dependency-outputs experiment")
 
+// ErrVersionConstraint is returned, wrapped, when a unit's
+// terraform_version_constraint or terragrunt_version_constraint refuses
+// the tool it runs, or Terragrunt.
+var ErrVersionConstraint = errors.New("a unit's version constraint refuses its tool or terragrunt")
+
+// ErrNoVersion is returned, wrapped, when terragrunt --version fails.
+var ErrNoVersion = errors.New("terragrunt can't say its version")
+
 // Runner runs a command, as runner.Exec does: whole, or streamed.
 type Runner interface {
 	Run(ctx context.Context, cmd runner.Command) (runner.Result, error)
@@ -107,11 +137,12 @@ type Runner interface {
 }
 
 // Git asks git about a repo, as git.Client does: the checkouts it holds,
-// its work trees and the other repos its index records, by their absolute
-// paths, and its default branch.
+// its work trees, the other repos its index records and the folders it
+// doesn't track, by their absolute paths, and its default branch.
 type Git interface {
 	WorkTrees(ctx context.Context, dir string) ([]string, error)
 	Gitlinks(ctx context.Context, dir string) ([]string, error)
+	UntrackedFolders(ctx context.Context, dir string) ([]string, error)
 	DefaultBranch(ctx context.Context, dir string) (string, error)
 }
 
@@ -157,11 +188,12 @@ func (e *Error) Unwrap() []error {
 }
 
 // Kind is errkind.KindVersion where Terragrunt, or the tool it runs, isn't
-// there, or where Terragrunt refuses the experiment it's run under; else
+// there, can't say its version, or a unit's version constraint refuses
+// it, or where Terragrunt refuses the experiment it's run under; else
 // errkind.KindConfig, since what Terragrunt fails on, as a find or a
 // stack's generation that fails, is the estate's config.
 func (e *Error) Kind() errkind.Kind {
-	versions := []error{ErrNotInstalled, ErrToolNotFound, ErrRefusedExperiment}
+	versions := []error{ErrNotInstalled, ErrToolNotFound, ErrRefusedExperiment, ErrVersionConstraint, ErrNoVersion}
 	if slices.ContainsFunc(versions, func(class error) bool { return errors.Is(e.class, class) }) {
 		return errkind.KindVersion
 	}

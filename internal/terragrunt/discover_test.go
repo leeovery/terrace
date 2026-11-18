@@ -30,9 +30,12 @@ const (
 // its index records, by their paths from the top of its main work tree,
 // and its default branch.
 type gitRepo struct {
-	top          string
-	trees, links []string
-	err          error
+	top string
+	// typed is the top as git spells the checkouts it gives, as they were
+	// typed; empty, top.
+	typed                   string
+	trees, links, untracked []string
+	err                     error
 	// branch is the default branch; empty, main, git's last answer.
 	branch    string
 	branchErr error
@@ -52,6 +55,13 @@ func (c gitRepo) Gitlinks(_ context.Context, dir string) ([]string, error) {
 	return c.absolute(c.links), nil
 }
 
+func (c gitRepo) UntrackedFolders(_ context.Context, dir string) ([]string, error) {
+	if dir != c.top {
+		return nil, fmt.Errorf("untracked folders asked of %s, not the top %s", dir, c.top)
+	}
+	return c.absolute(c.untracked), nil
+}
+
 func (c gitRepo) DefaultBranch(_ context.Context, dir string) (string, error) {
 	if dir != c.top {
 		return "", fmt.Errorf("default branch asked of %s, not the top %s", dir, c.top)
@@ -62,7 +72,7 @@ func (c gitRepo) DefaultBranch(_ context.Context, dir string) (string, error) {
 func (c gitRepo) absolute(rel []string) []string {
 	var out []string
 	for _, r := range rel {
-		out = append(out, filepath.Join(c.top, filepath.FromSlash(r)))
+		out = append(out, filepath.Join(cmp.Or(c.typed, c.top), filepath.FromSlash(r)))
 	}
 	return out
 }
@@ -90,9 +100,14 @@ type discovery struct {
 	// holds.
 	removed []string
 	// trees and links are the repo's other work trees and the other repos
-	// its index records, from the top.
-	trees, links []string
-	gitErr       error
+	// its index records, from the top; untracked the folders git lists
+	// untracked or ignored, and repos those of them holding a .git. Each
+	// is made, but where gone names it.
+	trees, links, untracked, repos, gone []string
+	// typed spells the top as git spells the checkouts it gives; nil, as
+	// the disk holds it.
+	typed  func(top string) string
+	gitErr error
 	// branch is the repo's default branch as git names it; empty, main.
 	branch    string
 	branchErr error
@@ -107,10 +122,36 @@ type discovery struct {
 // repo's work tree.
 func (d discovery) discover(t *testing.T) (terragrunt.Discovery, *runnertest.Fake, string, error) {
 	t.Helper()
-	top := t.TempDir()
+	c, fake, in := d.client(t)
+	got, err := c.Discover(t.Context(), in)
+	return got, fake, in.Repo.GitTop, err
+}
+
+// client is a client whose Terragrunt answers as d says, in a repo of the
+// test's own, the fake that answers, and the input of a discovery of d's
+// target.
+func (d discovery) client(t *testing.T) (terragrunt.Client, *runnertest.Fake, terragrunt.DiscoverInput) {
+	t.Helper()
+	top := physicalTempDir(t)
 	root := filepath.Join(top, d.below)
 	for _, dir := range d.configs {
 		writeEmpty(t, filepath.Join(root, filepath.FromSlash(dir), repo.ConfigFile))
+	}
+	untracked := slices.Concat(d.untracked, d.repos)
+	for _, dir := range slices.Concat(d.trees, d.links, untracked) {
+		if !slices.Contains(d.gone, dir) {
+			mkdir(t, filepath.Join(top, filepath.FromSlash(dir)))
+		}
+	}
+	for _, dir := range d.repos {
+		mkdir(t, filepath.Join(top, filepath.FromSlash(dir), ".git"))
+	}
+	typed := top
+	if d.typed != nil {
+		typed = d.typed(top)
+		if _, err := os.Stat(typed); err != nil {
+			t.Skipf("the disk under the temporary folder takes %s and %s apart", top, typed)
+		}
 	}
 	if !d.absent {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(d.target)), 0o755); err != nil {
@@ -131,13 +172,9 @@ func (d discovery) discover(t *testing.T) (terragrunt.Discovery, *runnertest.Fak
 		}
 		fake.Seed(root, findArgs+filtersOf(listed), runner.Result{Stdout: there}, nil)
 	}
-	c := terragrunt.Client{Runner: fake, Git: gitRepo{top: top, trees: d.trees, links: d.links, err: d.gitErr, branch: d.branch, branchErr: d.branchErr}}
-	got, err := c.Discover(t.Context(), terragrunt.DiscoverInput{
-		Repo:   repo.Repo{Root: root, GitTop: top},
-		Target: mustPath(t, d.target),
-		Flags:  d.flags,
-	})
-	return got, fake, top, err
+	g := gitRepo{top: top, typed: typed, trees: d.trees, links: d.links, untracked: untracked, err: d.gitErr, branch: d.branch, branchErr: d.branchErr}
+	in := terragrunt.DiscoverInput{Repo: repo.Repo{Root: root, GitTop: top}, Target: mustPath(t, d.target), Flags: d.flags}
+	return terragrunt.Client{Runner: fake, Git: g, Environ: []string{"PATH=/bin", "AWS_PROFILE=acme-shared"}}, fake, in
 }
 
 // listed are the units find's out lists inside the root, below the top
@@ -190,6 +227,22 @@ func findOf(t *testing.T, units []string) []byte {
 }
 
 // writeEmpty writes an empty file at path, and the folders it's in.
+func physicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func mkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func writeEmpty(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -268,9 +321,9 @@ func TestDiscoverReadsTheEstatesFind(t *testing.T) {
 }
 
 // One find, at the top of the root's git work tree, takes the target's
-// units as the flags narrow or widen them (spec 3.2.1, 3.2.3); under
-// --affected, a second, in the root, finds which of them the work tree
-// holds. Discovery evaluates no config.
+// units as the flags narrow or widen them (spec 3.2.1, 3.2.3), once the
+// stacks it can reach are generated; under --affected, a second, in the
+// root, finds which of them the work tree holds.
 func TestDiscoverAsksTerragruntForTheFlagsUnits(t *testing.T) {
 	const (
 		target   = "--filter ./acme-prod/production --filter ./acme-prod/production/**"
@@ -461,6 +514,90 @@ func TestDiscoverLeavesOutTheCheckoutsWithinReach(t *testing.T) {
 			}
 		})
 	}
+}
+
+// git's own answer names the other checkouts: a folder it lists untracked
+// or ignored is one where it holds a .git, as a clone of the estate inside
+// itself does; one spelled as git keeps it typed is the folder the disk
+// holds; and one that's gone holds nothing to leave out, though no filter
+// could name it.
+func TestDiscoverLeavesOutTheCheckoutsGitNames(t *testing.T) {
+	tests := []struct {
+		name    string
+		d       discovery
+		filters string
+	}{
+		{
+			name:    "a repo git doesn't track",
+			d:       discovery{untracked: []string{"tmp", ".terragrunt-cache"}, repos: []string{"acme-prod/clone", "acme-staging/old"}},
+			filters: "--filter !./acme-prod/clone --filter !./acme-prod/clone/** --filter !./acme-staging/old --filter !./acme-staging/old/**",
+		},
+		{
+			name:    "a work tree spelled in another case",
+			d:       discovery{trees: []string{".claude/worktrees/agent"}, typed: strings.ToUpper},
+			filters: "--filter !./.claude/worktrees/agent --filter !./.claude/worktrees/agent/**",
+		},
+		{
+			name:    "a checkout that's gone",
+			d:       discovery{trees: []string{"wt/fix[1]"}, links: []string{"acme-prod/vendor"}, gone: []string{"wt/fix[1]"}},
+			filters: "--filter !./acme-prod/vendor --filter !./acme-prod/vendor/**",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := tt.d
+			d.target, d.filters = ".", tt.filters
+			d.out = []byte(`[{"type": "unit", "path": "acme-prod/a"}]`)
+
+			got, _, _, err := d.discover(t)
+
+			if want := mustPaths(t, "acme-prod/a"); err != nil || !slices.Equal(unitPaths(got.Units), want) {
+				t.Errorf("Discover(.) = %v, %v, want %v, found with %s", unitPaths(got.Units), err, want, tt.filters)
+			}
+		})
+	}
+}
+
+// find evaluates the units' config, so a run finds them again under its
+// own profile, without generating its stacks again: their dependencies
+// are the run's.
+func TestRediscoverFindsTheUnitsAgainUnderTheRunsProfile(t *testing.T) {
+	d := discovery{
+		target:  "acme-prod",
+		filters: "--filter ./acme-prod --filter ./acme-prod/**",
+		out:     []byte(`[{"type": "unit", "path": "acme-prod/a", "dependencies": ["acme-prod/b"]}, {"type": "unit", "path": "acme-prod/b"}]`),
+	}
+	c, fake, in := d.client(t)
+
+	got, err := c.Rediscover(t.Context(), terragrunt.RediscoverInput{DiscoverInput: in, Profile: "acme-prod", Found: mustPaths(t, "acme-prod/b", "acme-prod/a")})
+
+	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
+	if want := []terragrunt.Unit{{Path: a, Dependencies: []unit.Path{b}}, {Path: b}}; err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Rediscover() = %+v, %v, want %+v", got, err, want)
+	}
+	ran := fake.Ran()
+	if want := []string{"PATH=/bin", "AWS_PROFILE=acme-prod"}; len(ran) != 1 || ran[0].String() != findArgs+" "+d.filters || !slices.Equal(ran[0].Env, want) {
+		t.Errorf("Rediscover() ran %v, want find alone, with %q", ran, want)
+	}
+}
+
+// The run's tiers were settled on the units Discover found: units its own
+// profile finds otherwise are refused, named.
+func TestRediscoverRefusesUnitsOtherThanThoseFound(t *testing.T) {
+	d := discovery{
+		target:  "acme-prod",
+		filters: "--filter ./acme-prod --filter ./acme-prod/**",
+		out:     []byte(`[{"type": "unit", "path": "acme-prod/a"}, {"type": "unit", "path": "acme-prod/new"}]`),
+	}
+	c, _, in := d.client(t)
+
+	_, err := c.Rediscover(t.Context(), terragrunt.RediscoverInput{DiscoverInput: in, Profile: "acme-prod", Found: mustPaths(t, "acme-prod/a", "acme-prod/old")})
+
+	e, ok := errors.AsType[*terragrunt.ChangedUnitsError](err)
+	if !ok || !slices.Equal(e.Added, mustPaths(t, "acme-prod/new")) || !slices.Equal(e.Gone, mustPaths(t, "acme-prod/old")) {
+		t.Errorf("Rediscover() = %v, want a ChangedUnitsError adding acme-prod/new and losing acme-prod/old", err)
+	}
+	wantKind(t, err, errkind.KindConfig)
 }
 
 // A checkout no filter can name, within the target's reach, is refused:

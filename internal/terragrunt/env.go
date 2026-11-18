@@ -29,14 +29,15 @@ func passedTerragrunt() []string {
 // those that break parallel runs, and those that change what a command runs
 // against or with, the providers it runs, the config it reads, or the
 // state it reads and writes: its cloud backend's organization, host and
-// project, its state's encryption, and OpenTofu's experimental runtime.
-// TERRAFORM_CONFIG is TF_CLI_CONFIG_FILE's older name, which OpenTofu 1.12
-// still reads.
+// project, and OpenTofu's experimental runtime. TERRAFORM_CONFIG is
+// TF_CLI_CONFIG_FILE's older name, which OpenTofu 1.12 still reads.
+// TF_ENCRYPTION stays: it supplies the keys a state is encrypted with,
+// and can't move the state or the account.
 func removedTools() []string {
 	return []string{
 		"TF_PLUGIN_CACHE_DIR", "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE", "TF_DATA_DIR",
 		"TF_WORKSPACE", "TF_CLI_ARGS", "TF_REATTACH_PROVIDERS", "TF_CLI_CONFIG_FILE", "TERRAFORM_CONFIG",
-		"TF_CLOUD_ORGANIZATION", "TF_CLOUD_HOSTNAME", "TF_CLOUD_PROJECT", "TF_ENCRYPTION",
+		"TF_CLOUD_ORGANIZATION", "TF_CLOUD_HOSTNAME", "TF_CLOUD_PROJECT",
 		"TOFU_X_EXPERIMENTAL_RUNTIME",
 	}
 }
@@ -53,11 +54,14 @@ func removedGit() []string {
 }
 
 // removedPrefixes begin the names of the rest a run never gets: every
-// TF_CLI_ARGS_<command>; every TF_LOG variable, which writes the tool's own
-// debugging among its diagnostics or to a file of its own; and git's
-// numbered config, GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>.
+// TF_CLI_ARGS_<command>; every TF_VAR_ input, which Terragrunt never
+// overrides with a unit's own inputs, so one left in the environment would
+// win over the estate's, its account among them (spec 6.2.2); every TF_LOG
+// variable, which writes the tool's own debugging among its diagnostics or
+// to a file of its own; and git's numbered config, GIT_CONFIG_KEY_<n> and
+// GIT_CONFIG_VALUE_<n>.
 func removedPrefixes() []string {
-	return []string{"TF_CLI_ARGS_", "TF_LOG", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
+	return []string{"TF_CLI_ARGS_", "TF_VAR_", "TF_LOG", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
 }
 
 // CleanEnvironment is a run's environment, cleaned from environ, terrace's

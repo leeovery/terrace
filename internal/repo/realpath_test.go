@@ -72,6 +72,22 @@ func TestRealpathSpellsEachNameAsTheDiskHoldsIt(t *testing.T) {
 	}
 }
 
+// Physical spells a path through a link, in another case, as the repo's
+// own paths are spelled.
+func TestPhysicalSpellsAPathAsARepoSpellsIt(t *testing.T) {
+	dir := realpathFixture(t)
+	given := filepath.Join(dir, "link", "APP")
+	if _, err := os.Stat(given); err != nil {
+		t.Skip("the disk under the temporary folder takes app and APP apart")
+	}
+
+	got, err := Physical(given)
+
+	if want := filepath.Join(dir, "infra", "acme-prod", "app"); err != nil || got != want {
+		t.Errorf("Physical(%q) = %q, %v, want %q", given, got, err, want)
+	}
+}
+
 func TestRealpathResolvesSymlinks(t *testing.T) {
 	dir := realpathFixture(t)
 	tests := []struct {

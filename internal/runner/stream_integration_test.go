@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -155,6 +156,23 @@ func TestStreamEndsWhatARunLeavesOnceItExits(t *testing.T) {
 	}
 	if took := time.Since(started); took >= runner.Grace/2 || !gone(left) {
 		t.Errorf("Stream(%s) took %v, with what it left, %d, gone %v: want it ended at its interrupt", cmd, took, left, gone(left))
+	}
+}
+
+// The caller has the run's ids as soon as it starts: the leader's, and
+// the group's it leads, which ends with it.
+func TestStreamHandsOverTheRunsIDsAsItStarts(t *testing.T) {
+	cmd := runner.Command{Name: "sh", Args: []string{"-c", `echo $$; ps -o pgid= -p $$`}}
+	var ids []runner.Started
+	var out strings.Builder
+
+	_, err := runner.Exec{}.Stream(t.Context(), cmd, runner.Output{Stdout: &out, Stderr: &out, OnStart: func(s runner.Started) { ids = append(ids, s) }})
+
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("Stream(%s) = %v, handing over %+v, want its ids handed over once", cmd, err, ids)
+	}
+	if want := fmt.Sprintf("%d\n%d", ids[0].Pid, ids[0].Group); ids[0].Pid != ids[0].Group || strings.Join(strings.Fields(out.String()), "\n") != want {
+		t.Errorf("Stream(%s) said %q, handing over %+v, want its pid and group handed over, one id", cmd, out.String(), ids[0])
 	}
 }
 

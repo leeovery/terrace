@@ -1,8 +1,10 @@
 package terragrunt_test
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -111,7 +113,7 @@ func (v versionRun) check(t *testing.T, c terragrunt.Client) (map[unit.Path]terr
 	log := slices.Clone(v.log)
 	for _, u := range v.units {
 		if said, ok := v.says[u]; ok {
-			log = append(log, logLine("stdout", u.String(), said)...)
+			log = append(log, versionLine(u.String(), said)...)
 		}
 	}
 	files := map[string][]byte{}
@@ -127,6 +129,28 @@ func (v versionRun) check(t *testing.T, c terragrunt.Client) (map[unit.Path]terr
 	c.Runner = fake
 	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: sampleRoot, Units: run, Dir: runDir, Profile: "acme-prod"})
 	return got, fake, err
+}
+
+// versionLine is the log's line of msg, what unit u's version command
+// wrote to its stdout.
+func versionLine(u, msg string) string {
+	b, err := json.Marshal(map[string]any{
+		"level": "stdout", "working-dir": sampleRoot + "/" + u, "tf-command-args": []string{"version", "-no-color"}, "msg": msg,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(b) + "\n"
+}
+
+// A terragrunt --version that fails is a Terragrunt terrace can't run.
+func TestTerragruntVersionThatFailsIsOfKindVersion(t *testing.T) {
+	_, err := terragruntVersion(t, runner.Result{Stderr: []byte("ERROR  something went wrong\n")}, runnertest.Exit(1))
+
+	if e, ok := errors.AsType[*terragrunt.Error](err); !ok || e.Said != "ERROR  something went wrong\n" || !errors.Is(err, terragrunt.ErrNoVersion) {
+		t.Errorf("TerragruntVersion() error = %v, want a *terragrunt.Error saying Terragrunt's words, and ErrNoVersion", err)
+	}
+	wantKind(t, err, errkind.KindVersion)
 }
 
 func TestToolVersionsReadTheSamplesUnits(t *testing.T) {
@@ -159,6 +183,70 @@ func TestToolVersionsReadEachUnitsOwnTool(t *testing.T) {
 			t.Errorf("ToolVersions() of %s = %s, %v, want %s", u, s, err, w)
 		}
 	}
+}
+
+// A unit's version is what its version command printed: a line of its
+// stdout from another command, as a hook's, is no version.
+func TestToolVersionsReadTheVersionCommandsOwnOutput(t *testing.T) {
+	a := mustPath(t, "acme-prod/a")
+	hook, err := json.Marshal(map[string]any{
+		"level": "stdout", "working-dir": sampleRoot + "/acme-prod/a", "tf-command-args": []string{"init"}, "msg": "OpenTofu v9.9.9\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slices.Concat(hook, []byte("\n"), []byte(logLine("stdout", "acme-prod/a", "OpenTofu v8.8.8\n")))
+	v := versionRun{units: []unit.Path{a}, log: log, says: map[unit.Path]string{a: "OpenTofu v1.12.1\n"}}
+
+	got, _, err := v.check(t, terragrunt.Client{})
+
+	if err != nil || got[a].Version.String() != "1.12.1" {
+		t.Errorf("ToolVersions() of %s = %s, %v, want 1.12.1", a, got[a].Version, err)
+	}
+}
+
+// A unit whose version command didn't succeed, as one whose module
+// source can't be fetched, is refused in Terragrunt's and the tool's own
+// words: a fault of the estate's config.
+func TestToolVersionsRefuseAUnitWhoseVersionCommandFailed(t *testing.T) {
+	a, b, c := mustPath(t, "scratch/a"), mustPath(t, "scratch/b"), mustPath(t, "scratch/c")
+	v := versionRun{
+		units: []unit.Path{a, b, c},
+		says:  map[unit.Path]string{c: "OpenTofu v1.12.1\n"},
+		log:   []byte(logLine("stderr", "scratch/b", "\nError: Unsupported block type\n")),
+		report: reportOf(t,
+			map[string]string{"Name": "scratch/a", "Result": "failed", "Reason": "run error",
+				"Cause": "downloading source url file:///no/such/module\nerror occurred:\n\n* stat /no/such/module: no such file or directory\n"},
+			map[string]string{"Name": "scratch/b", "Result": "failed", "Reason": "run error", "Cause": "exit status 1"},
+			map[string]string{"Name": "scratch/c", "Result": "succeeded"}),
+		err: runnertest.Exit(1),
+	}
+
+	_, _, err := v.check(t, terragrunt.Client{})
+
+	want := map[string]string{
+		filepath.Join(sampleRoot, "scratch", "a"): "downloading source url file:///no/such/module",
+		filepath.Join(sampleRoot, "scratch", "b"): "exit status 1\n\nError: Unsupported block type",
+	}
+	joined, ok := errors.AsType[interface {
+		error
+		Unwrap() []error
+	}](err)
+	if !ok {
+		t.Fatalf("ToolVersions() error = %v, want each failed unit's joined", err)
+	}
+	for _, e := range joined.Unwrap() {
+		got, ok := errors.AsType[*terragrunt.Error](e)
+		if !ok || !strings.Contains(got.Said, want[got.Dir]) {
+			t.Errorf("ToolVersions() error %v, want a *terragrunt.Error in a failed unit's folder saying what it said", e)
+			continue
+		}
+		delete(want, got.Dir)
+	}
+	if len(want) != 0 {
+		t.Errorf("ToolVersions() error = %v, missing the errors in %v", err, slices.Collect(maps.Keys(want)))
+	}
+	wantKind(t, err, errkind.KindConfig)
 }
 
 // A unit Terragrunt's report says it excluded, by its own exclude block or
@@ -239,6 +327,16 @@ func TestToolVersionsPassOnWhatTerragruntSaidOfAFailure(t *testing.T) {
 			"of the experiment's flag refused",
 			[]byte(`{"level":"error", "msg":"flag ` + "`-no-dependency-outputs`" + ` is not a Terragrunt flag"}` + "\n"), true,
 			"is not a Terragrunt flag", terragrunt.ErrRefusedExperiment, errkind.KindVersion,
+		},
+		{
+			"of a unit's constraint on its tool's version",
+			[]byte(`{"level":"error", "msg":"terraform version check failed for unit scratch/tool: The currently installed version of Terraform (1.12.1) is not compatible with the version Terragrunt requires (>= 99.0)."}` + "\n"), false,
+			"terraform version check failed", terragrunt.ErrVersionConstraint, errkind.KindVersion,
+		},
+		{
+			"of a unit's constraint on Terragrunt's version",
+			[]byte(`{"level":"error", "msg":"terragrunt version check failed for unit scratch/tg: The currently installed version of Terragrunt (1.1.6) is not compatible with the version constraint requiring (>= 99.0)."}` + "\n"), false,
+			"terragrunt version check failed", terragrunt.ErrVersionConstraint, errkind.KindVersion,
 		},
 		{
 			"of anything else", []byte(`{"level":"error", "msg":"something else went wrong"}` + "\n"), false,

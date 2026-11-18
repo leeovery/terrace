@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/repo"
@@ -124,20 +125,20 @@ var ErrUnreadableFind error = unexpected("terragrunt find's output unreadable")
 //
 // find runs at the top of the root's git work tree: beside a git filter,
 // Terragrunt 1.1.6 reads paths and lists units from there, wherever it
-// runs. The git work trees and other repos within the target's reach are
-// left out, as their units are another checkout's. find evaluates no
-// config, so discovery needs no credentials: Validate and ToolVersions,
-// which do, run under the run's own.
+// runs. The checkouts within the target's reach are left out, as their
+// units are another checkout's. find evaluates the units' config, as
+// their dependencies need, here under no profile of the run's: what it
+// finds is what the run's tiers are settled from, and Rediscover finds
+// it again under the run's own.
 func (c Client) Discover(ctx context.Context, in DiscoverInput) (Discovery, error) {
 	if _, err := os.Stat(in.targetDir()); errors.Is(err, fs.ErrNotExist) {
 		return Discovery{}, &NoUnitsError{Target: in.Target, Affected: in.Flags.Affected}
 	}
 	env := CleanEnvironment(c.Environ, "").Vars
-	units, err := c.list(ctx, in, env)
-	if err != nil {
+	if err := c.generateStacks(ctx, in, env); err != nil {
 		return Discovery{}, err
 	}
-	d, err := c.inWorkTree(ctx, in, env, units)
+	d, err := c.listed(ctx, in, env)
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -147,11 +148,73 @@ func (c Client) Discover(ctx context.Context, in DiscoverInput) (Discovery, erro
 	return d, nil
 }
 
-// list generates the stacks the run can reach and lists its units.
-func (c Client) list(ctx context.Context, in DiscoverInput, env []string) ([]Unit, error) {
-	if err := c.generateStacks(ctx, in, env); err != nil {
+// RediscoverInput is a discovery made again under a run's own
+// environment.
+type RediscoverInput struct {
+	DiscoverInput
+	// Profile names the AWS profile the run uses, as RunInput's does.
+	Profile config.ProfileName
+	// Found are the units Discover found, which the run's tiers were
+	// settled on.
+	Found []unit.Path
+}
+
+// ChangedUnitsError refuses a run whose units, found under its own
+// environment, aren't those its tiers were settled on: a config that
+// reads its units, or a dependency's config_path, through credentials.
+type ChangedUnitsError struct {
+	// Added are the units found under the run's environment alone, Gone
+	// those found under it no more.
+	Added, Gone []unit.Path
+}
+
+// Error is the error on one line, for a log; the CLI words it for people.
+func (e *ChangedUnitsError) Error() string {
+	return fmt.Sprintf("the run's own environment finds %v more and %v fewer units than its tiers were settled on", e.Added, e.Gone)
+}
+
+// Kind is errkind.KindConfig.
+func (e *ChangedUnitsError) Kind() errkind.Kind { return errkind.KindConfig }
+
+// Rediscover finds in's units again as Discover found them, but under
+// in's profile, as a plan of them runs, since find evaluates their config:
+// the units it finds, and their dependencies, are the run's. Units other
+// than in.Found are a *ChangedUnitsError. Stacks aren't generated again.
+func (c Client) Rediscover(ctx context.Context, in RediscoverInput) ([]Unit, error) {
+	d, err := c.listed(ctx, in.DiscoverInput, CleanEnvironment(c.Environ, in.Profile).Vars)
+	if err != nil {
 		return nil, err
 	}
+	if err := ChangedUnits(in.Found, paths(d.Units)); err != nil {
+		return nil, err
+	}
+	return d.Units, nil
+}
+
+// ChangedUnits is a *ChangedUnitsError where found, the units a run's own
+// environment finds, aren't settled, those its tiers were settled on;
+// else nil.
+func ChangedUnits(settled, found []unit.Path) error {
+	added := slices.DeleteFunc(slices.Clone(found), func(u unit.Path) bool { return slices.Contains(settled, u) })
+	gone := slices.DeleteFunc(slices.Clone(settled), func(u unit.Path) bool { return slices.Contains(found, u) })
+	if len(added) > 0 || len(gone) > 0 {
+		return &ChangedUnitsError{Added: added, Gone: gone}
+	}
+	return nil
+}
+
+// listed are the units find lists under in's target, its stacks
+// generated, under env.
+func (c Client) listed(ctx context.Context, in DiscoverInput, env []string) (Discovery, error) {
+	units, err := c.list(ctx, in, env)
+	if err != nil {
+		return Discovery{}, err
+	}
+	return c.inWorkTree(ctx, in, env, units)
+}
+
+// list lists the units under in's target, under env.
+func (c Client) list(ctx context.Context, in DiscoverInput, env []string) ([]Unit, error) {
 	s := scopeOf(in.Repo)
 	nested, err := c.nestedCheckouts(ctx, in.Repo, s)
 	if err != nil {
@@ -270,8 +333,11 @@ func (c Client) generateStacks(ctx context.Context, in DiscoverInput, env []stri
 	return nil
 }
 
-// nestedCheckouts are the git work trees and other repos below s's folder,
-// other than the one holding r's root, by their paths from s's folder.
+// nestedCheckouts are the checkouts below s's folder other than the one
+// holding r's root, by their paths from s's folder: the git work trees,
+// the repos git's index records, and those git lists untracked or ignored.
+// Each is spelled as the disk holds it, as find spells what it lists, not
+// as git keeps it typed.
 func (c Client) nestedCheckouts(ctx context.Context, r repo.Repo, s scope) ([]string, error) {
 	if r.GitTop == "" {
 		return nil, nil
@@ -284,14 +350,29 @@ func (c Client) nestedCheckouts(ctx context.Context, r repo.Repo, s scope) ([]st
 	if err != nil {
 		return nil, fmt.Errorf("list the repos git's index holds: %w", &GitError{Err: err})
 	}
+	untracked, err := c.Git.UntrackedFolders(ctx, r.GitTop)
+	if err != nil {
+		return nil, fmt.Errorf("list the folders git doesn't track: %w", &GitError{Err: err})
+	}
 	var nested []string
-	for _, dir := range slices.Concat(trees, links) {
-		rel, err := filepath.Rel(s.dir, dir)
-		if err == nil && rel != "." && filepath.IsLocal(rel) {
+	for _, dir := range slices.Concat(trees, links, slices.DeleteFunc(untracked, notARepo)) {
+		p, err := repo.Physical(dir)
+		if err != nil {
+			continue // a checkout that isn't there, or can't be read, holds nothing find lists
+		}
+		rel, err := filepath.Rel(s.dir, p)
+		if err == nil && rel != "." && filepath.IsLocal(rel) && !slices.Contains(nested, filepath.ToSlash(rel)) {
 			nested = append(nested, filepath.ToSlash(rel))
 		}
 	}
 	return nested, nil
+}
+
+// notARepo reports whether dir holds no .git, a repo's folder or the file
+// a work tree's or a submodule's is.
+func notARepo(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	return err != nil
 }
 
 // find lists the units filters take, run in dir, read by fromFind.

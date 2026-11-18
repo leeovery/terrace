@@ -43,25 +43,31 @@ func TestCleanEnvironment(t *testing.T) {
 				"TF_PLUGIN_CACHE_DIR=/cache", "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=1", "TF_DATA_DIR=/data",
 				"TF_WORKSPACE=other", "TF_CLI_ARGS=-lock=false", "TF_CLI_ARGS_apply=-auto-approve",
 				"TF_REATTACH_PROVIDERS={}", "TF_CLI_CONFIG_FILE=/rc", "TF_LOG=info", "TF_LOG_PATH=/log", "TF_LOG_PROVIDER=trace",
-				"TF_VAR_region=eu-west-1", "TF_IN_AUTOMATION=1",
+				"TF_IN_AUTOMATION=1",
 			},
-			wantVars: []string{"TF_VAR_region=eu-west-1", "TF_IN_AUTOMATION=1"},
+			wantVars: []string{"TF_IN_AUTOMATION=1"},
 			wantRemoved: []string{
 				"TF_CLI_ARGS", "TF_CLI_ARGS_apply", "TF_CLI_CONFIG_FILE", "TF_DATA_DIR", "TF_LOG", "TF_LOG_PATH", "TF_LOG_PROVIDER",
 				"TF_PLUGIN_CACHE_DIR", "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE", "TF_REATTACH_PROVIDERS", "TF_WORKSPACE",
 			},
 		},
 		{
-			name: "takes the tool's variables that choose or change its state",
+			name: "takes the tool's variables that choose or change its state, not its encryption's keys",
 			environ: []string{
 				"TERRAFORM_CONFIG=/rc", "TF_CLOUD_ORGANIZATION=acme", "TF_CLOUD_HOSTNAME=app.example.com", "TF_CLOUD_PROJECT=infra",
 				"TF_ENCRYPTION=key_provider {}", "TOFU_X_EXPERIMENTAL_RUNTIME=1", "TF_INPUT=0",
 			},
-			wantVars: []string{"TF_INPUT=0"},
+			wantVars: []string{"TF_ENCRYPTION=key_provider {}", "TF_INPUT=0"},
 			wantRemoved: []string{
-				"TERRAFORM_CONFIG", "TF_CLOUD_HOSTNAME", "TF_CLOUD_ORGANIZATION", "TF_CLOUD_PROJECT", "TF_ENCRYPTION",
-				"TOFU_X_EXPERIMENTAL_RUNTIME",
+				"TERRAFORM_CONFIG", "TF_CLOUD_HOSTNAME", "TF_CLOUD_ORGANIZATION", "TF_CLOUD_PROJECT", "TOFU_X_EXPERIMENTAL_RUNTIME",
 			},
+		},
+		{
+			name:        "takes every input given as a variable, which would beat the estate's own",
+			environ:     []string{"TF_VAR_account_id=444455556666", "TF_VAR_region=eu-west-1", "TF_VARIABLE=kept"},
+			profile:     "acme-prod",
+			wantVars:    []string{"TF_VARIABLE=kept", "AWS_PROFILE=acme-prod"},
+			wantRemoved: []string{"TF_VAR_account_id", "TF_VAR_region"},
 		},
 		{
 			name: "takes the git variables that point at another repo or give it config, not the person's config files",

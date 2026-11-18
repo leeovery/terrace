@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/terragrunt/terragrunttest"
 	"github.com/leeovery/terrace/internal/testguard"
@@ -413,6 +415,164 @@ func TestFakeRefusesWhatTheRealOneRefuses(t *testing.T) {
 	}
 }
 
+// The fake refuses, as the real one does, a destroy's plan its arguments
+// narrow, a plan in a folder that isn't an absolute path, and a destroy
+// from an apply's plan, which keeps its plan files.
+func TestFakeRefusesWhatTheRealOneRefusesOfItsFolders(t *testing.T) {
+	a := mustPath(t, "acme-prod/a")
+	applyPlans := terragrunt.PlanDir(t.TempDir())
+	for _, f := range []string{terragrunt.SavedPlanOf(applyPlans, a).File, terragrunt.SavedPlanOf(applyPlans, a).JSON} {
+		writeFile(t, f)
+	}
+	tests := []struct {
+		name string
+		call func(*terragrunttest.Fake) error
+		want func(error) bool
+	}{
+		{"a destroy's plan narrowed", func(f *terragrunttest.Fake) error {
+			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: t.TempDir(), Destroy: true, Args: []string{"-target=x"}})
+			return err
+		}, func(err error) bool { _, ok := errors.AsType[*terragrunt.NarrowedDestroyError](err); return ok }},
+		{"a plan in a relative folder", func(f *terragrunttest.Fake) error {
+			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: "run"})
+			return err
+		}, func(err error) bool { _, ok := errors.AsType[*terragrunt.FolderError](err); return ok }},
+		{"a destroy from an apply's plan", func(f *terragrunttest.Fake) error {
+			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbDestroy, Plans: applyPlans})
+			return err
+		}, func(err error) bool { _, ok := errors.AsType[*terragrunt.UnreviewedError](err); return ok }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := terragrunttest.New()
+			fake.QueuePlan(terragrunttest.Run{})
+			fake.QueueApply(terragrunttest.Run{})
+
+			err := tt.call(fake)
+
+			if !tt.want(err) || len(fake.Planned())+len(fake.Applied()) != 0 {
+				t.Errorf("%s = %v, want it refused, nothing recorded", tt.name, err)
+			}
+		})
+	}
+}
+
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The fake finds the discovery's units again under the run's own
+// environment, or those scripted, and refuses units other than those the
+// run was settled on, as the real one does.
+func TestFakeRediscoversAsScriptedAndRecordsWhatItWasAsked(t *testing.T) {
+	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
+	fake := terragrunttest.New()
+	fake.SetDiscovery(terragrunt.Discovery{Units: unitsOf(a)}, nil)
+	in := terragrunt.RediscoverInput{Profile: "acme-prod", Found: []unit.Path{a}}
+
+	same, sameErr := fake.Rediscover(t.Context(), in)
+	fake.SetRediscovery(unitsOf(a, b), nil)
+	_, changedErr := fake.Rediscover(t.Context(), in)
+
+	if sameErr != nil || len(same) != 1 || same[0].Path != a {
+		t.Errorf("Rediscover() = %v, %v, want the discovery's units", same, sameErr)
+	}
+	if e, ok := errors.AsType[*terragrunt.ChangedUnitsError](changedErr); !ok || !slices.Equal(e.Added, []unit.Path{b}) {
+		t.Errorf("Rediscover() finding b besides = %v, want a ChangedUnitsError adding b", changedErr)
+	}
+	if got := fake.Rediscovered(); len(got) != 2 || got[0].Profile != "acme-prod" ||
+		!slices.Equal(fake.Calls(), []string{terragrunttest.CallRediscover, terragrunttest.CallRediscover}) {
+		t.Errorf("Rediscovered() = %+v, Calls() = %q, want both recorded", got, fake.Calls())
+	}
+}
+
+// A run whose context ends as its events stream, held or not, ends
+// signalled, with the context's error, as the real one does: the units it
+// gives no result may have run, so read unknown.
+func TestFakeRunEndsSignalledWhereItsContextEnded(t *testing.T) {
+	released := make(chan struct{})
+	close(released)
+	for _, hold := range []<-chan struct{}{nil, released} {
+		t.Run(fmt.Sprintf("held %v", hold != nil), func(t *testing.T) {
+			fake := terragrunttest.New()
+			a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
+			fake.QueueApply(terragrunttest.Run{
+				Events:  []terragrunt.Event{{Kind: terragrunt.EventLog, Text: "applying"}},
+				Hold:    hold,
+				Results: []terragrunt.Result{succeeded(a)},
+				Err:     errors.New("scripted"),
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			got, err := fake.Apply(ctx, terragrunt.ApplyInput{
+				Units: unitsOf(a, b), Events: func(terragrunt.Event) { cancel() }, Verb: config.VerbApply})
+
+			if !got.Signalled || !errors.Is(err, context.Canceled) || errors.Is(err, terragrunt.ErrUnreported) {
+				t.Errorf("Apply(cancelled as it streams) = signalled %v, %v, want signalled and context.Canceled alone", got.Signalled, err)
+			}
+			if len(got.Results) != 2 || got.Results[1].Status != terragrunt.StatusUnknown {
+				t.Errorf("Apply(cancelled as it streams) = %+v, want %s unknown", got.Results, b)
+			}
+		})
+	}
+}
+
+// A plan clears its folder before it checks its context, as the real one
+// does.
+func TestFakePlanClearsItsFolderBeforeCheckingItsContext(t *testing.T) {
+	fake := terragrunttest.New()
+	dir := t.TempDir()
+	stray := filepath.Join(terragrunt.PlanDir(dir), "acme-prod", "a", "tfplan.tfplan")
+	writeFile(t, stray)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	got, err := fake.Plan(ctx, terragrunt.PlanInput{Units: unitsOf(mustPath(t, "acme-prod/a")), Dir: dir})
+
+	if _, statErr := os.Stat(stray); !got.Signalled || !errors.Is(err, context.Canceled) || !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("Plan(cancelled) = signalled %v, %v, the earlier plan there %v, want signalled, context.Canceled, and it gone", got.Signalled, err, statErr)
+	}
+}
+
+// What a run's outcome says beyond its results is scriptable: processes
+// left running, which leave the units it gives no result unknown, the
+// log's error, a stale plan, and a mock read outside the root, read from
+// a mock read of the zero Path. Its ids are handed over as it starts.
+func TestFakeScriptsWhatTheOutcomeSays(t *testing.T) {
+	fake := terragrunttest.New()
+	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
+	logErr := errors.New("log full")
+	started := runner.Started{Pid: 4242, Group: 4242}
+	fake.QueueApply(terragrunttest.Run{
+		Started: started,
+		Events:  []terragrunt.Event{{Kind: terragrunt.EventMockOutputs, Unit: a}},
+		Results: []terragrunt.Result{{Unit: a, Status: terragrunt.StatusFailed, Stale: true}},
+		Left:    true,
+		LogErr:  logErr,
+	})
+	var ids []runner.Started
+
+	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{
+		Units: unitsOf(a, b), OnStart: func(s runner.Started) { ids = append(ids, s) }, Verb: config.VerbApply})
+
+	if err != nil || !got.Left || !errors.Is(got.LogErr, logErr) || !slices.Equal(ids, []runner.Started{started}) {
+		t.Errorf("Apply() = left %v, log error %v, %v, handing over %+v, want left, %v, no error, %+v", got.Left, got.LogErr, err, ids, logErr, started)
+	}
+	if len(got.Results) != 2 {
+		t.Fatalf("Apply() = %+v, want both units' results", got.Results)
+	}
+	if ra, rb := got.Results[0], got.Results[1]; !ra.Stale || !ra.MockOutside || ra.MockFrom != nil || rb.Status != terragrunt.StatusUnknown {
+		t.Errorf("Apply() = %+v, want a stale and read from outside, b unknown", got.Results)
+	}
+}
+
 func TestFakeAnswersRunsInTheOrderTheyWereQueued(t *testing.T) {
 	fake := terragrunttest.New()
 	a := mustPath(t, "acme-prod/a")
@@ -435,7 +595,7 @@ func TestFakeAnswersRunsInTheOrderTheyWereQueued(t *testing.T) {
 func TestFakeRefusesARunItWasntScriptedFor(t *testing.T) {
 	fake := terragrunttest.New()
 
-	_, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(mustPath(t, "acme-prod/a"))})
+	_, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(mustPath(t, "acme-prod/a")), Dir: t.TempDir()})
 
 	if !errors.Is(err, terragrunttest.ErrNotScripted) || len(fake.Planned()) != 0 {
 		t.Errorf("Plan() unscripted = %v, recording %v, want ErrNotScripted, nothing recorded", err, fake.Planned())

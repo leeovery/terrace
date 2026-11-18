@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -110,6 +112,9 @@ func (c Client) TerragruntVersion(ctx context.Context, dir string) (Version, err
 	if errors.Is(err, ErrNotInstalled) {
 		return Version{}, &VersionError{Tool: ToolTerragrunt, Minimum: ToolTerragrunt.Minimum()}
 	}
+	if e, ok := errors.AsType[*Error](err); ok && e.class == nil {
+		e.class = ErrNoVersion
+	}
 	if err != nil {
 		return Version{}, fmt.Errorf("terragrunt's version: %w", err)
 	}
@@ -119,20 +124,24 @@ func (c Client) TerragruntVersion(ctx context.Context, dir string) (Version, err
 // ToolVersions are the OpenTofu or Terraform each of in's units runs, as
 // each reports itself: a tool below its minimum, or one whose version
 // can't be read, is a *VersionError (spec 1.3.3, 1.3.4, 4.1.8). A unit
-// Terragrunt reports excluded runs no tool, and has none. A tool
-// Terragrunt can't find is an *Error of kind version naming the unit, in
-// Terragrunt's own words.
+// Terragrunt reports excluded runs no tool, and has none. A unit whose
+// version command didn't succeed is an *Error in Terragrunt's and the
+// tool's own words, the units' each joined: of kind version where
+// Terragrunt can't find the tool or a version constraint refuses it or
+// Terragrunt, else of kind config.
 //
 // Each unit runs its tool's version command alone, under in's
 // environment, the plan's, since its config is evaluated as a plan's is.
 // Its dependencies' outputs are unread, so it changes nothing: reading
 // none rests on Terragrunt 1.1.6's optional-dependency-outputs experiment,
-// and a Terragrunt that refuses it is an *Error of kind version.
+// and a Terragrunt that refuses it is an *Error of kind version. A unit's
+// version is the first line of the version command's own output, never a
+// hook's.
 func (c Client) ToolVersions(ctx context.Context, in RunInput) (map[unit.Path]ToolVersion, error) {
 	said := map[unit.Path]string{}
 	events := in.Events
 	in.Events = func(e Event) {
-		if _, ok := said[e.Unit]; e.Kind == EventOutput && !ok {
+		if _, ok := said[e.Unit]; e.Kind == EventOutput && e.Command == "version" && !ok {
 			said[e.Unit] = e.Text
 		}
 		if events != nil {
@@ -149,6 +158,9 @@ func (c Client) ToolVersions(ctx context.Context, in RunInput) (map[unit.Path]To
 	if err != nil {
 		return nil, fmt.Errorf("the units' tools' versions: %w", err)
 	}
+	if err := failedVersions(in.Root, o.Results); err != nil {
+		return nil, fmt.Errorf("the units' tools' versions: %w", err)
+	}
 	versions := map[unit.Path]ToolVersion{}
 	for _, r := range o.Results {
 		if r.Status == StatusExcluded {
@@ -163,12 +175,38 @@ func (c Client) ToolVersions(ctx context.Context, in RunInput) (map[unit.Path]To
 	return versions, nil
 }
 
+// failedVersions are the errors of the units of results, a version run's
+// from root, whose version command didn't succeed, joined: each an *Error
+// in the unit's folder saying the report's cause and the unit's
+// diagnostic.
+func failedVersions(root string, results []Result) error {
+	var errs []error
+	for _, r := range results {
+		if r.Status == StatusSucceeded || r.Status == StatusExcluded {
+			continue
+		}
+		said := strings.TrimSpace(strings.Join(slices.Concat([]string{r.Cause}, r.Diagnostic), "\n"))
+		errs = append(errs, &Error{
+			Dir:   filepath.Join(root, filepath.FromSlash(r.Unit.String())),
+			Args:  []string{"version"},
+			Said:  said,
+			Err:   fmt.Errorf("unit %s: %s", r.Unit, r.Status),
+			class: versionFailure(said),
+		})
+	}
+	return errors.Join(errs...)
+}
+
 // versionFailure is the class of a version run Terragrunt failed with
 // said, its own words: a tool it can't run, as it says populating a
-// unit's version, or the experiment, or its flag, refused.
+// unit's version, a version constraint refusing the tool or Terragrunt,
+// or the experiment, or its flag, refused.
 func versionFailure(said string) error {
-	if strings.Contains(said, "failed to populate Terraform version") && strings.Contains(said, "executable file not found") {
+	switch {
+	case strings.Contains(said, "failed to populate Terraform version") && strings.Contains(said, "executable file not found"):
 		return ErrToolNotFound
+	case strings.Contains(said, "version check failed for unit"):
+		return ErrVersionConstraint
 	}
 	return experimentRefused(said)
 }

@@ -81,6 +81,17 @@ func newRepo(t *testing.T, env []string, dir string) {
 	gitIn(t, env, dir, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
 }
 
+// writeFile writes content at path, and the folders it's in.
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTopLevelOutsideAWorkTreeIsNotARepository(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -231,6 +242,32 @@ func TestWorkTreesAndGitlinksNameTheCheckoutsARepoHolds(t *testing.T) {
 	links, err := c.Gitlinks(t.Context(), top)
 	if want := []string{stray, filepath.Join(top, "vendor", "modules")}; err != nil || !slices.Equal(links, want) {
 		t.Errorf("Gitlinks(%s) = %q, %v, want %q", top, links, err, want)
+	}
+}
+
+// git lists a repo of its own inside the work tree, untracked or ignored,
+// as a folder it doesn't look inside, as it lists a folder wholly
+// untracked or ignored.
+func TestUntrackedFoldersNameTheReposGitDoesntTrack(t *testing.T) {
+	env := gitEnv(t)
+	top := filepath.Join(physicalTempDir(t), "infra")
+	newRepo(t, env, top)
+	writeFile(t, filepath.Join(top, ".gitignore"), "tmp/\n.terragrunt-cache/\n")
+	gitIn(t, env, top, "add", ".gitignore")
+	gitIn(t, env, top, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "Ignore tmp")
+	clone := filepath.Join(top, "clone")
+	gitIn(t, env, top, "clone", "-q", top, clone)
+	ignored := filepath.Join(top, "tmp")
+	newRepo(t, env, ignored)
+	writeFile(t, filepath.Join(top, "acme-prod", ".terragrunt-cache", "x"), "")
+
+	got, err := realClient(env).UntrackedFolders(t.Context(), top)
+
+	want := []string{filepath.Join(top, "acme-prod"), clone, ignored, filepath.Join(top, "acme-prod", ".terragrunt-cache")}
+	slices.Sort(got)
+	slices.Sort(want)
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("UntrackedFolders(%s) = %q, %v, want %q", top, got, err, want)
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 // status Terragrunt adds is kept as written.
 type Status string
 
-// The statuses of Terragrunt 1.1.6's report, and three of terrace's own.
+// The statuses of Terragrunt 1.1.6's report, and four of terrace's own.
 const (
 	StatusSucceeded Status = "succeeded"
 	StatusFailed    Status = "failed"
@@ -28,13 +28,18 @@ const (
 	// no plan, and applied nothing it can say. Its Cause is the rule
 	// that ignored it.
 	StatusErrorIgnored Status = "error ignored"
-	// StatusNotRun is a unit of the run the report gives no row for:
-	// Terragrunt never said it ran.
+	// StatusNotRun is a unit of a run that ended cleanly the report gives
+	// no row for: Terragrunt never said it ran.
 	StatusNotRun Status = "not run"
-	// StatusUnknown is a unit of a run killed once its grace was over
-	// that the report gives no row for: Terragrunt had no chance to say
-	// how it ended, and it may have run.
+	// StatusUnknown is a unit that may have run, which Terragrunt can't
+	// say how ended: one a run that didn't end cleanly gives no row for,
+	// or one an interrupted run reports failed for the interrupt alone,
+	// which may have applied in the time Terragrunt gives it.
 	StatusUnknown Status = "unknown"
+	// StatusCancelled is a unit an interrupted run never ran, which
+	// Terragrunt reports an early exit since a unit it needs reads
+	// StatusUnknown, or was itself cancelled.
+	StatusCancelled Status = "cancelled"
 )
 
 // Reason is why a unit's run ended as it did, in the words of Terragrunt's
@@ -69,6 +74,12 @@ type Result struct {
 	// MockFrom are the dependencies whose mock outputs the unit read (spec
 	// 4.3.5).
 	MockFrom []unit.Path
+	// MockOutside reports whether the unit read the mock outputs of a
+	// dependency outside the root, which MockFrom can't name.
+	MockOutside bool
+	// Stale reports whether OpenTofu or Terraform refused the unit's
+	// saved plan as stale: the state changed after it was planned.
+	Stale bool
 }
 
 // reportRow is one row of Terragrunt's report file, schema v4.

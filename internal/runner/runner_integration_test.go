@@ -8,6 +8,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +102,24 @@ func TestExecInterruptsARunAsItsContextEnds(t *testing.T) {
 
 	if string(res.Stdout) != "interrupted\n" || !errors.Is(err, context.Canceled) {
 		t.Errorf("Run(%s) cancelled = %q, %v, want it interrupted and context.Canceled", cmd, res.Stdout, err)
+	}
+}
+
+// A whole run is in a process group of its own, as a streamed one is:
+// what it leaves running once it exits is ended, and holds up neither the
+// run nor its output.
+func TestExecEndsWhatAWholeRunLeaves(t *testing.T) {
+	cmd := runner.Command{Name: "sh", Args: []string{"-c", `perl -e '$SIG{INT} = "DEFAULT"; sleep 600' & echo $!`}}
+	started := time.Now()
+
+	res, err := runner.Exec{}.Run(t.Context(), cmd)
+
+	left, convErr := strconv.Atoi(strings.TrimSpace(string(res.Stdout)))
+	if err != nil || convErr != nil {
+		t.Fatalf("Run(%s) = %q, %v, want what it left's pid", cmd, res.Stdout, err)
+	}
+	if took := time.Since(started); took >= 30*time.Second || !gone(left) {
+		t.Errorf("Run(%s) took %v, with what it left, %d, gone %v: want it ended", cmd, took, left, gone(left))
 	}
 }
 

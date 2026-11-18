@@ -45,6 +45,10 @@ type RunInput struct {
 	// It's written on the same goroutine as Events, and as Events must
 	// not block. An error it gives is the Outcome's LogErr.
 	Log io.Writer
+	// OnStart, where it's set, gets Terragrunt's process ids as soon as it
+	// starts, before it runs a unit: the group to end should terrace die
+	// before the run does, which Terragrunt outlives.
+	OnStart func(runner.Started)
 }
 
 // PlanInput is a plan of units, each saving its plan to a file.
@@ -53,7 +57,8 @@ type PlanInput struct {
 	// Destroy plans the units' destruction, for the summary a person
 	// approves before a destroy (spec 4.3.2). A destroy never applies its
 	// plan, so each unit's plan file goes once its JSON is written, the
-	// JSON alone kept (decision 49).
+	// JSON alone kept (decision 49). Its Args narrow no resources: its
+	// destroy, which runs with no plan, wouldn't narrow the same way.
 	Destroy bool
 	// Args are the plan's own arguments: the tiers' plan_args (spec 2.4.4).
 	Args []string
@@ -68,9 +73,10 @@ type ApplyInput struct {
 	// Outcome.PlanDir, which holds the plans of the units it reviewed and
 	// no others: Units are those units. An apply applies the saved plans
 	// there. A destroy applies none (decision 49), but destroys only units
-	// whose plan JSON is there. Either refuses a unit with none there
-	// before anything runs. Empty, the verb runs with no plan phase,
-	// Terragrunt planning as it goes (spec 4.3.3).
+	// whose plan JSON is there, and no plan file, as a destroy's plan
+	// keeps. Either refuses a unit with none there before anything runs.
+	// Empty, the verb runs with no plan phase, Terragrunt planning as it
+	// goes (spec 4.3.3).
 	Plans string
 }
 
@@ -146,18 +152,43 @@ func (e *UnreviewedError) Error() string {
 // state folder.
 func (e *UnreviewedError) Kind() errkind.Kind { return errkind.KindState }
 
+// NarrowedDestroyError refuses a destroy's plan whose arguments narrow
+// the resources it plans: Terragrunt's destroy, which runs with no plan,
+// would destroy every resource of each unit.
+type NarrowedDestroyError struct {
+	Args []string
+}
+
+// Error is the error on one line, for a log; the CLI words it for people.
+func (e *NarrowedDestroyError) Error() string {
+	return fmt.Sprintf("a destroy's plan narrowed by %s", strings.Join(e.Args, " "))
+}
+
+// Kind is errkind.KindConfig: plan arguments are the tiers' plan_args.
+func (e *NarrowedDestroyError) Kind() errkind.Kind { return errkind.KindConfig }
+
 // Plan plans in's units, saving each unit's plan and its JSON under
-// in.Dir/plans (spec 4.3.1), once the plans an earlier plan saved there
-// for them are gone. Once it has run, the folder holds the plans it gives
-// of in's units alone, each of a unit whose plan succeeded: any other a
-// unit's run left, such as one whose error was ignored after its plan was
-// saved, is gone, so nothing applies it. A unit that fails is in the
-// Outcome's results; the error is for a run that couldn't be read, or
+// in.Dir/plans (spec 4.3.1), once whatever that folder held is gone. Once
+// it has run, the folder holds the plans it gives of in's units alone,
+// each of a unit whose plan succeeded: any other a unit's run left, such
+// as one whose error was ignored after its plan was saved, is gone, so
+// nothing applies it. A destroy's plan narrowed by its Args is a
+// *NarrowedDestroyError, before anything runs. A unit that fails is in
+// the Outcome's results; the error is for a run that couldn't be read, or
 // that was signalled.
 func (c Client) Plan(ctx context.Context, in PlanInput) (Outcome, error) {
+	if narrowing := Narrowing(in.Args); in.Destroy && len(narrowing) > 0 {
+		return Outcome{}, &NarrowedDestroyError{Args: narrowing}
+	}
+	if len(in.Units) == 0 {
+		return Outcome{}, ErrNothingToRun
+	}
+	if !filepath.IsAbs(in.Dir) {
+		return Outcome{}, fmt.Errorf("clear the plan's folder: %w", &FolderError{Err: fmt.Errorf("%q isn't an absolute path", in.Dir)})
+	}
 	planDir := PlanDir(in.Dir)
-	if err := clearPlans(planDir, in.Units); err != nil {
-		return Outcome{}, err
+	if err := os.RemoveAll(planDir); err != nil {
+		return Outcome{}, fmt.Errorf("clear the plan's folder: %w", &FolderError{Err: err})
 	}
 	tool := []string{"plan"}
 	if in.Destroy {
@@ -179,6 +210,24 @@ func (c Client) Plan(ctx context.Context, in PlanInput) (Outcome, error) {
 		o.Results, renderErr = c.unmocked(ctx, in.RunInput, o.Results)
 	}
 	return o, errors.Join(err, keepErr, clearPlans(planDir, unreviewed), renderErr)
+}
+
+// Narrowing are the arguments of args, a plan's, that narrow the
+// resources it plans: -target and -exclude, each given once or from a
+// file, by one dash or two, its value after = or as the next argument.
+func Narrowing(args []string) []string {
+	var found []string
+	for i, arg := range args {
+		name, _, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		if !strings.HasPrefix(arg, "-") || !slices.Contains([]string{"target", "exclude", "target-file", "exclude-file"}, name) {
+			continue
+		}
+		found = append(found, arg)
+		if !hasValue && i+1 < len(args) {
+			found = append(found, args[i+1])
+		}
+	}
+	return found
 }
 
 // Apply applies in's units: their saved plans where in.Plans names a
@@ -208,7 +257,8 @@ func (c Client) Apply(ctx context.Context, in ApplyInput) (Outcome, error) {
 
 // reviewed refuses in's units where in.Plans names a reviewed plan's
 // folder that holds none of a unit: the saved plan an apply applies, or
-// the JSON a destroy's plan keeps.
+// the JSON a destroy's plan keeps, with no plan file, which only a plan
+// that's no destroy's keeps.
 func (in ApplyInput) reviewed() error {
 	if in.Plans == "" {
 		return nil
@@ -216,11 +266,12 @@ func (in ApplyInput) reviewed() error {
 	var missing []unit.Path
 	for _, u := range in.Units {
 		plan := SavedPlanOf(in.Plans, u.Path)
-		kept := plan.File
+		ok := regular(plan.File)
 		if in.Verb == config.VerbDestroy {
-			kept = plan.JSON
+			_, err := os.Lstat(plan.File)
+			ok = regular(plan.JSON) && errors.Is(err, fs.ErrNotExist)
 		}
-		if !regular(kept) {
+		if !ok {
 			missing = append(missing, u.Path)
 		}
 	}
@@ -239,7 +290,10 @@ type runArgs struct {
 
 // stream is every run of units: it streams the run's log into events and
 // reads its report. A run whose context ended, before it starts or as it
-// runs, is signalled, its error the context's.
+// runs, is signalled, its error the context's. A unit a run that didn't
+// end cleanly gives no row for may have run, so reads StatusUnknown; in a
+// signalled run, so does one Terragrunt reports failed for the interrupt
+// alone, and those that needed it read StatusCancelled.
 func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome, error) {
 	if len(in.Units) == 0 {
 		return Outcome{}, ErrNothingToRun
@@ -258,16 +312,23 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	env := CleanEnvironment(c.Environ, in.Profile)
 	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, in.Events, in.Log)
 	cmd := runner.Command{Dir: in.Root, Env: env.Vars, Name: binary, Args: args}
-	ending, runErr := c.Runner.Stream(ctx, cmd, runner.Output{Stdout: l, Stderr: l})
+	ending, runErr := c.Runner.Stream(ctx, cmd, runner.Output{Stdout: l, Stderr: l, OnStart: in.OnStart})
 	l.flush()
 	o := Outcome{Removed: env.Removed, Signalled: ending.Signalled() || ctx.Err() != nil, Left: len(ending.Left) > 0, LogErr: l.logErr}
 	results, readErr := readReportFile(report, in.Root, in.Units)
-	if ending.Killed() {
-		results, readErr = unknownOnceKilled(results, readErr)
+	switch {
+	case errors.Is(runErr, runner.ErrNotFound):
+		// Terragrunt never started, so ran nothing.
+	case o.Signalled || o.Left || !exitedByItself(runErr) || errors.Is(readErr, ErrNoReport):
+		results, readErr = unknownUnreported(results, readErr)
 	}
 	o.Results = l.annotate(results)
 	switch {
 	case o.Signalled:
+		o.Results = l.interrupted(o.Results)
+		if errors.Is(readErr, ErrNoReport) {
+			readErr = nil // it had no chance to write one
+		}
 		if err := ctx.Err(); err != nil && !errors.Is(runErr, err) {
 			runErr = errors.Join(err, runErr)
 		}
@@ -278,17 +339,26 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	return o, readErr
 }
 
-// unknownOnceKilled reads the results of a run killed once its grace was
-// over, which had no chance to report: a unit it gives no row may have
-// run, so reads as StatusUnknown, its missing row no error of the
-// report's.
-func unknownOnceKilled(results []Result, readErr error) ([]Result, error) {
+// exitedByItself reports whether a run that ended with err exited as
+// Terragrunt does by itself: 0, or 1 for a failure. A panic exits 2.
+func exitedByItself(err error) bool {
+	if err == nil {
+		return true
+	}
+	exit, ok := errors.AsType[*runner.ExitError](err)
+	return ok && exit.Code == 1
+}
+
+// unknownUnreported reads the results of a run that didn't end cleanly,
+// readErr their report's error: a unit it gives no row may have run, so
+// reads StatusUnknown, its missing row no error of the report's.
+func unknownUnreported(results []Result, readErr error) ([]Result, error) {
 	for i, r := range results {
 		if r.Status == StatusNotRun {
 			results[i].Status = StatusUnknown
 		}
 	}
-	if errors.Is(readErr, ErrNoReport) || errors.Is(readErr, ErrUnreported) {
+	if errors.Is(readErr, ErrUnreported) {
 		readErr = nil
 	}
 	return results, readErr
@@ -328,7 +398,7 @@ func prepare(dir, report string) error {
 }
 
 // clearPlans takes away units' plans saved in planDir, so a unit's saved
-// plan is the plan's own or none.
+// plan is one the plan kept or none.
 func clearPlans(planDir string, units []Unit) error {
 	for _, u := range units {
 		plan := SavedPlanOf(planDir, u.Path)
@@ -430,10 +500,13 @@ type logCollector struct {
 	partial []byte
 	// diag is each unit's diagnostic as written: OpenTofu's stderr, which
 	// Terragrunt logs in pieces that needn't end a line, and Terragrunt's
-	// own error lines about the unit.
-	diag     map[unit.Path]*strings.Builder
-	mocks    map[unit.Path][]unit.Path
-	failures []string
+	// own error lines about the unit. tool is OpenTofu's stderr alone.
+	diag, tool map[unit.Path]*strings.Builder
+	mocks      map[unit.Path][]unit.Path
+	// mockOutside are the units that read the mock outputs of a
+	// dependency outside the root.
+	mockOutside map[unit.Path]bool
+	failures    []string
 	// text are the lines that aren't the log's JSON, as Terragrunt writes
 	// before its log begins.
 	text []string
@@ -441,11 +514,13 @@ type logCollector struct {
 
 func newLogCollector(r logReader, events func(Event), log io.Writer) *logCollector {
 	return &logCollector{
-		reader: r,
-		events: events,
-		log:    log,
-		diag:   map[unit.Path]*strings.Builder{},
-		mocks:  map[unit.Path][]unit.Path{},
+		reader:      r,
+		events:      events,
+		log:         log,
+		diag:        map[unit.Path]*strings.Builder{},
+		tool:        map[unit.Path]*strings.Builder{},
+		mocks:       map[unit.Path][]unit.Path{},
+		mockOutside: map[unit.Path]bool{},
 	}
 }
 
@@ -493,6 +568,9 @@ func (l *logCollector) keep(m message) {
 	switch {
 	case e.Kind == EventDiagnostic:
 		l.diagnostic(e.Unit).WriteString(m.msg)
+		builder(l.tool, e.Unit).WriteString(m.msg)
+	case e.Kind == EventMockOutputs && e.MockFrom.IsZero():
+		l.mockOutside[e.Unit] = true
 	case e.Kind == EventMockOutputs && !slices.Contains(l.mocks[e.Unit], e.MockFrom):
 		l.mocks[e.Unit] = append(l.mocks[e.Unit], e.MockFrom)
 	case m.failure():
@@ -510,24 +588,90 @@ func (l *logCollector) keep(m message) {
 
 // diagnostic is u's diagnostic so far.
 func (l *logCollector) diagnostic(u unit.Path) *strings.Builder {
-	d, ok := l.diag[u]
-	if !ok {
-		d = &strings.Builder{}
-		l.diag[u] = d
-	}
-	return d
+	return builder(l.diag, u)
 }
 
-// annotate adds to each result the unit's diagnostic, a line each, and
-// the mock outputs it read.
+// builder is u's in m, made where there's none.
+func builder(m map[unit.Path]*strings.Builder, u unit.Path) *strings.Builder {
+	b, ok := m[u]
+	if !ok {
+		b = &strings.Builder{}
+		m[u] = b
+	}
+	return b
+}
+
+// staleSaid is how OpenTofu and Terraform refuse a saved plan the state
+// changed after.
+const staleSaid = "Error: Saved plan is stale"
+
+// annotate adds to each result the unit's diagnostic, a line each, the
+// mock outputs it read, and whether its saved plan was stale.
 func (l *logCollector) annotate(results []Result) []Result {
 	for i, r := range results {
 		if d, ok := l.diag[r.Unit]; ok {
 			results[i].Diagnostic = strings.Split(strings.TrimSuffix(d.String(), "\n"), "\n")
 		}
 		results[i].MockFrom = l.mocks[r.Unit]
+		results[i].MockOutside = l.mockOutside[r.Unit]
+		results[i].Stale = strings.Contains(l.toolSaid(r.Unit), staleSaid)
 	}
 	return results
+}
+
+// toolSaid is what OpenTofu wrote to its stderr for u.
+func (l *logCollector) toolSaid(u unit.Path) string {
+	if b, ok := l.tool[u]; ok {
+		return b.String()
+	}
+	return ""
+}
+
+// interrupted reads the results of a run Terragrunt was interrupted in. It
+// reports a unit whose OpenTofu was still running when it gave up waiting
+// failed, its cause its own context's, with nothing from OpenTofu: the
+// unit may have applied, so reads StatusUnknown. An early exit that
+// needed such a unit, or one that did, was cancelled, not skipped for a
+// failure.
+func (l *logCollector) interrupted(results []Result) []Result {
+	var gone []unit.Path
+	for i, r := range results {
+		if r.Status == StatusFailed && strings.HasSuffix(strings.TrimSpace(r.Cause), context.Canceled.Error()) &&
+			strings.TrimSpace(l.toolSaid(r.Unit)) == "" {
+			results[i].Status = StatusUnknown
+			gone = append(gone, r.Unit)
+		}
+	}
+	for changed := len(gone) > 0; changed; {
+		changed = false
+		for i, r := range results {
+			if r.Status == StatusEarlyExit && r.Reason == ReasonAncestorError && neededOnly(r, results, gone) {
+				results[i].Status = StatusCancelled
+				gone = append(gone, r.Unit)
+				changed = true
+			}
+		}
+	}
+	return results
+}
+
+// neededOnly reports whether the units of results early, an early exit,
+// can have needed, those its cause names by folder name that failed or
+// exited early, are all of gone, and there's one: the report names a unit
+// by no more than its folder.
+func neededOnly(early Result, results []Result, gone []unit.Path) bool {
+	needed := []Status{StatusFailed, StatusUnknown, StatusEarlyExit, StatusCancelled}
+	named := false
+	for _, r := range results {
+		if r.Unit == early.Unit || r.Unit.Base() != early.Cause || !slices.Contains(needed, r.Status) {
+			continue
+		}
+		if !slices.Contains(gone, r.Unit) {
+			return false
+		}
+		named = true
+	}
+	return named
 }
 
 // said is what Terragrunt's own error lines said of the run, or where it

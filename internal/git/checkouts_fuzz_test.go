@@ -42,3 +42,18 @@ func FuzzParseGitlinks(f *testing.F) {
 		}
 	})
 }
+
+// Each folder read is an entry ls-files listed, its slash taken off: never
+// a file's, and never empty.
+func FuzzParseFolders(f *testing.F) {
+	f.Add([]byte("clone/\x00notes.txt\x00.terragrunt-cache/\x00"))
+	f.Add([]byte("/\x00a//\x00odd\nname/\x00"))
+	f.Fuzz(func(t *testing.T, out []byte) {
+		entries := strings.Split(string(out), "\x00")
+		for _, folder := range parseFolders(out) {
+			if folder == "" || !slices.Contains(entries, folder+"/") {
+				t.Errorf("parseFolders(%q) gave %q, no folder ls-files listed", out, folder)
+			}
+		}
+	})
+}

@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -68,34 +66,16 @@ func (e *ExitError) Unwrap() error { return e.Err }
 type Exec struct{}
 
 // interruptGrace is how long a whole run has to end once its context ends
-// and it's interrupted, before it's killed.
+// and it's interrupted, and what it leaves once it exits, before they're
+// killed.
 const interruptGrace = 5 * time.Second
 
 // Run runs cmd and returns what it printed. A run that exits non-zero is an
-// *ExitError, with what it printed kept in the Result. When ctx ends, the
-// run gets an interrupt, then a kill if it hasn't ended within
-// interruptGrace.
+// *ExitError, with what it printed kept in the Result. It runs as Stream
+// runs it, in a process group of its own, but with interruptGrace for
+// Grace.
 func (x Exec) Run(ctx context.Context, cmd Command) (Result, error) {
-	c := exec.CommandContext(ctx, cmd.Name, cmd.Args...)
-	c.Dir = cmd.Dir
-	c.Env = cmd.environ()
-	c.Cancel = func() error { return c.Process.Signal(os.Interrupt) }
-	c.WaitDelay = interruptGrace
 	var stdout, stderr bytes.Buffer
-	c.Stdout, c.Stderr = &stdout, &stderr
-	err := c.Run()
-	res := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
-	if err == nil {
-		return res, nil
-	}
-	if ctx.Err() != nil {
-		return res, fmt.Errorf("%s: %w", cmd.Name, errors.Join(ctx.Err(), err))
-	}
-	if errors.Is(err, exec.ErrNotFound) {
-		return res, fmt.Errorf("%s: %w", cmd.Name, ErrNotFound)
-	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		return res, &ExitError{Code: exit.ExitCode(), Err: err}
-	}
-	return res, fmt.Errorf("run %s: %w", cmd.Name, err)
+	_, err := x.run(ctx, cmd, Output{Stdout: &stdout, Stderr: &stderr}, interruptGrace)
+	return Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, err
 }

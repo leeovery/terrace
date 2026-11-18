@@ -30,8 +30,10 @@ type answer struct {
 }
 
 // Streamed is what a seeded streamed run does, as the real binary would:
-// it writes its files, then its output, then ends.
+// it starts as Started, writes its files, then its output, then ends.
 type Streamed struct {
+	// Started are the ids the run hands its OnStart.
+	Started runner.Started
 	// Files are written whole, by absolute path, before any output, in
 	// folders made for them, each readable by its user alone.
 	Files          map[string][]byte
@@ -77,10 +79,10 @@ func (f *Fake) SeedStream(dir, argv string, s Streamed) {
 	f.streamed[key(dir, argv)] = s
 }
 
-// Stream runs cmd as seeded: it writes the seeded files, then the seeded
-// stdout to out.Stdout and stderr to out.Stderr, and returns the seeded
-// ending and error. An unseeded command is an error naming it, and a
-// context already ended is its error.
+// Stream runs cmd as seeded: it hands out.OnStart the seeded ids, writes
+// the seeded files, then the seeded stdout to out.Stdout and stderr to
+// out.Stderr, and returns the seeded ending and error. An unseeded command
+// is an error naming it, and a context already ended is its error.
 func (f *Fake) Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error) {
 	if err := ctx.Err(); err != nil {
 		return runner.Ending{}, err
@@ -91,6 +93,9 @@ func (f *Fake) Stream(ctx context.Context, cmd runner.Command, out runner.Output
 	f.mu.Unlock()
 	if !ok {
 		return runner.Ending{}, fmt.Errorf("runnertest: no stream seeded for %q in %s", cmd.String(), cmd.Dir)
+	}
+	if out.OnStart != nil {
+		out.OnStart(s.Started)
 	}
 	if err := writeFiles(s.Files); err != nil {
 		return runner.Ending{}, err
