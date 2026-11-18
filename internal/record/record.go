@@ -125,8 +125,11 @@ type Store struct {
 // one that keeps ownership alone: elsewhere, its error is a
 // *StateFolderError. The state folder is checked before anything is made in
 // it, and the repo's folders once they are, so a link can't lead past the
-// check.
-func Open(cfg Config) (*Store, error) { return open(cfg, fileSystemOf) }
+// check. Where the state folder fails, its error is a *StateError.
+func Open(cfg Config) (*Store, error) {
+	s, err := open(cfg, fileSystemOf)
+	return s, stateFailed(err)
+}
 
 func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store, error) {
 	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() || cfg.Host.Boot == "" || cfg.LongestPlanExpiry <= 0 {

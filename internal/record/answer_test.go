@@ -240,6 +240,9 @@ func TestAnAnswersRefusalIsntHiddenByWhatItRecordedFirst(t *testing.T) {
 			if got := recordedAs(t, err); got.Run.State != tt.want {
 				t.Errorf("Approve() recorded the run %s first, want %s", got.Run.State, tt.want)
 			}
+			if kind, _ := errkind.Of(err); kind != errkind.KindNotWaiting {
+				t.Errorf("Approve() error's kind = %q, want not_waiting, the refusal's", kind)
+			}
 		})
 	}
 }

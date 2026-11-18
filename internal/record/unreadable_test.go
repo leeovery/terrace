@@ -290,16 +290,16 @@ func TestADeniedRunPastTheLongestPlanAndADayHoldsNothing(t *testing.T) {
 	_ = lease.Close()
 }
 
-// An answer to a run closed to this user is refused as unreadable, with its
-// kind.
+// An answer to a run closed to this user is refused as unreadable, its kind
+// the state folder's failing, not a later terrace's.
 func TestAnAnswerToADeniedRunIsRefusedWithItsKind(t *testing.T) {
 	s := openStore(t, newClock())
 	run := denied(t, deadRun(t, s), time.Hour)
 
 	_, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal)
 
-	if kind, _ := errkind.Of(err); !deniedAs(err, run) || kind != errkind.KindVersion {
-		t.Errorf("Cancel() of a run closed to this user error = %v, kind %q, want it unreadable, closed to this user, kind version", err, kind)
+	if kind, _ := errkind.Of(err); !deniedAs(err, run) || kind != errkind.KindState {
+		t.Errorf("Cancel() of a run closed to this user error = %v, kind %q, want it unreadable, closed to this user, kind state", err, kind)
 	}
 }
 

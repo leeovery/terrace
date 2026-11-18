@@ -22,8 +22,14 @@ import (
 // back held, for the caller to hand to the run's process.
 //
 // A refused run gets no code and no record (4.1.2): its error is an
-// *OverlapError naming the run in its way.
+// *OverlapError naming the run in its way. Where the state folder fails, its
+// error is a *StateError.
 func (s *Store) Start(ctx context.Context, started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
+	run, lease, err := s.start(ctx, started, facts)
+	return run, lease, stateFailed(err)
+}
+
+func (s *Store) start(ctx context.Context, started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
 	release, err := s.lockRepo(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -245,11 +251,12 @@ func (r *Run) prune(ctx context.Context) error {
 
 // List is the repo's kept runs, newest first, each as it stands, as State
 // gives it. A run whose record can't be read whole is listed as far as it
-// can be, its Unreadable saying why.
+// can be, its Unreadable saying why. Where the state folder fails, its error
+// is a *StateError.
 func (s *Store) List(ctx context.Context) ([]RunState, error) {
 	runs, err := s.states(ctx, "")
 	if err != nil {
-		return nil, err
+		return nil, stateFailed(err)
 	}
 	slices.SortFunc(runs, func(a, b RunState) int {
 		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {

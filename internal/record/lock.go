@@ -107,7 +107,7 @@ func (l *Lease) File() *os.File { return l.f }
 // Close gives the lease up in this process.
 func (l *Lease) Close() error {
 	owned.drop(l.info)
-	return l.f.Close()
+	return stateFailed(l.f.Close())
 }
 
 // owned are the leases this process holds, by the files they lock. It
@@ -177,7 +177,7 @@ func (s *Store) Adopt(code seam.Code, fd uintptr) (*Run, error) {
 	}
 	info, err := r.adopt(fd)
 	if err != nil {
-		return nil, fmt.Errorf("adopt the lease of run %s: %w", code, err)
+		return nil, stateFailed(fmt.Errorf("adopt the lease of run %s: %w", code, err))
 	}
 	syscall.CloseOnExec(int(fd))
 	owned.add(info)

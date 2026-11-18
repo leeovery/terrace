@@ -31,12 +31,13 @@ func (r *Run) transact(ctx context.Context, fn func(*tx) error) (RunState, error
 // with flag's further modes, and is the change fn made, nil where fn never
 // ran. The run's lock serialises its changes, in this process as across
 // processes; the handle's mutex guards only its copy of what it last read.
+// Where the state folder fails, its error is a *StateError.
 func (r *Run) locked(ctx context.Context, flag int, fn func(*tx) error) (t *tx, err error) {
 	j, err := openJournal(ctx, r.path(eventsFile), flag)
 	if err != nil {
 		return nil, r.failed(err)
 	}
-	defer func() { err = errors.Join(err, j.close()) }()
+	defer func() { err = stateFailed(errors.Join(err, j.close())) }()
 	if j.pruned() {
 		return nil, &NotFoundError{Code: r.code}
 	}

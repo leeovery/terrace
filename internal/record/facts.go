@@ -25,11 +25,11 @@ type Tool struct {
 }
 
 // Facts are the run's facts. Where none are kept, its error wraps
-// ErrNotKept.
+// ErrNotKept, and where the state folder fails, it's a *StateError.
 func (r *Run) Facts() (Facts, error) {
 	b, err := os.ReadFile(r.path(factsFile))
 	if err != nil {
-		return Facts{}, fmt.Errorf("facts of run %s: %w", r.code, notKept(err))
+		return Facts{}, stateFailed(fmt.Errorf("facts of run %s: %w", r.code, notKept(err)))
 	}
 	var f Facts
 	if err := json.Unmarshal(b, &f); err != nil {
@@ -39,17 +39,19 @@ func (r *Run) Facts() (Facts, error) {
 }
 
 // LogFile opens the run's raw log to append to, to hand to the tools as their
-// output: it keeps their bytes as written (10.2.4).
+// output: it keeps their bytes as written (10.2.4). Where the state folder
+// fails, its error is a *StateError.
 func (r *Run) LogFile() (*os.File, error) {
-	return openFile(r.path(logFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE)
+	f, err := openFile(r.path(logFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE)
+	return f, stateFailed(err)
 }
 
 // ReadLog opens the run's raw log to read. Where none is kept, its error
-// wraps ErrNotKept.
+// wraps ErrNotKept, and where the state folder fails, it's a *StateError.
 func (r *Run) ReadLog() (*os.File, error) {
 	f, err := os.Open(r.path(logFile))
 	if err != nil {
-		return nil, fmt.Errorf("log of run %s: %w", r.code, notKept(err))
+		return nil, stateFailed(fmt.Errorf("log of run %s: %w", r.code, notKept(err)))
 	}
 	return f, nil
 }

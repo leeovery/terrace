@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"syscall"
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/seam"
@@ -113,8 +114,8 @@ func (e *RecordedError) Unwrap() error { return e.Err }
 
 // UnreadableError is a run whose record this terrace can't read: one holding
 // a line it doesn't know, most likely a later terrace's, or one whose files
-// are closed to this user. It can't be answered, cancelled or written to
-// here. Dir is the run's folder.
+// the system won't give it, as where they're closed to this user. It can't
+// be answered, cancelled or written to here. Dir is the run's folder.
 type UnreadableError struct {
 	Code seam.Code
 	Dir  string
@@ -135,8 +136,46 @@ func (e *UnreadableError) Denied() bool { return errors.Is(e.Err, fs.ErrPermissi
 
 func (e *UnreadableError) Unwrap() error { return e.Err }
 
-// Kind is errkind.KindVersion.
-func (e *UnreadableError) Kind() errkind.Kind { return errkind.KindVersion }
+// Kind is errkind.KindState where the state folder failed, the record's
+// files closed to this user included, and errkind.KindVersion where the
+// record holds what this terrace doesn't know, most likely a later
+// terrace's writing.
+func (e *UnreadableError) Kind() errkind.Kind {
+	if systemFailed(e.Err) {
+		return errkind.KindState
+	}
+	return errkind.KindVersion
+}
+
+// StateError is terrace's own state folder failing: a file or folder the
+// system won't let it make, open, read, write, rename or sync, as where
+// it's closed to this user or the disk is full.
+type StateError struct {
+	Err error
+}
+
+func (e *StateError) Error() string { return e.Err.Error() }
+
+func (e *StateError) Unwrap() error { return e.Err }
+
+// Kind is errkind.KindState.
+func (e *StateError) Kind() errkind.Kind { return errkind.KindState }
+
+// stateFailed is err as a *StateError where it's the state folder failing,
+// and as it is where it isn't, or already knows its kind.
+func stateFailed(err error) error {
+	if _, kinded := errkind.Of(err); kinded || !systemFailed(err) {
+		return err
+	}
+	return &StateError{Err: err}
+}
+
+// systemFailed reports whether err holds a system call's failure, which the
+// os package wraps in the error of the file operation that made it.
+func systemFailed(err error) bool {
+	_, ok := errors.AsType[syscall.Errno](err)
+	return ok
+}
 
 // ErrAgentReject refuses a reject from the agent: only a person rejects, and
 // the agent cancels instead (5.2.4).

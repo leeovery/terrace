@@ -16,41 +16,49 @@ import (
 
 // PlanFile is the path to save the unit's plan for round to (-out), made
 // empty and readable by the user alone (7.5.3); recording the unit's
-// UnitPlanned keeps it so, however the tool wrote it.
+// UnitPlanned keeps it so, however the tool wrote it. Where the state folder
+// fails, its error is a *StateError.
 func (r *Run) PlanFile(round int, u unit.Path) (string, error) {
 	p := r.planPath(round, u)
-	if err := ensureDir(filepath.Dir(p)); err != nil {
-		return "", fmt.Errorf("make plan file for %s: %w", u, err)
-	}
-	f, err := openFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
-	if err != nil {
-		return "", fmt.Errorf("make plan file for %s: %w", u, err)
-	}
-	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("make plan file for %s: %w", u, err)
+	if err := makePlanFile(p); err != nil {
+		return "", stateFailed(fmt.Errorf("make plan file for %s: %w", u, err))
 	}
 	return p, nil
 }
 
+func makePlanFile(p string) error {
+	if err := ensureDir(filepath.Dir(p)); err != nil {
+		return err
+	}
+	f, err := openFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 // SavePlanJSON keeps the unit's plan JSON for round, its sensitive values
 // masked by the caller, so show works once the plan files are gone (7.5.2).
+// Where the state folder fails, its error is a *StateError.
 func (r *Run) SavePlanJSON(round int, u unit.Path, masked []byte) error {
 	p := r.planJSONPath(round, u)
-	if err := ensureDir(filepath.Dir(p)); err != nil {
-		return fmt.Errorf("keep plan JSON for %s: %w", u, err)
+	err := ensureDir(filepath.Dir(p))
+	if err == nil {
+		err = writeFile(p, masked)
 	}
-	if err := writeFile(p, masked); err != nil {
-		return fmt.Errorf("keep plan JSON for %s: %w", u, err)
+	if err != nil {
+		return stateFailed(fmt.Errorf("keep plan JSON for %s: %w", u, err))
 	}
 	return nil
 }
 
 // PlanJSON is the unit's kept plan JSON for round. Where none is kept, its
-// error wraps ErrNotKept.
+// error wraps ErrNotKept, and where the state folder fails, it's a
+// *StateError.
 func (r *Run) PlanJSON(round int, u unit.Path) ([]byte, error) {
 	b, err := os.ReadFile(r.planJSONPath(round, u))
 	if err != nil {
-		return nil, fmt.Errorf("plan JSON of %s in round %d: %w", u, round, notKept(err))
+		return nil, stateFailed(fmt.Errorf("plan JSON of %s in round %d: %w", u, round, notKept(err)))
 	}
 	return b, nil
 }
