@@ -838,3 +838,20 @@ A cost: agent sessions that run on Linux, such as cloud sessions and dev contain
 - A wrapper set as Terragrunt's tool path, turning `destroy <planfile>` into `apply <planfile>`: it keeps both, but terrace sits between Terragrunt and the tool, tied to how Terragrunt rewrites the command.
 
 A cost: a change made outside terrace while the destroy waits, such as someone running `terragrunt` directly, isn't in what was reviewed.
+
+
+---
+
+## 50. Every unit under a target counts toward its tier policy, excluded or not
+
+**Date:** 2026-11-18 · **Status:** agreed.
+
+**Context.** A run's tiers are settled before it starts (4.1.1). To leave out units that their own exclude blocks skip, terrace predicted Terragrunt's exclusions, re-deriving its exclude logic. The prediction was wrong for runs that need a person: they issue `plan` and then `apply`, and Terragrunt checks an exclude block against each command. Terragrunt's own answer, `find --queue-construct-as <verb>`, is wrong in 1.1.6 for some blocks, such as a literal `if = false`.
+
+**Decision.** Every unit under the target counts toward the run's tier policy, whether or not its exclude block leaves it out. Exclusions come from Terragrunt's own report as the run goes, and the summary lists them with their reasons (2.6.4).
+
+**Why.** It re-derives nothing of Terragrunt's, and errs strict: a policy is never looser than the units under the target.
+
+**Considered.** Predicting exclusions per command, so excluded units don't count: it keeps a copy of Terragrunt's exclude logic in terrace.
+
+A cost: a unit in a `never` tier that its exclude block would leave out still refuses the run, so the target has to be narrowed.
