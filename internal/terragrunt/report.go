@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/unit"
@@ -15,7 +16,7 @@ import (
 // status Terragrunt adds is kept as written.
 type Status string
 
-// The statuses of Terragrunt 1.1.6's report.
+// The statuses of Terragrunt 1.1.6's report, and two of terrace's own.
 const (
 	StatusSucceeded Status = "succeeded"
 	StatusFailed    Status = "failed"
@@ -23,6 +24,14 @@ const (
 	// failed.
 	StatusEarlyExit Status = "early exit"
 	StatusExcluded  Status = "excluded"
+	// StatusErrorIgnored is a unit whose run failed with an error its
+	// errors block ignores, which Terragrunt reports succeeded: it saved
+	// no plan, and applied nothing it can say. Its Cause is the rule
+	// that ignored it.
+	StatusErrorIgnored Status = "error ignored"
+	// StatusNotRun is a unit of the run the report gives no row for:
+	// Terragrunt never said it ran.
+	StatusNotRun Status = "not run"
 )
 
 // Reason is why a unit's run ended as it did, in the words of Terragrunt's
@@ -70,41 +79,78 @@ type reportRow struct {
 }
 
 // ErrUnreadableReport is returned, wrapped, for a report in a shape
-// terrace doesn't know, or naming a unit the run didn't run.
+// terrace doesn't know, naming a unit the run didn't run, or naming one
+// twice.
 var ErrUnreadableReport = errors.New("terragrunt's report unreadable")
 
+// ErrUnreported is returned, wrapped, for a report that gives no row for
+// a unit of the run.
+var ErrUnreported = errors.New("terragrunt's report gives no row for a unit of the run")
+
 // readReport reads the report of a run of units, started in root, into a
-// result each, in the report's order. Terragrunt names a unit by its path
-// from the folder it ran in, and a unit that is that folder by the
+// result each: the report's, in its order, then one StatusNotRun for each
+// unit it gives no row, with ErrUnreported. Terragrunt names a unit by its
+// path from the folder it ran in, and a unit that is that folder by the
 // folder's own name.
 func readReport(data []byte, root string, units []Unit) ([]Result, error) {
 	var rows []reportRow
 	if err := json.Unmarshal(data, &rows); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnreadableReport, err)
 	}
-	results := make([]Result, len(rows))
-	for i, row := range rows {
+	results := make([]Result, 0, len(units))
+	for _, row := range rows {
 		u, err := named(row.Name, root, units)
 		if err != nil {
 			return nil, err
 		}
-		results[i] = Result{Unit: u, Status: row.Result, Started: row.Started, Ended: row.Ended}
-		if row.Reason != nil {
-			results[i].Reason = *row.Reason
+		if slices.ContainsFunc(results, func(r Result) bool { return r.Unit == u }) {
+			return nil, fmt.Errorf("%w: it gives %s twice", ErrUnreadableReport, u)
 		}
-		if row.Cause != nil {
-			results[i].Cause = *row.Cause
-		}
+		results = append(results, row.result(u))
 	}
 	for i, r := range results {
 		if r.Reason == ReasonAncestorError {
 			results[i].Ancestor = ancestor(r.Cause, results)
 		}
 	}
+	return notRun(results, units)
+}
+
+// result is row's result for u: a success with an ignored error is
+// StatusErrorIgnored.
+func (row reportRow) result(u unit.Path) Result {
+	r := Result{Unit: u, Status: row.Result, Started: row.Started, Ended: row.Ended}
+	if row.Reason != nil {
+		r.Reason = *row.Reason
+	}
+	if row.Cause != nil {
+		r.Cause = *row.Cause
+	}
+	if r.Status == StatusSucceeded && r.Reason == ReasonErrorIgnored {
+		r.Status = StatusErrorIgnored
+	}
+	return r
+}
+
+// notRun is results with a StatusNotRun for each of units results has
+// none for, and ErrUnreported where there's one.
+func notRun(results []Result, units []Unit) ([]Result, error) {
+	var missing []string
+	for _, u := range units {
+		if !slices.ContainsFunc(results, func(r Result) bool { return r.Unit == u.Path }) {
+			results = append(results, Result{Unit: u.Path, Status: StatusNotRun})
+			missing = append(missing, u.Path.String())
+		}
+	}
+	if len(missing) > 0 {
+		return results, fmt.Errorf("%w: %s", ErrUnreported, strings.Join(missing, ", "))
+	}
 	return results, nil
 }
 
-// named is the run's unit the report names name.
+// named is the run's unit the report names name. The root's unit is named
+// by the root's folder name, which a unit of that path from the root is
+// named by too: a name that's both is refused, as no row can say which.
 func named(name, root string, units []Unit) (unit.Path, error) {
 	rel := name
 	if filepath.IsAbs(name) {
@@ -117,13 +163,20 @@ func named(name, root string, units []Unit) (unit.Path, error) {
 	in := func(p unit.Path) bool {
 		return slices.ContainsFunc(units, func(u Unit) bool { return u.Path == p })
 	}
+	var match []unit.Path
 	if p, err := unit.ParsePath(filepath.ToSlash(rel)); err == nil && in(p) {
-		return p, nil
+		match = append(match, p)
 	}
 	if in(unit.Root()) && name == filepath.Base(root) {
-		return unit.Root(), nil
+		match = append(match, unit.Root())
 	}
-	return unit.Path{}, fmt.Errorf("%w: it names %q, no unit of the run", ErrUnreadableReport, name)
+	switch len(match) {
+	case 0:
+		return unit.Path{}, fmt.Errorf("%w: it names %q, no unit of the run", ErrUnreadableReport, name)
+	case 1:
+		return match[0], nil
+	}
+	return unit.Path{}, fmt.Errorf("%w: it names %q, both the root's unit and %s", ErrUnreadableReport, name, match[0])
 }
 
 // ancestor is the failed unit an early exit names as its cause, by the

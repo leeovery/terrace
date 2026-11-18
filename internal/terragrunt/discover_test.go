@@ -2,6 +2,7 @@ package terragrunt_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -71,6 +72,11 @@ type discovery struct {
 	gitErr         error
 	// configs are the folders below the root holding a ConfigFile.
 	configs []string
+	// absent leaves the target's folder unmade.
+	absent bool
+	// invalid is what hcl validate says of the units' config, which it
+	// refuses where it's set.
+	invalid runner.Result
 }
 
 // discover runs Discover with Terragrunt answering as d says, in a repo of
@@ -81,21 +87,25 @@ func (d discovery) discover(t *testing.T) ([]terragrunt.Unit, *runnertest.Fake, 
 	top := t.TempDir()
 	root := filepath.Join(top, d.below)
 	for _, dir := range d.configs {
-		config := filepath.Join(root, filepath.FromSlash(dir), repo.ConfigFile)
-		if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(config, nil, 0o600); err != nil {
+		writeEmpty(t, filepath.Join(root, filepath.FromSlash(dir), repo.ConfigFile))
+	}
+	generateIn := filepath.Join(root, filepath.FromSlash(d.target))
+	if !d.absent {
+		if err := os.MkdirAll(generateIn, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	generateIn := filepath.Join(root, filepath.FromSlash(d.target))
 	if d.flags.WithDeps {
 		generateIn = root
 	}
 	fake := runnertest.New()
 	fake.Seed(generateIn, generateArgs, runner.Result{}, nil)
 	fake.Seed(top, strings.TrimSpace(findArgs+" "+d.filters), runner.Result{Stdout: d.out, Stderr: d.stderr}, d.findErr)
+	var invalid error
+	if d.invalid.Stdout != nil {
+		invalid = runnertest.Exit(1)
+	}
+	fake.Seed(root, validateArgs+listedFilters(t, d.out, d.below), d.invalid, invalid)
 	c := terragrunt.Client{Runner: fake, Git: checkouts{top: top, trees: d.trees, modules: d.modules, err: d.gitErr}}
 	got, err := c.Discover(t.Context(), terragrunt.DiscoverInput{
 		Repo:   repo.Repo{Root: root, GitTop: top},
@@ -103,6 +113,51 @@ func (d discovery) discover(t *testing.T) ([]terragrunt.Unit, *runnertest.Fake, 
 		Flags:  d.flags,
 	})
 	return got, fake, top, err
+}
+
+const validateArgs = "terragrunt hcl validate --no-filters-file --non-interactive --no-color --no-tips"
+
+// listedFilters are the --filter arguments, each after a space, that name
+// the units find's out lists from the root, a folder below the top where
+// below names one, each once.
+func listedFilters(t *testing.T, out []byte, below string) string {
+	t.Helper()
+	var entries []struct {
+		Type string `json:"type"`
+		Path string `json:"path"`
+	}
+	if json.Unmarshal(out, &entries) != nil {
+		return "" // a find Discover can't read, which it refuses before validating
+	}
+	var filters []string
+	for _, e := range entries {
+		rel, err := filepath.Rel(filepath.FromSlash(below), filepath.FromSlash(e.Path))
+		if e.Type != "unit" || err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		f := "./" + filepath.ToSlash(rel)
+		if rel == "." {
+			f = "."
+		}
+		if !slices.Contains(filters, f) {
+			filters = append(filters, f)
+		}
+	}
+	if len(filters) == 0 {
+		return ""
+	}
+	return " --filter " + strings.Join(filters, " --filter ")
+}
+
+// writeEmpty writes an empty file at path, and the folders it's in.
+func writeEmpty(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func unitPaths(units []terragrunt.Unit) []unit.Path {
@@ -200,6 +255,7 @@ func TestDiscoverAsksTerragruntForTheFlagsUnits(t *testing.T) {
 			want := []string{
 				filepath.Join(top, tt.generate) + ": " + generateArgs,
 				top + ": " + strings.TrimSpace(findArgs+" "+tt.filters),
+				filepath.Join(top, tt.below) + ": " + validateArgs + " --filter ./acme-prod/production/a",
 			}
 			var ran []string
 			for _, cmd := range fake.Ran() {
@@ -350,8 +406,57 @@ func TestDiscoverRefusesATargetNoFilterNamesAlone(t *testing.T) {
 			if !errors.Is(err, terragrunt.ErrUnfilterable) || len(fake.Ran()) > 1 {
 				t.Errorf("Discover(%q) error = %v, ran %d commands, want ErrUnfilterable before find", target, err, len(fake.Ran()))
 			}
+			wantKind(t, err, errkind.KindConfig)
 		})
 	}
+}
+
+// A target that isn't there holds no unit, and nothing runs to say so.
+func TestDiscoverRefusesATargetThatIsntThere(t *testing.T) {
+	d := discovery{target: "acme-prod/gone", flags: terragrunt.Flags{Affected: true}, absent: true}
+
+	_, fake, _, err := d.discover(t)
+
+	if got, ok := errors.AsType[*terragrunt.NoUnitsError](err); !ok || got.Target.String() != "acme-prod/gone" || got.Affected || len(fake.Ran()) != 0 {
+		t.Errorf("Discover(acme-prod/gone) = %v, ran %v, want a NoUnitsError of it, for no change found, nothing run", err, fake.Ran())
+	}
+	wantKind(t, err, errkind.KindNoUnits)
+}
+
+// A unit whose config Terragrunt can't read is refused before any unit
+// runs, with HCL's own diagnostics and Terragrunt's count of them.
+func TestDiscoverRefusesUnitsWhoseConfigTerragruntCantRead(t *testing.T) {
+	diagnostics, count := readSample(t, "validate/broken.stdout"), readSample(t, "validate/broken.stderr")
+	d := discovery{
+		target:  "scratch",
+		filters: "--filter ./scratch --filter ./scratch/**",
+		out:     []byte(`[{"type": "unit", "path": "scratch/ok"}, {"type": "unit", "path": "scratch/broken"}]`),
+		invalid: runner.Result{Stdout: diagnostics, Stderr: count},
+	}
+
+	got, _, top, err := d.discover(t)
+
+	want := string(diagnostics) + string(count)
+	e, ok := errors.AsType[*terragrunt.Error](err)
+	if !ok || got != nil || e.Dir != top || e.Said != want {
+		t.Errorf("Discover(scratch) = %v, %v, want no units and an error in %s saying %q", got, err, top, want)
+	}
+	wantKind(t, err, errkind.KindConfig)
+}
+
+// Terragrunt's report names the root's own unit by the root's folder name,
+// as it names a unit of that path: a run of both is refused, since no row
+// could say which it's about.
+func TestDiscoverRefusesTheRootsUnitBesideOneNamedAlike(t *testing.T) {
+	d := discovery{target: ".", below: "infra", filters: "--filter ./infra --filter ./infra/**",
+		out: []byte(`[{"type": "unit", "path": "infra"}, {"type": "unit", "path": "infra/infra"}, {"type": "unit", "path": "infra/other"}]`)}
+
+	_, _, _, err := d.discover(t)
+
+	if got, ok := errors.AsType[*terragrunt.NamedAlikeError](err); !ok || got.Unit.String() != "infra" {
+		t.Errorf("Discover(.) of a root called infra and its unit infra = %v, want a NamedAlikeError of infra", err)
+	}
+	wantKind(t, err, errkind.KindConfig)
 }
 
 func TestDiscoverRefusesFindsOutputItCantRead(t *testing.T) {
@@ -382,6 +487,7 @@ func TestDiscoverPassesOnWhatTerragruntSaidOfAFailure(t *testing.T) {
 	if got, ok := errors.AsType[*terragrunt.Error](err); !ok || got.Dir != top || got.Said != stderr {
 		t.Errorf("Discover() error = %v, want a *terragrunt.Error in %s saying %q", err, top, stderr)
 	}
+	wantKind(t, err, errkind.KindConfig)
 }
 
 func TestDiscoverRefusesWithTerragruntMissing(t *testing.T) {
@@ -395,4 +501,5 @@ func TestDiscoverRefusesWithTerragruntMissing(t *testing.T) {
 	if !errors.Is(err, terragrunt.ErrNotInstalled) {
 		t.Errorf("Discover() error = %v, want ErrNotInstalled", err)
 	}
+	wantKind(t, err, errkind.KindVersion)
 }

@@ -10,21 +10,29 @@ import (
 	"time"
 )
 
-// Grace is how long a streamed run's process group has to end after the
-// interrupt its ended context sends, before it's killed.
-const Grace = 30 * time.Second
+// Grace is how long a streamed run has to end after the interrupt its
+// ended context sends, before its process group is killed: long enough for
+// OpenTofu to finish the call it's in and write its state.
+const Grace = 60 * time.Second
+
+// outputGrace is how long a streamed run's output is read once its process
+// has exited: a process it left behind holding the pipes is no reason to
+// wait on.
+const outputGrace = 5 * time.Second
 
 // Output is where a streamed run's output goes as the child writes it. One
 // writer given as both takes both streams through one pipe, in the order
-// the child wrote them.
+// the child wrote them. Each writer is written from os/exec's own
+// goroutine, which nothing else reads the child's output on: a writer that
+// blocks holds the child up.
 type Output struct {
 	Stdout, Stderr io.Writer
 }
 
 // Ending is how a streamed run ended.
 type Ending struct {
-	// Signals are those sent to the run's process group as its context
-	// ended, in order: none, an interrupt, or an interrupt and then a kill.
+	// Signals are those sent to the run as its context ended, in order:
+	// none, an interrupt, or an interrupt and then a kill.
 	Signals []syscall.Signal
 }
 
@@ -34,18 +42,21 @@ func (e Ending) Signalled() bool { return len(e.Signals) > 0 }
 
 // Stream runs cmd in a process group of its own, writing its output to out
 // as it comes, and returns once the run has ended and its output is
-// written. When ctx ends, the group gets an interrupt, then a kill if it
-// hasn't ended within Grace; the run's error then holds ctx's. A run that
-// exits non-zero is an *ExitError.
+// written. When ctx ends, the process cmd started gets an interrupt, which
+// it passes on to its own children, as Terragrunt does, and its whole group
+// a kill if it hasn't ended within Grace; once it has ended, what's left of
+// its group is killed. The run's error then holds ctx's. A run that exits
+// non-zero is an *ExitError.
 func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, error) {
 	if err := ctx.Err(); err != nil {
 		return Ending{}, fmt.Errorf("%s: %w", cmd.Name, err)
 	}
-	c := exec.Command(cmd.Name, cmd.Args...) //nolint:noctx // ctx ends the run through its process group, which exec.CommandContext can't signal
+	c := exec.Command(cmd.Name, cmd.Args...) //nolint:noctx // ctx ends the run through stop, which exec.CommandContext can't do
 	c.Dir = cmd.Dir
-	c.Env = append([]string{}, cmd.Env...)
+	c.Env = cmd.environ()
 	c.Stdout, c.Stderr = out.Stdout, out.Stderr
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.WaitDelay = outputGrace
 	if err := c.Start(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
 			return Ending{}, fmt.Errorf("%s: %w", cmd.Name, ErrNotFound)
@@ -54,7 +65,8 @@ func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, erro
 	}
 	done := make(chan struct{})
 	signals := make(chan []syscall.Signal)
-	go func() { signals <- stop(ctx, processGroup(c.Process.Pid), done, Grace) }()
+	pid := c.Process.Pid
+	go func() { signals <- stop(ctx, process(pid), processGroup(pid), done, Grace) }()
 	err := c.Wait()
 	close(done)
 	ending := Ending{Signals: <-signals}
@@ -70,9 +82,17 @@ func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, erro
 	return ending, fmt.Errorf("run %s: %w", cmd.Name, err)
 }
 
-// signaller signals a group of processes.
+// signaller signals a process, or a group of them.
 type signaller interface {
 	Signal(sig syscall.Signal) error
+}
+
+// process is the process whose id it is.
+type process int
+
+// Signal sends sig to the process alone.
+func (p process) Signal(sig syscall.Signal) error {
+	return syscall.Kill(int(p), sig)
 }
 
 // processGroup is the process group whose leader's id it is.
@@ -83,31 +103,33 @@ func (g processGroup) Signal(sig syscall.Signal) error {
 	return syscall.Kill(-int(g), sig)
 }
 
-// stop waits for done to close, the run having ended. Should ctx end first,
-// it interrupts g, then kills it if done hasn't closed within grace. It
-// returns the signals that reached the group, once done has closed: one a
-// group already gone refuses was never sent.
-func stop(ctx context.Context, g signaller, done <-chan struct{}, grace time.Duration) []syscall.Signal {
+// stop waits for done to close, the run's leader having ended and been
+// reaped. Should ctx end first, it interrupts the leader alone, since one
+// interrupt from it and another from the leader would reach its children
+// twice, and OpenTofu takes a second as a call to stop at once. It kills
+// the group if done hasn't closed within grace, and, once done has closed,
+// kills what's left of the group. It returns the signals that reached the
+// run: one refused by a process already gone was never sent.
+func stop(ctx context.Context, leader, group signaller, done <-chan struct{}, grace time.Duration) []syscall.Signal {
 	select {
 	case <-done:
 		return nil
 	case <-ctx.Done():
 	}
 	var sent []syscall.Signal
-	send := func(sig syscall.Signal) {
-		if g.Signal(sig) == nil {
-			sent = append(sent, sig)
-		}
+	if leader.Signal(syscall.SIGINT) == nil {
+		sent = append(sent, syscall.SIGINT)
 	}
-	send(syscall.SIGINT)
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
 	case <-done:
-		return sent
 	case <-timer.C:
+		if group.Signal(syscall.SIGKILL) == nil {
+			sent = append(sent, syscall.SIGKILL)
+		}
+		<-done
 	}
-	send(syscall.SIGKILL)
-	<-done
+	_ = group.Signal(syscall.SIGKILL) // a group with nothing left refuses it, as it should
 	return sent
 }

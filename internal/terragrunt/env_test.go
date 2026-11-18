@@ -38,23 +38,30 @@ func TestCleanEnvironment(t *testing.T) {
 			wantRemoved: []string{"TERRAGRUNT_PARALLELISM", "TG_FILTER", "TG_NON_INTERACTIVE", "TG_OUT_DIR", "TG_QUEUE_INCLUDE_DIR"},
 		},
 		{
-			name: "takes the tool's variables that break parallel runs or change what it runs",
+			name: "takes the tool's variables that break parallel runs, change what it runs, or log",
 			environ: []string{
 				"TF_PLUGIN_CACHE_DIR=/cache", "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=1", "TF_DATA_DIR=/data",
 				"TF_WORKSPACE=other", "TF_CLI_ARGS=-lock=false", "TF_CLI_ARGS_apply=-auto-approve",
-				"TF_VAR_region=eu-west-1", "TF_LOG=info", "TF_IN_AUTOMATION=1",
+				"TF_REATTACH_PROVIDERS={}", "TF_CLI_CONFIG_FILE=/rc", "TF_LOG=info", "TF_LOG_PATH=/log", "TF_LOG_PROVIDER=trace",
+				"TF_VAR_region=eu-west-1", "TF_IN_AUTOMATION=1",
 			},
-			wantVars: []string{"TF_VAR_region=eu-west-1", "TF_LOG=info", "TF_IN_AUTOMATION=1"},
+			wantVars: []string{"TF_VAR_region=eu-west-1", "TF_IN_AUTOMATION=1"},
 			wantRemoved: []string{
-				"TF_CLI_ARGS", "TF_CLI_ARGS_apply", "TF_DATA_DIR", "TF_PLUGIN_CACHE_DIR",
-				"TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE", "TF_WORKSPACE",
+				"TF_CLI_ARGS", "TF_CLI_ARGS_apply", "TF_CLI_CONFIG_FILE", "TF_DATA_DIR", "TF_LOG", "TF_LOG_PATH", "TF_LOG_PROVIDER",
+				"TF_PLUGIN_CACHE_DIR", "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE", "TF_REATTACH_PROVIDERS", "TF_WORKSPACE",
 			},
 		},
 		{
-			name:        "takes the git variables that point at another repo",
-			environ:     []string{"GIT_DIR=/other/.git", "GIT_WORK_TREE=/other", "GIT_INDEX_FILE=/i", "GIT_SSH_COMMAND=ssh -i k"},
-			wantVars:    []string{"GIT_SSH_COMMAND=ssh -i k"},
-			wantRemoved: []string{"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"},
+			name: "takes the git variables that point at another repo or give it config",
+			environ: []string{
+				"GIT_DIR=/other/.git", "GIT_WORK_TREE=/other", "GIT_INDEX_FILE=/i", "GIT_SSH_COMMAND=ssh -i k",
+				"GIT_CONFIG_PARAMETERS='core.worktree'='/other'", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.worktree", "GIT_CONFIG_VALUE_0=/other",
+			},
+			wantVars: []string{"GIT_SSH_COMMAND=ssh -i k"},
+			wantRemoved: []string{
+				"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_VALUE_0",
+				"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE",
+			},
 		},
 		{
 			name:     "keeps the proxy and CA variables",

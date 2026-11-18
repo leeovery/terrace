@@ -11,16 +11,18 @@ import (
 // FuzzNames holds the property names exist for: no two units of a run read
 // as one, and none reads as nothing. Each name, with the header, is its
 // unit's path from the naming folder: the header's folders in its depths'
-// order, the name's in the rest.
+// order, the name's in the rest; from above the root, the root's own
+// folder name first.
 func FuzzNames(f *testing.F) {
-	f.Add("acme-prod/production", "acme-prod/production/api/eu-west-1/database\nacme-prod/production/web/eu-west-1/cdn")
-	f.Add("acme-prod", "acme-prod/production/api/eu-west-1/database\nacme-prod/production/api/eu-west-1/service")
-	f.Add("a/x", "a/x\na/x/x")
-	f.Add("a", "a/b\na/b/c\nd/e")
-	f.Add(".", ".\nx")
-	f.Fuzz(func(t *testing.T, target, list string) {
+	f.Add("infra", "acme-prod/production", "acme-prod/production/api/eu-west-1/database\nacme-prod/production/web/eu-west-1/cdn")
+	f.Add("infra", "acme-prod", "acme-prod/production/api/eu-west-1/database\nacme-prod/production/api/eu-west-1/service")
+	f.Add("infra", "a/x", "a/x\na/x/x")
+	f.Add("infra", "a", "a/b\na/b/c\nd/e")
+	f.Add("infra", ".", ".\nx")
+	f.Add("x", ".", ".\nx\nx/x")
+	f.Fuzz(func(t *testing.T, rootName, target, list string) {
 		tp, err := unit.ParsePath(target)
-		if err != nil {
+		if err != nil || rootName == "" || rootName == "." || rootName == ".." || strings.Contains(rootName, "/") {
 			return
 		}
 		var units []unit.Path
@@ -32,7 +34,7 @@ func FuzzNames(f *testing.F) {
 			units = append(units, p)
 		}
 
-		got := unit.Names(tp, units)
+		got := unit.Names(rootName, tp, units)
 
 		seen := map[string]unit.Path{}
 		for i, name := range got.Names {
@@ -44,6 +46,9 @@ func FuzzNames(f *testing.F) {
 			}
 			seen[name] = units[i]
 			rel := fromFolder(got.From, units[i])
+			if got.AboveRoot {
+				rel = append([]string{rootName}, rel...)
+			}
 			if len(rel) == 0 {
 				continue
 			}

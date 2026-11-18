@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/testguard"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -43,6 +44,14 @@ func mustPath(t *testing.T, s string) unit.Path {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// wantKind fails the test where err's kind isn't want.
+func wantKind(t *testing.T, err error, want errkind.Kind) {
+	t.Helper()
+	if got, _ := errkind.Of(err); got != want {
+		t.Errorf("error %v is of kind %q, want %q", err, got, want)
+	}
 }
 
 func mustPaths(t *testing.T, ss ...string) []unit.Path {

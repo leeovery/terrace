@@ -28,6 +28,10 @@ type Naming struct {
 	// From is the folder the names are read from: the run's target, or
 	// the folder its units share where one is outside the target.
 	From Path
+	// AboveRoot reports whether the names are read from the folder above
+	// the root, From, as where the root is a unit beside others: each name
+	// then begins with the root's own folder name.
+	AboveRoot bool
 	// Header are the folders every unit sits in at the same depth below
 	// From, taken out of each name and named once, in depth order.
 	Header []string
@@ -36,32 +40,39 @@ type Naming struct {
 }
 
 // Names names units, each at or below target unless a dependency brings it
-// in from outside: a unit's name is its path from the run's target, less
-// any folder every unit shares at the same depth, which the header names
-// once. A unit outside the target names every unit from the folder they
-// share instead. A name keeps at least its unit's own folder: a unit that
-// is the folder names are read from is named by its own folder's name, and
-// beside units inside it, names are read from the folder above, so no two
-// names are one.
-func Names(target Path, units []Path) Naming {
-	from := target
-	if slices.ContainsFunc(units, func(u Path) bool { _, ok := below(from, u); return !ok }) {
-		from = Shared(units)
+// in from outside, in a repo whose root's own folder is called rootName: a
+// unit's name is its path from the run's target, less any folder every
+// unit shares at the same depth, which the header names once. A unit
+// outside the target names every unit from the folder they share instead.
+// A name keeps at least its unit's own folder: a unit that is the folder
+// names are read from is named by its own folder's name, the root's by
+// rootName, and beside units inside it, names are read from the folder
+// above, so no two names are one.
+func Names(rootName string, target Path, units []Path) Naming {
+	n := Naming{From: target, Names: make([]string, len(units))}
+	if slices.ContainsFunc(units, func(u Path) bool { _, ok := below(n.From, u); return !ok }) {
+		n.From = Shared(units)
 	}
-	if parent, ok := from.Parent(); ok && len(units) > 1 && slices.Contains(units, from) {
-		from = parent
+	if len(units) > 1 && slices.Contains(units, n.From) {
+		if parent, ok := n.From.Parent(); ok {
+			n.From = parent
+		} else {
+			n.AboveRoot = true
+		}
 	}
 	rels := make([][]string, len(units))
 	for i, u := range units {
-		rels[i], _ = below(from, u)
+		rels[i], _ = below(n.From, u)
+		if n.AboveRoot {
+			rels[i] = append([]string{rootName}, rels[i]...)
+		}
 	}
 	shared := sharedDepths(rels)
-	n := Naming{From: from, Names: make([]string, len(units))}
 	for _, depth := range shared {
 		n.Header = append(n.Header, rels[0][depth])
 	}
 	for i, rel := range rels {
-		n.Names[i] = name(units[i], rel, shared)
+		n.Names[i] = name(units[i], rel, shared, rootName)
 	}
 	return n
 }
@@ -82,9 +93,12 @@ func sharedDepths(rels [][]string) []int {
 }
 
 // name is u's name from rel, its path below the naming folder, less the
-// shared depths.
-func name(u Path, rel []string, shared []int) string {
+// shared depths, in a repo whose root's folder is called rootName.
+func name(u Path, rel []string, shared []int, rootName string) string {
 	if len(rel) == 0 {
+		if u.IsRoot() {
+			return rootName
+		}
 		return u.Base()
 	}
 	var kept []string

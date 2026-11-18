@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
 
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Tool is a tool whose version terrace checks. It's Terragrunt, or the one
@@ -61,13 +63,11 @@ func (v Version) String() string { return strings.TrimPrefix(v.v, "v") }
 // pre-release before its release.
 func (v Version) Before(w Version) bool { return semver.Compare(v.v, w.v) < 0 }
 
-// Versions are the tools a run uses, as they report themselves, for the
-// run's record (spec 4.1.8).
-type Versions struct {
-	Terragrunt Version
-	// Tool is the OpenTofu or Terraform Terragrunt runs, at ToolVersion.
-	Tool        Tool
-	ToolVersion Version
+// ToolVersion is the OpenTofu or Terraform a unit runs, at its version, as
+// it reports itself, for the run's record (spec 4.1.8).
+type ToolVersion struct {
+	Tool    Tool
+	Version Version
 }
 
 // VersionError refuses a run whose tools terrace can't run: one below its
@@ -78,6 +78,9 @@ type VersionError struct {
 	// isn't there.
 	Found   string
 	Minimum Version
+	// Unit is the unit that runs the tool, where it's a unit's; the zero
+	// Path for Terragrunt.
+	Unit unit.Path
 }
 
 // Error is the error on one line, for a log; the CLI words it for people.
@@ -85,6 +88,9 @@ func (e *VersionError) Error() string {
 	tool := string(e.Tool)
 	if tool == "" {
 		tool = "OpenTofu or Terraform"
+	}
+	if !e.Unit.IsZero() {
+		tool += " of unit " + e.Unit.String()
 	}
 	if e.Found == "" {
 		return fmt.Sprintf("%s not found; terrace needs %s or later", tool, e.Minimum)
@@ -95,56 +101,80 @@ func (e *VersionError) Error() string {
 // Kind is errkind.KindVersion.
 func (e *VersionError) Kind() errkind.Kind { return errkind.KindVersion }
 
-// Versions are the versions of the Terragrunt on the PATH and of the
-// OpenTofu or Terraform it runs from dir. A tool below its minimum, one
-// whose version can't be read, or one not found is a *VersionError (spec
-// 1.3.3, 1.3.4).
-func (c Client) Versions(ctx context.Context, dir string) (Versions, error) {
+// TerragruntVersion is the version of the Terragrunt on the PATH, run in
+// dir, before Terragrunt runs anything else (spec 4.1.1). One below its
+// minimum, one whose version can't be read, or none is a *VersionError
+// (spec 1.3.3, 1.3.4).
+func (c Client) TerragruntVersion(ctx context.Context, dir string) (Version, error) {
 	env := CleanEnvironment(c.Environ, "").Vars
 	out, err := c.run(ctx, call{Dir: dir, Env: env, Args: []string{"--version"}})
 	if errors.Is(err, ErrNotInstalled) {
-		return Versions{}, &VersionError{Tool: ToolTerragrunt, Minimum: ToolTerragrunt.Minimum()}
+		return Version{}, &VersionError{Tool: ToolTerragrunt, Minimum: ToolTerragrunt.Minimum()}
 	}
 	if err != nil {
-		return Versions{}, fmt.Errorf("terragrunt's version: %w", err)
+		return Version{}, fmt.Errorf("terragrunt's version: %w", err)
 	}
-	tg, err := checked(ToolTerragrunt, strings.TrimPrefix(firstLine(out), "terragrunt version "))
+	return checked(ToolTerragrunt, strings.TrimPrefix(firstLine(out), "terragrunt version "), unit.Path{})
+}
+
+// ToolVersions are the OpenTofu or Terraform each of units runs, from the
+// repo's root, as each reports itself: a tool below its minimum, or one
+// whose version can't be read, is a *VersionError (spec 1.3.3, 1.3.4,
+// 4.1.8). A tool Terragrunt can't find is an *Error of kind version naming
+// the unit, in Terragrunt's own words.
+//
+// Each unit runs its tool's version command alone, its dependencies'
+// outputs unread, so it changes nothing and needs no credentials: reading
+// none rests on Terragrunt 1.1.6's optional-dependency-outputs experiment.
+func (c Client) ToolVersions(ctx context.Context, root string, units []Unit) (map[unit.Path]ToolVersion, error) {
+	filters, err := runFilters(paths(units))
 	if err != nil {
-		return Versions{}, err
+		return nil, err
 	}
-	out, err = c.run(ctx, call{Dir: dir, Env: env, Args: toolVersionArgs()})
-	if errors.Is(err, ErrToolNotFound) {
-		return Versions{}, &VersionError{Minimum: Tool("").Minimum()}
+	out, err := c.run(ctx, call{Dir: root, Env: CleanEnvironment(c.Environ, "").Vars, Args: slices.Concat([]string{
+		"run", "--all", "--no-filters-file", "--non-interactive", "--no-color",
+		"--log-format", "json", "--log-show-abs-paths", "--no-stack-generate",
+		"--experiment", "optional-dependency-outputs", "--no-dependency-outputs",
+	}, filters, []string{"--", "version"})})
+	r := logReader{Root: root, Units: paths(units)}
+	if e, ok := errors.AsType[*Error](err); ok {
+		if said := r.failures([]byte(e.Said)); said != "" {
+			e.Said = said
+		}
 	}
 	if err != nil {
-		return Versions{}, fmt.Errorf("the version of the tool terragrunt runs: %w", err)
+		return nil, fmt.Errorf("the units' tools' versions: %w", err)
 	}
-	line := firstLine(out)
+	said := r.firstOutput(out)
+	versions := map[unit.Path]ToolVersion{}
+	for _, u := range units {
+		v, err := toolVersion(said[u.Path], u.Path)
+		if err != nil {
+			return nil, err
+		}
+		versions[u.Path] = v
+	}
+	return versions, nil
+}
+
+// toolVersion reads line, the first a unit's version command printed, as
+// OpenTofu or Terraform names itself and its version, checked.
+func toolVersion(line string, u unit.Path) (ToolVersion, error) {
 	name, found, _ := strings.Cut(line, " ")
 	tool := Tool(name)
 	if tool != ToolOpenTofu && tool != ToolTerraform {
-		return Versions{}, &VersionError{Found: line, Minimum: Tool("").Minimum()}
+		return ToolVersion{}, &VersionError{Found: line, Minimum: Tool("").Minimum(), Unit: u}
 	}
-	v, err := checked(tool, found)
-	if err != nil {
-		return Versions{}, err
-	}
-	return Versions{Terragrunt: tg, Tool: tool, ToolVersion: v}, nil
+	v, err := checked(tool, found, u)
+	return ToolVersion{Tool: tool, Version: v}, err
 }
 
-// toolVersionArgs ask Terragrunt for the version of the OpenTofu or
-// Terraform it runs, as it runs it: its version command's first line names
-// which it is, as -json's doesn't.
-func toolVersionArgs() []string {
-	return []string{"--no-color", "--log-level", "error", "run", "--no-filters-file", "--", "version"}
-}
-
-// checked is found, the version tool printed, refused where it can't be
-// read or is below tool's minimum.
-func checked(tool Tool, found string) (Version, error) {
+// checked is found, the version tool printed for u, refused where it can't
+// be read or is below tool's minimum.
+func checked(tool Tool, found string, u unit.Path) (Version, error) {
 	v, err := ParseVersion(found)
 	if err != nil || v.Before(tool.Minimum()) {
-		return Version{}, &VersionError{Tool: tool, Found: found, Minimum: tool.Minimum()}
+		return Version{}, &VersionError{Tool: tool, Found: found, Minimum: tool.Minimum(), Unit: u}
 	}
 	return v, nil
 }

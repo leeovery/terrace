@@ -27,23 +27,31 @@ func passedTerragrunt() []string {
 
 // removedTools are the OpenTofu and Terraform variables a run never gets:
 // those that break parallel runs, and those that change what a command runs
-// against or with. Every TF_CLI_ARGS_<command> is one too, which
-// removedTool matches.
+// against or with, the providers it runs, or the config it reads.
 func removedTools() []string {
 	return []string{
 		"TF_PLUGIN_CACHE_DIR", "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE", "TF_DATA_DIR",
-		"TF_WORKSPACE", "TF_CLI_ARGS",
+		"TF_WORKSPACE", "TF_CLI_ARGS", "TF_REATTACH_PROVIDERS", "TF_CLI_CONFIG_FILE",
 	}
 }
 
 // removedGit are the git variables that point git at another repo, its
-// files or its folders.
+// files or its folders, or give it config of their own.
 func removedGit() []string {
 	return []string{
 		"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
 		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 		"GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_NAMESPACE",
+		"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
 	}
+}
+
+// removedPrefixes begin the names of the rest a run never gets: every
+// TF_CLI_ARGS_<command>; every TF_LOG variable, which writes the tool's own
+// debugging among its diagnostics or to a file of its own; and git's
+// numbered config, GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>.
+func removedPrefixes() []string {
+	return []string{"TF_CLI_ARGS_", "TF_LOG", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
 }
 
 // CleanEnvironment is a run's environment, cleaned from environ, terrace's
@@ -76,8 +84,7 @@ func removed(name string, profile config.ProfileName) bool {
 		return profile != ""
 	case strings.HasPrefix(name, "TG_"), strings.HasPrefix(name, "TERRAGRUNT_"):
 		return !slices.Contains(passedTerragrunt(), name)
-	case strings.HasPrefix(name, "TF_CLI_ARGS_"):
-		return true
 	}
-	return slices.Contains(removedTools(), name) || slices.Contains(removedGit(), name)
+	return slices.Contains(removedTools(), name) || slices.Contains(removedGit(), name) ||
+		slices.ContainsFunc(removedPrefixes(), func(prefix string) bool { return strings.HasPrefix(name, prefix) })
 }

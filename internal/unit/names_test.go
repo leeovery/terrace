@@ -82,7 +82,7 @@ func TestNamesTakeOutTheFoldersEveryUnitShares(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			target := paths(t, tt.target)[0]
 
-			got := unit.Names(target, paths(t, tt.units...))
+			got := unit.Names("infra", target, paths(t, tt.units...))
 
 			if !slices.Equal(got.Names, tt.wantNames) || !slices.Equal(got.Header, tt.wantHeader) {
 				t.Errorf("Names(%s, %q) = %q with header %q, want %q with header %q",
@@ -104,7 +104,7 @@ func TestNamesReadFromTheSharedFolderWhereADependencyIsOutsideTheTarget(t *testi
 		"acme-prod/production/api/eu-west-1/database",
 	)
 
-	got := unit.Names(target, units)
+	got := unit.Names("infra", target, units)
 
 	if want := paths(t, "acme-prod/production")[0]; got.From != want {
 		t.Errorf("Names(%s, %q) read names from %s, want %s", target, units, got.From, want)
@@ -114,6 +114,33 @@ func TestNamesReadFromTheSharedFolderWhereADependencyIsOutsideTheTarget(t *testi
 	}
 	if want := []string{"eu-west-1"}; !slices.Equal(got.Header, want) {
 		t.Errorf("Names(%s, %q) header = %q, want %q", target, units, got.Header, want)
+	}
+}
+
+// The root's own unit is named for the root's folder, never "."; beside
+// others, every name is read from the folder above the root, so a unit
+// inside it of the root's own name is named apart.
+func TestNamesNameTheRootsUnitForItsFolder(t *testing.T) {
+	tests := []struct {
+		name      string
+		units     []string
+		wantNames []string
+		wantAbove bool
+	}{
+		{"alone", []string{"."}, []string{"infra"}, false},
+		{"beside units inside it", []string{".", "acme-prod/a"}, []string{"infra", "infra/acme-prod/a"}, true},
+		{"beside a unit of the root's own name", []string{".", "infra"}, []string{"infra", "infra/infra"}, true},
+		{"absent, names read from the root", []string{"infra", "acme-prod/a"}, []string{"infra", "acme-prod/a"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := unit.Names("infra", unit.Root(), paths(t, tt.units...))
+
+			if !slices.Equal(got.Names, tt.wantNames) || got.AboveRoot != tt.wantAbove || !got.From.IsRoot() || got.Header != nil {
+				t.Errorf("Names(infra, ., %q) = %q from %s, above the root %v, header %q; want %q, above the root %v, no header",
+					tt.units, got.Names, got.From, got.AboveRoot, got.Header, tt.wantNames, tt.wantAbove)
+			}
+		})
 	}
 }
 

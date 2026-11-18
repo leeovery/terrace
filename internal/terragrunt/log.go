@@ -87,12 +87,55 @@ type logReader struct {
 	Units []unit.Path
 }
 
-// events reads line, without its newline: an event per line of its
-// message. A line that isn't the log's JSON is one EventText.
-func (r logReader) events(line []byte) []Event {
+// message is one line of the log, read: its event, and its message whole,
+// as Terragrunt logged it.
+type message struct {
+	Event
+	msg string
+}
+
+// events are m's events, one for each line of its message: a message
+// ending in a newline ends with its last line.
+func (m message) events() []Event { return m.lines(m.msg) }
+
+// failure reports whether m is Terragrunt's own error about the run, not
+// one unit of it.
+func (m message) failure() bool {
+	return m.Kind == EventLog && m.Level == LevelError && m.Unit.IsZero()
+}
+
+// failures are what out's lines of Terragrunt's own errors about the run
+// say, a message a line.
+func (r logReader) failures(out []byte) string {
+	var said []string
+	for line := range bytes.Lines(out) {
+		if m := r.read(bytes.TrimSuffix(line, []byte("\n"))); m.failure() {
+			said = append(said, m.msg)
+		}
+	}
+	return strings.Join(said, "\n")
+}
+
+// firstOutput is the first line each unit's tool wrote to its stdout, of
+// out's lines.
+func (r logReader) firstOutput(out []byte) map[unit.Path]string {
+	first := map[unit.Path]string{}
+	for line := range bytes.Lines(out) {
+		for _, e := range r.read(bytes.TrimSuffix(line, []byte("\n"))).events() {
+			if _, ok := first[e.Unit]; e.Kind == EventOutput && !ok {
+				first[e.Unit] = e.Text
+			}
+		}
+	}
+	return first
+}
+
+// read reads line, without its newline. A line that isn't the log's JSON
+// is an EventText.
+func (r logReader) read(line []byte) message {
 	var l logLine
 	if !bytes.HasPrefix(line, []byte("{")) || json.Unmarshal(line, &l) != nil {
-		return []Event{{Kind: EventText, Text: string(line)}}
+		return message{Kind: EventText, msg: string(line)}
 	}
 	e := Event{Kind: EventLog, Unit: r.unitAt(l.WorkingDir), Level: l.Level}
 	if len(l.Args) > 0 {
@@ -113,7 +156,7 @@ func (r logReader) events(line []byte) []Event {
 		}
 	case LevelTrace, LevelDebug, LevelInfo, LevelError:
 	}
-	return e.lines(l.Msg)
+	return message{Event: e, msg: l.Msg}
 }
 
 // lines is e once for each line of msg, a message ending in a newline

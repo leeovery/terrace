@@ -45,7 +45,7 @@ func seedSample(f *testing.F, name string) []byte {
 }
 
 func FuzzLogLine(f *testing.F) {
-	for _, name := range []string{"plan/production.log", "apply/production-fail.log", "plan/broken.log"} {
+	for _, name := range []string{"plan/production.log", "apply/production-fail.log", "plan/broken.log", "plan/no-outputs.log"} {
 		for line := range strings.Lines(string(seedSample(f, name))) {
 			f.Add(strings.TrimSuffix(line, "\n"))
 		}
@@ -55,10 +55,18 @@ func FuzzLogLine(f *testing.F) {
 		if strings.Contains(line, "\n") {
 			return // the log is read a line at a time
 		}
-		events := r.events([]byte(line))
+		m := r.read([]byte(line))
+		events := m.events()
 
 		if len(events) == 0 {
 			t.Fatalf("events(%q) = none, want one at least", line)
+		}
+		var texts []string
+		for _, e := range events {
+			texts = append(texts, e.Text)
+		}
+		if got := strings.Join(texts, "\n"); got != strings.TrimSuffix(m.msg, "\n") {
+			t.Errorf("events(%q) read %q, want its message %q a line each", line, got, m.msg)
 		}
 		for _, e := range events {
 			if strings.Contains(e.Text, "\n") {
@@ -80,7 +88,7 @@ func FuzzLogLine(f *testing.F) {
 }
 
 func FuzzReport(f *testing.F) {
-	for _, name := range []string{"plan/production.report.json", "apply/production-fail.report.json", "plan/broken.report.json"} {
+	for _, name := range []string{"plan/production.report.json", "apply/production-fail.report.json", "plan/broken.report.json", "plan/ignored.report.json", "plan/no-outputs.report.json"} {
 		f.Add(seedSample(f, name))
 	}
 	units := fuzzUnits(f)

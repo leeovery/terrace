@@ -5,6 +5,19 @@
 // what Terragrunt reports: its JSON log as events naming their units, and
 // its report as a result per unit.
 //
+// Terragrunt's version is checked before it runs anything else; each
+// unit's OpenTofu or Terraform once discovery has found the units, by
+// running each unit's version command alone, its dependencies' outputs
+// unread, which rests on Terragrunt 1.1.6's optional-dependency-outputs
+// experiment.
+//
+// Discovery is Terragrunt's own: its find lists the units, with the
+// checkouts git knows of below the root, linked worktrees and submodules,
+// left out by a negated filter each, and --affected read from git by
+// --filter-affected's own filter, the changes between main and HEAD. Its
+// hcl validate then refuses a config it can't read before any unit runs,
+// with HCL's own diagnostics, for some 100ms a discovery.
+//
 // Every run starts in the repo's root and names its units with a --filter
 // each, so it runs exactly the units discovery found, and Terragrunt lays
 // out the plans it saves by their paths from the root: with --out-dir, one
@@ -13,8 +26,16 @@
 // unit outside its folder by a path that climbs out of the plans' folder.
 //
 // Terragrunt 1.1.6 applies saved plans in dependency order whatever they
-// hold, dependencies first, so a saved destroy plan across dependent units
-// is applied in the opposite order to a destroy's.
+// hold, dependencies first, so a destroy never applies saved plans
+// (decision 49): its plan, run with -destroy, is the summary a person
+// approves, its JSON kept and its plan files gone, and once approved the
+// destroy runs with no plan phase, dependents first.
+//
+// A unit's mock outputs are read from the warning Terragrunt logs as it
+// returns them. A dependency set to skip_outputs logs the same warning, so
+// it reads as a mock read too. A dependency whose
+// mock_outputs_merge_strategy_with_state merges mock outputs into real
+// ones logs nothing at all, so that read goes unseen.
 //
 // A run's environment is terrace's own, cleaned (spec 6.2):
 //   - where the tier names a profile, the stray credential variables
@@ -28,9 +49,11 @@
 //     and TF_DATA_DIR, which would put every unit's working data in one
 //     folder
 //   - the variables that change what OpenTofu or Terraform runs against or
-//     with go: TF_WORKSPACE, TF_CLI_ARGS and every TF_CLI_ARGS_<command>
-//   - the variables that point git at another repo go, since Terragrunt
-//     reads the repo's root and its changes through git
+//     with go: TF_WORKSPACE, TF_CLI_ARGS and every TF_CLI_ARGS_<command>,
+//     TF_REATTACH_PROVIDERS and TF_CLI_CONFIG_FILE; and every TF_LOG
+//     variable, whose debugging would read as the tool's diagnostics
+//   - the variables that point git at another repo or give it config go,
+//     since Terragrunt reads the repo's root and its changes through git
 //   - the proxy and CA variables stay, as everything else does: providers'
 //     own credentials, TF_VAR_ inputs, and what a config reads with get_env
 package terragrunt
@@ -42,6 +65,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
 )
 
@@ -109,6 +133,16 @@ func (e *Error) Unwrap() []error {
 	return []error{e.class, e.Err}
 }
 
+// Kind is errkind.KindVersion where Terragrunt, or the tool it runs, isn't
+// there; else errkind.KindConfig, since what Terragrunt fails on, as a find
+// or a stack's generation that fails, is the estate's config.
+func (e *Error) Kind() errkind.Kind {
+	if errors.Is(e.class, ErrNotInstalled) || errors.Is(e.class, ErrToolNotFound) {
+		return errkind.KindVersion
+	}
+	return errkind.KindConfig
+}
+
 // call is one whole Terragrunt call, in dir, with env.
 type call struct {
 	Dir  string
@@ -116,12 +150,12 @@ type call struct {
 	Args []string
 }
 
-// run is every whole Terragrunt call: it returns stdout, or the failure
-// read.
+// run is every whole Terragrunt call: it returns stdout, and the failure
+// read where it fails.
 func (c Client) run(ctx context.Context, in call) ([]byte, error) {
 	res, err := c.Runner.Run(ctx, runner.Command{Dir: in.Dir, Env: in.Env, Name: binary, Args: in.Args})
 	if err != nil {
-		return nil, failed(in, res.Stderr, err)
+		return res.Stdout, failed(in, res.Stderr, err)
 	}
 	return res.Stdout, nil
 }

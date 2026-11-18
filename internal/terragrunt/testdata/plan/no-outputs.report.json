@@ -1,0 +1,14 @@
+[
+  {
+    "Started": "2026-11-18T17:39:58.403079Z",
+    "Ended": "2026-11-18T17:39:58.403647Z",
+    "Reason": "run error",
+    "Cause": "resolving dependency \"a\" outputs: /private/tmp/terrace-demo/home/infra/scratch/a/terragrunt.hcl is a dependency of /private/tmp/terrace-demo/home/infra/scratch/b/terragrunt.hcl but detected no outputs. Either the target module has not been applied yet, or the module has no outputs.\n\nIf this dependency is accessed before the outputs are ready (which can happen during the planning phase of an unapplied stack), consider using mock_outputs:\n\ndependency \"a\" {\n    config_path = \"../a\"\n\n    mock_outputs = {\n        a_output = \"mock-a-output\"\n    }\n}\n\nFor more info, see:\nhttps://docs.terragrunt.com/features/stacks/#unapplied-dependency-and-mock-outputs\n\nIf you do not require outputs from your dependency, consider using the dependencies block instead:\nhttps://docs.terragrunt.com/reference/config-blocks-and-attributes/#dependencies\n\n/private/tmp/terrace-demo/home/infra/scratch/b/terragrunt.hcl:4,16-26: Unknown variable; There is no variable named \"dependency\".",
+    "Name": "scratch/b",
+    "Result": "failed",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

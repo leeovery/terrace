@@ -1,3 +1,2 @@
-15:38:11.795 ERROR  Failed to execute "terrace-no-such-tofu version -no-color" in /private/tmp/terrace-demo/home/infra
-
-exec: "terrace-no-such-tofu": executable file not found in $PATH
+{"time":"2026-11-18UTC17:31:55Z", "level":"info", "msg":"TIP (debugging-docs): For help troubleshooting errors, visit https://docs.terragrunt.com/troubleshooting/debugging"}
+{"time":"2026-11-18UTC17:31:55Z", "level":"error", "msg":"failed to populate Terraform version for unit acme-prod/production/platform/eu-west-1/vpc: Failed to execute \"terrace-no-such-tofu -version\" in /private/tmp/terrace-demo/home/infra/acme-prod/production/platform/eu-west-1/vpc\n\nexec: \"terrace-no-such-tofu\": executable file not found in $PATH"}

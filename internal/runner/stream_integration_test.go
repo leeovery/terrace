@@ -89,34 +89,58 @@ func TestStreamReportsTheExitCode(t *testing.T) {
 	}
 }
 
-// The child's own child prints its pid and waits, ignoring nothing. Ending
-// the context interrupts the whole group, so both die at once, long before
-// the kill that would follow the grace.
-func TestStreamInterruptsTheWholeGroupAsItsContextEnds(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	cmd := runner.Command{
-		Name: "sh",
-		Args: []string{"-c", `sh -c 'echo $$; exec sleep 600'`},
+// The child forks a child of its own, which prints its pid and waits, then
+// waits for it: a shell's background job ignores the interrupt, as a child
+// that traps it does. Ending the context interrupts the child alone, which
+// ends; what it left of its group is killed once it has, long before the
+// grace is over.
+func TestStreamEndsTheWholeGroupAsItsContextEnds(t *testing.T) {
+	tests := []struct {
+		name       string
+		grandchild string
+	}{
+		{"a background job", `echo $$; exec sleep 600`},
+		{"one trapping the interrupt", `trap "" INT; echo $$; exec sleep 600`},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cmd := runner.Command{Name: "sh", Args: []string{"-c", `echo $$; sh -c "$1" & wait`, "sh", tt.grandchild}}
 
-	s := startStream(ctx, cmd)
+			s := startStream(ctx, cmd)
+			child, grandchild := s.pid(t), s.pid(t)
+			if child == grandchild {
+				t.Fatalf("Stream(%s): the child and its child are both %d, want two processes", cmd, child)
+			}
+			started := time.Now()
+			cancel()
+			s.rest()
+
+			if took := time.Since(started); took >= runner.Grace/2 {
+				t.Errorf("Stream(%s) took %v to end, want it ended without waiting out the grace", cmd, took)
+			}
+			if want := []syscall.Signal{syscall.SIGINT}; !slices.Equal(s.ending.Signals, want) {
+				t.Errorf("Stream(%s) sent %v as its context ended, want %v", cmd, s.ending.Signals, want)
+			}
+			if !errors.Is(s.err, context.Canceled) {
+				t.Errorf("Stream(%s) error = %v, want context.Canceled: a signalled run is never a success", cmd, s.err)
+			}
+			if !gone(child) || !gone(grandchild) {
+				t.Errorf("Stream(%s) returned with the child %d or its child %d still running", cmd, child, grandchild)
+			}
+		})
+	}
+}
+
+// pid reads a line of the run's output as a process id.
+func (s *streaming) pid(t *testing.T) int {
+	t.Helper()
 	pid, err := strconv.Atoi(s.line(t))
 	if err != nil {
-		t.Fatalf("the grandchild's pid: %v", err)
+		t.Fatalf("a pid: %v", err)
 	}
-	cancel()
-	s.rest()
-
-	if want := []syscall.Signal{syscall.SIGINT}; !slices.Equal(s.ending.Signals, want) {
-		t.Errorf("Stream(%s) sent %v as its context ended, want %v", cmd, s.ending.Signals, want)
-	}
-	if !errors.Is(s.err, context.Canceled) {
-		t.Errorf("Stream(%s) error = %v, want context.Canceled: a signalled run is never a success", cmd, s.err)
-	}
-	if !gone(pid) {
-		t.Errorf("Stream(%s) returned with the grandchild %d still running", cmd, pid)
-	}
+	return pid
 }
 
 // gone reports whether the process pid has ended and been reaped, waiting

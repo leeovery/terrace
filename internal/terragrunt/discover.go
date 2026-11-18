@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -61,6 +63,21 @@ func (e *OutsideError) Error() string {
 // Kind is errkind.KindConfig.
 func (e *OutsideError) Kind() errkind.Kind { return errkind.KindConfig }
 
+// NamedAlikeError refuses a run holding the root's own unit and Unit, whose
+// path is the root's folder name: Terragrunt's report names both by that
+// name, so none of its rows could say which of the two it's about.
+type NamedAlikeError struct {
+	Unit unit.Path
+}
+
+// Error is the error on one line, for a log; the CLI words it for people.
+func (e *NamedAlikeError) Error() string {
+	return fmt.Sprintf("the root's unit and %s are named alike in terragrunt's report", e.Unit)
+}
+
+// Kind is errkind.KindConfig.
+func (e *NamedAlikeError) Kind() errkind.Kind { return errkind.KindConfig }
+
 // ErrUnreadableFind is returned, wrapped, for find's output in a shape
 // terrace doesn't know.
 var ErrUnreadableFind = errors.New("terragrunt find's output unreadable")
@@ -68,15 +85,35 @@ var ErrUnreadableFind = errors.New("terragrunt find's output unreadable")
 // Discover generates the stacks the run can reach, then asks Terragrunt for
 // the units under in's target, as its flags narrow or widen them (spec
 // 2.6): every unit, whatever its exclude block says, since Terragrunt's
-// report says which it leaves out. A unit under a ConfigFile other than
-// the root's is refused, and a target with no unit is a *NoUnitsError.
+// report says which it leaves out. A target with no unit, or none there,
+// is a *NoUnitsError. A unit under a ConfigFile other than the root's is
+// refused, as are units whose config Terragrunt can't read, with HCL's own
+// diagnostics, before any of them runs.
 //
 // find runs at the top of the root's git work tree: beside a git filter,
 // Terragrunt 1.1.6 reads paths and lists units from there, wherever it
 // runs. The git work trees and submodules below the root are left out, as
 // their units are another checkout's.
 func (c Client) Discover(ctx context.Context, in DiscoverInput) ([]Unit, error) {
+	if _, err := os.Stat(in.targetDir()); errors.Is(err, fs.ErrNotExist) {
+		return nil, &NoUnitsError{Target: in.Target}
+	}
 	env := CleanEnvironment(c.Environ, "").Vars
+	units, err := c.list(ctx, in, env)
+	if err != nil {
+		return nil, err
+	}
+	if err := in.refused(units); err != nil {
+		return nil, err
+	}
+	if err := c.validate(ctx, in.Repo.Root, env, units); err != nil {
+		return nil, err
+	}
+	return units, nil
+}
+
+// list generates the stacks the run can reach and lists its units.
+func (c Client) list(ctx context.Context, in DiscoverInput, env []string) ([]Unit, error) {
 	if err := c.generateStacks(ctx, in, env); err != nil {
 		return nil, err
 	}
@@ -89,19 +126,54 @@ func (c Client) Discover(ctx context.Context, in DiscoverInput) ([]Unit, error) 
 	if err != nil {
 		return nil, err
 	}
-	units, err := c.find(ctx, s, env, filters)
-	if err != nil {
-		return nil, err
-	}
+	return c.find(ctx, s, env, filters)
+}
+
+// refused refuses units the run can't take: none at all, one under a
+// ConfigFile other than the root's, or two Terragrunt's report names
+// alike.
+func (in DiscoverInput) refused(units []Unit) error {
 	if len(units) == 0 {
-		return nil, &NoUnitsError{Target: in.Target, Affected: in.Flags.Affected}
+		return &NoUnitsError{Target: in.Target, Affected: in.Flags.Affected}
 	}
 	for _, u := range units {
 		if err := in.Repo.UnderOwnConfig(u.Path); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return units, nil
+	return namedApart(in.Repo.Root, units)
+}
+
+// namedApart refuses units holding both the root's own unit and the unit
+// Terragrunt's report names alike.
+func namedApart(root string, units []Unit) error {
+	has := func(p unit.Path) bool { return slices.ContainsFunc(units, func(u Unit) bool { return u.Path == p }) }
+	alike, err := unit.ParsePath(filepath.Base(root))
+	if err == nil && has(unit.Root()) && has(alike) {
+		return &NamedAlikeError{Unit: alike}
+	}
+	return nil
+}
+
+// validate refuses units whose config Terragrunt can't read, before any
+// of them runs: hcl validate parses and evaluates each one's config,
+// fetching no dependency's outputs, and prints HCL's own diagnostics.
+func (c Client) validate(ctx context.Context, root string, env []string, units []Unit) error {
+	filters, err := runFilters(paths(units))
+	if err != nil {
+		return err
+	}
+	out, err := c.run(ctx, call{Dir: root, Env: env, Args: slices.Concat(
+		[]string{"hcl", "validate", "--no-filters-file", "--non-interactive", "--no-color", "--no-tips"}, filters)})
+	if e, ok := errors.AsType[*Error](err); ok {
+		// hcl validate writes the diagnostics to stdout, its count of them
+		// to stderr.
+		e.Said = string(out) + e.Said
+	}
+	if err != nil {
+		return fmt.Errorf("validate the units' config: %w", err)
+	}
+	return nil
 }
 
 // targetDir is the folder of in's target.

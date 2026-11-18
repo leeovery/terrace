@@ -3,8 +3,13 @@
 package runner_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/runner"
 )
@@ -42,6 +47,59 @@ func TestExecGivesExactlyTheCommandsEnvironment(t *testing.T) {
 
 	if got, want := string(res.Stdout), "this|unset"; err != nil || got != want {
 		t.Errorf("Run(%s) = %q, %v, want %q", cmd, got, err, want)
+	}
+}
+
+// A run in a folder has PWD naming it, whatever its environment said: env
+// prints the environment as given, as no shell would.
+func TestExecGivesARunInAFolderItsPWD(t *testing.T) {
+	dir := t.TempDir()
+	run := func(ctx context.Context, cmd runner.Command) ([]byte, error) {
+		res, err := runner.Exec{}.Run(ctx, cmd)
+		return res.Stdout, err
+	}
+	stream := func(ctx context.Context, cmd runner.Command) ([]byte, error) {
+		var out bytes.Buffer
+		_, err := runner.Exec{}.Stream(ctx, cmd, runner.Output{Stdout: &out, Stderr: &out})
+		return out.Bytes(), err
+	}
+	for name, exec := range map[string]func(context.Context, runner.Command) ([]byte, error){"Run": run, "Stream": stream} {
+		t.Run(name, func(t *testing.T) {
+			cmd := runner.Command{Dir: dir, Env: []string{"PWD=/elsewhere"}, Name: "/usr/bin/env"}
+
+			out, err := exec(t.Context(), cmd)
+
+			if want := "PWD=" + dir + "\n"; err != nil || string(out) != want {
+				t.Errorf("%s(%s) in %s printed %q, %v, want %q", name, cmd, dir, out, err, want)
+			}
+		})
+	}
+}
+
+// A run whose context ends is interrupted, so it can end as it chooses,
+// not killed outright.
+func TestExecInterruptsARunAsItsContextEnds(t *testing.T) {
+	ready := filepath.Join(t.TempDir(), "ready")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd := runner.Command{
+		Name: "sh",
+		Args: []string{"-c", `trap 'echo interrupted; exit 7' INT; : > "$1"; while :; do sleep 0.1; done`, "sh", ready},
+	}
+	go func() {
+		for {
+			if _, err := os.Stat(ready); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	res, err := runner.Exec{}.Run(ctx, cmd)
+
+	if string(res.Stdout) != "interrupted\n" || !errors.Is(err, context.Canceled) {
+		t.Errorf("Run(%s) cancelled = %q, %v, want it interrupted and context.Canceled", cmd, res.Stdout, err)
 	}
 }
 

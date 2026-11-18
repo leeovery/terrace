@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -142,9 +143,23 @@ func (s scope) fromRoot(listed string) (unit.Path, bool) {
 	return p, err == nil
 }
 
-// ErrUnfilterable is returned, wrapped, for a path that --filter can't
-// name alone.
+// ErrUnfilterable is what an *UnfilterableError unwraps to.
 var ErrUnfilterable = errors.New("a path --filter can't name alone")
+
+// UnfilterableError refuses a folder whose path from the folder Terragrunt
+// runs in no --filter can name alone.
+type UnfilterableError struct {
+	Path string
+}
+
+// Error is the error on one line, for a log; the CLI words it for people.
+func (e *UnfilterableError) Error() string { return fmt.Sprintf("%q: %v", e.Path, ErrUnfilterable) }
+
+// Unwrap gives ErrUnfilterable.
+func (e *UnfilterableError) Unwrap() error { return ErrUnfilterable }
+
+// Kind is errkind.KindConfig.
+func (e *UnfilterableError) Kind() errkind.Kind { return errkind.KindConfig }
 
 // filterSyntax are the characters Terragrunt's filters read as more than a
 // path: globs, graph and git expressions, braces, negation, intersection
@@ -153,14 +168,14 @@ var ErrUnfilterable = errors.New("a path --filter can't name alone")
 const filterSyntax = "*?[]{}|!^=,()\\"
 
 // filterable refuses a path holding filter syntax, or a name that begins
-// or ends in a space, which a filter trims.
+// or ends in a space, which a filter trims, so it names another folder.
 func filterable(p string) error {
 	if strings.ContainsAny(p, filterSyntax) || strings.Contains(p, "...") {
-		return fmt.Errorf("%s: %w", p, ErrUnfilterable)
+		return &UnfilterableError{Path: p}
 	}
 	for name := range strings.SplitSeq(p, "/") {
 		if strings.TrimSpace(name) != name {
-			return fmt.Errorf("%q: %w", p, ErrUnfilterable)
+			return &UnfilterableError{Path: p}
 		}
 	}
 	return nil
