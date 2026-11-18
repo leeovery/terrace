@@ -3,6 +3,12 @@
 // outputs it changes, and a copy of the JSON with every sensitive value
 // masked. Everything it says comes from what the JSON holds; it never works
 // out OpenTofu's plan for itself.
+//
+// A sensitive value is one OpenTofu marks, and terrace hides exactly what
+// the marks hide, as OpenTofu's own display does. A value OpenTofu leaves
+// unmarked shows, as it does in OpenTofu's plan text, which the record's log
+// keeps (10.2.4), even where it equals a sensitive one: OpenTofu 1.12.1's
+// terraform_data copies a sensitive input into its output unmarked.
 package plan
 
 import (
@@ -37,7 +43,10 @@ type Unit struct {
 	// configuration, the checks, an import's generated config, every
 	// output's type, and anything this terrace doesn't know. Read gives
 	// the same facts of it as of the plan, but where a value both sides of
-	// a change hide changes: masked, the two read alike.
+	// a change hide changes: masked, the two read alike, so the attribute
+	// or output reads unchanged, and drift it alone was put back reads as
+	// none. An attribute that forces a replacement is listed however it
+	// reads, so the replacement keeps what forces it.
 	Masked []byte
 }
 
@@ -98,19 +107,11 @@ func read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
 	if err != nil {
 		return Unit{}, err
 	}
-	mvs, err := markedValues(&p)
+	resources, err := readResources(&p)
 	if err != nil {
 		return Unit{}, err
 	}
-	m, err := newMasker(mvs)
-	if err != nil {
-		return Unit{}, err
-	}
-	resources, err := readResources(&p, m)
-	if err != nil {
-		return Unit{}, err
-	}
-	if err := m.maskPlan(&p, mvs); err != nil {
+	if err := maskPlan(&p); err != nil {
 		return Unit{}, err
 	}
 	masked, err := json.Marshal(&p, json.Deterministic(true))

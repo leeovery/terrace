@@ -121,6 +121,8 @@ func TestReadNamesTheAttributesThatChange(t *testing.T) {
 		{"drift left alone", "drift-update.json", "aws_s3_bucket.logs", []string{"tags"}},
 		{"a value made sensitive, unchanged", "tofu/made-sensitive.json", "terraform_data.s", []string{"input (sensitive)"}},
 		{"a part made sensitive, unchanged", "tofu/made-sensitive.json", "terraform_data.u", []string{"input"}},
+		{"a sensitive value forcing a replacement", "tofu/list-shift.json", "terraform_data.f",
+			[]string{"id (known after apply)", "output (known after apply)", "triggers_replace (sensitive) forces_replacement"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -216,28 +218,98 @@ func TestReadGivesAPartKnownOnlyAfterApplyAsOpenTofuPrintsIt(t *testing.T) {
 	}
 }
 
-// A resource a sensitive output exports whole shows its attributes as
-// OpenTofu prints them: equal to the output whole, it isn't hidden whole.
-func TestReadShowsTheAttributesOfAResourceASensitiveOutputExports(t *testing.T) {
+// A part the marks hide that's known only after apply reads as such, with
+// no name its unknown marks hold under it.
+func TestReadFillsAHiddenPartKnownAfterApplyWithoutItsNames(t *testing.T) {
+	doc := `{"format_version": "1.2", "resource_changes": [{
+		"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",
+		"change": {"actions": ["create"], "before": null, "after": {"input": {"plain": "shown"}},
+			"after_unknown": {"input": {"tags": {"HIDDEN-KEY": true}}},
+			"before_sensitive": false, "after_sensitive": {"input": {"tags": true}}}
+	}]}`
+
+	a := attribute(t, change(t, read(t, []byte(doc), plan.DataHolding{}), "terraform_data.x"), "input")
+
+	if want := `{"plain":"shown","tags":"(known after apply)"}`; string(a.After) != want {
+		t.Errorf("input After = %s, want %s", a.After, want)
+	}
+}
+
+// A resource a sensitive output exports whole shows as OpenTofu prints it:
+// its id and triggers_replace as they are, and its output, which
+// terraform_data copies from its input unmarked, password and all. Only
+// what its marks hide, the input's password, is hidden.
+func TestReadShowsAResourceASensitiveOutputExportsAsOpenTofuPrintsIt(t *testing.T) {
 	tests := []struct {
-		name                   string
-		fixture, address, attr string
-		wantBefore, wantAfter  string
+		attr                  string
+		wantBefore, wantAfter string
 	}{
-		{"a replacement's forcing attribute", "tofu/exported.json", "terraform_data.db", "triggers_replace",
-			`"15.4"`, `"16.1"`},
-		{"an attribute with a sensitive part", "review/over.json", "terraform_data.db", "input",
-			`{"engine":"(sensitive)","password":"(sensitive)","port":5432,"replicas":1}`,
-			`{"engine":"(sensitive)","password":"(sensitive)","port":5432,"replicas":1}`},
+		{"id", `"85d14b64-447c-412d-85df-c09ccd8072cc"`, ``},
+		{"output", `{"engine":"postgres","password":"hunter2-long","port":5432}`, ``},
+		{"triggers_replace", `"15.4"`, `"16.1"`},
+	}
+	u := readFile(t, "tofu/exported.json", plan.DataHolding{})
+	for _, tt := range tests {
+		t.Run(tt.attr, func(t *testing.T) {
+			a := attribute(t, change(t, u, "terraform_data.db"), tt.attr)
+
+			if string(a.Before) != tt.wantBefore || string(a.After) != tt.wantAfter {
+				t.Errorf("%s = %s → %s, want %s → %s", tt.attr, a.Before, a.After, tt.wantBefore, tt.wantAfter)
+			}
+		})
+	}
+}
+
+// A key copied unmarked from a sensitive value shows, as OpenTofu prints
+// it, beside a value known only after apply.
+func TestReadShowsAKeyOpenTofuLeavesUnmarked(t *testing.T) {
+	tests := []struct {
+		name             string
+		fixture, address string
+		want             map[string]any
+	}{
+		{"its value known after apply", "tofu/copied-key-later.json", "terraform_data.dst",
+			map[string]any{"KEYSECRET-77": plan.KnownAfterApply}},
+		{"beside others", "tofu/copied-keys-unknown.json", "terraform_data.dst",
+			map[string]any{"TYPESECRET-9": plan.KnownAfterApply}},
+		{"in a map and a list", "tofu/copied-keys-unknown.json", "terraform_data.nested", map[string]any{
+			"list": []any{"TYPESECRET-9", plan.KnownAfterApply}, "tags": map[string]any{"TYPESECRET-9": "v"},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a := attribute(t, change(t, readFile(t, tt.fixture, plan.DataHolding{}), tt.address), tt.attr)
+			a := attribute(t, change(t, readFile(t, tt.fixture, plan.DataHolding{}), tt.address), "input")
 
-			if string(a.Before) != tt.wantBefore || string(a.After) != tt.wantAfter {
-				t.Errorf("%s %s = %s → %s, want %s → %s", tt.address, tt.attr, a.Before, a.After, tt.wantBefore, tt.wantAfter)
+			if got := at(t, a.After); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("%s input After = %s, want %v", tt.address, a.After, tt.want)
 			}
 		})
+	}
+}
+
+// OpenTofu 1.12.1's terraform_data copies a sensitive input into its
+// output unmarked, and prints it.
+func TestReadShowsTheCopyOfASensitiveValueOpenTofuLeavesUnmarked(t *testing.T) {
+	u := readFile(t, "tofu/sensitive.json", plan.DataHolding{})
+
+	a := attribute(t, change(t, u, "terraform_data.whole"), "output")
+
+	if string(a.Before) != `"`+firstSecret+`"` {
+		t.Errorf("output Before = %s, want %q as OpenTofu prints it", a.Before, firstSecret)
+	}
+}
+
+// A list grown before its sensitive element shows its public elements
+// both sides: the other side's marks aren't followed into a list, whose
+// elements OpenTofu pairs by value.
+func TestReadShowsAListsPublicElementsBothSides(t *testing.T) {
+	u := readFile(t, "tofu/list-shift.json", plan.DataHolding{})
+
+	a := attribute(t, change(t, u, "terraform_data.l"), "input")
+
+	wantBefore, wantAfter := `["alpha-one","(sensitive)","gamma-three"]`, `["new-zero","alpha-one","(sensitive)","gamma-three"]`
+	if string(a.Before) != wantBefore || string(a.After) != wantAfter {
+		t.Errorf("input = %s → %s, want %s → %s", a.Before, a.After, wantBefore, wantAfter)
 	}
 }
 
@@ -251,28 +323,6 @@ func TestReadMasksBothSidesOfAPartMadeSensitive(t *testing.T) {
 	want := `{"keep":"same","n":"(sensitive)"}`
 	if string(a.Before) != want || string(a.After) != want {
 		t.Errorf("input = %s → %s, want %s both sides", a.Before, a.After, want)
-	}
-}
-
-// Numbers, and values no secret equals, show beside a sensitive output
-// that holds the same numbers.
-func TestReadShowsANumberInAnObjectBesideSensitiveValues(t *testing.T) {
-	u := readFile(t, "review/over.json", plan.DataHolding{})
-
-	a := attribute(t, change(t, u, "terraform_data.sg"), "input")
-
-	if before, after := at(t, a.Before, "from_port"), at(t, a.After, "from_port"); before != 5432.0 || after != 3306.0 {
-		t.Errorf("sg input from_port = %v → %v, want 5432 → 3306", before, after)
-	}
-}
-
-func TestReadShowsANumberBesideSensitiveValues(t *testing.T) {
-	u := readFile(t, "review/over.json", plan.DataHolding{})
-
-	a := attribute(t, change(t, u, "terraform_data.svc"), "input")
-
-	if string(a.Before) != "1" || string(a.After) != "2" {
-		t.Errorf("svc input = %s → %s, want 1 → 2", a.Before, a.After)
 	}
 }
 
@@ -294,18 +344,6 @@ func TestReadMasksASensitivePartOfAnAttribute(t *testing.T) {
 	want := `{"list":["(sensitive)","public"],"obj":{"key":"(sensitive)","open":"visible"},"set":"(sensitive)"}`
 	if a.Sensitive || string(a.After) != want {
 		t.Errorf("input = %+v, After %s, want not sensitive whole, After %s", a, a.After, want)
-	}
-}
-
-// terraform_data's output copies its sensitive input unmarked: the side
-// equal to the secret is masked, and the attribute isn't sensitive.
-func TestReadMasksOnlyTheSideEqualToASecret(t *testing.T) {
-	u := readFile(t, "tofu/sensitive.json", plan.DataHolding{})
-
-	a := attribute(t, change(t, u, "terraform_data.whole"), "output")
-
-	if a.Sensitive || string(a.Before) != `"`+plan.Masked+`"` {
-		t.Errorf("output = %+v, Before %s, want not sensitive, Before masked", a, a.Before)
 	}
 }
 

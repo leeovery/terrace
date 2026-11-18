@@ -94,7 +94,7 @@ func readMarks(v jsontext.Value) (marks, error) {
 	if err := json.Unmarshal(v, &m); err != nil {
 		return nil, fmt.Errorf("marks: %w", err)
 	}
-	return m, nil
+	return asRead(m), nil
 }
 
 // asRead is m with each part that's neither a boolean nor an object or

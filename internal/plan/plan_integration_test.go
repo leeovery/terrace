@@ -97,8 +97,6 @@ type scenario struct {
 	vars        [2][]string
 	arrange     func(t *testing.T, dir string)
 	fixture     string
-	// mustNotAppear are the secrets the plan holds, which Read hides.
-	mustNotAppear []string
 }
 
 // planJSON plays s, and returns its plan's JSON as `tofu show -json` writes
@@ -170,9 +168,8 @@ func TestRealOpenTofuPlansReadAsTheirFixtures(t *testing.T) {
 			if !slices.EqualFunc(got.Flags, want.Flags, flagsAlike) {
 				t.Errorf("real plan's flags = %+v, the fixture's %+v: run with -update", got.Flags, want.Flags)
 			}
-			for _, secret := range s.mustNotAppear {
-				assertAbsent(t, got, secret)
-			}
+			assertMasksExactly(t, raw, got)
+			assertHoldsNoHiddenValue(t, raw, got)
 		})
 	}
 }
@@ -210,12 +207,12 @@ func scenarios() []scenario {
 		{
 			name: "sensitive values, whole and nested", first: sensitiveConfig, then: sensitiveConfig,
 			vars:    [2][]string{{"-var", "secret=" + firstSecret}, {"-var", "secret=" + secondSecret}},
-			fixture: "sensitive.json", mustNotAppear: []string{firstSecret, secondSecret},
+			fixture: "sensitive.json",
 		},
 		{
 			name: "outputs alone, one sensitive, one only made sensitive", first: outputsBefore, then: outputsAfter,
 			vars:    [2][]string{{"-var", "token=" + firstSecret}, {"-var", "token=" + secondSecret}},
-			fixture: "outputs.json", mustNotAppear: []string{firstSecret, secondSecret},
+			fixture: "outputs.json",
 		},
 		{
 			name: "a sensitive map's keys", first: mapKeyConfig, then: mapKeyConfig,
@@ -223,23 +220,22 @@ func scenarios() []scenario {
 				{"-var", `users={"MAPKEY-USER-ONE"="MAPKEY-PASS-ONE"}`},
 				{"-var", `users={"MAPKEY-USER-TWO"="MAPKEY-PASS-TWO"}`},
 			},
-			fixture:       "mapkey.json",
-			mustNotAppear: []string{"MAPKEY-USER-ONE", "MAPKEY-PASS-ONE", "MAPKEY-USER-TWO", "MAPKEY-PASS-TWO"},
+			fixture: "mapkey.json",
 		},
 		{
 			name: "a key from a sensitive variable", first: constKeyConfig, then: constKeyConfig,
 			vars:    [2][]string{{"-var", "secret=CONSKEY-ONE"}, {"-var", "secret=CONSKEY-TWO"}},
-			fixture: "conskey.json", mustNotAppear: []string{"CONSKEY-ONE", "CONSKEY-TWO"},
+			fixture: "conskey.json",
 		},
 		{
 			name: "a sensitive key whose value is known after apply", first: unknownKeyConfig, then: unknownKeyConfig,
 			vars:    [2][]string{{"-var", "secret=UNKKEY-ONE", "-var", "v=a"}, {"-var", "secret=UNKKEY-TWO", "-var", "v=b"}},
-			fixture: "unkkey.json", mustNotAppear: []string{"UNKKEY-ONE", "UNKKEY-TWO"},
+			fixture: "unkkey.json",
 		},
 		{
 			name: "a sensitive output's type", first: outputTypeConfig, then: outputTypeConfig,
 			vars:    [2][]string{{"-var", "secret=OUTTYPE-ONE"}, {"-var", "secret=OUTTYPE-TWO"}},
-			fixture: "outtype.json", mustNotAppear: []string{"OUTTYPE-ONE", "OUTTYPE-TWO"},
+			fixture: "outtype.json",
 		},
 		{
 			name: "a sensitive boolean and number", first: boolConfig, then: boolConfig,
@@ -249,7 +245,7 @@ func scenarios() []scenario {
 		{
 			name: "a deposed object", first: deposedConfig, then: deposedConfig, arrange: depose,
 			vars:    [2][]string{{"-var", "secret=DEPOSED-SECRET-1"}, {"-var", "secret=DEPOSED-SECRET-1"}},
-			fixture: "deposed.json", mustNotAppear: []string{"DEPOSED-SECRET-1"},
+			fixture: "deposed.json",
 		},
 		{
 			name: "a list and a map known only after apply", first: "", then: partlyUnknownConfig,
@@ -258,17 +254,17 @@ func scenarios() []scenario {
 		{
 			name: "outputs made sensitive, and no longer", first: flipsBefore, then: flipsAfter,
 			vars:    [2][]string{{"-var", "token=tokval-1"}, {"-var", "token=tokval-1"}},
-			fixture: "sensitivity-flips.json", mustNotAppear: []string{"tokval-1", "constant-tok"},
+			fixture: "sensitivity-flips.json",
 		},
 		{
 			name: "a key copied unmarked from a sensitive value", first: copiedKeyBefore, then: copiedKeyAfter,
 			vars:    [2][]string{{"-var", "secret=TYPESECRET-9"}, {"-var", "secret=TYPESECRET-9"}},
-			fixture: "copied-key.json", mustNotAppear: []string{"TYPESECRET-9"},
+			fixture: "copied-key.json",
 		},
 		{
 			name: "a secret OpenTofu writes escaped", first: escapedBefore, then: escapedAfter,
 			vars:    [2][]string{{"-var", `creds={code="7<9",pin="4821"}`}, {"-var", `creds={code="7<9",pin="4821"}`}},
-			fixture: "escaped.json", mustNotAppear: []string{"7<9", `7\u003c9`},
+			fixture: "escaped.json",
 		},
 		{
 			name: "a resource a sensitive output exports whole", first: exportedConfig, then: exportedConfig,
@@ -276,11 +272,25 @@ func scenarios() []scenario {
 				{"-var", "pw=hunter2-long", "-var", "ver=15.4"},
 				{"-var", "pw=hunter2-long", "-var", "ver=16.1"},
 			},
-			fixture: "exported.json", mustNotAppear: []string{"hunter2-long"},
+			fixture: "exported.json",
 		},
 		{
 			name: "values made sensitive, unchanged", first: madeSensitiveBefore, then: madeSensitiveAfter,
-			fixture: "made-sensitive.json", mustNotAppear: []string{"same-value"},
+			fixture: "made-sensitive.json",
+		},
+		{
+			name: "copied keys whose values are known after apply", first: copiedKeyBefore, then: copiedKeysUnknown,
+			vars:    [2][]string{{"-var", "secret=TYPESECRET-9"}, {"-var", "secret=TYPESECRET-9"}},
+			fixture: "copied-keys-unknown.json",
+		},
+		{
+			name: "a copied key whose value is known after apply", first: copiedKeyBefore, then: copiedKeyLater,
+			vars:    [2][]string{{"-var", "secret=KEYSECRET-77"}, {"-var", "secret=KEYSECRET-77"}},
+			fixture: "copied-key-later.json",
+		},
+		{
+			name: "a list grown before a sensitive element, and a sensitive trigger", first: listShiftBefore,
+			then: listShiftAfter, fixture: "list-shift.json",
 		},
 	}
 }
@@ -616,6 +626,49 @@ resource "terraform_data" "s" {
 }
 resource "terraform_data" "u" {
   input = { keep = "same", n = sensitive(1) }
+}
+`
+	copiedKeysUnknown = copiedKeyBefore + `
+resource "terraform_data" "other" {
+  input = "x"
+}
+resource "terraform_data" "dst" {
+  input = { (terraform_data.src.output) = terraform_data.other.id }
+}
+resource "terraform_data" "nested" {
+  input = {
+    tags = { (terraform_data.src.output) = "v" }
+    list = [terraform_data.src.output, terraform_data.other.id]
+  }
+}
+output "o3" {
+  value = { (terraform_data.src.output) = terraform_data.other.id }
+}
+`
+	copiedKeyLater = copiedKeyBefore + `
+resource "terraform_data" "x" {
+  input = "later"
+}
+resource "terraform_data" "dst" {
+  input = { (terraform_data.src.output) = terraform_data.x.id }
+}
+`
+	listShiftBefore = `
+resource "terraform_data" "l" {
+  input = ["alpha-one", sensitive("SECRETEL-1"), "gamma-three"]
+}
+resource "terraform_data" "f" {
+  input            = "x"
+  triggers_replace = sensitive("REPLACEPW-1")
+}
+`
+	listShiftAfter = `
+resource "terraform_data" "l" {
+  input = ["new-zero", "alpha-one", sensitive("SECRETEL-1"), "gamma-three"]
+}
+resource "terraform_data" "f" {
+  input            = "x"
+  triggers_replace = sensitive("REPLACEPW-2")
 }
 `
 )

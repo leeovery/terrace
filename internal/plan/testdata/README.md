@@ -35,6 +35,11 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
     unmarked into another resource
   - `exported.json`: a resource a sensitive output exports whole, replaced
   - `made-sensitive.json`: a value and a part of one made sensitive, unchanged
+  - `copied-keys-unknown.json`: a sensitive value terraform_data copies unmarked, used as a key
+    whose value is known only after apply, in a resource, a map, a list and an output
+  - `copied-key-later.json`: the same, in one resource alone
+  - `list-shift.json`: a list grown before its sensitive element, and a sensitive
+    `triggers_replace` that changes, forcing a replacement
 - `review/`: real plans the reviewers made with OpenTofu 1.12.1, from configs of terraform_data
   alone, a deposed object written into the state where there is one:
   - `deposed-cbd.json`: a deposed object's destroy, and a removal from state
@@ -58,6 +63,3 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
   changed and left alone (no-op); a bucket's setting changed outside and left while its plan
   changes its tags; and a security group's rule added outside and taken away, its ingress a set
   of objects. The password is a planted secret.
-- `overmask.json`: written by hand: a sensitive secret holding a port, beside a security group
-  rule whose port changes from the same number, which shows. Its `secret_string` is simplified to
-  an object: the AWS provider holds it as a JSON string.

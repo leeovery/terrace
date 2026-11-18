@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -38,156 +37,30 @@ func fixtures(t *testing.T) []string {
 	return names
 }
 
-func TestMaskedHoldsNoSensitiveValue(t *testing.T) {
-	tests := []struct {
-		name    string
-		fixture string
-		secrets []string
-	}{
-		{"nested in lists, objects and sets, whole, in outputs and variables, and copied unmarked by the provider",
-			"tofu/sensitive.json", []string{firstSecret, secondSecret}},
-		{"in a sensitive output that changes", "tofu/outputs.json", []string{firstSecret, secondSecret}},
-		{"in drift, the prior state and the planned values", "drift-update.json", []string{"CONFIG-PASSWORD-1"}},
-		{"a sensitive map's keys and values", "tofu/mapkey.json",
-			[]string{"MAPKEY-USER-ONE", "MAPKEY-PASS-ONE", "MAPKEY-USER-TWO", "MAPKEY-PASS-TWO"}},
-		{"a key from a sensitive variable", "tofu/conskey.json", []string{"CONSKEY-ONE", "CONSKEY-TWO"}},
-		{"a sensitive key whose value is known after apply", "tofu/unkkey.json", []string{"UNKKEY-ONE", "UNKKEY-TWO"}},
-		{"a key in a sensitive output's type", "tofu/outtype.json", []string{"OUTTYPE-ONE", "OUTTYPE-TWO"}},
-		{"a deposed object's", "tofu/deposed.json", []string{"DEPOSED-SECRET-1"}},
-		{"deep in child modules, and copied unmarked", "review/over.json", []string{"DEEPSECRETd4", "DEEPSECRETd5"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			raw := readFixture(t, tt.fixture)
-			for _, s := range tt.secrets {
-				if !bytes.Contains(raw, []byte(s)) {
-					t.Fatalf("%s doesn't plant %q", tt.fixture, s)
-				}
-			}
+// Every value, its marks and its unknown marks read in the masked copy as
+// the marks say: hidden where they hide it, as it was where they don't.
+func TestMaskedMasksExactlyWhatTheMarksHide(t *testing.T) {
+	for _, name := range fixtures(t) {
+		t.Run(name, func(t *testing.T) {
+			raw := readFixture(t, name)
 
 			u := read(t, raw, plan.DataHolding{})
 
-			for _, s := range tt.secrets {
-				assertAbsent(t, u, s)
-			}
+			assertMasksExactly(t, raw, u)
 		})
 	}
 }
 
-// A sensitive for_each key stands in its resource's address, which
-// OpenTofu prints as it is; anywhere else it's hidden.
-func TestMaskedHoldsASensitiveKeyOnlyInAnAddress(t *testing.T) {
-	u := readFile(t, "review/keys.json", plan.DataHolding{})
+// No attribute holds what the marks hide, but where a value shows it
+// unmarked too, as OpenTofu prints it.
+func TestMaskedHoldsNoSensitiveValue(t *testing.T) {
+	for _, name := range fixtures(t) {
+		t.Run(name, func(t *testing.T) {
+			raw := readFixture(t, name)
 
-	var tree any
-	if err := json.Unmarshal(u.Masked, &tree); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range pathsHolding(tree, "KEYSECRETk1", "") {
-		if step := p[strings.LastIndex(p, ".")+1:]; step != "address" && step != "index" {
-			t.Errorf("the masked plan holds the key at %s", p)
-		}
-	}
-}
+			u := read(t, raw, plan.DataHolding{})
 
-// pathsHolding are the paths in v of each string and member's name that
-// holds s, from at.
-func pathsHolding(v any, s, at string) []string {
-	var out []string
-	switch v := v.(type) {
-	case string:
-		if strings.Contains(v, s) {
-			out = append(out, at)
-		}
-	case map[string]any:
-		for name, sub := range v {
-			if strings.Contains(name, s) {
-				out = append(out, at+"."+name)
-			}
-			out = append(out, pathsHolding(sub, s, at+"."+name)...)
-		}
-	case []any:
-		for i, sub := range v {
-			out = append(out, pathsHolding(sub, s, at+"."+strconv.Itoa(i))...)
-		}
-	}
-	return out
-}
-
-// Numbers, booleans and short strings OpenTofu hides in one place show
-// where it shows them: a number is never a secret alone.
-func TestMaskedShowsAValueEqualToAHiddenNumber(t *testing.T) {
-	u := readFile(t, "overmask.json", plan.DataHolding{})
-
-	a := attribute(t, change(t, u, "aws_security_group_rule.db"), "from_port")
-
-	if a.Sensitive || string(a.Before) != "5432" || string(a.After) != "0" {
-		t.Errorf("from_port = %+v, %s → %s, want 5432 → 0", a, a.Before, a.After)
-	}
-}
-
-func TestMaskedHidesWholeAValueEqualToAHiddenOne(t *testing.T) {
-	tests := []struct {
-		name    string
-		fixture string
-		path    []string
-	}{
-		{"an object equal to a sensitive one, OpenTofu writing it escaped", "tofu/escaped.json",
-			[]string{"resource_changes", "0", "change", "after", "input"}},
-		{"a string equal to a sensitive one, in a list", "review/over.json",
-			[]string{"resource_changes", "4", "change", "before", "input", "0", "secret"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			u := readFile(t, tt.fixture, plan.DataHolding{})
-
-			if got := at(t, u.Masked, tt.path...); got != plan.Masked {
-				t.Errorf("masked %v = %v, want %q", tt.path, got, plan.Masked)
-			}
-		})
-	}
-}
-
-// A resource's object is never hidden whole for equalling what a sensitive
-// output exports: only what's in it.
-func TestMaskedNeverHidesAResourcesObjectWhole(t *testing.T) {
-	tests := []struct {
-		name    string
-		fixture string
-		path    []string
-	}{
-		{"a change's before", "tofu/exported.json", []string{"resource_changes", "0", "change", "before"}},
-		{"a change's before, in another plan", "review/over.json", []string{"resource_changes", "0", "change", "before"}},
-		{"the prior state's values", "tofu/exported.json",
-			[]string{"prior_state", "values", "root_module", "resources", "0", "values"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			u := readFile(t, tt.fixture, plan.DataHolding{})
-
-			if got, ok := at(t, u.Masked, tt.path...).(map[string]any); !ok {
-				t.Errorf("masked %v = %v, want the resource's object", tt.path, got)
-			}
-		})
-	}
-}
-
-// An object a member of which a secret names is hidden whole: here no
-// object OpenTofu hides equals it, as the secret is a string.
-func TestMaskedHidesAnObjectAMemberOfWhichASecretNames(t *testing.T) {
-	tests := []struct {
-		name string
-		path []string
-	}{
-		{"a resource's attribute", []string{"resource_changes", "0", "change", "after", "input"}},
-		{"an output", []string{"planned_values", "outputs", "o", "value"}},
-	}
-	u := readFile(t, "tofu/copied-key.json", plan.DataHolding{})
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := at(t, u.Masked, tt.path...); got != plan.Masked {
-				t.Errorf("masked %v = %v, want %q", tt.path, got, plan.Masked)
-			}
+			assertHoldsNoHiddenValue(t, raw, u)
 		})
 	}
 }
@@ -200,7 +73,7 @@ func TestMaskedDropsEveryOutputsType(t *testing.T) {
 		fixture string
 		path    []string
 	}{
-		{"an output that isn't sensitive, keyed by a copied secret", "tofu/copied-key.json",
+		{"an output that isn't sensitive, keyed by a copied sensitive value", "tofu/copied-key.json",
 			[]string{"planned_values", "outputs", "o", "type"}},
 		{"a sensitive output, planned", "tofu/outtype.json", []string{"planned_values", "outputs", "creds", "type"}},
 		{"a sensitive output, in the prior state", "tofu/outtype.json",
@@ -237,20 +110,29 @@ func TestMaskedWritesWhetherAnyOfAHiddenPartIsKnownOnlyAfterApply(t *testing.T) 
 	}
 }
 
-func TestMaskedMasksAReplacePathPastAPartTheMarksHide(t *testing.T) {
+func TestMaskedMasksAPathPastAPartTheMarksHide(t *testing.T) {
 	doc := `{"format_version": "1.2", "resource_changes": [{
 		"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",
 		"change": {"actions": ["delete", "create"], "before": {"input": {"MAPKEY-SECRET": "a"}},
 			"after": {"input": {"MAPKEY-SECRET": "b"}}, "after_unknown": {},
 			"before_sensitive": {"input": true}, "after_sensitive": {"input": true},
 			"replace_paths": [["input", "MAPKEY-SECRET"]]}
-	}]}`
-
+	}],
+	"relevant_attributes": [{"resource": "terraform_data.x", "attribute": ["input", "MAPKEY-SECRET"]}]}`
+	tests := []struct {
+		name string
+		path []string
+	}{
+		{"one forcing the replacement", []string{"resource_changes", "0", "change", "replace_paths", "0"}},
+		{"one the configuration reads", []string{"relevant_attributes", "0", "attribute"}},
+	}
 	u := read(t, []byte(doc), plan.DataHolding{})
-
-	got := at(t, u.Masked, "resource_changes", "0", "change", "replace_paths", "0")
-	if want := []any{"input", plan.Masked}; !reflect.DeepEqual(got, want) {
-		t.Errorf("masked replace path = %v, want %v", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, want := at(t, u.Masked, tt.path...), []any{"input", plan.Masked}; !reflect.DeepEqual(got, want) {
+				t.Errorf("masked %v = %v, want %v", tt.path, got, want)
+			}
+		})
 	}
 }
 
@@ -375,32 +257,6 @@ func TestMaskedKeepsAValueItsMarksMarkNothingIn(t *testing.T) {
 
 			if got, want := at(t, u.Masked, "resource_changes", "0", "change", "before"), at(t, []byte(tt.before)); !reflect.DeepEqual(got, want) {
 				t.Errorf("masked before = %v, want %v as it was", got, want)
-			}
-		})
-	}
-}
-
-// An object equal to one OpenTofu hides is hidden however OpenTofu writes
-// either: escaped or not, its members in any order, the hidden one's numbers
-// written longer than they need.
-func TestMaskedHidesAnObjectEqualToAHiddenOneHoweverItsWritten(t *testing.T) {
-	tests := []struct {
-		name          string
-		hidden, other string
-	}{
-		{"hidden escaped, equal plain", `{"code": "7<9", "pin": "4821"}`, `{"code": "7<9", "pin": "4821"}`},
-		{"hidden plain, equal escaped", `{"code": "7<9", "pin": "4821"}`, `{"code": "7<9", "pin": "4821"}`},
-		{"in another order", `{"code": "7<9", "pin": "4821"}`, `{"pin": "4821", "code": "7<9"}`},
-		{"hidden with a number written longer", `{"code": "7<9", "port": 5432.0}`, `{"code": "7<9", "port": 5432}`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			doc := destroyDoc(`{"input": `+tt.hidden+`}`, `{"input": true}`, `{"input": `+tt.other+`}`)
-
-			u := read(t, []byte(doc), plan.DataHolding{})
-
-			if got := at(t, u.Masked, "resource_changes", "1", "change", "before", "input"); got != plan.Masked {
-				t.Errorf("masked terraform_data.y input = %v, want %q", got, plan.Masked)
 			}
 		})
 	}

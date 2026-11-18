@@ -5,111 +5,27 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"io"
-	"unicode/utf8"
 )
 
 // Masked is what a sensitive value reads as (7.5.1).
 const Masked = "(sensitive)"
 
-// minSecret is the fewest characters a string OpenTofu hides must have for
-// terrace to hide it wherever else it appears: a shorter one, as a number,
-// a boolean or a null, would hide unrelated values across the plan.
-const minSecret = 6
-
 var maskedToken = jsontext.String(Masked)
 
-// masker masks a plan's sensitive values. It hides what OpenTofu marks, and
-// what's equal to it elsewhere, as a provider can copy a sensitive value
-// into an attribute OpenTofu doesn't mark: OpenTofu 1.12.1 leaves
-// terraform_data's output unmarked in the prior state when its input is
-// sensitive. So it learns each object or array OpenTofu hides whole, and
-// each string of minSecret characters or more it hides, and hides the same
-// anywhere else, with any object a member of which is named by such a
-// string. It never hides a member name alone: names repeat across resources,
-// and an object can't hold one name twice.
-type masker struct {
-	values map[string]bool
-	// lengths are the learned values' lengths, as written and in canonical
-	// form, so most values are told apart without being made canonical.
-	lengths map[int]bool
-	strings map[string]bool
-}
-
-// learnNothing hides nothing beyond the marks, for learning from them.
-type learnNothing struct{}
-
-func (learnNothing) hidesValue(jsontext.Value) bool { return false }
-func (learnNothing) hidesString(string) bool        { return false }
-
-// newMasker learns the plan's secrets from every value it marks sensitive,
-// along that value's own marks.
-func newMasker(mvs []markedValue) (*masker, error) {
-	m := &masker{values: map[string]bool{}, lengths: map[int]bool{}, strings: map[string]bool{}}
-	learning := walk{learn: m.learn, hider: learnNothing{}, placeholder: placeholderOf(maskedToken)}
-	for _, mv := range mvs {
-		if len(*mv.value) == 0 {
-			continue
-		}
-		if _, err := learning.run(*mv.value, mv.side.own, nil, io.Discard); err != nil {
-			return nil, fmt.Errorf("%s: %w", mv.where, err)
-		}
-	}
-	return m, nil
-}
-
-// learn learns a value OpenTofu hides whole.
-func (m *masker) learn(v jsontext.Value) {
-	if k := jsonKind(v); (k == '{' || k == '[') && len(v) > len("{}") {
-		c := canonical(v)
-		m.values[string(c)] = true
-		m.lengths[len(v)], m.lengths[len(c)] = true, true
-	}
-	dec := jsontext.NewDecoder(bytes.NewReader(v))
-	for k := dec.PeekKind(); k != 0; k = dec.PeekKind() {
-		name := isName(dec)
-		tok, err := dec.ReadToken()
-		if err != nil {
-			return
-		}
-		if s := tok.String(); k == '"' && !name && utf8.RuneCountInString(s) >= minSecret {
-			m.strings[s] = true
-		}
-	}
-}
-
-// canonical is v in one form whatever its member order, spacing and
-// escaping, or as it is where it has none, as a number too large for one.
-func canonical(v jsontext.Value) []byte {
-	c := v.Clone()
-	if err := c.Canonicalize(); err != nil {
-		return v
-	}
-	return c
-}
-
-func (m *masker) hidesValue(raw jsontext.Value) bool {
-	return m.lengths[len(raw)] && m.values[string(canonical(raw))]
-}
-
-func (m *masker) hidesString(s string) bool { return m.strings[s] }
-
-// side is how a value is masked: along its own marks, and wherever the
-// other side of its change marks it true, with what equality may hide.
+// side is how a value is masked: along its own marks, and where the other
+// side of its change marks it true.
 type side struct {
 	own, other marks
-	scope      scope
 }
 
-// mask is v with what s hides, and what's equal to what OpenTofu hides
-// elsewhere, each written as placeholder gives it, and its own marks as
-// they read beside the copy.
-func (m *masker) mask(v jsontext.Value, s side, placeholder func(jsontext.Value) jsontext.Token) (jsontext.Value, marks, error) {
+// mask is v with what s hides written as placeholder gives it, and its own
+// marks as they read beside the copy.
+func mask(v jsontext.Value, s side, placeholder func(jsontext.Value) jsontext.Token) (jsontext.Value, marks, error) {
 	if len(v) == 0 {
 		return v, s.own, nil
 	}
 	var b bytes.Buffer
-	mk, err := (walk{hider: m, placeholder: placeholder, scope: s.scope}).run(v, s.own, s.other, &b)
+	mk, err := (walk{placeholder: placeholder}).run(v, s.own, s.other, &b)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -126,79 +42,54 @@ func anyUnknown(hidden jsontext.Value) jsontext.Token {
 	return jsontext.False
 }
 
-// withoutSecretNames is mk as asRead takes it, each object a member of
-// which is named by a secret read as whether it marks anything. Under
-// scopeParts, the names at the top are a resource's attributes.
-func (m *masker) withoutSecretNames(mk marks, s scope) marks {
-	switch mk := mk.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(mk))
-		for name, sub := range mk {
-			if s == scopeWhole && m.hidesString(name) {
-				return anyMarked(mk)
-			}
-			out[name] = m.withoutSecretNames(sub, scopeWhole)
-		}
-		return out
-	case []any:
-		out := make([]any, len(mk))
-		for i, sub := range mk {
-			out[i] = m.withoutSecretNames(sub, scopeWhole)
-		}
-		return out
+// maskPlan masks every value p holds, in place, as OpenTofu's marks hide
+// it: the values along their marks, what's known after apply beside them,
+// and the marks themselves; and the paths into them, past a part the marks
+// hide. Every output's type goes, as it names an object's members.
+func maskPlan(p *wirePlan) error {
+	mvs, err := markedValues(p)
+	if err != nil {
+		return err
 	}
-	return asRead(mk)
-}
-
-// maskPlan masks every value p holds, in place: the values along their
-// marks, what's known after apply beside them, and the marks themselves;
-// the paths and import ids beside them; and every output's type, which
-// names an object's members.
-func (m *masker) maskPlan(p *wirePlan, mvs []markedValue) error {
+	if err := maskRelevantAttributes(p); err != nil {
+		return err
+	}
 	for _, rcs := range [][]wireResourceChange{p.ResourceChanges, p.ResourceDrift} {
 		for i := range rcs {
-			if err := m.maskPaths(&rcs[i].Change); err != nil {
+			if err := maskPaths(&rcs[i].Change); err != nil {
 				return fmt.Errorf("%s: %w", rcs[i].Address, err)
 			}
 		}
 	}
 	for _, mv := range mvs {
-		if err := m.maskValue(mv); err != nil {
+		if err := mv.mask(); err != nil {
 			return fmt.Errorf("%s: %w", mv.where, err)
 		}
-	}
-	for _, v := range unmarkedValues(p) {
-		masked, _, err := m.mask(*v, side{}, placeholderOf(maskedToken))
-		if err != nil {
-			return err
-		}
-		*v = masked
 	}
 	return nil
 }
 
-func (m *masker) maskValue(mv markedValue) error {
-	masked, mk, err := m.mask(*mv.value, mv.side, placeholderOf(maskedToken))
+func (mv markedValue) mask() error {
+	masked, mk, err := mask(*mv.value, mv.side, placeholderOf(maskedToken))
 	if err != nil {
 		return err
 	}
 	*mv.value = masked
 	if mv.unknown != nil {
-		if *mv.unknown, _, err = m.mask(*mv.unknown, mv.side, anyUnknown); err != nil {
+		if *mv.unknown, _, err = mask(*mv.unknown, mv.side, anyUnknown); err != nil {
 			return err
 		}
 	}
 	if mv.markField == nil || len(*mv.markField) == 0 {
 		return nil
 	}
-	*mv.markField, err = json.Marshal(m.withoutSecretNames(mk, mv.side.scope), json.Deterministic(true))
+	*mv.markField, err = json.Marshal(mk, json.Deterministic(true))
 	return err
 }
 
-// maskPaths masks the change's paths forcing its replacement: each step
-// past a part either side's marks hide, as a sensitive map's key names
-// one, and each step equal to a secret.
-func (m *masker) maskPaths(c *wireChange) error {
+// maskPaths masks the change's paths forcing its replacement past a part
+// either side's marks hide, as a sensitive map's key names one.
+func maskPaths(c *wireChange) error {
 	if isNull(c.ReplacePaths) {
 		return nil
 	}
@@ -206,23 +97,58 @@ func (m *masker) maskPaths(c *wireChange) error {
 	if err := json.Unmarshal(c.ReplacePaths, &paths); err != nil {
 		return fmt.Errorf("replace_paths: %w", err)
 	}
-	before, err := readMarks(c.BeforeSensitive)
-	if err != nil {
-		return err
-	}
-	after, err := readMarks(c.AfterSensitive)
+	before, after, err := changeMarks(c)
 	if err != nil {
 		return err
 	}
 	for _, path := range paths {
 		hidePast(path, before, after)
 	}
-	raw, err := json.Marshal(paths, json.Deterministic(true))
-	if err != nil {
-		return err
-	}
-	c.ReplacePaths, _, err = m.mask(raw, side{}, placeholderOf(maskedToken))
+	c.ReplacePaths, err = json.Marshal(paths, json.Deterministic(true))
 	return err
+}
+
+// relevantAttribute is an attribute of a resource the configuration reads.
+type relevantAttribute struct {
+	Resource  string `json:"resource"`
+	Attribute []any  `json:"attribute"`
+}
+
+// maskRelevantAttributes masks the path of each attribute the
+// configuration reads past a part its resource's change hides.
+func maskRelevantAttributes(p *wirePlan) error {
+	if isNull(p.RelevantAttributes) {
+		return nil
+	}
+	var attrs []relevantAttribute
+	if err := json.Unmarshal(p.RelevantAttributes, &attrs); err != nil {
+		return fmt.Errorf("relevant_attributes: %w", err)
+	}
+	byAddress := map[string][2]marks{}
+	for i := range p.ResourceChanges {
+		before, after, err := changeMarks(&p.ResourceChanges[i].Change)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.ResourceChanges[i].Address, err)
+		}
+		byAddress[p.ResourceChanges[i].Address] = [2]marks{before, after}
+	}
+	for _, a := range attrs {
+		mk := byAddress[a.Resource]
+		hidePast(a.Attribute, mk[0], mk[1])
+	}
+	var err error
+	p.RelevantAttributes, err = json.Marshal(attrs, json.Deterministic(true))
+	return err
+}
+
+func changeMarks(c *wireChange) (before, after marks, err error) {
+	if before, err = readMarks(c.BeforeSensitive); err != nil {
+		return nil, nil, err
+	}
+	if after, err = readMarks(c.AfterSensitive); err != nil {
+		return nil, nil, err
+	}
+	return before, after, nil
 }
 
 // hidePast writes Masked in place of each step of path past the first part
@@ -286,26 +212,22 @@ type markedValue struct {
 // read true.
 func markedValues(p *wirePlan) ([]markedValue, error) {
 	var out []markedValue
-	addChange := func(where string, c *wireChange, s scope) error {
-		before, err := readMarks(c.BeforeSensitive)
-		if err != nil {
-			return fmt.Errorf("%s: %w", where, err)
-		}
-		after, err := readMarks(c.AfterSensitive)
+	addChange := func(where string, c *wireChange) error {
+		before, after, err := changeMarks(c)
 		if err != nil {
 			return fmt.Errorf("%s: %w", where, err)
 		}
 		out = append(out,
-			markedValue{where: where, value: &c.Before, side: side{before, after, s}, markField: &c.BeforeSensitive},
+			markedValue{where: where, value: &c.Before, side: side{before, after}, markField: &c.BeforeSensitive},
 			markedValue{
-				where: where, value: &c.After, side: side{after, before, s},
+				where: where, value: &c.After, side: side{after, before},
 				markField: &c.AfterSensitive, unknown: &c.AfterUnknown,
 			})
 		return nil
 	}
 	for _, rcs := range [][]wireResourceChange{p.ResourceChanges, p.ResourceDrift} {
 		for i := range rcs {
-			if err := addChange(rcs[i].Address, &rcs[i].Change, scopeParts); err != nil {
+			if err := addChange(rcs[i].Address, &rcs[i].Change); err != nil {
 				return nil, err
 			}
 		}
@@ -314,7 +236,7 @@ func markedValues(p *wirePlan) ([]markedValue, error) {
 		if c == nil {
 			continue
 		}
-		if err := addChange("output "+name, c, scopeWhole); err != nil {
+		if err := addChange("output "+name, c); err != nil {
 			return nil, err
 		}
 	}
@@ -326,7 +248,7 @@ func markedValues(p *wirePlan) ([]markedValue, error) {
 				err = fmt.Errorf("%s: %w", r.Address, e)
 			}
 			out = append(out, markedValue{
-				where: r.Address, value: &r.Values, side: side{own: mk, scope: scopeParts}, markField: &r.SensitiveValues,
+				where: r.Address, value: &r.Values, side: side{own: mk}, markField: &r.SensitiveValues,
 			})
 		})
 		if err != nil {
@@ -339,21 +261,6 @@ func markedValues(p *wirePlan) ([]markedValue, error) {
 		}
 	}
 	return out, nil
-}
-
-// unmarkedValues are the parts of p with no marks beside them that can
-// still hold a sensitive value: an import's id, and the attribute paths the
-// configuration reads.
-func unmarkedValues(p *wirePlan) []*jsontext.Value {
-	out := []*jsontext.Value{&p.RelevantAttributes}
-	for _, rcs := range [][]wireResourceChange{p.ResourceChanges, p.ResourceDrift} {
-		for i := range rcs {
-			if c := &rcs[i].Change; c.Importing != nil {
-				out = append(out, &c.Importing.ID)
-			}
-		}
-	}
-	return out
 }
 
 // values are the planned values and the prior state's values, where p has

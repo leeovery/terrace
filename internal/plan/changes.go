@@ -21,15 +21,15 @@ type resource struct {
 }
 
 // readResources reads the resources p changes, in the plan's order, with
-// their attributes masked by m.
-func readResources(p *wirePlan, m *masker) ([]resource, error) {
+// their attributes masked.
+func readResources(p *wirePlan) ([]resource, error) {
 	drift, err := readDrift(p.ResourceDrift)
 	if err != nil {
 		return nil, err
 	}
 	var out []resource
 	for _, rc := range p.ResourceChanges {
-		r, ok, err := readResource(rc, m, drift)
+		r, ok, err := readResource(rc, drift)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", describe(rc), err)
 		}
@@ -74,7 +74,7 @@ func moved(rc wireResourceChange) bool {
 	return rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address
 }
 
-func readResource(rc wireResourceChange, m *masker, drift map[string]driftRecord) (resource, bool, error) {
+func readResource(rc wireResourceChange, drift map[string]driftRecord) (resource, bool, error) {
 	kind, ok, err := changeKind(rc)
 	if err != nil || !ok {
 		return resource{}, false, err
@@ -88,7 +88,7 @@ func readResource(rc wireResourceChange, m *masker, drift map[string]driftRecord
 	}
 	r := resource{typ: rc.Type}
 	if kind != seam.ChangeKindForget {
-		s, err := readSides(rc.Change, m)
+		s, err := readSides(rc.Change)
 		if err != nil {
 			return resource{}, false, err
 		}
@@ -114,7 +114,7 @@ type sides struct {
 	unknown                   marks
 }
 
-func readSides(c wireChange, m *masker) (sides, error) {
+func readSides(c wireChange) (sides, error) {
 	var s sides
 	var err error
 	if s.beforeSensitive, err = readMarks(c.BeforeSensitive); err != nil {
@@ -132,15 +132,16 @@ func readSides(c wireChange, m *masker) (sides, error) {
 	if s.after, err = fields(c.After); err != nil {
 		return s, err
 	}
-	maskedBefore, _, err := m.mask(c.Before, side{s.beforeSensitive, s.afterSensitive, scopeParts}, placeholderOf(maskedToken))
+	beforeSide, afterSide := side{s.beforeSensitive, s.afterSensitive}, side{s.afterSensitive, s.beforeSensitive}
+	maskedBefore, _, err := mask(c.Before, beforeSide, placeholderOf(maskedToken))
 	if err != nil {
 		return s, err
 	}
-	maskedAfter, _, err := m.mask(c.After, side{s.afterSensitive, s.beforeSensitive, scopeParts}, placeholderOf(maskedToken))
+	maskedAfter, _, err := mask(c.After, afterSide, placeholderOf(maskedToken))
 	if err != nil {
 		return s, err
 	}
-	if maskedAfter, err = fillUnknown(maskedAfter, s.unknown); err != nil {
+	if maskedAfter, err = fillUnknown(maskedAfter, c.AfterUnknown, afterSide); err != nil {
 		return s, err
 	}
 	if s.maskedBefore, err = fields(maskedBefore); err != nil {
@@ -151,8 +152,10 @@ func readSides(c wireChange, m *masker) (sides, error) {
 }
 
 // attributes are the attributes the change changes, by name: those whose
-// value or marks differ before and after, or that are known only after
-// apply, each forcing the replacement where replacePaths starts at it.
+// value or marks differ before and after, that are known only after apply,
+// or that replacePaths starts at, which force the replacement. One that
+// forces it is listed even where it changes nothing a reader of the masked
+// copy can see.
 func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error) {
 	forced, err := forcingReplacement(replacePaths)
 	if err != nil {
@@ -172,7 +175,7 @@ func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error)
 	var out []seam.Attribute
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		unknown := child(s.unknown, name)
-		if !anyMarked(unknown) && equal(s.before[name], s.after[name]) &&
+		if !forced[name] && !anyMarked(unknown) && equal(s.before[name], s.after[name]) &&
 			sameMarks(member(s.beforeSensitive, name), member(s.afterSensitive, name)) {
 			continue
 		}
@@ -186,8 +189,7 @@ func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error)
 // don't fit it, and then has neither value, as OpenTofu shows a value made
 // sensitive, or no longer sensitive, as sensitive both sides. It's known
 // only after apply where unknown marks it whole, or, sensitive, any of it:
-// hidden, a part of it is the whole. A side hidden only as equal to what
-// OpenTofu hides elsewhere reads Masked, and the other side still shows.
+// hidden, a part of it is the whole.
 func (s sides) attribute(name string, unknown marks, forced map[string]bool) seam.Attribute {
 	a := seam.Attribute{Name: name}
 	before, after := member(s.beforeSensitive, name), member(s.afterSensitive, name)

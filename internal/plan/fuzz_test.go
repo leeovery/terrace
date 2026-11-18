@@ -3,11 +3,8 @@ package plan_test
 import (
 	"bytes"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/plan"
@@ -78,148 +75,72 @@ func assertValidAttributes(t *testing.T, u plan.Unit) {
 	}
 }
 
-// FuzzReadHidesWhatTheMarksHide holds, for any value, marks and unknown
-// marks OpenTofu might give it, that every string, number and member's name
-// a true mark hides, or a mark that doesn't fit the value, is gone from all
-// Read gives out, but where the value shows it unmarked too, as OpenTofu
-// does. The value stands in a create's after and a destroy's before, an
-// output's change, the planned and prior outputs, and the prior state.
-func FuzzReadHidesWhatTheMarksHide(f *testing.F) {
-	for _, seed := range [][3]string{
-		{`"SHAPE-SECRET"`, `true`, `false`},
-		{`{"input":["public","SHAPE-SECRET"]}`, `{"input":[true]}`, `{}`},
-		{`{"MAPKEY-USER":"MAPKEY-PASS"}`, `true`, `{"MAPKEY-USER":true}`},
-		{`{"CONSKEY-ONE":"plainvalue"}`, `{"CONSKEY-ONE":true}`, `{}`},
-		{`{"from_port":5432,"to_port":5432}`, `{"from_port":true}`, `{}`},
-		{`{"flag":true,"num":7919113}`, `{"flag":true,"num":true}`, `{"num":true}`},
-		{`[{"k":"v"},{"k":"v"}]`, `[true,{}]`, `[false,true]`},
-		{`"plain"`, `{"k":true}`, `false`},
-		{`{"a":{"b":"deep"}}`, `{"a":[true]}`, `{"a":{}}`},
-		{`["x","x"]`, `[true,false]`, `[]`},
-		{`{"parts":["a","b"]}`, `{"parts":[]}`, `{"parts":true}`},
+// FuzzReadMasksExactlyWhatTheMarksHide holds, for any value and any marks
+// OpenTofu might give it, its own and the other side's of its change, and
+// any unknown marks, that the masked copy hides exactly what the marks hide,
+// in the value, its marks and its unknown marks; and that no attribute holds
+// what they hide, but where the value shows it unmarked elsewhere. The value
+// stands on both sides of an update and in a destroy, in the prior state;
+// the outputs hold values of their own, so a resource's marks alone decide
+// what of it shows.
+func FuzzReadMasksExactlyWhatTheMarksHide(f *testing.F) {
+	for _, seed := range [][4]string{
+		{`"SHAPE-SECRET"`, `true`, `false`, `false`},
+		{`["public","SHAPE-SECRET"]`, `[true]`, `false`, `{}`},
+		{`{"MAPKEY-USER":"MAPKEY-PASS"}`, `true`, `{}`, `{"MAPKEY-USER":true}`},
+		{`{"from_port":5432,"to_port":5432}`, `{"from_port":true}`, `{"to_port":true}`, `{}`},
+		{`{"flag":true,"num":7919113}`, `{"flag":true}`, `{"num":true}`, `{"num":true}`},
+		{`[{"k":"v"},{"k":"v"}]`, `[true,{}]`, `[{},true]`, `[false,true]`},
+		{`"plain"`, `{"k":true}`, `false`, `false`},
+		{`{"a":{"b":"deep"}}`, `{"a":[true]}`, `{}`, `{"a":{}}`},
+		{`["alpha-one","SECRETEL-1"]`, `[false,true]`, `[true,false]`, `[]`},
+		{`{"parts":["a","b"]}`, `{"parts":[]}`, `{}`, `{"parts":true}`},
+		{`{"KEYSECRET-77":"later"}`, `{}`, `true`, `{"KEYSECRET-77":true}`},
+		{`{"k":{"INNER-NAME":"x"}}`, `{"k":true}`, `{"k":{"INNER-NAME":true}}`, `{}`},
 	} {
-		f.Add(seed[0], seed[1], seed[2])
+		f.Add(seed[0], seed[1], seed[2], seed[3])
 	}
 	path, err := unit.ParsePath("a/b")
 	if err != nil {
 		f.Fatal(err)
 	}
-	vocabulary := append(leaves(f, jsontext.Value(markedDoc("null", "false", "false"))), plan.Masked, plan.KnownAfterApply)
-	f.Fuzz(func(t *testing.T, value, marks, unknown string) {
-		var tree, mk, unk any
-		if json.Unmarshal([]byte(value), &tree) != nil || json.Unmarshal([]byte(marks), &mk) != nil ||
-			json.Unmarshal([]byte(unknown), &unk) != nil {
-			return
+	f.Fuzz(func(t *testing.T, value, marks, other, unknown string) {
+		for _, s := range []string{value, marks, other, unknown} {
+			if !jsontext.Value(s).IsValid() {
+				return
+			}
 		}
-		u, err := plan.Read(path, []byte(markedDoc(value, marks, unknown)), plan.DataHolding{})
+		raw := []byte(markedDoc(value, marks, other, unknown))
+		u, err := plan.Read(path, raw, plan.DataHolding{})
 		if err != nil {
 			return
 		}
 
-		var h hiding
-		h.walk(tree, mk)
-		given := leaves(t, u.Masked)
-		for _, c := range u.Changes {
-			for _, a := range c.Attributes {
-				given = append(given, a.Name)
-				given = append(given, leaves(t, a.Before)...)
-				given = append(given, leaves(t, a.After)...)
-			}
-		}
-		for _, s := range h.hidden {
-			if !slices.Contains(h.shown, s) && !slices.Contains(vocabulary, s) && slices.Contains(given, s) {
-				t.Errorf("%q, hidden by %s in %s, survives Read:\n%s", s, marks, value, u.Masked)
-			}
-		}
+		assertMasksExactly(t, raw, u)
+		assertHoldsNoHiddenValue(t, raw, u)
 	})
 }
 
-// markedDoc is a plan that creates a resource whose attribute "a" holds
-// value, with unknown its unknown marks, and destroys one that held it;
-// whose output "o" changes to value; and whose planned and prior outputs
-// and prior state hold it, each marked by marks. OpenTofu marks an output
-// whole, so one that holds anything marked is sensitive.
-func markedDoc(value, marks, unknown string) string {
-	var mk any
-	sensitive := json.Unmarshal([]byte(marks), &mk) == nil && marksSomething(mk)
-	output := fmt.Sprintf(`{"o":{"sensitive":%t,"value":%s}}`, sensitive, value)
+// markedDoc is a plan that updates a resource whose attribute "a" holds
+// value both sides, marked other before and marks after, with unknown its
+// unknown marks; and destroys one that held it, marked marks, as the prior
+// state holds it. Its output changes, and its outputs planned and prior,
+// hold values of their own, one marked marks.
+func markedDoc(value, marks, other, unknown string) string {
 	resource := func(name, change string) string {
 		return `{"address":"terraform_data.` + name + `","mode":"managed","type":"terraform_data","name":"` + name +
 			`","change":` + change + `}`
 	}
+	outputs := `{"o":{"sensitive":true,"value":"output-value"},"p":{"sensitive":false,"value":"public-value"}}`
 	return `{"format_version":"1.2","resource_changes":[` +
-		resource("c", `{"actions":["create"],"before":null,"after":{"a":`+value+`},`+
-			`"after_unknown":{"a":`+unknown+`},"before_sensitive":false,"after_sensitive":{"a":`+marks+`}}`) + `,` +
+		resource("c", `{"actions":["update"],"before":{"a":`+value+`},"after":{"a":`+value+`},`+
+			`"after_unknown":{"a":`+unknown+`},"before_sensitive":{"a":`+other+`},"after_sensitive":{"a":`+marks+`}}`) + `,` +
 		resource("d", `{"actions":["delete"],"before":{"a":`+value+`},"after":null,`+
 			`"after_unknown":{},"before_sensitive":{"a":`+marks+`},"after_sensitive":false}`) + `],` +
-		`"output_changes":{"o":{"actions":["create"],"before":null,"after":` + value + `,` +
+		`"output_changes":{"o":{"actions":["create"],"before":null,"after":"output-value",` +
 		`"after_unknown":false,"before_sensitive":false,"after_sensitive":` + marks + `}},` +
-		`"planned_values":{"outputs":` + output + `},` +
-		`"prior_state":{"format_version":"1.0","values":{"outputs":` + output + `,"root_module":{"resources":[` +
+		`"planned_values":{"outputs":` + outputs + `},` +
+		`"prior_state":{"format_version":"1.0","values":{"outputs":` + outputs + `,"root_module":{"resources":[` +
 		`{"address":"terraform_data.d","mode":"managed","type":"terraform_data","name":"d",` +
 		`"values":{"a":` + value + `},"sensitive_values":{"a":` + marks + `}}]}}}}`
-}
-
-// marksSomething reports whether the marks mk mark anything: a true, or
-// anything but a boolean, an object or an array, which hides what it marks
-// whole as fitting nothing.
-func marksSomething(mk any) bool {
-	switch mk := mk.(type) {
-	case nil:
-		return false
-	case bool:
-		return mk
-	case map[string]any:
-		for _, sub := range mk {
-			if marksSomething(sub) {
-				return true
-			}
-		}
-		return false
-	case []any:
-		return slices.ContainsFunc(mk, marksSomething)
-	}
-	return true
-}
-
-// hiding are the leaves and member names of a value its marks hide, and
-// those they leave shown, following the marks into the value as Read does:
-// marks that mark nothing hide nothing, whatever their shape.
-type hiding struct {
-	hidden, shown []string
-}
-
-func (h *hiding) walk(v, mk any) {
-	switch {
-	case v == nil:
-	case !marksSomething(mk):
-		h.shown = append(h.shown, leavesOf(v)...)
-	case mk == true:
-		h.hidden = append(h.hidden, leavesOf(v)...)
-	default:
-		h.into(v, mk)
-	}
-}
-
-// into follows marks that mark something within v into it, hiding v whole
-// where they don't fit it.
-func (h *hiding) into(v, mk any) {
-	obj, isObj := v.(map[string]any)
-	objMk, isObjMk := mk.(map[string]any)
-	if isObj && isObjMk {
-		for name, sub := range obj {
-			h.shown = append(h.shown, name)
-			h.walk(sub, objMk[name])
-		}
-		return
-	}
-	arr, isArr := v.([]any)
-	arrMk, isArrMk := mk.([]any)
-	if isArr && isArrMk && len(arr) == len(arrMk) {
-		for i, sub := range arr {
-			h.walk(sub, arrMk[i])
-		}
-		return
-	}
-	h.hidden = append(h.hidden, leavesOf(v)...)
 }
