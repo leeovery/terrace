@@ -62,6 +62,29 @@ func TestTotalsAreZeroOnlyWithNoChange(t *testing.T) {
 	}
 }
 
+func TestSortFlagsPutsTheMostSeriousFirstAndErrorsLast(t *testing.T) {
+	flags := []seam.Flag{
+		{Level: seam.FlagLevelError, Address: "error"},
+		{Level: seam.FlagLevelNote, Address: "note 1"},
+		{Level: "", Address: "unknown"},
+		{Level: seam.FlagLevelAmber, Address: "amber 1"},
+		{Level: seam.FlagLevelNote, Address: "note 2"},
+		{Level: seam.FlagLevelRed, Address: "red"},
+		{Level: seam.FlagLevelAmber, Address: "amber 2"},
+	}
+
+	seam.SortFlags(flags)
+
+	var got []string
+	for _, f := range flags {
+		got = append(got, f.Address)
+	}
+	want := []string{"red", "amber 1", "amber 2", "note 1", "note 2", "error", "unknown"}
+	if !slices.Equal(got, want) {
+		t.Errorf("SortFlags() = %q, want %q", got, want)
+	}
+}
+
 func TestSummaryTotalsEveryUnitsChanges(t *testing.T) {
 	s := seam.Summary{Units: []seam.UnitChanges{
 		{Unit: path("api/database"), Changes: []seam.Change{change(seam.ChangeKindReplace, "aws_db_instance.main")}},

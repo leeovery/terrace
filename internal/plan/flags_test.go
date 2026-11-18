@@ -116,7 +116,10 @@ func TestDataHolding(t *testing.T) {
 		{"a bucket's policy", plan.DataHolding{}, "aws_s3_bucket_policy", false},
 		{"a type terrace.hcl adds", terraformDataHoldsData, "terraform_data", true},
 		{"a type terrace.hcl doesn't add", plan.DataHolding{}, "terraform_data", false},
-		{"an addition, matched exactly", plan.DataHolding{Added: []string{"terraform_*"}}, "terraform_data", false},
+		{"an addition ending in *, matched as a prefix", plan.DataHolding{Added: []string{"terraform_*"}}, "terraform_data", true},
+		{"an addition ending in *, matching only what it begins", plan.DataHolding{Added: []string{"aws_glue_*"}}, "aws_glacier_vault", false},
+		{"an exact addition, matched exactly", plan.DataHolding{Added: []string{"terraform"}}, "terraform_data", false},
+		{"an exact addition, matching itself", plan.DataHolding{Added: []string{"aws_glacier_vault"}}, "aws_glacier_vault", true},
 		{"the shipped list beside the additions", terraformDataHoldsData, "aws_kms_key", true},
 	}
 	for _, tt := range tests {
@@ -194,6 +197,28 @@ func TestSummarizeSplitsUnitsWithChangesFromThoseWithout(t *testing.T) {
 	}
 	if got := len(s.Deletions()); got != 2 {
 		t.Errorf("Summarize().Deletions() = %d, want 2", got)
+	}
+}
+
+// A plan changing outputs alone has changes to apply, which save the
+// outputs' new values: the run isn't one of no changes (4.3.9).
+func TestSummarizeListsAUnitChangingOutputsAloneAsChanged(t *testing.T) {
+	units := readUnits(t, plan.DataHolding{}, map[string]string{
+		"a/cdn":     "demo/prod-web-cdn.json",
+		"b/outputs": "tofu/outputs.json",
+	})
+
+	s := plan.Summarize(config.VerbApply, units)
+
+	if len(s.Units) != 1 || s.Units[0].Unit.String() != "b/outputs" ||
+		!slices.Equal(s.Units[0].Outputs, []string{"endpoint", "token"}) || len(s.Units[0].Changes) != 0 {
+		t.Errorf("Summarize() units = %+v, want b/outputs alone, changing endpoint and token", s.Units)
+	}
+	if len(s.Unchanged) != 1 || s.Unchanged[0].String() != "a/cdn" {
+		t.Errorf("Summarize() unchanged = %v, want [a/cdn]", s.Unchanged)
+	}
+	if !s.Totals().IsZero() || len(s.Deletions()) != 0 {
+		t.Errorf("Summarize() totals %+v, deletions %v, want none of either", s.Totals(), s.Deletions())
 	}
 }
 

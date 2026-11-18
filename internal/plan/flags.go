@@ -1,8 +1,6 @@
 package plan
 
 import (
-	"slices"
-
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/unit"
@@ -15,7 +13,7 @@ func flagsOf(u unit.Path, resources []resource, holding DataHolding) []seam.Flag
 	for _, r := range resources {
 		flags = append(flags, r.flags(u, holding)...)
 	}
-	sortFlags(flags)
+	seam.SortFlags(flags)
 	return flags
 }
 
@@ -72,15 +70,6 @@ func deleteFlagKind(k seam.ChangeKind) seam.FlagKind {
 		return seam.FlagKindReplace
 	}
 	return seam.FlagKindDestroy
-}
-
-// sortFlags orders flags by level, most serious first, keeping the order of
-// each level's flags (7.2.1).
-func sortFlags(flags []seam.Flag) {
-	levels := seam.FlagLevels()
-	slices.SortStableFunc(flags, func(a, b seam.Flag) int {
-		return slices.Index(levels, a.Level) - slices.Index(levels, b.Level)
-	})
 }
 
 // foldDestroys folds a destroy run's amber destroys into one flag, where the

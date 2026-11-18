@@ -43,6 +43,7 @@ func TestMaskedHoldsNoSensitiveValue(t *testing.T) {
 	}{
 		{"nested in lists, objects and sets, whole, in outputs and variables, and copied unmarked by the provider",
 			"tofu/sensitive.json", []string{firstSecret, secondSecret}},
+		{"in a sensitive output that changes", "tofu/outputs.json", []string{firstSecret, secondSecret}},
 		{"in drift, the prior state and the planned values", "drift-update.json",
 			[]string{"CONFIG-PASSWORD-1", "OUTSIDE-PASSWORD-2"}},
 	}
@@ -156,7 +157,7 @@ func TestMaskedMasksWholeAValueItsMarksDontFit(t *testing.T) {
 
 func TestMaskedKeepsAPlanWithNothingSensitiveAsItWas(t *testing.T) {
 	for _, name := range fixtures(t) {
-		if name == "tofu/sensitive.json" || name == "drift-update.json" {
+		if slices.Contains([]string{"tofu/sensitive.json", "tofu/outputs.json", "drift-update.json"}, name) {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {

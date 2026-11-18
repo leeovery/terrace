@@ -141,7 +141,10 @@ func sampleEntries() []seam.Entry {
 					Diagnostic: []string{"Error: Unsupported argument"},
 				},
 			},
-			Units:     []seam.UnitChanges{{Unit: path("acme-prod/production/api/database"), Changes: []seam.Change{replaceDatabase()}}},
+			Units: []seam.UnitChanges{
+				{Unit: path("acme-prod/production/api/database"), Changes: []seam.Change{replaceDatabase()}, Outputs: []string{"endpoint"}},
+				{Unit: path("acme-prod/production/data/stream"), Outputs: []string{"stream_arn"}},
+			},
 			Unchanged: []unit.Path{path("acme-prod/production/api/cache")},
 			Excluded:  []seam.UnitExcluded{{Unit: path("acme-prod/production/network/transit"), Reason: "exclude block"}},
 		}},

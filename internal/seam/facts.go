@@ -1,7 +1,9 @@
 package seam
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
+	"slices"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -136,10 +138,13 @@ func (t *Totals) count(k ChangeKind) *int {
 	return nil
 }
 
-// UnitChanges are a unit's changes.
+// UnitChanges are a unit's changes: its resources', and the outputs it
+// changes, by name. A unit that changes outputs alone still has changes to
+// apply, which save the outputs' new values.
 type UnitChanges struct {
 	Unit    unit.Path `json:"unit"`
-	Changes []Change  `json:"changes"`
+	Changes []Change  `json:"changes,omitempty"`
+	Outputs []string  `json:"outputs,omitempty"`
 }
 
 // Totals count the unit's changes by kind.
@@ -175,6 +180,20 @@ type Flag struct {
 	// Diagnostic is an error's diagnostic from the tools, verbatim, a line to
 	// an entry.
 	Diagnostic []string `json:"diagnostic,omitempty"`
+}
+
+// SortFlags orders flags most serious first (7.2.1): red, amber, note, then
+// errors, which stand apart, keeping the order of each level's flags. A
+// level it doesn't know goes last.
+func SortFlags(flags []Flag) {
+	levels := FlagLevels()
+	rank := func(l FlagLevel) int {
+		if i := slices.Index(levels, l); i >= 0 {
+			return i
+		}
+		return len(levels)
+	}
+	slices.SortStableFunc(flags, func(a, b Flag) int { return cmp.Compare(rank(a.Level), rank(b.Level)) })
 }
 
 // Wait is why a unit waits for the next round.

@@ -16,6 +16,8 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
     block, and a destroy
   - `sensitive.json`: a sensitive variable, whole and nested in a list, an object and a set, in
     an output, and copied by terraform_data into its unmarked `output`
+  - `outputs.json`: outputs alone change, one of them sensitive, beside one that doesn't and a
+    resource left as it was
 - `drift-deleted.json`: real drift, made once by hand: the time provider's `time_rotating`,
   applied, its rotation moved into the past in the state, then planned; OpenTofu finds it gone and
   plans it back. The demo world can't make drift: terraform_data never changes outside OpenTofu.

@@ -45,6 +45,7 @@ func (w Wait) clone() Wait {
 
 func (u UnitChanges) clone() UnitChanges {
 	u.Changes = cloneEach(u.Changes, Change.clone)
+	u.Outputs = slices.Clone(u.Outputs)
 	return u
 }
 

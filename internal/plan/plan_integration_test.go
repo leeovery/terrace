@@ -146,6 +146,44 @@ resource "terraform_data" "import_updated" {
   input = "set"
 }
 `
+	outputsBefore = `
+variable "token" {
+  type      = string
+  sensitive = true
+}
+resource "terraform_data" "kept" {
+  input = "kept"
+}
+output "endpoint" {
+  value = "db-v1.acme.internal"
+}
+output "token" {
+  value     = var.token
+  sensitive = true
+}
+output "unchanged" {
+  value = terraform_data.kept.output
+}
+`
+	outputsAfter = `
+variable "token" {
+  type      = string
+  sensitive = true
+}
+resource "terraform_data" "kept" {
+  input = "kept"
+}
+output "endpoint" {
+  value = "db-v2.acme.internal"
+}
+output "token" {
+  value     = var.token
+  sensitive = true
+}
+output "unchanged" {
+  value = terraform_data.kept.output
+}
+`
 	sensitiveConfig = `
 variable "secret" {
   type      = string
@@ -188,6 +226,11 @@ func TestRealOpenTofuPlansReadAsTheirFixtures(t *testing.T) {
 			vars:    [2][]string{{"-var", "secret=" + firstSecret}, {"-var", "secret=" + secondSecret}},
 			fixture: "sensitive.json", mustNotAppear: []string{firstSecret, secondSecret},
 		},
+		{
+			name: "outputs alone, one of them sensitive", first: outputsBefore, then: outputsAfter,
+			vars:    [2][]string{{"-var", "token=" + firstSecret}, {"-var", "token=" + secondSecret}},
+			fixture: "outputs.json", mustNotAppear: []string{firstSecret, secondSecret},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -204,6 +247,9 @@ func TestRealOpenTofuPlansReadAsTheirFixtures(t *testing.T) {
 
 			if g, w := shape(got.Changes), shape(want.Changes); !slices.Equal(g, w) {
 				t.Errorf("real plan's changes = %q, the fixture's %q: run with -update", g, w)
+			}
+			if !slices.Equal(got.Outputs, want.Outputs) {
+				t.Errorf("real plan's outputs = %q, the fixture's %q: run with -update", got.Outputs, want.Outputs)
 			}
 			if !slices.EqualFunc(got.Flags, want.Flags, flagsAlike) {
 				t.Errorf("real plan's flags = %+v, the fixture's %+v: run with -update", got.Flags, want.Flags)

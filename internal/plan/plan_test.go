@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/plan"
 	"github.com/leeovery/terrace/internal/seam"
 )
@@ -267,40 +268,75 @@ func TestDeletesNotForACleanImportAMoveOrAForget(t *testing.T) {
 	}
 }
 
-func TestReadSaysWhetherAnOutputChanges(t *testing.T) {
+func TestReadNamesTheOutputsThatChange(t *testing.T) {
 	tests := []struct {
 		name    string
 		fixture string
-		want    bool
+		want    []string
 	}{
-		{"a new output", "demo/prod-data-stream.json", true},
-		{"an output the destroy deletes", "demo/staging-data-bucket-destroy.json", true},
-		{"a sensitive output that changes", "tofu/sensitive.json", true},
-		{"an output left as it was", "demo/prod-api-database.json", false},
-		{"no outputs", "demo/prod-api-alb.json", false},
+		{"a new output", "demo/prod-data-stream.json", []string{"stream_arn"}},
+		{"an output the destroy deletes", "demo/staging-data-bucket-destroy.json", []string{"bucket"}},
+		{"a sensitive output that changes, by its name alone", "tofu/sensitive.json", []string{"secret"}},
+		{"outputs alone, sorted", "tofu/outputs.json", []string{"endpoint", "token"}},
+		{"an output left as it was", "demo/prod-api-database.json", nil},
+		{"no outputs", "demo/prod-api-alb.json", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := readFile(t, tt.fixture, plan.DataHolding{}).OutputsChange; got != tt.want {
-				t.Errorf("Read(%s).OutputsChange = %v, want %v", tt.fixture, got, tt.want)
+			if got := readFile(t, tt.fixture, plan.DataHolding{}).Outputs; !slices.Equal(got, tt.want) {
+				t.Errorf("Read(%s).Outputs = %q, want %q", tt.fixture, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestReadRefusesAPlanItCantRead(t *testing.T) {
+func TestAPlanChangingOutputsAloneHasChangesButDeletesNothing(t *testing.T) {
+	u := readFile(t, "tofu/outputs.json", plan.DataHolding{})
+
+	if len(u.Changes) != 0 || !u.HasChanges() || u.Deletes() {
+		t.Errorf("Read(outputs alone) = %d changes, HasChanges() %v, Deletes() %v, want none, true, false",
+			len(u.Changes), u.HasChanges(), u.Deletes())
+	}
+}
+
+func TestHasChangesOnlyWithAResourceOrAnOutputToChange(t *testing.T) {
+	tests := []struct {
+		name    string
+		fixture string
+		want    bool
+	}{
+		{"resources", "demo/prod-api-database.json", true},
+		{"outputs alone", "tofu/outputs.json", true},
+		{"neither", "demo/prod-web-cdn.json", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := readFile(t, tt.fixture, plan.DataHolding{}).HasChanges(); got != tt.want {
+				t.Errorf("Read(%s).HasChanges() = %v, want %v", tt.fixture, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReadRefusesAPlanItCantReadAsAVersionError(t *testing.T) {
 	tests := []struct {
 		name string
 		data string
 	}{
 		{"not JSON", `{"format_version": `},
+		{"not in OpenTofu's form", `{"format_version": "1.2", "resource_changes": {}}`},
 		{"no format version", `{}`},
 		{"a format to come", `{"format_version": "2.0"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := plan.Read(mustPath(t, testUnit), []byte(tt.data), plan.DataHolding{}); err == nil {
-				t.Errorf("Read(%s) error = nil, want one", tt.data)
+			_, err := plan.Read(mustPath(t, testUnit), []byte(tt.data), plan.DataHolding{})
+
+			if kind, ok := errkind.Of(err); !ok || kind != errkind.KindVersion {
+				t.Errorf("Read(%s) error = %v, of kind %q, want one of kind version", tt.data, err, kind)
+			}
+			if e, ok := errors.AsType[*plan.UnreadableError](err); !ok || e.Unit.String() != testUnit {
+				t.Errorf("Read(%s) error = %v, want an *UnreadableError naming %s", tt.data, err, testUnit)
 			}
 		})
 	}
