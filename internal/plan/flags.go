@@ -19,7 +19,7 @@ func flagsOf(u unit.Path, resources []resource, holding DataHolding) []seam.Flag
 
 func (r resource) flags(u unit.Path, holding DataHolding) []seam.Flag {
 	c := r.change
-	at := seam.Flag{Unit: u, Address: c.Address}
+	at := seam.Flag{Unit: u, Address: c.Address, Deposed: c.Deposed}
 	var flags []seam.Flag
 	if f, ok := r.changeFlag(at, holding); ok {
 		flags = append(flags, f)
@@ -39,13 +39,14 @@ func (r resource) flags(u unit.Path, holding DataHolding) []seam.Flag {
 
 // changeFlag is the flag the change's kind raises, if any: red for an
 // import the apply deletes or for deleting a resource that holds data, amber
-// for deleting any other, and a note for a clean import or a removal from
+// for deleting any other, and a note for any other import, with what the
+// same apply does to it where it changes it too, or for a removal from
 // state.
 func (r resource) changeFlag(at seam.Flag, holding DataHolding) (seam.Flag, bool) {
 	c := r.change
 	f := at
 	switch {
-	case r.importing && c.Kind.Deletes():
+	case c.Imports && c.Kind.Deletes():
 		f.Level, f.Kind, f.Then = seam.FlagLevelRed, seam.FlagKindImport, c.Kind
 		f.ForcedBy, f.HoldsData = c.ForcedBy(), holding.Holds(r.typ)
 	case c.Kind.Deletes():
@@ -54,8 +55,11 @@ func (r resource) changeFlag(at seam.Flag, holding DataHolding) (seam.Flag, bool
 		if f.HoldsData {
 			f.Level = seam.FlagLevelRed
 		}
-	case r.importing:
+	case c.Imports:
 		f.Level, f.Kind = seam.FlagLevelNote, seam.FlagKindImport
+		if c.Kind != seam.ChangeKindImport {
+			f.Then = c.Kind
+		}
 	case c.Kind == seam.ChangeKindForget:
 		f.Level, f.Kind = seam.FlagLevelNote, seam.FlagKindForget
 	default:

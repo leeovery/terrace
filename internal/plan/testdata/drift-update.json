@@ -12,13 +12,30 @@
           "provider_name": "registry.opentofu.org/hashicorp/aws",
           "schema_version": 2,
           "values": {
+            "allocated_storage": 20,
             "id": "db-ABCDEFGHIJKLMNOP",
             "identifier": "acme-prod-api",
-            "password": "CONFIG-PASSWORD-1",
-            "tags": {"Name": "acme-prod-api"}
+            "password": "CONFIG-PASSWORD-1"
           },
           "sensitive_values": {
-            "password": true,
+            "password": true
+          }
+        },
+        {
+          "address": "aws_instance.web",
+          "mode": "managed",
+          "type": "aws_instance",
+          "name": "web",
+          "provider_name": "registry.opentofu.org/hashicorp/aws",
+          "schema_version": 1,
+          "values": {
+            "id": "i-0a1b2c3d4e5f60718",
+            "tags": {
+              "Name": "web",
+              "Owner": "someone-else"
+            }
+          },
+          "sensitive_values": {
             "tags": {}
           }
         },
@@ -31,8 +48,10 @@
           "schema_version": 0,
           "values": {
             "bucket": "acme-prod-logs",
-            "object_lock_enabled": true,
-            "tags": {"Team": "platform"}
+            "object_lock_enabled": false,
+            "tags": {
+              "Team": "platform"
+            }
           },
           "sensitive_values": {
             "tags": {}
@@ -47,11 +66,26 @@
           "schema_version": 1,
           "values": {
             "id": "sg-0a1b2c3d4e5f60718",
-            "ingress": ["10.10.0.0/16:5432"],
+            "ingress": [
+              {
+                "cidr_blocks": [
+                  "10.10.0.0/16"
+                ],
+                "from_port": 5432,
+                "protocol": "tcp",
+                "to_port": 5432
+              }
+            ],
             "name": "acme-prod-api-db"
           },
           "sensitive_values": {
-            "ingress": [false]
+            "ingress": [
+              {
+                "cidr_blocks": [
+                  false
+                ]
+              }
+            ]
           }
         }
       ]
@@ -65,22 +99,28 @@
       "name": "main",
       "provider_name": "registry.opentofu.org/hashicorp/aws",
       "change": {
-        "actions": ["update"],
+        "actions": [
+          "update"
+        ],
         "before": {
+          "allocated_storage": 20,
           "id": "db-ABCDEFGHIJKLMNOP",
           "identifier": "acme-prod-api",
-          "password": "CONFIG-PASSWORD-1",
-          "tags": {"Name": "acme-prod-api"}
+          "password": "CONFIG-PASSWORD-1"
         },
         "after": {
+          "allocated_storage": 50,
           "id": "db-ABCDEFGHIJKLMNOP",
           "identifier": "acme-prod-api",
-          "password": "OUTSIDE-PASSWORD-2",
-          "tags": {"Name": "acme-prod-api"}
+          "password": "CONFIG-PASSWORD-1"
         },
         "after_unknown": {},
-        "before_sensitive": {"password": true, "tags": {}},
-        "after_sensitive": {"password": true, "tags": {}}
+        "before_sensitive": {
+          "password": true
+        },
+        "after_sensitive": {
+          "password": true
+        }
       }
     },
     {
@@ -90,18 +130,29 @@
       "name": "web",
       "provider_name": "registry.opentofu.org/hashicorp/aws",
       "change": {
-        "actions": ["update"],
+        "actions": [
+          "update"
+        ],
         "before": {
           "id": "i-0a1b2c3d4e5f60718",
-          "tags": {"Name": "web"}
+          "tags": {
+            "Name": "web"
+          }
         },
         "after": {
           "id": "i-0a1b2c3d4e5f60718",
-          "tags": {"Name": "web", "Owner": "someone-else"}
+          "tags": {
+            "Name": "web",
+            "Owner": "someone-else"
+          }
         },
         "after_unknown": {},
-        "before_sensitive": {"tags": {}},
-        "after_sensitive": {"tags": {}}
+        "before_sensitive": {
+          "tags": {}
+        },
+        "after_sensitive": {
+          "tags": {}
+        }
       }
     },
     {
@@ -111,20 +162,30 @@
       "name": "logs",
       "provider_name": "registry.opentofu.org/hashicorp/aws",
       "change": {
-        "actions": ["update"],
+        "actions": [
+          "update"
+        ],
         "before": {
           "bucket": "acme-prod-logs",
           "object_lock_enabled": true,
-          "tags": {"Team": "data"}
+          "tags": {
+            "Team": "data"
+          }
         },
         "after": {
           "bucket": "acme-prod-logs",
           "object_lock_enabled": false,
-          "tags": {"Team": "data"}
+          "tags": {
+            "Team": "data"
+          }
         },
         "after_unknown": {},
-        "before_sensitive": {"tags": {}},
-        "after_sensitive": {"tags": {}}
+        "before_sensitive": {
+          "tags": {}
+        },
+        "after_sensitive": {
+          "tags": {}
+        }
       }
     },
     {
@@ -134,20 +195,69 @@
       "name": "db",
       "provider_name": "registry.opentofu.org/hashicorp/aws",
       "change": {
-        "actions": ["update"],
+        "actions": [
+          "update"
+        ],
         "before": {
           "id": "sg-0a1b2c3d4e5f60718",
-          "ingress": ["10.10.0.0/16:5432"],
+          "ingress": [
+            {
+              "cidr_blocks": [
+                "10.10.0.0/16"
+              ],
+              "from_port": 5432,
+              "protocol": "tcp",
+              "to_port": 5432
+            }
+          ],
           "name": "acme-prod-api-db"
         },
         "after": {
           "id": "sg-0a1b2c3d4e5f60718",
-          "ingress": ["10.10.0.0/16:5432", "0.0.0.0/0:5432"],
+          "ingress": [
+            {
+              "cidr_blocks": [
+                "0.0.0.0/0"
+              ],
+              "from_port": 5432,
+              "protocol": "tcp",
+              "to_port": 5432
+            },
+            {
+              "cidr_blocks": [
+                "10.10.0.0/16"
+              ],
+              "from_port": 5432,
+              "protocol": "tcp",
+              "to_port": 5432
+            }
+          ],
           "name": "acme-prod-api-db"
         },
         "after_unknown": {},
-        "before_sensitive": {"ingress": [false]},
-        "after_sensitive": {"ingress": [false, false]}
+        "before_sensitive": {
+          "ingress": [
+            {
+              "cidr_blocks": [
+                false
+              ]
+            }
+          ]
+        },
+        "after_sensitive": {
+          "ingress": [
+            {
+              "cidr_blocks": [
+                false
+              ]
+            },
+            {
+              "cidr_blocks": [
+                false
+              ]
+            }
+          ]
+        }
       }
     }
   ],
@@ -159,22 +269,28 @@
       "name": "main",
       "provider_name": "registry.opentofu.org/hashicorp/aws",
       "change": {
-        "actions": ["update"],
+        "actions": [
+          "update"
+        ],
         "before": {
+          "allocated_storage": 50,
           "id": "db-ABCDEFGHIJKLMNOP",
           "identifier": "acme-prod-api",
-          "password": "OUTSIDE-PASSWORD-2",
-          "tags": {"Name": "acme-prod-api"}
+          "password": "CONFIG-PASSWORD-1"
         },
         "after": {
+          "allocated_storage": 20,
           "id": "db-ABCDEFGHIJKLMNOP",
           "identifier": "acme-prod-api",
-          "password": "CONFIG-PASSWORD-1",
-          "tags": {"Name": "acme-prod-api"}
+          "password": "CONFIG-PASSWORD-1"
         },
         "after_unknown": {},
-        "before_sensitive": {"password": true, "tags": {}},
-        "after_sensitive": {"password": true, "tags": {}}
+        "before_sensitive": {
+          "password": true
+        },
+        "after_sensitive": {
+          "password": true
+        }
       }
     },
     {
@@ -184,18 +300,30 @@
       "name": "web",
       "provider_name": "registry.opentofu.org/hashicorp/aws",
       "change": {
-        "actions": ["no-op"],
+        "actions": [
+          "no-op"
+        ],
         "before": {
           "id": "i-0a1b2c3d4e5f60718",
-          "tags": {"Name": "web", "Owner": "someone-else"}
+          "tags": {
+            "Name": "web",
+            "Owner": "someone-else"
+          }
         },
         "after": {
           "id": "i-0a1b2c3d4e5f60718",
-          "tags": {"Name": "web", "Owner": "someone-else"}
+          "tags": {
+            "Name": "web",
+            "Owner": "someone-else"
+          }
         },
         "after_unknown": {},
-        "before_sensitive": {"tags": {}},
-        "after_sensitive": {"tags": {}}
+        "before_sensitive": {
+          "tags": {}
+        },
+        "after_sensitive": {
+          "tags": {}
+        }
       }
     },
     {
@@ -205,20 +333,30 @@
       "name": "logs",
       "provider_name": "registry.opentofu.org/hashicorp/aws",
       "change": {
-        "actions": ["update"],
+        "actions": [
+          "update"
+        ],
         "before": {
           "bucket": "acme-prod-logs",
           "object_lock_enabled": false,
-          "tags": {"Team": "data"}
+          "tags": {
+            "Team": "data"
+          }
         },
         "after": {
           "bucket": "acme-prod-logs",
           "object_lock_enabled": false,
-          "tags": {"Team": "platform"}
+          "tags": {
+            "Team": "platform"
+          }
         },
         "after_unknown": {},
-        "before_sensitive": {"tags": {}},
-        "after_sensitive": {"tags": {}}
+        "before_sensitive": {
+          "tags": {}
+        },
+        "after_sensitive": {
+          "tags": {}
+        }
       }
     },
     {
@@ -228,20 +366,69 @@
       "name": "db",
       "provider_name": "registry.opentofu.org/hashicorp/aws",
       "change": {
-        "actions": ["update"],
+        "actions": [
+          "update"
+        ],
         "before": {
           "id": "sg-0a1b2c3d4e5f60718",
-          "ingress": ["10.10.0.0/16:5432", "0.0.0.0/0:5432"],
+          "ingress": [
+            {
+              "cidr_blocks": [
+                "0.0.0.0/0"
+              ],
+              "from_port": 5432,
+              "protocol": "tcp",
+              "to_port": 5432
+            },
+            {
+              "cidr_blocks": [
+                "10.10.0.0/16"
+              ],
+              "from_port": 5432,
+              "protocol": "tcp",
+              "to_port": 5432
+            }
+          ],
           "name": "acme-prod-api-db"
         },
         "after": {
           "id": "sg-0a1b2c3d4e5f60718",
-          "ingress": ["10.10.0.0/16:5432"],
+          "ingress": [
+            {
+              "cidr_blocks": [
+                "10.10.0.0/16"
+              ],
+              "from_port": 5432,
+              "protocol": "tcp",
+              "to_port": 5432
+            }
+          ],
           "name": "acme-prod-api-db"
         },
         "after_unknown": {},
-        "before_sensitive": {"ingress": [false, false]},
-        "after_sensitive": {"ingress": [false]}
+        "before_sensitive": {
+          "ingress": [
+            {
+              "cidr_blocks": [
+                false
+              ]
+            },
+            {
+              "cidr_blocks": [
+                false
+              ]
+            }
+          ]
+        },
+        "after_sensitive": {
+          "ingress": [
+            {
+              "cidr_blocks": [
+                false
+              ]
+            }
+          ]
+        }
       }
     }
   ],
@@ -259,14 +446,93 @@
             "provider_name": "registry.opentofu.org/hashicorp/aws",
             "schema_version": 2,
             "values": {
+              "allocated_storage": 50,
               "id": "db-ABCDEFGHIJKLMNOP",
               "identifier": "acme-prod-api",
-              "password": "OUTSIDE-PASSWORD-2",
-              "tags": {"Name": "acme-prod-api"}
+              "password": "CONFIG-PASSWORD-1"
             },
             "sensitive_values": {
-              "password": true,
+              "password": true
+            }
+          },
+          {
+            "address": "aws_instance.web",
+            "mode": "managed",
+            "type": "aws_instance",
+            "name": "web",
+            "provider_name": "registry.opentofu.org/hashicorp/aws",
+            "schema_version": 1,
+            "values": {
+              "id": "i-0a1b2c3d4e5f60718",
+              "tags": {
+                "Name": "web",
+                "Owner": "someone-else"
+              }
+            },
+            "sensitive_values": {
               "tags": {}
+            }
+          },
+          {
+            "address": "aws_s3_bucket.logs",
+            "mode": "managed",
+            "type": "aws_s3_bucket",
+            "name": "logs",
+            "provider_name": "registry.opentofu.org/hashicorp/aws",
+            "schema_version": 0,
+            "values": {
+              "bucket": "acme-prod-logs",
+              "object_lock_enabled": false,
+              "tags": {
+                "Team": "data"
+              }
+            },
+            "sensitive_values": {
+              "tags": {}
+            }
+          },
+          {
+            "address": "aws_security_group.db",
+            "mode": "managed",
+            "type": "aws_security_group",
+            "name": "db",
+            "provider_name": "registry.opentofu.org/hashicorp/aws",
+            "schema_version": 1,
+            "values": {
+              "id": "sg-0a1b2c3d4e5f60718",
+              "ingress": [
+                {
+                  "cidr_blocks": [
+                    "0.0.0.0/0"
+                  ],
+                  "from_port": 5432,
+                  "protocol": "tcp",
+                  "to_port": 5432
+                },
+                {
+                  "cidr_blocks": [
+                    "10.10.0.0/16"
+                  ],
+                  "from_port": 5432,
+                  "protocol": "tcp",
+                  "to_port": 5432
+                }
+              ],
+              "name": "acme-prod-api-db"
+            },
+            "sensitive_values": {
+              "ingress": [
+                {
+                  "cidr_blocks": [
+                    false
+                  ]
+                },
+                {
+                  "cidr_blocks": [
+                    false
+                  ]
+                }
+              ]
             }
           }
         ]

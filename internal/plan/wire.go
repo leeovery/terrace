@@ -46,7 +46,7 @@ type wireModule struct {
 
 type wireResource struct {
 	Address         string         `json:"address"`
-	Mode            string         `json:"mode,omitzero"`
+	Mode            mode           `json:"mode,omitzero"`
 	Type            string         `json:"type,omitzero"`
 	Name            string         `json:"name,omitzero"`
 	Index           jsontext.Value `json:"index,omitzero"`
@@ -63,7 +63,7 @@ type wireResourceChange struct {
 	Address         string         `json:"address"`
 	PreviousAddress string         `json:"previous_address,omitzero"`
 	ModuleAddress   string         `json:"module_address,omitzero"`
-	Mode            string         `json:"mode,omitzero"`
+	Mode            mode           `json:"mode,omitzero"`
 	Type            string         `json:"type,omitzero"`
 	Name            string         `json:"name,omitzero"`
 	Index           jsontext.Value `json:"index,omitzero"`
@@ -74,7 +74,7 @@ type wireResourceChange struct {
 }
 
 type wireChange struct {
-	Actions         []string       `json:"actions"`
+	Actions         []action       `json:"actions"`
 	Before          jsontext.Value `json:"before,omitzero"`
 	After           jsontext.Value `json:"after,omitzero"`
 	AfterUnknown    jsontext.Value `json:"after_unknown,omitzero"`
@@ -87,15 +87,3 @@ type wireChange struct {
 type wireImporting struct {
 	ID jsontext.Value `json:"id,omitzero"`
 }
-
-// The values of a resource change's mode and actions.
-const (
-	modeData = "data"
-
-	actionNoOp   = "no-op"
-	actionCreate = "create"
-	actionRead   = "read"
-	actionUpdate = "update"
-	actionDelete = "delete"
-	actionForget = "forget"
-)

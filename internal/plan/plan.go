@@ -6,6 +6,7 @@
 package plan
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -59,24 +60,44 @@ func (e *UnreadableError) Unwrap() error { return e.Err }
 // Kind is errkind.KindVersion: the tools wrote what this terrace can't read.
 func (e *UnreadableError) Kind() errkind.Kind { return errkind.KindVersion }
 
+// ErrErrored is returned, wrapped, for the plan of a plan that failed:
+// OpenTofu writes its plan file even then, with the changes it got to, and
+// won't apply it, so terrace never reads it as a plan of the whole.
+var ErrErrored = errors.New("the plan failed, and holds only some of its changes")
+
 // Read reads the plan JSON of the unit at path, as `tofu show -json` writes
-// it, telling the resources that hold data by holding. Its error is an
-// *UnreadableError.
+// it, telling the resources that hold data by holding. Its error matches
+// ErrErrored for a plan that failed, and is an *UnreadableError for any it
+// can't read.
 func Read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
 	u, err := read(path, data, holding)
-	if err != nil {
-		return Unit{}, &UnreadableError{Unit: path, Err: err}
+	switch {
+	case err == nil:
+		return u, nil
+	case errors.Is(err, ErrErrored):
+		return Unit{}, fmt.Errorf("read the plan of %s: %w", path, err)
 	}
-	return u, nil
+	return Unit{}, &UnreadableError{Unit: path, Err: err}
 }
 
 func read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
+	doc := jsontext.Value(slices.Clone(data))
+	if err := doc.Compact(); err != nil {
+		return Unit{}, err
+	}
 	var p wirePlan
-	if err := json.Unmarshal(data, &p); err != nil {
+	if err := json.Unmarshal(doc, &p); err != nil {
 		return Unit{}, err
 	}
 	if !strings.HasPrefix(p.FormatVersion, "1.") {
 		return Unit{}, fmt.Errorf("format version %q: %w", p.FormatVersion, ErrUnknownFormat)
+	}
+	if equal(p.Errored, jsontext.Value("true")) {
+		return Unit{}, ErrErrored
+	}
+	outputChanges, err := changedOutputs(&p)
+	if err != nil {
+		return Unit{}, err
 	}
 	m, err := newMasker(&p)
 	if err != nil {
@@ -93,24 +114,39 @@ func read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
 	if err != nil {
 		return Unit{}, err
 	}
-	u := Unit{Path: path, Outputs: changedOutputs(&p), Flags: flagsOf(path, resources, holding), Masked: masked}
+	u := Unit{Path: path, Outputs: outputChanges, Flags: flagsOf(path, resources, holding), Masked: masked}
 	for _, r := range resources {
 		u.Changes = append(u.Changes, r.change)
 	}
 	return u, nil
 }
 
-// changedOutputs are the names of p's outputs whose change does anything,
-// sorted.
-func changedOutputs(p *wirePlan) []string {
+// changedOutputs are the names of p's outputs that change, sorted. As
+// OpenTofu shows it, an output whose value stays the same changes nothing,
+// though its sensitivity does.
+func changedOutputs(p *wirePlan) ([]string, error) {
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(p.OutputChanges)) {
 		c := p.OutputChanges[name]
-		if c != nil && slices.ContainsFunc(c.Actions, func(a string) bool { return a != actionNoOp }) {
+		if c == nil {
+			continue
+		}
+		actions := actionSet(c.Actions)
+		if err := actions.checkOutput(); err != nil {
+			return nil, fmt.Errorf("output %s: %w", name, err)
+		}
+		unknown, err := readMarks(c.AfterUnknown)
+		if err != nil {
+			return nil, fmt.Errorf("output %s: %w", name, err)
+		}
+		if actions.is(actionUpdate) && !anyMarked(unknown) && equal(c.Before, c.After) {
+			continue
+		}
+		if actions.changes() {
 			names = append(names, name)
 		}
 	}
-	return names
+	return names, nil
 }
 
 // HasChanges reports whether the plan changes anything to apply: a resource

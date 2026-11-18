@@ -7,52 +7,107 @@ import (
 )
 
 // walk copies a JSON value token by token along its sensitive marks, in one
-// pass however deep it nests. A part the marks hide whole, or whose marks
-// don't follow its shape, it hands to hidden and writes as Masked; any other
-// string or number it writes as Masked where hides says so. A null stays a
-// null: it holds nothing to hide.
+// pass however deep it nests. It writes placeholder in place of each part the
+// marks hide whole or whose marks don't fit its shape, handing that part to
+// learn where it's set, and of each part hider says to hide besides. A null
+// stays a null: it holds nothing to hide.
 type walk struct {
-	hidden func(jsontext.Value)
-	hides  func(jsontext.Token) bool
+	learn       func(jsontext.Value)
+	hider       hider
+	placeholder jsontext.Token
 
-	dec *jsontext.Decoder
-	enc *jsontext.Encoder
-	// lengths are the value's arrays' lengths by where each starts, read
-	// first, so an array's marks are checked against it before it's copied.
-	lengths map[int64]int64
+	src   jsontext.Value
+	dec   *jsontext.Decoder
+	enc   *jsontext.Encoder
+	nodes map[int64]node
+}
+
+// hider says which parts to hide beyond those the marks hide: a composite
+// equal to one OpenTofu hides, and a string it hides.
+type hider interface {
+	hidesValue(raw jsontext.Value) bool
+	hidesString(s string) bool
+}
+
+// node is an object or array in the value a walk copies.
+type node struct {
+	// start and end are where it lies in the value.
+	start, end int64
+	// elements is how many elements an array holds.
+	elements int64
+	// secretName is whether an object has a member whose name the hider
+	// hides, which hides the object whole.
+	secretName bool
 }
 
 // run walks v along mk, writing the copy to out.
 func (w walk) run(v jsontext.Value, mk marks, out io.Writer) error {
-	lengths, err := arrayLengths(v)
+	nodes, err := scan(v, w.hider)
 	if err != nil {
 		return err
 	}
-	w.dec, w.enc, w.lengths = jsontext.NewDecoder(bytes.NewReader(v)), jsontext.NewEncoder(out), lengths
+	w.src, w.nodes = v, nodes
+	w.dec, w.enc = jsontext.NewDecoder(bytes.NewReader(v)), jsontext.NewEncoder(out)
 	return w.value(mk)
 }
 
-// arrayLengths are the lengths of the arrays in v, by the input offset the
-// decoder stands at just before each array begins.
-func arrayLengths(v jsontext.Value) (map[int64]int64, error) {
+// scan reads v once, noting each object and array by the input offset the
+// decoder stands at just before it begins.
+func scan(v jsontext.Value, h hider) (map[int64]node, error) {
 	dec := jsontext.NewDecoder(bytes.NewReader(v))
-	lengths := map[int64]int64{}
+	nodes := map[int64]node{}
 	var open []int64
 	for k := dec.PeekKind(); k != 0; k = dec.PeekKind() {
 		at := dec.InputOffset()
-		if k == ']' && len(open) > 0 {
-			_, n := dec.StackIndex(dec.StackDepth())
-			lengths[open[len(open)-1]] = n
-			open = open[:len(open)-1]
+		name := isName(dec)
+		var elements int64
+		if k == ']' || k == '}' {
+			_, elements = dec.StackIndex(dec.StackDepth())
 		}
-		if _, err := dec.ReadToken(); err != nil {
+		tok, err := dec.ReadToken()
+		if err != nil {
 			return nil, err
 		}
-		if k == '[' {
+		switch {
+		case name && h.hidesString(tok.String()):
+			parent := nodes[open[len(open)-1]]
+			parent.secretName = true
+			nodes[open[len(open)-1]] = parent
+		case k == '{' || k == '[':
+			nodes[at] = node{start: dec.InputOffset() - 1}
 			open = append(open, at)
+		case (k == '}' || k == ']') && len(open) > 0:
+			top := nodes[open[len(open)-1]]
+			top.end, top.elements = dec.InputOffset(), elements
+			nodes[open[len(open)-1]] = top
+			open = open[:len(open)-1]
 		}
 	}
-	return lengths, nil
+	return nodes, nil
+}
+
+// isName reports whether the next token dec reads is an object's member
+// name.
+func isName(dec *jsontext.Decoder) bool {
+	kind, n := dec.StackIndex(dec.StackDepth())
+	return kind == '{' && n%2 == 0
+}
+
+// fits reports whether mk can be followed into a value of kind k, an array
+// of elements where it's one: marks nothing, or marks an object's members
+// or each of an array's elements.
+func fits(k jsontext.Kind, mk marks, elements int64) bool {
+	switch mk := mk.(type) {
+	case nil:
+		return true
+	case bool:
+		return !mk
+	case map[string]any:
+		return k == '{'
+	case []any:
+		return k == '[' && int64(len(mk)) == elements
+	}
+	return false
 }
 
 func (w *walk) value(mk marks) error {
@@ -60,22 +115,29 @@ func (w *walk) value(mk marks) error {
 	if k == 'n' {
 		return w.copyToken()
 	}
-	if mk == true {
-		return w.hide()
+	n := w.nodes[w.dec.InputOffset()]
+	if !fits(k, mk, n.elements) {
+		return w.hide(w.learn)
 	}
-	obj, isObj := mk.(map[string]any)
-	arr, isArr := mk.([]any)
-	followed := unmarked(mk) || (isObj && k == '{') || (isArr && k == '[' && int64(len(arr)) == w.lengths[w.dec.InputOffset()])
-	if !followed {
-		return w.hide()
-	}
-	if k == '{' {
-		return w.object(obj)
-	}
-	if k == '[' {
+	if k == '{' || k == '[' {
+		if n.secretName || w.hider.hidesValue(w.src[n.start:n.end]) {
+			return w.hide(nil)
+		}
+		if k == '{' {
+			obj, _ := mk.(map[string]any)
+			return w.object(obj)
+		}
+		arr, _ := mk.([]any)
 		return w.array(arr)
 	}
-	return w.scalar()
+	tok, err := w.dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if k == '"' && w.hider.hidesString(tok.String()) {
+		return w.enc.WriteToken(w.placeholder)
+	}
+	return w.enc.WriteToken(tok)
 }
 
 func (w *walk) object(mk map[string]any) error {
@@ -114,24 +176,17 @@ func (w *walk) array(mk []any) error {
 	return w.copyToken()
 }
 
-func (w *walk) scalar() error {
-	tok, err := w.dec.ReadToken()
-	if err != nil {
-		return err
-	}
-	if w.hides(tok) {
-		return w.enc.WriteToken(jsontext.String(Masked))
-	}
-	return w.enc.WriteToken(tok)
-}
-
-func (w *walk) hide() error {
+// hide writes the placeholder in place of the next value, handing the
+// value to learn where it's set.
+func (w *walk) hide(learn func(jsontext.Value)) error {
 	v, err := w.dec.ReadValue()
 	if err != nil {
 		return err
 	}
-	w.hidden(v)
-	return w.enc.WriteToken(jsontext.String(Masked))
+	if learn != nil {
+		learn(v)
+	}
+	return w.enc.WriteToken(w.placeholder)
 }
 
 func (w *walk) copyToken() error {

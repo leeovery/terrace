@@ -62,6 +62,27 @@ func TestTotalsAreZeroOnlyWithNoChange(t *testing.T) {
 	}
 }
 
+func TestCountCountsAnImportOrAMoveBesideAnotherKind(t *testing.T) {
+	tests := []struct {
+		name   string
+		change seam.Change
+		want   seam.Totals
+	}{
+		{"a clean import", seam.Change{Kind: seam.ChangeKindImport, Imports: true}, seam.Totals{Import: 1}},
+		{"an import that updates", seam.Change{Kind: seam.ChangeKindChange, Imports: true}, seam.Totals{Change: 1, Import: 1}},
+		{"an import replaced", seam.Change{Kind: seam.ChangeKindReplace, Imports: true}, seam.Totals{Replace: 1, Import: 1}},
+		{"a move alone", seam.Change{Kind: seam.ChangeKindMove, From: "a.old"}, seam.Totals{Move: 1}},
+		{"a move that changes", seam.Change{Kind: seam.ChangeKindChange, From: "a.old"}, seam.Totals{Change: 1, Move: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := seam.Count([]seam.Change{tt.change}); got != tt.want {
+				t.Errorf("Count(%+v) = %+v, want %+v", tt.change, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSortFlagsPutsTheMostSeriousFirstAndErrorsLast(t *testing.T) {
 	flags := []seam.Flag{
 		{Level: seam.FlagLevelError, Address: "error"},

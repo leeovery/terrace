@@ -16,7 +16,7 @@ import (
 func seedFixtures(f *testing.F) [][]byte {
 	f.Helper()
 	var seeds [][]byte
-	for _, pattern := range []string{"*.json", "demo/*.json", "tofu/*.json"} {
+	for _, pattern := range []string{"*.json", "demo/*.json", "tofu/*.json", "review/*.json", "errored/*.json"} {
 		matches, err := filepath.Glob(filepath.Join("testdata", pattern))
 		if err != nil {
 			f.Fatal(err)
@@ -68,17 +68,23 @@ func FuzzRead(f *testing.F) {
 	})
 }
 
-// FuzzReadMasksPlantedSecrets plants two secrets where
-// testdata/tofu/sensitive.json has its own, OpenTofu marking each sensitive,
-// and holds that neither survives as a value anywhere Read gives out.
-func FuzzReadMasksPlantedSecrets(f *testing.F) {
-	base, err := os.ReadFile(filepath.Join("testdata", "tofu", "sensitive.json"))
-	if err != nil {
-		f.Fatal(err)
-	}
+// FuzzReadHidesWhatTheMarksHide holds, for any value and marks OpenTofu
+// might give it, a resource's attribute and an output alike, that every
+// string, number and member's name a true mark hides, or a mark that
+// doesn't fit the value, is gone from all Read gives out, but where the
+// value shows it unmarked too, as OpenTofu does.
+func FuzzReadHidesWhatTheMarksHide(f *testing.F) {
 	for _, seed := range [][2]string{
-		{firstSecret, secondSecret}, {"x", "x"}, {"pass\"word", "pass\\word"}, {"ünïcødé", " "},
-		{"12345", "1e3"}, {"<b>&</b>", plan.Masked + " "},
+		{`"SHAPE-SECRET"`, `true`},
+		{`{"input":["public","SHAPE-SECRET"]}`, `{"input":[true]}`},
+		{`{"MAPKEY-USER":"MAPKEY-PASS"}`, `true`},
+		{`{"CONSKEY-ONE":"plainvalue"}`, `{"CONSKEY-ONE":true}`},
+		{`{"from_port":5432,"to_port":5432}`, `{"from_port":true}`},
+		{`{"flag":true,"num":7919113}`, `{"flag":true,"num":true}`},
+		{`[{"k":"v"},{"k":"v"}]`, `[true,{}]`},
+		{`"plain"`, `{"k":true}`},
+		{`{"a":{"b":"deep"}}`, `{"a":[true]}`},
+		{`["x","x"]`, `[true,false]`},
 	} {
 		f.Add(seed[0], seed[1])
 	}
@@ -86,49 +92,92 @@ func FuzzReadMasksPlantedSecrets(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	f.Fuzz(func(t *testing.T, first, second string) {
-		doc, ok := plant(t, base, first, second)
-		if !ok {
+	vocabulary := append(leaves(f, jsontext.Value(markedDoc("null", "false"))), plan.Masked, plan.KnownAfterApply)
+	f.Fuzz(func(t *testing.T, value, marks string) {
+		var tree, mk any
+		if json.Unmarshal([]byte(value), &tree) != nil || json.Unmarshal([]byte(marks), &mk) != nil {
+			return
+		}
+		u, err := plan.Read(path, []byte(markedDoc(value, marks)), plan.DataHolding{})
+		if err != nil {
 			return
 		}
 
-		u, err := plan.Read(path, doc, plan.DataHolding{})
-		if err != nil {
-			t.Fatalf("Read(planted %q, %q) error = %v", first, second, err)
-		}
-
-		var given []string
-		given = append(given, leaves(t, u.Masked)...)
+		var h hiding
+		h.walk(tree, mk)
+		given := leaves(t, u.Masked)
 		for _, c := range u.Changes {
 			for _, a := range c.Attributes {
+				given = append(given, a.Name)
 				given = append(given, leaves(t, a.Before)...)
 				given = append(given, leaves(t, a.After)...)
 			}
 		}
-		for _, s := range []string{first, second} {
-			if slices.Contains(given, s) {
-				t.Errorf("planted %q survives Read:\n%s", s, u.Masked)
+		for _, s := range h.hidden {
+			if !slices.Contains(h.shown, s) && !slices.Contains(vocabulary, s) && slices.Contains(given, s) {
+				t.Errorf("%q, hidden by %s in %s, survives Read:\n%s", s, marks, value, u.Masked)
 			}
 		}
 	})
 }
 
-// plant is base with first and second in place of its own secrets, and false
-// where they can't stand in for them: empty, not UTF-8, the mask itself, or a
-// value base holds elsewhere, which would survive by right.
-func plant(t *testing.T, base []byte, first, second string) ([]byte, bool) {
-	t.Helper()
-	others := slices.DeleteFunc(leaves(t, base), func(s string) bool { return s == firstSecret || s == secondSecret })
-	doc := base
-	for _, p := range [][2]string{{firstSecret, first}, {secondSecret, second}} {
-		if p[1] == "" || p[1] == plan.Masked || slices.Contains(others, p[1]) {
-			return nil, false
-		}
-		quoted, err := json.Marshal(p[1])
-		if err != nil {
-			return nil, false
-		}
-		doc = bytes.ReplaceAll(doc, []byte(`"`+p[0]+`"`), quoted)
+// markedDoc is a plan that creates a resource whose attribute "a" holds
+// value, and an output "o" of value, each marked by marks.
+func markedDoc(value, marks string) string {
+	return `{"format_version":"1.2","resource_changes":[{"address":"terraform_data.r","mode":"managed",` +
+		`"type":"terraform_data","name":"r","change":{"actions":["create"],"before":null,` +
+		`"after":{"a":` + value + `},"after_unknown":{},"before_sensitive":false,"after_sensitive":{"a":` + marks + `}}}],` +
+		`"output_changes":{"o":{"actions":["create"],"before":null,"after":` + value + `,` +
+		`"after_unknown":false,"before_sensitive":false,"after_sensitive":` + marks + `}}}`
+}
+
+// hiding are the leaves and member names of a value its marks hide, and
+// those they leave shown, following the marks into the value as Read does.
+type hiding struct {
+	hidden, shown []string
+}
+
+func (h *hiding) walk(v, mk any) {
+	if v == nil {
+		return
 	}
-	return doc, true
+	switch mk := mk.(type) {
+	case nil:
+		h.shown = append(h.shown, leavesOf(v)...)
+	case bool:
+		if mk {
+			h.hidden = append(h.hidden, leavesOf(v)...)
+		} else {
+			h.shown = append(h.shown, leavesOf(v)...)
+		}
+	case map[string]any:
+		h.object(v, mk)
+	case []any:
+		h.array(v, mk)
+	default:
+		h.hidden = append(h.hidden, leavesOf(v)...)
+	}
+}
+
+func (h *hiding) object(v any, mk map[string]any) {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		h.hidden = append(h.hidden, leavesOf(v)...)
+		return
+	}
+	for name, sub := range obj {
+		h.shown = append(h.shown, name)
+		h.walk(sub, mk[name])
+	}
+}
+
+func (h *hiding) array(v any, mk []any) {
+	arr, ok := v.([]any)
+	if !ok || len(arr) != len(mk) {
+		h.hidden = append(h.hidden, leavesOf(v)...)
+		return
+	}
+	for i, sub := range arr {
+		h.walk(sub, mk[i])
+	}
 }

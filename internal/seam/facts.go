@@ -42,10 +42,19 @@ func (l TierLevels) For(v config.Verb) config.Level {
 
 // Change is a resource's change in a plan or an apply (3.4.9).
 type Change struct {
+	// Kind is what the change does, one kind to a change: an import the
+	// same apply changes, replaces or destroys reads as that, and a move that
+	// changes the resource reads as a change. Imports and From keep the rest.
 	Kind    ChangeKind `json:"kind"`
 	Address string     `json:"address"`
+	// Deposed is the key of the deposed object the change is to, which
+	// create_before_destroy left behind; empty for the resource's current
+	// object.
+	Deposed string `json:"deposed,omitempty"`
 	// From is where a move takes the resource from; Address is where it goes.
 	From string `json:"from,omitempty"`
+	// Imports is whether the change imports the resource.
+	Imports bool `json:"imports,omitzero"`
 	// Why is OpenTofu's reason for the action, empty where it gives none.
 	Why        ActionReason `json:"why,omitempty"`
 	Attributes []Attribute  `json:"attributes,omitempty"`
@@ -87,12 +96,20 @@ type Totals struct {
 	Forget  int `json:"forget"`
 }
 
-// Count totals changes by kind.
+// Count totals changes as OpenTofu's plan does: each by its kind, and an
+// import or a move the change makes beside another kind as an import or a
+// move too.
 func Count(changes []Change) Totals {
 	var t Totals
 	for _, c := range changes {
 		if n := t.count(c.Kind); n != nil {
 			*n++
+		}
+		if c.Imports && c.Kind != ChangeKindImport {
+			t.Import++
+		}
+		if c.From != "" && c.Kind != ChangeKindMove {
+			t.Move++
 		}
 	}
 	return t
@@ -162,6 +179,9 @@ type Flag struct {
 	Level   FlagLevel `json:"level"`
 	Kind    FlagKind  `json:"kind"`
 	Address string    `json:"address,omitempty"`
+	// Deposed is the key of the deposed object the flag is about, empty for
+	// the resource's current object.
+	Deposed string    `json:"deposed,omitempty"`
 	Unit    unit.Path `json:"unit,omitzero"`
 	// ForcedBy are the attributes that force a replacement.
 	ForcedBy []string `json:"forced_by,omitempty"`

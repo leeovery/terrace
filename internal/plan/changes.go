@@ -13,9 +13,8 @@ import (
 // resource is a resource's change, read, with the facts its flags need
 // beside it.
 type resource struct {
-	change    seam.Change
-	typ       string
-	importing bool
+	change seam.Change
+	typ    string
 	// drifted is whether OpenTofu found the resource changed outside it, and
 	// the change puts back what changed (7.3.7).
 	drifted bool
@@ -24,78 +23,88 @@ type resource struct {
 // readResources reads the resources p changes, in the plan's order, with
 // their attributes masked by m.
 func readResources(p *wirePlan, m *masker) ([]resource, error) {
-	drift, err := driftedAttributes(p.ResourceDrift)
+	drift, err := readDrift(p.ResourceDrift)
 	if err != nil {
 		return nil, err
 	}
 	var out []resource
 	for _, rc := range p.ResourceChanges {
-		kind, ok := changeKind(rc)
-		if !ok {
-			continue
-		}
-		r, err := readResource(rc, kind, m)
+		r, ok, err := readResource(rc, m, drift)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", rc.Address, err)
+			return nil, fmt.Errorf("%s: %w", describe(rc), err)
 		}
-		r.drifted = markDrift(r.change.Attributes, drift[rc.Address])
-		out = append(out, r)
+		if ok {
+			out = append(out, r)
+		}
 	}
 	return out, nil
 }
 
-// changeKind is the kind of change rc makes, and false for none: a data source's
-// read, or a no-op that neither imports nor moves. An action this terrace
-// doesn't know reads as a change, or as a delete where it deletes, so it's
-// never hidden.
-func changeKind(rc wireResourceChange) (seam.ChangeKind, bool) {
+// describe names rc's object as OpenTofu does: its address, and its deposed
+// key where it has one.
+func describe(rc wireResourceChange) string {
+	if rc.Deposed != "" {
+		return fmt.Sprintf("%s (deposed object %s)", rc.Address, rc.Deposed)
+	}
+	return rc.Address
+}
+
+// changeKind is the kind of change rc makes, and false for none: a data
+// source's read, or a no-op that neither imports nor moves. An import or a
+// move beside another action reads as that action. A set of actions this
+// terrace doesn't know is an error, so a delete is never missed.
+func changeKind(rc wireResourceChange) (seam.ChangeKind, bool, error) {
 	if rc.Mode == modeData {
-		return "", false
+		return "", false, nil
 	}
-	has := func(a string) bool { return slices.Contains(rc.Change.Actions, a) }
+	kind, ok, err := actionSet(rc.Change.Actions).resourceKind()
 	switch {
-	case has(actionDelete) && has(actionCreate):
-		return seam.ChangeKindReplace, true
-	case has(actionDelete):
-		return seam.ChangeKindDestroy, true
-	case has(actionForget):
-		return seam.ChangeKindForget, true
+	case err != nil || ok:
+		return kind, ok, err
 	case rc.Change.Importing != nil:
-		return seam.ChangeKindImport, true
-	case has(actionCreate):
-		return seam.ChangeKindAdd, true
-	case has(actionUpdate):
-		return seam.ChangeKindChange, true
+		return seam.ChangeKindImport, true, nil
 	case moved(rc):
-		return seam.ChangeKindMove, true
+		return seam.ChangeKindMove, true, nil
 	}
-	if slices.ContainsFunc(rc.Change.Actions, func(a string) bool { return a != actionNoOp && a != actionRead }) {
-		return seam.ChangeKindChange, true
-	}
-	return "", false
+	return "", false, nil
 }
 
 func moved(rc wireResourceChange) bool {
 	return rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address
 }
 
-func readResource(rc wireResourceChange, kind seam.ChangeKind, m *masker) (resource, error) {
-	c := seam.Change{Kind: kind, Address: rc.Address, Why: seam.ActionReason(rc.ActionReason)}
+func readResource(rc wireResourceChange, m *masker, drift map[string]driftRecord) (resource, bool, error) {
+	kind, ok, err := changeKind(rc)
+	if err != nil || !ok {
+		return resource{}, false, err
+	}
+	c := seam.Change{
+		Kind: kind, Address: rc.Address, Deposed: rc.Deposed, Imports: rc.Change.Importing != nil,
+		Why: seam.ActionReason(rc.ActionReason),
+	}
 	if moved(rc) {
 		c.From = rc.PreviousAddress
 	}
+	r := resource{typ: rc.Type}
 	if kind != seam.ChangeKindForget {
-		attrs, err := attributes(rc.Change, m)
+		s, err := readSides(rc.Change, m)
 		if err != nil {
-			return resource{}, err
+			return resource{}, false, err
 		}
-		c.Attributes = attrs
+		if c.Attributes, err = s.attributes(rc.Change.ReplacePaths); err != nil {
+			return resource{}, false, err
+		}
+		if d, ok := drift[rc.Address]; ok && rc.Deposed == "" {
+			r.drifted = s.markDrift(c.Attributes, d)
+		}
 	}
-	return resource{change: c, typ: rc.Type, importing: rc.Change.Importing != nil}, nil
+	r.change = c
+	return r, true, nil
 }
 
-// sides are a change's before and after, raw and masked, each by attribute,
-// with the marks beside them.
+// sides are a change's before and after by attribute: raw, to tell what
+// changes, and masked, to show it, the after with what's known only after
+// apply filled in. The marks are beside them.
 type sides struct {
 	before, after             map[string]jsontext.Value
 	maskedBefore, maskedAfter map[string]jsontext.Value
@@ -125,30 +134,30 @@ func readSides(c wireChange, m *masker) (sides, error) {
 	if s.maskedBefore, err = maskedFields(m, c.Before, s.beforeSensitive); err != nil {
 		return s, err
 	}
-	if s.maskedAfter, err = maskedFields(m, c.After, s.afterSensitive); err != nil {
+	filled, err := fillUnknown(c.After, s.unknown)
+	if err != nil {
+		return s, err
+	}
+	if s.maskedAfter, err = maskedFields(m, filled, s.afterSensitive); err != nil {
 		return s, err
 	}
 	return s, nil
 }
 
-// maskedFields are the object v's members by name, masked by m with mk.
+// maskedFields are the object v's members by name, masked by m along mk.
 func maskedFields(m *masker, v jsontext.Value, mk marks) (map[string]jsontext.Value, error) {
-	masked, err := m.mask(v, mk)
+	masked, err := m.mask(v, mk, maskedToken)
 	if err != nil {
 		return nil, err
 	}
 	return fields(masked)
 }
 
-// attributes are the attributes c changes, by name: those whose value
-// differs before and after, or is known only after apply. Their values are
-// masked, and a sensitive one has none.
-func attributes(c wireChange, m *masker) ([]seam.Attribute, error) {
-	s, err := readSides(c, m)
-	if err != nil {
-		return nil, err
-	}
-	forced, err := forcingReplacement(c.ReplacePaths)
+// attributes are the attributes the change changes, by name: those whose
+// value differs before and after, or is known only after apply, each
+// forcing the replacement where replacePaths starts at it.
+func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error) {
+	forced, err := forcingReplacement(replacePaths)
 	if err != nil {
 		return nil, err
 	}
@@ -176,22 +185,46 @@ func attributes(c wireChange, m *masker) ([]seam.Attribute, error) {
 
 // attribute is the attribute name: known only after apply where unknown
 // marks it whole, and forcing the replacement where forced names it. It's
-// sensitive where either side is masked whole, and then has neither value.
+// sensitive where OpenTofu's marks hide either side whole, or don't fit it,
+// and then has neither value. A side hidden only as equal to what OpenTofu
+// hides elsewhere reads Masked, and the other side still shows.
 func (s sides) attribute(name string, unknown marks, forced map[string]bool) seam.Attribute {
 	a := seam.Attribute{Name: name, KnownAfterApply: unknown == true}
-	before, after := s.maskedBefore[name], s.maskedAfter[name]
-	a.Sensitive = child(s.beforeSensitive, name) == true || child(s.afterSensitive, name) == true ||
-		equal(before, maskedValue) || equal(after, maskedValue)
+	a.Sensitive = marksHide(s.before[name], member(s.beforeSensitive, name)) ||
+		marksHide(s.after[name], member(s.afterSensitive, name))
 	if !a.Sensitive {
-		a.Before = before
+		a.Before = s.maskedBefore[name]
 		if !a.KnownAfterApply {
-			a.After = after
+			a.After = s.maskedAfter[name]
 		}
 	}
 	if forced[name] {
 		a.Why = seam.AttributeWhyForcesReplacement
 	}
 	return a
+}
+
+// member is the marks mk holds for a side's attribute name: all of it where
+// mk marks the side whole or can't be followed into its members.
+func member(mk marks, name string) marks {
+	if obj, ok := mk.(map[string]any); ok {
+		return obj[name]
+	}
+	if unmarked(mk) {
+		return nil
+	}
+	return true
+}
+
+// marksHide reports whether mk hides v whole: it marks v, or doesn't fit it.
+func marksHide(v jsontext.Value, mk marks) bool {
+	if mk == true {
+		return true
+	}
+	if isNull(v) {
+		return false
+	}
+	return !fits(jsonKind(v), mk, elementCount(v))
 }
 
 // forcingReplacement are the attributes whose paths OpenTofu says force the
@@ -215,44 +248,57 @@ func forcingReplacement(raw jsontext.Value) (map[string]bool, error) {
 	return forced, nil
 }
 
-// driftedAttributes are the attributes OpenTofu found changed outside it,
-// by resource address.
-func driftedAttributes(drift []wireResourceChange) (map[string]map[string]bool, error) {
-	out := map[string]map[string]bool{}
+// driftRecord is what OpenTofu found changed outside it in a resource: the
+// attributes that changed, and what they hold now.
+type driftRecord struct {
+	changed map[string]bool
+	after   map[string]jsontext.Value
+}
+
+// readDrift reads the drift of each resource's current object, by address.
+// A deposed object's drift has no change of the resource to put it back.
+func readDrift(drift []wireResourceChange) (map[string]driftRecord, error) {
+	out := map[string]driftRecord{}
 	for _, rc := range drift {
-		if rc.Mode == modeData {
+		if rc.Mode == modeData || rc.Deposed != "" {
 			continue
 		}
 		before, err := fields(rc.Change.Before)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s's drift: %w", rc.Address, err)
 		}
 		after, err := fields(rc.Change.After)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s's drift: %w", rc.Address, err)
 		}
-		changed := map[string]bool{}
+		d := driftRecord{changed: map[string]bool{}, after: after}
 		for _, side := range []map[string]jsontext.Value{before, after} {
 			for name := range side {
 				if !equal(before[name], after[name]) {
-					changed[name] = true
+					d.changed[name] = true
 				}
 			}
 		}
-		if len(changed) > 0 {
-			out[rc.Address] = changed
+		if len(d.changed) > 0 {
+			out[rc.Address] = d
 		}
 	}
 	return out, nil
 }
 
-// markDrift marks each attribute the change puts back from its drift, and
-// reports whether there's any: a drifted attribute the change leaves alone
-// isn't put back. An attribute that forces the replacement keeps that reason.
-func markDrift(attrs []seam.Attribute, drifted map[string]bool) bool {
+// markDrift marks each attribute the change puts back from its drift d, and
+// reports whether there's any: one that drifted, and that the change sets,
+// known, to other than what it drifted to. A change that destroys the
+// resource puts nothing back. An attribute that forces the replacement
+// keeps that reason.
+func (s sides) markDrift(attrs []seam.Attribute, d driftRecord) bool {
+	if s.after == nil {
+		return false
+	}
 	found := false
 	for i := range attrs {
-		if !drifted[attrs[i].Name] {
+		name := attrs[i].Name
+		if !d.changed[name] || anyMarked(child(s.unknown, name)) || equal(s.after[name], d.after[name]) {
 			continue
 		}
 		found = true

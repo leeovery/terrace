@@ -140,9 +140,21 @@ func sampleEntries() []seam.Entry {
 					Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: path("acme-prod/production/ops/alarms"),
 					Diagnostic: []string{"Error: Unsupported argument"},
 				},
+				{
+					Level: seam.FlagLevelRed, Kind: seam.FlagKindDestroy, Address: "aws_db_instance.main", Deposed: "abcd1234",
+					Unit: path("acme-prod/production/api/database"), HoldsData: true,
+				},
 			},
 			Units: []seam.UnitChanges{
-				{Unit: path("acme-prod/production/api/database"), Changes: []seam.Change{replaceDatabase()}, Outputs: []string{"endpoint"}},
+				{
+					Unit: path("acme-prod/production/api/database"),
+					Changes: []seam.Change{
+						replaceDatabase(),
+						{Kind: seam.ChangeKindDestroy, Address: "aws_db_instance.main", Deposed: "abcd1234"},
+						{Kind: seam.ChangeKindChange, Address: "aws_s3_bucket.logs", Imports: true},
+					},
+					Outputs: []string{"endpoint"},
+				},
 				{Unit: path("acme-prod/production/data/stream"), Outputs: []string{"stream_arn"}},
 			},
 			Unchanged: []unit.Path{path("acme-prod/production/api/cache")},

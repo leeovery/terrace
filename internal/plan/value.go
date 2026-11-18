@@ -22,6 +22,25 @@ func isNull(v jsontext.Value) bool {
 	return k == 0 || k == 'n'
 }
 
+// elementCount is how many elements the array v holds, 0 where v isn't an
+// array.
+func elementCount(v jsontext.Value) int64 {
+	if jsonKind(v) != '[' {
+		return 0
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(v))
+	if _, err := dec.ReadToken(); err != nil {
+		return 0
+	}
+	for dec.PeekKind() != ']' {
+		if err := dec.SkipValue(); err != nil {
+			return 0
+		}
+	}
+	_, n := dec.StackIndex(dec.StackDepth())
+	return n
+}
+
 // fields are the object v's members by name, none where v isn't an object.
 func fields(v jsontext.Value) (map[string]jsontext.Value, error) {
 	if jsonKind(v) != '{' {
@@ -75,6 +94,29 @@ func readMarks(v jsontext.Value) (marks, error) {
 		return nil, fmt.Errorf("marks: %w", err)
 	}
 	return m, nil
+}
+
+// asRead is m with each part that's neither a boolean nor an object or
+// array of marks read as true: such a part doesn't fit what it marks, so
+// hides it whole.
+func asRead(m marks) marks {
+	switch m := m.(type) {
+	case nil, bool:
+		return m
+	case map[string]any:
+		out := make(map[string]any, len(m))
+		for name, sub := range m {
+			out[name] = asRead(sub)
+		}
+		return out
+	case []any:
+		out := make([]any, len(m))
+		for i, sub := range m {
+			out[i] = asRead(sub)
+		}
+		return out
+	}
+	return true
 }
 
 // unmarked reports whether m marks nothing.

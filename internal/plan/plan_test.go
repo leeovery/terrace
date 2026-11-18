@@ -10,16 +10,26 @@ import (
 	"github.com/leeovery/terrace/internal/seam"
 )
 
-// changeLines are each change as "kind address", with " from <address>"
-// for a move.
+// changeLine is a change as "kind address", with its deposed key, where a
+// move takes it from, and an import beside another kind.
+func changeLine(c seam.Change) string {
+	line := string(c.Kind) + " " + c.Address
+	if c.Deposed != "" {
+		line += " (deposed " + c.Deposed + ")"
+	}
+	if c.From != "" {
+		line += " from " + c.From
+	}
+	if c.Imports && c.Kind != seam.ChangeKindImport {
+		line += " + import"
+	}
+	return line
+}
+
 func changeLines(changes []seam.Change) []string {
 	var out []string
 	for _, c := range changes {
-		line := string(c.Kind) + " " + c.Address
-		if c.From != "" {
-			line += " from " + c.From
-		}
-		out = append(out, line)
+		out = append(out, changeLine(c))
 	}
 	return out
 }
@@ -42,11 +52,20 @@ func TestReadChangesByKind(t *testing.T) {
 		{"a removal from state", "demo/shared-logs-archive.json", []string{"forget terraform_data.cloudtrail_2019"}},
 		{"no changes", "demo/prod-web-cdn.json", nil},
 		{"imports, clean, replaced and updated, a move, a removal and a destroy", "tofu/state.json", []string{
-			"import terraform_data.clean", "forget terraform_data.forgotten", "replace terraform_data.import_replaced",
-			"import terraform_data.import_updated", "move terraform_data.moved from terraform_data.mover",
-			"destroy terraform_data.old",
+			"import terraform_data.clean", "forget terraform_data.forgotten",
+			"replace terraform_data.import_replaced + import", "change terraform_data.import_updated + import",
+			"move terraform_data.moved from terraform_data.mover", "destroy terraform_data.old",
 		}},
 		{"a resource deleted outside OpenTofu, created again", "drift-deleted.json", []string{"add time_rotating.key"}},
+		{"a replacement created before it's destroyed", "review/life.json", []string{
+			"replace terraform_data.cbd", "forget terraform_data.keep",
+		}},
+		{"a deposed object destroyed, its current one left", "tofu/deposed.json", []string{
+			"destroy terraform_data.db (deposed abcd1234)",
+		}},
+		{"a destroy plan", "review/state-destroy.json", []string{
+			"destroy terraform_data.forgotten", "destroy terraform_data.moved", "destroy terraform_data.old",
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -87,10 +106,13 @@ func TestReadNamesTheAttributesThatChange(t *testing.T) {
 		{"a clean import", "tofu/state.json", "terraform_data.clean", nil},
 		{"an import that updates", "tofu/state.json", "terraform_data.import_updated",
 			[]string{"input", "output (known after apply)"}},
-		{"sensitive, whole", "tofu/sensitive.json", "terraform_data.whole",
-			[]string{"input (sensitive)", "output (sensitive) (known after apply)"}},
+		{"sensitive by its marks, and hidden by its value alone", "tofu/sensitive.json", "terraform_data.whole",
+			[]string{"input (sensitive)", "output (known after apply)"}},
+		{"a value partly known after apply", "review/partial.json", "terraform_data.partial",
+			[]string{"input", "output (known after apply)"}},
 		{"drift put back", "drift-update.json", "aws_security_group.db", []string{"ingress drift"}},
-		{"sensitive drift put back", "drift-update.json", "aws_db_instance.main", []string{"password (sensitive) drift"}},
+		{"drift put back beside a sensitive attribute", "drift-update.json", "aws_db_instance.main",
+			[]string{"allocated_storage drift"}},
 		{"drift left alone", "drift-update.json", "aws_s3_bucket.logs", []string{"tags"}},
 	}
 	for _, tt := range tests {
@@ -165,6 +187,16 @@ func TestReadGivesNoValueKnownOnlyAfterApply(t *testing.T) {
 	}
 }
 
+func TestReadGivesAPartKnownOnlyAfterApplyAsOpenTofuPrintsIt(t *testing.T) {
+	u := readFile(t, "review/partial.json", plan.DataHolding{})
+
+	a := attribute(t, change(t, u, "terraform_data.partial"), "input")
+
+	if want := `{"keep":"same","upstream":"(known after apply)"}`; string(a.After) != want || a.KnownAfterApply {
+		t.Errorf("input = %+v, After %s, want After %s, not unknown whole", a, a.After, want)
+	}
+}
+
 func TestReadGivesNoValueOfASensitiveAttribute(t *testing.T) {
 	u := readFile(t, "tofu/sensitive.json", plan.DataHolding{})
 
@@ -186,6 +218,45 @@ func TestReadMasksASensitivePartOfAnAttribute(t *testing.T) {
 	}
 }
 
+// terraform_data's output copies its sensitive input unmarked: the side
+// equal to the secret is masked, and the attribute isn't sensitive.
+func TestReadMasksOnlyTheSideEqualToASecret(t *testing.T) {
+	u := readFile(t, "tofu/sensitive.json", plan.DataHolding{})
+
+	a := attribute(t, change(t, u, "terraform_data.whole"), "output")
+
+	if a.Sensitive || string(a.Before) != `"`+plan.Masked+`"` {
+		t.Errorf("output = %+v, Before %s, want not sensitive, Before masked", a, a.Before)
+	}
+}
+
+// Numbers, and values no secret equals, show beside a sensitive output
+// that holds the same numbers.
+func TestReadShowsAChangeBesideSensitiveValues(t *testing.T) {
+	tests := []struct {
+		name          string
+		address, path string
+		before, after any
+	}{
+		{"a port", "terraform_data.sg", "from_port", 5432.0, 3306.0},
+		{"a count", "terraform_data.svc", "", 1.0, 2.0},
+	}
+	u := readFile(t, "review/over.json", plan.DataHolding{})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := attribute(t, change(t, u, tt.address), "input")
+
+			var path []string
+			if tt.path != "" {
+				path = []string{tt.path}
+			}
+			if before, after := at(t, a.Before, path...), at(t, a.After, path...); a.Sensitive || before != tt.before || after != tt.after {
+				t.Errorf("%s input = %+v, %s → %s, want %v → %v", tt.address, a, a.Before, a.After, tt.before, tt.after)
+			}
+		})
+	}
+}
+
 func TestReadNamesTheAttributesForcingAReplacement(t *testing.T) {
 	u := readFile(t, "demo/prod-api-database.json", plan.DataHolding{})
 
@@ -194,6 +265,18 @@ func TestReadNamesTheAttributesForcingAReplacement(t *testing.T) {
 	}
 }
 
+func TestReadNamesADeposedObject(t *testing.T) {
+	u := readFile(t, "tofu/deposed.json", plan.DataHolding{})
+
+	if c := change(t, u, "terraform_data.db"); c.Deposed != "abcd1234" || c.Kind != seam.ChangeKindDestroy {
+		t.Errorf("change = %+v, want the destroy of deposed object abcd1234", c)
+	}
+	if want := []string{"amber destroy terraform_data.db deposed abcd1234"}; !slices.Equal(flagLines(u.Flags), want) {
+		t.Errorf("flags = %q, want %q", flagLines(u.Flags), want)
+	}
+}
+
+// The totals count as OpenTofu's "Plan:" line does.
 func TestReadTotalsTheChanges(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -201,16 +284,40 @@ func TestReadTotalsTheChanges(t *testing.T) {
 		want    seam.Totals
 	}{
 		{"add, change and replace", "demo/prod-api-database.json", seam.Totals{Add: 1, Change: 1, Replace: 1}},
-		{"move and change", "demo/shared-iam-sso.json", seam.Totals{Change: 1, Move: 1}},
+		{"a move and a change", "demo/shared-iam-sso.json", seam.Totals{Change: 1, Move: 1}},
 		{"forget", "demo/shared-logs-archive.json", seam.Totals{Forget: 1}},
-		{"an import replaced counts as a replace", "tofu/state.json",
-			seam.Totals{Replace: 1, Destroy: 1, Import: 2, Move: 1, Forget: 1}},
+		{"imports beside a replace and a change", "tofu/state.json",
+			seam.Totals{Change: 1, Replace: 1, Destroy: 1, Import: 3, Move: 1, Forget: 1}},
+		{"an import the apply replaces", "tofu/import-replaced.json", seam.Totals{Replace: 1, Import: 1}},
+		{"a deposed object", "tofu/deposed.json", seam.Totals{Destroy: 1}},
 		{"no changes", "demo/prod-web-cdn.json", seam.Totals{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := readFile(t, tt.fixture, plan.DataHolding{}).Totals(); got != tt.want {
 				t.Errorf("Read(%s).Totals() = %+v, want %+v", tt.fixture, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReadsCountsAgreeWithItsFlagsAndDeletions(t *testing.T) {
+	for _, name := range fixtures(t) {
+		t.Run(name, func(t *testing.T) {
+			u := readFile(t, name, plan.DataHolding{})
+
+			moves := 0
+			for _, f := range u.Flags {
+				if f.Kind == seam.FlagKindMove {
+					moves++
+				}
+			}
+			totals, deletions := u.Totals(), len(u.Deletions())
+			if totals.Move != moves {
+				t.Errorf("Totals().Move = %d, want the %d move flags", totals.Move, moves)
+			}
+			if totals.Replace+totals.Destroy != deletions || u.Deletes() != (deletions > 0) {
+				t.Errorf("Totals() = %+v, Deletes() = %v, want both to agree with %d deletions", totals, u.Deletes(), deletions)
 			}
 		})
 	}
@@ -240,8 +347,10 @@ func TestDeletesOnlyForADeleteOrAReplace(t *testing.T) {
 		want    bool
 	}{
 		{"a replacement", "demo/prod-api-database.json", true},
+		{"a replacement created before it's destroyed", "review/life.json", true},
 		{"a destroy", "demo/prod-api-alb.json", true},
-		{"an import the apply replaces", "tofu/state.json", true},
+		{"a deposed object's destroy", "tofu/deposed.json", true},
+		{"an import the apply replaces", "tofu/import-replaced.json", true},
 		{"a move and a change", "demo/shared-iam-sso.json", false},
 		{"a removal from state", "demo/shared-logs-archive.json", false},
 		{"adds alone", "demo/prod-data-stream.json", false},
@@ -258,7 +367,7 @@ func TestDeletesOnlyForADeleteOrAReplace(t *testing.T) {
 
 func TestDeletesNotForACleanImportAMoveOrAForget(t *testing.T) {
 	u := plan.Unit{Changes: []seam.Change{
-		{Kind: seam.ChangeKindImport, Address: "aws_s3_bucket.logs"},
+		{Kind: seam.ChangeKindImport, Address: "aws_s3_bucket.logs", Imports: true},
 		{Kind: seam.ChangeKindMove, Address: "aws_s3_bucket.new", From: "aws_s3_bucket.old"},
 		{Kind: seam.ChangeKindForget, Address: "aws_s3_bucket.gone"},
 	}}
@@ -277,7 +386,7 @@ func TestReadNamesTheOutputsThatChange(t *testing.T) {
 		{"a new output", "demo/prod-data-stream.json", []string{"stream_arn"}},
 		{"an output the destroy deletes", "demo/staging-data-bucket-destroy.json", []string{"bucket"}},
 		{"a sensitive output that changes, by its name alone", "tofu/sensitive.json", []string{"secret"}},
-		{"outputs alone, sorted", "tofu/outputs.json", []string{"endpoint", "token"}},
+		{"outputs alone, sorted, not one only made sensitive", "tofu/outputs.json", []string{"endpoint", "token"}},
 		{"an output left as it was", "demo/prod-api-database.json", nil},
 		{"no outputs", "demo/prod-api-alb.json", nil},
 	}
@@ -318,6 +427,13 @@ func TestHasChangesOnlyWithAResourceOrAnOutputToChange(t *testing.T) {
 	}
 }
 
+// resourceDoc is a plan of one resource whose change has actions.
+func resourceDoc(actions string) string {
+	return `{"format_version": "1.2", "resource_changes": [{"address": "aws_db_instance.main", "mode": "managed",
+		"type": "aws_db_instance", "name": "main", "change": {"actions": ` + actions + `, "before": {"identifier": "acme"},
+		"after": {"identifier": "acme"}, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}}}]}`
+}
+
 func TestReadRefusesAPlanItCantReadAsAVersionError(t *testing.T) {
 	tests := []struct {
 		name string
@@ -327,6 +443,11 @@ func TestReadRefusesAPlanItCantReadAsAVersionError(t *testing.T) {
 		{"not in OpenTofu's form", `{"format_version": "1.2", "resource_changes": {}}`},
 		{"no format version", `{}`},
 		{"a format to come", `{"format_version": "2.0"}`},
+		{"an action to come", resourceDoc(`["frobnicate"]`)},
+		{"a removal from state with a create", resourceDoc(`["forget", "create"]`)},
+		{"a delete beside an action to come", resourceDoc(`["delete", "frobnicate"]`)},
+		{"no actions", resourceDoc(`[]`)},
+		{"an output's action to come", `{"format_version": "1.2", "output_changes": {"x": {"actions": ["frobnicate"]}}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -342,10 +463,40 @@ func TestReadRefusesAPlanItCantReadAsAVersionError(t *testing.T) {
 	}
 }
 
+func TestReadRefusesActionsItDoesntKnow(t *testing.T) {
+	_, err := plan.Read(mustPath(t, testUnit), []byte(resourceDoc(`["forget", "create"]`)), plan.DataHolding{})
+
+	if !errors.Is(err, plan.ErrUnknownActions) {
+		t.Errorf("Read([forget create]) error = %v, want ErrUnknownActions", err)
+	}
+}
+
 func TestReadRefusesAnotherFormatAsUnknown(t *testing.T) {
 	_, err := plan.Read(mustPath(t, testUnit), []byte(`{"format_version": "2.0"}`), plan.DataHolding{})
 
 	if !errors.Is(err, plan.ErrUnknownFormat) {
 		t.Errorf("Read(format 2.0) error = %v, want ErrUnknownFormat", err)
+	}
+}
+
+func TestReadRefusesAPlanThatFailed(t *testing.T) {
+	tests := []struct {
+		name    string
+		fixture string
+	}{
+		{"a failed precondition, with the changes planned before it", "errored/precondition.json"},
+		{"an import id that's sensitive", "errored/import-id.json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := plan.Read(mustPath(t, testUnit), readFixture(t, tt.fixture), plan.DataHolding{})
+
+			if !errors.Is(err, plan.ErrErrored) {
+				t.Errorf("Read(%s) error = %v, want ErrErrored", tt.fixture, err)
+			}
+			if _, ok := errors.AsType[*plan.UnreadableError](err); ok {
+				t.Errorf("Read(%s) error = %v, an *UnreadableError, want a failed plan, which it can read", tt.fixture, err)
+			}
+		})
 	}
 }

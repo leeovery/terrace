@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/plan"
@@ -59,7 +61,8 @@ func readFile(t *testing.T, name string, holding plan.DataHolding) plan.Unit {
 }
 
 // assertAbsent fails where the secret s survives anywhere in what u says:
-// its masked JSON, or an attribute's value.
+// its masked JSON, a member's name or value alike, or an attribute's name
+// or value.
 func assertAbsent(t *testing.T, u plan.Unit, s string) {
 	t.Helper()
 	if bytes.Contains(u.Masked, []byte(s)) {
@@ -67,32 +70,41 @@ func assertAbsent(t *testing.T, u plan.Unit, s string) {
 	}
 	for _, c := range u.Changes {
 		for _, a := range c.Attributes {
-			if bytes.Contains(a.Before, []byte(s)) || bytes.Contains(a.After, []byte(s)) {
+			if strings.Contains(a.Name, s) || bytes.Contains(a.Before, []byte(s)) || bytes.Contains(a.After, []byte(s)) {
 				t.Errorf("%s's attribute %s holds %q: %s → %s", c.Address, a.Name, s, a.Before, a.After)
 			}
 		}
 	}
 }
 
-// leaves are every string v holds, as a member's or an element's value at
-// any depth, never as a member's name.
-func leaves(t *testing.T, v jsontext.Value) []string {
-	t.Helper()
+// leaves are every string and number the JSON v holds at any depth, and
+// every member's name.
+func leaves(tb testing.TB, v jsontext.Value) []string {
+	tb.Helper()
 	if len(v) == 0 {
 		return nil
 	}
 	var tree any
 	if err := json.Unmarshal(v, &tree); err != nil {
-		t.Fatalf("unmarshal %s: %v", v, err)
+		tb.Fatalf("unmarshal %s: %v", v, err)
 	}
+	return leavesOf(tree)
+}
+
+// leavesOf are every string and number the decoded JSON v holds at any
+// depth, and every member's name.
+func leavesOf(v any) []string {
 	var out []string
 	var walk func(any)
 	walk = func(x any) {
 		switch x := x.(type) {
 		case string:
 			out = append(out, x)
+		case float64:
+			out = append(out, fmt.Sprint(x))
 		case map[string]any:
-			for _, sub := range x {
+			for name, sub := range x {
+				out = append(out, name)
 				walk(sub)
 			}
 		case []any:
@@ -101,7 +113,7 @@ func leaves(t *testing.T, v jsontext.Value) []string {
 			}
 		}
 	}
-	walk(tree)
+	walk(v)
 	return out
 }
 

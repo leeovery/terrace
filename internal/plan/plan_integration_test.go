@@ -5,6 +5,7 @@ package plan_test
 import (
 	"encoding/json/v2"
 	"flag"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,16 +88,170 @@ func (tf tofu) write(t *testing.T, config string) {
 	}
 }
 
-// planJSON applies first, then plans then, with vars passed to each as
-// -var arguments, and returns the plan's JSON as `tofu show -json` writes it.
-func (tf tofu) planJSON(t *testing.T, first, then string, vars [2][]string) []byte {
+// scenario is a real plan: a config applied, the state then changed by
+// arrange where it's set, and a config planned, each with its -var
+// arguments.
+type scenario struct {
+	name        string
+	first, then string
+	vars        [2][]string
+	arrange     func(t *testing.T, dir string)
+	fixture     string
+	// mustNotAppear are the secrets the plan holds, which Read hides.
+	mustNotAppear []string
+}
+
+// planJSON plays s, and returns its plan's JSON as `tofu show -json` writes
+// it.
+func (tf tofu) planJSON(t *testing.T, s scenario) []byte {
 	t.Helper()
-	tf.write(t, first)
+	tf.write(t, s.first)
 	tf.run(t, "init", "-input=false", "-no-color")
-	tf.run(t, append([]string{"apply", "-auto-approve", "-input=false", "-no-color"}, vars[0]...)...)
-	tf.write(t, then)
-	tf.run(t, append([]string{"plan", "-input=false", "-no-color", "-out=plan.out"}, vars[1]...)...)
+	tf.run(t, append([]string{"apply", "-auto-approve", "-input=false", "-no-color"}, s.vars[0]...)...)
+	if s.arrange != nil {
+		s.arrange(t, tf.dir)
+	}
+	tf.write(t, s.then)
+	tf.run(t, append([]string{"plan", "-input=false", "-no-color", "-out=plan.out"}, s.vars[1]...)...)
 	return tf.run(t, "show", "-json", "plan.out")
+}
+
+// depose gives each resource in the state at dir a deposed object beside
+// its current one, as a create_before_destroy whose destroy failed leaves.
+func depose(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, "terraform.tfstate")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range state["resources"].([]any) {
+		res := r.(map[string]any)
+		current := res["instances"].([]any)[0].(map[string]any)
+		attrs := maps.Clone(current["attributes"].(map[string]any))
+		attrs["id"] = "old-object-id"
+		deposed := maps.Clone(current)
+		deposed["deposed"], deposed["attributes"] = "abcd1234", attrs
+		res["instances"] = append(res["instances"].([]any), deposed)
+	}
+	state["serial"] = state["serial"].(float64) + 1
+	if data, err = json.Marshal(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRealOpenTofuPlansReadAsTheirFixtures(t *testing.T) {
+	for _, s := range scenarios() {
+		t.Run(s.name, func(t *testing.T) {
+			raw := newTofu(t).planJSON(t, s)
+			path := filepath.Join("testdata", "tofu", s.fixture)
+			if *update {
+				if err := os.WriteFile(path, raw, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got := read(t, raw, plan.DataHolding{})
+			want := read(t, readFixture(t, filepath.Join("tofu", s.fixture)), plan.DataHolding{})
+
+			if g, w := shape(got.Changes), shape(want.Changes); !slices.Equal(g, w) {
+				t.Errorf("real plan's changes = %q, the fixture's %q: run with -update", g, w)
+			}
+			if !slices.Equal(got.Outputs, want.Outputs) {
+				t.Errorf("real plan's outputs = %q, the fixture's %q: run with -update", got.Outputs, want.Outputs)
+			}
+			if !slices.EqualFunc(got.Flags, want.Flags, flagsAlike) {
+				t.Errorf("real plan's flags = %+v, the fixture's %+v: run with -update", got.Flags, want.Flags)
+			}
+			for _, secret := range s.mustNotAppear {
+				assertAbsent(t, got, secret)
+			}
+		})
+	}
+}
+
+// shape is each change's kind, address, deposed key, source and import,
+// and its attributes by name, which a real plan and its fixture share:
+// their ids are random.
+func shape(changes []seam.Change) []string {
+	var out []string
+	for _, c := range changes {
+		line := changeLine(c)
+		for _, a := range c.Attributes {
+			line += " " + a.Name + "/" + string(a.Why)
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func flagsAlike(a, b seam.Flag) bool {
+	return a.Level == b.Level && a.Kind == b.Kind && a.Address == b.Address && a.Deposed == b.Deposed &&
+		a.Then == b.Then && a.From == b.From && slices.Equal(a.ForcedBy, b.ForcedBy)
+}
+
+func scenarios() []scenario {
+	return []scenario{
+		{
+			name: "imports, a move, a removal and a destroy", first: stateBefore, then: stateAfter,
+			fixture: "state.json",
+		},
+		{
+			name: "an import the apply replaces", first: "", then: importReplaced,
+			fixture: "import-replaced.json",
+		},
+		{
+			name: "sensitive values, whole and nested", first: sensitiveConfig, then: sensitiveConfig,
+			vars:    [2][]string{{"-var", "secret=" + firstSecret}, {"-var", "secret=" + secondSecret}},
+			fixture: "sensitive.json", mustNotAppear: []string{firstSecret, secondSecret},
+		},
+		{
+			name: "outputs alone, one sensitive, one only made sensitive", first: outputsBefore, then: outputsAfter,
+			vars:    [2][]string{{"-var", "token=" + firstSecret}, {"-var", "token=" + secondSecret}},
+			fixture: "outputs.json", mustNotAppear: []string{firstSecret, secondSecret},
+		},
+		{
+			name: "a sensitive map's keys", first: mapKeyConfig, then: mapKeyConfig,
+			vars: [2][]string{
+				{"-var", `users={"MAPKEY-USER-ONE"="MAPKEY-PASS-ONE"}`},
+				{"-var", `users={"MAPKEY-USER-TWO"="MAPKEY-PASS-TWO"}`},
+			},
+			fixture:       "mapkey.json",
+			mustNotAppear: []string{"MAPKEY-USER-ONE", "MAPKEY-PASS-ONE", "MAPKEY-USER-TWO", "MAPKEY-PASS-TWO"},
+		},
+		{
+			name: "a key from a sensitive variable", first: constKeyConfig, then: constKeyConfig,
+			vars:    [2][]string{{"-var", "secret=CONSKEY-ONE"}, {"-var", "secret=CONSKEY-TWO"}},
+			fixture: "conskey.json", mustNotAppear: []string{"CONSKEY-ONE", "CONSKEY-TWO"},
+		},
+		{
+			name: "a sensitive key whose value is known after apply", first: unknownKeyConfig, then: unknownKeyConfig,
+			vars:    [2][]string{{"-var", "secret=UNKKEY-ONE", "-var", "v=a"}, {"-var", "secret=UNKKEY-TWO", "-var", "v=b"}},
+			fixture: "unkkey.json", mustNotAppear: []string{"UNKKEY-ONE", "UNKKEY-TWO"},
+		},
+		{
+			name: "a sensitive output's type", first: outputTypeConfig, then: outputTypeConfig,
+			vars:    [2][]string{{"-var", "secret=OUTTYPE-ONE"}, {"-var", "secret=OUTTYPE-TWO"}},
+			fixture: "outtype.json", mustNotAppear: []string{"OUTTYPE-ONE", "OUTTYPE-TWO"},
+		},
+		{
+			name: "a sensitive boolean and number", first: boolConfig, then: boolConfig,
+			vars:    [2][]string{{"-var", "flag=true", "-var", "num=7919113"}, {"-var", "flag=false", "-var", "num=7919114"}},
+			fixture: "boolsec.json",
+		},
+		{
+			name: "a deposed object", first: deposedConfig, then: deposedConfig, arrange: depose,
+			vars:    [2][]string{{"-var", "secret=DEPOSED-SECRET-1"}, {"-var", "secret=DEPOSED-SECRET-1"}},
+			fixture: "deposed.json", mustNotAppear: []string{"DEPOSED-SECRET-1"},
+		},
+	}
 }
 
 // The configs each scenario applies, then plans.
@@ -146,6 +301,15 @@ resource "terraform_data" "import_updated" {
   input = "set"
 }
 `
+	importReplaced = `
+import {
+  to = terraform_data.import_replaced
+  id = "imported-replaced"
+}
+resource "terraform_data" "import_replaced" {
+  triggers_replace = "v1"
+}
+`
 	outputsBefore = `
 variable "token" {
   type      = string
@@ -163,6 +327,9 @@ output "token" {
 }
 output "unchanged" {
   value = terraform_data.kept.output
+}
+output "made_sensitive" {
+  value = "the same"
 }
 `
 	outputsAfter = `
@@ -182,6 +349,10 @@ output "token" {
 }
 output "unchanged" {
   value = terraform_data.kept.output
+}
+output "made_sensitive" {
+  value     = "the same"
+  sensitive = true
 }
 `
 	sensitiveConfig = `
@@ -207,75 +378,73 @@ output "plain" {
   value = "plain-${terraform_data.whole.id}"
 }
 `
+	mapKeyConfig = `
+variable "users" {
+  type      = map(string)
+  sensitive = true
+}
+resource "terraform_data" "m" {
+  input = var.users
+}
+output "users" {
+  value     = var.users
+  sensitive = true
+}
+`
+	constKeyConfig = `
+variable "secret" {
+  type      = string
+  sensitive = true
+}
+resource "terraform_data" "c" {
+  input = { (var.secret) = "plainvalue" }
+}
+`
+	unknownKeyConfig = `
+variable "secret" {
+  type      = string
+  sensitive = true
+}
+variable "v" {
+  type = string
+}
+resource "terraform_data" "other" {
+  triggers_replace = var.v
+}
+resource "terraform_data" "c" {
+  input = { (var.secret) = terraform_data.other.id }
+}
+`
+	outputTypeConfig = `
+variable "secret" {
+  type      = string
+  sensitive = true
+}
+output "creds" {
+  value     = { (var.secret) = "v" }
+  sensitive = true
+}
+`
+	boolConfig = `
+variable "flag" {
+  type      = bool
+  sensitive = true
+}
+variable "num" {
+  type      = number
+  sensitive = true
+}
+resource "terraform_data" "b" {
+  input = { flag = var.flag, num = var.num }
+}
+`
+	deposedConfig = `
+variable "secret" {
+  type      = string
+  sensitive = true
+}
+resource "terraform_data" "db" {
+  input = var.secret
+}
+`
 )
-
-func TestRealOpenTofuPlansReadAsTheirFixtures(t *testing.T) {
-	tests := []struct {
-		name          string
-		first, then   string
-		vars          [2][]string
-		fixture       string
-		mustNotAppear []string
-	}{
-		{
-			name: "imports, a move, a removal and a destroy", first: stateBefore, then: stateAfter,
-			fixture: "state.json",
-		},
-		{
-			name: "sensitive values, whole and nested", first: sensitiveConfig, then: sensitiveConfig,
-			vars:    [2][]string{{"-var", "secret=" + firstSecret}, {"-var", "secret=" + secondSecret}},
-			fixture: "sensitive.json", mustNotAppear: []string{firstSecret, secondSecret},
-		},
-		{
-			name: "outputs alone, one of them sensitive", first: outputsBefore, then: outputsAfter,
-			vars:    [2][]string{{"-var", "token=" + firstSecret}, {"-var", "token=" + secondSecret}},
-			fixture: "outputs.json", mustNotAppear: []string{firstSecret, secondSecret},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			raw := newTofu(t).planJSON(t, tt.first, tt.then, tt.vars)
-			path := filepath.Join("testdata", "tofu", tt.fixture)
-			if *update {
-				if err := os.WriteFile(path, raw, 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			got := read(t, raw, plan.DataHolding{})
-			want := read(t, readFixture(t, filepath.Join("tofu", tt.fixture)), plan.DataHolding{})
-
-			if g, w := shape(got.Changes), shape(want.Changes); !slices.Equal(g, w) {
-				t.Errorf("real plan's changes = %q, the fixture's %q: run with -update", g, w)
-			}
-			if !slices.Equal(got.Outputs, want.Outputs) {
-				t.Errorf("real plan's outputs = %q, the fixture's %q: run with -update", got.Outputs, want.Outputs)
-			}
-			if !slices.EqualFunc(got.Flags, want.Flags, flagsAlike) {
-				t.Errorf("real plan's flags = %+v, the fixture's %+v: run with -update", got.Flags, want.Flags)
-			}
-			for _, s := range tt.mustNotAppear {
-				assertAbsent(t, got, s)
-			}
-		})
-	}
-}
-
-// shape is each change's kind, address, source and attributes by name,
-// which a real plan and its fixture share: their ids are random.
-func shape(changes []seam.Change) []string {
-	var out []string
-	for _, c := range changes {
-		line := string(c.Kind) + " " + c.Address + " " + c.From
-		for _, a := range c.Attributes {
-			line += " " + a.Name + "/" + string(a.Why)
-		}
-		out = append(out, line)
-	}
-	return out
-}
-
-func flagsAlike(a, b seam.Flag) bool {
-	return a.Level == b.Level && a.Kind == b.Kind && a.Address == b.Address && a.Then == b.Then &&
-		a.From == b.From && slices.Equal(a.ForcedBy, b.ForcedBy)
-}

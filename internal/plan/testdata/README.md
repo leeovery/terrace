@@ -16,12 +16,39 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
     block, and a destroy
   - `sensitive.json`: a sensitive variable, whole and nested in a list, an object and a set, in
     an output, and copied by terraform_data into its unmarked `output`
-  - `outputs.json`: outputs alone change, one of them sensitive, beside one that doesn't and a
-    resource left as it was
+  - `outputs.json`: outputs alone change, one of them sensitive, one only made sensitive, beside
+    one that doesn't and a resource left as it was
+  - `import-replaced.json`: an import the apply replaces, alone
+  - `mapkey.json`: a sensitive map, its keys and values, in a resource and an output
+  - `conskey.json`: an object whose key is a sensitive variable
+  - `unkkey.json`: an object whose key is sensitive and whose value is known only after apply
+  - `outtype.json`: a sensitive output whose type names a sensitive key
+  - `boolsec.json`: a sensitive boolean and number, which terraform_data's `output` copies
+    unmarked, as OpenTofu prints it too
+  - `deposed.json`: a deposed object beside the current one, as a `create_before_destroy` whose
+    destroy failed leaves; the test writes the deposed object into the state
+- `review/`: real plans the reviewers made with OpenTofu 1.12.1, from configs of terraform_data
+  alone, a deposed object written into the state where there is one:
+  - `deposed-cbd.json`: a deposed object's destroy, and a removal from state
+  - `keys.json`: a sensitive `for_each` key, which OpenTofu prints in the address, and sensitive
+    keys elsewhere
+  - `life.json`: a replacement created before it's destroyed, and a removal from state
+  - `over.json`: sensitive values in child modules and a sensitive output, beside changes to
+    numbers and strings no secret equals
+  - `partial.json`: an attribute partly known only after apply
+  - `state-destroy.json`: a destroy plan
+- `errored/`: real plans that failed, which Read refuses:
+  - `precondition.json`: a precondition failed after a delete was planned
+  - `import-id.json`: an import whose id is sensitive
 - `drift-deleted.json`: real drift, made once by hand: the time provider's `time_rotating`,
   applied, its rotation moved into the past in the state, then planned; OpenTofu finds it gone and
   plans it back. The demo world can't make drift: terraform_data never changes outside OpenTofu.
 - `drift-update.json`: written by hand, in the form OpenTofu writes, as no offline provider makes
-  a resource change outside OpenTofu: a security group and a database password changed outside it
-  and put back, an instance's tags changed and left alone (no-op), and a bucket's setting changed
-  while its plan changes another attribute. The passwords are planted secrets.
+  a resource change outside OpenTofu. It holds together: each change's before is the drift's after
+  and the prior state, and its after the planned values. A database's storage grown outside
+  OpenTofu and put back, beside its sensitive password, which changes nowhere; an instance's tags
+  changed and left alone (no-op); a bucket's setting changed outside and left while its plan
+  changes its tags; and a security group's rule added outside and taken away, its ingress a set
+  of objects. The password is a planted secret.
+- `overmask.json`: written by hand: a sensitive secret holding a port, beside a security group
+  rule whose port changes from the same number, which shows.

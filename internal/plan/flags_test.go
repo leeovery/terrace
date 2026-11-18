@@ -24,6 +24,9 @@ func flagLines(flags []seam.Flag) []string {
 		if f.Address != "" {
 			parts = append(parts, f.Address)
 		}
+		if f.Deposed != "" {
+			parts = append(parts, "deposed "+f.Deposed)
+		}
 		if f.Then != "" {
 			parts = append(parts, "then "+string(f.Then))
 		}
@@ -69,7 +72,7 @@ func TestReadFlagsTheChanges(t *testing.T) {
 			"amber destroy terraform_data.old",
 			"note import terraform_data.clean",
 			"note forget terraform_data.forgotten",
-			"note import terraform_data.import_updated",
+			"note import terraform_data.import_updated then change",
 			"note move terraform_data.moved from terraform_data.mover",
 		}},
 		{"drift the apply puts back amber, drift it leaves alone nothing", "drift-update.json", plan.DataHolding{}, []string{
@@ -78,6 +81,10 @@ func TestReadFlagsTheChanges(t *testing.T) {
 		}},
 		{"a resource deleted outside OpenTofu and created again is drift", "drift-deleted.json", plan.DataHolding{},
 			[]string{"amber drift time_rotating.key"}},
+		{"a deposed object's destroy names the object", "review/deposed-cbd.json", plan.DataHolding{}, []string{
+			"amber destroy terraform_data.cbd deposed 00000001",
+			"note forget terraform_data.keep",
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -100,7 +107,7 @@ func TestReadFlagsNameTheirUnit(t *testing.T) {
 	}
 }
 
-func TestDataHolding(t *testing.T) {
+func TestDataHoldingMatchesTheShippedListAndTerraceHclsAdditions(t *testing.T) {
 	tests := []struct {
 		name    string
 		holding plan.DataHolding
@@ -128,6 +135,24 @@ func TestDataHolding(t *testing.T) {
 				t.Errorf("%+v.Holds(%q) = %v, want %v", tt.holding, tt.typ, got, tt.want)
 			}
 		})
+	}
+}
+
+// A resource changed outside OpenTofu that the apply destroys has nothing
+// put back (7.3.7).
+func TestReadRaisesNoDriftForAResourceTheApplyDestroys(t *testing.T) {
+	doc := `{"format_version": "1.2",
+		"resource_drift": [{"address": "aws_security_group.db", "mode": "managed", "type": "aws_security_group", "name": "db",
+			"change": {"actions": ["update"], "before": {"name": "db", "ingress": ["10.0.0.0/16"]},
+				"after": {"name": "db", "ingress": ["0.0.0.0/0"]}, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}}}],
+		"resource_changes": [{"address": "aws_security_group.db", "mode": "managed", "type": "aws_security_group", "name": "db",
+			"change": {"actions": ["delete"], "before": {"name": "db", "ingress": ["0.0.0.0/0"]}, "after": null,
+				"after_unknown": {}, "before_sensitive": {}, "after_sensitive": false}}]}`
+
+	u := read(t, []byte(doc), plan.DataHolding{})
+
+	if want := []string{"amber destroy aws_security_group.db"}; !slices.Equal(flagLines(u.Flags), want) {
+		t.Errorf("Read(a drifted resource destroyed) flags = %q, want %q", flagLines(u.Flags), want)
 	}
 }
 
