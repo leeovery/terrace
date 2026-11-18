@@ -27,11 +27,17 @@ func passedTerragrunt() []string {
 
 // removedTools are the OpenTofu and Terraform variables a run never gets:
 // those that break parallel runs, and those that change what a command runs
-// against or with, the providers it runs, or the config it reads.
+// against or with, the providers it runs, the config it reads, or the
+// state it reads and writes: its cloud backend's organization, host and
+// project, its state's encryption, and OpenTofu's experimental runtime.
+// TERRAFORM_CONFIG is TF_CLI_CONFIG_FILE's older name, which OpenTofu 1.12
+// still reads.
 func removedTools() []string {
 	return []string{
 		"TF_PLUGIN_CACHE_DIR", "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE", "TF_DATA_DIR",
-		"TF_WORKSPACE", "TF_CLI_ARGS", "TF_REATTACH_PROVIDERS", "TF_CLI_CONFIG_FILE",
+		"TF_WORKSPACE", "TF_CLI_ARGS", "TF_REATTACH_PROVIDERS", "TF_CLI_CONFIG_FILE", "TERRAFORM_CONFIG",
+		"TF_CLOUD_ORGANIZATION", "TF_CLOUD_HOSTNAME", "TF_CLOUD_PROJECT", "TF_ENCRYPTION",
+		"TOFU_X_EXPERIMENTAL_RUNTIME",
 	}
 }
 

@@ -52,12 +52,25 @@ func TestCleanEnvironment(t *testing.T) {
 			},
 		},
 		{
-			name: "takes the git variables that point at another repo or give it config",
+			name: "takes the tool's variables that choose or change its state",
+			environ: []string{
+				"TERRAFORM_CONFIG=/rc", "TF_CLOUD_ORGANIZATION=acme", "TF_CLOUD_HOSTNAME=app.example.com", "TF_CLOUD_PROJECT=infra",
+				"TF_ENCRYPTION=key_provider {}", "TOFU_X_EXPERIMENTAL_RUNTIME=1", "TF_INPUT=0",
+			},
+			wantVars: []string{"TF_INPUT=0"},
+			wantRemoved: []string{
+				"TERRAFORM_CONFIG", "TF_CLOUD_HOSTNAME", "TF_CLOUD_ORGANIZATION", "TF_CLOUD_PROJECT", "TF_ENCRYPTION",
+				"TOFU_X_EXPERIMENTAL_RUNTIME",
+			},
+		},
+		{
+			name: "takes the git variables that point at another repo or give it config, not the person's config files",
 			environ: []string{
 				"GIT_DIR=/other/.git", "GIT_WORK_TREE=/other", "GIT_INDEX_FILE=/i", "GIT_SSH_COMMAND=ssh -i k",
 				"GIT_CONFIG_PARAMETERS='core.worktree'='/other'", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.worktree", "GIT_CONFIG_VALUE_0=/other",
+				"GIT_CONFIG_GLOBAL=/home/acme/gitconfig", "GIT_CONFIG_NOSYSTEM=1",
 			},
-			wantVars: []string{"GIT_SSH_COMMAND=ssh -i k"},
+			wantVars: []string{"GIT_SSH_COMMAND=ssh -i k", "GIT_CONFIG_GLOBAL=/home/acme/gitconfig", "GIT_CONFIG_NOSYSTEM=1"},
 			wantRemoved: []string{
 				"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_VALUE_0",
 				"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE",

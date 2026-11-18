@@ -126,10 +126,35 @@ func TestStreamEndsTheWholeGroupAsItsContextEnds(t *testing.T) {
 			if !errors.Is(s.err, context.Canceled) {
 				t.Errorf("Stream(%s) error = %v, want context.Canceled: a signalled run is never a success", cmd, s.err)
 			}
+			if want := []syscall.Signal{syscall.SIGKILL}; !slices.Equal(s.ending.Left, want) {
+				t.Errorf("Stream(%s) sent %v to what the child left, want %v", cmd, s.ending.Left, want)
+			}
 			if !gone(child) || !gone(grandchild) {
 				t.Errorf("Stream(%s) returned with the child %d or its child %d still running", cmd, child, grandchild)
 			}
 		})
+	}
+}
+
+// A run that exits by itself, leaving a child of its own still holding its
+// output, ends as it exited, and what it left is interrupted. perl stands
+// in for a tool's child: a shell's background job ignores the interrupt.
+func TestStreamEndsWhatARunLeavesOnceItExits(t *testing.T) {
+	cmd := runner.Command{Name: "sh", Args: []string{"-c", `perl -e '$SIG{INT} = "DEFAULT"; sleep 600' & echo $!`}}
+
+	s := startStream(t.Context(), cmd)
+	left := s.pid(t)
+	started := time.Now()
+	s.rest()
+
+	if s.err != nil || s.ending.Signalled() {
+		t.Errorf("Stream(%s) = %v, %v, want a run ended by itself", cmd, s.ending, s.err)
+	}
+	if want := []syscall.Signal{syscall.SIGINT}; !slices.Equal(s.ending.Left, want) {
+		t.Errorf("Stream(%s) sent %v to what the run left, want %v", cmd, s.ending.Left, want)
+	}
+	if took := time.Since(started); took >= runner.Grace/2 || !gone(left) {
+		t.Errorf("Stream(%s) took %v, with what it left, %d, gone %v: want it ended at its interrupt", cmd, took, left, gone(left))
 	}
 }
 

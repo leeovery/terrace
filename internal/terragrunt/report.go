@@ -15,7 +15,7 @@ import (
 // status Terragrunt adds is kept as written.
 type Status string
 
-// The statuses of Terragrunt 1.1.6's report, and two of terrace's own.
+// The statuses of Terragrunt 1.1.6's report, and three of terrace's own.
 const (
 	StatusSucceeded Status = "succeeded"
 	StatusFailed    Status = "failed"
@@ -31,6 +31,10 @@ const (
 	// StatusNotRun is a unit of the run the report gives no row for:
 	// Terragrunt never said it ran.
 	StatusNotRun Status = "not run"
+	// StatusUnknown is a unit of a run killed once its grace was over
+	// that the report gives no row for: Terragrunt had no chance to say
+	// how it ended, and it may have run.
+	StatusUnknown Status = "unknown"
 )
 
 // Reason is why a unit's run ended as it did, in the words of Terragrunt's

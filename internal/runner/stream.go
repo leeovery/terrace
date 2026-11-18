@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -19,6 +21,10 @@ const Grace = 60 * time.Second
 // has exited: a process it left behind holding the pipes is no reason to
 // wait on.
 const outputGrace = 5 * time.Second
+
+// leftPoll is how often a run's group is checked for what's left of it
+// while it has its grace to end.
+const leftPoll = 100 * time.Millisecond
 
 // Output is where a streamed run's output goes as the child writes it. One
 // writer given as both takes both streams through one pipe, in the order
@@ -34,19 +40,28 @@ type Ending struct {
 	// Signals are those sent to the run as its context ended, in order:
 	// none, an interrupt, or an interrupt and then a kill.
 	Signals []syscall.Signal
+	// Left are those sent to what the process cmd started left of its group
+	// once it had exited, as a local-exec's child, or OpenTofu where
+	// Terragrunt died: none where it left nothing.
+	Left []syscall.Signal
 }
 
 // Signalled reports whether the run was sent a signal: a run that was is
 // never a success, whatever its status, since a tool may exit 0 after one.
 func (e Ending) Signalled() bool { return len(e.Signals) > 0 }
 
+// Killed reports whether the run was killed once its grace was over, with
+// no chance to say how it ended.
+func (e Ending) Killed() bool { return slices.Contains(e.Signals, syscall.SIGKILL) }
+
 // Stream runs cmd in a process group of its own, writing its output to out
 // as it comes, and returns once the run has ended and its output is
 // written. When ctx ends, the process cmd started gets an interrupt, which
 // it passes on to its own children, as Terragrunt does, and its whole group
-// a kill if it hasn't ended within Grace; once it has ended, what's left of
-// its group is killed. The run's error then holds ctx's. A run that exits
-// non-zero is an *ExitError.
+// a kill if it hasn't ended within Grace; the run's error then holds ctx's.
+// Once that process has exited, what it left of its group is ended: killed
+// on a cancelled run, else interrupted, then killed if anything's still
+// there after Grace. A run that exits non-zero is an *ExitError.
 func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, error) {
 	if err := ctx.Err(); err != nil {
 		return Ending{}, fmt.Errorf("%s: %w", cmd.Name, err)
@@ -64,12 +79,21 @@ func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, erro
 		return Ending{}, fmt.Errorf("run %s: %w", cmd.Name, err)
 	}
 	done := make(chan struct{})
-	signals := make(chan []syscall.Signal)
 	pid := c.Process.Pid
-	go func() { signals <- stop(ctx, process(pid), processGroup(pid), done, Grace) }()
+	var ending Ending
+	var wg sync.WaitGroup
+	wg.Go(func() { ending.Signals = stop(ctx, process(pid), processGroup(pid), done, Grace) })
 	err := c.Wait()
 	close(done)
-	ending := Ending{Signals: <-signals}
+	wg.Wait()
+	leftGrace := Grace
+	if ending.Signalled() {
+		leftGrace = 0 // a cancelled run has had its grace
+	}
+	ending.Left = endLeft(processGroup(pid), leftGrace)
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // the process exited 0; what it left holding its output is ended above
+	}
 	switch {
 	case ending.Signalled():
 		return ending, fmt.Errorf("%s: %w", cmd.Name, errors.Join(ctx.Err(), err))
@@ -107,9 +131,8 @@ func (g processGroup) Signal(sig syscall.Signal) error {
 // reaped. Should ctx end first, it interrupts the leader alone, since one
 // interrupt from it and another from the leader would reach its children
 // twice, and OpenTofu takes a second as a call to stop at once. It kills
-// the group if done hasn't closed within grace, and, once done has closed,
-// kills what's left of the group. It returns the signals that reached the
-// run: one refused by a process already gone was never sent.
+// the group if done hasn't closed within grace. It returns the signals that
+// reached the run: one refused by a process already gone was never sent.
 func stop(ctx context.Context, leader, group signaller, done <-chan struct{}, grace time.Duration) []syscall.Signal {
 	select {
 	case <-done:
@@ -130,6 +153,41 @@ func stop(ctx context.Context, leader, group signaller, done <-chan struct{}, gr
 		}
 		<-done
 	}
-	_ = group.Signal(syscall.SIGKILL) // a group with nothing left refuses it, as it should
 	return sent
+}
+
+// endLeft ends what a run's leader left of its group once it has exited:
+// with an interrupt, then a kill where anything's still there after
+// grace, or with no grace a kill at once. It returns the signals that
+// reached the group: none where nothing's left.
+func endLeft(group signaller, grace time.Duration) []syscall.Signal {
+	if group.Signal(0) != nil {
+		return nil
+	}
+	var sent []syscall.Signal
+	send := func(sig syscall.Signal) {
+		if group.Signal(sig) == nil {
+			sent = append(sent, sig)
+		}
+	}
+	if grace > 0 {
+		send(syscall.SIGINT)
+		if goneWithin(group, grace) {
+			return sent
+		}
+	}
+	send(syscall.SIGKILL)
+	return sent
+}
+
+// goneWithin reports whether nothing's left of group within grace.
+func goneWithin(group signaller, grace time.Duration) bool {
+	deadline := time.Now().Add(grace)
+	for group.Signal(0) == nil {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(leftPoll)
+	}
+	return true
 }

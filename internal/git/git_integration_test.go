@@ -206,7 +206,10 @@ func TestRemotesKeepsASpaceInAURL(t *testing.T) {
 	}
 }
 
-func TestWorkTreesAndSubmodulesNameTheCheckoutsARepoHolds(t *testing.T) {
+// A repo's checkouts are its work trees and the other repos its index
+// records: a submodule, and a checkout added with no .gitmodules entry,
+// which submodule status refuses to list.
+func TestWorkTreesAndGitlinksNameTheCheckoutsARepoHolds(t *testing.T) {
 	env := gitEnv(t)
 	base := physicalTempDir(t)
 	top := filepath.Join(base, "infra")
@@ -216,15 +219,18 @@ func TestWorkTreesAndSubmodulesNameTheCheckoutsARepoHolds(t *testing.T) {
 	module := filepath.Join(base, "modules")
 	newRepo(t, env, module)
 	gitIn(t, env, top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", module, "vendor/modules")
+	stray := filepath.Join(top, "scratch", "embedded")
+	newRepo(t, env, stray)
+	gitIn(t, env, top, "add", "scratch/embedded")
 	c := realClient(env)
 
 	trees, err := c.WorkTrees(t.Context(), top)
 	if want := []string{top, worktree}; err != nil || !slices.Equal(trees, want) {
 		t.Errorf("WorkTrees(%s) = %q, %v, want %q", top, trees, err, want)
 	}
-	modules, err := c.Submodules(t.Context(), top)
-	if want := []string{filepath.Join(top, "vendor", "modules")}; err != nil || !slices.Equal(modules, want) {
-		t.Errorf("Submodules(%s) = %q, %v, want %q", top, modules, err, want)
+	links, err := c.Gitlinks(t.Context(), top)
+	if want := []string{stray, filepath.Join(top, "vendor", "modules")}; err != nil || !slices.Equal(links, want) {
+		t.Errorf("Gitlinks(%s) = %q, %v, want %q", top, links, err, want)
 	}
 }
 

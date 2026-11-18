@@ -3,6 +3,7 @@ package terragrunt_test
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,16 +17,10 @@ import (
 
 const terragruntVersionArgs = "terragrunt --version"
 
-// toolVersionsArgv is the command line of a check of units' tools.
-func toolVersionsArgv(units []unit.Path) string {
-	args := []string{
-		"terragrunt run --all --no-filters-file --non-interactive --no-color --log-format json --log-show-abs-paths",
-		"--no-stack-generate --experiment optional-dependency-outputs --no-dependency-outputs",
-	}
-	for _, u := range units {
-		args = append(args, "--filter ./"+u.String())
-	}
-	return strings.Join(append(args, "-- version"), " ")
+// toolVersionsArgv is the command line of a check of units' tools, its
+// files in runDir.
+func toolVersionsArgv(runDir string, units []unit.Path) string {
+	return runArgv(runDir, units, "--experiment", "optional-dependency-outputs", "--no-dependency-outputs", "--", "version")
 }
 
 func mustVersion(t *testing.T, s string) terragrunt.Version {
@@ -90,31 +85,55 @@ func TestTerragruntVersionRefusesOneTerraceCantRun(t *testing.T) {
 	}
 }
 
-// toolVersions checks the tools of units, each unit's tool saying its
-// version as says has it, Terragrunt's run ending with err and its stderr.
-func toolVersions(t *testing.T, units []unit.Path, says map[unit.Path]string, stderr []byte, err error) (map[unit.Path]terragrunt.ToolVersion, error) {
+// versionRun is how a scripted check of units' tools goes: what each
+// unit's tool says, what Terragrunt writes to its stderr and how it ends,
+// and its report, each unit succeeding where it's nil.
+type versionRun struct {
+	units  []unit.Path
+	says   map[unit.Path]string
+	log    []byte
+	stderr []byte
+	report []byte
+	// noReport writes none, as a Terragrunt that fails before it runs.
+	noReport bool
+	err      error
+}
+
+// check checks v's units' tools from sampleRoot with c, its runner a fake
+// answering as v says.
+func (v versionRun) check(t *testing.T, c terragrunt.Client) (map[unit.Path]terragrunt.ToolVersion, *runnertest.Fake, error) {
 	t.Helper()
-	var stdout strings.Builder
-	for _, u := range units {
-		if said, ok := says[u]; ok {
-			stdout.WriteString(logLine("stdout", u.String(), said))
-		}
-	}
-	fake := runnertest.New()
-	fake.Seed(sampleRoot, toolVersionsArgv(units), runner.Result{Stdout: []byte(stdout.String()), Stderr: stderr}, err)
-	run := make([]terragrunt.Unit, len(units))
-	for i, u := range units {
+	runDir := t.TempDir()
+	run := make([]terragrunt.Unit, len(v.units))
+	for i, u := range v.units {
 		run[i] = terragrunt.Unit{Path: u}
 	}
-	return terragrunt.Client{Runner: fake}.ToolVersions(t.Context(), sampleRoot, run)
+	log := slices.Clone(v.log)
+	for _, u := range v.units {
+		if said, ok := v.says[u]; ok {
+			log = append(log, logLine("stdout", u.String(), said)...)
+		}
+	}
+	files := map[string][]byte{}
+	switch {
+	case v.noReport:
+	case v.report != nil:
+		files[filepath.Join(runDir, "report.json")] = v.report
+	default:
+		files[filepath.Join(runDir, "report.json")] = succeeded(run)
+	}
+	fake := runnertest.New()
+	fake.SeedStream(sampleRoot, toolVersionsArgv(runDir, v.units), runnertest.Streamed{Files: files, Stdout: log, Stderr: v.stderr, Err: v.err})
+	c.Runner = fake
+	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: sampleRoot, Units: run, Dir: runDir, Profile: "acme-prod"})
+	return got, fake, err
 }
 
 func TestToolVersionsReadTheSamplesUnits(t *testing.T) {
 	units := production(t)
-	fake := runnertest.New()
-	fake.Seed(sampleRoot, toolVersionsArgv(unitPaths(units)), runner.Result{Stdout: readSample(t, "version/tools.stdout")}, nil)
+	v := versionRun{units: unitPaths(units), log: readSample(t, "version/tools.log")}
 
-	got, err := terragrunt.Client{Runner: fake}.ToolVersions(t.Context(), sampleRoot, units)
+	got, _, err := v.check(t, terragrunt.Client{})
 
 	want := terragrunt.ToolVersion{Tool: terragrunt.ToolOpenTofu, Version: mustVersion(t, "1.12.1")}
 	if err != nil || len(got) != len(units) {
@@ -130,15 +149,37 @@ func TestToolVersionsReadTheSamplesUnits(t *testing.T) {
 // Each unit names the tool it runs, which may be either, each checked.
 func TestToolVersionsReadEachUnitsOwnTool(t *testing.T) {
 	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
-	says := map[unit.Path]string{a: "OpenTofu v1.7.0\non darwin_arm64\n", b: "Terraform v1.9.8\non darwin_arm64\n"}
+	v := versionRun{units: []unit.Path{a, b}, says: map[unit.Path]string{a: "OpenTofu v1.7.0\non darwin_arm64\n", b: "Terraform v1.9.8\non darwin_arm64\n"}}
 
-	got, err := toolVersions(t, []unit.Path{a, b}, says, nil, nil)
+	got, _, err := v.check(t, terragrunt.Client{})
 
 	want := map[unit.Path]string{a: "OpenTofu 1.7.0", b: "Terraform 1.9.8"}
 	for u, w := range want {
 		if s := fmt.Sprintf("%s %s", got[u].Tool, got[u].Version); err != nil || s != w {
 			t.Errorf("ToolVersions() of %s = %s, %v, want %s", u, s, err, w)
 		}
+	}
+}
+
+// A unit Terragrunt's report says it excluded, by its own exclude block or
+// a dependent's exclude_dependencies, runs no tool: it has no version,
+// and isn't refused for having none.
+func TestToolVersionsLeaveOutTheUnitsTerragruntExcludes(t *testing.T) {
+	a, b, c := mustPath(t, "scratch/a"), mustPath(t, "scratch/b"), mustPath(t, "scratch/c")
+	v := versionRun{
+		units: []unit.Path{a, b, c},
+		says:  map[unit.Path]string{c: "OpenTofu v1.12.1\n"},
+		report: []byte(`[
+			{"Name": "scratch/a", "Result": "excluded", "Reason": "exclude block"},
+			{"Name": "scratch/b", "Result": "excluded", "Reason": "exclude block"},
+			{"Name": "scratch/c", "Result": "succeeded"}
+		]`),
+	}
+
+	got, _, err := v.check(t, terragrunt.Client{})
+
+	if err != nil || len(got) != 1 || got[c].Version.String() != "1.12.1" {
+		t.Errorf("ToolVersions() = %v, %v, want scratch/c's alone", got, err)
 	}
 }
 
@@ -162,7 +203,7 @@ func TestToolVersionsRefuseAToolTerraceCantRun(t *testing.T) {
 				says[b] = tt.says
 			}
 
-			_, err := toolVersions(t, []unit.Path{a, b}, says, nil, nil)
+			_, _, err := versionRun{units: []unit.Path{a, b}, says: says}.check(t, terragrunt.Client{})
 
 			if got, ok := errors.AsType[*terragrunt.VersionError](err); !ok || *got != tt.want {
 				t.Fatalf("ToolVersions() error = %v, want %v", err, &tt.want)
@@ -172,57 +213,82 @@ func TestToolVersionsRefuseAToolTerraceCantRun(t *testing.T) {
 	}
 }
 
-// Terragrunt names the unit whose tool it can't find, before any runs.
+// Terragrunt names the unit whose tool it can't find before any runs,
+// reporting none; it refuses the experiment the check runs under, or its
+// flag, before it writes a report.
 func TestToolVersionsPassOnWhatTerragruntSaidOfAFailure(t *testing.T) {
 	vpc := mustPath(t, "acme-prod/production/platform/eu-west-1/vpc")
 	tests := []struct {
-		name   string
-		stderr []byte
-		said   string
-		kind   errkind.Kind
+		name     string
+		stderr   []byte
+		noReport bool
+		said     string
+		class    error
+		kind     errkind.Kind
 	}{
 		{
-			"of a tool it can't find", readSample(t, "version/tool-not-found.stderr"),
-			"failed to populate Terraform version for unit", errkind.KindVersion,
+			"of a tool it can't find", readSample(t, "version/tool-not-found.log"), false,
+			"failed to populate Terraform version for unit", terragrunt.ErrToolNotFound, errkind.KindVersion,
 		},
 		{
-			"of anything else", []byte(`{"level":"error", "msg":"something else went wrong"}` + "\n"),
-			"something else went wrong", errkind.KindConfig,
+			"of the experiment refused",
+			[]byte(`{"level":"error", "msg":"invalid value \"optional-dependency-outputs\" for flag -experiment: allowed experiment(s): oci"}` + "\n"), true,
+			"invalid value", terragrunt.ErrRefusedExperiment, errkind.KindVersion,
 		},
 		{
-			"before its log began", []byte("flag provided but not defined: -experiment\n"),
-			"flag provided but not defined", errkind.KindConfig,
+			"of the experiment's flag refused",
+			[]byte(`{"level":"error", "msg":"flag ` + "`-no-dependency-outputs`" + ` is not a Terragrunt flag"}` + "\n"), true,
+			"is not a Terragrunt flag", terragrunt.ErrRefusedExperiment, errkind.KindVersion,
+		},
+		{
+			"of anything else", []byte(`{"level":"error", "msg":"something else went wrong"}` + "\n"), false,
+			"something else went wrong", nil, errkind.KindConfig,
+		},
+		{
+			"before its log began", []byte("flag provided but not defined: -experiment\n"), true,
+			"flag provided but not defined", nil, errkind.KindConfig,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := toolVersions(t, []unit.Path{vpc}, nil, tt.stderr, runnertest.Exit(1))
+			v := versionRun{units: []unit.Path{vpc}, stderr: tt.stderr, report: []byte(`[]`), noReport: tt.noReport, err: runnertest.Exit(1)}
+
+			_, _, err := v.check(t, terragrunt.Client{})
 
 			if got, ok := errors.AsType[*terragrunt.Error](err); !ok || !strings.Contains(got.Said, tt.said) || strings.Contains(got.Said, `"level"`) {
 				t.Errorf("ToolVersions() error = %v, want a *terragrunt.Error saying %q in Terragrunt's own words", err, tt.said)
+			}
+			if tt.class != nil && !errors.Is(err, tt.class) {
+				t.Errorf("ToolVersions() error = %v, want %v", err, tt.class)
 			}
 			wantKind(t, err, tt.kind)
 		})
 	}
 }
 
+// The check of the units' tools evaluates their config as a plan does, so
+// it runs under the run's profile; Terragrunt's own check runs under none.
 func TestVersionsRunWithACleanedEnvironment(t *testing.T) {
 	a := mustPath(t, "acme-prod/a")
+	environ := []string{"PATH=/bin", "TG_FILTER=./x", "AWS_PROFILE=acme-staging"}
 	fake := runnertest.New()
 	fake.Seed(sampleRoot, terragruntVersionArgs, runner.Result{Stdout: readSample(t, "version/terragrunt.stdout")}, nil)
-	fake.Seed(sampleRoot, toolVersionsArgv([]unit.Path{a}), runner.Result{Stdout: []byte(logLine("stdout", "acme-prod/a", "OpenTofu v1.12.1\n"))}, nil)
-	c := terragrunt.Client{Runner: fake, Environ: []string{"PATH=/bin", "TG_FILTER=./x", "AWS_PROFILE=acme-prod"}}
-
-	if _, err := c.TerragruntVersion(t.Context(), sampleRoot); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.ToolVersions(t.Context(), sampleRoot, []terragrunt.Unit{{Path: a}}); err != nil {
+	if _, err := (terragrunt.Client{Runner: fake, Environ: environ}).TerragruntVersion(t.Context(), sampleRoot); err != nil {
 		t.Fatal(err)
 	}
 
-	for _, cmd := range fake.Ran() {
-		if want := []string{"PATH=/bin", "AWS_PROFILE=acme-prod"}; !slices.Equal(cmd.Env, want) {
-			t.Errorf("ran %q with %q, want %q", cmd, cmd.Env, want)
+	_, tools, err := versionRun{units: []unit.Path{a}, says: map[unit.Path]string{a: "OpenTofu v1.12.1\n"}}.check(t, terragrunt.Client{Environ: environ})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := map[string][]string{
+		"terragrunt's": {"PATH=/bin", "AWS_PROFILE=acme-staging"},
+		"the units'":   {"PATH=/bin", "AWS_PROFILE=acme-prod"},
+	}
+	for whose, cmds := range map[string][]runner.Command{"terragrunt's": fake.Ran(), "the units'": tools.Ran()} {
+		if len(cmds) != 1 || !slices.Equal(cmds[0].Env, ran[whose]) {
+			t.Errorf("checked %s version with %v, want the environment %q", whose, cmds, ran[whose])
 		}
 	}
 }

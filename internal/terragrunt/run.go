@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -41,6 +42,8 @@ type RunInput struct {
 	// output on, and must not block: the run waits on it.
 	Events func(Event)
 	// Log gets the log's bytes as Terragrunt writes them; nil drops them.
+	// It's written on the same goroutine as Events, and as Events must
+	// not block. An error it gives is the Outcome's LogErr.
 	Log io.Writer
 }
 
@@ -61,9 +64,13 @@ type ApplyInput struct {
 	RunInput
 	// Verb is apply or destroy.
 	Verb config.Verb
-	// Plans is the folder of the saved plans an apply applies, a plan's
-	// Outcome.PlanDir. Empty, the verb runs with no plan phase, Terragrunt
-	// planning as it goes (spec 4.3.3), as a destroy always does.
+	// Plans is the folder of the plan the run was reviewed from, a plan's
+	// Outcome.PlanDir, which holds the plans of the units it reviewed and
+	// no others: Units are those units. An apply applies the saved plans
+	// there. A destroy applies none (decision 49), but destroys only units
+	// whose plan JSON is there. Either refuses a unit with none there
+	// before anything runs. Empty, the verb runs with no plan phase,
+	// Terragrunt planning as it goes (spec 4.3.3).
 	Plans string
 }
 
@@ -85,9 +92,16 @@ type Outcome struct {
 	// Removed are the names of terrace's own variables the run didn't
 	// get, sorted, for its record (spec 6.2.1, 10.2.3).
 	Removed []string
-	// Signalled reports whether the run was signalled as its context
-	// ended: such a run is never a success, whatever Terragrunt reports.
+	// Signalled reports whether the run's context ended, before it
+	// started or as it ran: such a run is never a success, whatever
+	// Terragrunt reports.
 	Signalled bool
+	// Left reports whether Terragrunt left processes running once it had
+	// exited, which were ended.
+	Left bool
+	// LogErr is the first error the run's Log gave: the log is short of
+	// what Terragrunt wrote, though the run went on whole.
+	LogErr error
 }
 
 // reportFile is the name of a run's report in its Dir.
@@ -110,14 +124,36 @@ var ErrNothingToRun = errors.New("a run of no units")
 // than apply or destroy.
 var ErrNotAVerbToApply = errors.New("not apply or destroy")
 
-// ErrDestroyFromPlans is returned, wrapped, for a destroy given saved
-// plans to apply.
-var ErrDestroyFromPlans = errors.New("a destroy applies no saved plans")
+// UnreviewedError refuses a run of units the plan it was reviewed from
+// holds no plan of: Terragrunt would apply or destroy them unreviewed, as
+// it does a unit an exclude block leaves out of plans alone.
+type UnreviewedError struct {
+	// Plans is the reviewed plan's folder.
+	Plans string
+	Units []unit.Path
+}
+
+// Error is the error on one line, for a log; the CLI words it for people.
+func (e *UnreviewedError) Error() string {
+	names := make([]string, len(e.Units))
+	for i, u := range e.Units {
+		names[i] = u.String()
+	}
+	return fmt.Sprintf("%s holds no reviewed plan of %s", e.Plans, strings.Join(names, ", "))
+}
+
+// Kind is errkind.KindState: the reviewed plan's folder is in terrace's
+// state folder.
+func (e *UnreviewedError) Kind() errkind.Kind { return errkind.KindState }
 
 // Plan plans in's units, saving each unit's plan and its JSON under
 // in.Dir/plans (spec 4.3.1), once the plans an earlier plan saved there
-// for them are gone. A unit that fails is in the Outcome's results; the
-// error is for a run that couldn't be read, or that was signalled.
+// for them are gone. Once it has run, the folder holds the plans it gives
+// of in's units alone, each of a unit whose plan succeeded: any other a
+// unit's run left, such as one whose error was ignored after its plan was
+// saved, is gone, so nothing applies it. A unit that fails is in the
+// Outcome's results; the error is for a run that couldn't be read, or
+// that was signalled.
 func (c Client) Plan(ctx context.Context, in PlanInput) (Outcome, error) {
 	planDir := PlanDir(in.Dir)
 	if err := clearPlans(planDir, in.Units); err != nil {
@@ -132,35 +168,66 @@ func (c Client) Plan(ctx context.Context, in PlanInput) (Outcome, error) {
 		Tool:  slices.Concat(tool, in.Args),
 	})
 	o.PlanDir = planDir
-	plans := savedPlans(planDir, o.Results)
-	var plansErr error
+	o.Plans = savedPlans(planDir, o.Results)
+	var keepErr error
 	if in.Destroy {
-		plansErr = keepJSONAlone(plans)
+		keepErr = keepJSONAlone(o.Plans)
 	}
-	o.Plans = plans
-	return o, errors.Join(err, plansErr)
+	unreviewed := slices.DeleteFunc(slices.Clone(in.Units), func(u Unit) bool { _, ok := o.Plans[u.Path]; return ok })
+	var renderErr error
+	if !o.Signalled {
+		o.Results, renderErr = c.unmocked(ctx, in.RunInput, o.Results)
+	}
+	return o, errors.Join(err, keepErr, clearPlans(planDir, unreviewed), renderErr)
 }
 
 // Apply applies in's units: their saved plans where in.Plans names a
 // folder of them, else in.Verb with no plan phase. A destroy is never
 // from saved plans, since Terragrunt applies those dependencies first,
 // the wrong way round for a destroy; its own destroy runs dependents first
-// (decision 49). A unit that fails is in the Outcome's results; the error
-// is for a run that couldn't be read, or that was signalled.
+// (decision 49). A unit with no reviewed plan in in.Plans is an
+// *UnreviewedError, before anything runs. A unit that fails is in the
+// Outcome's results; the error is for a run that couldn't be read, or
+// that was signalled.
 //
 // Ending ctx interrupts Terragrunt as Ctrl-C at its terminal would, which
 // it passes on to the OpenTofu or Terraform it runs, each unit's call
 // ending as the tool ends one interrupted.
 func (c Client) Apply(ctx context.Context, in ApplyInput) (Outcome, error) {
-	switch {
-	case in.Verb != config.VerbApply && in.Verb != config.VerbDestroy:
+	if in.Verb != config.VerbApply && in.Verb != config.VerbDestroy {
 		return Outcome{}, fmt.Errorf("apply %q: %w", in.Verb, ErrNotAVerbToApply)
-	case in.Verb == config.VerbDestroy && in.Plans != "":
-		return Outcome{}, fmt.Errorf("destroy from %s: %w", in.Plans, ErrDestroyFromPlans)
-	case in.Plans != "":
-		return c.stream(ctx, in.RunInput, runArgs{Flags: []string{"--out-dir", in.Plans}, Tool: []string{"apply"}})
 	}
-	return c.stream(ctx, in.RunInput, runArgs{Tool: []string{string(in.Verb)}})
+	if err := in.reviewed(); err != nil {
+		return Outcome{}, err
+	}
+	if in.Plans == "" || in.Verb == config.VerbDestroy {
+		return c.stream(ctx, in.RunInput, runArgs{Tool: []string{string(in.Verb)}})
+	}
+	return c.stream(ctx, in.RunInput, runArgs{Flags: []string{"--out-dir", in.Plans}, Tool: []string{"apply"}})
+}
+
+// reviewed refuses in's units where in.Plans names a reviewed plan's
+// folder that holds none of a unit: the saved plan an apply applies, or
+// the JSON a destroy's plan keeps.
+func (in ApplyInput) reviewed() error {
+	if in.Plans == "" {
+		return nil
+	}
+	var missing []unit.Path
+	for _, u := range in.Units {
+		plan := SavedPlanOf(in.Plans, u.Path)
+		kept := plan.File
+		if in.Verb == config.VerbDestroy {
+			kept = plan.JSON
+		}
+		if !regular(kept) {
+			missing = append(missing, u.Path)
+		}
+	}
+	if len(missing) > 0 {
+		return &UnreviewedError{Plans: in.Plans, Units: missing}
+	}
+	return nil
 }
 
 // runArgs are what a run adds to every run's arguments: its own flags, and
@@ -171,10 +238,14 @@ type runArgs struct {
 }
 
 // stream is every run of units: it streams the run's log into events and
-// reads its report.
+// reads its report. A run whose context ended, before it starts or as it
+// runs, is signalled, its error the context's.
 func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome, error) {
 	if len(in.Units) == 0 {
 		return Outcome{}, ErrNothingToRun
+	}
+	if err := ctx.Err(); err != nil {
+		return Outcome{Signalled: true}, fmt.Errorf("terragrunt run in %s: %w", in.Root, err)
 	}
 	report := filepath.Join(in.Dir, reportFile)
 	if err := prepare(in.Dir, report); err != nil {
@@ -189,18 +260,38 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	cmd := runner.Command{Dir: in.Root, Env: env.Vars, Name: binary, Args: args}
 	ending, runErr := c.Runner.Stream(ctx, cmd, runner.Output{Stdout: l, Stderr: l})
 	l.flush()
-	o := Outcome{Removed: env.Removed, Signalled: ending.Signalled()}
+	o := Outcome{Removed: env.Removed, Signalled: ending.Signalled() || ctx.Err() != nil, Left: len(ending.Left) > 0, LogErr: l.logErr}
 	results, readErr := readReportFile(report, in.Root, in.Units)
+	if ending.Killed() {
+		results, readErr = unknownOnceKilled(results, readErr)
+	}
 	o.Results = l.annotate(results)
 	switch {
 	case o.Signalled:
+		if err := ctx.Err(); err != nil && !errors.Is(runErr, err) {
+			runErr = errors.Join(err, runErr)
+		}
 		return o, fmt.Errorf("terragrunt run in %s: %w", in.Root, errors.Join(runErr, readErr))
 	case runErr != nil && !unitFailed(o.Results):
 		return o, &Error{Dir: in.Root, Args: args, Said: l.said(), Err: errors.Join(runErr, readErr), class: classOf(runErr)}
-	case readErr != nil:
-		return o, readErr
 	}
-	return o, l.logErr
+	return o, readErr
+}
+
+// unknownOnceKilled reads the results of a run killed once its grace was
+// over, which had no chance to report: a unit it gives no row may have
+// run, so reads as StatusUnknown, its missing row no error of the
+// report's.
+func unknownOnceKilled(results []Result, readErr error) ([]Result, error) {
+	for i, r := range results {
+		if r.Status == StatusNotRun {
+			results[i].Status = StatusUnknown
+		}
+	}
+	if errors.Is(readErr, ErrNoReport) || errors.Is(readErr, ErrUnreported) {
+		readErr = nil
+	}
+	return results, readErr
 }
 
 // args are the run's whole command line: Terragrunt's flags, then the
@@ -228,10 +319,10 @@ func (in RunInput) args(report string, extra runArgs) ([]string, error) {
 // an earlier run left, so the run's report is its own.
 func prepare(dir, report string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("prepare the run's folder: %w", err)
+		return fmt.Errorf("prepare the run's folder: %w", &FolderError{Err: err})
 	}
 	if err := removeFile(report); err != nil {
-		return fmt.Errorf("prepare the run's folder: %w", err)
+		return fmt.Errorf("prepare the run's folder: %w", &FolderError{Err: err})
 	}
 	return nil
 }
@@ -242,7 +333,7 @@ func clearPlans(planDir string, units []Unit) error {
 	for _, u := range units {
 		plan := SavedPlanOf(planDir, u.Path)
 		if err := errors.Join(removeFile(plan.File), removeFile(plan.JSON)); err != nil {
-			return fmt.Errorf("clear %s's saved plan: %w", u.Path, err)
+			return fmt.Errorf("clear %s's saved plan: %w", u.Path, &FolderError{Err: err})
 		}
 	}
 	return nil
@@ -268,7 +359,7 @@ func readReportFile(path, root string, units []Unit) ([]Result, error) {
 		return results, fmt.Errorf("%s: %w", path, ErrNoReport)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read terragrunt's report: %w", err)
+		return nil, fmt.Errorf("read terragrunt's report: %w", &FolderError{Err: err})
 	}
 	return readReport(data, root, units)
 }
@@ -289,13 +380,13 @@ func savedPlans(planDir string, results []Result) map[unit.Path]SavedPlan {
 
 // keepJSONAlone removes the plan files of plans, a destroy's, which is
 // never applied from them (decision 49), keeping their JSON. A plan whose
-// file can't go is dropped, with the error.
+// file can't go is dropped, with the error, so its JSON goes too.
 func keepJSONAlone(plans map[unit.Path]SavedPlan) error {
 	var errs []error
 	for u, plan := range plans {
 		if err := os.Remove(plan.File); err != nil {
 			delete(plans, u)
-			errs = append(errs, fmt.Errorf("remove %s's destroy plan: %w", u, err))
+			errs = append(errs, fmt.Errorf("remove %s's destroy plan: %w", u, &FolderError{Err: err}))
 			continue
 		}
 		plan.File = ""
@@ -315,14 +406,6 @@ func unitFailed(results []Result) bool {
 	return slices.ContainsFunc(results, func(r Result) bool {
 		return r.Status == StatusFailed || r.Status == StatusEarlyExit
 	})
-}
-
-// classOf is the class of a streamed run's error.
-func classOf(err error) error {
-	if errors.Is(err, runner.ErrNotFound) {
-		return ErrNotInstalled
-	}
-	return nil
 }
 
 func paths(units []Unit) []unit.Path {
@@ -351,6 +434,9 @@ type logCollector struct {
 	diag     map[unit.Path]*strings.Builder
 	mocks    map[unit.Path][]unit.Path
 	failures []string
+	// text are the lines that aren't the log's JSON, as Terragrunt writes
+	// before its log begins.
+	text []string
 }
 
 func newLogCollector(r logReader, events func(Event), log io.Writer) *logCollector {
@@ -411,6 +497,8 @@ func (l *logCollector) keep(m message) {
 		l.mocks[e.Unit] = append(l.mocks[e.Unit], e.MockFrom)
 	case m.failure():
 		l.failures = append(l.failures, m.msg)
+	case e.Kind == EventText:
+		l.text = append(l.text, m.msg)
 	case e.Kind == EventLog && e.Level == LevelError:
 		d := l.diagnostic(e.Unit)
 		if d.Len() > 0 && !strings.HasSuffix(d.String(), "\n") {
@@ -442,5 +530,12 @@ func (l *logCollector) annotate(results []Result) []Result {
 	return results
 }
 
-// said is what Terragrunt's own error lines said of the run.
-func (l *logCollector) said() string { return strings.Join(l.failures, "\n") }
+// said is what Terragrunt's own error lines said of the run, or where it
+// wrote none, what it wrote that isn't its log, as it does failing before
+// its log begins.
+func (l *logCollector) said() string {
+	if len(l.failures) == 0 {
+		return strings.Join(l.text, "\n")
+	}
+	return strings.Join(l.failures, "\n")
+}

@@ -104,32 +104,6 @@ func (m message) failure() bool {
 	return m.Kind == EventLog && m.Level == LevelError && m.Unit.IsZero()
 }
 
-// failures are what out's lines of Terragrunt's own errors about the run
-// say, a message a line.
-func (r logReader) failures(out []byte) string {
-	var said []string
-	for line := range bytes.Lines(out) {
-		if m := r.read(bytes.TrimSuffix(line, []byte("\n"))); m.failure() {
-			said = append(said, m.msg)
-		}
-	}
-	return strings.Join(said, "\n")
-}
-
-// firstOutput is the first line each unit's tool wrote to its stdout, of
-// out's lines.
-func (r logReader) firstOutput(out []byte) map[unit.Path]string {
-	first := map[unit.Path]string{}
-	for line := range bytes.Lines(out) {
-		for _, e := range r.read(bytes.TrimSuffix(line, []byte("\n"))).events() {
-			if _, ok := first[e.Unit]; e.Kind == EventOutput && !ok {
-				first[e.Unit] = e.Text
-			}
-		}
-	}
-	return first
-}
-
 // read reads line, without its newline. A line that isn't the log's JSON
 // is an EventText.
 func (r logReader) read(line []byte) message {

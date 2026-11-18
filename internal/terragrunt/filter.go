@@ -56,7 +56,8 @@ func scopeOf(r repo.Repo) scope {
 }
 
 // filters are the --filter arguments of the units under target, as flags
-// narrow or widen them, and none in the nested checkouts.
+// narrow or widen them, and none in the nested checkouts within their
+// reach: the target's folder, or with --with-deps the whole of s's.
 //
 // A path filter ending in ** takes no unit at its own folder, so a target
 // takes two. --with-deps takes each with its dependencies, as
@@ -64,11 +65,15 @@ func scopeOf(r repo.Repo) scope {
 // of the units changed since the default branch, '...' taking their
 // dependencies (spec 3.2.1, 3.2.3).
 func (s scope) filters(target unit.Path, f Flags, changed string, nested []string) ([]string, error) {
-	exprs, err := s.targetFilters(target, f, changed)
+	at := path.Join(s.prefix, target.String())
+	exprs, err := targetFilters(at, f, changed)
 	if err != nil {
 		return nil, err
 	}
 	for _, n := range nested {
+		if !f.reachesOut() && at != "." && n != at && !strings.HasPrefix(n, at+"/") {
+			continue
+		}
 		if err := filterable(n); err != nil {
 			return nil, err
 		}
@@ -81,17 +86,19 @@ func (s scope) filters(target unit.Path, f Flags, changed string, nested []strin
 	return args, nil
 }
 
-// targetFilters are the filter expressions of target's units, as f narrows
-// or widens them: none where target is the folder find runs in and f
-// leaves its units whole.
-func (s scope) targetFilters(target unit.Path, f Flags, changed string) ([]string, error) {
-	at := path.Join(s.prefix, target.String())
+// targetFilters are the filter expressions of the units at the folder at,
+// a slash path from the folder find runs in, as f narrows or widens them:
+// none where at is that folder and f leaves its units whole.
+func targetFilters(at string, f Flags, changed string) ([]string, error) {
 	if err := filterable(at); err != nil {
 		return nil, err
 	}
 	var exprs []string
-	if at != "." {
+	switch {
+	case at != ".":
 		exprs = []string{"./" + at, "./" + at + "/**"}
+	case f.WithDeps && !f.Affected:
+		exprs = []string{".", "./**"}
 	}
 	switch {
 	case f.Affected && len(exprs) == 0:

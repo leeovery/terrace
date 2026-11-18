@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,19 +21,6 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// toolVersionArgs are the arguments of a check of the tools of units.
-func toolVersionArgs(units []unit.Path) []string {
-	args := []string{
-		"run", "--all", "--no-filters-file", "--non-interactive", "--no-color",
-		"--log-format", "json", "--log-show-abs-paths", "--no-stack-generate",
-		"--experiment", "optional-dependency-outputs", "--no-dependency-outputs",
-	}
-	for _, u := range units {
-		args = append(args, "--filter", "./"+u.String())
-	}
-	return append(args, "--", "version")
-}
-
 // The applied world's units read outputs from their dependencies, which
 // the check of their tools reads none of.
 func TestVersionsReadThePinnedTools(t *testing.T) {
@@ -44,7 +32,8 @@ func TestVersionsReadThePinnedTools(t *testing.T) {
 	if err != nil || tg.String() != "1.1.6" {
 		t.Fatalf("TerragruntVersion() = %s, %v, want mise.toml's 1.1.6", tg, err)
 	}
-	got, err := c.ToolVersions(t.Context(), d.root, units)
+	var log bytes.Buffer
+	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Log: &log})
 
 	if err != nil || len(got) != len(units) {
 		t.Fatalf("ToolVersions() = %v, %v, want each of %d units'", got, err, len(units))
@@ -54,23 +43,55 @@ func TestVersionsReadThePinnedTools(t *testing.T) {
 			t.Errorf("ToolVersions() of %s = %s %s, want mise.toml's OpenTofu 1.12.1", u, v.Tool, v.Version)
 		}
 	}
-	r := c.Runner.(*recording)
-	d.sample(t, "version/terragrunt.stdout", r.output(t, "--version").Stdout)
-	d.sample(t, "version/tools.stdout", r.output(t, toolVersionArgs(unitPaths(units))...).Stdout)
+	d.sample(t, "version/terragrunt.stdout", c.Runner.(*recording).output(t, "--version").Stdout)
+	d.sample(t, "version/tools.log", log.Bytes())
 }
 
 func TestVersionsRefuseAToolTerragruntCantFind(t *testing.T) {
 	d := newDemo(t, "fresh")
 	c := d.client("TG_TF_PATH=terrace-no-such-tofu")
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production/platform")})
+	var log bytes.Buffer
 
-	_, err := c.ToolVersions(t.Context(), d.root, units)
+	_, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Log: &log})
 
 	if kind, _ := errkind.Of(err); kind != errkind.KindVersion || !errors.Is(err, terragrunt.ErrToolNotFound) {
 		t.Fatalf("ToolVersions() with no tool = %v, want ErrToolNotFound, a refusal of kind version", err)
 	}
-	r := c.Runner.(*recording)
-	d.sample(t, "version/tool-not-found.stderr", r.output(t, toolVersionArgs(unitPaths(units))...).Stderr)
+	d.sample(t, "version/tool-not-found.log", log.Bytes())
+}
+
+// writeScratch writes units at scratch/<name> in d, each config as hcl
+// says, and each module a resource and an output.
+func writeScratch(t *testing.T, d demo, hcl map[string]string) {
+	t.Helper()
+	thing := "resource \"terraform_data\" \"x\" {\n  input = \"x\"\n}\n\noutput \"o\" {\n  value = \"v\"\n}\n"
+	for name, config := range hcl {
+		writeFile(t, filepath.Join(d.root, "scratch", name, "main.tf"), thing)
+		writeFile(t, filepath.Join(d.root, "scratch", name, "terragrunt.hcl"), config)
+	}
+}
+
+// A unit Terragrunt excludes from its version command, by its own exclude
+// block or a dependent's exclude_dependencies, runs no tool: it has no
+// version, and isn't refused for having none.
+func TestVersionsLeaveOutTheUnitsTerragruntExcludes(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{
+		"a": "",
+		"b": "dependency \"a\" {\n  config_path  = \"../a\"\n  mock_outputs = { o = \"m\" }\n}\n" +
+			"exclude {\n  if                   = true\n  actions              = [\"all\"]\n  exclude_dependencies = true\n}\n",
+		"c": "exclude {\n  if      = true\n  actions = [\"version\"]\n}\n",
+		"d": "exclude {\n  if      = true\n  actions = [\"plan\"]\n}\n",
+	})
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+
+	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
+
+	if _, ok := got[mustPath(t, "scratch/d")]; err != nil || len(got) != 1 || !ok {
+		t.Errorf("ToolVersions(scratch) = %v, %v, want scratch/d's alone", got, err)
+	}
 }
 
 // addStack copies the stacks probe's stack into the estate at folder, its
@@ -242,21 +263,78 @@ func TestDiscoverTakesTheUnitsChangedFromTheDefaultBranch(t *testing.T) {
 
 // A git work tree checked out inside the estate, as an agent's is under
 // .claude/worktrees, holds another checkout's units: discovery leaves them
-// out, and a plan of the root's units runs the estate's alone.
-func TestDiscoverLeavesOutAWorkTreeInsideTheEstate(t *testing.T) {
-	d := newDemo(t, "fresh")
-	c := d.client()
-	before := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
-	d.git(t, "worktree", "add", "-q", "-b", "agent", filepath.Join(d.root, ".claude", "worktrees", "agent"))
-
-	got := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
-
-	if !slices.Equal(unitPaths(got), unitPaths(before)) {
-		t.Fatalf("Discover(.) with a work tree inside = %v, want the estate's own %v", unitPaths(got), unitPaths(before))
+// out, and a plan of the root's units runs the estate's alone. So does a
+// repo git's index records with no submodule of it named.
+func TestDiscoverLeavesOutTheCheckoutsInsideTheEstate(t *testing.T) {
+	tests := []struct {
+		name string
+		// add are the git commands that add the checkout, each its
+		// arguments, the estate's root as <root>.
+		add [][]string
+	}{
+		{"a work tree", [][]string{{"worktree", "add", "-q", "-b", "agent", "<root>/.claude/worktrees/agent"}}},
+		{"a repo the index records", [][]string{{"clone", "-q", "<root>", "<root>/scratch/embedded"}, {"add", "scratch/embedded"}}},
 	}
-	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: got, Dir: physicalTempDir(t)})
-	if err != nil || len(plan.Results) != len(got) {
-		t.Errorf("Plan(.) with a work tree inside = %d results, %v, want the estate's %d", len(plan.Results), err, len(got))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newDemo(t, "fresh")
+			c := d.client()
+			before := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
+			for _, args := range tt.add {
+				for i, a := range args {
+					args[i] = strings.ReplaceAll(a, "<root>", d.root)
+				}
+				d.git(t, args...)
+			}
+
+			got := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
+
+			if !slices.Equal(unitPaths(got), unitPaths(before)) {
+				t.Fatalf("Discover(.) with %s inside = %v, want the estate's own %v", tt.name, unitPaths(got), unitPaths(before))
+			}
+			plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: got, Dir: physicalTempDir(t)})
+			if err != nil || len(plan.Results) != len(got) {
+				t.Errorf("Plan(.) with %s inside = %d results, %v, want the estate's %d", tt.name, len(plan.Results), err, len(got))
+			}
+		})
+	}
+}
+
+// A unit removed on the branch has no config in the work tree: --affected
+// names it removed, apart from the units the run takes, which name their
+// dependencies in the repo.
+func TestDiscoverNamesAUnitRemovedOnTheBranchApart(t *testing.T) {
+	d := newDemo(t, "fresh")
+	d.changeOnABranch(t, filepath.Join("acme-prod", "production", "api", "eu-west-1", "service", "terragrunt.hcl"))
+	d.git(t, "rm", "-rq", filepath.Join("acme-prod", "production", "ops", "eu-west-1", "alarms"))
+	d.git(t, "commit", "-qm", "Remove alarms")
+	in := terragrunt.DiscoverInput{Repo: d.repo(t), Target: mustPath(t, "acme-prod/production"), Flags: terragrunt.Flags{Affected: true}}
+
+	got, err := d.client().Discover(t.Context(), in)
+
+	service, database := mustPath(t, "acme-prod/production/api/eu-west-1/service"), mustPath(t, "acme-prod/production/api/eu-west-1/database")
+	want := []terragrunt.Unit{{Path: service, Dependencies: []unit.Path{database}}}
+	if err != nil || fmt.Sprint(got.Units) != fmt.Sprint(want) || !slices.Equal(got.Removed, mustPaths(t, "acme-prod/production/ops/eu-west-1/alarms")) {
+		t.Errorf("Discover(acme-prod/production, --affected) = %+v, %v, want %v to run and alarms removed", got, err, want)
+	}
+}
+
+// A target inside a stack's generated folder is generated from the stack
+// that makes it, so a unit its last generation left out is there again.
+func TestDiscoverGeneratesAGeneratedTargetFromItsStack(t *testing.T) {
+	d := newDemo(t, "applied")
+	addStack(t, d, "acme-staging/staging/stack")
+	c := d.client()
+	d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
+	second := mustPath(t, "acme-staging/staging/stack/.terragrunt-stack/second")
+	if err := os.Remove(filepath.Join(d.root, filepath.FromSlash(second.String()), "terragrunt.hcl")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := d.discover(t, c, terragrunt.DiscoverInput{Target: second})
+
+	if !slices.Equal(unitPaths(got), []unit.Path{second}) {
+		t.Errorf("Discover(%s) = %v, want it, generated again", second, unitPaths(got))
 	}
 }
 
@@ -403,6 +481,8 @@ func TestPlanSavesEachUnitsPlanInItsOwnFolder(t *testing.T) {
 		t.Errorf("Plan(%s) streamed no output naming its unit", target)
 	}
 	d.sample(t, "plan/production.log", log.Bytes(), runDir, sampleRun)
+	d.sample(t, "render/etl.json", c.Runner.(*recording).output(t, "render", "--json", "--non-interactive", "--no-color",
+		"--experiment", "optional-dependency-outputs", "--no-dependency-outputs").Stdout)
 	report, err := os.ReadFile(filepath.Join(runDir, "report.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -500,21 +580,23 @@ func writeBroken(t *testing.T, d demo) unit.Path {
 	return mustPath(t, "scratch/broken")
 }
 
-// Terragrunt's hcl validate refuses a config it can't read at discovery,
-// before any unit runs, with HCL's own diagnostics.
-func TestDiscoverRefusesAConfigTerragruntCantRead(t *testing.T) {
+// find evaluates no config, so discovery takes a unit whose config
+// Terragrunt can't read; hcl validate refuses it, before any unit runs,
+// with HCL's own diagnostics.
+func TestValidateRefusesAConfigTerragruntCantRead(t *testing.T) {
 	d := newDemo(t, "fresh")
 	broken := writeBroken(t, d)
 	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: broken})
 
-	got, err := c.Discover(t.Context(), terragrunt.DiscoverInput{Repo: d.repo(t), Target: broken})
+	err := c.Validate(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
 
 	e, ok := errors.AsType[*terragrunt.Error](err)
-	if !ok || got != nil || !strings.Contains(e.Said, "Error: ") {
-		t.Fatalf("Discover(a broken config) = %v, %v, want no units and HCL's diagnostics", got, err)
+	if !ok || !strings.Contains(e.Said, "Error: ") {
+		t.Fatalf("Validate(a broken config) = %v, want HCL's diagnostics", err)
 	}
 	if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
-		t.Errorf("Discover(a broken config) error kind = %q, want %q", kind, errkind.KindConfig)
+		t.Errorf("Validate(a broken config) error kind = %q, want %q", kind, errkind.KindConfig)
 	}
 	validated := c.Runner.(*recording).output(t, "hcl", "validate", "--no-filters-file", "--non-interactive", "--no-color", "--no-tips", "--filter", "./"+broken.String())
 	d.sample(t, "validate/broken.stdout", validated.Stdout)
@@ -523,7 +605,7 @@ func TestDiscoverRefusesAConfigTerragruntCantRead(t *testing.T) {
 
 // Terragrunt fails a run whose config it can't read before any unit runs:
 // each unit reads as not run, and the error says what Terragrunt said.
-// Discovery refuses such a config first, so the run is given its unit.
+// Validation refuses such a config first, so the run is given its unit.
 func TestPlanOfABrokenConfigIsAnErrorSayingWhatTerragruntSaid(t *testing.T) {
 	d := newDemo(t, "fresh")
 	broken := writeBroken(t, d)
@@ -571,6 +653,100 @@ func TestPlanReadsAnIgnoredErrorAsItsOwnResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.sample(t, "plan/ignored.report.json", report, runDir, sampleRun)
+}
+
+// A unit whose plan saved a plan, then failed in an after hook its errors
+// block ignores, reads as its error ignored: the plan it saved goes, so
+// no apply of the plans' folder applies it.
+func TestPlanLeavesNoPlanOfAUnitWhoseHookFailedIgnored(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{
+		"hooked": "terraform {\n  after_hook \"fails\" {\n    commands = [\"plan\"]\n    execute  = [\"false\"]\n  }\n}\n" +
+			"errors {\n  ignore \"everything\" {\n    ignorable_errors = [\".*\"]\n    message = \"ignored\"\n  }\n}\n",
+	})
+	c := d.client()
+	hooked := mustPath(t, "scratch/hooked")
+	found := d.discover(t, c, terragrunt.DiscoverInput{Target: hooked})
+
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: physicalTempDir(t)})
+
+	if err != nil || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusErrorIgnored || len(got.Plans) != 0 {
+		t.Fatalf("Plan(a failed hook ignored) = %+v, plans %v, %v, want its error ignored and no plan", got.Results, got.Plans, err)
+	}
+	saved := terragrunt.SavedPlanOf(got.PlanDir, hooked)
+	for _, f := range []string{saved.File, saved.JSON} {
+		if _, statErr := os.Stat(f); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("Plan(a failed hook ignored) left %s: %v, want it gone", f, statErr)
+		}
+	}
+}
+
+// Terragrunt applies and destroys a unit its exclude block leaves out of
+// plans alone, which no reviewed plan holds: a destroy from the reviewed
+// plan refuses it, and destroys the reviewed units alone.
+func TestDestroyFromAReviewedPlanRunsTheUnitsItReviewed(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{"a": "", "unplanned": "exclude {\n  if      = true\n  actions = [\"plan\"]\n}\n"})
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Destroy: true})
+	a, unplanned := mustPath(t, "scratch/a"), mustPath(t, "scratch/unplanned")
+	if _, ok := plan.Plans[a]; err != nil || len(plan.Plans) != 1 || !ok {
+		t.Fatalf("Plan(destroy of scratch) = %v, %v, want a's plan alone", plan.Plans, err)
+	}
+
+	_, refused := c.Apply(t.Context(), terragrunt.ApplyInput{
+		Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbDestroy, Plans: plan.PlanDir})
+	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
+		Root: d.root, Units: []terragrunt.Unit{{Path: a}}, Dir: physicalTempDir(t), Verb: config.VerbDestroy, Plans: plan.PlanDir})
+
+	if e, ok := errors.AsType[*terragrunt.UnreviewedError](refused); !ok || !slices.Equal(e.Units, []unit.Path{unplanned}) {
+		t.Errorf("Apply(destroy of scratch) = %v, want an UnreviewedError of %s", refused, unplanned)
+	}
+	if err != nil || len(got.Results) != 1 || got.Results[0].Unit != a || got.Results[0].Status != terragrunt.StatusSucceeded {
+		t.Errorf("Apply(destroy of %s) = %+v, %v, want it destroyed alone", a, got.Results, err)
+	}
+}
+
+// Terragrunt warns of mock outputs read from a dependency whose outputs a
+// unit skips, as it warns of those read: the warning's words are what
+// terrace reads a mock read from, and the dependency's block, as
+// Terragrunt renders it, tells the two apart.
+func TestPlanReadsNoMocksFromADependencyWhoseOutputsAreSkipped(t *testing.T) {
+	d := newDemo(t, "fresh")
+	dep := func(skip bool) string {
+		return fmt.Sprintf("dependency \"a\" {\n  config_path  = \"../a\"\n  skip_outputs = %v\n  mock_outputs = { o = \"m\" }\n}\n", skip)
+	}
+	writeScratch(t, d, map[string]string{"a": "", "reads": dep(false), "skips": dep(true)})
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	events := &eventLog{}
+
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Events: events.add})
+
+	a, reads, skips := mustPath(t, "scratch/a"), mustPath(t, "scratch/reads"), mustPath(t, "scratch/skips")
+	if err != nil {
+		t.Fatalf("Plan(scratch) error = %v", err)
+	}
+	warned := map[unit.Path]bool{}
+	for _, e := range events.events {
+		warned[e.Unit] = warned[e.Unit] || e.Kind == terragrunt.EventMockOutputs && e.MockFrom == a
+	}
+	if !warned[reads] || !warned[skips] {
+		t.Errorf("Plan(scratch) warned of mock reads by %v, want Terragrunt's warning for %s and %s", warned, reads, skips)
+	}
+	for _, r := range got.Results {
+		var want []unit.Path
+		if r.Unit == reads {
+			want = []unit.Path{a}
+		}
+		if !slices.Equal(r.MockFrom, want) {
+			t.Errorf("Plan(scratch) result of %s read mock outputs of %v, want %v", r.Unit, r.MockFrom, want)
+		}
+	}
 }
 
 // A dependency with no outputs and no mocks fails its dependent in
@@ -636,7 +812,7 @@ func TestDestroyPlansItsSummaryThenDestroysDependentsFirst(t *testing.T) {
 
 	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
 		Root: d.root, Units: units, Dir: physicalTempDir(t), Events: events.add,
-		Verb: config.VerbDestroy,
+		Verb: config.VerbDestroy, Plans: plan.PlanDir,
 	})
 
 	if err != nil || len(got.Results) != len(units) {

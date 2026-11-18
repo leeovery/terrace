@@ -155,3 +155,51 @@ func FuzzFind(f *testing.F) {
 		}
 	})
 }
+
+// A version reads back as itself, ordered neither before nor after
+// itself; what isn't one is ErrUnreadableVersion.
+func FuzzParseVersion(f *testing.F) {
+	for _, s := range []string{"v1.1.6", "1.12.1", "v1.13.0-beta1", "1.7.0-rc1", "latest", "01.1.6", "1.1", ""} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		v, err := ParseVersion(s)
+		if err != nil {
+			if !errors.Is(err, ErrUnreadableVersion) {
+				t.Errorf("ParseVersion(%q) error = %v, want ErrUnreadableVersion", s, err)
+			}
+			return
+		}
+
+		again, err := ParseVersion(v.String())
+
+		if err != nil || again != v || v.Before(again) || again.Before(v) {
+			t.Errorf("ParseVersion(%q) = %s, read back as %s, %v, want itself", s, v, again, err)
+		}
+	})
+}
+
+// A unit's tool is OpenTofu or Terraform at its minimum or later, or a
+// *VersionError naming the unit and what it said.
+func FuzzToolVersion(f *testing.F) {
+	for _, s := range []string{"OpenTofu v1.12.1", "Terraform v1.9.8", "OpenTofu v1.6.2", "Terraform v1.7.0-rc1", "Tofoo v1.8.0", "OpenTofu", ""} {
+		f.Add(s)
+	}
+	u, err := unit.ParsePath("acme-prod/a")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, line string) {
+		v, err := toolVersion(line, u)
+
+		if e, ok := errors.AsType[*VersionError](err); ok {
+			if e.Unit != u || !strings.Contains(line, e.Found) {
+				t.Errorf("toolVersion(%q) refused %+v, want %s refused for what it said", line, e, u)
+			}
+			return
+		}
+		if err != nil || (v.Tool != ToolOpenTofu && v.Tool != ToolTerraform) || v.Version.Before(v.Tool.Minimum()) {
+			t.Errorf("toolVersion(%q) = %s %s, %v, want OpenTofu or Terraform at its minimum or later", line, v.Tool, v.Version, err)
+		}
+	})
+}

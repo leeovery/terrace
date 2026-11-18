@@ -187,18 +187,22 @@ func TestWorkTreesReadsEachWorkTreesPath(t *testing.T) {
 	}
 }
 
-func TestSubmodulesReadsEachSubmodulesPathFromTheTop(t *testing.T) {
+// Each entry the index records as a gitlink, mode 160000, is another repo,
+// named whole from the top, and in conflict only once.
+func TestGitlinksReadsEachGitlinkTheIndexRecords(t *testing.T) {
 	fake := runnertest.New()
-	out := " 5f1c2a9e3b7d4c6a8e0f1b2c3d4e5f6a7b8c9d0e modules/vpc (v1.2.0)\n" +
-		"-0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b vendor/not checked out\n" +
-		"+1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c modules/changed (heads/main)\n"
-	fake.Seed("/srv/infra", "git submodule status", runner.Result{Stdout: []byte(out)}, nil)
+	out := "160000 5f1c2a9e3b7d4c6a8e0f1b2c3d4e5f6a7b8c9d0e 0\tmodules/vpc\x00" +
+		"100644 0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b 0\tmain.tf\x00" +
+		"160000 1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c 0\tvendor/not\tchecked out\x00" +
+		"160000 2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d 2\tmodules/changed\x00" +
+		"160000 3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e 3\tmodules/changed\x00"
+	fake.Seed("/srv/infra", "git ls-files --stage -z", runner.Result{Stdout: []byte(out)}, nil)
 
-	got, err := git.Client{Runner: fake}.Submodules(t.Context(), "/srv/infra")
+	got, err := git.Client{Runner: fake}.Gitlinks(t.Context(), "/srv/infra")
 
-	want := []string{"/srv/infra/modules/vpc", "/srv/infra/vendor/not checked out", "/srv/infra/modules/changed"}
+	want := []string{"/srv/infra/modules/vpc", "/srv/infra/vendor/not\tchecked out", "/srv/infra/modules/changed"}
 	if err != nil || !slices.Equal(got, want) {
-		t.Errorf("Submodules(/srv/infra) = %q, %v, want %q", got, err, want)
+		t.Errorf("Gitlinks(/srv/infra) = %q, %v, want %q", got, err, want)
 	}
 }
 

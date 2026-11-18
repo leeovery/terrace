@@ -15,10 +15,14 @@ import (
 func TestMain(m *testing.M) { testguard.Main(m) }
 
 // fakeProcess records the signals it's sent, and refuses them once gone.
+// Signal 0 asks whether it's there, as kill(2) takes it, and isn't
+// recorded.
 type fakeProcess struct {
 	mu   sync.Mutex
 	got  []syscall.Signal
 	gone bool
+	// endsOn is the signal it ends on, where there's one.
+	endsOn syscall.Signal
 }
 
 func (p *fakeProcess) Signal(sig syscall.Signal) error {
@@ -27,7 +31,11 @@ func (p *fakeProcess) Signal(sig syscall.Signal) error {
 	if p.gone {
 		return syscall.ESRCH
 	}
+	if sig == 0 {
+		return nil
+	}
 	p.got = append(p.got, sig)
+	p.gone = sig == syscall.SIGKILL || sig == p.endsOn
 	return nil
 }
 
@@ -91,26 +99,39 @@ func TestStopInterruptsTheLeaderAloneAsItsContextEnds(t *testing.T) {
 	})
 }
 
-// Once the leader has ended, what it left of its group is killed, though
-// the run ended within the grace.
-func TestStopKillsWhatsLeftOfTheGroupOnceTheLeaderHasEnded(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := newRun()
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		sent := r.stopping(ctx, done)
+// What a run's leader left of its group once it exited is ended: at once
+// on a cancelled run, which has had its grace, else with an interrupt, and
+// a kill only where something's still there once the grace is over.
+func TestEndLeftEndsWhatTheLeaderLeftOfItsGroup(t *testing.T) {
+	tests := []struct {
+		name  string
+		group *fakeProcess
+		grace time.Duration
+		want  []syscall.Signal
+		// waits reports whether the grace is waited out.
+		waits bool
+	}{
+		{"sends nothing where nothing's left", &fakeProcess{gone: true}, Grace, nil, false},
+		{"interrupts what's left", &fakeProcess{endsOn: syscall.SIGINT}, Grace, []syscall.Signal{syscall.SIGINT}, false},
+		{"kills what's left once the grace is over", &fakeProcess{}, Grace, []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}, true},
+		{"kills what's left at once with no grace", &fakeProcess{endsOn: syscall.SIGINT}, 0, []syscall.Signal{syscall.SIGKILL}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
 
-		cancel()
-		synctest.Wait()
-		close(done)
+				got := endLeft(tt.group, tt.grace)
 
-		if got := <-sent; !slices.Equal(got, []syscall.Signal{syscall.SIGINT}) {
-			t.Errorf("stop returned %v, want the interrupt alone", got)
-		}
-		if got, want := r.group.signals(), []syscall.Signal{syscall.SIGKILL}; !slices.Equal(got, want) {
-			t.Errorf("the group was sent %v once the leader ended, want %v", got, want)
-		}
-	})
+				if !slices.Equal(got, tt.want) || !slices.Equal(tt.group.signals(), tt.want) {
+					t.Errorf("endLeft() = %v, sent %v, want %v", got, tt.group.signals(), tt.want)
+				}
+				if took := time.Since(started); (took >= Grace) != tt.waits {
+					t.Errorf("endLeft() took %v, want the grace waited out %v", took, tt.waits)
+				}
+			})
+		})
+	}
 }
 
 func TestStopKillsTheGroupOnceTheGraceIsOver(t *testing.T) {
@@ -163,11 +184,32 @@ func TestEndingIsSignalledOnlyWhereASignalWasSent(t *testing.T) {
 		{"none sent", Ending{}, false},
 		{"an interrupt", Ending{Signals: []syscall.Signal{syscall.SIGINT}}, true},
 		{"an interrupt and a kill", Ending{Signals: []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}}, true},
+		{"none sent, though what it left was ended", Ending{Left: []syscall.Signal{syscall.SIGINT}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.ending.Signalled(); got != tt.want {
 				t.Errorf("%v.Signalled() = %v, want %v", tt.ending, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEndingIsKilledOnlyWhereTheRunWasKilled(t *testing.T) {
+	tests := []struct {
+		name   string
+		ending Ending
+		want   bool
+	}{
+		{"none sent", Ending{}, false},
+		{"an interrupt", Ending{Signals: []syscall.Signal{syscall.SIGINT}}, false},
+		{"an interrupt and a kill", Ending{Signals: []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}}, true},
+		{"what it left killed", Ending{Left: []syscall.Signal{syscall.SIGKILL}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.ending.Killed(); got != tt.want {
+				t.Errorf("%v.Killed() = %v, want %v", tt.ending, got, tt.want)
 			}
 		})
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -117,44 +116,71 @@ func (c Client) TerragruntVersion(ctx context.Context, dir string) (Version, err
 	return checked(ToolTerragrunt, strings.TrimPrefix(firstLine(out), "terragrunt version "), unit.Path{})
 }
 
-// ToolVersions are the OpenTofu or Terraform each of units runs, from the
-// repo's root, as each reports itself: a tool below its minimum, or one
-// whose version can't be read, is a *VersionError (spec 1.3.3, 1.3.4,
-// 4.1.8). A tool Terragrunt can't find is an *Error of kind version naming
-// the unit, in Terragrunt's own words.
+// ToolVersions are the OpenTofu or Terraform each of in's units runs, as
+// each reports itself: a tool below its minimum, or one whose version
+// can't be read, is a *VersionError (spec 1.3.3, 1.3.4, 4.1.8). A unit
+// Terragrunt reports excluded runs no tool, and has none. A tool
+// Terragrunt can't find is an *Error of kind version naming the unit, in
+// Terragrunt's own words.
 //
-// Each unit runs its tool's version command alone, its dependencies'
-// outputs unread, so it changes nothing and needs no credentials: reading
-// none rests on Terragrunt 1.1.6's optional-dependency-outputs experiment.
-func (c Client) ToolVersions(ctx context.Context, root string, units []Unit) (map[unit.Path]ToolVersion, error) {
-	filters, err := runFilters(paths(units))
-	if err != nil {
-		return nil, err
-	}
-	out, err := c.run(ctx, call{Dir: root, Env: CleanEnvironment(c.Environ, "").Vars, Args: slices.Concat([]string{
-		"run", "--all", "--no-filters-file", "--non-interactive", "--no-color",
-		"--log-format", "json", "--log-show-abs-paths", "--no-stack-generate",
-		"--experiment", "optional-dependency-outputs", "--no-dependency-outputs",
-	}, filters, []string{"--", "version"})})
-	r := logReader{Root: root, Units: paths(units)}
-	if e, ok := errors.AsType[*Error](err); ok {
-		if said := r.failures([]byte(e.Said)); said != "" {
-			e.Said = said
+// Each unit runs its tool's version command alone, under in's
+// environment, the plan's, since its config is evaluated as a plan's is.
+// Its dependencies' outputs are unread, so it changes nothing: reading
+// none rests on Terragrunt 1.1.6's optional-dependency-outputs experiment,
+// and a Terragrunt that refuses it is an *Error of kind version.
+func (c Client) ToolVersions(ctx context.Context, in RunInput) (map[unit.Path]ToolVersion, error) {
+	said := map[unit.Path]string{}
+	events := in.Events
+	in.Events = func(e Event) {
+		if _, ok := said[e.Unit]; e.Kind == EventOutput && !ok {
+			said[e.Unit] = e.Text
 		}
+		if events != nil {
+			events(e)
+		}
+	}
+	o, err := c.stream(ctx, in, runArgs{
+		Flags: []string{"--experiment", "optional-dependency-outputs", "--no-dependency-outputs"},
+		Tool:  []string{"version"},
+	})
+	if e, ok := errors.AsType[*Error](err); ok && e.class == nil {
+		e.class = versionFailure(e.Said)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("the units' tools' versions: %w", err)
 	}
-	said := r.firstOutput(out)
 	versions := map[unit.Path]ToolVersion{}
-	for _, u := range units {
-		v, err := toolVersion(said[u.Path], u.Path)
+	for _, r := range o.Results {
+		if r.Status == StatusExcluded {
+			continue
+		}
+		v, err := toolVersion(said[r.Unit], r.Unit)
 		if err != nil {
 			return nil, err
 		}
-		versions[u.Path] = v
+		versions[r.Unit] = v
 	}
 	return versions, nil
+}
+
+// versionFailure is the class of a version run Terragrunt failed with
+// said, its own words: a tool it can't run, as it says populating a
+// unit's version, or the experiment, or its flag, refused.
+func versionFailure(said string) error {
+	if strings.Contains(said, "failed to populate Terraform version") && strings.Contains(said, "executable file not found") {
+		return ErrToolNotFound
+	}
+	return experimentRefused(said)
+}
+
+// experimentRefused is ErrRefusedExperiment where said, Terragrunt's own
+// words of a call it failed run under the optional-dependency-outputs
+// experiment, names the experiment or its flag: none else does.
+func experimentRefused(said string) error {
+	if strings.Contains(said, "optional-dependency-outputs") || strings.Contains(said, "no-dependency-outputs") {
+		return ErrRefusedExperiment
+	}
+	return nil
 }
 
 // toolVersion reads line, the first a unit's version command printed, as

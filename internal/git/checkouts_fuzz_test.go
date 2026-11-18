@@ -22,15 +22,22 @@ func FuzzParseWorkTrees(f *testing.F) {
 	})
 }
 
-// Whatever submodule status prints, each path read is part of one line.
-func FuzzParseSubmodules(f *testing.F) {
-	f.Add([]byte(" 5f1c2a9e modules/vpc (v1.2.0)\n-0a1b2c3d vendor/not checked out\n"))
-	f.Add([]byte("+1b2c (x) (heads/main)\n"))
-	f.Add([]byte("x\n"))
+// Whatever ls-files prints, each path read is the whole path of one entry
+// recorded as a gitlink, read once.
+func FuzzParseGitlinks(f *testing.F) {
+	f.Add([]byte("160000 5f1c2a9e 0\tmodules/vpc\x00100644 0a1b2c3d 0\tmain.tf\x00"))
+	f.Add([]byte("160000 1b2c 1\tvendor/a\tb\x00160000 1b2c 2\tvendor/a\tb\x00"))
+	f.Add([]byte("160000\t\x00"))
 	f.Fuzz(func(t *testing.T, out []byte) {
-		for _, p := range parseSubmodules(out) {
-			if p == "" || strings.Contains(p, "\n") || !strings.Contains(string(out), p) {
-				t.Errorf("parseSubmodules(%q) gave %q, no path on a line of it", out, p)
+		entries := strings.Split(string(out), "\x00")
+		paths := parseGitlinks(out)
+		for i, p := range paths {
+			named := slices.ContainsFunc(entries, func(e string) bool {
+				meta, path, _ := strings.Cut(e, "\t")
+				return path == p && strings.HasPrefix(meta, gitlinkMode+" ")
+			})
+			if p == "" || !named || slices.Contains(paths[:i], p) {
+				t.Errorf("parseGitlinks(%q) gave %q, no gitlink's path, or one given twice", out, p)
 			}
 		}
 	})

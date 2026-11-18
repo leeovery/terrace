@@ -1,6 +1,6 @@
 // Package git asks git about the work tree a folder is in: its top, its
-// common git folder, its remotes, the work trees and submodules it holds, and
-// its default branch.
+// common git folder, its remotes, the work trees and other repos it holds,
+// and its default branch.
 package git
 
 import (
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/leeovery/terrace/internal/childenv"
@@ -148,37 +149,34 @@ func parseWorkTrees(out []byte) []string {
 	return trees
 }
 
-// Submodules are the submodules of dir's repo, checked out or not, by
-// their absolute paths. dir is the top of the repo's work tree, which git
-// names them from.
-func (c Client) Submodules(ctx context.Context, dir string) ([]string, error) {
-	out, err := c.run(ctx, dir, "submodule", "status")
+// Gitlinks are the other repos dir's work tree holds, by their absolute
+// paths, as its index records them: each submodule, checked out or not,
+// and a checkout added with no .gitmodules entry. dir is the top of the
+// work tree, which git names them from.
+func (c Client) Gitlinks(ctx context.Context, dir string) ([]string, error) {
+	out, err := c.run(ctx, dir, "ls-files", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}
-	paths := parseSubmodules(out)
+	paths := parseGitlinks(out)
 	for i, p := range paths {
 		paths[i] = filepath.Join(dir, filepath.FromSlash(p))
 	}
 	return paths, nil
 }
 
-// parseSubmodules reads submodule status: a line per submodule, a state
-// character, the commit, a space, the path, then " (" and what describe
-// names the commit by, where it names it. A path that itself ends in a
-// parenthesis after a space reads without it.
-func parseSubmodules(out []byte) []string {
+// gitlinkMode is the mode git's index records a gitlink by.
+const gitlinkMode = "160000"
+
+// parseGitlinks reads ls-files --stage -z: an entry each, its mode, object
+// and stage, a tab, then its path whole, which may hold a newline. A path
+// in conflict is listed once for each of its stages, read once.
+func parseGitlinks(out []byte) []string {
 	var paths []string
-	for line := range strings.Lines(string(out)) {
-		line = strings.TrimSuffix(line, "\n")
-		if len(line) < 2 {
-			continue
-		}
-		_, p, ok := strings.Cut(line[1:], " ")
-		if i := strings.LastIndex(p, " ("); i >= 0 && strings.HasSuffix(p, ")") {
-			p = p[:i]
-		}
-		if ok && p != "" {
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		meta, p, ok := strings.Cut(entry, "\t")
+		mode, _, _ := strings.Cut(meta, " ")
+		if ok && mode == gitlinkMode && p != "" && !slices.Contains(paths, p) {
 			paths = append(paths, p)
 		}
 	}

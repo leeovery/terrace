@@ -1,23 +1,26 @@
 // Package terragrunt runs the terragrunt binary: the one place its command
 // line, its environment and its output are known. It checks the tools'
-// versions, discovers a run's units, plans them with each unit's plan saved
-// to a file, applies those plans or applies with no plan phase, and reads
-// what Terragrunt reports: its JSON log as events naming their units, and
-// its report as a result per unit.
+// versions, discovers a run's units, validates their config, plans them
+// with each unit's plan saved to a file, applies those plans or applies
+// with no plan phase, and reads what Terragrunt reports: its JSON log as
+// events naming their units, and its report as a result per unit.
 //
-// Terragrunt's version is checked before it runs anything else; each
-// unit's OpenTofu or Terraform once discovery has found the units, by
+// Terragrunt's version is checked before it runs anything else. Discovery
+// evaluates no config, so needs no credentials. What does evaluate it runs
+// under the run's own environment, as a plan does: hcl validate, which
+// refuses a config Terragrunt can't read before any unit runs, with HCL's
+// own diagnostics, and the check of each unit's OpenTofu or Terraform, by
 // running each unit's version command alone, its dependencies' outputs
 // unread, which rests on Terragrunt 1.1.6's optional-dependency-outputs
-// experiment.
+// experiment, its report saying which units it excluded.
 //
 // Discovery is Terragrunt's own: its find lists the units, with the
-// checkouts git knows of below the root, linked worktrees and submodules,
-// left out by a negated filter each, and --affected read from git by
-// --filter-affected's own filter, the changes between the repo's default
-// branch and HEAD, the branch found as Terragrunt finds it. Its hcl
-// validate then refuses a config it can't read before any unit runs, with
-// HCL's own diagnostics, for some 100ms a discovery.
+// checkouts git knows of within the target's reach, linked work trees and
+// the repos git's index records, left out by a negated filter each, and
+// --affected read from git by --filter-affected's own filter, the changes
+// between the repo's default branch and HEAD, the branch found as
+// Terragrunt finds it. A second find, of the units --affected found, in
+// the work tree, tells those there from those removed on the branch.
 //
 // Every run starts in the repo's root and names its units with a --filter
 // each, so it runs exactly the units discovery found, and Terragrunt lays
@@ -29,12 +32,17 @@
 // Terragrunt 1.1.6 applies saved plans in dependency order whatever they
 // hold, dependencies first, so a destroy never applies saved plans
 // (decision 49): its plan, run with -destroy, is the summary a person
-// approves, its JSON kept and its plan files gone, and once approved the
-// destroy runs with no plan phase, dependents first.
+// approves, its JSON kept and its plan files gone, and once approved
+// Terragrunt's destroy runs with no plan phase, dependents first. A plan's
+// folder holds the plans of the units it reviewed and no others, and an
+// apply or a destroy from it refuses a unit with none there: Terragrunt
+// would run one an exclude block leaves out of plans alone, or one whose
+// plan failed.
 //
 // A unit's mock outputs are read from the warning Terragrunt logs as it
 // returns them. A dependency set to skip_outputs logs the same warning, so
-// it reads as a mock read too. A dependency whose
+// a unit that warns has its config rendered, and a dependency every block
+// of which skips its outputs is dropped. A dependency whose
 // mock_outputs_merge_strategy_with_state merges mock outputs into real
 // ones logs nothing at all, so that read goes unseen.
 //
@@ -51,19 +59,26 @@
 //     folder
 //   - the variables that change what OpenTofu or Terraform runs against or
 //     with go: TF_WORKSPACE, TF_CLI_ARGS and every TF_CLI_ARGS_<command>,
-//     TF_REATTACH_PROVIDERS and TF_CLI_CONFIG_FILE; and every TF_LOG
-//     variable, whose debugging would read as the tool's diagnostics
-//   - the variables that point git at another repo or give it config go,
-//     since Terragrunt reads the repo's root and its changes through git
+//     TF_REATTACH_PROVIDERS, TF_CLI_CONFIG_FILE and its older
+//     TERRAFORM_CONFIG; the state's: TF_CLOUD_ORGANIZATION,
+//     TF_CLOUD_HOSTNAME, TF_CLOUD_PROJECT, TF_ENCRYPTION and
+//     TOFU_X_EXPERIMENTAL_RUNTIME; and every TF_LOG variable, whose
+//     debugging would read as the tool's diagnostics
+//   - since Terragrunt reads the repo's root and its changes through git,
+//     the variables that point git at another repo, its files or its
+//     folders go (removedGit), as does config given as variables:
+//     GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT and every GIT_CONFIG_KEY_<n>
+//     and GIT_CONFIG_VALUE_<n>; the person's own config files, named by
+//     GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM and GIT_CONFIG_NOSYSTEM, stay
 //   - the proxy and CA variables stay, as everything else does: providers'
 //     own credentials, TF_VAR_ inputs, and what a config reads with get_env
 package terragrunt
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/leeovery/terrace/internal/errkind"
@@ -77,8 +92,13 @@ const binary = "terragrunt"
 var ErrNotInstalled = errors.New("terragrunt isn't on the PATH")
 
 // ErrToolNotFound is returned, wrapped, when Terragrunt can't find the
-// OpenTofu or Terraform it runs.
+// OpenTofu or Terraform a unit runs.
 var ErrToolNotFound = errors.New("terragrunt can't find the OpenTofu or Terraform it runs")
+
+// ErrRefusedExperiment is returned, wrapped, when Terragrunt refuses the
+// experiment the units' tools' versions are read under, or its flag: a
+// Terragrunt that has dropped or changed it.
+var ErrRefusedExperiment = errors.New("terragrunt refuses the optional-dependency-outputs experiment")
 
 // Runner runs a command, as runner.Exec does: whole, or streamed.
 type Runner interface {
@@ -87,11 +107,11 @@ type Runner interface {
 }
 
 // Git asks git about a repo, as git.Client does: the checkouts it holds,
-// its work trees and its submodules, by their absolute paths, and its
-// default branch.
+// its work trees and the other repos its index records, by their absolute
+// paths, and its default branch.
 type Git interface {
 	WorkTrees(ctx context.Context, dir string) ([]string, error)
-	Submodules(ctx context.Context, dir string) ([]string, error)
+	Gitlinks(ctx context.Context, dir string) ([]string, error)
 	DefaultBranch(ctx context.Context, dir string) (string, error)
 }
 
@@ -137,14 +157,30 @@ func (e *Error) Unwrap() []error {
 }
 
 // Kind is errkind.KindVersion where Terragrunt, or the tool it runs, isn't
-// there; else errkind.KindConfig, since what Terragrunt fails on, as a find
-// or a stack's generation that fails, is the estate's config.
+// there, or where Terragrunt refuses the experiment it's run under; else
+// errkind.KindConfig, since what Terragrunt fails on, as a find or a
+// stack's generation that fails, is the estate's config.
 func (e *Error) Kind() errkind.Kind {
-	if errors.Is(e.class, ErrNotInstalled) || errors.Is(e.class, ErrToolNotFound) {
+	versions := []error{ErrNotInstalled, ErrToolNotFound, ErrRefusedExperiment}
+	if slices.ContainsFunc(versions, func(class error) bool { return errors.Is(e.class, class) }) {
 		return errkind.KindVersion
 	}
 	return errkind.KindConfig
 }
+
+// FolderError is a run's folder, or a file in it, that couldn't be made,
+// read or removed.
+type FolderError struct {
+	Err error
+}
+
+func (e *FolderError) Error() string { return e.Err.Error() }
+
+// Unwrap gives the file's error.
+func (e *FolderError) Unwrap() error { return e.Err }
+
+// Kind is errkind.KindState: a run's folder is in terrace's state folder.
+func (e *FolderError) Kind() errkind.Kind { return errkind.KindState }
 
 // unexpected is a sentinel of Terragrunt's saying what terrace doesn't
 // know: output in a shape it can't read, or a run that leaves out a unit.
@@ -165,23 +201,23 @@ type call struct {
 }
 
 // run is every whole Terragrunt call: it returns stdout, and the failure
-// read where it fails.
+// read where it fails. A call cut short as ctx ended failed for no fault
+// of Terragrunt's, so its error is ctx's, never an *Error.
 func (c Client) run(ctx context.Context, in call) ([]byte, error) {
 	res, err := c.Runner.Run(ctx, runner.Command{Dir: in.Dir, Env: in.Env, Name: binary, Args: in.Args})
-	if err != nil {
-		return res.Stdout, failed(in, res.Stderr, err)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return res.Stdout, fmt.Errorf("terragrunt %s in %s: %w", strings.Join(in.Args, " "), in.Dir, errors.Join(ctx.Err(), err))
+	case err != nil:
+		return res.Stdout, &Error{Dir: in.Dir, Args: in.Args, Said: string(res.Stderr), Err: err, class: classOf(err)}
 	}
 	return res.Stdout, nil
 }
 
-// failed reads what Terragrunt said into the class a caller branches on.
-func failed(in call, stderr []byte, err error) *Error {
-	e := &Error{Dir: in.Dir, Args: in.Args, Said: string(stderr), Err: err}
-	switch {
-	case errors.Is(err, runner.ErrNotFound):
-		e.class = ErrNotInstalled
-	case bytes.Contains(stderr, []byte("executable file not found")):
-		e.class = ErrToolNotFound
+// classOf is the class of the error of a Terragrunt that failed to run.
+func classOf(err error) error {
+	if errors.Is(err, runner.ErrNotFound) {
+		return ErrNotInstalled
 	}
-	return e
+	return nil
 }

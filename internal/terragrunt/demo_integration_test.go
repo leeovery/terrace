@@ -98,7 +98,7 @@ func (d demo) discover(t *testing.T, c terragrunt.Client, in terragrunt.Discover
 	if err != nil {
 		t.Fatalf("Discover(%s) error = %v", in.Target, err)
 	}
-	return got
+	return got.Units
 }
 
 // recording runs as runner.Exec does, keeping each whole run's output by
