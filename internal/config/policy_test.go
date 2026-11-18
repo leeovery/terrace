@@ -255,6 +255,29 @@ func TestPolicyTakesTheShortestExpiry(t *testing.T) {
 	}
 }
 
+// The longest a plan can last is the longest expiry any tier sets, the
+// default's included, and an hour where none sets one.
+func TestLongestPlanExpiryIsTheLongestAnyTierSets(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want time.Duration
+	}{
+		{"no terrace.hcl", "", time.Hour},
+		{"no tier sets one", tier("production", "*/production/**"), time.Hour},
+		{"a tier's, longer", tier("legacy", "legacy/**", `plan_expiry = "72h"`) + tier("production", "*/production/**", `plan_expiry = "30m"`), 72 * time.Hour},
+		{"the default's, longer", block("default", `plan_expiry = "3h"`) + tier("production", "*/production/**", `plan_expiry = "30m"`), 3 * time.Hour},
+		{"shorter ones alone", tier("production", "*/production/**", `plan_expiry = "30m"`), time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parse(t, tt.src).LongestPlanExpiry(); got != tt.want {
+				t.Errorf("LongestPlanExpiry() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
 // 2.S11, 2.4.4: a run's arguments are every tier's its units take, each
 // tier's once, in file order.
 func TestPolicyJoinsArgumentsInFileOrder(t *testing.T) {
