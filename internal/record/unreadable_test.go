@@ -206,11 +206,11 @@ func deniedAs(err error, run *record.Run) bool {
 }
 
 // A run closed to this user, as one started with sudo is, holds every unit
-// while its folder has changed within a day, and says why, naming its
-// folder.
-func TestADeniedRunHoldsEveryUnitForADay(t *testing.T) {
+// while its folder has changed within the longest a plan lasts in the
+// repo's config and a day, and says why, naming its folder.
+func TestADeniedRunHoldsEveryUnitForItsPlanAndADay(t *testing.T) {
 	s := openStore(t, newClock())
-	run := denied(t, deadRun(t, s), time.Hour)
+	run := denied(t, deadRun(t, s), 24*time.Hour)
 
 	_, _, err := s.Start(t.Context(), apply(etl), record.Facts{})
 
@@ -221,10 +221,10 @@ func TestADeniedRunHoldsEveryUnitForADay(t *testing.T) {
 }
 
 // A run closed to this user holds nothing once its folder hasn't changed
-// for a day, and stays listed, unreadable; a sweep that can't prune it goes
-// on past it.
-func TestADeniedRunPastADayHoldsNothing(t *testing.T) {
-	for _, age := range []time.Duration{25 * time.Hour, 31 * 24 * time.Hour} {
+// for the longest a plan lasts, an hour here, and a day, and stays listed,
+// unreadable; a sweep that can't prune it goes on past it.
+func TestADeniedRunPastItsPlanAndADayHoldsNothing(t *testing.T) {
+	for _, age := range []time.Duration{26 * time.Hour, 31 * 24 * time.Hour} {
 		t.Run(age.String(), func(t *testing.T) {
 			s := openStore(t, newClock())
 			run := denied(t, deadRun(t, s), age)
@@ -240,6 +240,54 @@ func TestADeniedRunPastADayHoldsNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// threeDayStore is a store of a repo whose config has a tier whose plans
+// last three days.
+func threeDayStore(t *testing.T) *record.Store {
+	t.Helper()
+	cfg, err := config.Parse([]byte(`tier "legacy" {
+  match       = ["legacy/**"]
+  plan_expiry = "72h"
+}
+`), "terrace.hcl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := record.Open(record.Config{
+		Dir: t.TempDir(), Identity: identity, Now: newClock().Now, Host: here, LongestPlanExpiry: cfg.LongestPlanExpiry(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A run closed to this user holds every unit for as long as the longest
+// plan the repo's config allows can wait: two days on, a tier's three-day
+// plan could still be waiting for its click.
+func TestADeniedRunHoldsForTheLongestPlanTheConfigAllows(t *testing.T) {
+	s := threeDayStore(t)
+	run := denied(t, deadRun(t, s), 2*24*time.Hour)
+
+	_, _, err := s.Start(t.Context(), apply(etl), record.Facts{})
+
+	if overlap, ok := errors.AsType[*record.OverlapError](err); !ok || !deniedAs(overlap.Run.Unreadable, run) {
+		t.Errorf("Start() error = %v, want an overlap naming %s, closed to this user", err, run.Code())
+	}
+}
+
+// A run closed to this user holds nothing once the longest plan the repo's
+// config allows, and a day, have passed since its folder last changed.
+func TestADeniedRunPastTheLongestPlanAndADayHoldsNothing(t *testing.T) {
+	s := threeDayStore(t)
+	denied(t, deadRun(t, s), 4*24*time.Hour+time.Hour)
+
+	_, lease, err := s.Start(t.Context(), apply(etl), record.Facts{})
+	if err != nil {
+		t.Fatalf("Start() error = %v, want it to start", err)
+	}
+	_ = lease.Close()
 }
 
 // An answer to a run closed to this user is refused as unreadable, with its

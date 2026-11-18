@@ -68,7 +68,8 @@ func (r *Run) Entries() ([]seam.Entry, error) {
 // can't be read is the state its readable lines fold to, its Unreadable
 // saying why: it isn't closed, and it holds its units while its lease is
 // held or can't be probed, but for one closed to this user, which holds them
-// only while its folder has changed within deniedHold. The error is a
+// only while its folder has changed within the longest plan expiry and
+// deniedMargin. The error is a
 // *NotFoundError for a run that has gone, ctx's where it ends while State
 // waits for the run's lock, and a *RecordedError beside the state a close or
 // expiry left, where what followed it failed.
@@ -104,7 +105,7 @@ func unsettled(st RunState, err error) RunState {
 // where probe is nil; taken as held where it isn't, probe being its
 // Unsettled. A run whose record can't be read holds its units while its
 // lease is held, but one closed to this user, its lease too, holds them only
-// while its folder has changed within deniedHold.
+// while its folder has changed within the store's deniedHold.
 func (r *Run) judged(st RunState, gone bool, probe error) RunState {
 	st.Unsettled = errors.Join(st.Unsettled, probe)
 	if st.readWhole() {
@@ -112,7 +113,7 @@ func (r *Run) judged(st RunState, gone bool, probe error) RunState {
 	}
 	st.held = !gone
 	if errors.Is(probe, fs.ErrPermission) {
-		st.held = r.changedWithin(deniedHold)
+		st.held = r.changedWithin(r.store.deniedHold)
 	}
 	return st
 }

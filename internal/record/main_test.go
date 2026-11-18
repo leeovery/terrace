@@ -79,7 +79,7 @@ func tool(ctx context.Context) *exec.Cmd {
 // at the tests' epoch.
 func helperStore(t *testing.T) *record.Store {
 	t.Helper()
-	s, err := record.Open(record.Config{Dir: *helperDir, Identity: identity, Now: newClock().Now, Host: here})
+	s, err := record.Open(record.Config{Dir: *helperDir, Identity: identity, Now: newClock().Now, Host: here, LongestPlanExpiry: longest})
 	if err != nil {
 		t.Fatal(err)
 	}

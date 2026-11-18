@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/seam"
@@ -15,9 +16,10 @@ import (
 
 func storeConfig(dir string) Config {
 	return Config{
-		Dir:      dir,
-		Identity: repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()},
-		Host:     seam.Host{Name: "build-01", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"},
+		Dir:               dir,
+		Identity:          repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()},
+		Host:              seam.Host{Name: "build-01", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"},
+		LongestPlanExpiry: config.DefaultPlanExpiry,
 	}
 }
 

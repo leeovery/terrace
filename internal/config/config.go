@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclparse"
@@ -68,6 +69,16 @@ func (c *Config) SourceMap() map[string]string { return maps.Clone(c.sourceMap) 
 // Parallelism caps how many units run at once; 0 leaves Terragrunt's own
 // default.
 func (c *Config) Parallelism() int { return c.parallelism }
+
+// LongestPlanExpiry is the longest a plan lasts in any tier, the default
+// included: DefaultPlanExpiry where none sets a longer one.
+func (c *Config) LongestPlanExpiry() time.Duration {
+	longest := c.defaultTier.PlanExpiry
+	for _, t := range c.tiers {
+		longest = max(longest, t.PlanExpiry)
+	}
+	return longest
+}
 
 // TierFor is the tier of u: the first whose match it fits, else the default.
 func (c *Config) TierFor(u unit.Path) Tier {

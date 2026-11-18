@@ -12,6 +12,10 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
+// longest is the longest a plan lasts in the tests' repo, whose config sets
+// no expiry.
+const longest = config.DefaultPlanExpiry
+
 // identity is the repo the tests' runs are of.
 var identity = repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()}
 
@@ -59,7 +63,7 @@ func openStore(t *testing.T, clk *clock) *record.Store {
 
 func openStoreIn(t *testing.T, dir string, clk *clock) *record.Store {
 	t.Helper()
-	s, err := record.Open(record.Config{Dir: dir, Identity: identity, Now: clk.Now, Host: here})
+	s, err := record.Open(record.Config{Dir: dir, Identity: identity, Now: clk.Now, Host: here, LongestPlanExpiry: longest})
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}

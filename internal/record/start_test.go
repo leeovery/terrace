@@ -35,7 +35,7 @@ func drawing(t *testing.T, codes ...seam.Code) func() (seam.Code, error) {
 
 func openDrawing(t *testing.T, clk *clock, codes ...seam.Code) *record.Store {
 	t.Helper()
-	s, err := record.Open(record.Config{Dir: t.TempDir(), Identity: identity, Now: clk.Now, NewCode: drawing(t, codes...), Host: here})
+	s, err := record.Open(record.Config{Dir: t.TempDir(), Identity: identity, Now: clk.Now, NewCode: drawing(t, codes...), Host: here, LongestPlanExpiry: longest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestStartsRacingForTheSameUnitsLetExactlyOneThrough(t *testing.T) {
 		)
 		for i := range racers {
 			wg.Go(func() {
-				s, err := record.Open(record.Config{Dir: dir, Identity: identity, Now: clk.Now, Host: here})
+				s, err := record.Open(record.Config{Dir: dir, Identity: identity, Now: clk.Now, Host: here, LongestPlanExpiry: longest})
 				if err != nil {
 					t.Error(err)
 					return

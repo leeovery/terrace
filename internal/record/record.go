@@ -58,12 +58,12 @@ const (
 	// makingLeft is how long a folder a start was making is left before a
 	// sweep deletes it, its lease free: the start that made it died.
 	makingLeft = time.Minute
-	// deniedHold is how long a run closed to this user, its record
-	// unreadable and its lease unprobeable, holds its units after its folder
-	// last changed: longer than a plan lasts in a tier that sets no expiry,
-	// with a long apply after it. Past it, such a run, most likely one sudo
+	// deniedMargin is how long past the longest plan expiry the repo's
+	// config allows a run closed to this user, its record unreadable and its
+	// lease unprobeable, holds its units after its folder last changed: a
+	// long apply after the plan. Past both, such a run, most likely one sudo
 	// left, holds nothing.
-	deniedHold = 24 * time.Hour
+	deniedMargin = 24 * time.Hour
 	// slugLength caps the readable part of a repo's folder name.
 	slugLength = 48
 )
@@ -101,6 +101,10 @@ type Config struct {
 	// which runs started here record. Its Boot is needed: a run whose boot
 	// isn't this one has lost its process (4.6.6).
 	Host seam.Host
+	// LongestPlanExpiry is the longest a plan lasts in the repo's config, as
+	// config.Config.LongestPlanExpiry gives it, and is needed: a run closed
+	// to this user holds its units for as long, and deniedMargin after.
+	LongestPlanExpiry time.Duration
 }
 
 // Store is a repo's run records.
@@ -109,6 +113,9 @@ type Store struct {
 	now     func() time.Time
 	newCode func() (seam.Code, error)
 	host    seam.Host
+	// deniedHold is how long a run closed to this user holds its units
+	// after its folder last changed.
+	deniedHold time.Duration
 }
 
 // Open opens the repo's records, making its folder where there's none, and
@@ -122,8 +129,8 @@ type Store struct {
 func Open(cfg Config) (*Store, error) { return open(cfg, fileSystemOf) }
 
 func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store, error) {
-	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() || cfg.Host.Boot == "" {
-		return nil, errors.New("open run records: a state folder, the repo's identity and this machine's boot are needed")
+	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() || cfg.Host.Boot == "" || cfg.LongestPlanExpiry <= 0 {
+		return nil, errors.New("open run records: a state folder, the repo's identity, this machine's boot and the longest plan expiry are needed")
 	}
 	if err := checkFolder(cfg.Dir, fileSystemOf); err != nil {
 		return nil, fmt.Errorf("open run records: %w", err)
@@ -133,10 +140,11 @@ func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store
 		now = time.Now
 	}
 	s := &Store{
-		dir:     filepath.Join(cfg.Dir, folderName(identityKey(cfg.Identity))),
-		now:     func() time.Time { return now().UTC().Round(0) },
-		newCode: cfg.NewCode,
-		host:    cfg.Host,
+		dir:        filepath.Join(cfg.Dir, folderName(identityKey(cfg.Identity))),
+		now:        func() time.Time { return now().UTC().Round(0) },
+		newCode:    cfg.NewCode,
+		host:       cfg.Host,
+		deniedHold: cfg.LongestPlanExpiry + deniedMargin,
 	}
 	if s.newCode == nil {
 		s.newCode = seam.RandomCode

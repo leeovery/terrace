@@ -81,7 +81,7 @@ func (c clones) store(t *testing.T, dir string) *record.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := record.Open(record.Config{Dir: c.stateDir, Identity: id, Now: c.clk.Now, Host: here})
+	s, err := record.Open(record.Config{Dir: c.stateDir, Identity: id, Now: c.clk.Now, Host: here, LongestPlanExpiry: longest})
 	if err != nil {
 		t.Fatal(err)
 	}

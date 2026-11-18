@@ -51,7 +51,7 @@ func TestStateDirNeedsAHome(t *testing.T) {
 func TestOpenNamesTheRepoFolderReadablyAndApart(t *testing.T) {
 	dir := t.TempDir()
 	open := func(id repo.Identity) string {
-		s, err := record.Open(record.Config{Dir: dir, Identity: id, Host: here})
+		s, err := record.Open(record.Config{Dir: dir, Identity: id, Host: here, LongestPlanExpiry: longest})
 		if err != nil {
 			t.Fatalf("Open(%+v) error = %v", id, err)
 		}
@@ -90,9 +90,17 @@ func TestOneIdentitySharesItsRuns(t *testing.T) {
 	}
 }
 
+// A store needs the longest a plan lasts in the repo's config, to know how
+// long a run closed to this user holds its units.
+func TestOpenNeedsTheLongestPlanExpiry(t *testing.T) {
+	if _, err := record.Open(record.Config{Dir: t.TempDir(), Identity: identity, Host: here}); err == nil {
+		t.Error("Open() with no longest plan expiry error = nil, want an error")
+	}
+}
+
 func TestOpenRefusesAFolderAnotherRepoHolds(t *testing.T) {
 	dir := t.TempDir()
-	s, err := record.Open(record.Config{Dir: dir, Identity: identity, Host: here})
+	s, err := record.Open(record.Config{Dir: dir, Identity: identity, Host: here, LongestPlanExpiry: longest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +108,7 @@ func TestOpenRefusesAFolderAnotherRepoHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := record.Open(record.Config{Dir: dir, Identity: identity, Host: here}); err == nil {
+	if _, err := record.Open(record.Config{Dir: dir, Identity: identity, Host: here, LongestPlanExpiry: longest}); err == nil {
 		t.Error("Open() of a folder holding another repo's runs error = nil, want an error")
 	}
 }

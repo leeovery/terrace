@@ -316,7 +316,7 @@ func TestARunIsJudgedByItsBootNotItsMachinesName(t *testing.T) {
 	renamed := here
 	renamed.Name = "build-01.local"
 	open := func(host seam.Host) *record.Store {
-		s, err := record.Open(record.Config{Dir: stateDir, Identity: identity, Now: clk.Now, Host: host})
+		s, err := record.Open(record.Config{Dir: stateDir, Identity: identity, Now: clk.Now, Host: host, LongestPlanExpiry: longest})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -352,14 +352,14 @@ func TestARunIsJudgedByItsBootNotItsMachinesName(t *testing.T) {
 func TestARunFromAnEarlierBootIsGone(t *testing.T) {
 	stateDir, clk := t.TempDir(), newClock()
 	before, err := record.Open(record.Config{
-		Dir: stateDir, Identity: identity, Now: clk.Now, Host: seam.Host{Name: "build-01", Boot: "first"},
+		Dir: stateDir, Identity: identity, Now: clk.Now, Host: seam.Host{Name: "build-01", Boot: "first"}, LongestPlanExpiry: longest,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := startRun(t, before, apply(api))
 	after, err := record.Open(record.Config{
-		Dir: stateDir, Identity: identity, Now: clk.Now, Host: seam.Host{Name: "build-01", Boot: "second"},
+		Dir: stateDir, Identity: identity, Now: clk.Now, Host: seam.Host{Name: "build-01", Boot: "second"}, LongestPlanExpiry: longest,
 	})
 	if err != nil {
 		t.Fatal(err)
