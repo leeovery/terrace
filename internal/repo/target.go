@@ -24,10 +24,13 @@ var (
 	// ErrNotFound is returned, wrapped, for a target that isn't there, or
 	// that runs through a symlink leading nowhere or round in a loop.
 	ErrNotFound = errors.New("not there")
+	// ErrUnreadable is returned, wrapped with the OS's error, for a target
+	// terrace can't open, as one it has no permission to read.
+	ErrUnreadable = errors.New("can't be read")
 )
 
 // TargetError is a target terrace can't take: outside the root, not a
-// folder, or not there.
+// folder, not there, or one it can't read.
 type TargetError struct {
 	Target string
 	Root   string
@@ -39,8 +42,8 @@ func (e *TargetError) Error() string {
 	return fmt.Sprintf("target %s in the repo at %s: %v", e.Target, e.Root, e.Err)
 }
 
-// Unwrap gives why the target is refused: ErrOutsideRoot, ErrNotFolder or
-// ErrNotFound.
+// Unwrap gives why the target is refused: ErrOutsideRoot, ErrNotFolder,
+// ErrNotFound or ErrUnreadable.
 func (e *TargetError) Unwrap() error { return e.Err }
 
 // Kind is errkind.KindUsage.
@@ -54,10 +57,15 @@ var (
 	// work tree other than its root's, as a nested worktree, clone or
 	// submodule is, or in none.
 	ErrOtherWorkTree = errors.New("in another git work tree")
+	// ErrNoWorkTree is returned, wrapped with git's error, for a target git
+	// places in no work tree it can read: inside a git folder or a bare
+	// repo, or below a broken .git.
+	ErrNoWorkTree = errors.New("in no git work tree git can read")
 )
 
 // BoundaryError is a target inside the root's folder that the root's rules
-// don't hold: under another ConfigFile, or in another git work tree.
+// don't hold: under another ConfigFile, or in another git work tree, or in
+// none git can read.
 type BoundaryError struct {
 	Target string
 	Root   string
@@ -72,8 +80,8 @@ func (e *BoundaryError) Error() string {
 	return fmt.Sprintf("target %s in the repo at %s is %v: %s", e.Target, e.Root, e.Err, e.Other)
 }
 
-// Unwrap gives why the target is refused: ErrOtherConfig or
-// ErrOtherWorkTree.
+// Unwrap gives why the target is refused: ErrOtherConfig, ErrOtherWorkTree
+// or ErrNoWorkTree.
 func (e *BoundaryError) Unwrap() error { return e.Err }
 
 // Kind is errkind.KindConfig.
@@ -98,11 +106,8 @@ func (f Finder) Target(ctx context.Context, r Repo, in TargetInput) (unit.Path, 
 		return unit.Path{}, &BoundaryError{Target: in.Target, Root: r.Root, Other: c.Other, Err: c.Err}
 	}
 	p, err := targetPath(in)
-	if cause := unreadable(err); cause != nil {
-		return refuse(cause)
-	}
 	if err != nil {
-		return unit.Path{}, fmt.Errorf("target %s: %w", in.Target, err)
+		return refuse(unopened(err))
 	}
 	root, err := os.Lstat(r.Root)
 	if err != nil {
@@ -147,16 +152,15 @@ func targetPath(in TargetInput) (string, error) {
 	return realpath(p)
 }
 
-// unreadable is why targetPath's err refuses the target, where it says the
-// target isn't there or isn't a folder: nil for any other error.
-func unreadable(err error) error {
+// unopened is why targetPath's err refuses the target.
+func unopened(err error) error {
 	switch {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ELOOP):
 		return ErrNotFound
 	case errors.Is(err, syscall.ENOTDIR):
 		return ErrNotFolder
 	}
-	return nil
+	return fmt.Errorf("%w: %w", ErrUnreadable, err)
 }
 
 // crossing is a boundary a target crosses: why, and what's across it. The
@@ -167,7 +171,8 @@ type crossing struct {
 }
 
 // workTreeCrossing is the boundary between r's work tree and the one git
-// places p in. Outside git there's nothing to compare.
+// places p in. Outside git there's nothing to compare. Any answer from git
+// but a top is a boundary, unless the run itself has ended.
 func (f Finder) workTreeCrossing(ctx context.Context, r Repo, p string) (crossing, error) {
 	if r.GitTop == "" {
 		return crossing{}, nil
@@ -176,8 +181,10 @@ func (f Finder) workTreeCrossing(ctx context.Context, r Repo, p string) (crossin
 	switch {
 	case errors.Is(err, git.ErrNotRepository):
 		return crossing{Err: ErrOtherWorkTree}, nil
-	case err != nil:
+	case ctx.Err() != nil:
 		return crossing{}, err
+	case err != nil:
+		return crossing{Err: fmt.Errorf("%w: %w", ErrNoWorkTree, err)}, nil
 	case !sameFolder(top, r.GitTop):
 		return crossing{Other: top, Err: ErrOtherWorkTree}, nil
 	}

@@ -3,6 +3,7 @@
 package repo_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -203,5 +204,26 @@ func TestRealGitTargetTakesTheRootsOwnWorkTree(t *testing.T) {
 
 	if err != nil || got.String() != "acme-prod/app" {
 		t.Errorf("Target(acme-prod/app) = %q, %v, want acme-prod/app", got, err)
+	}
+}
+
+// Real git places its own git folder and a nested bare repo in no work tree
+// it can read: each is a boundary of the root's.
+func TestRealGitTargetRefusesAFolderGitCantPlace(t *testing.T) {
+	g, env := realGit(t)
+	top := tempDir(t)
+	newRepo(t, env, top)
+	gitIn(t, env, top, "init", "-q", "--bare", "modules.git")
+	f := repo.Finder{Git: g, Stop: top}
+	r := find(t, f, top)
+
+	for _, target := range []string{".git", ".git/objects", "modules.git"} {
+		t.Run(target, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: target})
+
+			if _, ok := errors.AsType[*repo.BoundaryError](err); !ok || !errors.Is(err, repo.ErrNoWorkTree) {
+				t.Errorf("Target(%s) = %v, want a BoundaryError matching ErrNoWorkTree", target, err)
+			}
+		})
 	}
 }

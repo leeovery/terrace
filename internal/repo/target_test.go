@@ -1,6 +1,7 @@
 package repo_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -52,6 +53,12 @@ func TestTargetRefuses(t *testing.T) {
 	mkdirs(t, root, filepath.Join(base, "elsewhere"), filepath.Join(base, "infra-other"))
 	file := filepath.Join(root, "acme-prod", "app", "terragrunt.hcl")
 	touch(t, file)
+	locked := filepath.Join(root, "locked")
+	mkdirs(t, locked)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) }) // so the temporary folder can go
 	for link, dest := range map[string]string{
 		"escape":   filepath.Join(base, "elsewhere"),
 		"dangling": "acme-staging/app",
@@ -82,6 +89,7 @@ func TestTargetRefuses(t *testing.T) {
 		{"a path through a file", "acme-prod/app/terragrunt.hcl/inner", repo.ErrNotFolder},
 		{"a .. after a file", "acme-prod/app/terragrunt.hcl/..", repo.ErrNotFolder},
 		{"a .. after a link to a file", "filelink/..", repo.ErrNotFolder},
+		{"a folder terrace may not read", "locked", repo.ErrUnreadable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -220,15 +228,40 @@ func TestTargetTakesTheRootsOwnWorkTreeAndConfig(t *testing.T) {
 	}
 }
 
-func TestTargetReturnsGitsFailures(t *testing.T) {
+// Any failure git gives for a target, as inside a git folder or below a
+// broken .git, is a boundary of the root's work tree, wrapping git's error.
+func TestTargetRefusesAFolderGitCantPlace(t *testing.T) {
 	top := tempDir(t)
-	broken := errors.New("gitfile does not point to a valid repository")
+	mkdirs(t, filepath.Join(top, ".git"))
+	noWorkTree := errors.New("fatal: this operation must be run in a work tree")
 	g := newFakeGit()
-	g.err = broken
+	g.err = noWorkTree
 
-	_, err := repo.Finder{Git: g}.Target(t.Context(), repo.Repo{Root: top, GitTop: top}, repo.TargetInput{Cwd: top, Target: "."})
+	_, err := repo.Finder{Git: g}.Target(t.Context(), repo.Repo{Root: top, GitTop: top}, repo.TargetInput{Cwd: top, Target: ".git"})
 
-	if !errors.Is(err, broken) {
-		t.Errorf("Target(.) = %v, want git's error", err)
+	boundary, ok := errors.AsType[*repo.BoundaryError](err)
+	if !ok || !errors.Is(err, repo.ErrNoWorkTree) || !errors.Is(err, noWorkTree) {
+		t.Fatalf("Target(.git) = %v, want a BoundaryError matching ErrNoWorkTree and git's error", err)
+	}
+	if boundary.Target != ".git" || boundary.Root != top || boundary.Other != "" {
+		t.Errorf("BoundaryError = %+v, want target .git, root %s and no other", boundary, top)
+	}
+	if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
+		t.Errorf("kind = %q, want %q", kind, errkind.KindConfig)
+	}
+}
+
+// A run that has ended isn't a boundary: its error is returned as it is.
+func TestTargetReturnsAnEndedRunsError(t *testing.T) {
+	top := tempDir(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	g := newFakeGit()
+	g.err = ctx.Err()
+
+	_, err := repo.Finder{Git: g}.Target(ctx, repo.Repo{Root: top, GitTop: top}, repo.TargetInput{Cwd: top, Target: "."})
+
+	if _, crossed := errors.AsType[*repo.BoundaryError](err); crossed || !errors.Is(err, context.Canceled) {
+		t.Errorf("Target(.) with an ended run = %v, want context.Canceled, not a boundary", err)
 	}
 }
