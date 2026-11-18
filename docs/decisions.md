@@ -887,3 +887,26 @@ A cost: a unit in a `never` tier that its exclude block would leave out still re
 **Considered.** Stopping only at the end of the round, sending no signal: nothing is cut, but every unit left in the round still applies, so a cancel isn't a stop.
 
 A cost: a resource mid-change when OpenTofu stops can be left half made, as with Ctrl-C on Terragrunt.
+
+
+---
+
+## 53. A target's boundary is the root, a nested `terrace.hcl` and git's own work tree
+
+**Date:** 2026-11-18 · **Status:** Claude's call, under Lee's rule not to reinvent the tools.
+
+**Context.** Review rounds on M1's groundwork had grown `internal/repo` past spec 2.1.3, which asks only that a target sit inside the root. It spelled paths through its own walk of the disk, resolving links, case and Unicode forms by hand. It also refused a bare repo, a `.git` folder, a `core.worktree` clone and a garbled `.git` file, each with an error of its own. An audit against Lee's rule found both re-deriving what macOS and git already answer.
+
+**Decision.**
+- A path is spelled as macOS names it: `fcntl(F_GETPATH)` on the folder, opened with `O_SEARCH`, so nothing but a folder is ever opened.
+- A target is accepted when all three hold:
+  - it sits inside the root
+  - no other `terrace.hcl` sits above it below the root
+  - `git rev-parse --show-toplevel` from it names the root's own work tree, compared by file identity
+- Anything else git can't place is a config error. The special cases are gone.
+
+**Why.** The OS and git already answer both questions, and the extra cases came from reviews, not from Lee or the spec.
+
+**Considered.** Keeping the walk and the cases: about 300 lines that the OS and git make unnecessary.
+
+A cost: a `core.worktree` clone pointed at the root is accepted, as git places it in the root's work tree.

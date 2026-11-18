@@ -87,14 +87,16 @@ func TestTopLevelReadsNoWorkTreeAsNotARepository(t *testing.T) {
 	}
 }
 
+// A broken worktree is in a work tree git can't read, never in none: a
+// search for the root must stop there, not walk on above it.
 func TestTopLevelInABrokenWorktreeIsAnErrorNamingTheFolder(t *testing.T) {
 	fake := runnertest.New()
 	fake.Seed("/srv/feature", "git rev-parse --show-toplevel", runner.Result{Stderr: stderr(t, "broken-worktree.stderr")}, runnertest.Exit(128))
 
 	_, err := git.Client{Runner: fake}.TopLevel(t.Context(), "/srv/feature")
 
-	if !errors.Is(err, git.ErrBrokenRepository) || errors.Is(err, git.ErrNotRepository) {
-		t.Fatalf("TopLevel(a broken worktree) = %v, want ErrBrokenRepository alone", err)
+	if err == nil || errors.Is(err, git.ErrNotRepository) {
+		t.Fatalf("TopLevel(a broken worktree) = %v, want an error other than ErrNotRepository", err)
 	}
 	gitErr, ok := errors.AsType[*git.Error](err)
 	if !ok || gitErr.Dir != "/srv/feature" || gitErr.Stderr != string(stderr(t, "broken-worktree.stderr")) {
@@ -102,38 +104,29 @@ func TestTopLevelInABrokenWorktreeIsAnErrorNamingTheFolder(t *testing.T) {
 	}
 }
 
-// Each failure git gives for a folder it can't place in a work tree reads
-// as its own class.
-func TestTopLevelReadsWhyGitCantPlaceAFolder(t *testing.T) {
+// A failure git gave by exiting is told apart from one where it never ran.
+func TestErrorExitedOnlyWhenGitRan(t *testing.T) {
 	tests := []struct {
-		name, sample string
-		want         error
+		name   string
+		runErr error
+		want   bool
 	}{
-		{"a .git file leading nowhere", "git-file-leading-nowhere.stderr", git.ErrBrokenRepository},
-		{"a .git file holding junk", "git-file-invalid.stderr", git.ErrBrokenRepository},
-		{"a .git file naming no path", "git-file-no-path.stderr", git.ErrBrokenRepository},
-		{"a bare repo or a git folder", "no-work-tree.stderr", git.ErrNoWorkTree},
+		{"git exiting 128", runnertest.Exit(128), true},
+		{"git not on the PATH", runner.ErrNotFound, false},
+		{"git failing to start", errors.New("fork/exec git: resource temporarily unavailable"), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := runnertest.New()
-			fake.Seed("/srv/x", "git rev-parse --show-toplevel", runner.Result{Stderr: stderr(t, tt.sample)}, runnertest.Exit(128))
+			fake.Seed("/srv/infra", "git rev-parse --show-toplevel", runner.Result{}, tt.runErr)
 
-			_, err := git.Client{Runner: fake}.TopLevel(t.Context(), "/srv/x")
+			_, err := git.Client{Runner: fake}.TopLevel(t.Context(), "/srv/infra")
 
-			if !errors.Is(err, tt.want) {
-				t.Errorf("TopLevel = %v, want %v", err, tt.want)
+			gitErr, ok := errors.AsType[*git.Error](err)
+			if !ok || gitErr.Exited() != tt.want {
+				t.Errorf("TopLevel with run error %v = %v, want a *git.Error with Exited() %v", tt.runErr, err, tt.want)
 			}
 		})
-	}
-}
-
-func TestGitDirReadsGitsAnswer(t *testing.T) {
-	fake := runnertest.New()
-	fake.Seed("/srv/infra/acme-prod", "git rev-parse --absolute-git-dir", runner.Result{Stdout: []byte("/srv/infra/.git\n")}, nil)
-
-	if got, err := (git.Client{Runner: fake}).GitDir(t.Context(), "/srv/infra/acme-prod"); err != nil || got != "/srv/infra/.git" {
-		t.Errorf("GitDir = %q, %v, want /srv/infra/.git", got, err)
 	}
 }
 
