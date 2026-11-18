@@ -1,0 +1,130 @@
+[
+  {
+    "type": "unit",
+    "path": "acme-prod/production/data/eu-west-1/stream"
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/platform/eu-west-1/vpc"
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/dns/eu-west-1/zones"
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/iam/eu-west-1/sso"
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/logs/eu-west-1/archive"
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/data/eu-west-1/bucket"
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/platform/eu-west-1/vpc"
+  },
+  {
+    "type": "stack",
+    "path": "acme-staging/staging/stack"
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/stack/first"
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/api/eu-west-1/alb",
+    "dependencies": [
+      "acme-prod/production/platform/eu-west-1/vpc"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/api/eu-west-1/database",
+    "dependencies": [
+      "acme-prod/production/platform/eu-west-1/vpc"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/data/eu-west-1/etl",
+    "dependencies": [
+      "acme-prod/production/data/eu-west-1/stream"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/ecr/eu-west-1/repos",
+    "dependencies": [
+      "acme-shared/shared/iam/eu-west-1/sso"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/network/eu-west-1/transit",
+    "exclude": {
+      "exclude_dependencies": null,
+      "no_run": null,
+      "actions": [
+        "all"
+      ],
+      "if": true
+    },
+    "dependencies": [
+      "acme-shared/shared/dns/eu-west-1/zones"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/api/eu-west-1/database",
+    "dependencies": [
+      "acme-staging/staging/platform/eu-west-1/vpc"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/data/eu-west-1/etl",
+    "dependencies": [
+      "acme-staging/staging/data/eu-west-1/bucket"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/stack/.terragrunt-stack/second",
+    "dependencies": [
+      "acme-staging/staging/stack/first"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/api/eu-west-1/service",
+    "dependencies": [
+      "acme-prod/production/api/eu-west-1/database"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/ops/eu-west-1/alarms",
+    "dependencies": [
+      "acme-prod/production/api/eu-west-1/database"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/web/eu-west-1/cdn",
+    "dependencies": [
+      "acme-prod/production/api/eu-west-1/alb"
+    ]
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/api/eu-west-1/service",
+    "dependencies": [
+      "acme-staging/staging/api/eu-west-1/database"
+    ]
+  }
+]

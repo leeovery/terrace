@@ -1,0 +1,82 @@
+[
+  {
+    "Started": "2026-11-18T15:38:25.000997Z",
+    "Ended": "2026-11-18T15:38:25.12167Z",
+    "Name": "acme-prod/production/platform/eu-west-1/vpc",
+    "Result": "succeeded",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:25.001082Z",
+    "Ended": "2026-11-18T15:38:25.12159Z",
+    "Name": "acme-prod/production/data/eu-west-1/stream",
+    "Result": "succeeded",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:25.264685Z",
+    "Ended": "2026-11-18T15:38:25.411982Z",
+    "Name": "acme-prod/production/api/eu-west-1/database",
+    "Result": "succeeded",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:25.265022Z",
+    "Ended": "2026-11-18T15:38:25.416142Z",
+    "Name": "acme-prod/production/api/eu-west-1/alb",
+    "Result": "succeeded",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:25.267647Z",
+    "Ended": "2026-11-18T15:38:25.406649Z",
+    "Name": "acme-prod/production/data/eu-west-1/etl",
+    "Result": "succeeded",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:25.547073Z",
+    "Ended": "2026-11-18T15:38:25.687585Z",
+    "Name": "acme-prod/production/api/eu-west-1/service",
+    "Result": "succeeded",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:25.54795Z",
+    "Ended": "2026-11-18T15:38:25.70034Z",
+    "Name": "acme-prod/production/ops/eu-west-1/alarms",
+    "Result": "succeeded",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:25.561513Z",
+    "Ended": "2026-11-18T15:38:25.69934Z",
+    "Name": "acme-prod/production/web/eu-west-1/cdn",
+    "Result": "succeeded",
+    "Cmd": "plan",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

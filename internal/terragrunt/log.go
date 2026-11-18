@@ -1,0 +1,156 @@
+package terragrunt
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+// Level is a log line's level, in Terragrunt's own words: its stdout and
+// stderr carry what OpenTofu or Terraform wrote; the rest are Terragrunt's
+// own. A level Terragrunt adds is kept as written.
+type Level string
+
+// The levels Terragrunt 1.1.6 writes.
+const (
+	LevelStdout Level = "stdout"
+	LevelStderr Level = "stderr"
+	LevelTrace  Level = "trace"
+	LevelDebug  Level = "debug"
+	LevelInfo   Level = "info"
+	LevelWarn   Level = "warn"
+	LevelError  Level = "error"
+)
+
+// EventKind is what an event says.
+type EventKind string
+
+// The kinds of event.
+const (
+	// EventOutput is a line OpenTofu or Terraform wrote to its stdout.
+	EventOutput EventKind = "output"
+	// EventDiagnostic is a line OpenTofu or Terraform wrote to its stderr:
+	// its diagnostics, verbatim.
+	EventDiagnostic EventKind = "diagnostic"
+	// EventMockOutputs is Terragrunt saying a unit read a dependency's mock
+	// outputs, as a unit planned before its dependency exists does.
+	EventMockOutputs EventKind = "mock_outputs"
+	// EventLog is a line of Terragrunt's own.
+	EventLog EventKind = "log"
+	// EventText is a line that isn't one of the log's JSON objects, such
+	// as Terragrunt's run summary.
+	EventText EventKind = "text"
+)
+
+// Event is one line of a run's log, read.
+type Event struct {
+	Kind EventKind
+	// Unit is the unit the line is about; the zero Path where it's about
+	// the run.
+	Unit  unit.Path
+	Level Level
+	// Command is the OpenTofu or Terraform command whose output the line
+	// carries, such as init, plan or apply; empty for Terragrunt's own.
+	Command string
+	// Text is the line, verbatim.
+	Text string
+	// MockFrom is, for EventMockOutputs, the dependency whose mock outputs
+	// the unit read.
+	MockFrom unit.Path
+}
+
+// logLine is one of the JSON objects --log-format json writes, a line
+// each. Its time is in a form of Terragrunt's own, so it isn't read.
+type logLine struct {
+	Level      Level    `json:"level"`
+	WorkingDir string   `json:"working-dir"`
+	Args       []string `json:"tf-command-args"`
+	Msg        string   `json:"msg"`
+}
+
+// mockOutputs is the warning Terragrunt logs for a unit that reads a
+// dependency's mock outputs: the dependency's config, then the unit's.
+var mockOutputs = regexp.MustCompile(`^Config (.+) is a dependency of (.+) that has no outputs, but mock outputs provided and returning those in dependency output\.$`)
+
+// logReader reads a run's log lines into events.
+type logReader struct {
+	// Root is the repo's root, a physical path, which runs start in and
+	// --log-show-abs-paths names every unit's folder from.
+	Root string
+	// Units are the run's units: a line from a folder inside one, as its
+	// cache, is about that unit.
+	Units []unit.Path
+}
+
+// events reads line, without its newline: an event per line of its
+// message. A line that isn't the log's JSON is one EventText.
+func (r logReader) events(line []byte) []Event {
+	var l logLine
+	if !bytes.HasPrefix(line, []byte("{")) || json.Unmarshal(line, &l) != nil {
+		return []Event{{Kind: EventText, Text: string(line)}}
+	}
+	e := Event{Kind: EventLog, Unit: r.unitAt(l.WorkingDir), Level: l.Level}
+	if len(l.Args) > 0 {
+		e.Command = l.Args[0]
+	}
+	switch l.Level {
+	case LevelStdout:
+		e.Kind = EventOutput
+	case LevelStderr:
+		e.Kind = EventDiagnostic
+	case LevelWarn:
+		if m := mockOutputs.FindStringSubmatch(l.Msg); m != nil {
+			e.Kind = EventMockOutputs
+			e.MockFrom = r.unitAt(filepath.Dir(m[1]))
+			if u := r.unitAt(filepath.Dir(m[2])); !u.IsZero() {
+				e.Unit = u
+			}
+		}
+	case LevelTrace, LevelDebug, LevelInfo, LevelError:
+	}
+	return e.lines(l.Msg)
+}
+
+// lines is e once for each line of msg, a message ending in a newline
+// ending with its last line.
+func (e Event) lines(msg string) []Event {
+	texts := strings.Split(strings.TrimSuffix(msg, "\n"), "\n")
+	events := make([]Event, len(texts))
+	for i, text := range texts {
+		events[i] = e
+		events[i].Text = text
+	}
+	return events
+}
+
+// unitAt is the unit whose folder dir is, or is inside, from the root:
+// the deepest of the run's units at or above it, else the unit dir names,
+// else the zero Path for a dir outside the root or none.
+func (r logReader) unitAt(dir string) unit.Path {
+	if dir == "" || !filepath.IsAbs(dir) {
+		return unit.Path{}
+	}
+	rel, err := filepath.Rel(r.Root, dir)
+	if err != nil {
+		return unit.Path{}
+	}
+	p, err := unit.ParsePath(filepath.ToSlash(rel))
+	if err != nil {
+		return unit.Path{}
+	}
+	for at := p; ; {
+		if slices.Contains(r.Units, at) {
+			return at
+		}
+		parent, ok := at.Parent()
+		if !ok {
+			return p
+		}
+		at = parent
+	}
+}

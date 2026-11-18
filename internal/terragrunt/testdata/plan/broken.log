@@ -1,0 +1,6 @@
+{"time":"2026-11-18UTC15:38:39Z", "level":"error", "msg":"Error: Can't evaluate expression"}
+{"time":"2026-11-18UTC15:38:39Z", "level":"error", "msg":"  on /private/tmp/terrace-demo/home/infra/scratch/broken/terragrunt.hcl line 2, in locals:"}
+{"time":"2026-11-18UTC15:38:39Z", "level":"error", "msg":"   2:   x = local.y"}
+{"time":"2026-11-18UTC15:38:39Z", "level":"error", "msg":"The local reference 'y' is not evaluated. Either it is not ready yet in the current pass, or there was an error evaluating it in an earlier stage."}
+{"time":"2026-11-18UTC15:38:39Z", "level":"info", "msg":"TIP (debugging-docs): For help troubleshooting errors, visit https://docs.terragrunt.com/troubleshooting/debugging"}
+{"time":"2026-11-18UTC15:38:39Z", "level":"error", "msg":"Could not evaluate all locals in block."}

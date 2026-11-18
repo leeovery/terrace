@@ -1,0 +1,83 @@
+package terragrunt
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
+)
+
+// Environment is the whole environment of a Terragrunt run, cleaned from
+// terrace's own, and what the cleaning took out of it.
+type Environment struct {
+	// Vars are the run's variables, NAME=value each.
+	Vars []string
+	// Removed are the names of terrace's own variables the run doesn't
+	// get, sorted, for its record; never their values.
+	Removed []string
+}
+
+// passedTerragrunt are the TG_ and TERRAGRUNT_ variables a run keeps: the
+// OpenTofu or Terraform binary to run, and the folder it downloads modules
+// into, each under its current and its older name.
+func passedTerragrunt() []string {
+	return []string{"TG_TF_PATH", "TERRAGRUNT_TFPATH", "TG_DOWNLOAD_DIR", "TERRAGRUNT_DOWNLOAD"}
+}
+
+// removedTools are the OpenTofu and Terraform variables a run never gets:
+// those that break parallel runs, and those that change what a command runs
+// against or with. Every TF_CLI_ARGS_<command> is one too, which
+// removedTool matches.
+func removedTools() []string {
+	return []string{
+		"TF_PLUGIN_CACHE_DIR", "TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE", "TF_DATA_DIR",
+		"TF_WORKSPACE", "TF_CLI_ARGS",
+	}
+}
+
+// removedGit are the git variables that point git at another repo, its
+// files or its folders.
+func removedGit() []string {
+	return []string{
+		"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+		"GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_NAMESPACE",
+	}
+}
+
+// CleanEnvironment is a run's environment, cleaned from environ, terrace's
+// own, as the package's doc says. A profile names the AWS profile the run
+// uses; the empty one keeps the credentials environ holds.
+func CleanEnvironment(environ []string, profile config.ProfileName) Environment {
+	var env Environment
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if removed(name, profile) {
+			if !slices.Contains(env.Removed, name) {
+				env.Removed = append(env.Removed, name)
+			}
+			continue
+		}
+		env.Vars = append(env.Vars, kv)
+	}
+	if profile != "" {
+		env.Vars = append(env.Vars, "AWS_PROFILE="+string(profile))
+	}
+	slices.Sort(env.Removed)
+	return env
+}
+
+// removed reports whether a run with profile goes without the variable
+// called name.
+func removed(name string, profile config.ProfileName) bool {
+	switch {
+	case cloud.IsStrayCredentialVariable(name):
+		return profile != ""
+	case strings.HasPrefix(name, "TG_"), strings.HasPrefix(name, "TERRAGRUNT_"):
+		return !slices.Contains(passedTerragrunt(), name)
+	case strings.HasPrefix(name, "TF_CLI_ARGS_"):
+		return true
+	}
+	return slices.Contains(removedTools(), name) || slices.Contains(removedGit(), name)
+}
