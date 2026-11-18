@@ -4,7 +4,12 @@ package runnertest
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/leeovery/terrace/internal/runner"
@@ -13,9 +18,10 @@ import (
 // Fake answers each command line with what a test seeded for it, and records
 // every command it was asked to run.
 type Fake struct {
-	mu      sync.Mutex
-	answers map[string]answer
-	ran     []runner.Command
+	mu       sync.Mutex
+	answers  map[string]answer
+	streamed map[string]Streamed
+	ran      []runner.Command
 }
 
 type answer struct {
@@ -23,8 +29,21 @@ type answer struct {
 	err error
 }
 
+// Streamed is what a seeded streamed run does, as the real binary would:
+// it writes its files, then its output, then ends.
+type Streamed struct {
+	// Files are written whole, by absolute path, before any output, in
+	// folders made for them, each readable by its user alone.
+	Files          map[string][]byte
+	Stdout, Stderr []byte
+	Ending         runner.Ending
+	Err            error
+}
+
 // New is a Fake with nothing seeded.
-func New() *Fake { return &Fake{answers: map[string]answer{}} }
+func New() *Fake {
+	return &Fake{answers: map[string]answer{}, streamed: map[string]Streamed{}}
+}
 
 // Seed answers the command line argv, a command's String, run in dir, with
 // res and err.
@@ -48,6 +67,65 @@ func (f *Fake) Run(ctx context.Context, cmd runner.Command) (runner.Result, erro
 		return runner.Result{}, fmt.Errorf("runnertest: nothing seeded for %q in %s", cmd.String(), cmd.Dir)
 	}
 	return a.res, a.err
+}
+
+// SeedStream answers the streamed run of the command line argv, a command's
+// String, in dir, with s.
+func (f *Fake) SeedStream(dir, argv string, s Streamed) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streamed[key(dir, argv)] = s
+}
+
+// Stream runs cmd as seeded: it writes the seeded files, then the seeded
+// stdout to out.Stdout and stderr to out.Stderr, and returns the seeded
+// ending and error. An unseeded command is an error naming it, and a
+// context already ended is its error.
+func (f *Fake) Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error) {
+	if err := ctx.Err(); err != nil {
+		return runner.Ending{}, err
+	}
+	f.mu.Lock()
+	f.ran = append(f.ran, cmd)
+	s, ok := f.streamed[key(cmd.Dir, cmd.String())]
+	f.mu.Unlock()
+	if !ok {
+		return runner.Ending{}, fmt.Errorf("runnertest: no stream seeded for %q in %s", cmd.String(), cmd.Dir)
+	}
+	if err := writeFiles(s.Files); err != nil {
+		return runner.Ending{}, err
+	}
+	if err := writeOutput(out, s); err != nil {
+		return runner.Ending{}, err
+	}
+	return s.Ending, s.Err
+}
+
+// writeFiles writes files in the order of their paths.
+func writeFiles(files map[string][]byte) error {
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fmt.Errorf("runnertest: %w", err)
+		}
+		if err := os.WriteFile(path, files[path], 0o600); err != nil {
+			return fmt.Errorf("runnertest: %w", err)
+		}
+	}
+	return nil
+}
+
+// writeOutput hands s's output to out, stdout first.
+func writeOutput(out runner.Output, s Streamed) error {
+	var errs []error
+	if out.Stdout != nil {
+		_, err := out.Stdout.Write(s.Stdout)
+		errs = append(errs, err)
+	}
+	if out.Stderr != nil {
+		_, err := out.Stderr.Write(s.Stderr)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // Ran are the commands run, in order.

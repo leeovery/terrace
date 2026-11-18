@@ -29,7 +29,6 @@ var unguarded = []string{
 	"internal/hcldiag",
 	"internal/regularfile",
 	"internal/repo",
-	"internal/runner",
 	"internal/unit",
 }
 
