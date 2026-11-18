@@ -277,3 +277,25 @@ func TestRemotesKeepsASpaceInAURL(t *testing.T) {
 		t.Errorf("Remotes(%s) = %v, %v, want %v", dir, got, err, want)
 	}
 }
+
+func TestWorkTreesAndSubmodulesNameTheCheckoutsARepoHolds(t *testing.T) {
+	env := gitEnv(t)
+	base := physicalTempDir(t)
+	top := filepath.Join(base, "infra")
+	newRepo(t, env, top)
+	worktree := filepath.Join(top, ".claude", "worktrees", "agent")
+	gitIn(t, env, top, "worktree", "add", "-q", "-b", "agent", worktree)
+	module := filepath.Join(base, "modules")
+	newRepo(t, env, module)
+	gitIn(t, env, top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", module, "vendor/modules")
+	c := realClient(env)
+
+	trees, err := c.WorkTrees(t.Context(), top)
+	if want := []string{top, worktree}; err != nil || !slices.Equal(trees, want) {
+		t.Errorf("WorkTrees(%s) = %q, %v, want %q", top, trees, err, want)
+	}
+	modules, err := c.Submodules(t.Context(), top)
+	if want := []string{filepath.Join(top, "vendor", "modules")}; err != nil || !slices.Equal(modules, want) {
+		t.Errorf("Submodules(%s) = %q, %v, want %q", top, modules, err, want)
+	}
+}

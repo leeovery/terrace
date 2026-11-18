@@ -8,6 +8,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 func TestTarget(t *testing.T) {
@@ -182,6 +183,46 @@ func TestTargetOutsideGitAsksOnlyForConfigs(t *testing.T) {
 	}
 	_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: root, Target: "estates/east"})
 	checkBoundaryError(t, err, repo.BoundaryError{Target: "estates/east", Root: root, Other: filepath.Join(east, repo.ConfigFile), Err: repo.ErrOtherConfig})
+}
+
+// A unit's folder is refused where it, or a folder between it and the root,
+// holds a ConfigFile; the root's own, and one beside the unit's path, are
+// no boundary.
+func TestUnderOwnConfigRefusesAUnitUnderAnotherConfig(t *testing.T) {
+	root := tempDir(t)
+	touch(t, filepath.Join(root, repo.ConfigFile))
+	east := filepath.Join(root, "estates", "east")
+	touch(t, filepath.Join(east, repo.ConfigFile))
+	touch(t, filepath.Join(root, "estates", "west", "app", "terragrunt.hcl"))
+	r := repo.Repo{Root: root, Config: filepath.Join(root, repo.ConfigFile)}
+	other := filepath.Join(east, repo.ConfigFile)
+	tests := []struct {
+		unit string
+		want *repo.BoundaryError
+	}{
+		{".", nil},
+		{"estates/west/app", nil},
+		{"estates/east", &repo.BoundaryError{Target: "estates/east", Root: root, Other: other, Err: repo.ErrOtherConfig}},
+		{"estates/east/app", &repo.BoundaryError{Target: "estates/east/app", Root: root, Other: other, Err: repo.ErrOtherConfig}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.unit, func(t *testing.T) {
+			p, err := unit.ParsePath(tt.unit)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = r.UnderOwnConfig(p)
+
+			if tt.want == nil {
+				if err != nil {
+					t.Errorf("UnderOwnConfig(%s) = %v, want nil", tt.unit, err)
+				}
+				return
+			}
+			checkBoundaryError(t, err, *tt.want)
+		})
+	}
 }
 
 // The root's own config, and the root's own work tree, are no boundary.

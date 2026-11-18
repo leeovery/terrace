@@ -83,6 +83,25 @@ func (e *BoundaryError) Unwrap() error { return e.Err }
 // Kind is errkind.KindConfig.
 func (e *BoundaryError) Kind() errkind.Kind { return errkind.KindConfig }
 
+// UnderOwnConfig refuses a folder below r's root, by its path from the root,
+// that's under a ConfigFile other than the root's: in the folder itself, or
+// in one between it and the root. It asks git nothing, and reads nothing
+// above the root.
+func (r Repo) UnderOwnConfig(p unit.Path) error {
+	if p.IsRoot() {
+		return nil
+	}
+	dir := filepath.Join(r.Root, filepath.FromSlash(p.String()))
+	configs, err := configsIn(span{From: dir, To: r.Root, Limit: 1})
+	if err != nil {
+		return err
+	}
+	if len(configs) > 0 {
+		return &BoundaryError{Target: p.String(), Root: r.Root, Other: filepath.Join(configs[0], ConfigFile), Err: ErrOtherConfig}
+	}
+	return nil
+}
+
 // TargetInput is a target as given: a path, read from Cwd, an absolute path,
 // as any path is.
 type TargetInput struct {

@@ -3,8 +3,11 @@ package terragrunt
 import (
 	"errors"
 	"fmt"
+	"path"
+	"path/filepath"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -18,58 +21,147 @@ type Flags struct {
 	Affected bool
 }
 
-// affectedFilter is --filter-affected's own filter: the units changed
-// between main and the current branch (spec 3.2.3).
-func affectedFilter() []string { return []string{"--filter", "[main...HEAD]"} }
+// reachesOut reports whether the flags can take units outside the target.
+func (f Flags) reachesOut() bool { return f.WithDeps }
 
-// unitFilters are the --filter arguments that take target's units from the
-// repo's root, the folder discovery runs in: its own folder and every
-// folder below it, each with its dependencies where the flags say, as
-// '{./unit}...' does (spec 3.2.1). The root's units are every unit, so it
-// needs none.
-func (f Flags) unitFilters(target unit.Path) ([]string, error) {
-	paths, err := targetPaths(target)
+// affected is --filter-affected's own filter, which it names as its
+// equivalent: the units changed between main and the current branch. No
+// filter names the default branch --filter-affected finds for itself, and
+// only a filter can be intersected with the target's.
+const affected = "[main...HEAD]"
+
+// scope is the folder discovery's finds run in, and the root's path from
+// it: the top of the root's git work tree, or the root where it's in none.
+type scope struct {
+	dir string
+	// prefix is the root's slash path from dir, empty where they're one.
+	prefix string
+}
+
+func scopeOf(r repo.Repo) scope {
+	if r.GitTop == "" {
+		return scope{dir: r.Root}
+	}
+	rel, err := filepath.Rel(r.GitTop, r.Root)
+	if err != nil || rel == "." {
+		return scope{dir: r.GitTop}
+	}
+	return scope{dir: r.GitTop, prefix: filepath.ToSlash(rel)}
+}
+
+// filters are the --filter arguments of the units under target, as flags
+// narrow or widen them, and none in the nested checkouts.
+//
+// A path filter ending in ** takes no unit at its own folder, so a target
+// takes two. --with-deps takes each with its dependencies, as
+// '{./unit}...' does; --affected intersects each with the units changed
+// from main, '...' taking their dependencies (spec 3.2.1, 3.2.3).
+func (s scope) filters(target unit.Path, f Flags, nested []string) ([]string, error) {
+	exprs, err := s.targetFilters(target, f)
 	if err != nil {
 		return nil, err
 	}
-	var args []string
-	for _, p := range paths {
-		if f.WithDeps {
-			p = "{" + p + "}..."
+	for _, n := range nested {
+		if err := filterable(n); err != nil {
+			return nil, err
 		}
-		args = append(args, "--filter", p)
+		exprs = append(exprs, "!./"+n, "!./"+n+"/**")
+	}
+	args := make([]string, 0, 2*len(exprs))
+	for _, e := range exprs {
+		args = append(args, "--filter", e)
 	}
 	return args, nil
 }
 
-// reachesOut reports whether the flags can take units outside the target.
-func (f Flags) reachesOut() bool { return f.WithDeps }
-
-// targetPaths are the path filters of target's folder and every folder
-// below it, from the root: a path filter ending in ** takes no unit at its
-// folder. The root's are none.
-func targetPaths(target unit.Path) ([]string, error) {
-	if target.IsRoot() {
-		return nil, nil
-	}
-	if err := filterable(target); err != nil {
+// targetFilters are the filter expressions of target's units, as f narrows
+// or widens them: none where target is the folder find runs in and f
+// leaves its units whole.
+func (s scope) targetFilters(target unit.Path, f Flags) ([]string, error) {
+	at := path.Join(s.prefix, target.String())
+	if err := filterable(at); err != nil {
 		return nil, err
 	}
-	return []string{"./" + target.String(), "./" + target.String() + "/**"}, nil
+	var exprs []string
+	if at != "." {
+		exprs = []string{"./" + at, "./" + at + "/**"}
+	}
+	switch {
+	case f.Affected && len(exprs) == 0:
+		exprs = []string{affected}
+	case f.Affected:
+		for i := range exprs {
+			exprs[i] += " | " + affected
+		}
+	case f.WithDeps:
+		for i := range exprs {
+			exprs[i] = "{" + exprs[i] + "}"
+		}
+	}
+	if f.WithDeps {
+		for i := range exprs {
+			exprs[i] += "..."
+		}
+	}
+	return exprs, nil
 }
 
-// ErrUnfilterable is returned, wrapped, for a path holding a character
-// Terragrunt's filters read as syntax, so no filter names it alone.
-var ErrUnfilterable = errors.New("a path holding filter syntax")
+// units are found's units by their paths from the root. A unit outside the
+// root is refused; a dependency outside it is no unit terrace can name, so
+// it's left out.
+func (s scope) units(found []found) ([]Unit, error) {
+	units := make([]Unit, 0, len(found))
+	for _, f := range found {
+		p, ok := s.fromRoot(f.path)
+		if !ok {
+			return nil, &OutsideError{Unit: f.path}
+		}
+		u := Unit{Path: p}
+		for _, dep := range f.deps {
+			if d, ok := s.fromRoot(dep); ok {
+				u.Dependencies = append(u.Dependencies, d)
+			}
+		}
+		units = append(units, u)
+	}
+	return units, nil
+}
+
+// fromRoot is the path from the root of listed, a path from s's folder,
+// and false where it's outside the root.
+func (s scope) fromRoot(listed string) (unit.Path, bool) {
+	rel := path.Clean(listed)
+	if s.prefix != "" {
+		var ok bool
+		if rel, ok = strings.CutPrefix(rel, s.prefix); !ok || rel != "" && rel[0] != '/' {
+			return unit.Path{}, false
+		}
+		rel = "." + rel
+	}
+	p, err := unit.ParsePath(rel)
+	return p, err == nil
+}
+
+// ErrUnfilterable is returned, wrapped, for a path that --filter can't
+// name alone.
+var ErrUnfilterable = errors.New("a path --filter can't name alone")
 
 // filterSyntax are the characters Terragrunt's filters read as more than a
 // path: globs, graph and git expressions, braces, negation, intersection
-// and attributes.
-const filterSyntax = "*?[]{}|!^=,"
+// and attributes, and the parentheses and backslash its parser takes for
+// its own, proven on 1.1.6.
+const filterSyntax = "*?[]{}|!^=,()\\"
 
-func filterable(p unit.Path) error {
-	if strings.ContainsAny(p.String(), filterSyntax) || strings.Contains(p.String(), "...") {
+// filterable refuses a path holding filter syntax, or a name that begins
+// or ends in a space, which a filter trims.
+func filterable(p string) error {
+	if strings.ContainsAny(p, filterSyntax) || strings.Contains(p, "...") {
 		return fmt.Errorf("%s: %w", p, ErrUnfilterable)
+	}
+	for name := range strings.SplitSeq(p, "/") {
+		if strings.TrimSpace(name) != name {
+			return fmt.Errorf("%q: %w", p, ErrUnfilterable)
+		}
 	}
 	return nil
 }
@@ -79,7 +171,7 @@ func filterable(p unit.Path) error {
 func runFilters(units []unit.Path) ([]string, error) {
 	args := make([]string, 0, 2*len(units))
 	for _, u := range units {
-		if err := filterable(u); err != nil {
+		if err := filterable(u.String()); err != nil {
 			return nil, err
 		}
 		f := "./" + u.String()

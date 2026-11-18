@@ -66,14 +66,6 @@
   {
     "type": "unit",
     "path": "acme-shared/shared/network/eu-west-1/transit",
-    "exclude": {
-      "exclude_dependencies": null,
-      "no_run": null,
-      "actions": [
-        "all"
-      ],
-      "if": true
-    },
     "dependencies": [
       "acme-shared/shared/dns/eu-west-1/zones"
     ]

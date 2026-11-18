@@ -180,3 +180,31 @@ func TestRemotesReadsFetchURLsSpacesIncluded(t *testing.T) {
 		t.Errorf("Remotes(/srv/infra) = %v, %v, want %v", got, err, want)
 	}
 }
+
+func TestWorkTreesReadsEachWorkTreesPath(t *testing.T) {
+	fake := runnertest.New()
+	out := "worktree /srv/infra\x00HEAD 96709b0e\x00branch refs/heads/main\x00\x00" +
+		"worktree /srv/infra/.claude/worktrees/agent one\x00HEAD 96709b0e\x00detached\x00\x00"
+	fake.Seed("/srv/infra", "git worktree list --porcelain -z", runner.Result{Stdout: []byte(out)}, nil)
+
+	got, err := git.Client{Runner: fake}.WorkTrees(t.Context(), "/srv/infra")
+
+	if want := []string{"/srv/infra", "/srv/infra/.claude/worktrees/agent one"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("WorkTrees(/srv/infra) = %q, %v, want %q", got, err, want)
+	}
+}
+
+func TestSubmodulesReadsEachSubmodulesPathFromTheTop(t *testing.T) {
+	fake := runnertest.New()
+	out := " 5f1c2a9e3b7d4c6a8e0f1b2c3d4e5f6a7b8c9d0e modules/vpc (v1.2.0)\n" +
+		"-0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b vendor/not checked out\n" +
+		"+1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c modules/changed (heads/main)\n"
+	fake.Seed("/srv/infra", "git submodule status", runner.Result{Stdout: []byte(out)}, nil)
+
+	got, err := git.Client{Runner: fake}.Submodules(t.Context(), "/srv/infra")
+
+	want := []string{"/srv/infra/modules/vpc", "/srv/infra/vendor/not checked out", "/srv/infra/modules/changed"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("Submodules(/srv/infra) = %q, %v, want %q", got, err, want)
+	}
+}

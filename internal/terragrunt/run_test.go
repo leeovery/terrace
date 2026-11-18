@@ -473,42 +473,34 @@ func TestApplyNamesTheFailedUnitAnEarlyExitNeeded(t *testing.T) {
 }
 
 // The report names the failed unit an early exit needed by its folder
-// name alone: the run's dependencies say which unit that is, where one
-// does.
+// name alone: the run's one failed unit of that name is it, and where two
+// are, it names none, the cause keeping Terragrunt's own words.
 func TestRunReadsWhichUnitAnEarlyExitNeeded(t *testing.T) {
 	a, b, c := mustPath(t, "x/database"), mustPath(t, "y/database"), mustPath(t, "x/service")
-	vpc := mustPath(t, "x/vpc")
-	tests := []struct {
-		name  string
-		units []terragrunt.Unit
-		want  unit.Path
-	}{
-		{"names a dependency", []terragrunt.Unit{{Path: a}, {Path: b}, {Path: c, Dependencies: []unit.Path{a}}}, a},
-		{
-			"names a dependency's dependency",
-			[]terragrunt.Unit{{Path: a}, {Path: b}, {Path: vpc, Dependencies: []unit.Path{a}}, {Path: c, Dependencies: []unit.Path{vpc}}},
-			a,
-		},
-		{"names none of two failed dependencies of that name", []terragrunt.Unit{{Path: a}, {Path: b}, {Path: c, Dependencies: []unit.Path{a, b}}}, unit.Path{}},
-		{"names no failed unit it doesn't need", []terragrunt.Unit{{Path: a}, {Path: b}, {Path: c}}, unit.Path{}},
+	failed := func(name string) string {
+		return `{"Name": "` + name + `", "Result": "failed", "Reason": "run error", "Cause": "error occurred"}`
 	}
-	// A hand-made report: both databases fail, and x/service exits early.
-	report := []byte(`[
-		{"Name": "x/database", "Result": "failed", "Reason": "run error", "Cause": "error occurred"},
-		{"Name": "y/database", "Result": "failed", "Reason": "run error", "Cause": "error occurred"},
-		{"Name": "x/service", "Result": "early exit", "Reason": "ancestor error", "Cause": "database"}
-	]`)
+	exited := `{"Name": "x/service", "Result": "early exit", "Reason": "ancestor error", "Cause": "database"}`
+	tests := []struct {
+		name   string
+		report string
+		want   unit.Path
+	}{
+		{"names the one failed unit of that name", `[` + failed("x/database") + `, {"Name": "y/database", "Result": "succeeded"}, ` + exited + `]`, a},
+		{"names none of two failed units of that name", `[` + failed("x/database") + `, ` + failed("y/database") + `, ` + exited + `]`, unit.Path{}},
+		{"names no unit that didn't fail", `[{"Name": "x/database", "Result": "succeeded"}, {"Name": "y/database", "Result": "succeeded"}, ` + exited + `]`, unit.Path{}},
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := script{units: tt.units, report: report, err: runnertest.Exit(1)}
+			s := script{units: []terragrunt.Unit{{Path: a}, {Path: b}, {Path: c}}, report: []byte(tt.report), err: runnertest.Exit(1)}
 
 			got, err := s.plan(t, terragrunt.RunInput{})
 
 			if err != nil {
 				t.Fatalf("Plan() error = %v", err)
 			}
-			if r := resultsByUnit(got.Results)[c]; r.Ancestor != tt.want {
-				t.Errorf("Plan() result of %s needed %q, want %q", c, r.Ancestor, tt.want)
+			if r := resultsByUnit(got.Results)[c]; r.Ancestor != tt.want || r.Cause != "database" {
+				t.Errorf("Plan() result of %s needed %q for %q, want %q for Terragrunt's %q", c, r.Ancestor, r.Cause, tt.want, "database")
 			}
 		})
 	}

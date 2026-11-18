@@ -1,5 +1,5 @@
 // Package git asks git about the work tree a folder is in: its top, its
-// common git folder and its remotes.
+// common git folder, its remotes, and the work trees and submodules it holds.
 package git
 
 import (
@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/leeovery/terrace/internal/childenv"
@@ -130,6 +131,65 @@ func parseRemotes(out []byte) []Remote {
 		}
 	}
 	return remotes
+}
+
+// WorkTrees are the work trees of dir's repo, by their absolute paths, as
+// git lists them: the main one, then each linked one.
+func (c Client) WorkTrees(ctx context.Context, dir string) ([]string, error) {
+	out, err := c.run(ctx, dir, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return parseWorkTrees(out), nil
+}
+
+// parseWorkTrees reads worktree list --porcelain -z: each attribute ends in
+// a NUL, a work tree's first naming its path.
+func parseWorkTrees(out []byte) []string {
+	var trees []string
+	for field := range strings.SplitSeq(string(out), "\x00") {
+		if p, ok := strings.CutPrefix(field, "worktree "); ok && p != "" {
+			trees = append(trees, p)
+		}
+	}
+	return trees
+}
+
+// Submodules are the submodules of dir's repo, checked out or not, by
+// their absolute paths. dir is the top of the repo's work tree, which git
+// names them from.
+func (c Client) Submodules(ctx context.Context, dir string) ([]string, error) {
+	out, err := c.run(ctx, dir, "submodule", "status")
+	if err != nil {
+		return nil, err
+	}
+	paths := parseSubmodules(out)
+	for i, p := range paths {
+		paths[i] = filepath.Join(dir, filepath.FromSlash(p))
+	}
+	return paths, nil
+}
+
+// parseSubmodules reads submodule status: a line per submodule, a state
+// character, the commit, a space, the path, then " (" and what describe
+// names the commit by, where it names it. A path that itself ends in a
+// parenthesis after a space reads without it.
+func parseSubmodules(out []byte) []string {
+	var paths []string
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimSuffix(line, "\n")
+		if len(line) < 2 {
+			continue
+		}
+		_, p, ok := strings.Cut(line[1:], " ")
+		if i := strings.LastIndex(p, " ("); i >= 0 && strings.HasSuffix(p, ")") {
+			p = p[:i]
+		}
+		if ok && p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }
 
 // line is the one line a call prints, as printed: a path may end in a space.

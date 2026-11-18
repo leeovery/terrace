@@ -74,9 +74,9 @@ func miseData(t *testing.T) string {
 func (d demo) client(switches ...string) terragrunt.Client {
 	env := append(append([]string{}, d.env...), switches...)
 	return terragrunt.Client{
-		Runner:     &recording{},
-		Environ:    env,
-		Boundaries: repo.Finder{Git: git.Client{Runner: runner.Exec{}, Environ: env}, Stop: d.world},
+		Runner:  &recording{},
+		Environ: env,
+		Git:     git.Client{Runner: runner.Exec{}, Environ: env},
 	}
 }
 
@@ -90,8 +90,8 @@ func (d demo) repo(t *testing.T) repo.Repo {
 	return r
 }
 
-// discover is the units a run of verb over target takes in d.
-func (d demo) discover(t *testing.T, c terragrunt.Client, in terragrunt.DiscoverInput) terragrunt.Discovery {
+// discover is the units under in's target in d.
+func (d demo) discover(t *testing.T, c terragrunt.Client, in terragrunt.DiscoverInput) []terragrunt.Unit {
 	t.Helper()
 	in.Repo = d.repo(t)
 	got, err := c.Discover(t.Context(), in)

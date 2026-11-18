@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
 
 	"github.com/leeovery/terrace/internal/errkind"
 )
@@ -27,67 +28,38 @@ const (
 // OpenTofu or Terraform 1.7, the first with removed blocks.
 func (t Tool) Minimum() Version {
 	if t == ToolTerragrunt {
-		return Version{major: 1, minor: 1, patch: 6}
+		return Version{v: "v1.1.6"}
 	}
-	return Version{major: 1, minor: 7}
+	return Version{v: "v1.7.0"}
 }
 
-// Version is a tool's version: major, minor and patch, and any pre-release.
+// Version is a tool's semantic version.
 type Version struct {
-	major, minor, patch int
-	pre                 string
+	// v is the version in semver's canonical form, as v1.1.6.
+	v string
 }
 
-// ErrUnreadableVersion is returned, wrapped, for a version that isn't
-// major.minor.patch.
+// ErrUnreadableVersion is returned, wrapped, for a version that isn't a
+// semantic version.
 var ErrUnreadableVersion = errors.New("not a version")
 
-// ParseVersion reads a version as the tools print one: 1.1.6, with or
-// without its v, and with any pre-release after a hyphen.
+// ParseVersion reads a version as the tools print one, whole: 1.1.6, with
+// or without its v, and with any pre-release after a hyphen. semver reads
+// 1.1 as 1.1.0; no tool prints one so, so it's refused as a misreading.
 func ParseVersion(s string) (Version, error) {
-	core, pre, _ := strings.Cut(strings.TrimPrefix(s, "v"), "-")
-	parts := strings.Split(core, ".")
-	if len(parts) != 3 {
+	v := "v" + strings.TrimPrefix(s, "v")
+	if !semver.IsValid(v) || semver.Canonical(v) != v {
 		return Version{}, fmt.Errorf("%q: %w", s, ErrUnreadableVersion)
 	}
-	var nums [3]int
-	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 || part != strconv.Itoa(n) {
-			return Version{}, fmt.Errorf("%q: %w", s, ErrUnreadableVersion)
-		}
-		nums[i] = n
-	}
-	return Version{major: nums[0], minor: nums[1], patch: nums[2], pre: pre}, nil
+	return Version{v: v}, nil
 }
 
 // String is the version as major.minor.patch, with its pre-release.
-func (v Version) String() string {
-	s := fmt.Sprintf("%d.%d.%d", v.major, v.minor, v.patch)
-	if v.pre != "" {
-		s += "-" + v.pre
-	}
-	return s
-}
+func (v Version) String() string { return strings.TrimPrefix(v.v, "v") }
 
-// Before reports whether v comes before w: a pre-release comes before its
-// release, and pre-releases of one release are ordered as text.
-func (v Version) Before(w Version) bool {
-	for _, d := range []int{v.major - w.major, v.minor - w.minor, v.patch - w.patch} {
-		if d != 0 {
-			return d < 0
-		}
-	}
-	switch {
-	case v.pre == w.pre:
-		return false
-	case v.pre == "":
-		return false
-	case w.pre == "":
-		return true
-	}
-	return v.pre < w.pre
-}
+// Before reports whether v comes before w, as semver orders them: a
+// pre-release before its release.
+func (v Version) Before(w Version) bool { return semver.Compare(v.v, w.v) < 0 }
 
 // Versions are the tools a run uses, as they report themselves, for the
 // run's record (spec 4.1.8).

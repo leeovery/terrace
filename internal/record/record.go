@@ -32,8 +32,8 @@ import (
 //	  live.lock          the run's lease, held by its process for its whole life
 //	  log                the tools' output, as written
 //	  facts.json         the facts beside its events
-//	  plans/<round>/     its plan files
-//	  plan-json/<round>/ each unit's plan JSON, masked
+//	  rounds/<round>/    a round's Terragrunt runs: their plan files and report
+//	  plan-json/<round>/ each unit's plan JSON, masked, at the unit's path
 const (
 	repoLockFile = "lock"
 	identityFile = "identity"
@@ -43,7 +43,7 @@ const (
 	leaseFile    = "live.lock"
 	logFile      = "log"
 	factsFile    = "facts.json"
-	plansDir     = "plans"
+	roundsDir    = "rounds"
 	planJSONDir  = "plan-json"
 	// makingPrefix begins the name of a run's folder while its start writes
 	// it: a dot folder, which no reader reads.

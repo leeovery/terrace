@@ -42,9 +42,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
-	"github.com/leeovery/terrace/internal/unit"
 )
 
 // binary is the name terrace runs Terragrunt by, found on the PATH.
@@ -57,29 +55,17 @@ var ErrNotInstalled = errors.New("terragrunt isn't on the PATH")
 // OpenTofu or Terraform it runs.
 var ErrToolNotFound = errors.New("terragrunt can't find the OpenTofu or Terraform it runs")
 
-// Terragrunt is the narrow interface the engine drives Terragrunt through
-// (spec 2.6.6): the tools' versions, the units a run takes, a plan, and an
-// apply, each run's results in its Outcome. Client is the real one, and
-// terragrunttest's Fake the one the engine's tests drive.
-type Terragrunt interface {
-	Versions(ctx context.Context, dir string) (Versions, error)
-	Discover(ctx context.Context, in DiscoverInput) (Discovery, error)
-	Plan(ctx context.Context, in PlanInput) (Outcome, error)
-	Apply(ctx context.Context, in ApplyInput) (Outcome, error)
-}
-
-var _ Terragrunt = Client{}
-
 // Runner runs a command, as runner.Exec does: whole, or streamed.
 type Runner interface {
 	Run(ctx context.Context, cmd runner.Command) (runner.Result, error)
 	Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error)
 }
 
-// Boundaries places a unit's folder in a repo, refusing one across the
-// repo's boundaries, as repo.Finder does a target.
-type Boundaries interface {
-	Target(ctx context.Context, r repo.Repo, in repo.TargetInput) (unit.Path, error)
+// Git lists the checkouts a repo holds, as git.Client does: its work trees
+// and its submodules, by their absolute paths.
+type Git interface {
+	WorkTrees(ctx context.Context, dir string) ([]string, error)
+	Submodules(ctx context.Context, dir string) ([]string, error)
 }
 
 // Client runs Terragrunt through Runner.
@@ -88,8 +74,9 @@ type Client struct {
 	// Environ is terrace's own environment, as os.Environ gives it, which
 	// each run's environment is cleaned from.
 	Environ []string
-	// Boundaries refuses a unit across the repo's boundaries.
-	Boundaries Boundaries
+	// Git names the checkouts below a repo's root that discovery leaves
+	// out.
+	Git Git
 }
 
 // Error is a Terragrunt call that failed: where it ran, what it said, and

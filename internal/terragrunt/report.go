@@ -47,8 +47,8 @@ type Result struct {
 	// Cause is the report's own account: Terragrunt's error for a failed
 	// unit, the folder name of the failed unit for an early exit.
 	Cause string
-	// Ancestor is, for an early exit, the failed unit it needed, where the
-	// run's dependencies name one.
+	// Ancestor is, for an early exit, the failed unit it needed, where its
+	// folder name names one alone.
 	Ancestor       unit.Path
 	Started, Ended time.Time
 	// Diagnostic are the lines OpenTofu or Terraform wrote to its stderr
@@ -98,7 +98,7 @@ func readReport(data []byte, root string, units []Unit) ([]Result, error) {
 	}
 	for i, r := range results {
 		if r.Reason == ReasonAncestorError {
-			results[i].Ancestor = ancestor(r, results, units)
+			results[i].Ancestor = ancestor(r.Cause, results)
 		}
 	}
 	return results, nil
@@ -126,45 +126,19 @@ func named(name, root string, units []Unit) (unit.Path, error) {
 	return unit.Path{}, fmt.Errorf("%w: it names %q, no unit of the run", ErrUnreadableReport, name)
 }
 
-// ancestor is the failed unit r needed: of the units r depends on,
-// directly or through others, the one that failed whose folder name is r's
-// cause, which is all the report names it by. It's the zero Path where
-// none, or more than one, is.
-func ancestor(r Result, results []Result, units []Unit) unit.Path {
-	failed := map[unit.Path]bool{}
-	for _, res := range results {
-		if res.Status == StatusFailed {
-			failed[res.Unit] = true
-		}
-	}
+// ancestor is the failed unit an early exit names as its cause, by the
+// unit's folder name, which is all the report names it by. It's the zero
+// Path where no failed unit of the run, or more than one, has that name:
+// the result's Cause keeps Terragrunt's own words.
+func ancestor(cause string, results []Result) unit.Path {
 	var match []unit.Path
-	for _, dep := range dependsOn(r.Unit, units) {
-		if failed[dep] && dep.Base() == r.Cause {
-			match = append(match, dep)
+	for _, r := range results {
+		if r.Status == StatusFailed && r.Unit.Base() == cause {
+			match = append(match, r.Unit)
 		}
 	}
 	if len(match) != 1 {
 		return unit.Path{}
 	}
 	return match[0]
-}
-
-// dependsOn are the units u depends on, directly or through others.
-func dependsOn(u unit.Path, units []Unit) []unit.Path {
-	deps := map[unit.Path][]unit.Path{}
-	for _, x := range units {
-		deps[x.Path] = x.Dependencies
-	}
-	var out []unit.Path
-	next := slices.Clone(deps[u])
-	for len(next) > 0 {
-		d := next[0]
-		next = next[1:]
-		if slices.Contains(out, d) {
-			continue
-		}
-		out = append(out, d)
-		next = append(next, deps[d]...)
-	}
-	return out
 }

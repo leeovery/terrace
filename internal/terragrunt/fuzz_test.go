@@ -1,13 +1,14 @@
 package terragrunt
 
 import (
+	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -104,33 +105,44 @@ func FuzzReport(f *testing.F) {
 	})
 }
 
-// Discovery parts the units find lists into those a run of each verb runs
-// and those it leaves out: each is one or the other.
+// The units discovery reads from find are those find listed, each once and
+// as it named them from the folder it ran in: a unit's path from the root,
+// joined to the root's path from that folder, is find's own, and so is each
+// dependency kept. A unit outside the root is refused, never renamed.
 func FuzzFind(f *testing.F) {
-	f.Add(seedSample(f, "find/estate.json"))
-	// A hand-made find whose exclude blocks the demo world has none of.
-	f.Add([]byte(`[{"type": "unit", "path": "a"}, {"type": "unit", "path": "b", "dependencies": ["a", "../x"],
-		"exclude": {"if": true, "actions": ["apply"], "exclude_dependencies": true}}]`))
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Add(seedSample(f, "find/estate.json"), "")
+	f.Add(seedSample(f, "find/changed-below-the-top.json"), "live")
+	f.Add([]byte(`[{"type": "unit", "path": "live/a"}, {"type": "unit", "path": "live/b", "dependencies": ["live/a", "../x", "other/c"]}]`), "live")
+	f.Add([]byte(`[{"type": "unit", "path": "lived/a"}, {"type": "unit", "path": "live/./a/"}]`), "live")
+	f.Fuzz(func(t *testing.T, data []byte, prefix string) {
 		found, err := readFind(data)
 		if err != nil {
 			return
 		}
-
-		for i, u := range found {
-			p, err := unit.ParsePath(u.listed)
-			if err != nil {
-				return // a unit outside the root, which placing it refuses
-			}
-			found[i].Path = p
+		s := scope{dir: "/top"}
+		if p, err := unit.ParsePath(prefix); err == nil && !p.IsRoot() {
+			s.prefix = p.String()
 		}
-		for _, verb := range []config.Verb{config.VerbPlan, config.VerbOutput, config.VerbApply, config.VerbDestroy} {
-			d, err := exclude(found, verb)
-			if err != nil {
-				continue
+
+		units, err := s.units(found)
+
+		if outside, ok := errors.AsType[*OutsideError](err); ok {
+			if _, in := s.fromRoot(outside.Unit); in {
+				t.Errorf("units(readFind(%q)) refused %s, inside the root %q", data, outside.Unit, s.prefix)
 			}
-			if len(d.Units)+len(d.Excluded) != len(found) {
-				t.Errorf("exclude(readFind(%q), %s) runs %d and leaves out %d of %d units", data, verb, len(d.Units), len(d.Excluded), len(found))
+			return
+		}
+		if err != nil || len(units) != len(found) {
+			t.Fatalf("units(readFind(%q)) = %d units, %v, want find's %d", data, len(units), err, len(found))
+		}
+		for i, u := range units {
+			if got := path.Join(s.prefix, u.Path.String()); got != path.Clean(found[i].path) {
+				t.Errorf("units(readFind(%q)) read %s as %s, which is %s from the top", data, found[i].path, u.Path, got)
+			}
+			for _, d := range u.Dependencies {
+				if !slices.ContainsFunc(found[i].deps, func(listed string) bool { return path.Clean(listed) == path.Join(s.prefix, d.String()) }) {
+					t.Errorf("units(readFind(%q)) gave %s the dependency %s, which find didn't list", data, u.Path, d)
+				}
 			}
 		}
 	})

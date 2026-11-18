@@ -8,6 +8,7 @@ import (
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // closed sets path's mode to mode for the test, and back after it.
@@ -59,15 +60,15 @@ func TestTheStateFoldersFailuresCarryTheirKind(t *testing.T) {
 			run := waitingRun(t, s, seam.NeedClick, api)
 			stuckPlan(t, run, api)
 			approve(t, run, q1)
-			appendAll(t, run, seam.ApplyStarted{Round: 1})
-			_, _, err := run.Append(t.Context(), seam.UnitApplied{Unit: api, Round: 1})
+			appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: api, Round: 1})
+			_, _, err := run.Append(t.Context(), seam.RoundFinished{Round: 1, Applied: []unit.Path{api}})
 			return err
 		}},
-		{"PlanFile, the run's folder unwritable", func(t *testing.T, s *record.Store) error {
+		{"RoundDir, the run's folder unwritable", func(t *testing.T, s *record.Store) error {
 			t.Helper()
 			run := startRun(t, s, apply(api))
 			closed(t, run.Dir(), 0o500)
-			_, err := run.PlanFile(1, api)
+			_, err := run.RoundDir(1)
 			return err
 		}},
 		{"SavePlanJSON, the run's folder unwritable", func(t *testing.T, s *record.Store) error {

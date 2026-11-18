@@ -71,39 +71,39 @@ func addStack(t *testing.T, d demo, folder string) {
 		"../../catalog", catalog)
 }
 
-func TestDiscoverFindsAStacksUnitsAndLeavesOutTheExcluded(t *testing.T) {
+// Discovery takes a stack's generated units, never the stack, and every
+// unit whatever its exclude block says (decision 50).
+func TestDiscoverFindsAStacksUnitsAndEveryExcludedOne(t *testing.T) {
 	d := newDemo(t, "applied")
 	addStack(t, d, "acme-staging/staging/stack")
 	c := d.client()
 
-	got := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root(), Verb: config.VerbPlan})
+	got := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
 
 	var units []unit.Path
-	for _, u := range got.Units {
+	for _, u := range got {
 		units = append(units, u.Path)
 	}
-	for _, want := range mustPaths(t, "acme-staging/staging/stack/first", "acme-staging/staging/stack/.terragrunt-stack/second", "acme-prod/production/data/eu-west-1/etl") {
+	for _, want := range mustPaths(t,
+		"acme-staging/staging/stack/first", "acme-staging/staging/stack/.terragrunt-stack/second",
+		"acme-prod/production/data/eu-west-1/etl", "acme-shared/shared/network/eu-west-1/transit",
+	) {
 		if !slices.Contains(units, want) {
 			t.Errorf("Discover(.) found %v, want %s among them", units, want)
 		}
 	}
-	transit := mustPath(t, "acme-shared/shared/network/eu-west-1/transit")
-	if slices.Contains(units, transit) {
-		t.Errorf("Discover(.) runs %s, which its exclude block leaves out", transit)
-	}
-	want := []terragrunt.Excluded{{Unit: transit, Reason: terragrunt.ReasonExcludeBlock, By: transit}}
-	if !slices.Equal(got.Excluded, want) {
-		t.Errorf("Discover(.) excluded %v, want %v", got.Excluded, want)
+	if stack := mustPath(t, "acme-staging/staging/stack"); slices.Contains(units, stack) {
+		t.Errorf("Discover(.) found %v, want the stack %s left out", units, stack)
 	}
 	r := c.Runner.(*recording)
 	d.sample(t, "find/estate.json", r.output(t, "find", "--no-filters-file", "--non-interactive", "--no-color",
-		"--json", "--dependencies", "--dag", "--exclude").Stdout)
+		"--json", "--dependencies", "--dag").Stdout)
 }
 
-// Discovery's exclusions are those of Terragrunt's own run of the verb's
-// command, over a unit excluded from applies alongside its dependencies,
-// and one excluded from plans.
-func TestDiscoverExcludesWhatTerragruntsOwnRunWould(t *testing.T) {
+// A run's report says which units their exclude blocks leave out, as
+// Terragrunt's own run of the command does: over a unit excluded from
+// applies alongside its dependencies, and one excluded from plans.
+func TestARunReportsTheUnitsExcludeBlocksLeaveOut(t *testing.T) {
 	d := newDemo(t, "fresh")
 	scratch := filepath.Join(d.root, "scratch")
 	thing := "resource \"terraform_data\" \"x\" {\n  input = \"x\"\n}\n\noutput \"o\" {\n  value = \"v\"\n}\n"
@@ -119,17 +119,35 @@ func TestDiscoverExcludesWhatTerragruntsOwnRunWould(t *testing.T) {
 		writeFile(t, filepath.Join(scratch, name, "main.tf"), thing)
 		writeFile(t, filepath.Join(scratch, name, "terragrunt.hcl"), hcl)
 	}
+	c := d.client()
+	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	if len(found) != 4 {
+		t.Fatalf("Discover(scratch) = %v, want its four units", found)
+	}
 	for _, verb := range []config.Verb{config.VerbPlan, config.VerbApply} {
 		t.Run(string(verb), func(t *testing.T) {
-			got := d.discover(t, d.client(), terragrunt.DiscoverInput{Target: mustPath(t, "scratch"), Verb: verb})
+			in := terragrunt.RunInput{Root: d.root, Units: found, Dir: physicalTempDir(t)}
+			run := c.Plan
+			if verb == config.VerbApply {
+				run = func(ctx context.Context, p terragrunt.PlanInput) (terragrunt.Outcome, error) {
+					return c.Apply(ctx, terragrunt.ApplyInput{RunInput: p.RunInput, Verb: verb})
+				}
+			}
 
+			got, err := run(t.Context(), terragrunt.PlanInput{RunInput: in})
+
+			if err != nil {
+				t.Fatalf("%s of scratch error = %v", verb, err)
+			}
 			var excluded []string
-			for _, e := range got.Excluded {
-				excluded = append(excluded, strings.TrimPrefix(e.Unit.String(), "scratch/"))
+			for _, r := range got.Results {
+				if r.Status == terragrunt.StatusExcluded && r.Reason == terragrunt.ReasonExcludeBlock {
+					excluded = append(excluded, strings.TrimPrefix(r.Unit.String(), "scratch/"))
+				}
 			}
 			slices.Sort(excluded)
 			if want := terragruntsOwnExclusions(t, d, scratch, verb); !slices.Equal(excluded, want) {
-				t.Errorf("Discover(scratch) for %s excluded %q, Terragrunt's own run %q", verb, excluded, want)
+				t.Errorf("%s of scratch excluded %q, Terragrunt's own run %q", verb, excluded, want)
 			}
 		})
 	}
@@ -170,14 +188,15 @@ func TestDiscoverTakesTheUnitsChangedFromMain(t *testing.T) {
 			d.changeOnABranch(t, filepath.Join("acme-prod", "production", "api", "eu-west-1", "service", "terragrunt.hcl"))
 			c := d.client()
 
-			got := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production"), Verb: config.VerbPlan, Flags: tt.flags})
+			got := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production"), Flags: tt.flags})
 
 			if tt.sample != "" {
+				target := "./" + tt.below + "/acme-prod/production"
 				d.sample(t, tt.sample, c.Runner.(*recording).output(t, "find", "--no-filters-file", "--non-interactive", "--no-color",
-					"--json", "--dependencies", "--dag", "--exclude", "--filter", "[main...HEAD]").Stdout)
+					"--json", "--dependencies", "--dag", "--filter", target+" | [main...HEAD]", "--filter", target+"/** | [main...HEAD]").Stdout)
 			}
 			var units []string
-			for _, u := range got.Units {
+			for _, u := range got {
 				units = append(units, strings.TrimPrefix(u.Path.String(), "acme-prod/production/"))
 			}
 			slices.Sort(units)
@@ -185,6 +204,26 @@ func TestDiscoverTakesTheUnitsChangedFromMain(t *testing.T) {
 				t.Errorf("Discover(acme-prod/production, %+v) = %q, want %q", tt.flags, units, tt.want)
 			}
 		})
+	}
+}
+
+// A git work tree checked out inside the estate, as an agent's is under
+// .claude/worktrees, holds another checkout's units: discovery leaves them
+// out, and a plan of the root's units runs the estate's alone.
+func TestDiscoverLeavesOutAWorkTreeInsideTheEstate(t *testing.T) {
+	d := newDemo(t, "fresh")
+	c := d.client()
+	before := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
+	d.git(t, "worktree", "add", "-q", "-b", "agent", filepath.Join(d.root, ".claude", "worktrees", "agent"))
+
+	got := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
+
+	if !slices.Equal(unitPaths(got), unitPaths(before)) {
+		t.Fatalf("Discover(.) with a work tree inside = %v, want the estate's own %v", unitPaths(got), unitPaths(before))
+	}
+	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: got, Dir: physicalTempDir(t)})
+	if err != nil || len(plan.Results) != len(got) {
+		t.Errorf("Plan(.) with a work tree inside = %d results, %v, want the estate's %d", len(plan.Results), err, len(got))
 	}
 }
 
@@ -275,19 +314,19 @@ func TestPlanSavesEachUnitsPlanInItsOwnFolder(t *testing.T) {
 	d := newDemo(t, "applied")
 	c := d.client()
 	target := mustPath(t, "acme-prod/production")
-	found := d.discover(t, c, terragrunt.DiscoverInput{Target: target, Verb: config.VerbApply})
+	found := d.discover(t, c, terragrunt.DiscoverInput{Target: target})
 	runDir := physicalTempDir(t)
 	var log bytes.Buffer
 	events := &eventLog{}
 
 	got, err := c.Plan(t.Context(), terragrunt.PlanInput{
-		Root: d.root, Units: found.Units, Dir: runDir, Events: events.add, Log: &log})
+		Root: d.root, Units: found, Dir: runDir, Events: events.add, Log: &log})
 
 	if err != nil {
 		t.Fatalf("Plan(%s) error = %v", target, err)
 	}
-	if len(got.Plans) != len(found.Units) {
-		t.Fatalf("Plan(%s) saved %d plans of %d units, want one each", target, len(got.Plans), len(found.Units))
+	if len(got.Plans) != len(found) {
+		t.Fatalf("Plan(%s) saved %d plans of %d units, want one each", target, len(got.Plans), len(found))
 	}
 	files := map[string]bool{}
 	for u, p := range got.Plans {
@@ -296,8 +335,8 @@ func TestPlanSavesEachUnitsPlanInItsOwnFolder(t *testing.T) {
 		}
 		files[p.File] = true
 	}
-	if len(files) != len(found.Units) {
-		t.Errorf("Plan(%s) saved %d distinct plan files for %d units", target, len(files), len(found.Units))
+	if len(files) != len(found) {
+		t.Errorf("Plan(%s) saved %d distinct plan files for %d units", target, len(files), len(found))
 	}
 	for _, r := range got.Results {
 		if r.Status != terragrunt.StatusSucceeded {
@@ -334,12 +373,11 @@ func TestPlanWithDepsKeepsEveryPlanInsideItsFolder(t *testing.T) {
 	c := d.client()
 	found := d.discover(t, c, terragrunt.DiscoverInput{
 		Target: mustPath(t, "acme-prod/production/api/eu-west-1/database"),
-		Verb:   config.VerbPlan,
 		Flags:  terragrunt.Flags{WithDeps: true},
 	})
 	runDir := physicalTempDir(t)
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found.Units, Dir: runDir})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: runDir})
 
 	if err != nil {
 		t.Fatalf("Plan(database with its dependencies) error = %v", err)
@@ -356,14 +394,14 @@ func TestPlanWithDepsKeepsEveryPlanInsideItsFolder(t *testing.T) {
 func TestApplyFromSavedPlansReportsAFailureAndWhatItStopped(t *testing.T) {
 	d := newDemo(t, "applied")
 	c := d.client("TERRACE_DEMO_FAIL=1")
-	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production"), Verb: config.VerbApply})
+	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production")})
 	planDir := physicalTempDir(t)
-	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found.Units, Dir: planDir})
+	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: planDir})
 	if err != nil {
 		t.Fatal(err)
 	}
 	etl := mustPath(t, "acme-prod/production/data/eu-west-1/etl")
-	round1 := slices.DeleteFunc(slices.Clone(found.Units), func(u terragrunt.Unit) bool { return u.Path == etl })
+	round1 := slices.DeleteFunc(slices.Clone(found), func(u terragrunt.Unit) bool { return u.Path == etl })
 	runDir := physicalTempDir(t)
 	var log bytes.Buffer
 
@@ -408,11 +446,11 @@ func TestPlanOfABrokenConfigIsAnErrorSayingWhatTerragruntSaid(t *testing.T) {
 	writeFile(t, filepath.Join(broken, "main.tf"), "")
 	writeFile(t, filepath.Join(broken, "terragrunt.hcl"), "locals {\n  x = local.y\n}\n")
 	c := d.client()
-	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/broken"), Verb: config.VerbPlan})
+	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/broken")})
 	runDir := physicalTempDir(t)
 	var log bytes.Buffer
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found.Units, Dir: runDir, Log: &log})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: runDir, Log: &log})
 
 	e, ok := errors.AsType[*terragrunt.Error](err)
 	if !ok || e.Said == "" || len(got.Results) != 0 {
@@ -429,10 +467,10 @@ func TestPlanOfABrokenConfigIsAnErrorSayingWhatTerragruntSaid(t *testing.T) {
 func TestApplyWithNoPlanPhaseApplies(t *testing.T) {
 	d := newDemo(t, "applied")
 	c := d.client()
-	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-staging/staging/api/eu-west-1/service"), Verb: config.VerbApply})
+	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-staging/staging/api/eu-west-1/service")})
 
 	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
-		Root: d.root, Units: found.Units, Dir: physicalTempDir(t),
+		Root: d.root, Units: found, Dir: physicalTempDir(t),
 		Verb: config.VerbApply,
 	})
 
@@ -449,7 +487,7 @@ func TestPlanCancelledThroughItsProcessGroupIsSignalled(t *testing.T) {
 	hold := filepath.Join(t.TempDir(), "hold")
 	writeFile(t, hold, "")
 	c := d.client("TERRACE_DEMO_HOLD=" + hold)
-	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production/platform/eu-west-1/vpc"), Verb: config.VerbPlan})
+	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production/platform/eu-west-1/vpc")})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cancelOnHold := func(e terragrunt.Event) {
@@ -459,7 +497,7 @@ func TestPlanCancelledThroughItsProcessGroupIsSignalled(t *testing.T) {
 	}
 
 	got, err := c.Plan(ctx, terragrunt.PlanInput{
-		Root: d.root, Units: found.Units, Dir: physicalTempDir(t), Events: cancelOnHold})
+		Root: d.root, Units: found, Dir: physicalTempDir(t), Events: cancelOnHold})
 
 	if !got.Signalled || !errors.Is(err, context.Canceled) {
 		t.Errorf("Plan(held, then cancelled) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)

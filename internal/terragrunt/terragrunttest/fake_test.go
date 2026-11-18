@@ -17,8 +17,6 @@ import (
 
 func TestMain(m *testing.M) { testguard.Main(m) }
 
-var _ terragrunt.Terragrunt = (*terragrunttest.Fake)(nil)
-
 func mustPath(t *testing.T, s string) unit.Path {
 	t.Helper()
 	p, err := unit.ParsePath(s)
@@ -38,16 +36,16 @@ func TestFakeAnswersWithTheToolsTerraceIsBuiltAgainst(t *testing.T) {
 
 func TestFakeDiscoversAsScriptedAndRecordsWhatItWasAsked(t *testing.T) {
 	fake := terragrunttest.New()
-	want := terragrunt.Discovery{Units: []terragrunt.Unit{{Path: mustPath(t, "acme-prod/a")}}}
+	want := []terragrunt.Unit{{Path: mustPath(t, "acme-prod/a")}}
 	fake.SetDiscovery(want, nil)
-	in := terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod"), Verb: config.VerbPlan}
+	in := terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod"), Flags: terragrunt.Flags{Affected: true}}
 
 	got, err := fake.Discover(t.Context(), in)
 
-	if err != nil || len(got.Units) != 1 || got.Units[0].Path != want.Units[0].Path {
+	if err != nil || len(got) != 1 || got[0].Path != want[0].Path {
 		t.Errorf("Discover() = %+v, %v, want %+v", got, err, want)
 	}
-	if asked := fake.Discovered(); len(asked) != 1 || asked[0].Target != in.Target || asked[0].Verb != in.Verb {
+	if asked := fake.Discovered(); len(asked) != 1 || asked[0].Target != in.Target || asked[0].Flags != in.Flags {
 		t.Errorf("Discovered() = %+v, want %+v alone", asked, in)
 	}
 }

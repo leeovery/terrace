@@ -1,5 +1,5 @@
-// Package terragrunttest is a terragrunt.Terragrunt a test scripts, which
-// records what it's asked. Only tests import it.
+// Package terragrunttest is a Terragrunt a test scripts, in place of
+// terragrunt.Client, which records what it's asked. Only tests import it.
 package terragrunttest
 
 import (
@@ -47,7 +47,7 @@ type Fake struct {
 	mu          sync.Mutex
 	versions    terragrunt.Versions
 	versionsErr error
-	discovery   terragrunt.Discovery
+	discovery   []terragrunt.Unit
 	discoverErr error
 	plans       []Run
 	applies     []Run
@@ -71,11 +71,11 @@ func (f *Fake) SetVersions(v terragrunt.Versions, err error) {
 	f.versions, f.versionsErr = v, err
 }
 
-// SetDiscovery answers every Discover with d and err.
-func (f *Fake) SetDiscovery(d terragrunt.Discovery, err error) {
+// SetDiscovery answers every Discover with units and err.
+func (f *Fake) SetDiscovery(units []terragrunt.Unit, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.discovery, f.discoverErr = d, err
+	f.discovery, f.discoverErr = units, err
 }
 
 // QueuePlan scripts the next plan not yet scripted.
@@ -103,14 +103,14 @@ func (f *Fake) Versions(ctx context.Context, _ string) (terragrunt.Versions, err
 }
 
 // Discover answers as SetDiscovery scripted, and records in.
-func (f *Fake) Discover(ctx context.Context, in terragrunt.DiscoverInput) (terragrunt.Discovery, error) {
+func (f *Fake) Discover(ctx context.Context, in terragrunt.DiscoverInput) ([]terragrunt.Unit, error) {
 	if err := ctx.Err(); err != nil {
-		return terragrunt.Discovery{}, err
+		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.discovered = append(f.discovered, in)
-	return f.discovery, f.discoverErr
+	return slices.Clone(f.discovery), f.discoverErr
 }
 
 // Plan runs the next scripted plan, saving its plans under in.Dir/plans
