@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Runs a command in a demo world, in its estate (~/infra), under the
+# environment world.sh wrote to the world's env file. Of the caller's own
+# environment it keeps only the terminal (TERM, TERMINFO, TERMINFO_DIRS) and
+# the demo's TERRACE_DEMO_* switches.
+#
+# world.sh installs it as <world>/bin/world-exec. The env file's paths start
+# with the path the world was built at (its DEMO_WORLD); world-exec puts the
+# path it runs from in that prefix's place, so a copy of a world runs as
+# itself. A test takes its environment from `<world>/bin/world-exec env`,
+# never from the env file, whose paths name the world it was built as.
+#
+# Usage:  <world>/bin/world-exec <command> [<argument>...]
+
+# Adds to vars the caller's variables world-exec keeps, as NAME=value.
+keep_callers() {
+	local names name
+	names="$(compgen -e)"
+	while IFS= read -r name; do
+		case "$name" in
+		TERM | TERMINFO | TERMINFO_DIRS | TERRACE_DEMO_*) vars+=("$name=${!name}") ;;
+		esac
+	done <<<"$names"
+}
+
+# Runs again first in the same bash holding none of the caller's shell, as
+# demo/env.sh's demo_clean_shell does, since a world holds no env.sh: a mark
+# this run didn't make, an exec that returns, or a function besides this
+# file's own in the clean shell ends it.
+if [ -z "${DEMO_CLEAN_SHELL+set}" ]; then
+	vars=() trace=()
+	keep_callers
+	case "$-" in
+	*x*) trace=(-x) ;;
+	esac
+	exec /usr/bin/env -i ${vars[@]+"${vars[@]}"} PATH=/usr/bin:/bin DEMO_CLEAN_SHELL="$$" \
+		"$BASH" --noprofile --norc ${trace[@]+"${trace[@]}"} "$0" "$@"
+	echo "world-exec: can't run again in a clean shell" >&2
+	exit 1
+fi
+[ "$DEMO_CLEAN_SHELL" = "$$" ] || {
+	echo "world-exec: DEMO_CLEAN_SHELL is set, but not by this run; unset it" >&2
+	exit 1
+}
+[ "$(declare -F)" = "declare -f keep_callers" ] || {
+	echo "world-exec: the clean shell holds functions it shouldn't" >&2
+	exit 1
+}
+unset DEMO_CLEAN_SHELL
+set -euo pipefail
+
+world="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"
+[ -f "$world/env" ] || {
+	echo "world-exec: $world has no env file; build it with demo/world.sh" >&2
+	exit 1
+}
+built="$(sed -n 's/^DEMO_WORLD=//p' "$world/env")"
+[ -n "$built" ] || {
+	echo "world-exec: $world/env names no DEMO_WORLD" >&2
+	exit 1
+}
+
+vars=()
+while IFS= read -r line; do
+	value="${line#*=}"
+	case "$value" in
+	"$built" | "$built"/*) value="$world${value#"$built"}" ;;
+	esac
+	vars+=("${line%%=*}=$value")
+done <"$world/env"
+keep_callers
+
+cd -- "$world/home/infra"
+exec /usr/bin/env -i "${vars[@]}" "$@"

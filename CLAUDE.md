@@ -33,6 +33,13 @@ go mod tidy -diff                            # go.mod and go.sum match the impor
 go tool govulncheck ./...                    # needs the network
 ```
 
+A change that touches `demo/` also passes the demo world's checks, under the current bash and under macOS's bash 3.2. `lint` among them runs shellcheck and the HCL format checks:
+
+```bash
+demo/check.sh
+PATH=/bin:$PATH demo/check.sh
+```
+
 ## House rules
 
 - **The Go skills are the house style.** `.claude/skills/go-*` come from `leeovery/agentic-skills` through agntc (`.agntc/manifest.json`). Read the ones that match the task before writing Go. `npx agntc@latest update` brings them up to date; never edit them here.
