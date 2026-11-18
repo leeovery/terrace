@@ -112,7 +112,7 @@ func FuzzFind(f *testing.F) {
 	f.Add([]byte(`[{"type": "unit", "path": "a"}, {"type": "unit", "path": "b", "dependencies": ["a", "../x"],
 		"exclude": {"if": true, "actions": ["apply"], "exclude_dependencies": true}}]`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		found, err := readFind(data, unit.Root())
+		found, err := readFind(data)
 		if err != nil {
 			return
 		}

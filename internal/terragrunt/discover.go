@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
@@ -73,16 +74,25 @@ var ErrUnreadableFind = errors.New("terragrunt find's output unreadable")
 // the units under in's target, as its flags narrow or widen them (spec
 // 2.6). A unit across the repo's boundaries is refused, as a target there
 // is, and a target with no unit to run is a *NoUnitsError.
+//
+// find runs in the root, from which Terragrunt 1.1.6 lists the units a
+// path filter takes. Beside a git filter it reads paths, and lists units,
+// from the top of the git work tree, wherever it runs, and the
+// dependencies of a unit it takes without them point into a checkout of
+// its own. So --affected asks it only which units changed, with the git
+// filter alone, and keeps those of the target's units, with their
+// dependencies where --with-deps asks, from the first find, whose
+// dependencies are the repo's own.
 func (c Client) Discover(ctx context.Context, in DiscoverInput) (Discovery, error) {
 	env := CleanEnvironment(c.Environ, "").Vars
 	if err := c.generateStacks(ctx, in, env); err != nil {
 		return Discovery{}, err
 	}
-	found, err := c.find(ctx, in, env)
+	found, err := c.units(ctx, in, env)
 	if err != nil {
 		return Discovery{}, err
 	}
-	if err := c.place(ctx, in, found); err != nil {
+	if err := c.place(ctx, in.Repo, found); err != nil {
 		return Discovery{}, err
 	}
 	d, err := exclude(found, in.Verb)
@@ -114,31 +124,101 @@ func (c Client) generateStacks(ctx context.Context, in DiscoverInput, env []stri
 	return nil
 }
 
-// find lists the units under in's target, as its flags narrow or widen
-// them (spec 2.6.1, 2.6.3).
-func (c Client) find(ctx context.Context, in DiscoverInput, env []string) ([]found, error) {
+// units are the units of in's target, as its flags narrow or widen them
+// (spec 2.6.1, 2.6.3).
+func (c Client) units(ctx context.Context, in DiscoverInput, env []string) ([]found, error) {
+	filters, err := in.Flags.unitFilters(in.Target)
+	if err != nil {
+		return nil, err
+	}
+	units, err := c.find(ctx, in.Repo.Root, env, filters)
+	if err != nil || !in.Flags.Affected {
+		return units, err
+	}
+	changed, err := c.find(ctx, in.Repo.Root, env, affectedFilter())
+	if err != nil {
+		return nil, err
+	}
+	return affectedOf(units, changedPaths(changed, in.Repo), in), nil
+}
+
+// find lists the units filters take, running in root.
+func (c Client) find(ctx context.Context, root string, env, filters []string) ([]found, error) {
 	// No --log-format json: on Terragrunt 1.1.6, given before --json, it
 	// turns find's output to text.
 	args := slices.Concat([]string{
 		"find", "--no-filters-file", "--non-interactive", "--no-color",
 		"--json", "--dependencies", "--dag", "--exclude",
-	}, in.Flags.filters())
-	out, err := c.run(ctx, call{Dir: in.targetDir(), Env: env, Args: args})
+	}, filters)
+	out, err := c.run(ctx, call{Dir: root, Env: env, Args: args})
 	if err != nil {
 		return nil, fmt.Errorf("find units: %w", err)
 	}
-	found, err := readFind(out, in.Target)
+	found, err := readFind(out)
 	if err != nil {
-		return nil, fmt.Errorf("find units in %s: %w", in.targetDir(), err)
+		return nil, fmt.Errorf("find units in %s: %w", root, err)
 	}
 	return found, nil
 }
 
-// place names each unit found by its path from the root, refusing one
+// changedPaths are the paths from r's root of the units changed lists, a
+// find of the git filter, which lists them from the top of r's git work
+// tree.
+func changedPaths(changed []found, r repo.Repo) map[string]bool {
+	top := r.GitTop
+	if top == "" {
+		top = r.Root
+	}
+	paths := map[string]bool{}
+	for _, c := range changed {
+		if rel, err := filepath.Rel(r.Root, filepath.Join(top, filepath.FromSlash(c.listed))); err == nil {
+			paths[filepath.ToSlash(rel)] = true
+		}
+	}
+	return paths
+}
+
+// affectedOf are the units of in's target whose paths changed holds, with
+// the units they depend on where in's flags take dependencies, in the
+// order units lists them.
+func affectedOf(units []found, changed map[string]bool, in DiscoverInput) []found {
+	deps := map[string][]unit.Path{}
+	var next []string
+	for _, u := range units {
+		p := path.Clean(u.listed)
+		deps[p] = u.Dependencies
+		if changed[p] && within(in.Target, p) {
+			next = append(next, p)
+		}
+	}
+	keep := map[string]bool{}
+	for len(next) > 0 {
+		p := next[0]
+		next = next[1:]
+		if keep[p] {
+			continue
+		}
+		keep[p] = true
+		if in.Flags.WithDeps {
+			for _, d := range deps[p] {
+				next = append(next, d.String())
+			}
+		}
+	}
+	return slices.DeleteFunc(units, func(u found) bool { return !keep[path.Clean(u.listed)] })
+}
+
+// within reports whether p, a slash path from the root, is target or
+// below it.
+func within(target unit.Path, p string) bool {
+	return target.IsRoot() || p == target.String() || strings.HasPrefix(p, target.String()+"/")
+}
+
+// place names each unit found by its path from r's root, refusing one
 // across the repo's boundaries as a target there is refused.
-func (c Client) place(ctx context.Context, in DiscoverInput, found []found) error {
+func (c Client) place(ctx context.Context, r repo.Repo, found []found) error {
 	for i, f := range found {
-		placed, err := c.Boundaries.Target(ctx, in.Repo, repo.TargetInput{Cwd: in.targetDir(), Target: filepath.FromSlash(f.listed)})
+		placed, err := c.Boundaries.Target(ctx, r, repo.TargetInput{Cwd: r.Root, Target: filepath.FromSlash(f.listed)})
 		if err != nil {
 			return fmt.Errorf("unit %s: %w", f.listed, err)
 		}
@@ -147,9 +227,9 @@ func (c Client) place(ctx context.Context, in DiscoverInput, found []found) erro
 	return nil
 }
 
-// found is a unit find listed: its path as listed, from the folder find
-// ran in, and its dependencies from the repo's root. Its Path is set once
-// it's placed in the repo.
+// found is a unit find listed: its path as listed, from the root, which
+// find runs in, and its dependencies. Its Path is set once it's placed in
+// the repo.
 type found struct {
 	Unit
 	listed  string
@@ -172,10 +252,10 @@ type findEntry struct {
 	Exclude      *excludeBlock `json:"exclude"`
 }
 
-// readFind reads find's JSON, run in the folder target, into its units. A
+// readFind reads find's JSON, run in the root, into its units. A
 // dependency outside the root is no unit terrace can name, so it's left
 // out; a unit there is refused as it's placed.
-func readFind(out []byte, target unit.Path) ([]found, error) {
+func readFind(out []byte) ([]found, error) {
 	var entries []findEntry
 	if err := json.Unmarshal(out, &entries); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnreadableFind, err)
@@ -190,21 +270,13 @@ func readFind(out []byte, target unit.Path) ([]found, error) {
 		}
 		f := found{listed: e.Path, exclude: e.Exclude}
 		for _, dep := range e.Dependencies {
-			if d, err := fromTarget(target, dep); err == nil {
+			if d, err := unit.ParsePath(dep); err == nil {
 				f.Dependencies = append(f.Dependencies, d)
 			}
 		}
 		units = append(units, f)
 	}
 	return units, nil
-}
-
-// fromTarget is the path from the root of rel, a path from target.
-func fromTarget(target unit.Path, rel string) (unit.Path, error) {
-	if path.IsAbs(rel) {
-		return unit.Path{}, fmt.Errorf("%q: %w", rel, unit.ErrInvalidPath)
-	}
-	return unit.ParsePath(path.Join(target.String(), rel))
 }
 
 // ErrUnreadableExclude is returned, wrapped, for an exclude block that

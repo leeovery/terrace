@@ -179,7 +179,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 // args are the run's whole command line: Terragrunt's flags, then the
 // command and arguments it passes to OpenTofu or Terraform.
 func (in RunInput) args(report string, extra runArgs) ([]string, error) {
-	filters, err := unitFilters(paths(in.Units))
+	filters, err := runFilters(paths(in.Units))
 	if err != nil {
 		return nil, err
 	}

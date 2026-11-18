@@ -1,0 +1,9 @@
+[
+  {
+    "type": "unit",
+    "path": "live/acme-prod/production/api/eu-west-1/service",
+    "dependencies": [
+      "../../../tmp/terragrunt-worktree-HEAD-819522946/live/acme-prod/production/api/eu-west-1/database"
+    ]
+  }
+]

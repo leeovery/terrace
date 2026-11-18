@@ -135,6 +135,106 @@ func TestDiscoverExcludesWhatTerragruntsOwnRunWould(t *testing.T) {
 	}
 }
 
+// --affected takes the target's units changed on the branch since main,
+// and --with-deps beside it their dependencies too, the estate at its
+// repo's top or in a folder below it.
+func TestDiscoverTakesTheUnitsChangedFromMain(t *testing.T) {
+	tests := []struct {
+		name  string
+		below string
+		flags terragrunt.Flags
+		want  []string
+		// sample names the sample of find's changed units, where one's kept.
+		sample string
+	}{
+		{"takes the changed unit", "", terragrunt.Flags{Affected: true}, []string{"api/eu-west-1/service"}, ""},
+		{
+			"takes it with its dependencies", "", terragrunt.Flags{Affected: true, WithDeps: true},
+			[]string{"api/eu-west-1/database", "api/eu-west-1/service", "platform/eu-west-1/vpc"}, "",
+		},
+		{
+			"takes the changed unit of an estate below its repo's top", "live", terragrunt.Flags{Affected: true},
+			[]string{"api/eu-west-1/service"}, "find/changed-below-the-top.json",
+		},
+		{
+			"takes it with its dependencies in an estate below its repo's top", "live", terragrunt.Flags{Affected: true, WithDeps: true},
+			[]string{"api/eu-west-1/database", "api/eu-west-1/service", "platform/eu-west-1/vpc"}, "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newDemo(t, "fresh")
+			if tt.below != "" {
+				d = d.movedBelow(t, tt.below)
+			}
+			d.changeOnABranch(t, filepath.Join("acme-prod", "production", "api", "eu-west-1", "service", "terragrunt.hcl"))
+			c := d.client()
+
+			got := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production"), Verb: config.VerbPlan, Flags: tt.flags})
+
+			if tt.sample != "" {
+				d.sample(t, tt.sample, c.Runner.(*recording).output(t, "find", "--no-filters-file", "--non-interactive", "--no-color",
+					"--json", "--dependencies", "--dag", "--exclude", "--filter", "[main...HEAD]").Stdout)
+			}
+			var units []string
+			for _, u := range got.Units {
+				units = append(units, strings.TrimPrefix(u.Path.String(), "acme-prod/production/"))
+			}
+			slices.Sort(units)
+			if !slices.Equal(units, tt.want) {
+				t.Errorf("Discover(acme-prod/production, %+v) = %q, want %q", tt.flags, units, tt.want)
+			}
+		})
+	}
+}
+
+// movedBelow is d with its estate moved into folder, below its repo's
+// top, on main.
+func (d demo) movedBelow(t *testing.T, folder string) demo {
+	t.Helper()
+	entries, err := os.ReadDir(d.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := []string{"mv"}
+	for _, e := range entries {
+		if e.Name() != ".git" && e.Name() != ".gitignore" {
+			moved = append(moved, e.Name())
+		}
+	}
+	if err := os.Mkdir(filepath.Join(d.root, folder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.git(t, append(moved, folder)...)
+	d.git(t, "commit", "-qm", "Move the estate below the repo's top")
+	d.root = filepath.Join(d.root, folder)
+	return d
+}
+
+// changeOnABranch commits a change to the file at path, from the estate's
+// root, on a branch off main.
+func (d demo) changeOnABranch(t *testing.T, path string) {
+	t.Helper()
+	file := filepath.Join(d.root, path)
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, file, string(b)+"\n# changed on a branch\n")
+	d.git(t, "switch", "-q", "-c", "change")
+	d.git(t, "commit", "-qam", "Change "+path)
+}
+
+// git runs git in d's estate, as the world runs it.
+func (d demo) git(t *testing.T, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", args...)
+	cmd.Dir, cmd.Env = d.root, d.env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
 // terragruntsOwnExclusions are the units Terragrunt's own run of verb in
 // dir reports excluded, by name.
 func terragruntsOwnExclusions(t *testing.T, d demo, dir string, verb config.Verb) []string {

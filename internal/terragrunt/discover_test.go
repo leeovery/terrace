@@ -21,6 +21,7 @@ import (
 const (
 	generateArgs = "terragrunt stack generate --no-filters-file --non-interactive --no-color"
 	findArgs     = "terragrunt find --no-filters-file --non-interactive --no-color --json --dependencies --dag --exclude"
+	changedArgs  = findArgs + " --filter [main...HEAD]"
 )
 
 // errAcross is placer's refusal of a unit across the repo's boundaries.
@@ -28,7 +29,7 @@ var errAcross = errors.New("across the repo's boundaries")
 
 // placer places a unit's folder by its path from the root, as repo.Finder
 // does one inside the repo, refusing those listed in refuse as they're
-// listed from where find ran.
+// listed.
 type placer struct {
 	refuse []string
 }
@@ -44,12 +45,16 @@ func (p placer) Target(_ context.Context, r repo.Repo, in repo.TargetInput) (uni
 	return unit.ParsePath(filepath.ToSlash(rel))
 }
 
-// discovery is a discovery of target whose find, run in target's folder
-// with filters, answers out.
+// discovery is a discovery of target in an estate at sampleRoot, or in
+// its folder below where below names one, whose finds answer as it says.
 type discovery struct {
-	target  string
+	target string
+	below  string
+	// filters are the find's own --filter arguments, as one string.
 	filters string
 	out     []byte
+	// changed is the git filter's find's, for --affected.
+	changed []byte
 	refuse  []string
 	stderr  []byte
 	findErr error
@@ -59,20 +64,17 @@ type discovery struct {
 // gives the fake that answered.
 func (d discovery) discover(t *testing.T, in terragrunt.DiscoverInput) (terragrunt.Discovery, *runnertest.Fake, error) {
 	t.Helper()
-	in.Repo = repo.Repo{Root: sampleRoot}
+	root := filepath.Join(sampleRoot, d.below)
+	in.Repo = repo.Repo{Root: root, GitTop: sampleRoot}
 	in.Target = mustPath(t, d.target)
-	dir := filepath.Join(sampleRoot, filepath.FromSlash(d.target))
-	generateIn := dir
+	generateIn := filepath.Join(root, filepath.FromSlash(d.target))
 	if in.Flags.WithDeps {
-		generateIn = sampleRoot
+		generateIn = root
 	}
 	fake := runnertest.New()
 	fake.Seed(generateIn, generateArgs, runner.Result{}, nil)
-	find := findArgs
-	if d.filters != "" {
-		find += " --filter " + d.filters
-	}
-	fake.Seed(dir, find, runner.Result{Stdout: d.out, Stderr: d.stderr}, d.findErr)
+	fake.Seed(root, strings.TrimSpace(findArgs+" "+d.filters), runner.Result{Stdout: d.out, Stderr: d.stderr}, d.findErr)
+	fake.Seed(root, changedArgs, runner.Result{Stdout: d.changed}, nil)
 	c := terragrunt.Client{Runner: fake, Boundaries: placer{refuse: d.refuse}}
 	got, err := c.Discover(t.Context(), in)
 	return got, fake, err
@@ -87,11 +89,15 @@ func unitPaths(units []terragrunt.Unit) []unit.Path {
 }
 
 func TestDiscoverRunsTheUnitsFindListsInItsOrder(t *testing.T) {
-	d := discovery{target: "acme-prod/production", out: []byte(`[
-		{"type": "unit", "path": "platform/eu-west-1/vpc"},
-		{"type": "unit", "path": "api/eu-west-1/database", "dependencies": ["platform/eu-west-1/vpc"]},
-		{"type": "unit", "path": "api/eu-west-1/service", "dependencies": ["api/eu-west-1/database"]}
-	]`)}
+	d := discovery{
+		target:  "acme-prod/production",
+		filters: "--filter ./acme-prod/production --filter ./acme-prod/production/**",
+		out: []byte(`[
+			{"type": "unit", "path": "acme-prod/production/platform/eu-west-1/vpc"},
+			{"type": "unit", "path": "acme-prod/production/api/eu-west-1/database", "dependencies": ["acme-prod/production/platform/eu-west-1/vpc"]},
+			{"type": "unit", "path": "acme-prod/production/api/eu-west-1/service", "dependencies": ["acme-prod/production/api/eu-west-1/database"]}
+		]`),
+	}
 
 	got, _, err := d.discover(t, terragrunt.DiscoverInput{Verb: config.VerbPlan})
 
@@ -134,36 +140,126 @@ func TestDiscoverReadsTheEstatesFind(t *testing.T) {
 }
 
 func TestDiscoverAsksTerragruntForTheFlagsUnits(t *testing.T) {
+	const (
+		target = "--filter ./acme-prod/production --filter ./acme-prod/production/**"
+		deps   = "--filter {./acme-prod/production}... --filter {./acme-prod/production/**}..."
+	)
 	tests := []struct {
-		name       string
-		flags      terragrunt.Flags
-		generateIn string
-		filter     string
+		name   string
+		target string
+		flags  terragrunt.Flags
+		want   []string
 	}{
-		{"takes the target's units", terragrunt.Flags{}, sampleRoot + "/acme-prod/production", ""},
-		{"takes their dependencies too", terragrunt.Flags{WithDeps: true}, sampleRoot, "--filter {./**}..."},
-		{"takes those changed from main", terragrunt.Flags{Affected: true}, sampleRoot + "/acme-prod/production", "--filter ./** | [main...HEAD]"},
-		{"takes those changed with their dependencies", terragrunt.Flags{WithDeps: true, Affected: true}, sampleRoot, "--filter ./** | [main...HEAD]..."},
+		{
+			"takes the target's units", "acme-prod/production", terragrunt.Flags{},
+			[]string{"/acme-prod/production: " + generateArgs, ": " + findArgs + " " + target},
+		},
+		{
+			"takes every unit of the root", ".", terragrunt.Flags{},
+			[]string{": " + generateArgs, ": " + findArgs},
+		},
+		{
+			"takes their dependencies too", "acme-prod/production", terragrunt.Flags{WithDeps: true},
+			[]string{": " + generateArgs, ": " + findArgs + " " + deps},
+		},
+		{
+			"takes those changed from main", "acme-prod/production", terragrunt.Flags{Affected: true},
+			[]string{"/acme-prod/production: " + generateArgs, ": " + findArgs + " " + target, ": " + changedArgs},
+		},
+		{
+			"takes those changed with their dependencies", "acme-prod/production", terragrunt.Flags{WithDeps: true, Affected: true},
+			[]string{": " + generateArgs, ": " + findArgs + " " + deps, ": " + changedArgs},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := discovery{target: "acme-prod/production", filters: strings.TrimPrefix(tt.filter, "--filter "), out: []byte(`[{"type": "unit", "path": "."}]`)}
+			unitAt := `[{"type": "unit", "path": "acme-prod/production/a"}]`
+			_, filters, _ := strings.Cut(tt.want[1], findArgs)
+			d := discovery{target: tt.target, filters: strings.TrimSpace(filters), out: []byte(unitAt), changed: []byte(unitAt)}
 
 			_, fake, err := d.discover(t, terragrunt.DiscoverInput{Verb: config.VerbPlan, Flags: tt.flags})
 
-			if err != nil {
-				t.Fatalf("Discover(%+v) error = %v", tt.flags, err)
-			}
-			want := []string{
-				tt.generateIn + ": " + generateArgs,
-				sampleRoot + "/acme-prod/production: " + strings.TrimSpace(findArgs+" "+tt.filter),
-			}
 			var ran []string
 			for _, cmd := range fake.Ran() {
-				ran = append(ran, cmd.Dir+": "+cmd.String())
+				ran = append(ran, strings.TrimPrefix(cmd.Dir, sampleRoot)+": "+cmd.String())
 			}
-			if !slices.Equal(ran, want) {
-				t.Errorf("Discover(%+v) ran %q, want %q", tt.flags, ran, want)
+			if err != nil || !slices.Equal(ran, tt.want) {
+				t.Errorf("Discover(%s, %+v) ran %q, %v, want %q from the root %s", tt.target, tt.flags, ran, err, tt.want, sampleRoot)
+			}
+		})
+	}
+}
+
+// Terragrunt lists the units changed from main from the top of the git
+// work tree, whatever folder find runs in; discovery keeps those under the
+// target, with the units they depend on where --with-deps asks. Hand-made
+// finds, but for the sample of the changed units below the top.
+func TestDiscoverTakesTheTargetsChangedUnits(t *testing.T) {
+	tests := []struct {
+		name    string
+		target  string
+		below   string
+		flags   terragrunt.Flags
+		out     string
+		changed string
+		want    []string
+	}{
+		{
+			name:   "takes the target's changed units",
+			target: "acme-prod",
+			flags:  terragrunt.Flags{Affected: true},
+			out: `[{"type": "unit", "path": "acme-prod/a"},
+				{"type": "unit", "path": "acme-prod/b", "dependencies": ["acme-prod/a"]}]`,
+			changed: `[{"type": "unit", "path": "acme-prod/b", "dependencies": ["../../tmp/terragrunt-worktree-HEAD-1/acme-prod/a"]},
+				{"type": "unit", "path": "acme-staging/x"}]`,
+			want: []string{"acme-prod/b"},
+		},
+		{
+			name:   "takes their dependencies, outside the target too",
+			target: "acme-prod/app",
+			flags:  terragrunt.Flags{Affected: true, WithDeps: true},
+			out: `[{"type": "unit", "path": "acme-shared/net"},
+				{"type": "unit", "path": "acme-shared/dns"},
+				{"type": "unit", "path": "acme-prod/app/a", "dependencies": ["acme-shared/net"]},
+				{"type": "unit", "path": "acme-prod/app/b", "dependencies": ["acme-shared/dns"]}]`,
+			changed: `[{"type": "unit", "path": "acme-prod/app/a"}]`,
+			want:    []string{"acme-shared/net", "acme-prod/app/a"},
+		},
+		{
+			name:   "leaves out a changed dependency of an unchanged unit",
+			target: "acme-prod/app",
+			flags:  terragrunt.Flags{Affected: true, WithDeps: true},
+			out: `[{"type": "unit", "path": "acme-shared/net"},
+				{"type": "unit", "path": "acme-prod/app/a", "dependencies": ["acme-shared/net"]},
+				{"type": "unit", "path": "acme-prod/app/b"}]`,
+			changed: `[{"type": "unit", "path": "acme-shared/net"}, {"type": "unit", "path": "acme-prod/app/b"}]`,
+			want:    []string{"acme-prod/app/b"},
+		},
+		{
+			name:    "reads them from the top of the git work tree, the estate below it",
+			target:  "acme-prod/production",
+			below:   "live",
+			flags:   terragrunt.Flags{Affected: true},
+			out:     `[{"type": "unit", "path": "acme-prod/production/api/eu-west-1/database"}, {"type": "unit", "path": "acme-prod/production/api/eu-west-1/service"}]`,
+			changed: string(readSample(t, "find/changed-below-the-top.json")),
+			want:    []string{"acme-prod/production/api/eu-west-1/service"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			paths := []string{"./" + tt.target, "./" + tt.target + "/**"}
+			if tt.flags.WithDeps {
+				paths = []string{"{./" + tt.target + "}...", "{./" + tt.target + "/**}..."}
+			}
+			d := discovery{
+				target: tt.target, below: tt.below, filters: "--filter " + strings.Join(paths, " --filter "),
+				out: []byte(tt.out), changed: []byte(tt.changed),
+			}
+
+			got, _, err := d.discover(t, terragrunt.DiscoverInput{Verb: config.VerbPlan, Flags: tt.flags})
+
+			if want := mustPaths(t, tt.want...); err != nil || !slices.Equal(unitPaths(got.Units), want) {
+				t.Errorf("Discover(%s, %+v) = %v, %v, want %v", tt.target, tt.flags, unitPaths(got.Units), err, want)
 			}
 		})
 	}
@@ -260,9 +356,10 @@ func TestDiscoverRefusesATargetWithNoUnitToRun(t *testing.T) {
 
 func TestDiscoverRefusesAUnitAcrossTheReposBoundaries(t *testing.T) {
 	d := discovery{
-		target: "acme-prod",
-		out:    []byte(`[{"type": "unit", "path": "a"}, {"type": "unit", "path": "nested/b"}]`),
-		refuse: []string{"nested/b"},
+		target:  "acme-prod",
+		filters: "--filter ./acme-prod --filter ./acme-prod/**",
+		out:     []byte(`[{"type": "unit", "path": "acme-prod/a"}, {"type": "unit", "path": "acme-prod/nested/b"}]`),
+		refuse:  []string{"acme-prod/nested/b"},
 	}
 
 	_, _, err := d.discover(t, terragrunt.DiscoverInput{Verb: config.VerbPlan})
@@ -275,9 +372,9 @@ func TestDiscoverRefusesAUnitAcrossTheReposBoundaries(t *testing.T) {
 // A dependency outside the repo is no unit terrace can name, so a unit
 // depending on one depends on the rest alone.
 func TestDiscoverLeavesOutADependencyOutsideTheRoot(t *testing.T) {
-	d := discovery{target: "acme-prod", out: []byte(`[
-		{"type": "unit", "path": "a"},
-		{"type": "unit", "path": "b", "dependencies": ["a", "../../elsewhere", "/abs/elsewhere"]}
+	d := discovery{target: ".", out: []byte(`[
+		{"type": "unit", "path": "acme-prod/a"},
+		{"type": "unit", "path": "acme-prod/b", "dependencies": ["acme-prod/a", "../elsewhere", "/abs/elsewhere"]}
 	]`)}
 
 	got, _, err := d.discover(t, terragrunt.DiscoverInput{Verb: config.VerbPlan})
@@ -287,6 +384,18 @@ func TestDiscoverLeavesOutADependencyOutsideTheRoot(t *testing.T) {
 	}
 	if want := mustPaths(t, "acme-prod/a"); len(got.Units) != 2 || !slices.Equal(got.Units[1].Dependencies, want) {
 		t.Errorf("Discover() units = %v, want acme-prod/b depending on %v alone", got.Units, want)
+	}
+}
+
+func TestDiscoverRefusesATargetNoFilterNamesAlone(t *testing.T) {
+	fake := runnertest.New()
+	fake.Seed(sampleRoot+"/a/b*", generateArgs, runner.Result{}, nil)
+	c := terragrunt.Client{Runner: fake, Boundaries: placer{}}
+
+	_, err := c.Discover(t.Context(), terragrunt.DiscoverInput{Repo: repo.Repo{Root: sampleRoot}, Target: mustPath(t, "a/b*"), Verb: config.VerbPlan})
+
+	if !errors.Is(err, terragrunt.ErrUnfilterable) {
+		t.Errorf("Discover(a/b*) error = %v, want ErrUnfilterable", err)
 	}
 }
 
