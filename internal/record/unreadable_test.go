@@ -108,6 +108,153 @@ func unprobeable(t *testing.T, run *record.Run) *record.Run {
 	return run
 }
 
+// closedLease starts a run of start on s, records events on it, then gives
+// its lease up and makes it one this terrace can't probe.
+func closedLease(t *testing.T, s *record.Store, start seam.RunStarted, events ...seam.Event) *record.Run {
+	t.Helper()
+	run, lease, err := s.Start(t.Context(), start, record.Facts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, run, events...)
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return unprobeable(t, run)
+}
+
+// A run read whole whose lease can't be probed is taken as alive: it holds
+// its units as its state says, its Unsettled saying why.
+func TestARunReadWholeWhoseLeaseCantBeProbedHoldsAsItsStateSays(t *testing.T) {
+	s := openStore(t, newClock())
+	run := closedLease(t, s, apply(api))
+
+	_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+
+	overlap, ok := errors.AsType[*record.OverlapError](err)
+	if !ok || overlap.Run.Code != run.Code() || overlap.Run.Unreadable != nil || !errors.Is(overlap.Run.Unsettled, os.ErrPermission) {
+		t.Errorf("Start() error = %v, want an overlap naming %s, read whole, its lease that can't be probed its Unsettled", err, run.Code())
+	}
+}
+
+// A run read whole that can't be closed here, its record one this user can
+// read but not write to, stands as read: it holds its units as its state
+// says, its Unsettled saying why.
+func TestARunReadWholeThatCantBeSettledHoldsAsItsStateSays(t *testing.T) {
+	asUser(t)
+	s := openStore(t, newClock())
+	run := deadRun(t, s)
+	if err := os.Chmod(eventsFile(run), 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+
+	overlap, ok := errors.AsType[*record.OverlapError](err)
+	if !ok || overlap.Run.Code != run.Code() || overlap.Run.Unreadable != nil || !deniedAs(overlap.Run.Unsettled, run) {
+		t.Errorf("Start() error = %v, want an overlap naming %s, read whole, the close it couldn't write its Unsettled", err, run.Code())
+	}
+}
+
+// A run read whole whose lease can't be probed holds nothing more than its
+// state says: a plan holds nothing against an apply, and an apply waiting
+// for its click, or an offer standing, isn't changing its units.
+func TestARunReadWholeWhoseLeaseCantBeProbedHoldsNothingMore(t *testing.T) {
+	asked := []seam.Event{summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick)}
+	tests := []struct {
+		name   string
+		start  seam.RunStarted
+		events []seam.Event
+		verb   config.Verb
+	}{
+		{"an apply of a plan's units", plan(api), nil, config.VerbApply},
+		{"a plan of the units of an apply waiting for its click", apply(api), asked, config.VerbPlan},
+		{"a plan of the units of an offer standing", plan(api), asked, config.VerbPlan},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openStore(t, newClock())
+			closedLease(t, s, tt.start, tt.events...)
+
+			_, lease, err := s.Start(t.Context(), started(tt.verb, api), record.Facts{})
+			if err != nil {
+				t.Fatalf("Start(%s %s) error = %v, want it to start", tt.verb, api, err)
+			}
+			_ = lease.Close()
+		})
+	}
+}
+
+// denied closes run's folder to this user, as a run started with sudo is,
+// its folder last changed age before epoch.
+func denied(t *testing.T, run *record.Run, age time.Duration) *record.Run {
+	t.Helper()
+	asUser(t)
+	aged(t, run.Dir(), age)
+	if err := os.Chmod(run.Dir(), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(run.Dir(), 0o700) })
+	return run
+}
+
+// deniedAs reports whether err is a run's record closed to this user, in its
+// folder.
+func deniedAs(err error, run *record.Run) bool {
+	unreadable, ok := errors.AsType[*record.UnreadableError](err)
+	return ok && unreadable.Denied() && unreadable.Code == run.Code() && unreadable.Dir == run.Dir()
+}
+
+// A run closed to this user, as one started with sudo is, holds every unit
+// while its folder has changed within a day, and says why, naming its
+// folder.
+func TestADeniedRunHoldsEveryUnitForADay(t *testing.T) {
+	s := openStore(t, newClock())
+	run := denied(t, deadRun(t, s), time.Hour)
+
+	_, _, err := s.Start(t.Context(), apply(etl), record.Facts{})
+
+	overlap, ok := errors.AsType[*record.OverlapError](err)
+	if !ok || overlap.Run.Code != run.Code() || !deniedAs(overlap.Run.Unreadable, run) || strings.Contains(err.Error(), "is  and") {
+		t.Errorf("Start() error = %v, want an overlap naming %s, closed to this user, never a blank state", err, run.Code())
+	}
+}
+
+// A run closed to this user holds nothing once its folder hasn't changed
+// for a day, and stays listed, unreadable; a sweep that can't prune it goes
+// on past it.
+func TestADeniedRunPastADayHoldsNothing(t *testing.T) {
+	for _, age := range []time.Duration{25 * time.Hour, 31 * 24 * time.Hour} {
+		t.Run(age.String(), func(t *testing.T) {
+			s := openStore(t, newClock())
+			run := denied(t, deadRun(t, s), age)
+
+			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+			if err != nil {
+				t.Fatalf("Start() error = %v, want it to start", err)
+			}
+			_ = lease.Close()
+
+			if st, ok := listed(t, s, run.Code()); !ok || !deniedAs(st.Unreadable, run) {
+				t.Errorf("List() has %s %v, as %+v, want it listed, closed to this user", run.Code(), ok, st)
+			}
+		})
+	}
+}
+
+// An answer to a run closed to this user is refused as unreadable, with its
+// kind.
+func TestAnAnswerToADeniedRunIsRefusedWithItsKind(t *testing.T) {
+	s := openStore(t, newClock())
+	run := denied(t, deadRun(t, s), time.Hour)
+
+	_, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal)
+
+	if kind, _ := errkind.Of(err); !deniedAs(err, run) || kind != errkind.KindVersion {
+		t.Errorf("Cancel() of a run closed to this user error = %v, kind %q, want it unreadable, closed to this user, kind version", err, kind)
+	}
+}
+
 // An unreadable run holds its units, as far as its start says them, while
 // its lease is held or can't be probed, a plan's of them included, as it
 // may be changing them; where even its start can't be read, as where its
@@ -122,7 +269,6 @@ func TestAnUnreadableRunHoldsItsUnitsWhileItsLeaseIsHeld(t *testing.T) {
 	}{
 		{"an apply of its units, its lease held", held, unreadable, config.VerbApply, []unit.Path{api}},
 		{"a plan of its units, its lease held", held, unreadable, config.VerbPlan, []unit.Path{api}},
-		{"an apply of its units, its lease unprobeable", deadRun, unprobeable, config.VerbApply, []unit.Path{api}},
 		{"an apply of its units, its record unreadable, its lease unprobeable", deadRun,
 			func(t *testing.T, run *record.Run) *record.Run {
 				t.Helper()

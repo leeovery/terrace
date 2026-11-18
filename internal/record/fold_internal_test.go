@@ -14,7 +14,7 @@ func TestFoldsAgreesWithTransition(t *testing.T) {
 	for _, ev := range []seam.Event{
 		seam.RunStarted{}, seam.UnitStarted{}, seam.UnitOutput{}, seam.UnitPlanned{}, seam.UnitApplied{},
 		seam.UnitFailed{}, seam.UnitSkipped{}, seam.UnitExcluded{}, seam.Progress{}, seam.Summary{},
-		seam.NoteAttached{}, seam.ApprovalWaiting{}, seam.ApplyStarted{}, seam.Answered{}, seam.CancelRequested{},
+		seam.NoteAttached{}, seam.ApprovalWaiting{}, seam.ApplyStarted{}, seam.Answered{}, seam.ClickHeld{}, seam.CancelRequested{},
 		seam.SignInStarted{}, seam.SignedIn{}, seam.RoundFinished{}, seam.RunFinished{},
 	} {
 		samples[ev.Type()] = ev

@@ -171,7 +171,8 @@ type ApprovalWaiting struct {
 // ApplyStarted is a round's apply begun with no question asked: its plan
 // needs none. The run's process records it as the apply begins. A round
 // that asks begins to apply when its answer lands, or its sign-in where it
-// needs one, so it records none.
+// needs one, so it records none, but for a held click let go once its
+// login is fixed.
 type ApplyStarted struct {
 	Round int `json:"round"`
 }
@@ -192,6 +193,27 @@ var ErrNoAnswerer = errors.New("an answer is by someone, from somewhere, and an 
 func (a Answered) check() error {
 	if (a.Answer == AnswerExpired) != (a.By == "" && a.Via == "") || (a.By == "") != (a.Via == "") {
 		return fmt.Errorf("%s by %q via %q: %w", a.Answer, a.By, a.Via, ErrNoAnswerer)
+	}
+	return nil
+}
+
+// ClickHeld is a click that landed on Question but can't be acted on yet:
+// the apply profile's login has expired, so the run's process holds the
+// click, and the run waits again, until the login is fixed and its apply
+// starts, or its plan expires (4.4.7).
+type ClickHeld struct {
+	Question Question `json:"question"`
+	// Login is the command that logs the apply profile in again.
+	Login string `json:"login"`
+}
+
+// ErrNothingHeld is returned, wrapped, for a ClickHeld that names no question
+// or gives no login command.
+var ErrNothingHeld = errors.New("a held click names its question and the command to log in")
+
+func (h ClickHeld) check() error {
+	if h.Question.IsZero() || h.Login == "" {
+		return fmt.Errorf("click held on %+v with login %q: %w", h.Question, h.Login, ErrNothingHeld)
 	}
 	return nil
 }
@@ -287,6 +309,9 @@ func (ApplyStarted) Type() Type { return TypeApplyStarted }
 
 // Type is TypeAnswered.
 func (Answered) Type() Type { return TypeAnswered }
+
+// Type is TypeClickHeld.
+func (ClickHeld) Type() Type { return TypeClickHeld }
 
 // Type is TypeCancelRequested.
 func (CancelRequested) Type() Type { return TypeCancelRequested }

@@ -214,6 +214,32 @@ func TestFollowPassesOverALaterTerracesProgress(t *testing.T) {
 	})
 }
 
+// 4.6.6: a follower of a run whose lease can't be probed takes its process
+// as alive, and goes on following.
+func TestAFollowerGoesOnPastALeaseItCantProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
+		unprobeable(t, run)
+		f := follow(t, run)
+		defer f.stop()
+		synctest.Wait()
+
+		synctest.Sleep(2 * time.Second)
+		appendAll(t, run, seam.NoteAttached{Text: "after the liveness check"})
+		synctest.Sleep(time.Second)
+
+		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, caughtUp, seam.TypeNoteAttached}; !slices.Equal(got, want) {
+			t.Errorf("Follow() of a run whose lease can't be probed gave %v, want %v", got, want)
+		}
+	})
+}
+
 func TestFollowEndsWithItsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := startRun(t, openStore(t, newClock()), apply(api))

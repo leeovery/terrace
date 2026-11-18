@@ -1,6 +1,7 @@
 package record_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -292,63 +293,269 @@ func holdLease(t *testing.T, dir string) {
 	}
 }
 
-// A record with no start this terrace knows, as a start that died half way
-// leaves, or a later terrace's, goes at the next start where no process
-// holds its lease. Where one does, it's kept, and holds every unit.
-func TestARecordWithNoStartGoesUnlessItsLeaseIsHeld(t *testing.T) {
-	tests := []struct {
-		name   string
-		events string
-		held   bool
-	}{
-		{"no events file, its lease free", "", false},
-		{"no events file, its lease held", "", true},
-		{"a later terrace's start, its lease free", `{"type":"RunBegun","time":"2026-11-17T14:00:00Z","payload":{}}` + "\n", false},
-		{"a later terrace's start, its lease held", `{"type":"RunBegun","time":"2026-11-17T14:00:00Z","payload":{}}` + "\n", true},
+// noStarts are the records with no start this terrace knows: a folder with
+// no events file, and a later terrace's.
+var noStarts = []struct{ name, events string }{
+	{"no events file", ""},
+	{"a later terrace's start", `{"type":"RunBegun","time":"2026-11-17T14:00:00Z","payload":{}}` + "\n"},
+}
+
+// noStart makes run z2z2's folder in s, holding events.
+func noStart(t *testing.T, s *record.Store, events string) string {
+	t.Helper()
+	dir := filepath.Join(s.Dir(), "runs", "z2z2")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
+	if events != "" {
+		if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(events), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// aged makes dir last changed age before epoch.
+func aged(t *testing.T, dir string, age time.Duration) {
+	t.Helper()
+	if err := os.Chtimes(dir, epoch.Add(-age), epoch.Add(-age)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func listed(t *testing.T, s *record.Store, code seam.Code) (record.RunState, bool) {
+	t.Helper()
+	runs, err := s.List(t.Context())
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	i := slices.IndexFunc(runs, func(r record.RunState) bool { return r.Code == code })
+	if i < 0 {
+		return record.RunState{}, false
+	}
+	return runs[i], true
+}
+
+// 10.3.3: a record with no start this terrace knows, most likely a later
+// terrace's, is kept within keeping, aged by its folder's last change as an
+// unreadable run is, and listed, holding nothing where its lease is free.
+func TestARecordWithNoStartIsKeptWithinKeeping(t *testing.T) {
+	for _, tt := range noStarts {
 		t.Run(tt.name, func(t *testing.T) {
 			s := openDrawing(t, newClock(), "k7f2")
-			half := filepath.Join(s.Dir(), "runs", "z2z2")
-			if err := os.Mkdir(half, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if tt.events != "" {
-				if err := os.WriteFile(filepath.Join(half, "events.jsonl"), []byte(tt.events), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tt.held {
-				holdLease(t, half)
-			}
+			aged(t, noStart(t, s, tt.events), 20*24*time.Hour)
 
-			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+			startRun(t, s, apply(api))
 
-			if !tt.held {
-				if err != nil {
-					t.Fatalf("Start() error = %v, want it to start", err)
-				}
-				_ = lease.Close()
-				if _, err := os.Stat(half); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("the record with no start after a start: %v, want it gone", err)
-				}
-				return
+			if st, ok := listed(t, s, "z2z2"); !ok || !errors.Is(st.Unreadable, record.ErrNoStart) {
+				t.Errorf("List() has z2z2 %v, as %+v, want it unreadable, with no start this terrace knows", ok, st)
 			}
+		})
+	}
+}
+
+// 10.3.3: a record with no start this terrace knows, its lease free, goes
+// once its folder is past keeping.
+func TestARecordWithNoStartGoesPastKeeping(t *testing.T) {
+	for _, tt := range noStarts {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openDrawing(t, newClock(), "k7f2")
+			dir := noStart(t, s, tt.events)
+			aged(t, dir, 31*24*time.Hour)
+
+			startRun(t, s, apply(api))
+
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the record with no start, past keeping, after a start: %v, want it gone", err)
+			}
+		})
+	}
+}
+
+// A record with no start this terrace knows whose lease a process holds is
+// kept, however old, and holds every unit.
+func TestARecordWithNoStartHoldsEveryUnitWhileItsLeaseIsHeld(t *testing.T) {
+	for _, tt := range noStarts {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openDrawing(t, newClock(), "k7f2")
+			dir := noStart(t, s, tt.events)
+			holdLease(t, dir)
+			aged(t, dir, 31*24*time.Hour)
+
+			_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+
 			overlap, ok := errors.AsType[*record.OverlapError](err)
 			if !ok || overlap.Run.Code != "z2z2" || !errors.Is(overlap.Run.Unreadable, record.ErrNoStart) {
 				t.Errorf("Start() error = %v, want an overlap naming z2z2, with no start this terrace knows", err)
 			}
-			if _, err := os.Stat(half); err != nil {
+			if _, err := os.Stat(dir); err != nil {
 				t.Errorf("the record with no start, its lease held, after a start: %v, want it kept", err)
 			}
 		})
 	}
 }
 
-// A sweep deletes the temporary copies of a run's state file a writer that
-// died mid-write left.
-func TestASweepDropsATornCheckpointsLitter(t *testing.T) {
+// making is the folder of a run a start is still making, as code.
+func making(t *testing.T, s *record.Store, code string) string {
+	t.Helper()
+	dir := filepath.Join(s.Dir(), "runs", ".making-"+code)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// No reader sees a run its start is still making: no list holds it, no
+// handle reaches it, it's in no start's way, and its code is no new run's.
+func TestNoReaderSeesARunBeingMade(t *testing.T) {
+	s := openDrawing(t, newClock(), "k7f2", "b6m3")
+	holdLease(t, making(t, s, "k7f2"))
+
+	run := startRun(t, s, apply(api))
+
+	if run.Code() != "b6m3" {
+		t.Errorf("Start() gave code %s, want b6m3, k7f2 being made", run.Code())
+	}
+	if got := codesOf(t, s); !slices.Equal(got, []seam.Code{"b6m3"}) {
+		t.Errorf("List() = %v, want b6m3 alone", got)
+	}
+	if _, err := s.Run("k7f2"); !isNotFound(err) {
+		t.Errorf("Run(k7f2) error = %v, want a *NotFoundError", err)
+	}
+}
+
+func isNotFound(err error) bool {
+	_, ok := errors.AsType[*record.NotFoundError](err)
+	return ok
+}
+
+// A start that died before its run was made leaves its folder, which a
+// sweep deletes once it's past a minute old and its lease is free.
+func TestASweepDropsTheFolderOfAStartThatDied(t *testing.T) {
 	s := openStore(t, newClock())
+	dir := making(t, s, "z2z2")
+	aged(t, dir, 2*time.Minute)
+
+	startRun(t, s, apply(api))
+
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the dead start's folder after a sweep: %v, want it gone", err)
+	}
+}
+
+// A sweep leaves a folder being made while its lease is held, or for its
+// first minute.
+func TestASweepLeavesAFolderBeingMade(t *testing.T) {
+	tests := []struct {
+		name    string
+		arrange func(t *testing.T, dir string)
+	}{
+		{"its lease held", func(t *testing.T, dir string) {
+			t.Helper()
+			holdLease(t, dir)
+			aged(t, dir, 2*time.Minute)
+		}},
+		{"under a minute old", func(t *testing.T, dir string) {
+			t.Helper()
+			aged(t, dir, 30*time.Second)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openStore(t, newClock())
+			dir := making(t, s, "z2z2")
+			tt.arrange(t, dir)
+
+			startRun(t, s, apply(api))
+
+			if _, err := os.Stat(dir); err != nil {
+				t.Errorf("the folder being made after a sweep: %v, want it kept", err)
+			}
+		})
+	}
+}
+
+// A list alongside starts never sees a run half made, nor makes a start
+// fail by probing its lease.
+func TestAListAlongsideStartsSeesNoRunHalfMade(t *testing.T) {
+	s := openStore(t, newClock())
+	ctx, stop := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for ctx.Err() == nil {
+			runs, err := s.List(ctx)
+			if err != nil && ctx.Err() == nil {
+				t.Errorf("List() alongside starts error = %v", err)
+				return
+			}
+			for _, r := range runs {
+				if r.Unreadable != nil {
+					t.Errorf("List() alongside starts has %s unreadable for %v, want no run half made", r.Code, r.Unreadable)
+					return
+				}
+			}
+		}
+	})
+
+	for range 60 {
+		_, lease, err := s.Start(t.Context(), plan(api), record.Facts{})
+		if err != nil {
+			t.Errorf("Start() alongside a list error = %v", err)
+			break
+		}
+		_ = lease.Close()
+	}
+	stop()
+	wg.Wait()
+}
+
+// One run a sweep can't tidy never stops a start: it's kept as it stands,
+// for the next sweep to try again.
+func TestARunASweepCantTidyNeverStopsAStart(t *testing.T) {
+	tests := []struct {
+		name  string
+		spoil func(t *testing.T, run *record.Run)
+		age   time.Duration
+	}{
+		{"its plan files can't go", func(t *testing.T, run *record.Run) {
+			t.Helper()
+			stuckPlan(t, run, api)
+		}, 0},
+		{"past keeping, its folder can't go", func(t *testing.T, run *record.Run) {
+			t.Helper()
+			asUser(t)
+			if err := os.Chmod(run.Dir(), 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(run.Dir(), 0o700) })
+		}, 31 * 24 * time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clk := newClock()
+			s := openStore(t, clk)
+			run := startRun(t, s, apply(api))
+			appendAll(t, run, finished(seam.StateDone))
+			tt.spoil(t, run)
+			clk.advance(tt.age)
+
+			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+			if err != nil {
+				t.Fatalf("Start() error = %v, want it to start", err)
+			}
+			_ = lease.Close()
+
+			if st, ok := listed(t, s, run.Code()); !ok || st.State != seam.StateDone {
+				t.Errorf("List() has %s %v, as %s, want it kept as it stands, done", run.Code(), ok, st.State)
+			}
+		})
+	}
+}
+
+// A sweep deletes the temporary copies of a run's state file a writer that
+// died mid-write left, whatever the state folder is called.
+func TestASweepDropsATornCheckpointsLitter(t *testing.T) {
+	s := openStoreIn(t, filepath.Join(t.TempDir(), "state[1]"), newClock())
 	run := startRun(t, s, apply(api))
 	litter := filepath.Join(run.Dir(), ".state.jsonl-123456")
 	if err := os.WriteFile(litter, []byte(`{"v":2,"end":`), 0o600); err != nil {

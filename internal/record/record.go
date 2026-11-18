@@ -25,6 +25,7 @@ import (
 //
 //	lock                 the repo's lock, held while a run starts or an offer is taken
 //	identity             the repo's identity, in full
+//	runs/.making-<code>/ a run's folder while its start writes it, out of readers' sight
 //	runs/<code>/
 //	  events.jsonl       the run's events, a line each
 //	  state.jsonl        the events its state folds from, and the length of events.jsonl they cover
@@ -44,6 +45,9 @@ const (
 	factsFile    = "facts.json"
 	plansDir     = "plans"
 	planJSONDir  = "plan-json"
+	// makingPrefix begins the name of a run's folder while its start writes
+	// it: a dot folder, which no reader reads.
+	makingPrefix = ".making-"
 )
 
 const (
@@ -51,6 +55,15 @@ const (
 	fileMode fs.FileMode = 0o600
 	// retention is how long a run's record is kept after it starts (10.3.3).
 	retention = 30 * 24 * time.Hour
+	// makingLeft is how long a folder a start was making is left before a
+	// sweep deletes it, its lease free: the start that made it died.
+	makingLeft = time.Minute
+	// deniedHold is how long a run closed to this user, its record
+	// unreadable and its lease unprobeable, holds its units after its folder
+	// last changed: longer than a plan lasts in a tier that sets no expiry,
+	// with a long apply after it. Past it, such a run, most likely one sudo
+	// left, holds nothing.
+	deniedHold = 24 * time.Hour
 	// slugLength caps the readable part of a repo's folder name.
 	slugLength = 48
 )
@@ -237,14 +250,14 @@ func openFile(path string, flag int) (*os.File, error) {
 	return f, nil
 }
 
-// tempPattern is the pattern of the names of the temporary files writeFile
-// writes the file name through.
-func tempPattern(name string) string { return "." + name + "-*" }
+// tempPrefix begins the names of the temporary files writeFile writes the
+// file name through.
+func tempPrefix(name string) string { return "." + name + "-" }
 
 // writeFile writes data to path whole and on disk, readable by the user
 // alone: a reader sees the old file or the new, never part of one.
 func writeFile(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), tempPattern(filepath.Base(path)))
+	f, err := os.CreateTemp(filepath.Dir(path), tempPrefix(filepath.Base(path))+"*")
 	if err != nil {
 		return err
 	}

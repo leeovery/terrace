@@ -51,7 +51,7 @@ func (r *Run) Follow(ctx context.Context) iter.Seq2[Followed, error] {
 func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) error {
 	f, err := os.Open(r.path(eventsFile))
 	if err != nil {
-		return r.notFound(err)
+		return r.failed(err)
 	}
 	defer func() { _ = f.Close() }() // read only
 	tick := time.NewTicker(pollEvery)
@@ -64,7 +64,7 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 	for polls := 0; ; polls++ {
 		b, err := readFrom(f, read)
 		if err != nil {
-			return err
+			return r.failed(err)
 		}
 		entries, n, err := readLines(b)
 		read += int64(n)
@@ -75,7 +75,7 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 			}
 		}
 		if err != nil {
-			return err
+			return r.failed(err)
 		}
 		if !caughtUp {
 			caughtUp = true
@@ -84,9 +84,7 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 			}
 		}
 		if st.Live() && polls%livenessPolls == 0 {
-			if err := r.settleIfStale(ctx, st); err != nil {
-				return err
-			}
+			r.settleIfStale(ctx, st)
 		}
 		select {
 		case <-ctx.Done():
@@ -96,17 +94,12 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 	}
 }
 
-// settleIfStale brings the live run in st up to date where its process has
-// gone or its question has lapsed, so the follower sees the close or the
-// expiry. One recorded is enough, whatever failed after it.
-func (r *Run) settleIfStale(ctx context.Context, st RunState) error {
-	stale, err := r.stale(st)
-	if err != nil || !stale {
-		return err
+// settleIfStale brings the live run in st up to date where its question has
+// lapsed or its process has gone, so the follower sees the expiry or the
+// close. A lease that can't be probed is taken as held, and what can't be
+// settled now, the next tick tries again: none of it stops the follower.
+func (r *Run) settleIfStale(ctx context.Context, st RunState) {
+	if gone, _ := r.gone(st); gone || st.lapsed(r.store.now()) {
+		_, _ = r.settle(ctx) // tried again at the next tick, as above
 	}
-	_, err = r.settle(ctx)
-	if recorded(err) {
-		return nil
-	}
-	return err
 }

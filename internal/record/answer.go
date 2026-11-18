@@ -78,9 +78,11 @@ func (r *Run) Cancel(ctx context.Context, by seam.By, via seam.Via) (RunState, e
 	return r.land(ctx, answer{kind: answerKindCancel, by: by, via: via})
 }
 
-// Expire ends a run whose plan has expired while it asked question q
-// (4.4.4). The run's process calls it when its plan expires; an answer that
-// lands after the expiry records it first.
+// Expire ends a run whose plan has expired while it asked question q, or
+// held its click (4.4.4, 4.4.7). The run's process calls it when its plan
+// expires; whoever looks at the run after the expiry records it first, so
+// where q is already recorded expired, Expire is the run as it stands, with
+// no error.
 func (r *Run) Expire(ctx context.Context, q seam.Question) (RunState, error) {
 	return r.land(ctx, answer{kind: answerKindExpire, q: q})
 }
@@ -107,21 +109,24 @@ func answerer(by seam.By, via seam.Via) error {
 // its lock (4.4.8): the first answer wins, and a later one is told what
 // happened. A run whose process has gone is closed first, and a question
 // past its plan's expiry has expired, whoever looks first, so both land
-// before the answer is checked. Where either is recorded but what follows
-// fails, its *RecordedError comes back beside the answer's own outcome,
-// never in place of it.
+// before the answer is checked, and again before it's recorded, as checking
+// an offer takes a while. Where either is recorded but what follows fails,
+// its *RecordedError comes back beside the answer's own outcome, never in
+// place of it.
 func (r *Run) land(ctx context.Context, a answer) (RunState, error) {
 	return r.transact(ctx, func(t *tx) error {
 		var after aftermath
-		expired, err := t.settle(&after)
-		if err != nil {
+		if err := t.settle(&after); err != nil {
 			return err
 		}
-		if a.kind == answerKindExpire && !expired.IsZero() && a.q == expired {
-			return after.err()
-		}
 		ev, err := r.check(ctx, a, t.v.st)
-		if err == nil {
+		if err == nil && t.v.st.lapsed(r.store.now()) {
+			if err := t.settle(&after); err != nil {
+				return errors.Join(err, after.err())
+			}
+			ev, err = a.decide(t.v.st)
+		}
+		if err == nil && ev != nil {
 			_, err = t.record(ev)
 		}
 		return errors.Join(err, after.err())
@@ -140,8 +145,9 @@ func (r *Run) check(ctx context.Context, a answer, st RunState) (seam.Event, err
 	return ev, nil
 }
 
-// decide is what a lands as on a run in st, or a *NotWaitingError where the
-// run's state refuses it.
+// decide is what a lands as on a run in st, nil where it's landed already,
+// as an expiry may have, or a *NotWaitingError where the run's state
+// refuses it.
 func (a answer) decide(st RunState) (seam.Event, error) {
 	asked := !a.q.IsZero() && a.q == st.Question
 	switch a.kind {
@@ -156,6 +162,9 @@ func (a answer) decide(st RunState) (seam.Event, error) {
 	case answerKindExpire:
 		if asked && st.State.Asking() {
 			return seam.Answered{Question: a.q, Answer: seam.AnswerExpired}, nil
+		}
+		if answered := st.AnswerTo(a.q); answered != nil && answered.Answered.Answer == seam.AnswerExpired {
+			return nil, nil
 		}
 	case answerKindCancel:
 		if st.Live() && st.State != seam.StateCancelling {

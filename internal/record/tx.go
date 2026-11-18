@@ -34,7 +34,7 @@ func (r *Run) transact(ctx context.Context, fn func(*tx) error) (RunState, error
 func (r *Run) locked(ctx context.Context, flag int, fn func(*tx) error) (t *tx, err error) {
 	j, err := openJournal(ctx, r.path(eventsFile), flag)
 	if err != nil {
-		return nil, r.notFound(err)
+		return nil, r.failed(err)
 	}
 	defer func() { err = errors.Join(err, j.close()) }()
 	if j.pruned() {
@@ -89,7 +89,7 @@ func (r *Run) catchUp(j *journal) (view, error) {
 func (r *Run) readOn(j *journal, v view) (view, error) {
 	v, err := readOn(j.f, v)
 	if err != nil {
-		return view{}, &UnreadableError{Code: r.code, Err: err}
+		return view{}, r.unreadable(err)
 	}
 	return v, nil
 }
@@ -193,7 +193,7 @@ func checkedElsewhere(t seam.Type) bool {
 	case seam.TypeUnitStarted, seam.TypeUnitOutput, seam.TypeUnitPlanned, seam.TypeUnitApplied,
 		seam.TypeUnitFailed, seam.TypeUnitSkipped, seam.TypeUnitExcluded, seam.TypeProgress,
 		seam.TypeSummary, seam.TypeNoteAttached, seam.TypeApprovalWaiting, seam.TypeApplyStarted,
-		seam.TypeSignInStarted, seam.TypeRoundFinished, seam.TypeRunFinished:
+		seam.TypeClickHeld, seam.TypeSignInStarted, seam.TypeRoundFinished, seam.TypeRunFinished:
 		return false
 	}
 	return true
@@ -217,33 +217,30 @@ func (a aftermath) err() error { return errors.Join(a...) }
 
 // settle brings the run up to date before anything else is recorded on it,
 // whoever looks first: a run whose process has gone is closed as failed
-// (4.6.6), and a question past its plan's expiry has expired (4.4.4). It's
-// the question it expired, zero where it expired none.
-func (t *tx) settle(after *aftermath) (seam.Question, error) {
+// (4.6.6), and a question past its plan's expiry has expired (4.4.4).
+func (t *tx) settle(after *aftermath) error {
 	if err := after.take(t.closeIfDead()); err != nil {
-		return seam.Question{}, err
+		return err
 	}
 	st := t.v.st
 	if !st.lapsed(t.run.store.now()) {
-		return seam.Question{}, nil
+		return nil
 	}
 	_, err := t.record(seam.Answered{Question: st.Question, Answer: seam.AnswerExpired})
-	if err := after.take(err); err != nil {
-		return seam.Question{}, err
-	}
-	return st.Question, nil
+	return after.take(err)
 }
 
+// closeIfDead closes the live run as failed where its process has gone. A
+// lease that can't be probed is taken as held, so nothing is closed.
 func (t *tx) closeIfDead() error {
 	st := t.v.st
 	if !st.Live() {
 		return nil
 	}
-	gone, err := t.run.gone(st)
-	if err != nil || !gone {
-		return err
+	if gone, _ := t.run.gone(st); !gone {
+		return nil
 	}
-	_, err = t.record(seam.RunFinished{
+	_, err := t.record(seam.RunFinished{
 		End:          seam.StateFailed,
 		Round:        st.Round,
 		Rounds:       st.Rounds,

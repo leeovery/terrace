@@ -160,14 +160,32 @@ func UnmarshalEntry(b []byte) (Entry, error) {
 	if err := json.Unmarshal(b, &l, codec); err != nil {
 		return Entry{}, fmt.Errorf("decode entry: %w", err)
 	}
+	t, err := lineType(l.Type)
+	if err != nil {
+		return Entry{}, err
+	}
 	if l.Time.IsZero() {
 		return Entry{}, fmt.Errorf("decode entry: %w", ErrNoTime)
 	}
-	ev, err := decodePayload(Type(l.Type), l.Payload)
+	ev, err := decodePayload(t, l.Payload)
 	if err != nil {
 		return Entry{}, err
 	}
 	return Entry{Time: l.Time, Event: ev}, nil
+}
+
+// lineType is a line's event type, refusing none with ErrUnknownValue, and
+// one this terrace doesn't know with ErrUnknownType, before anything else in
+// the line is judged.
+func lineType(s string) (Type, error) {
+	if s == "" {
+		return "", fmt.Errorf("decode entry: no event type: %w", ErrUnknownValue)
+	}
+	t, err := ParseType(s)
+	if err != nil {
+		return "", fmt.Errorf("decode entry: %q: %w", s, ErrUnknownType)
+	}
+	return t, nil
 }
 
 func decodePayload(t Type, b jsontext.Value) (Event, error) {
@@ -200,6 +218,8 @@ func decodePayload(t Type, b jsontext.Value) (Event, error) {
 		return decode[ApplyStarted](b)
 	case TypeAnswered:
 		return decode[Answered](b)
+	case TypeClickHeld:
+		return decode[ClickHeld](b)
 	case TypeCancelRequested:
 		return decode[CancelRequested](b)
 	case TypeSignInStarted:
@@ -210,9 +230,6 @@ func decodePayload(t Type, b jsontext.Value) (Event, error) {
 		return decode[RoundFinished](b)
 	case TypeRunFinished:
 		return decode[RunFinished](b)
-	}
-	if t == "" {
-		return nil, fmt.Errorf("decode entry: no event type: %w", ErrUnknownValue)
 	}
 	return nil, fmt.Errorf("decode entry: %q: %w", t, ErrUnknownType)
 }
@@ -237,8 +254,11 @@ func decode[E Event](b jsontext.Value) (Event, error) {
 // check refuses an event whose fields don't fit together, which the codec,
 // reading each field alone, can't see.
 func check(e Event) error {
-	if a, ok := e.(Answered); ok {
-		return a.check()
+	switch e := e.(type) {
+	case Answered:
+		return e.check()
+	case ClickHeld:
+		return e.check()
 	}
 	return nil
 }

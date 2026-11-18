@@ -11,8 +11,9 @@ import "time"
 type Type string
 
 // The events, by the names the output seam gives them; CancelRequested, which
-// a cancel lands as; and ApplyStarted, a round's apply begun with no question
-// asked.
+// a cancel lands as; ApplyStarted, a round's apply begun with no question
+// asked, or begun once a held click is let go; and ClickHeld, a click held
+// for a login.
 const (
 	TypeRunStarted      Type = "RunStarted"
 	TypeUnitStarted     Type = "UnitStarted"
@@ -28,6 +29,7 @@ const (
 	TypeApprovalWaiting Type = "ApprovalWaiting"
 	TypeApplyStarted    Type = "ApplyStarted"
 	TypeAnswered        Type = "Answered"
+	TypeClickHeld       Type = "ClickHeld"
 	TypeCancelRequested Type = "CancelRequested"
 	TypeSignInStarted   Type = "SignInStarted"
 	TypeSignedIn        Type = "SignedIn"
@@ -40,8 +42,8 @@ func Types() []Type {
 	return []Type{
 		TypeRunStarted, TypeUnitStarted, TypeUnitOutput, TypeUnitPlanned, TypeUnitApplied,
 		TypeUnitFailed, TypeUnitSkipped, TypeUnitExcluded, TypeProgress, TypeSummary,
-		TypeNoteAttached, TypeApprovalWaiting, TypeApplyStarted, TypeAnswered, TypeCancelRequested,
-		TypeSignInStarted, TypeSignedIn, TypeRoundFinished, TypeRunFinished,
+		TypeNoteAttached, TypeApprovalWaiting, TypeApplyStarted, TypeAnswered, TypeClickHeld,
+		TypeCancelRequested, TypeSignInStarted, TypeSignedIn, TypeRoundFinished, TypeRunFinished,
 	}
 }
 

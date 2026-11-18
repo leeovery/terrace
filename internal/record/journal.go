@@ -220,10 +220,20 @@ func leadingType(b []byte) (seam.Type, bool) {
 	return seam.Type(tok.String()), true
 }
 
-// notFound translates an events file gone missing into the run's absence.
-func (r *Run) notFound(err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
+// failed is err, which stopped the run's record being opened or read: a
+// *NotFoundError where the record is gone, ctx's error where the wait for
+// its lock ended, and an *UnreadableError otherwise.
+func (r *Run) failed(err error) error {
+	switch {
+	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	case errors.Is(err, fs.ErrNotExist):
 		return &NotFoundError{Code: r.code}
 	}
-	return err
+	return r.unreadable(err)
+}
+
+// unreadable is err as why the run's record can't be read.
+func (r *Run) unreadable(err error) *UnreadableError {
+	return &UnreadableError{Code: r.code, Dir: r.path(), Err: err}
 }

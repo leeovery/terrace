@@ -148,6 +148,9 @@ func sampleEntries() []seam.Entry {
 		{Time: at(8), Event: seam.Answered{
 			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt,
 		}},
+		{Time: at(8), Event: seam.ClickHeld{
+			Question: seam.Question{Round: 1, Seq: 1}, Login: "aws sso login --profile acme-prod",
+		}},
 		{Time: at(15), Event: seam.CancelRequested{By: seam.ByAgent, Via: seam.ViaTerminal}},
 		{Time: at(8), Event: seam.SignInStarted{User: "acme-prod-delete", Deletes: deletes, CodeExpiresAt: at(18)}},
 		{Time: at(9), Event: seam.SignedIn{User: "acme-prod-delete"}},
@@ -305,6 +308,10 @@ func TestUnmarshalEntryRefusesWhatItDoesntKnow(t *testing.T) {
 		unknownType bool
 	}{
 		{"an unknown event type", `{"type":"RunDeployed","time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownType, true},
+		{"an unknown event type with no time", `{"type":"RunDeployed","payload":{}}`, seam.ErrUnknownType, true},
+		{"a click held with no login",
+			`{"type":"ClickHeld","time":"2026-11-17T14:02:00Z","payload":{"question":{"round":1,"seq":1}}}`,
+			seam.ErrNothingHeld, false},
 		{"no event type", `{"time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownValue, false},
 		{"an unknown phase", `{"type":"Progress","time":"2026-11-17T14:02:00Z","payload":{"phase":"refresh"}}`, seam.ErrUnknownValue, false},
 		{"an unknown verb", `{"type":"RunStarted","time":"2026-11-17T14:02:00Z","payload":{"verb":"deploy"}}`, config.ErrUnknownVerb, false},
@@ -346,6 +353,8 @@ func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
 		{"an expiry by someone", seam.Answered{
 			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerExpired, By: seam.ByYou, Via: seam.ViaTerminal,
 		}},
+		{"a click held on no question", seam.ClickHeld{Login: "aws sso login --profile acme-prod"}},
+		{"a click held with no login", seam.ClickHeld{Question: seam.Question{Round: 1, Seq: 1}}},
 		{"an unknown verb", seam.RunStarted{
 			Code: "k7f2", Verb: "deploy", Target: path("acme-prod"), By: seam.ByYou,
 			Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
@@ -368,55 +377,91 @@ func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
 	}
 }
 
-// The codec keeps a duration within MaxDuration either way: the encoder
-// writes the longest, which reads back whole, and refuses one past it,
-// which the decoder refuses too.
-func TestTheCodecKeepsDurationsWithinMaxDuration(t *testing.T) {
+func applied(d time.Duration) seam.Entry {
+	return seam.Entry{Time: planned, Event: seam.UnitApplied{Unit: path("ops/sns"), Duration: d}}
+}
+
+// The encoder writes a duration within MaxDuration, either way, and it reads
+// back within it.
+func TestTheCodecKeepsADurationWithinMaxDuration(t *testing.T) {
 	for _, d := range []time.Duration{seam.MaxDuration, -seam.MaxDuration, seam.MaxDuration - 1} {
-		b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.UnitApplied{Unit: path("ops/sns"), Duration: d}})
-		if err != nil {
-			t.Fatalf("MarshalEntry() of %v error = %v, want it kept", d, err)
-		}
-		e, err := seam.UnmarshalEntry(b)
-		if err != nil || e.Event.(seam.UnitApplied).Duration.Abs() > seam.MaxDuration {
-			t.Errorf("UnmarshalEntry(%s) = %+v, %v, want it within MaxDuration", b, e, err)
-		}
-	}
-	for _, d := range []time.Duration{seam.MaxDuration + 1, -seam.MaxDuration - 1, math.MaxInt64 - 1} {
-		if b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.UnitApplied{Unit: path("ops/sns"), Duration: d}}); err == nil {
-			t.Errorf("MarshalEntry() of %v = %s, want it refused", d, b)
-		}
-	}
-	for _, s := range []string{"1e300", "3155760000.000001", "-3155760000.000001"} {
-		line := `{"type":"UnitApplied","time":"2026-11-17T14:02:00Z","payload":{"unit":"ops/sns","duration":` + s + `}}`
-		if _, err := seam.UnmarshalEntry([]byte(line)); err == nil {
-			t.Errorf("UnmarshalEntry(%s) error = nil, want the duration refused", line)
-		}
+		t.Run(d.String(), func(t *testing.T) {
+			b, err := seam.MarshalEntry(applied(d))
+			if err != nil {
+				t.Fatalf("MarshalEntry() of %v error = %v, want it kept", d, err)
+			}
+			e, err := seam.UnmarshalEntry(b)
+			if err != nil || e.Event.(seam.UnitApplied).Duration.Abs() > seam.MaxDuration {
+				t.Errorf("UnmarshalEntry(%s) = %+v, %v, want it within MaxDuration", b, e, err)
+			}
+		})
 	}
 }
 
-// An entry has a time, which reads back: the encoder refuses one with none,
-// or one past what RFC 3339 writes, and the decoder one with none.
-func TestAnEntryHasATimeThatReadsBack(t *testing.T) {
-	for _, at := range []time.Time{{}, time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)} {
-		if b, err := seam.MarshalEntry(seam.Entry{Time: at, Event: seam.NoteAttached{Text: "when"}}); err == nil {
-			t.Errorf("MarshalEntry() at %v = %s, want it refused", at, b)
-		}
+// The encoder refuses a duration past MaxDuration, either way.
+func TestTheEncoderRefusesADurationPastMaxDuration(t *testing.T) {
+	for _, d := range []time.Duration{seam.MaxDuration + 1, -seam.MaxDuration - 1, math.MaxInt64 - 1} {
+		t.Run(d.String(), func(t *testing.T) {
+			if b, err := seam.MarshalEntry(applied(d)); err == nil {
+				t.Errorf("MarshalEntry() of %v = %s, want it refused", d, b)
+			}
+		})
 	}
-	for _, line := range []string{
-		`{"type":"NoteAttached","payload":{"text":"when"}}`,
-		`{"type":"NoteAttached","time":"0001-01-01T00:00:00Z","payload":{"text":"when"}}`,
-	} {
-		if _, err := seam.UnmarshalEntry([]byte(line)); !errors.Is(err, seam.ErrNoTime) {
-			t.Errorf("UnmarshalEntry(%s) error = %v, want ErrNoTime", line, err)
-		}
+}
+
+// The decoder refuses a duration past MaxDuration, either way.
+func TestTheDecoderRefusesADurationPastMaxDuration(t *testing.T) {
+	for _, s := range []string{"1e300", "3155760000.000001", "-3155760000.000001"} {
+		t.Run(s, func(t *testing.T) {
+			line := `{"type":"UnitApplied","time":"2026-11-17T14:02:00Z","payload":{"unit":"ops/sns","duration":` + s + `}}`
+			if _, err := seam.UnmarshalEntry([]byte(line)); err == nil {
+				t.Errorf("UnmarshalEntry(%s) error = nil, want the duration refused", line)
+			}
+		})
+	}
+}
+
+// The encoder refuses an entry with no time, or one past what RFC 3339
+// writes, as neither reads back.
+func TestTheEncoderRefusesATimeThatWouldntReadBack(t *testing.T) {
+	tests := []struct {
+		name string
+		at   time.Time
+	}{
+		{"none", time.Time{}},
+		{"in the year 10000", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if b, err := seam.MarshalEntry(seam.Entry{Time: tt.at, Event: seam.NoteAttached{Text: "when"}}); err == nil {
+				t.Errorf("MarshalEntry() at %v = %s, want it refused", tt.at, b)
+			}
+		})
+	}
+}
+
+// The decoder refuses an entry of a known type with no time.
+func TestTheDecoderRefusesAnEntryWithNoTime(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+	}{
+		{"missing", `{"type":"NoteAttached","payload":{"text":"when"}}`},
+		{"zero", `{"type":"NoteAttached","time":"0001-01-01T00:00:00Z","payload":{"text":"when"}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := seam.UnmarshalEntry([]byte(tt.line)); !errors.Is(err, seam.ErrNoTime) {
+				t.Errorf("UnmarshalEntry(%s) error = %v, want ErrNoTime", tt.line, err)
+			}
+		})
 	}
 }
 
 // EncodeEntry gives the entry as a reader reads it back: in UTC, with no
 // monotonic reading, as the writer and its readers must agree.
 func TestEncodeEntryGivesTheEntryAsItReadsBack(t *testing.T) {
-	at := time.Now().In(time.FixedZone("CET", 3600))
+	at := time.Now()
 
 	b, back, err := seam.EncodeEntry(seam.Entry{Time: at, Event: seam.NoteAttached{Text: "when"}})
 	if err != nil {

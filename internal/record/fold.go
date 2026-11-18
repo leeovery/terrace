@@ -32,7 +32,7 @@ type RunState struct {
 	OfferTaken bool
 	// Summary is the latest round's, nil before one is planned. Every state
 	// the run hands out shares it, as a large plan's is large: it's read
-	// only, never changed, by the run or by its caller.
+	// only, and callers must never change it.
 	Summary *seam.Summary
 	// Question is the latest question the run asked, zero before it asks.
 	Question seam.Question
@@ -42,19 +42,28 @@ type RunState struct {
 	// Answers are every answer that landed on the run, in order, each naming
 	// the question it answered.
 	Answers []Answer
+	// Held is the click held for the apply profile's login, nil where none
+	// is. While it's held, the run waits again, its click landed, and holds
+	// and changes its units as an apply does, until its apply starts or its
+	// plan expires (4.4.7).
+	Held *seam.ClickHeld
 	// Cancel is the cancel that landed on the run, nil where none has.
 	Cancel *Cancel
 	Notes  []Note
 	// Finished is the run's close, nil until it's written.
 	Finished *seam.RunFinished
-	// Unreadable is why the run can't be read past the lines the rest of
-	// the state folds from, probed or written to here, nil for a run read
-	// whole: ErrNoStart where its lines hold no start this terrace knows.
-	// Such a run holds its units while its lease is held or can't be
-	// probed: all of them where even its start can't be read.
+	// Unreadable is why the run's record can't be read past the lines the
+	// rest of the state folds from, nil for a record read whole: an
+	// *UnreadableError, wrapping ErrNoStart where its lines hold no start
+	// this terrace knows. Such a run holds its units while its lease is held
+	// or can't be probed: all of them where even its start can't be read.
 	Unreadable error
-	// held is whether an unreadable run's lease is held, or can't be
-	// probed.
+	// Unsettled is why the run couldn't be brought up to date here, nil
+	// where it was: its lease couldn't be probed, so its process is taken as
+	// alive, or its close or expiry couldn't be recorded. A run read whole
+	// holds its units as its state says, whatever this says.
+	Unsettled error
+	// held is whether a run whose record can't be read holds its units.
 	held bool
 }
 
@@ -112,7 +121,9 @@ func transition(e seam.Entry) func(*RunState) {
 	case seam.ApprovalWaiting:
 		return func(s *RunState) { s.ask(ev) }
 	case seam.ApplyStarted, seam.SignedIn:
-		return func(s *RunState) { s.State = s.applyState() }
+		return func(s *RunState) { s.State, s.Held = s.applyState(), nil }
+	case seam.ClickHeld:
+		return func(s *RunState) { s.State, s.Held = seam.StateWaiting, &ev }
 	case seam.Answered:
 		return func(s *RunState) { s.answer(ev, e.Time) }
 	case seam.CancelRequested:
@@ -133,8 +144,8 @@ func transition(e seam.Entry) func(*RunState) {
 func folds(t seam.Type) bool {
 	switch t {
 	case seam.TypeRunStarted, seam.TypeSummary, seam.TypeApprovalWaiting, seam.TypeApplyStarted,
-		seam.TypeAnswered, seam.TypeCancelRequested, seam.TypeSignedIn, seam.TypeRoundFinished,
-		seam.TypeRunFinished, seam.TypeNoteAttached:
+		seam.TypeAnswered, seam.TypeClickHeld, seam.TypeCancelRequested, seam.TypeSignedIn,
+		seam.TypeRoundFinished, seam.TypeRunFinished, seam.TypeNoteAttached:
 		return true
 	case seam.TypeUnitStarted, seam.TypeUnitOutput, seam.TypeUnitPlanned, seam.TypeUnitApplied,
 		seam.TypeUnitFailed, seam.TypeUnitSkipped, seam.TypeUnitExcluded, seam.TypeProgress,
@@ -158,9 +169,11 @@ func (s RunState) takes(e seam.Event) bool {
 	case seam.ApprovalWaiting:
 		return s.State == seam.StatePlanning && ev.Round == s.Round
 	case seam.ApplyStarted:
-		return s.mayApply(ev.Round)
+		return s.mayApply(ev.Round) || s.clickHeld() && ev.Round == s.Round
 	case seam.Answered:
 		return s.answerable(ev)
+	case seam.ClickHeld:
+		return s.applying() && s.Held == nil && s.approved(ev.Question)
 	case seam.CancelRequested:
 		return s.Live() && s.State != seam.StateCancelling
 	case seam.SignInStarted, seam.SignedIn:
@@ -216,6 +229,9 @@ func (s RunState) runs(phase seam.Phase, round int) bool {
 	return s.running()
 }
 
+// readWhole reports whether the run's record was read whole.
+func (s RunState) readWhole() bool { return s.Unreadable == nil }
+
 // Live reports whether the run has started and not ended.
 func (s RunState) Live() bool { return s.State != "" && !s.State.Ended() }
 
@@ -231,20 +247,31 @@ func (s RunState) Holds() bool {
 }
 
 // Changing reports whether the run is changing the units it holds, which
-// refuses a plan of them (4.2.4): applying or destroying them, or cancelling
-// while the round it was applying or destroying runs on. An unreadable run
-// whose start can be read may be changing its units while it holds them.
+// refuses a plan of them (4.2.4): applying or destroying them, holding a
+// click that lets it apply once its login is fixed, or cancelling while the
+// round it was applying or destroying runs on. An unreadable run whose start
+// can be read may be changing its units while it holds them.
 func (s RunState) Changing() bool {
 	if s.Unreadable != nil {
 		return s.held && s.State != ""
 	}
-	return s.Holds() && s.doing().Changing() && (s.Cancel == nil || !s.Cancel.Stopped)
+	return s.Holds() && (s.doing().Changing() || s.clickHeld()) && (s.Cancel == nil || !s.Cancel.Stopped)
 }
 
 // AwaitsApproval reports whether approve acts on the run: it waits for the
-// click, or a plan's offer stands (4.4.6, 4.7.9).
+// click, not holding one already landed, or a plan's offer stands (4.4.6,
+// 4.4.7, 4.7.9).
 func (s RunState) AwaitsApproval() bool {
-	return s.State == seam.StateWaiting || s.State == seam.StatePlanned
+	return s.State == seam.StateWaiting && !s.clickHeld() || s.State == seam.StatePlanned
+}
+
+// clickHeld reports whether the run waits holding a click that landed
+// (4.4.7).
+func (s RunState) clickHeld() bool { return s.State == seam.StateWaiting && s.Held != nil }
+
+// approved reports whether the round's answer is the click on question q.
+func (s RunState) approved(q seam.Question) bool {
+	return s.Answer != nil && s.Answer.Answered.Answer == seam.AnswerApproved && s.Answer.Answered.Question == q
 }
 
 // AnswerTo is the latest answer that landed on question q, nil where none
@@ -279,6 +306,10 @@ func (s RunState) Clone() RunState {
 	if s.Finished != nil {
 		f := s.Finished.Clone()
 		s.Finished = &f
+	}
+	if s.Held != nil {
+		h := *s.Held
+		s.Held = &h
 	}
 	return s
 }
@@ -364,7 +395,7 @@ func (s *RunState) ask(ev seam.ApprovalWaiting) {
 	s.Question = seam.Question{Round: ev.Round, Seq: s.Question.Seq + 1}
 	s.Needs = ev.Needs
 	s.ExpiresAt = ev.ExpiresAt
-	s.Answer = nil
+	s.Answer, s.Held = nil, nil
 	s.State = seam.StateWaiting
 	if s.Verb == config.VerbPlan && !s.OfferTaken {
 		s.State = seam.StatePlanned

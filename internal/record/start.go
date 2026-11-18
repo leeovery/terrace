@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -37,13 +36,9 @@ func (s *Store) Start(ctx context.Context, started seam.RunStarted, facts Facts)
 	if other, ok := Overlap(kept, started.Verb, unitPaths(started.Units)); ok {
 		return nil, nil, &OverlapError{Run: other}
 	}
-	codes, err := s.codes()
+	taken, err := s.taken()
 	if err != nil {
 		return nil, nil, err
-	}
-	taken := make(map[seam.Code]bool, len(codes))
-	for _, c := range codes {
-		taken[c] = true
 	}
 	code, err := s.allocate(taken)
 	if err != nil {
@@ -53,24 +48,15 @@ func (s *Store) Start(ctx context.Context, started seam.RunStarted, facts Facts)
 	return s.create(ctx, started, facts)
 }
 
-// create writes a new run's record: its lease taken first, so no reader that
-// finds its start finds it dead.
+// create writes a new run's record in a dot folder no reader reads, then
+// puts it in place whole, its lease held and its start on disk, so no
+// reader ever sees a run half made. The caller holds the repo's lock, so
+// nothing else is put in place meanwhile.
 func (s *Store) create(ctx context.Context, started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
-	r := s.run(started.Code)
-	if err := os.Mkdir(r.path(), dirMode); err != nil {
-		return nil, nil, fmt.Errorf("start run %s: %w", r.code, err)
-	}
-	err := os.Chmod(r.path(), dirMode)
+	r := &Run{store: s, code: started.Code, folder: makingPrefix + string(started.Code)}
+	lease, err := r.make(ctx, started, facts)
 	if err == nil {
-		err = syncDir(s.path(runsDir))
-	}
-	var lease *Lease
-	if err == nil {
-		lease, err = r.takeLease()
-	}
-	if err == nil {
-		err = r.writeStart(ctx, started, facts)
-		if err != nil {
+		if err = r.place(); err != nil {
 			err = errors.Join(err, lease.Close())
 		}
 	}
@@ -78,6 +64,35 @@ func (s *Store) create(ctx context.Context, started seam.RunStarted, facts Facts
 		return nil, nil, fmt.Errorf("start run %s: %w", r.code, errors.Join(err, os.RemoveAll(r.path())))
 	}
 	return r, lease, nil
+}
+
+// make writes the run's record in its folder: its lease taken first, then
+// its facts and its start, on disk.
+func (r *Run) make(ctx context.Context, started seam.RunStarted, facts Facts) (*Lease, error) {
+	if err := os.Mkdir(r.path(), dirMode); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(r.path(), dirMode); err != nil {
+		return nil, err
+	}
+	lease, err := r.takeLease()
+	if err != nil {
+		return nil, err
+	}
+	if err := r.writeStart(ctx, started, facts); err != nil {
+		return nil, errors.Join(err, lease.Close())
+	}
+	return lease, nil
+}
+
+// place renames the run's folder to its code and puts the rename on disk.
+// Its lease stays held: a lock is the file's, whatever its name.
+func (r *Run) place() error {
+	if err := os.Rename(r.path(), r.store.path(runsDir, string(r.code))); err != nil {
+		return err
+	}
+	r.folder = string(r.code)
+	return syncDir(r.store.path(runsDir))
 }
 
 func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, facts Facts) error {
@@ -96,65 +111,81 @@ func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, facts Fac
 }
 
 // sweep is every kept run as it stands, the runs whose process has gone
-// closed as failed. It deletes the plan files of every ended run, and the
-// records past keeping, never a live one's (10.3.3, 10.3.4), and any a start
-// that died left half made. A run it can't read it goes on past. The caller
-// holds the repo's lock, so no start is under way.
+// closed as failed. It deletes the plan files of every ended run, the
+// records past keeping, never a live one's (10.3.3, 10.3.4), and the folders
+// of starts that died before their run was made. A run it can't tidy, it
+// keeps as it stands, for the next sweep, and one deleted by hand as it's
+// read it passes over: one run never stops a start. The caller holds the
+// repo's lock, so no start is under way.
 func (s *Store) sweep(ctx context.Context) ([]RunState, error) {
+	s.dropMaking()
 	codes, err := s.codes()
 	if err != nil {
 		return nil, err
 	}
 	var kept []RunState
 	for _, code := range codes {
-		st, keep, err := s.sweepRun(ctx, s.run(code))
-		if err != nil {
+		r := s.run(code)
+		st, err := r.standing(ctx)
+		switch {
+		case isNotFound(err):
+			continue
+		case err != nil:
 			return nil, err
 		}
-		if keep {
+		if r.tidy(ctx, st) {
 			kept = append(kept, st)
 		}
 	}
 	return kept, nil
 }
 
-// sweepRun is r as it stands, and whether it's kept. A record a start left
-// half made goes, unless a process holds its lease. One that holds nothing,
-// ended or unreadable with its lease free, goes once it's past keeping, an
-// ended run by its start and an unreadable one by its folder's last change,
-// which dropping its plan files makes, so they go after; until then it
-// keeps no plan files.
-func (s *Store) sweepRun(ctx context.Context, r *Run) (RunState, bool, error) {
-	st, err := r.standing(ctx)
-	switch {
-	case err != nil:
-		return RunState{}, false, err
-	case errors.Is(st.Unreadable, ErrNoStart) && !st.held:
-		return RunState{}, false, r.prune(ctx)
-	case st.Holds() || st.Live() && st.Unreadable == nil:
-		r.dropTemps(ctx)
-		return st, true, nil
-	}
-	since, err := r.since(st)
-	if err != nil {
-		return RunState{}, false, err
-	}
-	if s.now().Sub(since) > retention {
-		return RunState{}, false, r.prune(ctx)
-	}
-	if err := r.dropPlans(); err != nil {
-		return RunState{}, false, fmt.Errorf("drop the plan files of run %s: %w", r.code, err)
+// tidy tidies the run in st, and reports whether it's kept. A run that
+// holds nothing, ended, or unreadable with its lease free, goes once it's
+// past keeping: an ended run by its start, and an unreadable one by its
+// folder's last change, which dropping its plan files makes, so they go
+// after; until then it keeps no plan files. What can't be done is left for
+// the next sweep.
+func (r *Run) tidy(ctx context.Context, st RunState) bool {
+	if !st.Holds() && (!st.Live() || !st.readWhole()) {
+		if since, err := r.since(st); err == nil && r.store.now().Sub(since) > retention && r.prune(ctx) == nil {
+			return false
+		}
+		_ = r.dropPlans() // left for the next sweep, as above
 	}
 	r.dropTemps(ctx)
-	return st, true, nil
+	return true
+}
+
+// dropMaking deletes the folders of starts that died before their run was
+// made: a folder being made whose lease is free, left past makingLeft.
+// They're litter: where one can't go, the next sweep tries again.
+func (s *Store) dropMaking() {
+	entries, err := os.ReadDir(s.path(runsDir))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		code, made := strings.CutPrefix(e.Name(), makingPrefix)
+		if !made || !e.IsDir() {
+			continue
+		}
+		r := &Run{store: s, code: seam.Code(code), folder: e.Name()}
+		info, err := os.Stat(r.path())
+		if err != nil || s.now().Sub(info.ModTime()) <= makingLeft {
+			continue
+		}
+		if held, err := r.leaseHeld(); err == nil && !held {
+			_ = os.RemoveAll(r.path()) // litter, as above
+		}
+	}
 }
 
 // dropTemps deletes the temporary copies of the run's state file that a
 // writer which died mid-write left, under the run's lock, so none is a live
 // writer's. They're litter: where they can't go, the next sweep tries again.
 func (r *Run) dropTemps(ctx context.Context) {
-	pattern := r.path(tempPattern(stateFile))
-	if temps, _ := filepath.Glob(pattern); len(temps) == 0 {
+	if len(r.temps()) == 0 {
 		return
 	}
 	j, err := openJournal(ctx, r.path(eventsFile), 0)
@@ -162,10 +193,24 @@ func (r *Run) dropTemps(ctx context.Context) {
 		return
 	}
 	defer func() { _ = j.close() }() // open for its lock alone
-	temps, _ := filepath.Glob(pattern)
-	for _, temp := range temps {
+	for _, temp := range r.temps() {
 		_ = os.Remove(temp) // litter, as above
 	}
+}
+
+// temps are the paths of the temporary copies of the run's state file.
+func (r *Run) temps() []string {
+	entries, err := os.ReadDir(r.path())
+	if err != nil {
+		return nil
+	}
+	var temps []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), tempPrefix(stateFile)) {
+			temps = append(temps, r.path(e.Name()))
+		}
+	}
+	return temps
 }
 
 // since is when the run that holds nothing is aged from: its start, or, for
@@ -200,15 +245,12 @@ func (r *Run) prune(ctx context.Context) error {
 
 // List is the repo's kept runs, newest first, each as it stands, as State
 // gives it. A run whose record can't be read whole is listed as far as it
-// can be, its Unreadable saying why; one with no start this terrace knows
-// is listed only where a process holds its lease, as it then holds every
-// unit.
+// can be, its Unreadable saying why.
 func (s *Store) List(ctx context.Context) ([]RunState, error) {
 	runs, err := s.states(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	runs = slices.DeleteFunc(runs, func(r RunState) bool { return errors.Is(r.Unreadable, ErrNoStart) && !r.held })
 	slices.SortFunc(runs, func(a, b RunState) int {
 		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {
 			return c
@@ -242,7 +284,23 @@ func (s *Store) states(ctx context.Context, skip seam.Code) ([]RunState, error) 
 	return runs, nil
 }
 
-// codes are the codes of the runs the repo's folder holds.
+// taken is every code a folder in runs/ has: a run's, or one being made.
+func (s *Store) taken() (map[seam.Code]bool, error) {
+	entries, err := os.ReadDir(s.path(runsDir))
+	if err != nil {
+		return nil, err
+	}
+	taken := make(map[seam.Code]bool, len(entries))
+	for _, e := range entries {
+		if code, err := seam.ParseCode(strings.TrimPrefix(e.Name(), makingPrefix)); err == nil {
+			taken[code] = true
+		}
+	}
+	return taken, nil
+}
+
+// codes are the codes of the runs the repo's folder holds, never one being
+// made.
 func (s *Store) codes() ([]seam.Code, error) {
 	entries, err := os.ReadDir(s.path(runsDir))
 	if err != nil {

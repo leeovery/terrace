@@ -155,7 +155,7 @@ func TestTheWritersStateIsWhatItsReadersFold(t *testing.T) {
 	stateDir := t.TempDir()
 	run := startRun(t, openStoreIn(t, stateDir, newClock()), apply(api))
 	plan := summary(1, 1, seam.NeedClick, api)
-	plan.ExpiresAt = time.Now().In(time.FixedZone("CET", 3600)).Add(time.Hour)
+	plan.ExpiresAt = time.Now().Add(time.Hour)
 
 	_, st, err := run.Append(t.Context(), plan)
 	if err != nil {

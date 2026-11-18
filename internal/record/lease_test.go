@@ -293,17 +293,18 @@ func TestTheRunsOwnProcessNeverProbesItsLease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := run.State(t.Context()); err != nil {
-		t.Errorf("State() in the run's own process error = %v, want its lease never probed", err)
+	if st, err := run.State(t.Context()); err != nil || st.Unreadable != nil || st.Unsettled != nil {
+		t.Errorf("State() in the run's own process = unreadable for %v, unsettled for %v, %v, want its lease never probed",
+			st.Unreadable, st.Unsettled, err)
 	}
 
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
 	}
 	st, err := run.State(t.Context())
-	if err != nil || !errors.Is(st.Unreadable, os.ErrPermission) || !st.Holds() {
-		t.Errorf("State() in another process = unreadable for %v, holding %v, %v, want the lease that can't be probed, held",
-			st.Unreadable, st.Holds(), err)
+	if err != nil || !errors.Is(st.Unsettled, os.ErrPermission) || st.Unreadable != nil || !st.Live() || !st.Holds() {
+		t.Errorf("State() in another process = %s, unsettled for %v, unreadable for %v, holding %v, %v, "+
+			"want it live, holding its units, the lease that can't be probed its Unsettled", st.State, st.Unsettled, st.Unreadable, st.Holds(), err)
 	}
 }
 

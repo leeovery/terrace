@@ -3,6 +3,7 @@ package record
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/seam"
@@ -49,6 +50,9 @@ type OverlapError struct {
 }
 
 func (e *OverlapError) Error() string {
+	if e.Run.State == "" {
+		return fmt.Sprintf("run %s may hold these units, as %v", e.Run.Code, e.Run.Unreadable)
+	}
 	return fmt.Sprintf("run %s is %s and holds these units", e.Run.Code, e.Run.State)
 }
 
@@ -107,17 +111,27 @@ func (e *RecordedError) Error() string {
 
 func (e *RecordedError) Unwrap() error { return e.Err }
 
-// UnreadableError is a run whose record holds a line this terrace can't
-// read, most likely one a later terrace wrote: it can't be answered,
-// cancelled or written to here.
+// UnreadableError is a run whose record this terrace can't read: one holding
+// a line it doesn't know, most likely a later terrace's, or one whose files
+// are closed to this user. It can't be answered, cancelled or written to
+// here. Dir is the run's folder.
 type UnreadableError struct {
 	Code seam.Code
+	Dir  string
 	Err  error
 }
 
 func (e *UnreadableError) Error() string {
-	return fmt.Sprintf("run %s's record can't be read: %v", e.Code, e.Err)
+	if e.Denied() {
+		return fmt.Sprintf("run %s's record in %s can't be read, and may belong to another user, "+
+			"such as a run started with sudo: %v", e.Code, e.Dir, e.Err)
+	}
+	return fmt.Sprintf("run %s's record in %s can't be read: %v", e.Code, e.Dir, e.Err)
 }
+
+// Denied reports whether the record is closed to this user, as another
+// user's run is, such as one started with sudo.
+func (e *UnreadableError) Denied() bool { return errors.Is(e.Err, fs.ErrPermission) }
 
 func (e *UnreadableError) Unwrap() error { return e.Err }
 

@@ -38,35 +38,24 @@ func TestRandomCodesAreLetterDigitLetterDigitWithoutLookalikes(t *testing.T) {
 	}
 }
 
-// A code is a letter, a digit, a letter and a digit, in lower case, none of
-// them one read as another (4.1.3).
-func TestParseCodeTakesOnlyTheCodesForm(t *testing.T) {
-	tests := []struct {
-		code string
-		want bool
-	}{
-		{"k7f2", true},
-		{"z9a2", true},
-		{"l7f2", false},
-		{"k1f2", false},
-		{"k7o2", false},
-		{"k7f0", false},
-		{"i7f2", false},
-		{"K7F2", false},
-		{"k7f", false},
-		{"k7f2a", false},
-		{"7kf2", false},
-		{"../a", false},
-		{"", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.code, func(t *testing.T) {
-			code, err := seam.ParseCode(tt.code)
-			if tt.want && (err != nil || code != seam.Code(tt.code)) {
-				t.Errorf("ParseCode(%q) = %q, %v, want it", tt.code, code, err)
+// A code is a letter, a digit, a letter and a digit, in lower case (4.1.3).
+func TestParseCodeTakesACodesForm(t *testing.T) {
+	for _, s := range []string{"k7f2", "z9a2", "a2b3"} {
+		t.Run(s, func(t *testing.T) {
+			if code, err := seam.ParseCode(s); err != nil || code != seam.Code(s) {
+				t.Errorf("ParseCode(%q) = %q, %v, want it", s, code, err)
 			}
-			if !tt.want && !errors.Is(err, seam.ErrUnknownValue) {
-				t.Errorf("ParseCode(%q) error = %v, want ErrUnknownValue", tt.code, err)
+		})
+	}
+}
+
+// A code holds no character read as another, l, o, i, 0 or 1, nor any other
+// form (4.1.3).
+func TestParseCodeRefusesAnyOtherForm(t *testing.T) {
+	for _, s := range []string{"l7f2", "k1f2", "k7o2", "k7f0", "i7f2", "K7F2", "k7f", "k7f2a", "7kf2", "../a", ""} {
+		t.Run(s, func(t *testing.T) {
+			if _, err := seam.ParseCode(s); !errors.Is(err, seam.ErrUnknownValue) {
+				t.Errorf("ParseCode(%q) error = %v, want ErrUnknownValue", s, err)
 			}
 		})
 	}

@@ -491,40 +491,44 @@ func TestExpireAfterTheExpiryRecordsItOnce(t *testing.T) {
 func TestALapsedQuestionIsRecordedExpiredByWhoeverLooks(t *testing.T) {
 	tests := []struct {
 		name string
-		look func(t *testing.T, s *record.Store, lapsed *record.Run) error
+		// look readies a look at s, which is made once lapsed's question
+		// has lapsed.
+		look func(t *testing.T, s *record.Store, lapsed *record.Run) func() error
 	}{
-		{"State", func(t *testing.T, _ *record.Store, lapsed *record.Run) error {
+		{"State", func(t *testing.T, _ *record.Store, lapsed *record.Run) func() error {
 			t.Helper()
-			st, err := lapsed.State(t.Context())
-			if st.State != seam.StateExpired || st.Holds() {
-				t.Errorf("State() = %s, holding %v, want expired, holding nothing", st.State, st.Holds())
+			return func() error {
+				_, err := lapsed.State(t.Context())
+				return err
 			}
-			return err
 		}},
-		{"List", func(t *testing.T, s *record.Store, lapsed *record.Run) error {
+		{"List", func(t *testing.T, s *record.Store, _ *record.Run) func() error {
 			t.Helper()
-			runs, err := s.List(t.Context())
-			if i := slices.IndexFunc(runs, func(r record.RunState) bool { return r.Code == lapsed.Code() }); i < 0 || runs[i].State != seam.StateExpired {
-				t.Errorf("List() = %+v, want %s expired", runs, lapsed.Code())
+			return func() error {
+				_, err := s.List(t.Context())
+				return err
 			}
-			return err
 		}},
-		{"a start over its units", func(t *testing.T, s *record.Store, _ *record.Run) error {
+		{"a start over its units", func(t *testing.T, s *record.Store, _ *record.Run) func() error {
 			t.Helper()
-			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
-			if err == nil {
-				_ = lease.Close()
+			return func() error {
+				_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+				if err == nil {
+					_ = lease.Close()
+				}
+				return err
 			}
-			return err
 		}},
-		{"an offer taken over its units", func(t *testing.T, s *record.Store, _ *record.Run) error {
+		{"an offer taken over its units", func(t *testing.T, s *record.Store, _ *record.Run) func() error {
 			t.Helper()
 			offer := startRun(t, s, plan(api))
 			later, waits := summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick)
 			later.ExpiresAt, waits.ExpiresAt = epoch.Add(3*time.Hour), epoch.Add(3*time.Hour)
 			appendAll(t, offer, later, waits)
-			_, err := offer.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
-			return err
+			return func() error {
+				_, err := offer.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+				return err
+			}
 		}},
 	}
 	for _, tt := range tests {
@@ -532,14 +536,15 @@ func TestALapsedQuestionIsRecordedExpiredByWhoeverLooks(t *testing.T) {
 			clk := newClock()
 			s := openStore(t, clk)
 			lapsed := waitingRun(t, s, seam.NeedClick, api)
+			look := tt.look(t, s, lapsed)
 			clk.advance(2 * time.Hour)
 
-			if err := tt.look(t, s, lapsed); err != nil {
+			if err := look(); err != nil {
 				t.Errorf("error = %v, want none", err)
 			}
 
-			if got := count(t, lapsed, seam.TypeAnswered); got != 1 {
-				t.Errorf("the lapsed run's record holds %d answers, want its expiry", got)
+			if st := folded(t, lapsed); st.State != seam.StateExpired || count(t, lapsed, seam.TypeAnswered) != 1 {
+				t.Errorf("the lapsed run's record folds to %s, %d answers, want its expiry recorded once", st.State, count(t, lapsed, seam.TypeAnswered))
 			}
 		})
 	}
@@ -563,6 +568,98 @@ func TestAFollowerSeesALapsedQuestionExpire(t *testing.T) {
 			t.Errorf("Follow() of a run whose question lapsed gave %v, want %v", got, want)
 		}
 	})
+}
+
+// 4.4.4: Expire on a question already recorded expired, as whoever looked
+// first records it, is the run as it stands, with no error.
+func TestExpireOfAQuestionAlreadyExpiredIsTheRunAsItStands(t *testing.T) {
+	clk := newClock()
+	run := waitingRun(t, openStore(t, clk), seam.NeedClick, api)
+	clk.advance(2 * time.Hour)
+	stateOf(t, run)
+
+	st, err := run.Expire(t.Context(), q1)
+
+	if err != nil || st.State != seam.StateExpired || count(t, run, seam.TypeAnswered) != 1 {
+		t.Errorf("Expire() of a question already expired = %s, %v, %d answers, want it expired, once, with no error",
+			st.State, err, count(t, run, seam.TypeAnswered))
+	}
+}
+
+// 4.4.5: a Yes that would land only once the plan has expired, as one can
+// while the offer's check settles the runs in its way, approves nothing.
+func TestAYesThatWouldLandPastTheExpiryApprovesNothing(t *testing.T) {
+	clk := newClock()
+	s := openStore(t, clk)
+	startRun(t, s, apply(etl))
+	offer := offeredPlan(t, s, api)
+	clk.advance(time.Hour - time.Minute)
+	clk.ticking(time.Minute)
+
+	_, err := offer.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+
+	clk.ticking(0)
+	if refusal := notWaiting(t, err); refusal.Run.State != seam.StateExpired {
+		t.Errorf("Approve() as the plan expires refused a run %s, want it expired", refusal.Run.State)
+	}
+	if st := folded(t, offer); st.State != seam.StateExpired || count(t, offer, seam.TypeAnswered) != 1 {
+		t.Errorf("the offer's record folds to %s, %d answers, want its expiry alone", st.State, count(t, offer, seam.TypeAnswered))
+	}
+}
+
+// 4.6.6: an answer lands on a run whose lease can't be probed, its process
+// taken as alive, so nothing closes the run first.
+func TestAnswersLandOnARunWhoseLeaseCantBeProbed(t *testing.T) {
+	tests := []struct {
+		name   string
+		need   seam.Need
+		before func(t *testing.T, run *record.Run)
+		answer func(t *testing.T, run *record.Run) (record.RunState, error)
+		want   seam.State
+	}{
+		{"Approve", seam.NeedClick, func(*testing.T, *record.Run) {},
+			func(t *testing.T, run *record.Run) (record.RunState, error) {
+				t.Helper()
+				return run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+			}, seam.StateApplying},
+		{"Reject", seam.NeedClick, func(*testing.T, *record.Run) {},
+			func(t *testing.T, run *record.Run) (record.RunState, error) {
+				t.Helper()
+				return run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+			}, seam.StateRejected},
+		{"Cancel", seam.NeedClick, func(*testing.T, *record.Run) {},
+			func(t *testing.T, run *record.Run) (record.RunState, error) {
+				t.Helper()
+				return run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal)
+			}, seam.StateCancelled},
+		{"SignIn", seam.NeedClickAndSignin, func(t *testing.T, run *record.Run) {
+			t.Helper()
+			approve(t, run, q1)
+		}, func(t *testing.T, run *record.Run) (record.RunState, error) {
+			t.Helper()
+			return run.SignIn(t.Context(), "acme-prod-delete")
+		}, seam.StateApplying},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendAll(t, run, summary(1, 1, tt.need, api), asks(1, tt.need))
+			tt.before(t, run)
+			if err := lease.Close(); err != nil {
+				t.Fatal(err)
+			}
+			unprobeable(t, run)
+
+			st, err := tt.answer(t, run)
+
+			if err != nil || st.State != tt.want {
+				t.Errorf("%s() on a run whose lease can't be probed = %s, %v, want %s", tt.name, st.State, err, tt.want)
+			}
+		})
+	}
 }
 
 func TestExpireRefusesARunThatAsksNothing(t *testing.T) {

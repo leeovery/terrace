@@ -20,10 +20,11 @@ var epoch = time.Date(2026, 11, 17, 14, 0, 0, 0, time.UTC)
 // here is the machine the tests' stores run on, as machine.This gives it.
 var here = seam.Host{Name: "build-01", Machine: "3f1e2d4c-5b6a-4798-8a9b-0c1d2e3f4a5b", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"}
 
-// clock is a clock the test moves on by hand.
+// clock is a clock the test moves on by hand, or by each reading of it.
 type clock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu   sync.Mutex
+	now  time.Time
+	tick time.Duration
 }
 
 func newClock() *clock { return &clock{now: epoch} }
@@ -31,7 +32,17 @@ func newClock() *clock { return &clock{now: epoch} }
 func (c *clock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.now
+	now := c.now
+	c.now = c.now.Add(c.tick)
+	return now
+}
+
+// ticking moves c on by d at each reading of it, as time passes while a
+// store works.
+func (c *clock) ticking(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tick = d
 }
 
 func (c *clock) advance(d time.Duration) {
