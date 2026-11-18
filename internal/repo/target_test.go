@@ -34,7 +34,6 @@ func TestTarget(t *testing.T) {
 		{"reads the root from below", prod, "../..", "."},
 		{"reads an absolute path", base, prod, "acme-prod/production"},
 		{"follows a link from outside", base, "into-prod", "acme-prod/production"},
-		{"takes a folder not there yet", root, "acme-prod/staging", "acme-prod/staging"},
 		{"leaves a link's folder on a ..", root, "escape/../infra/acme-prod", "acme-prod"},
 	}
 	for _, tt := range tests {
@@ -51,8 +50,17 @@ func TestTargetRefuses(t *testing.T) {
 	base := tempDir(t)
 	root := filepath.Join(base, "infra")
 	mkdirs(t, root, filepath.Join(base, "elsewhere"), filepath.Join(base, "infra-other"))
-	if err := os.Symlink(filepath.Join(base, "elsewhere"), filepath.Join(root, "escape")); err != nil {
-		t.Fatal(err)
+	file := filepath.Join(root, "acme-prod", "app", "terragrunt.hcl")
+	touch(t, file)
+	for link, dest := range map[string]string{
+		"escape":   filepath.Join(base, "elsewhere"),
+		"dangling": "acme-staging/app",
+		"loop":     "loop",
+		"filelink": file,
+	} {
+		if err := os.Symlink(dest, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := repo.Repo{Root: root}
 
@@ -65,7 +73,15 @@ func TestTargetRefuses(t *testing.T) {
 		{"a sibling sharing the name's start", "../infra-other", repo.ErrOutsideRoot},
 		{"the filesystem's root", "/", repo.ErrOutsideRoot},
 		{"a link leading out", "escape", repo.ErrOutsideRoot},
-		{"a .. after a folder not there", "ghost/../acme-prod", repo.ErrClimbsFromMissing},
+		{"a folder not there", "acme-staging", repo.ErrNotFound},
+		{"a .. after a folder not there", "ghost/../acme-prod", repo.ErrNotFound},
+		{"a link leading nowhere", "dangling", repo.ErrNotFound},
+		{"a path through a link leading nowhere", "dangling/app", repo.ErrNotFound},
+		{"a link that loops", "loop", repo.ErrNotFound},
+		{"a file", "acme-prod/app/terragrunt.hcl", repo.ErrNotFolder},
+		{"a path through a file", "acme-prod/app/terragrunt.hcl/inner", repo.ErrNotFolder},
+		{"a .. after a file", "acme-prod/app/terragrunt.hcl/..", repo.ErrNotFolder},
+		{"a .. after a link to a file", "filelink/..", repo.ErrNotFolder},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -118,7 +134,6 @@ func TestTargetRefusesAnotherWorkTree(t *testing.T) {
 	}{
 		{"the nested work tree's top", ".claude/worktrees/feature", nested},
 		{"a folder in it", ".claude/worktrees/feature/acme-prod/app", nested},
-		{"a folder not there yet in it", ".claude/worktrees/feature/acme-prod/app/new", nested},
 		{"a folder git places in no work tree", "vendored", ""},
 	}
 	for _, tt := range tests {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -20,10 +21,13 @@ var (
 	// ErrNotFolder is returned, wrapped, for a target that's there but isn't
 	// a folder, or that runs through a file.
 	ErrNotFolder = errors.New("not a folder")
+	// ErrNotFound is returned, wrapped, for a target that isn't there, or
+	// that runs through a symlink leading nowhere or round in a loop.
+	ErrNotFound = errors.New("not there")
 )
 
 // TargetError is a target terrace can't take: outside the root, not a
-// folder, or a path that can't be read for certain.
+// folder, or not there.
 type TargetError struct {
 	Target string
 	Root   string
@@ -35,8 +39,8 @@ func (e *TargetError) Error() string {
 	return fmt.Sprintf("target %s in the repo at %s: %v", e.Target, e.Root, e.Err)
 }
 
-// Unwrap gives why the target is refused: ErrOutsideRoot, ErrNotFolder,
-// ErrClimbsFromMissing, or a *DanglingLinkError.
+// Unwrap gives why the target is refused: ErrOutsideRoot, ErrNotFolder or
+// ErrNotFound.
 func (e *TargetError) Unwrap() error { return e.Err }
 
 // Kind is errkind.KindUsage.
@@ -83,9 +87,9 @@ type TargetInput struct {
 }
 
 // Target is the path from r's root of in's target: unit.Root() for the root
-// itself. The target must be a folder, or not there yet, at or below the
-// root by file identity, with no ConfigFile but the root's own between
-// them, and, where the root is in git, in the root's own work tree.
+// itself. The target must be a folder that's there, at or below the root
+// by file identity, with no ConfigFile but the root's own between them,
+// and, where the root is in git, in the root's own work tree.
 func (f Finder) Target(ctx context.Context, r Repo, in TargetInput) (unit.Path, error) {
 	refuse := func(err error) (unit.Path, error) {
 		return unit.Path{}, &TargetError{Target: in.Target, Root: r.Root, Err: err}
@@ -132,7 +136,7 @@ func (f Finder) Target(ctx context.Context, r Repo, in TargetInput) (unit.Path, 
 	return unit.ParsePath(filepath.ToSlash(rel))
 }
 
-// targetPath is in's target as a physical path.
+// targetPath is in's target as realpath spells it.
 func targetPath(in TargetInput) (string, error) {
 	p := in.Target
 	if !filepath.IsAbs(p) {
@@ -140,15 +144,15 @@ func targetPath(in TargetInput) (string, error) {
 		// folder the link leads to, as the OS reads it.
 		p = in.Cwd + string(filepath.Separator) + p
 	}
-	return physical(p)
+	return realpath(p)
 }
 
-// unreadable is why targetPath's err refuses the target, where the target
-// is a path terrace can't read for certain: nil for any other error.
+// unreadable is why targetPath's err refuses the target, where it says the
+// target isn't there or isn't a folder: nil for any other error.
 func unreadable(err error) error {
 	switch {
-	case errors.Is(err, ErrClimbsFromMissing), errors.Is(err, ErrDanglingLink):
-		return err
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ELOOP):
+		return ErrNotFound
 	case errors.Is(err, syscall.ENOTDIR):
 		return ErrNotFolder
 	}
@@ -163,13 +167,12 @@ type crossing struct {
 }
 
 // workTreeCrossing is the boundary between r's work tree and the one git
-// places p's deepest folder that exists in. Outside git there's nothing to
-// compare.
+// places p in. Outside git there's nothing to compare.
 func (f Finder) workTreeCrossing(ctx context.Context, r Repo, p string) (crossing, error) {
 	if r.GitTop == "" {
 		return crossing{}, nil
 	}
-	top, err := f.Git.TopLevel(ctx, deepestFolder(p))
+	top, err := f.Git.TopLevel(ctx, p)
 	switch {
 	case errors.Is(err, git.ErrNotRepository):
 		return crossing{Err: ErrOtherWorkTree}, nil
@@ -179,16 +182,6 @@ func (f Finder) workTreeCrossing(ctx context.Context, r Repo, p string) (crossin
 		return crossing{Other: top, Err: ErrOtherWorkTree}, nil
 	}
 	return crossing{}, nil
-}
-
-// deepestFolder is the deepest folder at or above p that exists.
-func deepestFolder(p string) string {
-	for d := p; ; d = filepath.Dir(d) {
-		info, err := os.Stat(d)
-		if err == nil && info.IsDir() || filepath.Dir(d) == d {
-			return d
-		}
-	}
 }
 
 // sameFolder reports whether a and b name one folder.

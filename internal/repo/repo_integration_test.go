@@ -120,7 +120,8 @@ func TestRealGitWronglyCasedPathAgreesWithGit(t *testing.T) {
 }
 
 // (a) with real git: a nested worktree, a nested clone and a submodule,
-// each targeted from the checkout around it, are other work trees.
+// each targeted from the checkout around it, are other work trees, as git's
+// top for each says.
 func TestRealGitTargetRefusesAnotherWorkTree(t *testing.T) {
 	g, env := realGit(t)
 	base := tempDir(t)
@@ -131,6 +132,7 @@ func TestRealGitTargetRefusesAnotherWorkTree(t *testing.T) {
 	touch(t, filepath.Join(top, repo.ConfigFile))
 	worktree := filepath.Join(top, ".claude", "worktrees", "feature")
 	gitIn(t, env, top, "worktree", "add", "-q", worktree)
+	mkdirs(t, filepath.Join(worktree, "acme-prod", "app"))
 	clone := filepath.Join(top, "vendor", "modules")
 	gitIn(t, env, top, "clone", "-q", upstream, clone)
 	gitIn(t, env, top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "submodules/modules")
@@ -142,7 +144,7 @@ func TestRealGitTargetRefusesAnotherWorkTree(t *testing.T) {
 		name, target, other string
 	}{
 		{"a nested worktree", ".claude/worktrees/feature", worktree},
-		{"a folder not there yet in a nested worktree", ".claude/worktrees/feature/acme-prod/app", worktree},
+		{"a folder in a nested worktree", ".claude/worktrees/feature/acme-prod/app", worktree},
 		{"a nested clone", "vendor/modules", clone},
 		{"a submodule", "submodules/modules", submodule},
 	}
@@ -197,27 +199,9 @@ func TestRealGitTargetTakesTheRootsOwnWorkTree(t *testing.T) {
 	f := repo.Finder{Git: g, Stop: top}
 	r := find(t, f, top)
 
-	got, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "acme-prod/app/new"})
+	got, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "acme-prod/app"})
 
-	if err != nil || got.String() != "acme-prod/app/new" {
-		t.Errorf("Target(acme-prod/app/new) = %q, %v, want acme-prod/app/new", got, err)
-	}
-}
-
-func TestRealGitTargetRefusesALinkWithAMissingDestination(t *testing.T) {
-	g, env := realGit(t)
-	top := filepath.Join(tempDir(t), "infra")
-	newRepo(t, env, top)
-	gitIn(t, env, top, "worktree", "add", "-q", filepath.Join(top, ".claude", "worktrees", "feature"))
-	danglingLinks(t, top)
-	f := repo.Finder{Git: g, Stop: top}
-	r := find(t, f, top)
-
-	for link := range danglingLinkDests() {
-		t.Run(link, func(t *testing.T) {
-			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: link})
-
-			checkDanglingLink(t, err, repo.TargetError{Target: link, Root: top}, filepath.Join(top, link))
-		})
+	if err != nil || got.String() != "acme-prod/app" {
+		t.Errorf("Target(acme-prod/app) = %q, %v, want acme-prod/app", got, err)
 	}
 }

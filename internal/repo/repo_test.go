@@ -375,7 +375,9 @@ func TestFindRefusesAGitTopNotAboveTheFolder(t *testing.T) {
 }
 
 // A folder reached by another name than git gives its top, as macOS's
-// /System/Volumes/Data firmlinks give one, is still below that top.
+// /System/Volumes/Data firmlinks give one, is still below that top. Which
+// spelling the OS gives back depends on the volume, so git is seeded with
+// both, and the top is matched by identity.
 func TestFindTakesAFolderSpelledThroughAFirmlink(t *testing.T) {
 	top := tempDir(t)
 	firm := filepath.Join("/System/Volumes/Data", top)
@@ -386,11 +388,12 @@ func TestFindTakesAFolderSpelledThroughAFirmlink(t *testing.T) {
 	mkdirs(t, cwd)
 	g := newFakeGit()
 	g.tops[cwd] = top
+	g.tops[filepath.Join(top, "acme-prod")] = top
 
 	got := find(t, repo.Finder{Git: g, Stop: top}, cwd)
 
-	if got.Root != firm || got.GitTop != firm {
-		t.Errorf("Find(%s) = %+v, want the top as the folder spells it, %s", cwd, got, firm)
+	if root := statOf(t, got.Root); root == nil || !os.SameFile(root, statOf(t, top)) || got.GitTop != got.Root {
+		t.Errorf("Find(%s) = %+v, want root and git top both %s, as the folder spells it", cwd, got, top)
 	}
 }
 

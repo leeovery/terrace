@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -102,13 +103,17 @@ func (f Finder) origin(ctx context.Context, top string) (string, error) {
 }
 
 // localOrigin is a remote on the local disk, spelled as the repo it names
-// spells its own root, so a clone and its remote-less original agree.
+// spells its own root, so a clone and its remote-less original agree. One
+// that isn't there is kept as written.
 func localOrigin(p string) (string, error) {
-	p, err := physical(filepath.FromSlash(p))
+	resolved, err := realpath(filepath.FromSlash(p))
+	if errors.Is(err, fs.ErrNotExist) {
+		return p, nil
+	}
 	if err != nil {
 		return "", err
 	}
-	return filepath.ToSlash(p), nil
+	return filepath.ToSlash(resolved), nil
 }
 
 // mainWorktree is the root of the main worktree of the repo holding top,
@@ -119,7 +124,7 @@ func (f Finder) mainWorktree(ctx context.Context, top string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	common, err = physical(common)
+	common, err = realpath(common)
 	if err != nil {
 		return "", err
 	}

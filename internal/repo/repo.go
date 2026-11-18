@@ -104,7 +104,7 @@ var ErrOutsideGitTop = errors.New("not inside the top of its own git work tree")
 // tree, else that top. Outside git, the search goes up to the Finder's Stop.
 // dir is absolute: a relative one is ErrRelative.
 func (f Finder) Find(ctx context.Context, dir string) (Repo, error) {
-	dir, err := physical(dir)
+	dir, err := realpath(dir)
 	if err != nil {
 		return Repo{}, fmt.Errorf("find the repo: %w", err)
 	}
@@ -174,7 +174,7 @@ func (f Finder) gitTop(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("find the repo: %w", err)
 	}
-	top, err = physical(top)
+	top, err = realpath(top)
 	if err != nil {
 		return "", fmt.Errorf("find the repo: %w", err)
 	}
