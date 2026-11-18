@@ -34,8 +34,10 @@ type Unit struct {
 	// Masked is the plan's JSON for the record, every sensitive value in it
 	// reading Masked (7.5.2). It keeps the plan's own form, less the parts
 	// whose sensitive values OpenTofu doesn't mark: the variables, the
-	// configuration, the checks, an import's generated config, and anything
-	// this terrace doesn't know.
+	// configuration, the checks, an import's generated config, every
+	// output's type, and anything this terrace doesn't know. Read gives
+	// the same facts of it as of the plan, but where a value both sides of
+	// a change hide changes: masked, the two read alike.
 	Masked []byte
 }
 
@@ -60,24 +62,21 @@ func (e *UnreadableError) Unwrap() error { return e.Err }
 // Kind is errkind.KindVersion: the tools wrote what this terrace can't read.
 func (e *UnreadableError) Kind() errkind.Kind { return errkind.KindVersion }
 
-// ErrErrored is returned, wrapped, for the plan of a plan that failed:
-// OpenTofu writes its plan file even then, with the changes it got to, and
-// won't apply it, so terrace never reads it as a plan of the whole.
+// ErrErrored is returned, wrapped in an *UnreadableError, for the plan of a
+// plan that failed: OpenTofu writes its plan file even then, with the
+// changes it got to, and won't apply it. Terragrunt reports such a plan as
+// failed, so reading one means the tools disagree.
 var ErrErrored = errors.New("the plan failed, and holds only some of its changes")
 
 // Read reads the plan JSON of the unit at path, as `tofu show -json` writes
-// it, telling the resources that hold data by holding. Its error matches
-// ErrErrored for a plan that failed, and is an *UnreadableError for any it
-// can't read.
+// it, telling the resources that hold data by holding. Its error is an
+// *UnreadableError.
 func Read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
 	u, err := read(path, data, holding)
-	switch {
-	case err == nil:
-		return u, nil
-	case errors.Is(err, ErrErrored):
-		return Unit{}, fmt.Errorf("read the plan of %s: %w", path, err)
+	if err != nil {
+		return Unit{}, &UnreadableError{Unit: path, Err: err}
 	}
-	return Unit{}, &UnreadableError{Unit: path, Err: err}
+	return u, nil
 }
 
 func read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
@@ -89,8 +88,8 @@ func read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
 	if err := json.Unmarshal(doc, &p); err != nil {
 		return Unit{}, err
 	}
-	if !strings.HasPrefix(p.FormatVersion, "1.") {
-		return Unit{}, fmt.Errorf("format version %q: %w", p.FormatVersion, ErrUnknownFormat)
+	if err := checkFormat(&p); err != nil {
+		return Unit{}, err
 	}
 	if equal(p.Errored, jsontext.Value("true")) {
 		return Unit{}, ErrErrored
@@ -99,7 +98,11 @@ func read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
 	if err != nil {
 		return Unit{}, err
 	}
-	m, err := newMasker(&p)
+	mvs, err := markedValues(&p)
+	if err != nil {
+		return Unit{}, err
+	}
+	m, err := newMasker(mvs)
 	if err != nil {
 		return Unit{}, err
 	}
@@ -107,7 +110,7 @@ func read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
 	if err != nil {
 		return Unit{}, err
 	}
-	if err := m.maskPlan(&p); err != nil {
+	if err := m.maskPlan(&p, mvs); err != nil {
 		return Unit{}, err
 	}
 	masked, err := json.Marshal(&p, json.Deterministic(true))
@@ -119,6 +122,18 @@ func read(path unit.Path, data []byte, holding DataHolding) (Unit, error) {
 		u.Changes = append(u.Changes, r.change)
 	}
 	return u, nil
+}
+
+// checkFormat refuses p, with ErrUnknownFormat, where its format version, or
+// its prior state's, isn't a 1.x one.
+func checkFormat(p *wirePlan) error {
+	if !strings.HasPrefix(p.FormatVersion, "1.") {
+		return fmt.Errorf("format version %q: %w", p.FormatVersion, ErrUnknownFormat)
+	}
+	if s := p.PriorState; s != nil && !strings.HasPrefix(s.FormatVersion, "1.") {
+		return fmt.Errorf("prior state's format version %q: %w", s.FormatVersion, ErrUnknownFormat)
+	}
+	return nil
 }
 
 // changedOutputs are the names of p's outputs that change, sorted. As

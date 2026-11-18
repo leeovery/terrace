@@ -4,23 +4,43 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"io"
+	"maps"
+	"slices"
 )
 
 // walk copies a JSON value token by token along its sensitive marks, in one
-// pass however deep it nests. It writes placeholder in place of each part the
-// marks hide whole or whose marks don't fit its shape, handing that part to
-// learn where it's set, and of each part hider says to hide besides. A null
-// stays a null: it holds nothing to hide.
+// pass however deep it nests. It writes a placeholder in place of each part
+// the marks hide whole or whose marks don't fit its shape, handing that part
+// to learn where it's set, and of each part hider says to hide besides. A
+// null stays a null: it holds nothing to hide.
+//
+// A change's side is hidden along its own marks and wherever the other
+// side's are true, as OpenTofu shows a value made sensitive, or no longer
+// sensitive, as sensitive on both sides.
 type walk struct {
 	learn       func(jsontext.Value)
 	hider       hider
-	placeholder jsontext.Token
+	placeholder func(hidden jsontext.Value) jsontext.Token
+	scope       scope
 
 	src   jsontext.Value
 	dec   *jsontext.Decoder
 	enc   *jsontext.Encoder
 	nodes map[int64]node
 }
+
+// scope is what of a value equality may hide.
+type scope int
+
+const (
+	// scopeWhole lets equality hide the value whole: an output, whose
+	// value is the thing OpenTofu marks.
+	scopeWhole scope = iota
+	// scopeParts lets equality hide only the parts of a resource's
+	// object: the object is never a secret itself, though a sensitive
+	// output can export it whole.
+	scopeParts
+)
 
 // hider says which parts to hide beyond those the marks hide: a composite
 // equal to one OpenTofu hides, and a string it hides.
@@ -40,15 +60,22 @@ type node struct {
 	secretName bool
 }
 
-// run walks v along mk, writing the copy to out.
-func (w walk) run(v jsontext.Value, mk marks, out io.Writer) error {
+// placeholderOf writes token in place of whatever a walk hides.
+func placeholderOf(token jsontext.Token) func(jsontext.Value) jsontext.Token {
+	return func(jsontext.Value) jsontext.Token { return token }
+}
+
+// run walks v along own and other, writing the copy to out. It returns own
+// as the copy's marks: a part equality hides reads unmarked, as it's now
+// the placeholder, which OpenTofu didn't mark.
+func (w walk) run(v jsontext.Value, own, other marks, out io.Writer) (marks, error) {
 	nodes, err := scan(v, w.hider)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	w.src, w.nodes = v, nodes
 	w.dec, w.enc = jsontext.NewDecoder(bytes.NewReader(v)), jsontext.NewEncoder(out)
-	return w.value(mk)
+	return w.value(own, other)
 }
 
 // scan reads v once, noting each object and array by the input offset the
@@ -94,14 +121,13 @@ func isName(dec *jsontext.Decoder) bool {
 }
 
 // fits reports whether mk can be followed into a value of kind k, an array
-// of elements where it's one: marks nothing, or marks an object's members
-// or each of an array's elements.
+// of elements where it's one: marks nothing at all, or marks an object's
+// members or each of an array's elements.
 func fits(k jsontext.Kind, mk marks, elements int64) bool {
-	switch mk := mk.(type) {
-	case nil:
+	if !anyMarked(mk) {
 		return true
-	case bool:
-		return !mk
+	}
+	switch mk := mk.(type) {
 	case map[string]any:
 		return k == '{'
 	case []any:
@@ -110,70 +136,108 @@ func fits(k jsontext.Kind, mk marks, elements int64) bool {
 	return false
 }
 
-func (w *walk) value(mk marks) error {
+func (w *walk) value(own, other marks) (marks, error) {
 	k := w.dec.PeekKind()
 	if k == 'n' {
-		return w.copyToken()
+		return own, w.copyToken()
 	}
 	n := w.nodes[w.dec.InputOffset()]
-	if !fits(k, mk, n.elements) {
-		return w.hide(w.learn)
+	if other == true || !fits(k, own, n.elements) {
+		return own, w.hide(w.learn)
 	}
 	if k == '{' || k == '[' {
-		if n.secretName || w.hider.hidesValue(w.src[n.start:n.end]) {
-			return w.hide(nil)
+		if w.equalHides(n) {
+			return false, w.hide(nil)
 		}
 		if k == '{' {
-			obj, _ := mk.(map[string]any)
-			return w.object(obj)
+			return w.object(own, other)
 		}
-		arr, _ := mk.([]any)
-		return w.array(arr)
+		return w.array(own, other)
 	}
 	tok, err := w.dec.ReadToken()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if k == '"' && w.hider.hidesString(tok.String()) {
-		return w.enc.WriteToken(w.placeholder)
+		return false, w.enc.WriteToken(w.placeholder(nil))
 	}
-	return w.enc.WriteToken(tok)
+	return own, w.enc.WriteToken(tok)
 }
 
-func (w *walk) object(mk map[string]any) error {
+// equalHides reports whether the hider hides the composite n: one of its
+// members is named by a secret, or it's equal to a composite OpenTofu
+// hides. A resource's object whole is never hidden so.
+func (w *walk) equalHides(n node) bool {
+	if w.scope == scopeParts && w.dec.StackDepth() == 0 {
+		return false
+	}
+	return n.secretName || w.hider.hidesValue(w.src[n.start:n.end])
+}
+
+func (w *walk) object(own, other marks) (marks, error) {
+	ownObj, isObj := own.(map[string]any)
+	otherObj, _ := other.(map[string]any)
+	var out map[string]any
+	if isObj {
+		out = maps.Clone(ownObj)
+	}
 	if err := w.copyToken(); err != nil {
-		return err
+		return nil, err
 	}
 	for w.dec.PeekKind() != '}' {
 		key, err := w.dec.ReadToken()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		name := key.String() // a token is valid only until the next read
 		if err := w.enc.WriteToken(jsontext.String(name)); err != nil {
-			return err
+			return nil, err
 		}
-		if err := w.value(mk[name]); err != nil {
-			return err
+		mk, err := w.value(ownObj[name], otherObj[name])
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := ownObj[name]; ok {
+			out[name] = mk
 		}
 	}
-	return w.copyToken()
+	if !isObj {
+		return own, w.copyToken()
+	}
+	return out, w.copyToken()
 }
 
-func (w *walk) array(mk []any) error {
+func (w *walk) array(own, other marks) (marks, error) {
+	ownArr, isArr := own.([]any)
+	otherArr, _ := other.([]any)
+	var out []any
+	if isArr {
+		out = slices.Clone(ownArr)
+	}
 	if err := w.copyToken(); err != nil {
-		return err
+		return nil, err
 	}
 	for i := 0; w.dec.PeekKind() != ']'; i++ {
-		var each marks
-		if i < len(mk) {
-			each = mk[i]
+		mk, err := w.value(element(ownArr, i), element(otherArr, i))
+		if err != nil {
+			return nil, err
 		}
-		if err := w.value(each); err != nil {
-			return err
+		if i < len(out) {
+			out[i] = mk
 		}
 	}
-	return w.copyToken()
+	if !isArr {
+		return own, w.copyToken()
+	}
+	return out, w.copyToken()
+}
+
+// element is the marks arr holds for its element i, none past its end.
+func element(arr []any, i int) marks {
+	if i < len(arr) {
+		return arr[i]
+	}
+	return nil
 }
 
 // hide writes the placeholder in place of the next value, handing the
@@ -186,7 +250,7 @@ func (w *walk) hide(learn func(jsontext.Value)) error {
 	if learn != nil {
 		learn(v)
 	}
-	return w.enc.WriteToken(w.placeholder)
+	return w.enc.WriteToken(w.placeholder(v))
 }
 
 func (w *walk) copyToken() error {

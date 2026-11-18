@@ -34,7 +34,6 @@ type wireValues struct {
 
 type wireOutput struct {
 	Sensitive bool           `json:"sensitive"`
-	Type      jsontext.Value `json:"type,omitzero"`
 	Value     jsontext.Value `json:"value,omitzero"`
 }
 

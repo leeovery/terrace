@@ -251,6 +251,37 @@ func scenarios() []scenario {
 			vars:    [2][]string{{"-var", "secret=DEPOSED-SECRET-1"}, {"-var", "secret=DEPOSED-SECRET-1"}},
 			fixture: "deposed.json", mustNotAppear: []string{"DEPOSED-SECRET-1"},
 		},
+		{
+			name: "a list and a map known only after apply", first: "", then: partlyUnknownConfig,
+			fixture: "partly-unknown.json",
+		},
+		{
+			name: "outputs made sensitive, and no longer", first: flipsBefore, then: flipsAfter,
+			vars:    [2][]string{{"-var", "token=tokval-1"}, {"-var", "token=tokval-1"}},
+			fixture: "sensitivity-flips.json", mustNotAppear: []string{"tokval-1", "constant-tok"},
+		},
+		{
+			name: "a key copied unmarked from a sensitive value", first: copiedKeyBefore, then: copiedKeyAfter,
+			vars:    [2][]string{{"-var", "secret=TYPESECRET-9"}, {"-var", "secret=TYPESECRET-9"}},
+			fixture: "copied-key.json", mustNotAppear: []string{"TYPESECRET-9"},
+		},
+		{
+			name: "a secret OpenTofu writes escaped", first: escapedBefore, then: escapedAfter,
+			vars:    [2][]string{{"-var", `creds={code="7<9",pin="4821"}`}, {"-var", `creds={code="7<9",pin="4821"}`}},
+			fixture: "escaped.json", mustNotAppear: []string{"7<9", `7\u003c9`},
+		},
+		{
+			name: "a resource a sensitive output exports whole", first: exportedConfig, then: exportedConfig,
+			vars: [2][]string{
+				{"-var", "pw=hunter2-long", "-var", "ver=15.4"},
+				{"-var", "pw=hunter2-long", "-var", "ver=16.1"},
+			},
+			fixture: "exported.json", mustNotAppear: []string{"hunter2-long"},
+		},
+		{
+			name: "values made sensitive, unchanged", first: madeSensitiveBefore, then: madeSensitiveAfter,
+			fixture: "made-sensitive.json", mustNotAppear: []string{"same-value"},
+		},
 	}
 }
 
@@ -445,6 +476,146 @@ variable "secret" {
 }
 resource "terraform_data" "db" {
   input = var.secret
+}
+`
+	partlyUnknownConfig = `
+resource "terraform_data" "x" {
+  input = "a,b"
+}
+resource "terraform_data" "y" {
+  input = {
+    plain = "shown"
+    parts = split(",", terraform_data.x.id)
+    obj   = { for k in split(",", terraform_data.x.id) : k => k }
+  }
+}
+`
+	flipsBefore = `
+variable "token" {
+  type      = string
+  sensitive = true
+}
+resource "terraform_data" "kept" {
+  input = "kept"
+}
+output "endpoint" {
+  value = "db-v1.acme.internal"
+}
+output "token" {
+  value     = var.token
+  sensitive = true
+}
+output "same_token" {
+  value     = "constant-tok"
+  sensitive = true
+}
+output "made_sensitive" {
+  value = "the same"
+}
+output "made_plain" {
+  value     = "was hidden"
+  sensitive = true
+}
+`
+	flipsAfter = `
+variable "token" {
+  type      = string
+  sensitive = true
+}
+resource "terraform_data" "kept" {
+  input = "kept"
+}
+output "endpoint" {
+  value = "db-v1.acme.internal"
+}
+output "token" {
+  value     = var.token
+  sensitive = true
+}
+output "same_token" {
+  value     = "constant-tok"
+  sensitive = true
+}
+output "made_sensitive" {
+  value     = "the same"
+  sensitive = true
+}
+output "made_plain" {
+  value = "was hidden"
+}
+`
+	copiedKeyBefore = `
+variable "secret" {
+  type      = string
+  sensitive = true
+}
+resource "terraform_data" "src" {
+  input = var.secret
+}
+`
+	copiedKeyAfter = copiedKeyBefore + `
+resource "terraform_data" "dst" {
+  input = { (terraform_data.src.output) = "y" }
+}
+output "o" {
+  value = { (terraform_data.src.output) = "x" }
+}
+output "o2" {
+  value = [terraform_data.src.output, "pub"]
+}
+`
+	escapedBefore = `
+variable "creds" {
+  type      = object({ code = string, pin = string })
+  sensitive = true
+}
+resource "terraform_data" "src" {
+  input = var.creds
+}
+`
+	escapedAfter = escapedBefore + `
+resource "terraform_data" "dst" {
+  input = terraform_data.src.output
+}
+resource "terraform_data" "plain" {
+  input = { pin = "4821", code = "7<9" }
+}
+`
+	exportedConfig = `
+variable "pw" {
+  type      = string
+  sensitive = true
+}
+variable "ver" {
+  type = string
+}
+resource "terraform_data" "db" {
+  input = {
+    engine   = "postgres"
+    port     = 5432
+    password = var.pw
+  }
+  triggers_replace = var.ver
+}
+output "db" {
+  value     = terraform_data.db
+  sensitive = true
+}
+`
+	madeSensitiveBefore = `
+resource "terraform_data" "s" {
+  input = "same-value"
+}
+resource "terraform_data" "u" {
+  input = { keep = "same", n = 1 }
+}
+`
+	madeSensitiveAfter = `
+resource "terraform_data" "s" {
+  input = sensitive("same-value")
+}
+resource "terraform_data" "u" {
+  input = { keep = "same", n = sensitive(1) }
 }
 `
 )

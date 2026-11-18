@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/plan"
+	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/testguard"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -75,6 +78,116 @@ func assertAbsent(t *testing.T, u plan.Unit, s string) {
 			}
 		}
 	}
+}
+
+// factsDiffer says how again, read from u's masked copy, gives other facts
+// than u, read from raw, and nothing where they're the same. An attribute
+// or an output again leaves out is the same where its sides differ in raw
+// but read alike masked.
+func factsDiffer(t *testing.T, raw []byte, u, again plan.Unit) string {
+	t.Helper()
+	var diffs []string
+	if g, w := changeLines(again.Changes), changeLines(u.Changes); !slices.Equal(g, w) {
+		return fmt.Sprintf("masked copy's changes = %q, want %q", g, w)
+	}
+	plans := [2]any{decodeAny(t, raw), decodeAny(t, u.Masked)}
+	for i, c := range u.Changes {
+		at := []any{"resource_changes", resourceChangeIndex(plans[0], c)}
+		diffs = append(diffs, attributesDiffer(plans, at, c, again.Changes[i])...)
+	}
+	for _, name := range u.Outputs {
+		if !slices.Contains(again.Outputs, name) && !hiddenChange(plans, []any{"output_changes", name}) {
+			diffs = append(diffs, "masked copy leaves out output "+name)
+		}
+	}
+	for _, name := range again.Outputs {
+		if !slices.Contains(u.Outputs, name) {
+			diffs = append(diffs, "masked copy adds output "+name)
+		}
+	}
+	if g, w := flagLines(again.Flags), flagLines(u.Flags); !slices.Equal(g, w) {
+		diffs = append(diffs, fmt.Sprintf("masked copy's flags = %q, want %q", g, w))
+	}
+	if again.Totals() != u.Totals() || again.Deletes() != u.Deletes() {
+		diffs = append(diffs, fmt.Sprintf("masked copy's totals = %+v, deletes %v, want %+v, %v",
+			again.Totals(), again.Deletes(), u.Totals(), u.Deletes()))
+	}
+	return strings.Join(diffs, "\n")
+}
+
+func attributesDiffer(plans [2]any, at []any, want, got seam.Change) []string {
+	var diffs []string
+	byName := map[string]seam.Attribute{}
+	for _, a := range got.Attributes {
+		byName[a.Name] = a
+	}
+	for _, w := range want.Attributes {
+		g, ok := byName[w.Name]
+		delete(byName, w.Name)
+		switch {
+		case !ok && !hiddenChange(plans, append(slices.Clone(at), "change"), w.Name):
+			diffs = append(diffs, fmt.Sprintf("masked copy's %s leaves out attribute %s", want.Address, w.Name))
+		case ok && (g.Sensitive != w.Sensitive || g.KnownAfterApply != w.KnownAfterApply || g.Why != w.Why):
+			diffs = append(diffs, fmt.Sprintf("masked copy's %s attribute = %+v, want %+v", want.Address, g, w))
+		}
+	}
+	for name := range byName {
+		diffs = append(diffs, fmt.Sprintf("masked copy's %s adds attribute %s", want.Address, name))
+	}
+	return diffs
+}
+
+// hiddenChange reports whether the change at path, or its attribute where
+// attr names one, has sides that differ in the raw plan but read alike in
+// its masked copy.
+func hiddenChange(plans [2]any, path []any, attr ...any) bool {
+	var sides [2][2]any
+	for i, p := range plans {
+		for j, side := range []string{"before", "after"} {
+			sides[i][j] = walkPath(walkPath(p, append(slices.Clone(path), side)), attr)
+		}
+	}
+	return !reflect.DeepEqual(sides[0][0], sides[0][1]) && reflect.DeepEqual(sides[1][0], sides[1][1])
+}
+
+func walkPath(v any, path []any) any {
+	for _, step := range path {
+		switch step := step.(type) {
+		case string:
+			obj, _ := v.(map[string]any)
+			v = obj[step]
+		case int:
+			arr, _ := v.([]any)
+			if step < 0 || step >= len(arr) {
+				return nil
+			}
+			v = arr[step]
+		}
+	}
+	return v
+}
+
+// resourceChangeIndex is where c stands in the plan's resource changes.
+func resourceChangeIndex(plan any, c seam.Change) int {
+	changes, _ := walkPath(plan, []any{"resource_changes"}).([]any)
+	for i, rc := range changes {
+		obj, _ := rc.(map[string]any)
+		address, _ := obj["address"].(string)
+		deposed, _ := obj["deposed"].(string)
+		if address == c.Address && deposed == c.Deposed {
+			return i
+		}
+	}
+	return -1
+}
+
+func decodeAny(t *testing.T, data []byte) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	return v
 }
 
 // leaves are every string and number the JSON v holds at any depth, and

@@ -50,7 +50,8 @@ func describe(rc wireResourceChange) string {
 }
 
 // changeKind is the kind of change rc makes, and false for none: a data
-// source's read, or a no-op that neither imports nor moves. An import or a
+// source, whatever OpenTofu does with it, as it changes nothing to apply,
+// or a no-op that neither imports nor moves. An import or a
 // move beside another action reads as that action. A set of actions this
 // terrace doesn't know is an error, so a delete is never missed.
 func changeKind(rc wireResourceChange) (seam.ChangeKind, bool, error) {
@@ -131,31 +132,27 @@ func readSides(c wireChange, m *masker) (sides, error) {
 	if s.after, err = fields(c.After); err != nil {
 		return s, err
 	}
-	if s.maskedBefore, err = maskedFields(m, c.Before, s.beforeSensitive); err != nil {
-		return s, err
-	}
-	filled, err := fillUnknown(c.After, s.unknown)
+	maskedBefore, _, err := m.mask(c.Before, side{s.beforeSensitive, s.afterSensitive, scopeParts}, placeholderOf(maskedToken))
 	if err != nil {
 		return s, err
 	}
-	if s.maskedAfter, err = maskedFields(m, filled, s.afterSensitive); err != nil {
+	maskedAfter, _, err := m.mask(c.After, side{s.afterSensitive, s.beforeSensitive, scopeParts}, placeholderOf(maskedToken))
+	if err != nil {
 		return s, err
 	}
-	return s, nil
-}
-
-// maskedFields are the object v's members by name, masked by m along mk.
-func maskedFields(m *masker, v jsontext.Value, mk marks) (map[string]jsontext.Value, error) {
-	masked, err := m.mask(v, mk, maskedToken)
-	if err != nil {
-		return nil, err
+	if maskedAfter, err = fillUnknown(maskedAfter, s.unknown); err != nil {
+		return s, err
 	}
-	return fields(masked)
+	if s.maskedBefore, err = fields(maskedBefore); err != nil {
+		return s, err
+	}
+	s.maskedAfter, err = fields(maskedAfter)
+	return s, err
 }
 
 // attributes are the attributes the change changes, by name: those whose
-// value differs before and after, or is known only after apply, each
-// forcing the replacement where replacePaths starts at it.
+// value or marks differ before and after, or that are known only after
+// apply, each forcing the replacement where replacePaths starts at it.
 func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error) {
 	forced, err := forcingReplacement(replacePaths)
 	if err != nil {
@@ -175,7 +172,8 @@ func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error)
 	var out []seam.Attribute
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		unknown := child(s.unknown, name)
-		if !anyMarked(unknown) && equal(s.before[name], s.after[name]) {
+		if !anyMarked(unknown) && equal(s.before[name], s.after[name]) &&
+			sameMarks(member(s.beforeSensitive, name), member(s.afterSensitive, name)) {
 			continue
 		}
 		out = append(out, s.attribute(name, unknown, forced))
@@ -183,15 +181,18 @@ func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error)
 	return out, nil
 }
 
-// attribute is the attribute name: known only after apply where unknown
-// marks it whole, and forcing the replacement where forced names it. It's
-// sensitive where OpenTofu's marks hide either side whole, or don't fit it,
-// and then has neither value. A side hidden only as equal to what OpenTofu
-// hides elsewhere reads Masked, and the other side still shows.
+// attribute is the attribute name, forcing the replacement where forced
+// names it. It's sensitive where either side's marks hide it whole, or
+// don't fit it, and then has neither value, as OpenTofu shows a value made
+// sensitive, or no longer sensitive, as sensitive both sides. It's known
+// only after apply where unknown marks it whole, or, sensitive, any of it:
+// hidden, a part of it is the whole. A side hidden only as equal to what
+// OpenTofu hides elsewhere reads Masked, and the other side still shows.
 func (s sides) attribute(name string, unknown marks, forced map[string]bool) seam.Attribute {
-	a := seam.Attribute{Name: name, KnownAfterApply: unknown == true}
-	a.Sensitive = marksHide(s.before[name], member(s.beforeSensitive, name)) ||
-		marksHide(s.after[name], member(s.afterSensitive, name))
+	a := seam.Attribute{Name: name}
+	before, after := member(s.beforeSensitive, name), member(s.afterSensitive, name)
+	a.Sensitive = hidesWhole(s.before[name], before, after) || hidesWhole(s.after[name], after, before)
+	a.KnownAfterApply = unknown == true || a.Sensitive && anyMarked(unknown)
 	if !a.Sensitive {
 		a.Before = s.maskedBefore[name]
 		if !a.KnownAfterApply {
@@ -210,21 +211,22 @@ func member(mk marks, name string) marks {
 	if obj, ok := mk.(map[string]any); ok {
 		return obj[name]
 	}
-	if unmarked(mk) {
+	if !anyMarked(mk) {
 		return nil
 	}
 	return true
 }
 
-// marksHide reports whether mk hides v whole: it marks v, or doesn't fit it.
-func marksHide(v jsontext.Value, mk marks) bool {
-	if mk == true {
+// hidesWhole reports whether a side's value v is hidden whole: its own
+// marks or the other side's mark it, or its own don't fit it.
+func hidesWhole(v jsontext.Value, own, other marks) bool {
+	if own == true || other == true {
 		return true
 	}
 	if isNull(v) {
 		return false
 	}
-	return !fits(jsonKind(v), mk, elementCount(v))
+	return !fits(jsonKind(v), own, elementCount(v))
 }
 
 // forcingReplacement are the attributes whose paths OpenTofu says force the

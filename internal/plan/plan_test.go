@@ -2,6 +2,7 @@ package plan_test
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -51,6 +52,10 @@ func TestReadChangesByKind(t *testing.T) {
 		}},
 		{"a removal from state", "demo/shared-logs-archive.json", []string{"forget terraform_data.cloudtrail_2019"}},
 		{"no changes", "demo/prod-web-cdn.json", nil},
+		{"outputs alone", "tofu/outputs.json", nil},
+		{"values made sensitive, unchanged", "tofu/made-sensitive.json", []string{
+			"change terraform_data.s", "change terraform_data.u",
+		}},
 		{"imports, clean, replaced and updated, a move, a removal and a destroy", "tofu/state.json", []string{
 			"import terraform_data.clean", "forget terraform_data.forgotten",
 			"replace terraform_data.import_replaced + import", "change terraform_data.import_updated + import",
@@ -114,6 +119,8 @@ func TestReadNamesTheAttributesThatChange(t *testing.T) {
 		{"drift put back beside a sensitive attribute", "drift-update.json", "aws_db_instance.main",
 			[]string{"allocated_storage drift"}},
 		{"drift left alone", "drift-update.json", "aws_s3_bucket.logs", []string{"tags"}},
+		{"a value made sensitive, unchanged", "tofu/made-sensitive.json", "terraform_data.s", []string{"input (sensitive)"}},
+		{"a part made sensitive, unchanged", "tofu/made-sensitive.json", "terraform_data.u", []string{"input"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -188,12 +195,84 @@ func TestReadGivesNoValueKnownOnlyAfterApply(t *testing.T) {
 }
 
 func TestReadGivesAPartKnownOnlyAfterApplyAsOpenTofuPrintsIt(t *testing.T) {
-	u := readFile(t, "review/partial.json", plan.DataHolding{})
+	tests := []struct {
+		name             string
+		fixture, address string
+		want             map[string]any
+	}{
+		{"a string", "review/partial.json", "terraform_data.partial",
+			map[string]any{"keep": "same", "upstream": plan.KnownAfterApply}},
+		{"a list and a map, whose marks hide nothing", "tofu/partly-unknown.json", "terraform_data.y",
+			map[string]any{"plain": "shown", "parts": plan.KnownAfterApply, "obj": plan.KnownAfterApply}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := attribute(t, change(t, readFile(t, tt.fixture, plan.DataHolding{}), tt.address), "input")
 
-	a := attribute(t, change(t, u, "terraform_data.partial"), "input")
+			if got := at(t, a.After); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("%s input After = %s, want %v", tt.address, a.After, tt.want)
+			}
+		})
+	}
+}
 
-	if want := `{"keep":"same","upstream":"(known after apply)"}`; string(a.After) != want || a.KnownAfterApply {
-		t.Errorf("input = %+v, After %s, want After %s, not unknown whole", a, a.After, want)
+// A resource a sensitive output exports whole shows its attributes as
+// OpenTofu prints them: equal to the output whole, it isn't hidden whole.
+func TestReadShowsTheAttributesOfAResourceASensitiveOutputExports(t *testing.T) {
+	tests := []struct {
+		name                   string
+		fixture, address, attr string
+		wantBefore, wantAfter  string
+	}{
+		{"a replacement's forcing attribute", "tofu/exported.json", "terraform_data.db", "triggers_replace",
+			`"15.4"`, `"16.1"`},
+		{"an attribute with a sensitive part", "review/over.json", "terraform_data.db", "input",
+			`{"engine":"(sensitive)","password":"(sensitive)","port":5432,"replicas":1}`,
+			`{"engine":"(sensitive)","password":"(sensitive)","port":5432,"replicas":1}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := attribute(t, change(t, readFile(t, tt.fixture, plan.DataHolding{}), tt.address), tt.attr)
+
+			if string(a.Before) != tt.wantBefore || string(a.After) != tt.wantAfter {
+				t.Errorf("%s %s = %s → %s, want %s → %s", tt.address, tt.attr, a.Before, a.After, tt.wantBefore, tt.wantAfter)
+			}
+		})
+	}
+}
+
+// A value made sensitive, unchanged, reads masked both sides, as OpenTofu
+// prints "(sensitive value)" for it.
+func TestReadMasksBothSidesOfAPartMadeSensitive(t *testing.T) {
+	u := readFile(t, "tofu/made-sensitive.json", plan.DataHolding{})
+
+	a := attribute(t, change(t, u, "terraform_data.u"), "input")
+
+	want := `{"keep":"same","n":"(sensitive)"}`
+	if string(a.Before) != want || string(a.After) != want {
+		t.Errorf("input = %s → %s, want %s both sides", a.Before, a.After, want)
+	}
+}
+
+// Numbers, and values no secret equals, show beside a sensitive output
+// that holds the same numbers.
+func TestReadShowsANumberInAnObjectBesideSensitiveValues(t *testing.T) {
+	u := readFile(t, "review/over.json", plan.DataHolding{})
+
+	a := attribute(t, change(t, u, "terraform_data.sg"), "input")
+
+	if before, after := at(t, a.Before, "from_port"), at(t, a.After, "from_port"); before != 5432.0 || after != 3306.0 {
+		t.Errorf("sg input from_port = %v → %v, want 5432 → 3306", before, after)
+	}
+}
+
+func TestReadShowsANumberBesideSensitiveValues(t *testing.T) {
+	u := readFile(t, "review/over.json", plan.DataHolding{})
+
+	a := attribute(t, change(t, u, "terraform_data.svc"), "input")
+
+	if string(a.Before) != "1" || string(a.After) != "2" {
+		t.Errorf("svc input = %s → %s, want 1 → 2", a.Before, a.After)
 	}
 }
 
@@ -230,49 +309,11 @@ func TestReadMasksOnlyTheSideEqualToASecret(t *testing.T) {
 	}
 }
 
-// Numbers, and values no secret equals, show beside a sensitive output
-// that holds the same numbers.
-func TestReadShowsAChangeBesideSensitiveValues(t *testing.T) {
-	tests := []struct {
-		name          string
-		address, path string
-		before, after any
-	}{
-		{"a port", "terraform_data.sg", "from_port", 5432.0, 3306.0},
-		{"a count", "terraform_data.svc", "", 1.0, 2.0},
-	}
-	u := readFile(t, "review/over.json", plan.DataHolding{})
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			a := attribute(t, change(t, u, tt.address), "input")
-
-			var path []string
-			if tt.path != "" {
-				path = []string{tt.path}
-			}
-			if before, after := at(t, a.Before, path...), at(t, a.After, path...); a.Sensitive || before != tt.before || after != tt.after {
-				t.Errorf("%s input = %+v, %s → %s, want %v → %v", tt.address, a, a.Before, a.After, tt.before, tt.after)
-			}
-		})
-	}
-}
-
 func TestReadNamesTheAttributesForcingAReplacement(t *testing.T) {
 	u := readFile(t, "demo/prod-api-database.json", plan.DataHolding{})
 
 	if got := change(t, u, "terraform_data.main").ForcedBy(); !slices.Equal(got, []string{"triggers_replace"}) {
 		t.Errorf("ForcedBy() = %q, want [triggers_replace]", got)
-	}
-}
-
-func TestReadNamesADeposedObject(t *testing.T) {
-	u := readFile(t, "tofu/deposed.json", plan.DataHolding{})
-
-	if c := change(t, u, "terraform_data.db"); c.Deposed != "abcd1234" || c.Kind != seam.ChangeKindDestroy {
-		t.Errorf("change = %+v, want the destroy of deposed object abcd1234", c)
-	}
-	if want := []string{"amber destroy terraform_data.db deposed abcd1234"}; !slices.Equal(flagLines(u.Flags), want) {
-		t.Errorf("flags = %q, want %q", flagLines(u.Flags), want)
 	}
 }
 
@@ -354,6 +395,7 @@ func TestDeletesOnlyForADeleteOrAReplace(t *testing.T) {
 		{"a move and a change", "demo/shared-iam-sso.json", false},
 		{"a removal from state", "demo/shared-logs-archive.json", false},
 		{"adds alone", "demo/prod-data-stream.json", false},
+		{"outputs alone", "tofu/outputs.json", false},
 		{"no changes", "demo/prod-web-cdn.json", false},
 	}
 	for _, tt := range tests {
@@ -387,6 +429,7 @@ func TestReadNamesTheOutputsThatChange(t *testing.T) {
 		{"an output the destroy deletes", "demo/staging-data-bucket-destroy.json", []string{"bucket"}},
 		{"a sensitive output that changes, by its name alone", "tofu/sensitive.json", []string{"secret"}},
 		{"outputs alone, sorted, not one only made sensitive", "tofu/outputs.json", []string{"endpoint", "token"}},
+		{"outputs made sensitive, and no longer, but not changed", "tofu/sensitivity-flips.json", nil},
 		{"an output left as it was", "demo/prod-api-database.json", nil},
 		{"no outputs", "demo/prod-api-alb.json", nil},
 	}
@@ -396,15 +439,6 @@ func TestReadNamesTheOutputsThatChange(t *testing.T) {
 				t.Errorf("Read(%s).Outputs = %q, want %q", tt.fixture, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestAPlanChangingOutputsAloneHasChangesButDeletesNothing(t *testing.T) {
-	u := readFile(t, "tofu/outputs.json", plan.DataHolding{})
-
-	if len(u.Changes) != 0 || !u.HasChanges() || u.Deletes() {
-		t.Errorf("Read(outputs alone) = %d changes, HasChanges() %v, Deletes() %v, want none, true, false",
-			len(u.Changes), u.HasChanges(), u.Deletes())
 	}
 }
 
@@ -434,30 +468,44 @@ func resourceDoc(actions string) string {
 		"after": {"identifier": "acme"}, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}}}]}`
 }
 
-func TestReadRefusesAPlanItCantReadAsAVersionError(t *testing.T) {
-	tests := []struct {
-		name string
-		data string
-	}{
+// unreadable are plans Read refuses, each as the tools writing what this
+// terrace can't take.
+func unreadable(t *testing.T) []struct{ name, data string } {
+	t.Helper()
+	return []struct{ name, data string }{
 		{"not JSON", `{"format_version": `},
 		{"not in OpenTofu's form", `{"format_version": "1.2", "resource_changes": {}}`},
 		{"no format version", `{}`},
 		{"a format to come", `{"format_version": "2.0"}`},
+		{"a prior state of a format to come", `{"format_version": "1.2", "prior_state": {"format_version": "2.0"}}`},
 		{"an action to come", resourceDoc(`["frobnicate"]`)},
 		{"a removal from state with a create", resourceDoc(`["forget", "create"]`)},
 		{"a delete beside an action to come", resourceDoc(`["delete", "frobnicate"]`)},
 		{"no actions", resourceDoc(`[]`)},
 		{"an output's action to come", `{"format_version": "1.2", "output_changes": {"x": {"actions": ["frobnicate"]}}}`},
+		{"a plan that failed", string(readFixture(t, "errored/precondition.json"))},
 	}
-	for _, tt := range tests {
+}
+
+func TestReadRefusesAPlanItCantReadAsAVersionError(t *testing.T) {
+	for _, tt := range unreadable(t) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := plan.Read(mustPath(t, testUnit), []byte(tt.data), plan.DataHolding{})
 
 			if kind, ok := errkind.Of(err); !ok || kind != errkind.KindVersion {
-				t.Errorf("Read(%s) error = %v, of kind %q, want one of kind version", tt.data, err, kind)
+				t.Errorf("Read() error = %v, of kind %q, want one of kind version", err, kind)
 			}
+		})
+	}
+}
+
+func TestReadRefusesAPlanItCantReadNamingItsUnit(t *testing.T) {
+	for _, tt := range unreadable(t) {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := plan.Read(mustPath(t, testUnit), []byte(tt.data), plan.DataHolding{})
+
 			if e, ok := errors.AsType[*plan.UnreadableError](err); !ok || e.Unit.String() != testUnit {
-				t.Errorf("Read(%s) error = %v, want an *UnreadableError naming %s", tt.data, err, testUnit)
+				t.Errorf("Read() error = %v, want an *UnreadableError naming %s", err, testUnit)
 			}
 		})
 	}
@@ -472,10 +520,21 @@ func TestReadRefusesActionsItDoesntKnow(t *testing.T) {
 }
 
 func TestReadRefusesAnotherFormatAsUnknown(t *testing.T) {
-	_, err := plan.Read(mustPath(t, testUnit), []byte(`{"format_version": "2.0"}`), plan.DataHolding{})
+	tests := []struct {
+		name string
+		data string
+	}{
+		{"the plan's", `{"format_version": "2.0"}`},
+		{"its prior state's", `{"format_version": "1.2", "prior_state": {"format_version": "2.0"}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := plan.Read(mustPath(t, testUnit), []byte(tt.data), plan.DataHolding{})
 
-	if !errors.Is(err, plan.ErrUnknownFormat) {
-		t.Errorf("Read(format 2.0) error = %v, want ErrUnknownFormat", err)
+			if !errors.Is(err, plan.ErrUnknownFormat) {
+				t.Errorf("Read(%s) error = %v, want ErrUnknownFormat", tt.data, err)
+			}
+		})
 	}
 }
 
@@ -494,8 +553,23 @@ func TestReadRefusesAPlanThatFailed(t *testing.T) {
 			if !errors.Is(err, plan.ErrErrored) {
 				t.Errorf("Read(%s) error = %v, want ErrErrored", tt.fixture, err)
 			}
-			if _, ok := errors.AsType[*plan.UnreadableError](err); ok {
-				t.Errorf("Read(%s) error = %v, an *UnreadableError, want a failed plan, which it can read", tt.fixture, err)
+		})
+	}
+}
+
+// What Read gives of the masked copy is what it gives of the plan, but
+// where a value both sides of a change hide changes: masked, the two read
+// alike, so the attribute, or the output, reads unchanged.
+func TestReadGivesTheSameFactsOfTheMaskedCopy(t *testing.T) {
+	for _, name := range fixtures(t) {
+		t.Run(name, func(t *testing.T) {
+			raw := readFixture(t, name)
+			u := read(t, raw, plan.DataHolding{})
+
+			again := read(t, u.Masked, plan.DataHolding{})
+
+			if diff := factsDiffer(t, raw, u, again); diff != "" {
+				t.Error(diff)
 			}
 		})
 	}

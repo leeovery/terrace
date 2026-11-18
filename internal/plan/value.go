@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"reflect"
 	"slices"
 )
 
@@ -119,12 +120,12 @@ func asRead(m marks) marks {
 	return true
 }
 
-// unmarked reports whether m marks nothing.
-func unmarked(m marks) bool { return m == nil || m == false }
-
-// anyMarked reports whether m marks anything, at any depth.
+// anyMarked reports whether m marks anything, at any depth, as asRead
+// takes it.
 func anyMarked(m marks) bool {
 	switch m := m.(type) {
+	case nil:
+		return false
 	case bool:
 		return m
 	case map[string]any:
@@ -133,11 +134,41 @@ func anyMarked(m marks) bool {
 				return true
 			}
 		}
+		return false
 	case []any:
 		return slices.ContainsFunc(m, anyMarked)
 	}
-	return false
+	return true
 }
+
+// marked is m reduced to what it marks: nil where it marks nothing, true
+// where it marks a part whole, and an object or array of what's marked
+// within, an array keeping its length, which says what it fits.
+func marked(m marks) marks {
+	if !anyMarked(m) {
+		return nil
+	}
+	switch m := m.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for name, sub := range m {
+			if anyMarked(sub) {
+				out[name] = marked(sub)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(m))
+		for i, sub := range m {
+			out[i] = marked(sub)
+		}
+		return out
+	}
+	return true
+}
+
+// sameMarks reports whether a and b mark the same parts.
+func sameMarks(a, b marks) bool { return reflect.DeepEqual(marked(a), marked(b)) }
 
 // child is the marks m holds for the member key.
 func child(m marks, key string) marks {

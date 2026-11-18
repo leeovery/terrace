@@ -13,9 +13,10 @@ const KnownAfterApply = "(known after apply)"
 
 var knownAfterApplyToken = jsontext.String(KnownAfterApply)
 
-// fillUnknown is a change's after with each part unknown marks reads
+// fillUnknown is a change's masked after with each part unknown marks reads
 // KnownAfterApply: the plan's JSON leaves such a part out of an object, or
-// null in an array, which would read as its removal.
+// null in an array, which would read as its removal. An unknown part that
+// holds a value holds the mask, which stays.
 func fillUnknown(after jsontext.Value, unknown marks) (jsontext.Value, error) {
 	if isNull(after) || !anyMarked(unknown) {
 		return after, nil
@@ -34,13 +35,20 @@ type filler struct {
 }
 
 func (f *filler) value(unknown marks) error {
-	if unknown == true {
+	k := f.dec.PeekKind()
+	if unknown == true && k == 'n' {
 		if err := f.dec.SkipValue(); err != nil {
 			return err
 		}
 		return f.enc.WriteToken(knownAfterApplyToken)
 	}
-	k := f.dec.PeekKind()
+	if unknown == true {
+		v, err := f.dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		return f.enc.WriteValue(v)
+	}
 	if k == '{' {
 		obj, _ := unknown.(map[string]any)
 		return f.object(obj)

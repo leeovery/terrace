@@ -81,6 +81,8 @@ func TestReadFlagsTheChanges(t *testing.T) {
 		}},
 		{"a resource deleted outside OpenTofu and created again is drift", "drift-deleted.json", plan.DataHolding{},
 			[]string{"amber drift time_rotating.key"}},
+		{"a deposed object's destroy beside its current one", "tofu/deposed.json", plan.DataHolding{},
+			[]string{"amber destroy terraform_data.db deposed abcd1234"}},
 		{"a deposed object's destroy names the object", "review/deposed-cbd.json", plan.DataHolding{}, []string{
 			"amber destroy terraform_data.cbd deposed 00000001",
 			"note forget terraform_data.keep",
