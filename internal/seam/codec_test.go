@@ -439,20 +439,67 @@ func TestTheDecoderRefusesADurationPastMaxDuration(t *testing.T) {
 	}
 }
 
-// The encoder refuses an entry with no time, or one past what RFC 3339
-// writes, as neither reads back.
+// The encoder refuses an entry with no time, or one whose year in UTC
+// RFC 3339 can't write, as neither reads back.
 func TestTheEncoderRefusesATimeThatWouldntReadBack(t *testing.T) {
 	tests := []struct {
 		name string
 		at   time.Time
+		want error
 	}{
-		{"none", time.Time{}},
-		{"in the year 10000", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{"none", time.Time{}, seam.ErrNoTime},
+		{"in the year 10000", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), seam.ErrTimeOutOfRange},
+		{"in the year 0, before it in UTC", time.Date(0, 1, 1, 0, 0, 0, 0, time.FixedZone("+01:00", 3600)),
+			seam.ErrTimeOutOfRange},
+		{"in the year 9999, after it in UTC", time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("-01:00", -3600)),
+			seam.ErrTimeOutOfRange},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if b, err := seam.MarshalEntry(seam.Entry{Time: tt.at, Event: seam.NoteAttached{Text: "when"}}); err == nil {
-				t.Errorf("MarshalEntry() at %v = %s, want it refused", tt.at, b)
+			b, err := seam.MarshalEntry(seam.Entry{Time: tt.at, Event: seam.NoteAttached{Text: "when"}})
+			if !errors.Is(err, tt.want) {
+				t.Errorf("MarshalEntry() at %v = %s, error %v, want %v", tt.at, b, err, tt.want)
+			}
+		})
+	}
+}
+
+// The decoder refuses a time whose year in UTC RFC 3339 can't write, in the
+// line and in a payload alike, as the encoder couldn't write it back.
+func TestTheDecoderRefusesATimeOutOfRange(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+	}{
+		{"the entry's, in the year 0, before it in UTC",
+			`{"type":"UnitOutput","time":"0000-01-01T00:00:00+01:00","payload":{"unit":"0000000"}}`},
+		{"the entry's, in the year 9999, after it in UTC",
+			`{"type":"NoteAttached","time":"9999-12-31T23:00:00-01:00","payload":{"text":"when"}}`},
+		{"a payload's", `{"type":"ApprovalWaiting","time":"2026-11-17T14:02:00Z","payload":` +
+			`{"expires_at":"0000-01-01T00:00:00+01:00"}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := seam.UnmarshalEntry([]byte(tt.line)); !errors.Is(err, seam.ErrTimeOutOfRange) {
+				t.Errorf("UnmarshalEntry(%s) error = %v, want ErrTimeOutOfRange", tt.line, err)
+			}
+		})
+	}
+}
+
+func TestTheCodecKeepsATimeAtTheEdgeOfItsRange(t *testing.T) {
+	tests := []struct {
+		name string
+		at   time.Time
+	}{
+		{"the first instant of the year 0", time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{"the last of the year 9999", time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, back, err := seam.EncodeEntry(seam.Entry{Time: tt.at, Event: seam.NoteAttached{Text: "when"}})
+			if err != nil || !back.Time.Equal(tt.at) {
+				t.Errorf("EncodeEntry() at %v reads back at %v, error %v, want the same time", tt.at, back.Time, err)
 			}
 		})
 	}
