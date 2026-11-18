@@ -19,27 +19,16 @@ type fakeGit struct {
 	tops    map[string]string
 	common  map[string]string
 	remotes map[string][]git.Remote
-	// gitDirs are the git folders of folders whose own differs from their
-	// top's; any other folder's git folder is its top's common one.
-	gitDirs map[string]string
-	// errs are TopLevel's failures, by folder.
-	errs map[string]error
-	err  error
+	err     error
 }
 
 func newFakeGit() *fakeGit {
-	return &fakeGit{
-		tops: map[string]string{}, common: map[string]string{}, remotes: map[string][]git.Remote{},
-		gitDirs: map[string]string{}, errs: map[string]error{},
-	}
+	return &fakeGit{tops: map[string]string{}, common: map[string]string{}, remotes: map[string][]git.Remote{}}
 }
 
 func (f *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 	if f.err != nil {
 		return "", f.err
-	}
-	if err, ok := f.errs[dir]; ok {
-		return "", fmt.Errorf("git rev-parse in %s: %w", dir, err)
 	}
 	top, ok := f.tops[dir]
 	if !ok {
@@ -50,13 +39,6 @@ func (f *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 
 func (f *fakeGit) CommonDir(_ context.Context, dir string) (string, error) {
 	return f.common[dir], nil
-}
-
-func (f *fakeGit) GitDir(_ context.Context, dir string) (string, error) {
-	if d, ok := f.gitDirs[dir]; ok {
-		return d, nil
-	}
-	return f.common[f.tops[dir]], nil
 }
 
 func (f *fakeGit) Remotes(_ context.Context, dir string) ([]git.Remote, error) {
@@ -102,6 +84,17 @@ func touch(t *testing.T, path string) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// lock makes dir with mode, and gives it back its search and write
+// permission after, so the temporary folder can go.
+func lock(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	mkdirs(t, dir)
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 }
 
 func find(t *testing.T, f repo.Finder, dir string) repo.Repo {
@@ -392,23 +385,51 @@ func TestFindRefusesAGitTopNotAboveTheFolder(t *testing.T) {
 	}
 }
 
-// A folder reached by another name than git gives its top, as macOS's
-// /System/Volumes/Data firmlinks give one, is still below that top.
-func TestFindTakesAFolderSpelledThroughAFirmlink(t *testing.T) {
+// macOS's /System/Volumes/Data firmlinks give a second spelling of a
+// folder; F_GETPATH always gives the plain one. A folder given through the
+// firmlink, or a top git gives through it, is the plain folder.
+func TestFindSpellsAFirmlinkedFolderPlainly(t *testing.T) {
 	top := tempDir(t)
 	firm := filepath.Join("/System/Volumes/Data", top)
 	if a, b := statOf(t, top), statOf(t, firm); b == nil || !os.SameFile(a, b) {
 		t.Skip("the temporary folder has no firmlinked spelling")
 	}
-	cwd := filepath.Join(firm, "acme-prod")
-	mkdirs(t, cwd)
-	g := newFakeGit()
-	g.tops[cwd] = top
+	plainCwd := filepath.Join(top, "acme-prod")
+	mkdirs(t, plainCwd)
 
-	got := find(t, repo.Finder{Git: g, Stop: top}, cwd)
+	tests := []struct {
+		name, cwd, gitTop string
+	}{
+		{"a folder given through the firmlink", filepath.Join(firm, "acme-prod"), top},
+		{"a top git gives through the firmlink", plainCwd, firm},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newFakeGit()
+			g.tops[plainCwd] = tt.gitTop
 
-	if got.Root != firm || got.GitTop != firm {
-		t.Errorf("Find(%s) = %+v, want the top as the folder spells it, %s", cwd, got, firm)
+			got := find(t, repo.Finder{Git: g, Stop: top}, tt.cwd)
+
+			if want := (repo.Repo{Root: top, GitTop: top}); got != want {
+				t.Errorf("Find(%s) with git's top %s = %+v, want %+v", tt.cwd, tt.gitTop, got, want)
+			}
+		})
+	}
+}
+
+// A folder terrace may only search, not list, is still a folder to start
+// from.
+func TestFindFromAFolderItMayOnlySearch(t *testing.T) {
+	stop := tempDir(t)
+	root := filepath.Join(stop, "infra")
+	cwd := filepath.Join(root, "acme-prod")
+	touch(t, filepath.Join(root, repo.ConfigFile))
+	lock(t, cwd, 0o111)
+
+	got := find(t, repo.Finder{Git: newFakeGit(), Stop: stop}, cwd)
+
+	if want := (repo.Repo{Root: root, Config: filepath.Join(root, repo.ConfigFile)}); got != want {
+		t.Errorf("Find(%s) = %+v, want %+v", cwd, got, want)
 	}
 }
 
