@@ -176,37 +176,47 @@ func TestARunReportsTheUnitsExcludeBlocksLeaveOut(t *testing.T) {
 	}
 }
 
-// --affected takes the target's units changed on the branch since main,
-// and --with-deps beside it their dependencies too, the estate at its
-// repo's top or in a folder below it.
-func TestDiscoverTakesTheUnitsChangedFromMain(t *testing.T) {
+// --affected takes the target's units changed on the branch since the
+// repo's default branch, and --with-deps beside it their dependencies too,
+// the estate at its repo's top or in a folder below it. The world's repo
+// is on main; one on master names it as origin's HEAD or by
+// init.defaultBranch, as Terragrunt reads it.
+func TestDiscoverTakesTheUnitsChangedFromTheDefaultBranch(t *testing.T) {
 	tests := []struct {
 		name  string
 		below string
-		flags terragrunt.Flags
-		want  []string
+		// master names how the repo, renamed to master, names it its
+		// default branch: origin, or config; empty, it stays on main.
+		master string
+		flags  terragrunt.Flags
+		want   []string
 		// sample names the sample of find's changed units, where one's kept.
 		sample string
 	}{
-		{"takes the changed unit", "", terragrunt.Flags{Affected: true}, []string{"api/eu-west-1/service"}, ""},
+		{"takes the changed unit", "", "", terragrunt.Flags{Affected: true}, []string{"api/eu-west-1/service"}, ""},
 		{
-			"takes it with its dependencies", "", terragrunt.Flags{Affected: true, WithDeps: true},
+			"takes it with its dependencies", "", "", terragrunt.Flags{Affected: true, WithDeps: true},
 			[]string{"api/eu-west-1/database", "api/eu-west-1/service", "platform/eu-west-1/vpc"}, "",
 		},
 		{
-			"takes the changed unit of an estate below its repo's top", "live", terragrunt.Flags{Affected: true},
+			"takes the changed unit of an estate below its repo's top", "live", "", terragrunt.Flags{Affected: true},
 			[]string{"api/eu-west-1/service"}, "find/changed-below-the-top.json",
 		},
 		{
-			"takes it with its dependencies in an estate below its repo's top", "live", terragrunt.Flags{Affected: true, WithDeps: true},
+			"takes it with its dependencies in an estate below its repo's top", "live", "", terragrunt.Flags{Affected: true, WithDeps: true},
 			[]string{"api/eu-west-1/database", "api/eu-west-1/service", "platform/eu-west-1/vpc"}, "",
 		},
+		{"takes the changed unit since master, origin's HEAD", "", "origin", terragrunt.Flags{Affected: true}, []string{"api/eu-west-1/service"}, ""},
+		{"takes the changed unit since master, init.defaultBranch", "", "config", terragrunt.Flags{Affected: true}, []string{"api/eu-west-1/service"}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := newDemo(t, "fresh")
 			if tt.below != "" {
 				d = d.movedBelow(t, tt.below)
+			}
+			if tt.master != "" {
+				d.onMaster(t, tt.master)
 			}
 			d.changeOnABranch(t, filepath.Join("acme-prod", "production", "api", "eu-west-1", "service", "terragrunt.hcl"))
 			c := d.client()
@@ -285,6 +295,25 @@ func (d demo) changeOnABranch(t *testing.T, path string) {
 	writeFile(t, file, string(b)+"\n# changed on a branch\n")
 	d.git(t, "switch", "-q", "-c", "change")
 	d.git(t, "commit", "-qam", "Change "+path)
+}
+
+// onMaster renames d's repo's main branch master, and names master its
+// default as how says: origin, as a clone of a master repo's origin's HEAD
+// does, or config, as the world's init.defaultBranch. d's estate is at its
+// repo's top.
+func (d demo) onMaster(t *testing.T, how string) {
+	t.Helper()
+	d.git(t, "branch", "-m", "main", "master")
+	switch how {
+	case "origin":
+		d.git(t, "remote", "add", "origin", d.root)
+		d.git(t, "fetch", "-q", "origin")
+		d.git(t, "remote", "set-head", "origin", "master")
+	case "config":
+		d.git(t, "config", "--global", "init.defaultBranch", "master")
+	default:
+		t.Fatalf("onMaster(%q): no such way to name the default branch", how)
+	}
 }
 
 // git runs git in d's estate, as the world runs it.

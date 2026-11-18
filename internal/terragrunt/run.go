@@ -257,7 +257,7 @@ func removeFile(path string) error {
 }
 
 // ErrNoReport is returned, wrapped, for a run that wrote no report.
-var ErrNoReport = errors.New("terragrunt wrote no report")
+var ErrNoReport error = unexpected("terragrunt wrote no report")
 
 // readReportFile reads the report at path. A run that wrote none ran none
 // of units, as far as it says.

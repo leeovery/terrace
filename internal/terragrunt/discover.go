@@ -80,7 +80,7 @@ func (e *NamedAlikeError) Kind() errkind.Kind { return errkind.KindConfig }
 
 // ErrUnreadableFind is returned, wrapped, for find's output in a shape
 // terrace doesn't know.
-var ErrUnreadableFind = errors.New("terragrunt find's output unreadable")
+var ErrUnreadableFind error = unexpected("terragrunt find's output unreadable")
 
 // Discover generates the stacks the run can reach, then asks Terragrunt for
 // the units under in's target, as its flags narrow or widen them (spec
@@ -122,11 +122,33 @@ func (c Client) list(ctx context.Context, in DiscoverInput, env []string) ([]Uni
 	if err != nil {
 		return nil, err
 	}
-	filters, err := s.filters(in.Target, in.Flags, nested)
+	changed, err := c.changed(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	filters, err := s.filters(in.Target, in.Flags, changed, nested)
 	if err != nil {
 		return nil, err
 	}
 	return c.find(ctx, s, env, filters)
+}
+
+// changed is the filter of the units changed since the repo's default
+// branch, for --affected, and none without it. Outside a git work tree
+// there's no repo to ask: the branch is main, git's last answer, and
+// Terragrunt says why it can't read changes there.
+func (c Client) changed(ctx context.Context, in DiscoverInput) (string, error) {
+	if !in.Flags.Affected {
+		return "", nil
+	}
+	branch := "main"
+	if in.Repo.GitTop != "" {
+		var err error
+		if branch, err = c.Git.DefaultBranch(ctx, in.Repo.GitTop); err != nil {
+			return "", fmt.Errorf("find the default branch: %w", err)
+		}
+	}
+	return changedSince(branch)
 }
 
 // refused refuses units the run can't take: none at all, one under a

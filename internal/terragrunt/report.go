@@ -2,7 +2,6 @@ package terragrunt
 
 import (
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -81,11 +80,11 @@ type reportRow struct {
 // ErrUnreadableReport is returned, wrapped, for a report in a shape
 // terrace doesn't know, naming a unit the run didn't run, or naming one
 // twice.
-var ErrUnreadableReport = errors.New("terragrunt's report unreadable")
+var ErrUnreadableReport error = unexpected("terragrunt's report unreadable")
 
 // ErrUnreported is returned, wrapped, for a report that gives no row for
 // a unit of the run.
-var ErrUnreported = errors.New("terragrunt's report gives no row for a unit of the run")
+var ErrUnreported error = unexpected("terragrunt's report gives no row for a unit of the run")
 
 // readReport reads the report of a run of units, started in root, into a
 // result each: the report's, in its order, then one StatusNotRun for each

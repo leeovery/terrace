@@ -1,6 +1,7 @@
 package terragrunt_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -24,29 +25,39 @@ const (
 	findArgs     = "terragrunt find --no-filters-file --non-interactive --no-color --json --dependencies --dag"
 )
 
-// checkouts are the git work trees and submodules of a repo, by their
-// paths from the top of its main work tree, as git lists them.
-type checkouts struct {
+// gitRepo is what git says of a repo: its work trees and submodules, by
+// their paths from the top of its main work tree, and its default branch.
+type gitRepo struct {
 	top            string
 	trees, modules []string
 	err            error
+	// branch is the default branch; empty, main, git's last answer.
+	branch    string
+	branchErr error
 }
 
-func (c checkouts) WorkTrees(_ context.Context, dir string) ([]string, error) {
+func (c gitRepo) WorkTrees(_ context.Context, dir string) ([]string, error) {
 	if dir != c.top {
 		return nil, fmt.Errorf("work trees asked of %s, not the top %s", dir, c.top)
 	}
 	return c.absolute(append([]string{"."}, c.trees...)), c.err
 }
 
-func (c checkouts) Submodules(_ context.Context, dir string) ([]string, error) {
+func (c gitRepo) Submodules(_ context.Context, dir string) ([]string, error) {
 	if dir != c.top {
 		return nil, fmt.Errorf("submodules asked of %s, not the top %s", dir, c.top)
 	}
 	return c.absolute(c.modules), nil
 }
 
-func (c checkouts) absolute(rel []string) []string {
+func (c gitRepo) DefaultBranch(_ context.Context, dir string) (string, error) {
+	if dir != c.top {
+		return "", fmt.Errorf("default branch asked of %s, not the top %s", dir, c.top)
+	}
+	return cmp.Or(c.branch, "main"), c.branchErr
+}
+
+func (c gitRepo) absolute(rel []string) []string {
 	var out []string
 	for _, r := range rel {
 		out = append(out, filepath.Join(c.top, filepath.FromSlash(r)))
@@ -70,6 +81,9 @@ type discovery struct {
 	// submodules, from the top.
 	trees, modules []string
 	gitErr         error
+	// branch is the repo's default branch as git names it; empty, main.
+	branch    string
+	branchErr error
 	// configs are the folders below the root holding a ConfigFile.
 	configs []string
 	// absent leaves the target's folder unmade.
@@ -106,7 +120,7 @@ func (d discovery) discover(t *testing.T) ([]terragrunt.Unit, *runnertest.Fake, 
 		invalid = runnertest.Exit(1)
 	}
 	fake.Seed(root, validateArgs+listedFilters(t, d.out, d.below), d.invalid, invalid)
-	c := terragrunt.Client{Runner: fake, Git: checkouts{top: top, trees: d.trees, modules: d.modules, err: d.gitErr}}
+	c := terragrunt.Client{Runner: fake, Git: gitRepo{top: top, trees: d.trees, modules: d.modules, err: d.gitErr, branch: d.branch, branchErr: d.branchErr}}
 	got, err := c.Discover(t.Context(), terragrunt.DiscoverInput{
 		Repo:   repo.Repo{Root: root, GitTop: top},
 		Target: mustPath(t, d.target),
@@ -265,6 +279,73 @@ func TestDiscoverAsksTerragruntForTheFlagsUnits(t *testing.T) {
 				t.Errorf("Discover(%s, %+v) ran %q, %v, want %q", tt.target, tt.flags, ran, err, want)
 			}
 		})
+	}
+}
+
+// --affected compares the current branch with the repo's default, which git
+// names, as Terragrunt's own --filter-affected does.
+func TestDiscoverTakesTheUnitsChangedSinceTheReposDefaultBranch(t *testing.T) {
+	tests := []struct {
+		name, branch, filters string
+	}{
+		{"since master", "master", "--filter ./acme-prod | [master...HEAD] --filter ./acme-prod/** | [master...HEAD]"},
+		{"since a branch with a slash", "release/v2", "--filter ./acme-prod | [release/v2...HEAD] --filter ./acme-prod/** | [release/v2...HEAD]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := discovery{target: "acme-prod", flags: terragrunt.Flags{Affected: true}, branch: tt.branch, filters: tt.filters,
+				out: []byte(`[{"type": "unit", "path": "acme-prod/a"}]`)}
+
+			got, _, _, err := d.discover(t)
+
+			if err != nil || len(got) != 1 {
+				t.Errorf("Discover(acme-prod, --affected) since %s = %v, %v, want acme-prod/a", tt.branch, got, err)
+			}
+		})
+	}
+}
+
+// A default branch no filter can hold, or git's failing to name one, is
+// refused before find runs.
+func TestDiscoverRefusesADefaultBranchItCantCompareWith(t *testing.T) {
+	failed := errors.New("git failed")
+	tests := []struct {
+		name      string
+		branch    string
+		branchErr error
+		want      error
+	}{
+		{"one no filter can hold", "a]b", nil, terragrunt.ErrUnfilterable},
+		{"one git can't name", "", failed, failed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := discovery{target: "acme-prod", flags: terragrunt.Flags{Affected: true}, branch: tt.branch, branchErr: tt.branchErr}
+
+			_, fake, _, err := d.discover(t)
+
+			if !errors.Is(err, tt.want) || len(fake.Ran()) > 1 {
+				t.Errorf("Discover(acme-prod, --affected) = %v, ran %d commands, want %v before find", err, len(fake.Ran()), tt.want)
+			}
+		})
+	}
+}
+
+// Outside a git work tree there's no repo to ask for its default branch:
+// --affected compares with main, and Terragrunt says why it can't.
+func TestDiscoverOutsideGitComparesWithMain(t *testing.T) {
+	root := t.TempDir()
+	fake := runnertest.New()
+	fake.Seed(root, generateArgs, runner.Result{}, nil)
+	fake.Seed(root, findArgs+" --filter [main...HEAD]", runner.Result{Stdout: []byte(`[{"type": "unit", "path": "acme-prod/a"}]`)}, nil)
+	fake.Seed(root, validateArgs+" --filter ./acme-prod/a", runner.Result{}, nil)
+	c := terragrunt.Client{Runner: fake, Git: gitRepo{top: root, branchErr: errors.New("git asked outside a work tree")}}
+
+	got, err := c.Discover(t.Context(), terragrunt.DiscoverInput{
+		Repo: repo.Repo{Root: root}, Target: unit.Root(), Flags: terragrunt.Flags{Affected: true}})
+
+	if err != nil || len(got) != 1 {
+		t.Errorf("Discover(., --affected) outside git = %v, %v, want acme-prod/a", got, err)
 	}
 }
 
@@ -474,6 +555,7 @@ func TestDiscoverRefusesFindsOutputItCantRead(t *testing.T) {
 			if !errors.Is(err, terragrunt.ErrUnreadableFind) {
 				t.Errorf("Discover() error = %v, want ErrUnreadableFind", err)
 			}
+			wantKind(t, err, errkind.KindVersion)
 		})
 	}
 }
@@ -494,7 +576,7 @@ func TestDiscoverRefusesWithTerragruntMissing(t *testing.T) {
 	root := t.TempDir()
 	fake := runnertest.New()
 	fake.Seed(root, generateArgs, runner.Result{}, fmt.Errorf("terragrunt: %w", runner.ErrNotFound))
-	c := terragrunt.Client{Runner: fake, Git: checkouts{top: root}}
+	c := terragrunt.Client{Runner: fake, Git: gitRepo{top: root}}
 
 	_, err := c.Discover(t.Context(), terragrunt.DiscoverInput{Repo: repo.Repo{Root: root, GitTop: root}, Target: unit.Root()})
 

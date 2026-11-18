@@ -17,19 +17,24 @@ import (
 type Flags struct {
 	// WithDeps takes the units the target's units depend on too.
 	WithDeps bool
-	// Affected takes only the target's units changed between main and the
-	// current branch.
+	// Affected takes only the target's units changed between the repo's
+	// default branch and the current branch.
 	Affected bool
 }
 
 // reachesOut reports whether the flags can take units outside the target.
 func (f Flags) reachesOut() bool { return f.WithDeps }
 
-// affected is --filter-affected's own filter, which it names as its
-// equivalent: the units changed between main and the current branch. No
-// filter names the default branch --filter-affected finds for itself, and
-// only a filter can be intersected with the target's.
-const affected = "[main...HEAD]"
+// changedSince is the filter of the units changed between branch and the
+// current branch: --filter-affected's own where branch is the repo's
+// default, and a filter, which only can be intersected with the target's.
+// A branch holding ] would end the expression early, so it's refused.
+func changedSince(branch string) (string, error) {
+	if strings.Contains(branch, "]") {
+		return "", &UnfilterableError{Name: branch}
+	}
+	return "[" + branch + "...HEAD]", nil
+}
 
 // scope is the folder discovery's finds run in, and the root's path from
 // it: the top of the root's git work tree, or the root where it's in none.
@@ -55,10 +60,11 @@ func scopeOf(r repo.Repo) scope {
 //
 // A path filter ending in ** takes no unit at its own folder, so a target
 // takes two. --with-deps takes each with its dependencies, as
-// '{./unit}...' does; --affected intersects each with the units changed
-// from main, '...' taking their dependencies (spec 3.2.1, 3.2.3).
-func (s scope) filters(target unit.Path, f Flags, nested []string) ([]string, error) {
-	exprs, err := s.targetFilters(target, f)
+// '{./unit}...' does; --affected intersects each with changed, the filter
+// of the units changed since the default branch, '...' taking their
+// dependencies (spec 3.2.1, 3.2.3).
+func (s scope) filters(target unit.Path, f Flags, changed string, nested []string) ([]string, error) {
+	exprs, err := s.targetFilters(target, f, changed)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +84,7 @@ func (s scope) filters(target unit.Path, f Flags, nested []string) ([]string, er
 // targetFilters are the filter expressions of target's units, as f narrows
 // or widens them: none where target is the folder find runs in and f
 // leaves its units whole.
-func (s scope) targetFilters(target unit.Path, f Flags) ([]string, error) {
+func (s scope) targetFilters(target unit.Path, f Flags, changed string) ([]string, error) {
 	at := path.Join(s.prefix, target.String())
 	if err := filterable(at); err != nil {
 		return nil, err
@@ -89,10 +95,10 @@ func (s scope) targetFilters(target unit.Path, f Flags) ([]string, error) {
 	}
 	switch {
 	case f.Affected && len(exprs) == 0:
-		exprs = []string{affected}
+		exprs = []string{changed}
 	case f.Affected:
 		for i := range exprs {
-			exprs[i] += " | " + affected
+			exprs[i] += " | " + changed
 		}
 	case f.WithDeps:
 		for i := range exprs {
@@ -144,16 +150,17 @@ func (s scope) fromRoot(listed string) (unit.Path, bool) {
 }
 
 // ErrUnfilterable is what an *UnfilterableError unwraps to.
-var ErrUnfilterable = errors.New("a path --filter can't name alone")
+var ErrUnfilterable = errors.New("a name --filter can't hold")
 
-// UnfilterableError refuses a folder whose path from the folder Terragrunt
-// runs in no --filter can name alone.
+// UnfilterableError refuses a name no --filter can hold: a folder's path
+// from the folder Terragrunt runs in, or the branch --affected compares
+// the current one with.
 type UnfilterableError struct {
-	Path string
+	Name string
 }
 
 // Error is the error on one line, for a log; the CLI words it for people.
-func (e *UnfilterableError) Error() string { return fmt.Sprintf("%q: %v", e.Path, ErrUnfilterable) }
+func (e *UnfilterableError) Error() string { return fmt.Sprintf("%q: %v", e.Name, ErrUnfilterable) }
 
 // Unwrap gives ErrUnfilterable.
 func (e *UnfilterableError) Unwrap() error { return ErrUnfilterable }
@@ -171,11 +178,11 @@ const filterSyntax = "*?[]{}|!^=,()\\"
 // or ends in a space, which a filter trims, so it names another folder.
 func filterable(p string) error {
 	if strings.ContainsAny(p, filterSyntax) || strings.Contains(p, "...") {
-		return &UnfilterableError{Path: p}
+		return &UnfilterableError{Name: p}
 	}
 	for name := range strings.SplitSeq(p, "/") {
 		if strings.TrimSpace(name) != name {
-			return &UnfilterableError{Path: p}
+			return &UnfilterableError{Name: p}
 		}
 	}
 	return nil

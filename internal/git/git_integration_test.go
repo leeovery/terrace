@@ -299,3 +299,42 @@ func TestWorkTreesAndSubmodulesNameTheCheckoutsARepoHolds(t *testing.T) {
 		t.Errorf("Submodules(%s) = %q, %v, want %q", top, modules, err, want)
 	}
 }
+
+// A repo cloned from one whose branch is master has origin's HEAD naming
+// it, whatever init.defaultBranch says; one with no origin falls back to
+// init.defaultBranch, then main.
+func TestDefaultBranchOfAMasterRepo(t *testing.T) {
+	tests := []struct {
+		name   string
+		clone  bool
+		config string
+		want   string
+	}{
+		{"takes the master origin's HEAD names", true, "trunk", "master"},
+		{"takes init.defaultBranch with no origin", false, "trunk", "trunk"},
+		{"takes main with neither", false, "", "main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := gitEnv(t)
+			base := physicalTempDir(t)
+			repo := filepath.Join(base, "infra")
+			gitIn(t, env, base, "init", "-q", "-b", "master", repo)
+			gitIn(t, env, repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
+			if tt.clone {
+				clone := filepath.Join(base, "clone")
+				gitIn(t, env, base, "clone", "-q", repo, clone)
+				repo = clone
+			}
+			if tt.config != "" {
+				gitIn(t, env, repo, "config", "--global", "init.defaultBranch", tt.config)
+			}
+
+			got, err := realClient(env).DefaultBranch(t.Context(), repo)
+
+			if err != nil || got != tt.want {
+				t.Errorf("DefaultBranch(%s) = %q, %v, want %q", repo, got, err, tt.want)
+			}
+		})
+	}
+}

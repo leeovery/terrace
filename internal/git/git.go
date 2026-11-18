@@ -1,5 +1,6 @@
 // Package git asks git about the work tree a folder is in: its top, its
-// common git folder, its remotes, and the work trees and submodules it holds.
+// common git folder, its remotes, the work trees and submodules it holds, and
+// its default branch.
 package git
 
 import (
@@ -190,6 +191,37 @@ func parseSubmodules(out []byte) []string {
 		}
 	}
 	return paths
+}
+
+// DefaultBranch is the default branch of dir's repo, found as Terragrunt's
+// --filter-affected finds it: the branch origin's HEAD names, else the
+// person's init.defaultBranch, else main.
+func (c Client) DefaultBranch(ctx context.Context, dir string) (string, error) {
+	// The ref whole, not --short, which gives remotes/origin/<branch> where
+	// a local branch is named origin/<branch>.
+	ref, err := c.optional(ctx, dir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", err
+	}
+	if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok && branch != "" {
+		return branch, nil
+	}
+	branch, err := c.optional(ctx, dir, "config", "--get", "init.defaultBranch")
+	if err != nil || branch != "" {
+		return branch, err
+	}
+	return "main", nil
+}
+
+// optional is the one line a call prints, or none where git exits 1 for
+// what it's asked having no value: a ref that isn't symbolic, or config
+// that isn't set.
+func (c Client) optional(ctx context.Context, dir string, args ...string) (string, error) {
+	line, err := c.line(ctx, dir, args...)
+	if exit, ok := errors.AsType[*runner.ExitError](err); ok && exit.Code == 1 {
+		return "", nil
+	}
+	return line, err
 }
 
 // line is the one line a call prints, as printed: a path may end in a space.

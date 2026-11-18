@@ -14,9 +14,10 @@
 // Discovery is Terragrunt's own: its find lists the units, with the
 // checkouts git knows of below the root, linked worktrees and submodules,
 // left out by a negated filter each, and --affected read from git by
-// --filter-affected's own filter, the changes between main and HEAD. Its
-// hcl validate then refuses a config it can't read before any unit runs,
-// with HCL's own diagnostics, for some 100ms a discovery.
+// --filter-affected's own filter, the changes between the repo's default
+// branch and HEAD, the branch found as Terragrunt finds it. Its hcl
+// validate then refuses a config it can't read before any unit runs, with
+// HCL's own diagnostics, for some 100ms a discovery.
 //
 // Every run starts in the repo's root and names its units with a --filter
 // each, so it runs exactly the units discovery found, and Terragrunt lays
@@ -85,11 +86,13 @@ type Runner interface {
 	Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error)
 }
 
-// Git lists the checkouts a repo holds, as git.Client does: its work trees
-// and its submodules, by their absolute paths.
+// Git asks git about a repo, as git.Client does: the checkouts it holds,
+// its work trees and its submodules, by their absolute paths, and its
+// default branch.
 type Git interface {
 	WorkTrees(ctx context.Context, dir string) ([]string, error)
 	Submodules(ctx context.Context, dir string) ([]string, error)
+	DefaultBranch(ctx context.Context, dir string) (string, error)
 }
 
 // Client runs Terragrunt through Runner.
@@ -99,7 +102,7 @@ type Client struct {
 	// each run's environment is cleaned from.
 	Environ []string
 	// Git names the checkouts below a repo's root that discovery leaves
-	// out.
+	// out, and the branch --affected compares the current one with.
 	Git Git
 }
 
@@ -142,6 +145,17 @@ func (e *Error) Kind() errkind.Kind {
 	}
 	return errkind.KindConfig
 }
+
+// unexpected is a sentinel of Terragrunt's saying what terrace doesn't
+// know: output in a shape it can't read, or a run that leaves out a unit.
+// It's of errkind.KindVersion, since a Terragrunt other than the one
+// terrace is built against wrote it.
+type unexpected string
+
+func (e unexpected) Error() string { return string(e) }
+
+// Kind is errkind.KindVersion.
+func (e unexpected) Kind() errkind.Kind { return errkind.KindVersion }
 
 // call is one whole Terragrunt call, in dir, with env.
 type call struct {

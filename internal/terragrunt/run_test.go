@@ -692,6 +692,7 @@ func TestRunReadsAUnitTheReportLeavesOutAsNotRun(t *testing.T) {
 		got.Results[1].Unit != b || got.Results[1].Status != terragrunt.StatusNotRun {
 		t.Errorf("Plan() = %v, %v, want %s succeeded, %s not run, and ErrUnreported", got.Results, err, a, b)
 	}
+	wantKind(t, err, errkind.KindVersion)
 }
 
 // The root's unit and a unit at the root's folder name read alike in the
@@ -707,6 +708,7 @@ func TestRunRefusesARowNamingTheRootsUnitAndAnotherAlike(t *testing.T) {
 	if !errors.Is(err, terragrunt.ErrUnreadableReport) {
 		t.Errorf("Plan() error = %v, want ErrUnreadableReport", err)
 	}
+	wantKind(t, err, errkind.KindVersion)
 }
 
 func TestRunRefusesAReportItCantRead(t *testing.T) {
@@ -725,6 +727,7 @@ func TestRunRefusesAReportItCantRead(t *testing.T) {
 			if !errors.Is(err, terragrunt.ErrUnreadableReport) {
 				t.Errorf("Plan() error = %v, want ErrUnreadableReport", err)
 			}
+			wantKind(t, err, errkind.KindVersion)
 		})
 	}
 }
@@ -762,6 +765,7 @@ func TestRunWithNoReportOfItsOwnIsAnError(t *testing.T) {
 			if !errors.Is(err, terragrunt.ErrNoReport) || !notRun(got.Results, production(t)) || len(got.Plans) != 0 {
 				t.Errorf("Plan() = %v, %d plans, %v, want each unit not run, no plan, and ErrNoReport", got.Results, len(got.Plans), err)
 			}
+			wantKind(t, err, errkind.KindVersion)
 		})
 	}
 }
