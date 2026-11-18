@@ -168,11 +168,11 @@ type ApprovalWaiting struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// ApplyStarted is a round's apply begun with no question asked: its plan
-// needs none. The run's process records it as the apply begins. A round
-// that asks begins to apply when its answer lands, or its sign-in where it
-// needs one, so it records none, but for a held click let go once its
-// login is fixed.
+// ApplyStarted is a round's apply begun. The run's process records it as
+// the apply begins: at once where the round's plan needs nothing, and in a
+// round that asks, once its click lands, or its sign-in where it needs one,
+// or once a held click is let go, its login fixed. A round approved applies
+// nothing before it.
 type ApplyStarted struct {
 	Round int `json:"round"`
 }
@@ -198,22 +198,25 @@ func (a Answered) check() error {
 }
 
 // ClickHeld is a click that landed on Question but can't be acted on yet:
-// the apply profile's login has expired, so the run's process holds the
-// click, and the run waits again, until the login is fixed and its apply
-// starts, or its plan expires (4.4.7).
+// checked just before the apply, after the delete sign-in where the round
+// needs one, the apply profile's login has expired, so the run's process
+// holds the click, and the run waits again, until the login is fixed and
+// its apply starts, or its plan expires (4.4.7).
 type ClickHeld struct {
 	Question Question `json:"question"`
-	// Login is the command that logs the apply profile in again.
-	Login string `json:"login"`
+	// Profile is the apply profile whose login expired, which the login
+	// command is built from: never a command, as the record is one the agent
+	// can write (5.5.8). A view checks it against the run's tier.
+	Profile config.ProfileName `json:"profile"`
 }
 
 // ErrNothingHeld is returned, wrapped, for a ClickHeld that names no question
-// or gives no login command.
-var ErrNothingHeld = errors.New("a held click names its question and the command to log in")
+// or no profile.
+var ErrNothingHeld = errors.New("a held click names its question and the apply profile")
 
 func (h ClickHeld) check() error {
-	if h.Question.IsZero() || h.Login == "" {
-		return fmt.Errorf("click held on %+v with login %q: %w", h.Question, h.Login, ErrNothingHeld)
+	if h.Question.IsZero() || h.Profile == "" {
+		return fmt.Errorf("click held on %+v for profile %q: %w", h.Question, h.Profile, ErrNothingHeld)
 	}
 	return nil
 }

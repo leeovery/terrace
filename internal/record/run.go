@@ -79,7 +79,7 @@ func (r *Run) State(ctx context.Context) (RunState, error) {
 		return st, err
 	}
 	gone, probe := r.gone(st)
-	if st.readWhole() && probe == nil && (gone || st.lapsed(r.store.now())) {
+	if st.readWhole() && (gone || st.lapsed(r.store.now())) {
 		settled, err := r.settle(ctx)
 		if err == nil || recorded(err) || isNotFound(err) || ctx.Err() != nil {
 			return settled, err
@@ -90,10 +90,10 @@ func (r *Run) State(ctx context.Context) (RunState, error) {
 }
 
 // unsettled is st, which couldn't be settled for err: unreadable where a
-// line this terrace can't read landed since it was read, and as read
-// otherwise, a record it can read but not write to included.
+// line this terrace can't read landed since it was read, and as read for
+// anything else, a record it can read but not write to included.
 func unsettled(st RunState, err error) RunState {
-	if unreadable, ok := errors.AsType[*UnreadableError](err); ok && !unreadable.Denied() {
+	if unreadable, ok := errors.AsType[*UnreadableError](err); ok && errors.Is(unreadable, errUnreadLine) {
 		st.Unreadable = unreadable
 	} else {
 		st.Unsettled = err
@@ -178,7 +178,7 @@ func (r *Run) readEvents() (RunState, error) {
 func (r *Run) settle(ctx context.Context) (RunState, error) {
 	return r.transact(ctx, func(t *tx) error {
 		var after aftermath
-		if err := t.settle(&after); err != nil {
+		if err := t.settle(&after, r.store.now()); err != nil {
 			return err
 		}
 		return after.err()

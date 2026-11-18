@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/unit"
@@ -355,7 +356,9 @@ func TestReadersPassOverWhatLeavesTheStateAndRefuseWhatChangesIt(t *testing.T) {
 
 	writeRaw(t, eventsFile(run), `{"type":"CancelRequested","time":"2026-11-17T14:01:00Z","payload":{"by":"someone","via":"terminal"}}`+"\n")
 
-	if _, err := run.Entries(); !errors.Is(err, seam.ErrUnknownValue) {
-		t.Errorf("Entries() over a cancel by someone unknown error = %v, want ErrUnknownValue", err)
+	_, err := run.Entries()
+	_, unreadable := errors.AsType[*record.UnreadableError](err)
+	if kind, _ := errkind.Of(err); !unreadable || !errors.Is(err, seam.ErrUnknownValue) || kind != errkind.KindVersion {
+		t.Errorf("Entries() over a cancel by someone unknown error = %v, kind %q, want it unreadable for ErrUnknownValue, kind version", err, kind)
 	}
 }

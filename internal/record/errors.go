@@ -136,15 +136,15 @@ func (e *UnreadableError) Denied() bool { return errors.Is(e.Err, fs.ErrPermissi
 
 func (e *UnreadableError) Unwrap() error { return e.Err }
 
-// Kind is errkind.KindState where the state folder failed, the record's
-// files closed to this user included, and errkind.KindVersion where the
-// record holds what this terrace doesn't know, most likely a later
-// terrace's writing.
+// Kind is errkind.KindVersion where the record holds what this terrace
+// doesn't know, most likely a later terrace's writing, and
+// errkind.KindState where the state folder failed, the record's files
+// closed to this user included.
 func (e *UnreadableError) Kind() errkind.Kind {
-	if systemFailed(e.Err) {
-		return errkind.KindState
+	if errors.Is(e.Err, errUnreadLine) || errors.Is(e.Err, ErrNoStart) {
+		return errkind.KindVersion
 	}
-	return errkind.KindVersion
+	return errkind.KindState
 }
 
 // StateError is terrace's own state folder failing: a file or folder the
@@ -192,6 +192,10 @@ func (agentRejectError) Kind() errkind.Kind { return errkind.KindUsage }
 // terrace knows: a start under way or one that died half made, or a later
 // terrace's.
 var ErrNoStart = errors.New("its record holds no start this terrace knows")
+
+// errUnreadLine marks a line the state folds from that this terrace can't
+// read, most likely a later terrace's.
+var errUnreadLine = errors.New("a line this terrace can't read")
 
 // ErrNotKept is returned, wrapped, for a file a run's record doesn't keep:
 // a plan's JSON, its facts or its log.

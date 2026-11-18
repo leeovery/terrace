@@ -142,7 +142,7 @@ func TestARecordIsReadableByTheUserAlone(t *testing.T) {
 	}
 	_ = log.Close()
 	approve(t, run, q1)
-	appendAll(t, run, seam.UnitApplied{Unit: api, Round: 1}, finished(seam.StateDone))
+	appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: api, Round: 1}, finished(seam.StateDone))
 
 	usersAlone(t, stateDir)
 	err = filepath.WalkDir(stateDir, func(path string, _ fs.DirEntry, err error) error {

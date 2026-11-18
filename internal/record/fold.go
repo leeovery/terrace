@@ -2,6 +2,7 @@ package record
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -43,9 +44,9 @@ type RunState struct {
 	// the question it answered.
 	Answers []Answer
 	// Held is the click held for the apply profile's login, nil where none
-	// is. While it's held, the run waits again, its click landed, and holds
-	// and changes its units as an apply does, until its apply starts or its
-	// plan expires (4.4.7).
+	// is and once the run has ended. While it's held, the run waits again,
+	// its click landed, and holds and changes its units as an apply does,
+	// until its apply starts or its plan expires (4.4.7).
 	Held *seam.ClickHeld
 	// Cancel is the cancel that landed on the run, nil where none has.
 	Cancel *Cancel
@@ -65,6 +66,9 @@ type RunState struct {
 	Unsettled error
 	// held is whether a run whose record can't be read holds its units.
 	held bool
+	// begun is whether the round's apply has begun, with its ApplyStarted:
+	// a round approved applies nothing before it.
+	begun bool
 }
 
 // Answer is an answer that landed on one of a run's questions, and when. An
@@ -120,8 +124,10 @@ func transition(e seam.Entry) func(*RunState) {
 		return func(s *RunState) { s.summarise(ev.Clone()) }
 	case seam.ApprovalWaiting:
 		return func(s *RunState) { s.ask(ev) }
-	case seam.ApplyStarted, seam.SignedIn:
-		return func(s *RunState) { s.State, s.Held = s.applyState(), nil }
+	case seam.ApplyStarted:
+		return func(s *RunState) { s.State, s.Held, s.begun = s.applyState(), nil, true }
+	case seam.SignedIn:
+		return func(s *RunState) { s.State = s.applyState() }
 	case seam.ClickHeld:
 		return func(s *RunState) { s.State, s.Held = seam.StateWaiting, &ev }
 	case seam.Answered:
@@ -169,11 +175,11 @@ func (s RunState) takes(e seam.Event) bool {
 	case seam.ApprovalWaiting:
 		return s.State == seam.StatePlanning && ev.Round == s.Round
 	case seam.ApplyStarted:
-		return s.mayApply(ev.Round) || s.clickHeld() && ev.Round == s.Round
+		return s.mayApply(ev.Round) || (s.approvedUnbegun() || s.clickHeld()) && ev.Round == s.Round
 	case seam.Answered:
 		return s.answerable(ev)
 	case seam.ClickHeld:
-		return s.applying() && s.Held == nil && s.approved(ev.Question)
+		return s.approvedUnbegun() && s.approved(ev.Question) && plainProfile(ev.Profile)
 	case seam.CancelRequested:
 		return s.Live() && s.State != seam.StateCancelling
 	case seam.SignInStarted, seam.SignedIn:
@@ -217,14 +223,14 @@ func (s RunState) closes(end seam.State) bool {
 }
 
 // runs reports whether a unit may be in phase of round in the run: in the
-// round the run is in, applying while it applies, destroys or cancels, and
-// planning while anything runs.
+// round the run is in, applying once its apply has begun, or while it
+// cancels, and planning while anything runs.
 func (s RunState) runs(phase seam.Phase, round int) bool {
 	if round != s.Round {
 		return false
 	}
 	if phase == seam.PhaseApply {
-		return s.applying() || s.State == seam.StateCancelling
+		return s.applying() && s.begun || s.State == seam.StateCancelling
 	}
 	return s.running()
 }
@@ -268,6 +274,19 @@ func (s RunState) AwaitsApproval() bool {
 // clickHeld reports whether the run waits holding a click that landed
 // (4.4.7).
 func (s RunState) clickHeld() bool { return s.State == seam.StateWaiting && s.Held != nil }
+
+// approvedUnbegun reports whether the round is approved, its click landed,
+// or its sign-in where it needs one, and its apply hasn't begun.
+func (s RunState) approvedUnbegun() bool { return s.applying() && !s.begun }
+
+// profileRunes are the runes of a plain profile name.
+const profileRunes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."
+
+// plainProfile reports whether p is a plain profile name: letters, digits,
+// '-', '_' and '.' alone.
+func plainProfile(p config.ProfileName) bool {
+	return p != "" && strings.Trim(string(p), profileRunes) == ""
+}
 
 // approved reports whether the round's answer is the click on question q.
 func (s RunState) approved(q seam.Question) bool {
@@ -352,14 +371,18 @@ func (s RunState) answerable(ev seam.Answered) bool {
 	case seam.AnswerApproved, seam.AnswerRejected:
 		return s.AwaitsApproval()
 	case seam.AnswerExpired:
-		return s.State.Asking()
+		return s.expires()
 	}
 	return false
 }
 
-// lapsed reports whether the run's question has outlived its plan at now.
+// expires reports whether the round lapses with its plan: while it asks, a
+// held click's wait included, and once approved, until its apply begins.
+func (s RunState) expires() bool { return s.State.Asking() || s.approvedUnbegun() }
+
+// lapsed reports whether the run's round has outlived its plan at now.
 func (s RunState) lapsed(now time.Time) bool {
-	return s.State.Asking() && !s.ExpiresAt.IsZero() && !now.Before(s.ExpiresAt)
+	return s.expires() && !s.ExpiresAt.IsZero() && !now.Before(s.ExpiresAt)
 }
 
 func (s *RunState) start(ev seam.RunStarted, at time.Time) {
@@ -436,7 +459,7 @@ func (s *RunState) cancel(ev seam.CancelRequested, at time.Time) {
 // units wait for the next round, an applying run plans it. A cancelling
 // run's round finished leaves nothing running.
 func (s *RunState) finishRound(ev seam.RoundFinished) {
-	s.Answer = nil
+	s.Answer, s.begun = nil, false
 	s.ExpiresAt = time.Time{}
 	switch {
 	case s.State == seam.StateCancelling && s.Cancel != nil:
@@ -460,7 +483,7 @@ func (s *RunState) finish(ev seam.RunFinished, at time.Time) {
 }
 
 func (s *RunState) end(state seam.State, at time.Time) {
-	s.State = state
+	s.State, s.Held = state, nil
 	s.EndedAt = at
 }
 

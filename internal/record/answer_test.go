@@ -609,6 +609,32 @@ func TestAYesThatWouldLandPastTheExpiryApprovesNothing(t *testing.T) {
 	}
 }
 
+// 4.4.5: a Yes is stamped at the time it was checked against the expiry, so
+// one checked just before the plan expires lands before it, never at it.
+func TestAYesIsStampedWhenItWasCheckedAgainstTheExpiry(t *testing.T) {
+	for early := time.Millisecond; early <= 8*time.Millisecond; early += time.Millisecond {
+		t.Run(early.String(), func(t *testing.T) {
+			clk := newClock()
+			run := waitingRun(t, openStore(t, clk), seam.NeedClick, api)
+			clk.advance(time.Hour - early)
+			clk.ticking(time.Millisecond)
+
+			st, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+
+			clk.ticking(0)
+			if err != nil {
+				if refusal := notWaiting(t, err); refusal.Run.State != seam.StateExpired {
+					t.Errorf("Approve() refused a run %s, want it expired", refusal.Run.State)
+				}
+				return
+			}
+			if yes := st.AnswerTo(q1); yes == nil || !yes.At.Before(st.ExpiresAt) {
+				t.Errorf("Approve() landed %+v, the plan expiring at %s, want it stamped before the expiry", yes, st.ExpiresAt)
+			}
+		})
+	}
+}
+
 // 4.6.6: an answer lands on a run whose lease can't be probed, its process
 // taken as alive, so nothing closes the run first.
 func TestAnswersLandOnARunWhoseLeaseCantBeProbed(t *testing.T) {

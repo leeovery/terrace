@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/leeovery/terrace/internal/seam"
 )
@@ -90,7 +91,7 @@ func (r *Run) catchUp(j *journal) (view, error) {
 func (r *Run) readOn(j *journal, v view) (view, error) {
 	v, err := readOn(j.f, v)
 	if err != nil {
-		return view{}, r.unreadable(err)
+		return view{}, r.failed(err)
 	}
 	return v, nil
 }
@@ -102,8 +103,8 @@ func (r *Run) readOn(j *journal, v view) (view, error) {
 // plan files ev makes needless go last (4.5.9, 4.5.10, 4.6.6). Where any of
 // that fails once ev is written, ev is recorded all the same, and the error
 // is a *RecordedError.
-func (t *tx) record(ev seam.Event) (seam.Entry, error) {
-	b, e, err := seam.EncodeEntry(seam.Entry{Time: t.run.store.now(), Event: ev})
+func (t *tx) record(ev seam.Event, at time.Time) (seam.Entry, error) {
+	b, e, err := seam.EncodeEntry(seam.Entry{Time: at, Event: ev})
 	if err != nil {
 		return seam.Entry{}, err
 	}
@@ -177,12 +178,20 @@ func (r *Run) Write(ctx context.Context, e seam.Event) (seam.Entry, error) {
 	return entry, err
 }
 
-// append records e where the run's state takes it.
+// append records e where the run's state takes it. A round that has
+// outlived its plan by e's time is recorded expired first, so e is refused
+// by the expired state, as an apply let go past the expiry must be.
 func (t *tx) append(e seam.Event) (seam.Entry, error) {
-	if checkedElsewhere(e.Type()) || !t.v.st.takes(e) {
-		return seam.Entry{}, &RefusedError{Event: e.Type(), Run: t.v.st.Clone()}
+	now := t.run.store.now()
+	var after aftermath
+	if err := t.expire(&after, now); err != nil {
+		return seam.Entry{}, err
 	}
-	return t.record(e)
+	if checkedElsewhere(e.Type()) || !t.v.st.takes(e) {
+		return seam.Entry{}, errors.Join(&RefusedError{Event: e.Type(), Run: t.v.st.Clone()}, after.err())
+	}
+	entry, err := t.record(e, now)
+	return entry, errors.Join(err, after.err())
 }
 
 // checkedElsewhere reports whether events of type t are recorded only by
@@ -216,24 +225,29 @@ func (a *aftermath) take(err error) error {
 
 func (a aftermath) err() error { return errors.Join(a...) }
 
-// settle brings the run up to date before anything else is recorded on it,
-// whoever looks first: a run whose process has gone is closed as failed
-// (4.6.6), and a question past its plan's expiry has expired (4.4.4).
-func (t *tx) settle(after *aftermath) error {
-	if err := after.take(t.closeIfDead()); err != nil {
+// settle brings the run up to date at now before anything else is recorded
+// on it, whoever looks first: a run whose process has gone is closed as
+// failed (4.6.6), and a round past its plan's expiry has expired (4.4.4).
+func (t *tx) settle(after *aftermath, now time.Time) error {
+	if err := after.take(t.closeIfDead(now)); err != nil {
 		return err
 	}
+	return t.expire(after, now)
+}
+
+// expire records the round expired where it has outlived its plan at now.
+func (t *tx) expire(after *aftermath, now time.Time) error {
 	st := t.v.st
-	if !st.lapsed(t.run.store.now()) {
+	if !st.lapsed(now) {
 		return nil
 	}
-	_, err := t.record(seam.Answered{Question: st.Question, Answer: seam.AnswerExpired})
+	_, err := t.record(seam.Answered{Question: st.Question, Answer: seam.AnswerExpired}, now)
 	return after.take(err)
 }
 
 // closeIfDead closes the live run as failed where its process has gone. A
 // lease that can't be probed is taken as held, so nothing is closed.
-func (t *tx) closeIfDead() error {
+func (t *tx) closeIfDead(now time.Time) error {
 	st := t.v.st
 	if !st.Live() {
 		return nil
@@ -245,8 +259,8 @@ func (t *tx) closeIfDead() error {
 		End:          seam.StateFailed,
 		Round:        st.Round,
 		Rounds:       st.Rounds,
-		Duration:     min(max(t.run.store.now().Sub(st.StartedAt), 0), seam.MaxDuration),
+		Duration:     min(max(now.Sub(st.StartedAt), 0), seam.MaxDuration),
 		StoppedWhile: st.doing(),
-	})
+	}, now)
 	return err
 }

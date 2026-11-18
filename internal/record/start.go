@@ -92,13 +92,19 @@ func (r *Run) make(ctx context.Context, started seam.RunStarted, facts Facts) (*
 }
 
 // place renames the run's folder to its code and puts the rename on disk.
-// Its lease stays held: a lock is the file's, whatever its name.
+// Its lease stays held: a lock is the file's, whatever its name. Where the
+// rename can't be put on disk, it's undone, so the folder create removes is
+// never a run placed: one that can't be undone stays, for a sweep to close.
 func (r *Run) place() error {
-	if err := os.Rename(r.path(), r.store.path(runsDir, string(r.code))); err != nil {
+	making, placed := r.path(), r.store.path(runsDir, string(r.code))
+	if err := os.Rename(making, placed); err != nil {
 		return err
 	}
+	if err := syncDir(r.store.path(runsDir)); err != nil {
+		return errors.Join(err, os.Rename(placed, making))
+	}
 	r.folder = string(r.code)
-	return syncDir(r.store.path(runsDir))
+	return nil
 }
 
 func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, facts Facts) error {
@@ -110,7 +116,7 @@ func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, facts Fac
 		return err
 	}
 	_, err = r.locked(ctx, os.O_CREATE, func(t *tx) error {
-		_, err := t.record(started)
+		_, err := t.record(started, r.store.now())
 		return err
 	})
 	return err

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 )
@@ -347,8 +348,9 @@ func TestARecordWithNoStartIsKeptWithinKeeping(t *testing.T) {
 
 			startRun(t, s, apply(api))
 
-			if st, ok := listed(t, s, "z2z2"); !ok || !errors.Is(st.Unreadable, record.ErrNoStart) {
-				t.Errorf("List() has z2z2 %v, as %+v, want it unreadable, with no start this terrace knows", ok, st)
+			st, ok := listed(t, s, "z2z2")
+			if kind, _ := errkind.Of(st.Unreadable); !ok || !errors.Is(st.Unreadable, record.ErrNoStart) || kind != errkind.KindVersion {
+				t.Errorf("List() has z2z2 %v, as %+v, want it unreadable, with no start this terrace knows, kind version", ok, st)
 			}
 		})
 	}
@@ -419,27 +421,39 @@ func TestNoReaderSeesARunBeingMade(t *testing.T) {
 	if got := codesOf(t, s); !slices.Equal(got, []seam.Code{"b6m3"}) {
 		t.Errorf("List() = %v, want b6m3 alone", got)
 	}
-	if _, err := s.Run("k7f2"); !isNotFound(err) {
+	if _, err := s.Run("k7f2"); !notFound(err) {
 		t.Errorf("Run(k7f2) error = %v, want a *NotFoundError", err)
 	}
-}
-
-func isNotFound(err error) bool {
-	_, ok := errors.AsType[*record.NotFoundError](err)
-	return ok
 }
 
 // A start that died before its run was made leaves its folder, which a
 // sweep deletes once it's past a minute old and its lease is free.
 func TestASweepDropsTheFolderOfAStartThatDied(t *testing.T) {
-	s := openStore(t, newClock())
-	dir := making(t, s, "z2z2")
-	aged(t, dir, 2*time.Minute)
+	tests := []struct {
+		name  string
+		leave func(t *testing.T, dir string)
+	}{
+		{"before it took its lease", func(*testing.T, string) {}},
+		{"after it took its lease", func(t *testing.T, dir string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(dir, "live.lock"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openStore(t, newClock())
+			dir := making(t, s, "z2z2")
+			tt.leave(t, dir)
+			aged(t, dir, 2*time.Minute)
 
-	startRun(t, s, apply(api))
+			startRun(t, s, apply(api))
 
-	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the dead start's folder after a sweep: %v, want it gone", err)
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the dead start's folder after a sweep: %v, want it gone", err)
+			}
+		})
 	}
 }
 

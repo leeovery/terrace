@@ -84,7 +84,9 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 			}
 		}
 		if st.Live() && polls%livenessPolls == 0 {
-			r.settleIfStale(ctx, st)
+			if err := r.settleIfStale(ctx, st); err != nil {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -97,9 +99,13 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 // settleIfStale brings the live run in st up to date where its question has
 // lapsed or its process has gone, so the follower sees the expiry or the
 // close. A lease that can't be probed is taken as held, and what can't be
-// settled now, the next tick tries again: none of it stops the follower.
-func (r *Run) settleIfStale(ctx context.Context, st RunState) {
+// settled now, the next tick tries again; the run gone is a *NotFoundError,
+// which ends the follower.
+func (r *Run) settleIfStale(ctx context.Context, st RunState) error {
 	if gone, _ := r.gone(st); gone || st.lapsed(r.store.now()) {
-		_, _ = r.settle(ctx) // tried again at the next tick, as above
+		if _, err := r.settle(ctx); isNotFound(err) {
+			return err
+		}
 	}
+	return nil
 }

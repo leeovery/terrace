@@ -156,7 +156,7 @@ func readLine(b []byte) (seam.Entry, bool, error) {
 	if t, ok := leadingType(b); ok && known(t) && !folds(t) {
 		return seam.Entry{}, false, nil
 	}
-	return seam.Entry{}, false, err
+	return seam.Entry{}, false, fmt.Errorf("%w: %w", errUnreadLine, err)
 }
 
 // known reports whether t is an event type this terrace knows.
@@ -196,7 +196,7 @@ func readStateLine(b []byte) (stateLine, seam.Entry, error) {
 	case errors.Is(err, seam.ErrUnknownType):
 		return stateLineUnknown, seam.Entry{}, nil
 	case err != nil:
-		return stateLineNone, seam.Entry{}, err
+		return stateLineNone, seam.Entry{}, fmt.Errorf("%w: %w", errUnreadLine, err)
 	case !folds(e.Event.Type()):
 		return stateLineNone, seam.Entry{}, nil
 	}
@@ -222,15 +222,19 @@ func leadingType(b []byte) (seam.Type, bool) {
 
 // failed is err, which stopped the run's record being opened or read: a
 // *NotFoundError where the record is gone, ctx's error where the wait for
-// its lock ended, and an *UnreadableError otherwise.
+// its lock ended, an *UnreadableError where its files are closed to this
+// user or hold a line this terrace can't read, and the state folder failing
+// otherwise.
 func (r *Run) failed(err error) error {
 	switch {
 	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	case errors.Is(err, fs.ErrNotExist):
 		return &NotFoundError{Code: r.code}
+	case errors.Is(err, fs.ErrPermission), errors.Is(err, errUnreadLine):
+		return r.unreadable(err)
 	}
-	return r.unreadable(err)
+	return stateFailed(err)
 }
 
 // unreadable is err as why the run's record can't be read.

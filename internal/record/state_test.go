@@ -109,7 +109,7 @@ func TestTheStateFileFoldsAsTheEventsDo(t *testing.T) {
 		seam.UnitOutput{Unit: database, Line: "Refreshing state..."}, summary(1, 2, seam.NeedClick, database),
 		asks(1, seam.NeedClick), seam.NoteAttached{Text: "the role change is expected"})
 	approve(t, run, q1)
-	appendAll(t, run, seam.UnitApplied{Unit: database, Round: 1},
+	appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: database, Round: 1},
 		seam.RoundFinished{Round: 1, Applied: []unit.Path{database}, Waiting: []seam.UnitWait{waits(etl)}},
 		progress(2), seam.UnitOutput{Unit: etl, Line: "Refreshing state..."})
 	entries, err := run.Entries()
@@ -163,6 +163,7 @@ func TestAStateFileNamingAnEventTheEventsLackIsReadPast(t *testing.T) {
 	stateDir := t.TempDir()
 	run := waitingRun(t, openStoreIn(t, stateDir, newClock()), seam.NeedClick, api)
 	approve(t, run, q1)
+	appendAll(t, run, seam.ApplyStarted{Round: 1})
 	c := readCheckpoint(t, run)
 	phantom := line(t, cancel)
 	c.At, c.End = append(c.At, eventsSize(t, run)), eventsSize(t, run)+int64(len(phantom))

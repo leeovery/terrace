@@ -152,7 +152,7 @@ func sampleEntries() []seam.Entry {
 			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt,
 		}},
 		{Time: at(8), Event: seam.ClickHeld{
-			Question: seam.Question{Round: 1, Seq: 1}, Login: "aws sso login --profile acme-prod",
+			Question: seam.Question{Round: 1, Seq: 1}, Profile: "acme-prod",
 		}},
 		{Time: at(15), Event: seam.CancelRequested{By: seam.ByAgent, Via: seam.ViaTerminal}},
 		{Time: at(8), Event: seam.SignInStarted{User: "acme-prod-delete", Deletes: deletes, CodeExpiresAt: at(18)}},
@@ -312,7 +312,7 @@ func TestUnmarshalEntryRefusesWhatItDoesntKnow(t *testing.T) {
 	}{
 		{"an unknown event type", `{"type":"RunDeployed","time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownType, true},
 		{"an unknown event type with no time", `{"type":"RunDeployed","payload":{}}`, seam.ErrUnknownType, true},
-		{"a click held with no login",
+		{"a click held with no profile",
 			`{"type":"ClickHeld","time":"2026-11-17T14:02:00Z","payload":{"question":{"round":1,"seq":1}}}`,
 			seam.ErrNothingHeld, false},
 		{"no event type", `{"time":"2026-11-17T14:02:00Z","payload":{}}`, seam.ErrUnknownValue, false},
@@ -356,8 +356,8 @@ func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
 		{"an expiry by someone", seam.Answered{
 			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerExpired, By: seam.ByYou, Via: seam.ViaTerminal,
 		}},
-		{"a click held on no question", seam.ClickHeld{Login: "aws sso login --profile acme-prod"}},
-		{"a click held with no login", seam.ClickHeld{Question: seam.Question{Round: 1, Seq: 1}}},
+		{"a click held on no question", seam.ClickHeld{Profile: "acme-prod"}},
+		{"a click held with no profile", seam.ClickHeld{Question: seam.Question{Round: 1, Seq: 1}}},
 		{"an unknown verb", seam.RunStarted{
 			Code: "k7f2", Verb: "deploy", Target: path("acme-prod"), By: seam.ByYou,
 			Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},

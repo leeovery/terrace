@@ -106,6 +106,7 @@ func TestAUnitsPlanFileGoesOnceItApplies(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api, database)
 	applied, waiting := planFile(t, run, 1, api), planFile(t, run, 1, database)
 	approve(t, run, q1)
+	appendAll(t, run, seam.ApplyStarted{Round: 1})
 
 	appendAll(t, run, seam.UnitApplied{Unit: api, Round: 1})
 
@@ -236,6 +237,7 @@ func TestAnEventWhosePlanFilesCantGoIsRecordedAllTheSame(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 	stuckPlan(t, run, api)
 	approve(t, run, q1)
+	appendAll(t, run, seam.ApplyStarted{Round: 1})
 
 	e, _, err := run.Append(t.Context(), seam.UnitApplied{Unit: api, Round: 1})
 

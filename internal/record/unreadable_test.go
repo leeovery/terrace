@@ -3,6 +3,7 @@ package record_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,8 +216,31 @@ func TestADeniedRunHoldsEveryUnitForItsPlanAndADay(t *testing.T) {
 	_, _, err := s.Start(t.Context(), apply(etl), record.Facts{})
 
 	overlap, ok := errors.AsType[*record.OverlapError](err)
-	if !ok || overlap.Run.Code != run.Code() || !deniedAs(overlap.Run.Unreadable, run) || strings.Contains(err.Error(), "is  and") {
-		t.Errorf("Start() error = %v, want an overlap naming %s, closed to this user, never a blank state", err, run.Code())
+	if !ok || overlap.Run.Code != run.Code() || !deniedAs(overlap.Run.Unreadable, run) {
+		t.Fatalf("Start() error = %v, want an overlap naming %s, closed to this user", err, run.Code())
+	}
+	if want := fmt.Sprintf("run %s may hold these units, as %v", run.Code(), overlap.Run.Unreadable); err.Error() != want {
+		t.Errorf("the overlap says %q, want %q, never a blank state", err, want)
+	}
+}
+
+// 4.4.4: a question past its plan's expiry is recorded expired by whoever
+// looks, the run's lease unprobeable or not, so it's in no start's way.
+func TestALapsedRunWhoseLeaseCantBeProbedExpires(t *testing.T) {
+	clk := newClock()
+	s := openStore(t, clk)
+	run := closedLease(t, s, apply(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
+	clk.advance(2 * time.Hour)
+
+	st, err := run.State(t.Context())
+
+	if err != nil || st.State != seam.StateExpired {
+		t.Errorf("State() of a lapsed run whose lease can't be probed = %s, %v, want it expired", st.State, err)
+	}
+	if _, lease, err := s.Start(t.Context(), apply(api), record.Facts{}); err != nil {
+		t.Errorf("Start() over its units error = %v, want it to start", err)
+	} else {
+		_ = lease.Close()
 	}
 }
 

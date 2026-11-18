@@ -59,6 +59,7 @@ func TestTheStateFoldersFailuresCarryTheirKind(t *testing.T) {
 			run := waitingRun(t, s, seam.NeedClick, api)
 			stuckPlan(t, run, api)
 			approve(t, run, q1)
+			appendAll(t, run, seam.ApplyStarted{Round: 1})
 			_, _, err := run.Append(t.Context(), seam.UnitApplied{Unit: api, Round: 1})
 			return err
 		}},

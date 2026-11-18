@@ -2,6 +2,7 @@ package record_test
 
 import (
 	"context"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -236,6 +237,42 @@ func TestAFollowerGoesOnPastALeaseItCantProbe(t *testing.T) {
 
 		if got, want := f.seen(), []seam.Type{seam.TypeRunStarted, caughtUp, seam.TypeNoteAttached}; !slices.Equal(got, want) {
 			t.Errorf("Follow() of a run whose lease can't be probed gave %v, want %v", got, want)
+		}
+	})
+}
+
+// A follower of a run deleted by hand ends, saying the run has gone.
+func TestAFollowerEndsWhenItsRunIsDeleted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lease.Close() }()
+		var errs []error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for _, err := range run.Follow(t.Context()) {
+				if err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}()
+		synctest.Wait()
+
+		if err := os.RemoveAll(run.Dir()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Sleep(2 * time.Second)
+
+		select {
+		case <-done:
+		default:
+			t.Fatal("Follow() still running after its run was deleted")
+		}
+		if len(errs) != 1 || !notFound(errs[0]) {
+			t.Errorf("Follow() of a run deleted gave errors %v, want its *NotFoundError", errs)
 		}
 	})
 }

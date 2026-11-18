@@ -116,18 +116,19 @@ func answerer(by seam.By, via seam.Via) error {
 func (r *Run) land(ctx context.Context, a answer) (RunState, error) {
 	return r.transact(ctx, func(t *tx) error {
 		var after aftermath
-		if err := t.settle(&after); err != nil {
+		if err := t.settle(&after, r.store.now()); err != nil {
 			return err
 		}
 		ev, err := r.check(ctx, a, t.v.st)
-		if err == nil && t.v.st.lapsed(r.store.now()) {
-			if err := t.settle(&after); err != nil {
+		now := r.store.now()
+		if err == nil && t.v.st.lapsed(now) {
+			if err := t.settle(&after, now); err != nil {
 				return errors.Join(err, after.err())
 			}
 			ev, err = a.decide(t.v.st)
 		}
 		if err == nil && ev != nil {
-			_, err = t.record(ev)
+			_, err = t.record(ev, now)
 		}
 		return errors.Join(err, after.err())
 	})
@@ -160,7 +161,7 @@ func (a answer) decide(st RunState) (seam.Event, error) {
 			return seam.Answered{Question: a.q, Answer: seam.AnswerRejected, By: a.by, Via: a.via}, nil
 		}
 	case answerKindExpire:
-		if asked && st.State.Asking() {
+		if asked && st.expires() {
 			return seam.Answered{Question: a.q, Answer: seam.AnswerExpired}, nil
 		}
 		if answered := st.AnswerTo(a.q); answered != nil && answered.Answered.Answer == seam.AnswerExpired {
