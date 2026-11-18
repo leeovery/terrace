@@ -5,7 +5,10 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/childenv"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 func TestOnlyKeepsTheNamedEntries(t *testing.T) {
 	environ := []string{"PATH=/usr/bin", "GIT_DIR=/elsewhere", "HOME=/home/acme", "GIT_DIR_X=1"}
