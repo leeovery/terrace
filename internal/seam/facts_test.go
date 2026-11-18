@@ -1,0 +1,222 @@
+package seam_test
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+func change(kind seam.ChangeKind, address string) seam.Change {
+	return seam.Change{Kind: kind, Address: address}
+}
+
+func TestCountTotalsChangesByKind(t *testing.T) {
+	changes := []seam.Change{
+		change(seam.ChangeKindAdd, "aws_sns_topic.oncall"),
+		change(seam.ChangeKindAdd, "aws_sns_topic.pager"),
+		change(seam.ChangeKindChange, "aws_iam_role.deploy"),
+		change(seam.ChangeKindReplace, "aws_db_instance.main"),
+		change(seam.ChangeKindDestroy, "aws_lb_listener_rule.legacy_redirect"),
+		change(seam.ChangeKindImport, "aws_s3_bucket.logs"),
+		change(seam.ChangeKindMove, "aws_iam_role.read_only"),
+		change(seam.ChangeKindForget, "aws_s3_bucket.cloudtrail_2019"),
+	}
+
+	got := seam.Count(changes)
+
+	want := seam.Totals{Add: 2, Change: 1, Replace: 1, Destroy: 1, Import: 1, Move: 1, Forget: 1}
+	if got != want {
+		t.Errorf("Count(%v) = %+v, want %+v", changes, got, want)
+	}
+}
+
+func TestTotalsOfEachKind(t *testing.T) {
+	totals := seam.Totals{Add: 1, Change: 2, Replace: 3, Destroy: 4, Import: 5, Move: 6, Forget: 7}
+	for i, k := range seam.ChangeKinds() {
+		if got := totals.Of(k); got != i+1 {
+			t.Errorf("%+v.Of(%s) = %d, want %d", totals, k, got, i+1)
+		}
+	}
+}
+
+func TestTotalsPlusCountsBothTogether(t *testing.T) {
+	a := seam.Totals{Add: 1, Replace: 1, Forget: 2}
+	b := seam.Totals{Add: 2, Change: 3, Forget: 1}
+
+	got := a.Plus(b)
+
+	if want := (seam.Totals{Add: 3, Change: 3, Replace: 1, Forget: 3}); got != want {
+		t.Errorf("%+v.Plus(%+v) = %+v, want %+v", a, b, got, want)
+	}
+}
+
+func TestTotalsAreZeroOnlyWithNoChange(t *testing.T) {
+	if !(seam.Totals{}).IsZero() {
+		t.Error("Totals{}.IsZero() = false, want true")
+	}
+	if (seam.Totals{Forget: 1}).IsZero() {
+		t.Error("Totals{Forget: 1}.IsZero() = true, want false")
+	}
+}
+
+func TestSummaryTotalsEveryUnitsChanges(t *testing.T) {
+	s := seam.Summary{Units: []seam.UnitChanges{
+		{Unit: path("api/database"), Changes: []seam.Change{change(seam.ChangeKindReplace, "aws_db_instance.main")}},
+		{Unit: path("ops/sns"), Changes: []seam.Change{
+			change(seam.ChangeKindAdd, "aws_sns_topic.oncall"),
+			change(seam.ChangeKindAdd, "aws_sns_topic.pager"),
+		}},
+	}}
+
+	if got, want := s.Totals(), (seam.Totals{Add: 2, Replace: 1}); got != want {
+		t.Errorf("Summary.Totals() = %+v, want %+v", got, want)
+	}
+}
+
+func TestSummaryDeletionsListReplacementsFirstThenDestroys(t *testing.T) {
+	s := seam.Summary{Units: []seam.UnitChanges{
+		{Unit: path("api/database"), Changes: []seam.Change{
+			change(seam.ChangeKindDestroy, "aws_db_parameter_group.old"),
+			change(seam.ChangeKindReplace, "aws_db_instance.main"),
+			change(seam.ChangeKindAdd, "aws_db_parameter_group.new"),
+		}},
+		{Unit: path("ops/sns"), Changes: []seam.Change{
+			change(seam.ChangeKindReplace, "aws_sns_topic.oncall"),
+			change(seam.ChangeKindForget, "aws_s3_bucket.cloudtrail_2019"),
+		}},
+	}}
+
+	got := s.Deletions()
+
+	want := []seam.Deletion{
+		{Unit: path("api/database"), Change: change(seam.ChangeKindReplace, "aws_db_instance.main")},
+		{Unit: path("ops/sns"), Change: change(seam.ChangeKindReplace, "aws_sns_topic.oncall")},
+		{Unit: path("api/database"), Change: change(seam.ChangeKindDestroy, "aws_db_parameter_group.old")},
+	}
+	if !slices.EqualFunc(got, want, func(a, b seam.Deletion) bool {
+		return a.Unit == b.Unit && a.Change.Kind == b.Change.Kind && a.Change.Address == b.Change.Address
+	}) {
+		t.Errorf("Summary.Deletions() = %v, want %v", got, want)
+	}
+}
+
+func TestChangeForcedByNamesTheAttributesThatForceReplacement(t *testing.T) {
+	c := replaceDatabase()
+	if got, want := c.ForcedBy(), []string{"engine_version"}; !slices.Equal(got, want) {
+		t.Errorf("ForcedBy() = %v, want %v", got, want)
+	}
+}
+
+func TestOnlyReplacementsAndDestroysDelete(t *testing.T) {
+	for _, k := range seam.ChangeKinds() {
+		want := k == seam.ChangeKindReplace || k == seam.ChangeKindDestroy
+		if got := k.Deletes(); got != want {
+			t.Errorf("%s.Deletes() = %v, want %v", k, got, want)
+		}
+	}
+}
+
+// A verb the tier doesn't know needs the unknown level, which config ranks
+// strictest.
+func TestTierLevelsForEachVerb(t *testing.T) {
+	levels := seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever}
+	tests := []struct {
+		verb config.Verb
+		want config.Level
+	}{
+		{config.VerbPlan, config.LevelAllow},
+		{config.VerbApply, config.LevelHuman},
+		{config.VerbDestroy, config.LevelNever},
+		{"deploy", ""},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.verb), func(t *testing.T) {
+			if got := levels.For(tt.verb); got != tt.want {
+				t.Errorf("%+v.For(%s) = %s, want %s", levels, tt.verb, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStatesReadAsTheirPartOfARun(t *testing.T) {
+	tests := []struct {
+		state                   seam.State
+		ended, asking, changing bool
+	}{
+		{seam.StatePlanning, false, false, false},
+		{seam.StatePlanned, false, true, false},
+		{seam.StateWaiting, false, true, false},
+		{seam.StateSigningIn, false, true, false},
+		{seam.StateApplying, false, false, true},
+		{seam.StateDestroying, false, false, true},
+		{seam.StateCancelling, false, false, false},
+		{seam.StateDone, true, false, false},
+		{seam.StateFailed, true, false, false},
+		{seam.StateCancelled, true, false, false},
+		{seam.StateRejected, true, false, false},
+		{seam.StateExpired, true, false, false},
+		{"", false, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.state), func(t *testing.T) {
+			if got := tt.state.Ended(); got != tt.ended {
+				t.Errorf("%q.Ended() = %v, want %v", tt.state, got, tt.ended)
+			}
+			if got := tt.state.Asking(); got != tt.asking {
+				t.Errorf("%q.Asking() = %v, want %v", tt.state, got, tt.asking)
+			}
+			if got := tt.state.Changing(); got != tt.changing {
+				t.Errorf("%q.Changing() = %v, want %v", tt.state, got, tt.changing)
+			}
+		})
+	}
+}
+
+// member is a member of one of the seam's vocabularies.
+type member interface {
+	~string
+	MarshalText() ([]byte, error)
+}
+
+// vocabulary checks that every member of a vocabulary reads back through its
+// parser and encodes as itself, and that the parser and the encoder refuse
+// the empty string and one they don't know.
+func vocabulary[E member](t *testing.T, members []E, parse func(string) (E, error)) {
+	t.Helper()
+	for _, m := range members {
+		if got, err := parse(string(m)); err != nil || got != m {
+			t.Errorf("parse(%q) = %q, %v, want %q", m, got, err, m)
+		}
+		if got, err := m.MarshalText(); err != nil || string(got) != string(m) {
+			t.Errorf("%q.MarshalText() = %q, %v, want %q", m, got, err, m)
+		}
+	}
+	for _, s := range []string{"", "bogus"} {
+		if _, err := parse(s); !errors.Is(err, seam.ErrUnknownValue) {
+			t.Errorf("parse(%q) error = %v, want ErrUnknownValue", s, err)
+		}
+		if _, err := E(s).MarshalText(); !errors.Is(err, seam.ErrUnknownValue) {
+			t.Errorf("%q.MarshalText() error = %v, want ErrUnknownValue", s, err)
+		}
+	}
+}
+
+func TestVocabulariesReadEveryMemberAndRefuseTheRest(t *testing.T) {
+	t.Run("Type", func(t *testing.T) { vocabulary(t, seam.Types(), seam.ParseType) })
+	t.Run("State", func(t *testing.T) { vocabulary(t, seam.States(), seam.ParseState) })
+	t.Run("Phase", func(t *testing.T) { vocabulary(t, seam.Phases(), seam.ParsePhase) })
+	t.Run("Need", func(t *testing.T) { vocabulary(t, seam.Needs(), seam.ParseNeed) })
+	t.Run("By", func(t *testing.T) { vocabulary(t, seam.Bys(), seam.ParseBy) })
+	t.Run("Via", func(t *testing.T) { vocabulary(t, seam.Vias(), seam.ParseVia) })
+	t.Run("Answer", func(t *testing.T) { vocabulary(t, seam.Answers(), seam.ParseAnswer) })
+	t.Run("ChangeKind", func(t *testing.T) { vocabulary(t, seam.ChangeKinds(), seam.ParseChangeKind) })
+	t.Run("AttributeWhy", func(t *testing.T) { vocabulary(t, seam.AttributeWhys(), seam.ParseAttributeWhy) })
+	t.Run("FlagLevel", func(t *testing.T) { vocabulary(t, seam.FlagLevels(), seam.ParseFlagLevel) })
+	t.Run("FlagKind", func(t *testing.T) { vocabulary(t, seam.FlagKinds(), seam.ParseFlagKind) })
+	t.Run("WaitReason", func(t *testing.T) { vocabulary(t, seam.WaitReasons(), seam.ParseWaitReason) })
+	t.Run("Outcome", func(t *testing.T) { vocabulary(t, seam.Outcomes(), seam.ParseOutcome) })
+	t.Run("StepKind", func(t *testing.T) { vocabulary(t, seam.StepKinds(), seam.ParseStepKind) })
+}

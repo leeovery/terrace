@@ -819,3 +819,39 @@ Signing out doesn't revoke credentials already issued. The click level can be go
 - A macOS check on pull requests: it adds little for a private repo that one person merges.
 
 A cost: agent sessions that run on Linux, such as cloud sessions and dev containers, can't run terrace.
+
+
+---
+
+## 49. A destroy runs Terragrunt's own destroy once its plan is approved
+
+**Date:** 2026-11-18 · **Status:** agreed. Narrows 12 for destroys.
+
+**Context.** Decision 12 has tiers that need a human apply exactly the saved plans behind the summary they approved. Building M1 showed that Terragrunt 1.1.6 can't apply saved destroy plans in a destroy's order. `run --all --out-dir D -- apply` applies them dependencies first, so a database goes before the service that reads it, and the service's destroy then fails. Terragrunt orders a destroy right only when it runs `destroy` itself, and then it rewrites a saved plan into `tofu destroy <planfile>`, which OpenTofu refuses. No flag or variable changes the order: `--queue-construct-as` belongs to `find` alone.
+
+**Decision.** A destroy that needs a person plans with `-destroy` for the summary and the question. Once it's approved, terrace runs `terragrunt run --all destroy`: Terragrunt orders the units and plans again as it destroys. Applies keep their saved plans.
+
+**Why.** Lee: "Isn't this just reinventing Terragrunt? Why aren't we just leveraging what Terragrunt does?" The ways to keep saved destroy plans both put terrace in Terragrunt's place: walking the dependency graph a level at a time, or a wrapper between Terragrunt and the tool. What a saved plan guards against is a change between the review and the destroy. A destroy waiting for approval already holds its units (42), so no terrace run can change them, and a destroy removes everything in those units either way.
+
+**Considered.**
+- One `run --all` per level of the dependency graph, in reverse, each applying its saved plans: it keeps the plan files, but terrace orders the units.
+- A wrapper set as Terragrunt's tool path, turning `destroy <planfile>` into `apply <planfile>`: it keeps both, but terrace sits between Terragrunt and the tool, tied to how Terragrunt rewrites the command.
+
+A cost: a change made outside terrace while the destroy waits, such as someone running `terragrunt` directly, isn't in what was reviewed.
+
+
+---
+
+## 50. Every unit under a target counts toward its tier policy, excluded or not
+
+**Date:** 2026-11-18 · **Status:** agreed.
+
+**Context.** A run's tiers are settled before it starts (4.1.1). To leave out units that their own exclude blocks skip, terrace predicted Terragrunt's exclusions, re-deriving its exclude logic. The prediction was wrong for runs that need a person: they issue `plan` and then `apply`, and Terragrunt checks an exclude block against each command. Terragrunt's own answer, `find --queue-construct-as <verb>`, is wrong in 1.1.6 for some blocks, such as a literal `if = false`.
+
+**Decision.** Every unit under the target counts toward the run's tier policy, whether or not its exclude block leaves it out. Exclusions come from Terragrunt's own report as the run goes, and the summary lists them with their reasons (2.6.4).
+
+**Why.** It re-derives nothing of Terragrunt's, and errs strict: a policy is never looser than the units under the target.
+
+**Considered.** Predicting exclusions per command, so excluded units don't count: it keeps a copy of Terragrunt's exclude logic in terrace.
+
+A cost: a unit in a `never` tier that its exclude block would leave out still refuses the run, so the target has to be narrowed.

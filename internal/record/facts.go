@@ -1,0 +1,57 @@
+package record
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"os"
+)
+
+// Facts are what a run's record holds beside its events (10.2.3).
+type Facts struct {
+	// Tools are the tools the run runs with, and their versions (4.1.8).
+	Tools []Tool `json:"tools"`
+	// Unset are the names of the variables the clean environment removed;
+	// never their values.
+	Unset []string `json:"unset,omitempty"`
+	// Root is the clone or worktree the run started in.
+	Root string `json:"root"`
+}
+
+// Tool is a tool a run runs with, such as terragrunt or tofu, and its
+// version.
+type Tool struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// Facts are the run's facts. Where none are kept, its error wraps
+// ErrNotKept, and where the state folder fails, it's a *StateError.
+func (r *Run) Facts() (Facts, error) {
+	b, err := os.ReadFile(r.path(factsFile))
+	if err != nil {
+		return Facts{}, stateFailed(fmt.Errorf("facts of run %s: %w", r.code, notKept(err)))
+	}
+	var f Facts
+	if err := json.Unmarshal(b, &f); err != nil {
+		return Facts{}, fmt.Errorf("read %s: %w", r.path(factsFile), err)
+	}
+	return f, nil
+}
+
+// LogFile opens the run's raw log to append to, to hand to the tools as their
+// output: it keeps their bytes as written (10.2.4). Where the state folder
+// fails, its error is a *StateError.
+func (r *Run) LogFile() (*os.File, error) {
+	f, err := openFile(r.path(logFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE)
+	return f, stateFailed(err)
+}
+
+// ReadLog opens the run's raw log to read. Where none is kept, its error
+// wraps ErrNotKept, and where the state folder fails, it's a *StateError.
+func (r *Run) ReadLog() (*os.File, error) {
+	f, err := os.Open(r.path(logFile))
+	if err != nil {
+		return nil, stateFailed(fmt.Errorf("log of run %s: %w", r.code, notKept(err)))
+	}
+	return f, nil
+}

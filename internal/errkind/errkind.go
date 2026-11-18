@@ -22,6 +22,7 @@ const (
 	KindVersion         Kind = "version"
 	KindNotFound        Kind = "not_found"
 	KindNotWaiting      Kind = "not_waiting"
+	KindState           Kind = "state"
 )
 
 // Kinded is an error that knows its kind.

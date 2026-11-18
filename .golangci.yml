@@ -228,7 +228,8 @@ linters:
       # runner or the field (gates.md). A finding only one build-tag set has
       # moves into the tagged file first; where it can't move, it's excluded
       # here by file and text, never nolinted (gates.md).
-      # A row's setup builds its input; a failure in it belongs on its line.
+      # A row's setup builds its input, and its arrange puts the run in the
+      # state the row needs; a failure in either belongs on its line.
       - path: _test\.go$
-        source: '\bsetup: func\(t \*testing\.T\b'
+        source: '\b(setup|arrange): func\(t \*testing\.T\b'
         linters: [thelper]
