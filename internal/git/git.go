@@ -75,6 +75,13 @@ func (e *Error) Unwrap() []error {
 	return []error{e.class, e.Err}
 }
 
+// Exited reports whether git ran and exited with a status other than 0, as
+// against never starting.
+func (e *Error) Exited() bool {
+	_, ok := errors.AsType[*runner.ExitError](e.Err)
+	return ok
+}
+
 // TopLevel is the top of the work tree holding dir. A dir in no work tree
 // is ErrNotRepository.
 func (c Client) TopLevel(ctx context.Context, dir string) (string, error) {

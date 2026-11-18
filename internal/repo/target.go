@@ -77,7 +77,11 @@ type BoundaryError struct {
 
 // Error is the error on one line, for a log; the CLI words it for people.
 func (e *BoundaryError) Error() string {
-	return fmt.Sprintf("target %s in the repo at %s is %v: %s", e.Target, e.Root, e.Err, e.Other)
+	msg := fmt.Sprintf("target %s in the repo at %s is %v", e.Target, e.Root, e.Err)
+	if e.Other == "" {
+		return msg
+	}
+	return msg + ": " + e.Other
 }
 
 // Unwrap gives why the target is refused: ErrOtherConfig, ErrOtherWorkTree
@@ -116,9 +120,6 @@ func (f Finder) Target(ctx context.Context, r Repo, in TargetInput) (unit.Path, 
 	reached := above(p, root)
 	if reached == "" {
 		return refuse(ErrOutsideRoot)
-	}
-	if info, err := os.Lstat(p); err == nil && !info.IsDir() {
-		return refuse(ErrNotFolder)
 	}
 	configs, err := configsIn(span{From: p, To: reached, Limit: 1})
 	if err != nil {
@@ -171,24 +172,32 @@ type crossing struct {
 }
 
 // workTreeCrossing is the boundary between r's work tree and the one git
-// places p in. Outside git there's nothing to compare. Any answer from git
-// but a top is a boundary, unless the run itself has ended.
+// places p in. Outside git there's nothing to compare. git exiting with a
+// failure is a boundary too; git never running, or the run ending, isn't.
 func (f Finder) workTreeCrossing(ctx context.Context, r Repo, p string) (crossing, error) {
 	if r.GitTop == "" {
 		return crossing{}, nil
 	}
 	top, err := f.Git.TopLevel(ctx, p)
 	switch {
+	case err != nil && ctx.Err() != nil:
+		return crossing{}, err
 	case errors.Is(err, git.ErrNotRepository):
 		return crossing{Err: ErrOtherWorkTree}, nil
-	case ctx.Err() != nil:
-		return crossing{}, err
-	case err != nil:
+	case exited(err):
 		return crossing{Err: fmt.Errorf("%w: %w", ErrNoWorkTree, err)}, nil
+	case err != nil:
+		return crossing{}, err
 	case !sameFolder(top, r.GitTop):
 		return crossing{Other: top, Err: ErrOtherWorkTree}, nil
 	}
 	return crossing{}, nil
+}
+
+// exited reports whether err is git's own failure, from a run that exited.
+func exited(err error) bool {
+	gitErr, ok := errors.AsType[*git.Error](err)
+	return ok && gitErr.Exited()
 }
 
 // sameFolder reports whether a and b name one folder.

@@ -3,7 +3,6 @@
 package repo_test
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -207,23 +206,26 @@ func TestRealGitTargetTakesTheRootsOwnWorkTree(t *testing.T) {
 	}
 }
 
-// Real git places its own git folder and a nested bare repo in no work tree
-// it can read: each is a boundary of the root's.
+// Real git places its own git folder, a nested bare repo, and a folder whose
+// .git leads nowhere in no work tree it can read: each is a boundary of the
+// root's.
 func TestRealGitTargetRefusesAFolderGitCantPlace(t *testing.T) {
 	g, env := realGit(t)
 	top := tempDir(t)
 	newRepo(t, env, top)
 	gitIn(t, env, top, "init", "-q", "--bare", "modules.git")
+	mkdirs(t, filepath.Join(top, "broken"))
+	if err := os.WriteFile(filepath.Join(top, "broken", ".git"), []byte("gitdir: gone\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f := repo.Finder{Git: g, Stop: top}
 	r := find(t, f, top)
 
-	for _, target := range []string{".git", ".git/objects", "modules.git"} {
+	for _, target := range []string{".git", ".git/objects", "modules.git", "broken"} {
 		t.Run(target, func(t *testing.T) {
 			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: target})
 
-			if _, ok := errors.AsType[*repo.BoundaryError](err); !ok || !errors.Is(err, repo.ErrNoWorkTree) {
-				t.Errorf("Target(%s) = %v, want a BoundaryError matching ErrNoWorkTree", target, err)
-			}
+			checkBoundaryError(t, err, repo.BoundaryError{Target: target, Root: top, Err: repo.ErrNoWorkTree})
 		})
 	}
 }

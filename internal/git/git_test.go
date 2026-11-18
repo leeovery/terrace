@@ -104,6 +104,32 @@ func TestTopLevelInABrokenWorktreeIsAnErrorNamingTheFolder(t *testing.T) {
 	}
 }
 
+// A failure git gave by exiting is told apart from one where it never ran.
+func TestErrorExitedOnlyWhenGitRan(t *testing.T) {
+	tests := []struct {
+		name   string
+		runErr error
+		want   bool
+	}{
+		{"git exiting 128", runnertest.Exit(128), true},
+		{"git not on the PATH", runner.ErrNotFound, false},
+		{"git failing to start", errors.New("fork/exec git: resource temporarily unavailable"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := runnertest.New()
+			fake.Seed("/srv/infra", "git rev-parse --show-toplevel", runner.Result{}, tt.runErr)
+
+			_, err := git.Client{Runner: fake}.TopLevel(t.Context(), "/srv/infra")
+
+			gitErr, ok := errors.AsType[*git.Error](err)
+			if !ok || gitErr.Exited() != tt.want {
+				t.Errorf("TopLevel with run error %v = %v, want a *git.Error with Exited() %v", tt.runErr, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestTopLevelWithoutGitIsNotInstalled(t *testing.T) {
 	fake := runnertest.New()
 	fake.Seed("/srv/infra", "git rev-parse --show-toplevel", runner.Result{}, runner.ErrNotFound)

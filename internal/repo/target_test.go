@@ -8,7 +8,10 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/runner"
+	"github.com/leeovery/terrace/internal/runner/runnertest"
 )
 
 func TestTarget(t *testing.T) {
@@ -23,6 +26,7 @@ func TestTarget(t *testing.T) {
 	if err := os.Symlink(prod, filepath.Join(base, "into-prod")); err != nil {
 		t.Fatal(err)
 	}
+	lock(t, filepath.Join(root, "acme-prod", "search-only"), 0o111)
 	r := repo.Repo{Root: root}
 
 	tests := []struct {
@@ -36,6 +40,7 @@ func TestTarget(t *testing.T) {
 		{"reads an absolute path", base, prod, "acme-prod/production"},
 		{"follows a link from outside", base, "into-prod", "acme-prod/production"},
 		{"leaves a link's folder on a ..", root, "escape/../infra/acme-prod", "acme-prod"},
+		{"reads a folder it may only search", root, "acme-prod/search-only", "acme-prod/search-only"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -53,16 +58,14 @@ func TestTargetRefuses(t *testing.T) {
 	mkdirs(t, root, filepath.Join(base, "elsewhere"), filepath.Join(base, "infra-other"))
 	file := filepath.Join(root, "acme-prod", "app", "terragrunt.hcl")
 	touch(t, file)
-	locked := filepath.Join(root, "locked")
-	mkdirs(t, locked)
-	if err := os.Chmod(locked, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) }) // so the temporary folder can go
+	lock(t, filepath.Join(root, "locked"), 0)
+	lock(t, filepath.Join(base, "locked"), 0)
 	for link, dest := range map[string]string{
 		"escape":   filepath.Join(base, "elsewhere"),
 		"dangling": "acme-staging/app",
 		"loop":     "loop",
+		"a":        "b",
+		"b":        "a",
 		"filelink": file,
 	} {
 		if err := os.Symlink(dest, filepath.Join(root, link)); err != nil {
@@ -85,11 +88,13 @@ func TestTargetRefuses(t *testing.T) {
 		{"a link leading nowhere", "dangling", repo.ErrNotFound},
 		{"a path through a link leading nowhere", "dangling/app", repo.ErrNotFound},
 		{"a link that loops", "loop", repo.ErrNotFound},
+		{"two links that loop", "a", repo.ErrNotFound},
 		{"a file", "acme-prod/app/terragrunt.hcl", repo.ErrNotFolder},
 		{"a path through a file", "acme-prod/app/terragrunt.hcl/inner", repo.ErrNotFolder},
 		{"a .. after a file", "acme-prod/app/terragrunt.hcl/..", repo.ErrNotFolder},
 		{"a .. after a link to a file", "filelink/..", repo.ErrNotFolder},
 		{"a folder terrace may not read", "locked", repo.ErrUnreadable},
+		{"a folder outside the root terrace may not read", "../locked", repo.ErrUnreadable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -108,18 +113,38 @@ func TestTargetRefuses(t *testing.T) {
 	}
 }
 
-// checkBoundaryError checks err is want, of kind config.
+// checkBoundaryError checks err is want, matching want.Err, of kind config.
 func checkBoundaryError(t *testing.T, err error, want repo.BoundaryError) {
 	t.Helper()
 	boundary, ok := errors.AsType[*repo.BoundaryError](err)
 	if !ok || !errors.Is(err, want.Err) {
 		t.Fatalf("Target(%s) = %v, want a BoundaryError matching %v", want.Target, err, want.Err)
 	}
-	if *boundary != want {
-		t.Errorf("BoundaryError = %+v, want %+v", *boundary, want)
+	if boundary.Target != want.Target || boundary.Root != want.Root || boundary.Other != want.Other {
+		t.Errorf("BoundaryError = %+v, want target %s, root %s and other %q", *boundary, want.Target, want.Root, want.Other)
 	}
 	if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
 		t.Errorf("kind = %q, want %q", kind, errkind.KindConfig)
+	}
+}
+
+func TestBoundaryErrorNamesTheOtherOnlyWhereThereIsOne(t *testing.T) {
+	tests := []struct {
+		name  string
+		other string
+		want  string
+	}{
+		{"with another", "/srv/infra/feature", "target feature in the repo at /srv/infra is in another git work tree: /srv/infra/feature"},
+		{"with none", "", "target feature in the repo at /srv/infra is in another git work tree"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := &repo.BoundaryError{Target: "feature", Root: "/srv/infra", Other: tt.other, Err: repo.ErrOtherWorkTree}
+
+			if got := e.Error(); got != tt.want {
+				t.Errorf("BoundaryError{Other: %q}.Error() = %q, want %q", tt.other, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -135,6 +160,9 @@ func TestTargetRefusesAnotherWorkTree(t *testing.T) {
 	g := newFakeGit()
 	g.workTree(top, filepath.Join(top, ".git"))
 	g.workTree(nested, filepath.Join(top, ".git"), app)
+	if err := os.Symlink(nested, filepath.Join(top, "into-feature")); err != nil {
+		t.Fatal(err)
+	}
 	r := repo.Repo{Root: top, GitTop: top, Config: filepath.Join(top, repo.ConfigFile)}
 
 	tests := []struct {
@@ -142,6 +170,7 @@ func TestTargetRefusesAnotherWorkTree(t *testing.T) {
 	}{
 		{"the nested work tree's top", ".claude/worktrees/feature", nested},
 		{"a folder in it", ".claude/worktrees/feature/acme-prod/app", nested},
+		{"a link inside the root into it", "into-feature", nested},
 		{"a folder git places in no work tree", "vendored", ""},
 	}
 	for _, tt := range tests {
@@ -165,6 +194,7 @@ func TestTargetRefusesAnotherConfig(t *testing.T) {
 		{"below the root's config, under the inner one", true, "estates/east/acme-prod/app"},
 		{"at a git top with no config, a sibling estate's", false, "estates/east"},
 		{"at a git top with no config, under a sibling estate's", false, "estates/east/acme-prod/app"},
+		{"below the root's config, through a link inside the root into the inner one", true, "to-east"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -173,6 +203,9 @@ func TestTargetRefusesAnotherConfig(t *testing.T) {
 			app := filepath.Join(east, "acme-prod", "app")
 			mkdirs(t, app)
 			touch(t, filepath.Join(east, repo.ConfigFile))
+			if err := os.Symlink(east, filepath.Join(top, "to-east")); err != nil {
+				t.Fatal(err)
+			}
 			r := repo.Repo{Root: top, GitTop: top}
 			if tt.rootConfig {
 				r.Config = filepath.Join(top, repo.ConfigFile)
@@ -228,26 +261,34 @@ func TestTargetTakesTheRootsOwnWorkTreeAndConfig(t *testing.T) {
 	}
 }
 
-// Any failure git gives for a target, as inside a git folder or below a
-// broken .git, is a boundary of the root's work tree, wrapping git's error.
+// git exiting with a failure for a target, as inside a git folder or below
+// a broken .git, is a boundary of the root's work tree, wrapping git's error.
 func TestTargetRefusesAFolderGitCantPlace(t *testing.T) {
 	top := tempDir(t)
-	mkdirs(t, filepath.Join(top, ".git"))
-	noWorkTree := errors.New("fatal: this operation must be run in a work tree")
-	g := newFakeGit()
-	g.err = noWorkTree
+	dotGit := filepath.Join(top, ".git")
+	mkdirs(t, dotGit)
+	fake := runnertest.New()
+	fake.Seed(dotGit, "git rev-parse --show-toplevel", runner.Result{Stderr: []byte("fatal: this operation must be run in a work tree\n")}, runnertest.Exit(128))
 
-	_, err := repo.Finder{Git: g}.Target(t.Context(), repo.Repo{Root: top, GitTop: top}, repo.TargetInput{Cwd: top, Target: ".git"})
+	_, err := repo.Finder{Git: git.Client{Runner: fake}}.Target(t.Context(), repo.Repo{Root: top, GitTop: top}, repo.TargetInput{Cwd: top, Target: ".git"})
 
-	boundary, ok := errors.AsType[*repo.BoundaryError](err)
-	if !ok || !errors.Is(err, repo.ErrNoWorkTree) || !errors.Is(err, noWorkTree) {
-		t.Fatalf("Target(.git) = %v, want a BoundaryError matching ErrNoWorkTree and git's error", err)
+	checkBoundaryError(t, err, repo.BoundaryError{Target: ".git", Root: top, Err: repo.ErrNoWorkTree})
+	if _, ok := errors.AsType[*git.Error](err); !ok {
+		t.Errorf("Target(.git) = %v, want git's error wrapped", err)
 	}
-	if boundary.Target != ".git" || boundary.Root != top || boundary.Other != "" {
-		t.Errorf("BoundaryError = %+v, want target .git, root %s and no other", boundary, top)
-	}
-	if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
-		t.Errorf("kind = %q, want %q", kind, errkind.KindConfig)
+}
+
+// git that never ran is no answer about the target: its error is returned,
+// never a boundary.
+func TestTargetReturnsAFailureToRunGit(t *testing.T) {
+	top := tempDir(t)
+	fake := runnertest.New()
+	fake.Seed(top, "git rev-parse --show-toplevel", runner.Result{}, runner.ErrNotFound)
+
+	_, err := repo.Finder{Git: git.Client{Runner: fake}}.Target(t.Context(), repo.Repo{Root: top, GitTop: top}, repo.TargetInput{Cwd: top, Target: "."})
+
+	if _, crossed := errors.AsType[*repo.BoundaryError](err); crossed || !errors.Is(err, git.ErrNotInstalled) {
+		t.Errorf("Target(.) without git = %v, want ErrNotInstalled, not a boundary", err)
 	}
 }
 
@@ -264,4 +305,20 @@ func TestTargetReturnsAnEndedRunsError(t *testing.T) {
 	if _, crossed := errors.AsType[*repo.BoundaryError](err); crossed || !errors.Is(err, context.Canceled) {
 		t.Errorf("Target(.) with an ended run = %v, want context.Canceled, not a boundary", err)
 	}
+}
+
+// git's answer, given though the run has since ended, still holds.
+func TestTargetHoldsGitsAnswerWhenTheRunEnds(t *testing.T) {
+	top := tempDir(t)
+	nested := filepath.Join(top, "feature")
+	mkdirs(t, nested)
+	g := newFakeGit()
+	g.workTree(top, filepath.Join(top, ".git"))
+	g.workTree(nested, filepath.Join(top, ".git"))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := repo.Finder{Git: g}.Target(ctx, repo.Repo{Root: top, GitTop: top}, repo.TargetInput{Cwd: top, Target: "feature"})
+
+	checkBoundaryError(t, err, repo.BoundaryError{Target: "feature", Root: top, Other: nested, Err: repo.ErrOtherWorkTree})
 }

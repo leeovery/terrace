@@ -86,6 +86,17 @@ func touch(t *testing.T, path string) {
 	}
 }
 
+// lock makes dir with mode, and gives it back its search and write
+// permission after, so the temporary folder can go.
+func lock(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	mkdirs(t, dir)
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+}
+
 func find(t *testing.T, f repo.Finder, dir string) repo.Repo {
 	t.Helper()
 	r, err := f.Find(t.Context(), dir)
@@ -374,26 +385,51 @@ func TestFindRefusesAGitTopNotAboveTheFolder(t *testing.T) {
 	}
 }
 
-// A folder reached by another name than git gives its top, as macOS's
-// /System/Volumes/Data firmlinks give one, is still below that top. Which
-// spelling the OS gives back depends on the volume, so git is seeded with
-// both, and the top is matched by identity.
-func TestFindTakesAFolderSpelledThroughAFirmlink(t *testing.T) {
+// macOS's /System/Volumes/Data firmlinks give a second spelling of a
+// folder; F_GETPATH always gives the plain one. A folder given through the
+// firmlink, or a top git gives through it, is the plain folder.
+func TestFindSpellsAFirmlinkedFolderPlainly(t *testing.T) {
 	top := tempDir(t)
 	firm := filepath.Join("/System/Volumes/Data", top)
 	if a, b := statOf(t, top), statOf(t, firm); b == nil || !os.SameFile(a, b) {
 		t.Skip("the temporary folder has no firmlinked spelling")
 	}
-	cwd := filepath.Join(firm, "acme-prod")
-	mkdirs(t, cwd)
-	g := newFakeGit()
-	g.tops[cwd] = top
-	g.tops[filepath.Join(top, "acme-prod")] = top
+	plainCwd := filepath.Join(top, "acme-prod")
+	mkdirs(t, plainCwd)
 
-	got := find(t, repo.Finder{Git: g, Stop: top}, cwd)
+	tests := []struct {
+		name, cwd, gitTop string
+	}{
+		{"a folder given through the firmlink", filepath.Join(firm, "acme-prod"), top},
+		{"a top git gives through the firmlink", plainCwd, firm},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newFakeGit()
+			g.tops[plainCwd] = tt.gitTop
 
-	if root := statOf(t, got.Root); root == nil || !os.SameFile(root, statOf(t, top)) || got.GitTop != got.Root {
-		t.Errorf("Find(%s) = %+v, want root and git top both %s, as the folder spells it", cwd, got, top)
+			got := find(t, repo.Finder{Git: g, Stop: top}, tt.cwd)
+
+			if want := (repo.Repo{Root: top, GitTop: top}); got != want {
+				t.Errorf("Find(%s) with git's top %s = %+v, want %+v", tt.cwd, tt.gitTop, got, want)
+			}
+		})
+	}
+}
+
+// A folder terrace may only search, not list, is still a folder to start
+// from.
+func TestFindFromAFolderItMayOnlySearch(t *testing.T) {
+	stop := tempDir(t)
+	root := filepath.Join(stop, "infra")
+	cwd := filepath.Join(root, "acme-prod")
+	touch(t, filepath.Join(root, repo.ConfigFile))
+	lock(t, cwd, 0o111)
+
+	got := find(t, repo.Finder{Git: newFakeGit(), Stop: stop}, cwd)
+
+	if want := (repo.Repo{Root: root, Config: filepath.Join(root, repo.ConfigFile)}); got != want {
+		t.Errorf("Find(%s) = %+v, want %+v", cwd, got, want)
 	}
 }
 

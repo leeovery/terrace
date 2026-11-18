@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// realpathFixture is a fresh folder holding infra/acme-prod/app and a file,
-// with a link to acme-prod, one leading nowhere, one round to itself, and
-// one to the file.
+// realpathFixture is a fresh folder holding infra/acme-prod/app, a file and
+// a FIFO, with a link to acme-prod, one leading nowhere, one round to
+// itself, and one to the file.
 func realpathFixture(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -23,6 +23,9 @@ func realpathFixture(t *testing.T) string {
 	}
 	file := filepath.Join(dir, "infra", "terrace.hcl")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "infra", "fifo"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for link, dest := range map[string]string{
@@ -101,6 +104,8 @@ func TestRealpathRefuses(t *testing.T) {
 		{"a .. after a folder not there", "ghost/../infra", fs.ErrNotExist},
 		{"a link leading nowhere", "dangling", fs.ErrNotExist},
 		{"a link that loops", "loop", syscall.ELOOP},
+		{"a file", "infra/terrace.hcl", syscall.ENOTDIR},
+		{"a FIFO, without waiting for a writer", "infra/fifo", syscall.ENOTDIR},
 		{"a path through a file", "infra/terrace.hcl/inner", syscall.ENOTDIR},
 		{"a .. after a link to a file", "filelink/..", syscall.ENOTDIR},
 	}
@@ -112,6 +117,50 @@ func TestRealpathRefuses(t *testing.T) {
 
 			if !errors.Is(err, tt.want) {
 				t.Errorf("realpath(%q) = %q, %v, want %v", given, got, err, tt.want)
+			}
+		})
+	}
+}
+
+// A folder terrace may only search, not list, still reads as the disk
+// spells it.
+func TestRealpathReadsAFolderItMayOnlySearch(t *testing.T) {
+	dir := realpathFixture(t)
+	want := filepath.Join(dir, "infra", "SearchOnly")
+	if err := os.Mkdir(want, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(want, 0o755) })
+	given := filepath.Join(dir, "infra", "searchonly")
+	if _, err := os.Stat(given); err != nil {
+		t.Skip("the disk under the temporary folder heeds case")
+	}
+
+	got, err := realpath(given)
+
+	if err != nil || got != want {
+		t.Errorf("realpath(%q) = %q, %v, want %q", given, got, err, want)
+	}
+}
+
+// realpathOfAny takes a file too, as a remote that's a bundle is.
+func TestRealpathOfAnyReadsAFile(t *testing.T) {
+	dir := realpathFixture(t)
+	tests := []struct {
+		name, given, want string
+	}{
+		{"a file", "infra/terrace.hcl", "infra/terrace.hcl"},
+		{"a link to a file", "filelink", "infra/terrace.hcl"},
+		{"a folder", "link", "infra/acme-prod"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			given := filepath.Join(dir, tt.given)
+
+			got, err := realpathOfAny(given)
+
+			if want := filepath.Join(dir, tt.want); err != nil || got != want {
+				t.Errorf("realpathOfAny(%q) = %q, %v, want %q", given, got, err, want)
 			}
 		})
 	}
