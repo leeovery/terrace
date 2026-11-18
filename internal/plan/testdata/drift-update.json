@@ -1,0 +1,278 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.12.1",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_db_instance.main",
+          "mode": "managed",
+          "type": "aws_db_instance",
+          "name": "main",
+          "provider_name": "registry.opentofu.org/hashicorp/aws",
+          "schema_version": 2,
+          "values": {
+            "id": "db-ABCDEFGHIJKLMNOP",
+            "identifier": "acme-prod-api",
+            "password": "CONFIG-PASSWORD-1",
+            "tags": {"Name": "acme-prod-api"}
+          },
+          "sensitive_values": {
+            "password": true,
+            "tags": {}
+          }
+        },
+        {
+          "address": "aws_s3_bucket.logs",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "logs",
+          "provider_name": "registry.opentofu.org/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "bucket": "acme-prod-logs",
+            "object_lock_enabled": true,
+            "tags": {"Team": "platform"}
+          },
+          "sensitive_values": {
+            "tags": {}
+          }
+        },
+        {
+          "address": "aws_security_group.db",
+          "mode": "managed",
+          "type": "aws_security_group",
+          "name": "db",
+          "provider_name": "registry.opentofu.org/hashicorp/aws",
+          "schema_version": 1,
+          "values": {
+            "id": "sg-0a1b2c3d4e5f60718",
+            "ingress": ["10.10.0.0/16:5432"],
+            "name": "acme-prod-api-db"
+          },
+          "sensitive_values": {
+            "ingress": [false]
+          }
+        }
+      ]
+    }
+  },
+  "resource_drift": [
+    {
+      "address": "aws_db_instance.main",
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "main",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "id": "db-ABCDEFGHIJKLMNOP",
+          "identifier": "acme-prod-api",
+          "password": "CONFIG-PASSWORD-1",
+          "tags": {"Name": "acme-prod-api"}
+        },
+        "after": {
+          "id": "db-ABCDEFGHIJKLMNOP",
+          "identifier": "acme-prod-api",
+          "password": "OUTSIDE-PASSWORD-2",
+          "tags": {"Name": "acme-prod-api"}
+        },
+        "after_unknown": {},
+        "before_sensitive": {"password": true, "tags": {}},
+        "after_sensitive": {"password": true, "tags": {}}
+      }
+    },
+    {
+      "address": "aws_instance.web",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "web",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "id": "i-0a1b2c3d4e5f60718",
+          "tags": {"Name": "web"}
+        },
+        "after": {
+          "id": "i-0a1b2c3d4e5f60718",
+          "tags": {"Name": "web", "Owner": "someone-else"}
+        },
+        "after_unknown": {},
+        "before_sensitive": {"tags": {}},
+        "after_sensitive": {"tags": {}}
+      }
+    },
+    {
+      "address": "aws_s3_bucket.logs",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "logs",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "bucket": "acme-prod-logs",
+          "object_lock_enabled": true,
+          "tags": {"Team": "data"}
+        },
+        "after": {
+          "bucket": "acme-prod-logs",
+          "object_lock_enabled": false,
+          "tags": {"Team": "data"}
+        },
+        "after_unknown": {},
+        "before_sensitive": {"tags": {}},
+        "after_sensitive": {"tags": {}}
+      }
+    },
+    {
+      "address": "aws_security_group.db",
+      "mode": "managed",
+      "type": "aws_security_group",
+      "name": "db",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "id": "sg-0a1b2c3d4e5f60718",
+          "ingress": ["10.10.0.0/16:5432"],
+          "name": "acme-prod-api-db"
+        },
+        "after": {
+          "id": "sg-0a1b2c3d4e5f60718",
+          "ingress": ["10.10.0.0/16:5432", "0.0.0.0/0:5432"],
+          "name": "acme-prod-api-db"
+        },
+        "after_unknown": {},
+        "before_sensitive": {"ingress": [false]},
+        "after_sensitive": {"ingress": [false, false]}
+      }
+    }
+  ],
+  "resource_changes": [
+    {
+      "address": "aws_db_instance.main",
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "main",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "id": "db-ABCDEFGHIJKLMNOP",
+          "identifier": "acme-prod-api",
+          "password": "OUTSIDE-PASSWORD-2",
+          "tags": {"Name": "acme-prod-api"}
+        },
+        "after": {
+          "id": "db-ABCDEFGHIJKLMNOP",
+          "identifier": "acme-prod-api",
+          "password": "CONFIG-PASSWORD-1",
+          "tags": {"Name": "acme-prod-api"}
+        },
+        "after_unknown": {},
+        "before_sensitive": {"password": true, "tags": {}},
+        "after_sensitive": {"password": true, "tags": {}}
+      }
+    },
+    {
+      "address": "aws_instance.web",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "web",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "id": "i-0a1b2c3d4e5f60718",
+          "tags": {"Name": "web", "Owner": "someone-else"}
+        },
+        "after": {
+          "id": "i-0a1b2c3d4e5f60718",
+          "tags": {"Name": "web", "Owner": "someone-else"}
+        },
+        "after_unknown": {},
+        "before_sensitive": {"tags": {}},
+        "after_sensitive": {"tags": {}}
+      }
+    },
+    {
+      "address": "aws_s3_bucket.logs",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "logs",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "bucket": "acme-prod-logs",
+          "object_lock_enabled": false,
+          "tags": {"Team": "data"}
+        },
+        "after": {
+          "bucket": "acme-prod-logs",
+          "object_lock_enabled": false,
+          "tags": {"Team": "platform"}
+        },
+        "after_unknown": {},
+        "before_sensitive": {"tags": {}},
+        "after_sensitive": {"tags": {}}
+      }
+    },
+    {
+      "address": "aws_security_group.db",
+      "mode": "managed",
+      "type": "aws_security_group",
+      "name": "db",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "id": "sg-0a1b2c3d4e5f60718",
+          "ingress": ["10.10.0.0/16:5432", "0.0.0.0/0:5432"],
+          "name": "acme-prod-api-db"
+        },
+        "after": {
+          "id": "sg-0a1b2c3d4e5f60718",
+          "ingress": ["10.10.0.0/16:5432"],
+          "name": "acme-prod-api-db"
+        },
+        "after_unknown": {},
+        "before_sensitive": {"ingress": [false, false]},
+        "after_sensitive": {"ingress": [false]}
+      }
+    }
+  ],
+  "prior_state": {
+    "format_version": "1.0",
+    "terraform_version": "1.12.1",
+    "values": {
+      "root_module": {
+        "resources": [
+          {
+            "address": "aws_db_instance.main",
+            "mode": "managed",
+            "type": "aws_db_instance",
+            "name": "main",
+            "provider_name": "registry.opentofu.org/hashicorp/aws",
+            "schema_version": 2,
+            "values": {
+              "id": "db-ABCDEFGHIJKLMNOP",
+              "identifier": "acme-prod-api",
+              "password": "OUTSIDE-PASSWORD-2",
+              "tags": {"Name": "acme-prod-api"}
+            },
+            "sensitive_values": {
+              "password": true,
+              "tags": {}
+            }
+          }
+        ]
+      }
+    }
+  },
+  "timestamp": "2026-11-18T09:00:00Z",
+  "errored": false
+}

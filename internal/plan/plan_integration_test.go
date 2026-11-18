@@ -1,0 +1,235 @@
+//go:build integration
+
+package plan_test
+
+import (
+	"encoding/json/v2"
+	"flag"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"testing"
+
+	"github.com/leeovery/terrace/internal/plan"
+	"github.com/leeovery/terrace/internal/runner"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+var update = flag.Bool("update", false, "rewrite testdata/tofu from real OpenTofu plans")
+
+// tofu runs the OpenTofu mise.toml pins in a folder of the test's own, with
+// an environment of its own and no CLI config, so nothing of the person's
+// reaches it and it reaches no registry: every config here uses only the
+// built-in terraform_data.
+type tofu struct {
+	bin string
+	env []string
+	dir string
+}
+
+func newTofu(t *testing.T) tofu {
+	t.Helper()
+	pin := pinnedTofu(t)
+	bin, err := exec.LookPath("tofu")
+	if err != nil {
+		t.Fatalf("no tofu on the PATH: install OpenTofu %s (mise install): %v", pin, err)
+	}
+	home := t.TempDir()
+	cliConfig := filepath.Join(home, "tofurc")
+	if err := os.WriteFile(cliConfig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + home, "TF_CLI_CONFIG_FILE=" + cliConfig, "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1"}
+	// The test guard gives mise's shim a home without mise's data or trust,
+	// so a shim is told both where its tools are and which version to run.
+	if shims := filepath.Dir(bin); filepath.Base(shims) == "shims" {
+		env = append(env, "MISE_DATA_DIR="+filepath.Dir(shims), "MISE_OPENTOFU_VERSION="+pin)
+	}
+	tf := tofu{bin: bin, env: env, dir: t.TempDir()}
+	var version struct {
+		Version string `json:"terraform_version"`
+	}
+	if err := json.Unmarshal(tf.run(t, "version", "-json"), &version); err != nil || version.Version != pin {
+		t.Fatalf("%s is OpenTofu %q (%v), not the %s mise.toml pins", bin, version.Version, err, pin)
+	}
+	return tf
+}
+
+// pinnedTofu is the OpenTofu version the repository's mise.toml pins.
+func pinnedTofu(t *testing.T) string {
+	t.Helper()
+	toml, err := os.ReadFile(filepath.Join("..", "..", "mise.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^opentofu *= *"([^"]+)"`).FindSubmatch(toml)
+	if m == nil {
+		t.Fatal("mise.toml pins no opentofu")
+	}
+	return string(m[1])
+}
+
+func (tf tofu) run(t *testing.T, args ...string) []byte {
+	t.Helper()
+	res, err := runner.Exec{}.Run(t.Context(), runner.Command{Dir: tf.dir, Env: tf.env, Name: tf.bin, Args: args})
+	if err != nil {
+		t.Fatalf("tofu %v: %v\n%s", args, err, res.Stderr)
+	}
+	return res.Stdout
+}
+
+func (tf tofu) write(t *testing.T, config string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(tf.dir, "main.tf"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// planJSON applies first, then plans then, with vars passed to each as
+// -var arguments, and returns the plan's JSON as `tofu show -json` writes it.
+func (tf tofu) planJSON(t *testing.T, first, then string, vars [2][]string) []byte {
+	t.Helper()
+	tf.write(t, first)
+	tf.run(t, "init", "-input=false", "-no-color")
+	tf.run(t, append([]string{"apply", "-auto-approve", "-input=false", "-no-color"}, vars[0]...)...)
+	tf.write(t, then)
+	tf.run(t, append([]string{"plan", "-input=false", "-no-color", "-out=plan.out"}, vars[1]...)...)
+	return tf.run(t, "show", "-json", "plan.out")
+}
+
+// The configs each scenario applies, then plans.
+const (
+	stateBefore = `
+resource "terraform_data" "old" {
+  input = "goes"
+}
+resource "terraform_data" "mover" {
+  input = "moves"
+}
+resource "terraform_data" "forgotten" {
+  input = "forgotten"
+}
+`
+	stateAfter = `
+moved {
+  from = terraform_data.mover
+  to   = terraform_data.moved
+}
+resource "terraform_data" "moved" {
+  input = "moves"
+}
+removed {
+  from = terraform_data.forgotten
+  lifecycle {
+    destroy = false
+  }
+}
+import {
+  to = terraform_data.clean
+  id = "imported-clean"
+}
+resource "terraform_data" "clean" {}
+import {
+  to = terraform_data.import_replaced
+  id = "imported-replaced"
+}
+resource "terraform_data" "import_replaced" {
+  triggers_replace = "v1"
+}
+import {
+  to = terraform_data.import_updated
+  id = "imported-updated"
+}
+resource "terraform_data" "import_updated" {
+  input = "set"
+}
+`
+	sensitiveConfig = `
+variable "secret" {
+  type      = string
+  sensitive = true
+}
+resource "terraform_data" "nested" {
+  input = {
+    list = [var.secret, "public"]
+    obj  = { key = var.secret, open = "visible" }
+    set  = toset([var.secret, "a"])
+  }
+}
+resource "terraform_data" "whole" {
+  input = var.secret
+}
+output "secret" {
+  value     = var.secret
+  sensitive = true
+}
+output "plain" {
+  value = "plain-${terraform_data.whole.id}"
+}
+`
+)
+
+func TestRealOpenTofuPlansReadAsTheirFixtures(t *testing.T) {
+	tests := []struct {
+		name          string
+		first, then   string
+		vars          [2][]string
+		fixture       string
+		mustNotAppear []string
+	}{
+		{
+			name: "imports, a move, a removal and a destroy", first: stateBefore, then: stateAfter,
+			fixture: "state.json",
+		},
+		{
+			name: "sensitive values, whole and nested", first: sensitiveConfig, then: sensitiveConfig,
+			vars:    [2][]string{{"-var", "secret=" + firstSecret}, {"-var", "secret=" + secondSecret}},
+			fixture: "sensitive.json", mustNotAppear: []string{firstSecret, secondSecret},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := newTofu(t).planJSON(t, tt.first, tt.then, tt.vars)
+			path := filepath.Join("testdata", "tofu", tt.fixture)
+			if *update {
+				if err := os.WriteFile(path, raw, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got := read(t, raw, plan.DataHolding{})
+			want := read(t, readFixture(t, filepath.Join("tofu", tt.fixture)), plan.DataHolding{})
+
+			if g, w := shape(got.Changes), shape(want.Changes); !slices.Equal(g, w) {
+				t.Errorf("real plan's changes = %q, the fixture's %q: run with -update", g, w)
+			}
+			if !slices.EqualFunc(got.Flags, want.Flags, flagsAlike) {
+				t.Errorf("real plan's flags = %+v, the fixture's %+v: run with -update", got.Flags, want.Flags)
+			}
+			for _, s := range tt.mustNotAppear {
+				assertAbsent(t, got, s)
+			}
+		})
+	}
+}
+
+// shape is each change's kind, address, source and attributes by name,
+// which a real plan and its fixture share: their ids are random.
+func shape(changes []seam.Change) []string {
+	var out []string
+	for _, c := range changes {
+		line := string(c.Kind) + " " + c.Address + " " + c.From
+		for _, a := range c.Attributes {
+			line += " " + a.Name + "/" + string(a.Why)
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func flagsAlike(a, b seam.Flag) bool {
+	return a.Level == b.Level && a.Kind == b.Kind && a.Address == b.Address && a.Then == b.Then &&
+		a.From == b.From && slices.Equal(a.ForcedBy, b.ForcedBy)
+}

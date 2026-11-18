@@ -1,0 +1,106 @@
+package plan
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"slices"
+)
+
+// jsonKind is the kind of v's first token, 0 for no value at all.
+func jsonKind(v jsontext.Value) jsontext.Kind {
+	if len(v) == 0 {
+		return 0
+	}
+	return jsontext.NewDecoder(bytes.NewReader(v)).PeekKind()
+}
+
+// isNull reports whether v is absent or JSON's null, which a plan uses alike.
+func isNull(v jsontext.Value) bool {
+	k := jsonKind(v)
+	return k == 0 || k == 'n'
+}
+
+// fields are the object v's members by name, none where v isn't an object.
+func fields(v jsontext.Value) (map[string]jsontext.Value, error) {
+	if jsonKind(v) != '{' {
+		return nil, nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(v))
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	byName := map[string]jsontext.Value{}
+	for dec.PeekKind() != '}' {
+		key, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		name := key.String() // a token is valid only until the next read
+		value, err := dec.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		byName[name] = value.Clone()
+	}
+	return byName, nil
+}
+
+// equal reports whether a and b are the same JSON value, absent and null
+// alike. OpenTofu writes both sides of a change with one encoder, so their
+// compact bytes agree wherever the values do.
+func equal(a, b jsontext.Value) bool {
+	if isNull(a) || isNull(b) {
+		return isNull(a) == isNull(b)
+	}
+	ca, cb := a.Clone(), b.Clone()
+	if ca.Compact() != nil || cb.Compact() != nil {
+		return false
+	}
+	return bytes.Equal(ca, cb)
+}
+
+// marks is a plan's sensitive or unknown marks read into a tree: true marks a
+// value whole, an object or array marks its members or elements, and nil or
+// false marks nothing.
+type marks = any
+
+func readMarks(v jsontext.Value) (marks, error) {
+	if len(v) == 0 {
+		return nil, nil
+	}
+	var m marks
+	if err := json.Unmarshal(v, &m); err != nil {
+		return nil, fmt.Errorf("marks: %w", err)
+	}
+	return m, nil
+}
+
+// unmarked reports whether m marks nothing.
+func unmarked(m marks) bool { return m == nil || m == false }
+
+// anyMarked reports whether m marks anything, at any depth.
+func anyMarked(m marks) bool {
+	switch m := m.(type) {
+	case bool:
+		return m
+	case map[string]any:
+		for _, sub := range m {
+			if anyMarked(sub) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(m, anyMarked)
+	}
+	return false
+}
+
+// child is the marks m holds for the member key.
+func child(m marks, key string) marks {
+	if obj, ok := m.(map[string]any); ok {
+		return obj[key]
+	}
+	return nil
+}
