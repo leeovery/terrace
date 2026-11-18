@@ -268,6 +268,7 @@ account_guard {
 - **A stale plan never applies.** OpenTofu refuses it. terrace plans again and asks again.
 - **Plans expire.** One hour by default, configurable per tier.
 - **Tiers that don't need a human** run `run --all apply` and plan as they go.
+- **A destroy plans for review, then runs Terragrunt's own destroy** (decision log 49). Terragrunt 1.1.6 can't apply saved destroy plans in a destroy's order, so after approval terrace runs `run --all destroy`, which plans again as it goes. While it waits for approval the destroy holds its units, so no terrace run changes them in between.
 - **Plan files** stay in the run record with restricted permissions and are deleted after the apply.
 
 **Why a saved plan rather than a fresh one (discussed 2026-10-15).** Lee's view: they won't read raw plans anyway, so what matters is that what's applied matches the summary they approved, and that nothing has changed since the plan. Against that, here is what OpenTofu checks when applying a saved plan:
