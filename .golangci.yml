@@ -141,6 +141,26 @@ linters:
           deny:
             - pkg: os/exec
               desc: "run it through internal/runner, from the binary's own adapter"
+        tests-only:
+          files:
+            - "$all"
+            - "!$test"
+          deny:
+            - pkg: github.com/leeovery/terrace/internal/cloud/cloudtest
+              desc: "a fake cloud for tests; keep it out of every binary"
+            - pkg: github.com/leeovery/terrace/internal/testguard
+              desc: "it changes and exits the process for tests; keep it out of every binary"
+        cloud-drivers:
+          # A build picks its cloud in cloudbuild alone, so no other code can
+          # reach AWS from the demo build or the stand-in from the release.
+          files:
+            - "$all"
+            - "!**/internal/cloud/cloudbuild/*.go"
+          deny:
+            - pkg: github.com/leeovery/terrace/internal/cloud/awscloud
+              desc: "take a cloud.Cloud from cloudbuild.New"
+            - pkg: github.com/leeovery/terrace/internal/cloud/democloud
+              desc: "take a cloud.Cloud from cloudbuild.New"
         domain:
           # Name your domain packages. They never see a transport, a process or
           # a terminal: the edges import them, never the reverse.
@@ -175,6 +195,8 @@ linters:
           msg: "return an error; main alone exits"
         - pattern: ^os\.(Args|Getenv|LookupEnv|Environ|UserHomeDir|UserConfigDir|UserCacheDir)$
           msg: "read the process in main and pass it in"
+        - pattern: ^os\.(Setenv|Unsetenv|Clearenv)$
+          msg: "the environment changes in internal/testguard alone; a test sets a variable with t.Setenv"
         - pattern: ^fmt\.Print(f|ln)?$
           msg: "write to an io.Writer you were given"
         - pattern: ^os\.(Stdin|Stdout|Stderr)$
@@ -202,8 +224,8 @@ linters:
       # runner or the field (gates.md). A finding only one build-tag set has
       # moves into the tagged file first; where it can't move, it's excluded
       # here by file and text, never nolinted (gates.md).
-      # A row's arrange puts the run in the state the row needs; a failure in
-      # it belongs on its line.
+      # A row's setup builds its input, and its arrange puts the run in the
+      # state the row needs; a failure in either belongs on its line.
       - path: _test\.go$
-        source: '\barrange: func\(t \*testing\.T\b'
+        source: '\b(setup|arrange): func\(t \*testing\.T\b'
         linters: [thelper]

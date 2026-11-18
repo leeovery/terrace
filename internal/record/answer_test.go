@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -735,7 +734,7 @@ func TestAnswersFromSeparateProcessesLetTheFirstWin(t *testing.T) {
 			if err != nil {
 				t.Errorf("answer %d: %v", i, err)
 			}
-			outs[i] = strings.TrimSpace(string(out))
+			outs[i] = said(out)
 		})
 	}
 	wg.Wait()

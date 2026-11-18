@@ -18,8 +18,11 @@ import (
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/testguard"
 	"github.com/leeovery/terrace/internal/unit"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 var update = flag.Bool("update", false, "write testdata/entries.jsonl from what the tests encode")
 

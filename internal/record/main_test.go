@@ -13,7 +13,10 @@ import (
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 // The test binary runs again as another process where a test needs one:
 // these flags name the part it plays and what it plays it on.
@@ -25,32 +28,43 @@ var (
 	helperLines  = flag.Int("record.lines", 0, "how many lines to append")
 )
 
-func TestMain(m *testing.M) {
-	flag.Parse()
-	ctx := context.Background()
+// TestHelper plays the part the test binary is run again for, as another
+// process, alone.
+func TestHelper(t *testing.T) {
 	switch *helper {
+	case "":
+		t.Skip("a part played only where the test binary runs again")
 	case "append":
-		appendLines(ctx)
+		appendLines(t)
 	case "approve":
-		approveFirst(ctx)
+		approveFirst(t)
 	case "hold":
-		hold(ctx)
+		hold(t)
 	default:
-		m.Run()
+		t.Fatalf("no part %q", *helper)
 	}
 }
 
 // again is a command that runs this test binary as another process playing
-// part, with flags of its own and no environment.
+// part, with flags of its own. Its environment is a throwaway home and
+// temporary folder alone, which the tests' guard needs.
 func again(t *testing.T, part string, flags ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^$", "-record.helper=" + part}, flags...)...)
-	cmd.Env = []string{}
+	cmd := exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^TestHelper$", "-record.helper=" + part}, flags...)...)
+	dir := t.TempDir()
+	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir}
 	return cmd
+}
+
+// said is the first line a part played, ahead of what the test binary
+// says once it's played.
+func said(out []byte) string {
+	line, _, _ := strings.Cut(string(out), "\n")
+	return strings.TrimSpace(line)
 }
 
 // tool is a tool a run's process starts, which runs a minute unless it's
@@ -62,30 +76,32 @@ func tool(ctx context.Context) *exec.Cmd {
 }
 
 // helperStore is the store the helper plays its part in, its clock stopped
-// at the tests' epoch. A failure panics, which exits the process with an
-// error the test sees.
-func helperStore() *record.Store {
+// at the tests' epoch.
+func helperStore(t *testing.T) *record.Store {
+	t.Helper()
 	s, err := record.Open(record.Config{Dir: *helperDir, Identity: identity, Now: newClock().Now, Host: here})
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
 	return s
 }
 
-func helperRun() *record.Run {
-	run, err := helperStore().Run(seam.Code(*helperCode))
+func helperRun(t *testing.T) *record.Run {
+	t.Helper()
+	run, err := helperStore(t).Run(seam.Code(*helperCode))
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
 	return run
 }
 
 // appendLines appends a writer's lines to a run.
-func appendLines(ctx context.Context) {
-	run := helperRun()
+func appendLines(t *testing.T) {
+	t.Helper()
+	run := helperRun(t)
 	for i := range *helperLines {
-		if _, _, err := run.Append(ctx, outputLine(*helperWriter, i)); err != nil {
-			panic(err)
+		if _, _, err := run.Append(t.Context(), outputLine(*helperWriter, i)); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -98,27 +114,29 @@ func outputLine(writer string, i int) seam.UnitOutput {
 
 // approveFirst approves a run's first question, and says whether it landed
 // or was refused.
-func approveFirst(ctx context.Context) {
-	_, err := helperRun().Approve(ctx, q1, seam.ByAgent, seam.ViaApprove)
+func approveFirst(t *testing.T) {
+	t.Helper()
+	_, err := helperRun(t).Approve(t.Context(), q1, seam.ByAgent, seam.ViaApprove)
 	if _, refused := errors.AsType[*record.NotWaitingError](err); refused {
 		fmt.Println("refused")
 		return
 	}
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
 	fmt.Println("landed")
 }
 
 // hold plays a run's process: it takes up the lease handed to it as fd 3,
 // starts a tool of its own, says the tool's pid, and waits to be killed.
-func hold(ctx context.Context) {
-	if _, err := helperStore().Adopt(seam.Code(*helperCode), 3); err != nil {
-		panic(err)
+func hold(t *testing.T) {
+	t.Helper()
+	if _, err := helperStore(t).Adopt(seam.Code(*helperCode), 3); err != nil {
+		t.Fatal(err)
 	}
-	started := tool(ctx)
+	started := tool(t.Context())
 	if err := started.Start(); err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
 	fmt.Println(started.Process.Pid)
 	time.Sleep(time.Minute)

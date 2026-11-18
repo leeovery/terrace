@@ -6,7 +6,10 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/machine"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 // This Mac has a boot the system names, the same for as long as it runs,
 // and a hardware id, which isn't the kernel's build id that looks like one.

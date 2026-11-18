@@ -5,6 +5,7 @@
 *.tfstate
 *.tfstate.*
 .state/
+demo/out/
 /terrace
 dist/
 .claude/worktrees/
