@@ -473,8 +473,10 @@ func TestDiscoverRefusesATargetWhoseChangedUnitsWereAllRemoved(t *testing.T) {
 
 	got, _, _, err := d.discover(t)
 
-	if e, ok := errors.AsType[*terragrunt.NoUnitsError](err); !ok || !e.Affected || got.Units != nil || !slices.Equal(got.Removed, mustPaths(t, "acme-prod/gone")) {
-		t.Errorf("Discover(acme-prod, --affected) = %v, %v, want a NoUnitsError, acme-prod/gone removed", got, err)
+	removed := mustPaths(t, "acme-prod/gone")
+	e, ok := errors.AsType[*terragrunt.NoUnitsError](err)
+	if !ok || !e.Affected || !slices.Equal(e.Removed, removed) || got.Units != nil || !slices.Equal(got.Removed, removed) {
+		t.Errorf("Discover(acme-prod, --affected) = %v, %v, want a NoUnitsError naming acme-prod/gone removed, as the discovery does", got, err)
 	}
 	wantKind(t, err, errkind.KindNoUnits)
 }

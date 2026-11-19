@@ -470,3 +470,29 @@ func TestPolicyRefusesAnAccountProfileWithoutAnAccount(t *testing.T) {
 		t.Errorf("refusal = %+v, want accountless %+v alone", refusal, want)
 	}
 }
+
+// Level is a policy's level for any units, those a policy would refuse
+// included.
+func TestLevelIsTheStrictestAcrossTheUnits(t *testing.T) {
+	cfg := example(t)
+	tests := []struct {
+		name  string
+		verb  config.Verb
+		units []string
+		want  config.Level
+	}{
+		{"an apply its tiers allow", config.VerbApply, []string{"acme-shared/tools"}, config.LevelAllow},
+		{"an apply where one unit needs a person", config.VerbApply, []string{"acme-shared/tools", "acme-prod/production/api"}, config.LevelHuman},
+		{"an apply a tier never allows", config.VerbApply, []string{"acme-prod/production/api", "legacy/vpc"}, config.LevelNever},
+		{"a destroy the default leaves to a person", config.VerbDestroy, []string{"acme-shared/tools"}, config.LevelHuman},
+		{"a plan of units in a never tier", config.VerbPlan, []string{"legacy/vpc"}, config.LevelAllow},
+		{"no units", config.VerbApply, nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cfg.Level(tt.verb, units(t, tt.units...)); got != tt.want {
+				t.Errorf("Level(%s %v) = %q, want %q", tt.verb, tt.units, got, tt.want)
+			}
+		})
+	}
+}

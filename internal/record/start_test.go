@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
@@ -61,8 +62,11 @@ func TestStartWritesTheRunsRecordWithItsLeaseHeld(t *testing.T) {
 	s := openDrawing(t, clk, "k7f2")
 	facts := record.Facts{
 		Tools: []record.Tool{{Name: "terragrunt", Version: "0.93.4"}, {Name: "tofu", Version: "1.10.6"}},
-		Unset: []string{"AWS_PROFILE", "TF_VAR_region"},
-		Root:  "/home/acme/infra",
+		Phases: []record.PhaseFacts{
+			{Phase: config.PhasePlan, Profile: "acme-prod", Unset: []string{"AWS_PROFILE", "TF_VAR_region"}},
+			{Phase: config.PhaseApply, Unset: []string{"TF_VAR_region"}},
+		},
+		Root: "/home/acme/infra",
 	}
 	run, lease, err := s.Start(t.Context(), apply(api), facts)
 	if err != nil {
@@ -80,7 +84,7 @@ func TestStartWritesTheRunsRecordWithItsLeaseHeld(t *testing.T) {
 		t.Errorf("State().Host = %+v, want the store's, %+v", st.Host, here)
 	}
 	got, err := run.Facts()
-	if err != nil || !slices.Equal(got.Tools, facts.Tools) || !slices.Equal(got.Unset, facts.Unset) || got.Root != facts.Root {
+	if err != nil || !reflect.DeepEqual(got, facts) {
 		t.Errorf("Facts() = %+v, %v, want %+v", got, err, facts)
 	}
 }
@@ -92,6 +96,29 @@ func TestFactsKeepTheirStoredForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := `{"tools":[],"root":"/home/acme/infra"}`; string(b) != want {
+		t.Errorf("facts.json = %s, want %s", b, want)
+	}
+}
+
+func TestFactsKeepEachPhasesCredentialsInTheirStoredForm(t *testing.T) {
+	s := openStore(t, newClock())
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{
+		Phases: []record.PhaseFacts{
+			{Phase: config.PhasePlan, Profile: "acme-prod", Unset: []string{"AWS_PROFILE"}},
+			{Phase: config.PhaseApply},
+		},
+		Root: "/home/acme/infra",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lease.Close() }()
+	b, err := os.ReadFile(filepath.Join(run.Dir(), "facts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"tools":[],"phases":[{"phase":"plan","profile":"acme-prod","unset":["AWS_PROFILE"]},{"phase":"apply"}],"root":"/home/acme/infra"}`
+	if string(b) != want {
 		t.Errorf("facts.json = %s, want %s", b, want)
 	}
 }

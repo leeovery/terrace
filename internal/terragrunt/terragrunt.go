@@ -104,10 +104,12 @@
 // A run's environment is terrace's own, cleaned (spec 6.2):
 //   - where the tier names a profile, the stray credential variables
 //     (cloud.IsStrayCredentialVariable) go and AWS_PROFILE names it; where
-//     it names none, they are the run's credentials and stay
+//     it names none, the AWS ones are the run's credentials and stay
 //   - Terragrunt's variables, TG_ and TERRAGRUNT_, pass only where
-//     passedTerragrunt names them, so none can change which units run or
-//     how: filters, queue settings, out dirs, auto-approve and the like
+//     passedTerragrunt names them, whether or not the tier names a profile
+//     (spec 6.2.6), so none can change which units run or how: filters,
+//     queue settings, out dirs, auto-approve and the like, or the account,
+//     as its IAM role and auth provider variables would (spec 6.2.2)
 //   - the variables that break parallel runs go: the provider cache's
 //     TF_PLUGIN_CACHE_DIR and TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE,
 //     and TF_DATA_DIR, which would put every unit's working data in one

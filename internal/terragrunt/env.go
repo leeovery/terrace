@@ -90,10 +90,10 @@ func CleanEnvironment(environ []string, profile config.ProfileName) Environment 
 // called name.
 func removed(name string, profile config.ProfileName) bool {
 	switch {
-	case cloud.IsStrayCredentialVariable(name):
-		return profile != ""
 	case strings.HasPrefix(name, "TG_"), strings.HasPrefix(name, "TERRAGRUNT_"):
 		return !slices.Contains(passedTerragrunt(), name)
+	case cloud.IsStrayCredentialVariable(name):
+		return profile != ""
 	}
 	return slices.Contains(removedTools(), name) || slices.Contains(removedGit(), name) ||
 		slices.ContainsFunc(removedPrefixes(), func(prefix string) bool { return strings.HasPrefix(name, prefix) })

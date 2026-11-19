@@ -17,9 +17,13 @@ func TestCleanEnvironment(t *testing.T) {
 		wantRemoved []string
 	}{
 		{
-			name:     "keeps the credentials a run with no profile uses",
-			environ:  []string{"PATH=/bin", "AWS_ACCESS_KEY_ID=AKIA", "AWS_PROFILE=acme-shared", "TG_IAM_ASSUME_ROLE=arn"},
-			wantVars: []string{"PATH=/bin", "AWS_ACCESS_KEY_ID=AKIA", "AWS_PROFILE=acme-shared", "TG_IAM_ASSUME_ROLE=arn"},
+			name: "keeps the credentials a run with no profile uses, never Terragrunt's role or auth variables",
+			environ: []string{
+				"PATH=/bin", "AWS_ACCESS_KEY_ID=AKIA", "AWS_PROFILE=acme-shared",
+				"TG_IAM_ASSUME_ROLE=arn", "TERRAGRUNT_IAM_ROLE=arn", "TG_AUTH_PROVIDER_CMD=auth",
+			},
+			wantVars:    []string{"PATH=/bin", "AWS_ACCESS_KEY_ID=AKIA", "AWS_PROFILE=acme-shared"},
+			wantRemoved: []string{"TERRAGRUNT_IAM_ROLE", "TG_AUTH_PROVIDER_CMD", "TG_IAM_ASSUME_ROLE"},
 		},
 		{
 			name:        "takes the stray credentials from a run with a profile, and names it",

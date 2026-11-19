@@ -48,6 +48,9 @@ type NoUnitsError struct {
 	Target unit.Path
 	// Affected records whether the discovery was of --affected.
 	Affected bool
+	// Removed are the units --affected found removed on the branch, where
+	// those are all it found (spec 4.1.12).
+	Removed []unit.Path
 }
 
 // Error is the error on one line, for a log; the CLI words it for people.
@@ -119,9 +122,9 @@ var ErrUnreadableFind error = unexpected("terragrunt find's output unreadable")
 // the units under in's target, as its flags narrow or widen them (spec
 // 2.6): every unit, whatever its exclude block says, since Terragrunt's
 // report says which it leaves out. A target with no unit, or none there,
-// is a *NoUnitsError, with the Discovery of what --affected found removed,
-// where it found any. A unit under a ConfigFile other than the root's is
-// refused.
+// is a *NoUnitsError naming what --affected found removed, as the
+// Discovery beside it does, where it found any. A unit under a ConfigFile
+// other than the root's is refused.
 //
 // find runs at the top of the root's git work tree: beside a git filter,
 // Terragrunt 1.1.6 reads paths and lists units from there, wherever it
@@ -142,7 +145,7 @@ func (c Client) Discover(ctx context.Context, in DiscoverInput) (Discovery, erro
 	if err != nil {
 		return Discovery{}, err
 	}
-	if err := in.refused(d.Units); err != nil {
+	if err := in.refused(d); err != nil {
 		return Discovery{Removed: d.Removed}, err
 	}
 	return d, nil
@@ -276,19 +279,19 @@ func (c Client) inWorkTree(ctx context.Context, in DiscoverInput, env []string, 
 	return d, nil
 }
 
-// refused refuses units the run can't take: none at all, one under a
-// ConfigFile other than the root's, or two Terragrunt's report names
-// alike.
-func (in DiscoverInput) refused(units []Unit) error {
-	if len(units) == 0 {
-		return &NoUnitsError{Target: in.Target, Affected: in.Flags.Affected}
+// refused refuses d's units where the run can't take them: none at all,
+// one under a ConfigFile other than the root's, or two Terragrunt's report
+// names alike.
+func (in DiscoverInput) refused(d Discovery) error {
+	if len(d.Units) == 0 {
+		return &NoUnitsError{Target: in.Target, Affected: in.Flags.Affected, Removed: d.Removed}
 	}
-	for _, u := range units {
+	for _, u := range d.Units {
 		if err := in.Repo.UnderOwnConfig(u.Path); err != nil {
 			return err
 		}
 	}
-	return namedApart(in.Repo.Root, units)
+	return namedApart(in.Repo.Root, d.Units)
 }
 
 // namedApart refuses units holding both the root's own unit and the unit

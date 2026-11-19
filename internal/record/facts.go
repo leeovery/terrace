@@ -4,17 +4,30 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
+
+	"github.com/leeovery/terrace/internal/config"
 )
 
 // Facts are what a run's record holds beside its events (10.2.3).
 type Facts struct {
 	// Tools are the tools the run runs with, and their versions (4.1.8).
 	Tools []Tool `json:"tools"`
-	// Unset are the names of the variables the clean environment removed;
-	// never their values.
-	Unset []string `json:"unset,omitempty"`
+	// Phases are the credentials each phase runs with, as the run's start
+	// knows them, in the order the run reaches them (6.1.1, 6.1.3, 6.2.1).
+	Phases []PhaseFacts `json:"phases,omitempty"`
 	// Root is the clone or worktree the run started in.
 	Root string `json:"root"`
+}
+
+// PhaseFacts are the credentials a phase of a run runs with.
+type PhaseFacts struct {
+	Phase config.Phase `json:"phase"`
+	// Profile is the AWS profile the phase runs with; empty where it runs
+	// with the environment's own credentials (6.1.3).
+	Profile config.ProfileName `json:"profile,omitempty"`
+	// Unset are the names of the variables the phase's clean environment
+	// removes; never their values (6.2.1).
+	Unset []string `json:"unset,omitempty"`
 }
 
 // Tool is a tool a run runs with, such as terragrunt or tofu, and its

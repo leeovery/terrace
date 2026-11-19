@@ -97,10 +97,7 @@ func (x Exec) run(ctx context.Context, cmd Command, out Output, grace time.Durat
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	c.WaitDelay = outputGrace
 	if err := c.Start(); err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, ErrNotFound)
-		}
-		return Ending{}, fmt.Errorf("run %s: %w: %w", cmd.Name, ErrNotStarted, err)
+		return Ending{}, notStarted(cmd, err)
 	}
 	group := processGroup(c.Process.Pid)
 	done := make(chan struct{})
@@ -118,6 +115,14 @@ func (x Exec) run(ctx context.Context, cmd Command, out Output, grace time.Durat
 	}
 	ending.Left = endLeft(group, grace)
 	return ending, ended(ctx, cmd, ending, err)
+}
+
+// notStarted is the error of cmd's process that failed to start with err.
+func notStarted(cmd Command, err error) error {
+	if errors.Is(err, exec.ErrNotFound) {
+		return fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, ErrNotFound)
+	}
+	return fmt.Errorf("run %s: %w: %w", cmd.Name, ErrNotStarted, err)
 }
 
 // ended is the error of a run of cmd that ended as ending says, with err.

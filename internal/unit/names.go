@@ -30,7 +30,7 @@ type Naming struct {
 	From Path
 	// AboveRoot reports whether the names are read from the folder above
 	// the root, From, as where the root is a unit beside others: each name
-	// then begins with the root's own folder name.
+	// then begins with the repo's name.
 	AboveRoot bool
 	// Header are the folders every unit sits in at the same depth below
 	// From, taken out of each name and named once, in depth order.
@@ -40,7 +40,8 @@ type Naming struct {
 }
 
 // Names names units, each at or below target unless a dependency brings it
-// in from outside, in a repo whose root's own folder is called rootName: a
+// in from outside, in a repo called rootName, its identity's name, which
+// every clone and worktree shares, never the folder a checkout sits in: a
 // unit's name is its path from the run's target, less any folder every
 // unit shares at the same depth, which the header names once. A unit
 // outside the target names every unit from the folder they share instead.
@@ -93,7 +94,7 @@ func sharedDepths(rels [][]string) []int {
 }
 
 // name is u's name from rel, its path below the naming folder, less the
-// shared depths, in a repo whose root's folder is called rootName.
+// shared depths, in a repo called rootName.
 func name(u Path, rel []string, shared []int, rootName string) string {
 	if len(rel) == 0 {
 		if u.IsRoot() {
