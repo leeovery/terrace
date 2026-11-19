@@ -2,6 +2,7 @@ package repo_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,6 +78,42 @@ func TestIdentityReadsARelativeRemoteFromTheMainWorktree(t *testing.T) {
 
 	if want := strings.ToLower(filepath.ToSlash(filepath.Join(base, "upstream"))); got.Origin != want {
 		t.Errorf("identity with a relative remote = %q, want %q", got.Origin, want)
+	}
+}
+
+// A remote on the local disk is spelled as the disk spells it as far as
+// terrace can open it, and as written past that, so clones of an original
+// that's gone, spelled through a link or not, still agree.
+func TestIdentityReadsALocalRemote(t *testing.T) {
+	base := tempDir(t)
+	top := filepath.Join(base, "infra")
+	touch(t, filepath.Join(base, "real", "infra.bundle"))
+	mkdirs(t, top)
+	if err := os.Symlink(filepath.Join(base, "real"), filepath.Join(base, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	lock(t, filepath.Join(base, "locked"), 0)
+
+	tests := []struct {
+		name, remote, want string
+	}{
+		{"through a link, to an original that's gone", "alias/gone", "real/gone"},
+		{"spelled plainly, to an original that's gone", "real/gone", "real/gone"},
+		{"below a folder terrace may not read", "locked/infra", "locked/infra"},
+		{"a bundle file through a link", "alias/infra.bundle", "real/infra.bundle"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newFakeGit()
+			g.workTree(top, filepath.Join(top, ".git"))
+			g.remotes[top] = []git.Remote{{Name: "origin", URL: filepath.Join(base, tt.remote)}}
+
+			got := identity(t, repo.Finder{Git: g, Stop: base}, top)
+
+			if want := strings.ToLower(filepath.ToSlash(filepath.Join(base, tt.want))); got.Origin != want {
+				t.Errorf("identity with remote %s = %q, want %q", tt.remote, got.Origin, want)
+			}
+		})
 	}
 }
 

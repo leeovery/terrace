@@ -120,7 +120,8 @@ func TestRealGitWronglyCasedPathAgreesWithGit(t *testing.T) {
 }
 
 // (a) with real git: a nested worktree, a nested clone and a submodule,
-// each targeted from the checkout around it, are other work trees.
+// each targeted from the checkout around it, are other work trees, as git's
+// top for each says.
 func TestRealGitTargetRefusesAnotherWorkTree(t *testing.T) {
 	g, env := realGit(t)
 	base := tempDir(t)
@@ -131,6 +132,7 @@ func TestRealGitTargetRefusesAnotherWorkTree(t *testing.T) {
 	touch(t, filepath.Join(top, repo.ConfigFile))
 	worktree := filepath.Join(top, ".claude", "worktrees", "feature")
 	gitIn(t, env, top, "worktree", "add", "-q", worktree)
+	mkdirs(t, filepath.Join(worktree, "acme-prod", "app"))
 	clone := filepath.Join(top, "vendor", "modules")
 	gitIn(t, env, top, "clone", "-q", upstream, clone)
 	gitIn(t, env, top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "submodules/modules")
@@ -142,7 +144,7 @@ func TestRealGitTargetRefusesAnotherWorkTree(t *testing.T) {
 		name, target, other string
 	}{
 		{"a nested worktree", ".claude/worktrees/feature", worktree},
-		{"a folder not there yet in a nested worktree", ".claude/worktrees/feature/acme-prod/app", worktree},
+		{"a folder in a nested worktree", ".claude/worktrees/feature/acme-prod/app", worktree},
 		{"a nested clone", "vendor/modules", clone},
 		{"a submodule", "submodules/modules", submodule},
 	}
@@ -197,103 +199,33 @@ func TestRealGitTargetTakesTheRootsOwnWorkTree(t *testing.T) {
 	f := repo.Finder{Git: g, Stop: top}
 	r := find(t, f, top)
 
-	got, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "acme-prod/app/new"})
+	got, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "acme-prod/app"})
 
-	if err != nil || got.String() != "acme-prod/app/new" {
-		t.Errorf("Target(acme-prod/app/new) = %q, %v, want acme-prod/app/new", got, err)
+	if err != nil || got.String() != "acme-prod/app" {
+		t.Errorf("Target(acme-prod/app) = %q, %v, want acme-prod/app", got, err)
 	}
 }
 
-func TestRealGitTargetRefusesALinkWithAMissingDestination(t *testing.T) {
-	g, env := realGit(t)
-	top := filepath.Join(tempDir(t), "infra")
-	newRepo(t, env, top)
-	gitIn(t, env, top, "worktree", "add", "-q", filepath.Join(top, ".claude", "worktrees", "feature"))
-	danglingLinks(t, top)
-	f := repo.Finder{Git: g, Stop: top}
-	r := find(t, f, top)
-
-	for link := range danglingLinkDests() {
-		t.Run(link, func(t *testing.T) {
-			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: link})
-
-			checkDanglingLink(t, err, repo.TargetError{Target: link, Root: top}, filepath.Join(top, link))
-		})
-	}
-}
-
-// A clone inside the root whose core.worktree is the root's top: git gives
-// the root's top for it, and its own git folder.
-func TestRealGitTargetRefusesACloneWorkingInTheRootsTree(t *testing.T) {
-	g, env := realGit(t)
-	base := tempDir(t)
-	upstream := filepath.Join(base, "modules")
-	newRepo(t, env, upstream)
-	top := filepath.Join(base, "infra")
-	newRepo(t, env, top)
-	clone := filepath.Join(top, "vendor", "modules")
-	gitIn(t, env, top, "clone", "-q", "--no-checkout", upstream, clone)
-	gitIn(t, env, clone, "config", "core.worktree", top)
-	f := repo.Finder{Git: g, Stop: base}
-	r := find(t, f, top)
-
-	_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: "vendor/modules"})
-
-	checkBoundaryError(t, err, repo.BoundaryError{Target: "vendor/modules", Root: top, Other: filepath.Join(clone, ".git"), Err: repo.ErrOtherWorkTree})
-}
-
+// Real git places its own git folder, a nested bare repo, and a folder whose
+// .git leads nowhere in no work tree it can read: each is a boundary of the
+// root's.
 func TestRealGitTargetRefusesAFolderGitCantPlace(t *testing.T) {
 	g, env := realGit(t)
 	top := tempDir(t)
 	newRepo(t, env, top)
 	gitIn(t, env, top, "init", "-q", "--bare", "modules.git")
-	broken := filepath.Join(top, "broken")
-	mkdirs(t, broken)
-	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: "+filepath.Join(top, "gone")+"\n"), 0o644); err != nil {
+	mkdirs(t, filepath.Join(top, "broken"))
+	if err := os.WriteFile(filepath.Join(top, "broken", ".git"), []byte("gitdir: gone\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	f := repo.Finder{Git: g, Stop: top}
 	r := find(t, f, top)
 
-	tests := []struct {
-		name, target string
-		want         error
-	}{
-		{"a nested bare repo", "modules.git", repo.ErrGitFolder},
-		{"the git folder", ".git", repo.ErrGitFolder},
-		{"a folder in the git folder", ".git/objects", repo.ErrGitFolder},
-		{"a .git file leading nowhere", "broken", repo.ErrBrokenWorkTree},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: tt.target})
+	for _, target := range []string{".git", ".git/objects", "modules.git", "broken"} {
+		t.Run(target, func(t *testing.T) {
+			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: target})
 
-			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: filepath.Join(top, tt.target), Err: tt.want})
-		})
-	}
-}
-
-// With the root's own core.worktree set to its top, git places its git
-// folder in the work tree; terrace still refuses it.
-func TestRealGitTargetRefusesTheRootsGitFolderWithCoreWorktreeSet(t *testing.T) {
-	g, env := realGit(t)
-	top := tempDir(t)
-	newRepo(t, env, top)
-	gitIn(t, env, top, "config", "core.worktree", top)
-	f := repo.Finder{Git: g, Stop: top}
-	r := find(t, f, top)
-	gitDir := filepath.Join(top, ".git")
-
-	tests := []struct{ target, other string }{
-		{".git", gitDir},
-		{".git/objects", filepath.Join(gitDir, "objects")},
-		{".git/new", gitDir},
-	}
-	for _, tt := range tests {
-		t.Run(tt.target, func(t *testing.T) {
-			_, err := f.Target(t.Context(), r, repo.TargetInput{Cwd: top, Target: tt.target})
-
-			checkBoundaryError(t, err, repo.BoundaryError{Target: tt.target, Root: top, Other: tt.other, Err: repo.ErrGitFolder})
+			checkBoundaryError(t, err, repo.BoundaryError{Target: target, Root: top, Err: repo.ErrNoWorkTree})
 		})
 	}
 }

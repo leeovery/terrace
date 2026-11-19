@@ -855,3 +855,58 @@ A cost: a change made outside terrace while the destroy waits, such as someone r
 **Considered.** Predicting exclusions per command, so excluded units don't count: it keeps a copy of Terragrunt's exclude logic in terrace.
 
 A cost: a unit in a `never` tier that its exclude block would leave out still refuses the run, so the target has to be narrowed.
+
+
+---
+
+## 51. Rounds stay
+
+**Date:** 2026-11-18 · **Status:** agreed. Reaffirms 12 and 28.
+
+**Context.** An audit of M1's build against Lee's rule, don't reinvent Terragrunt, OpenTofu or git, flagged rounds (4.3.5 to 4.3.8, 4.5.4 to 4.5.7) as the nearest thing in the spec to the predecessor's hand-walked dependency graph.
+
+**Decision.** Rounds stay. terrace marks the units whose saved plan can't hold: those Terragrunt's log says planned against mock outputs, and the dependants of units whose plan changes an output, read from Terragrunt's own dependency list. Terragrunt orders each round.
+
+**Why.** terrace orders nothing. Deciding which approved plans can't be trusted is terrace's own policy, which follows from 12.
+
+**Considered.** Planning for review, then `run --all apply`, which plans again as it goes, as a destroy does (49): Terragrunt-native, but an approval would no longer bind to the plan reviewed for any multi-unit apply.
+
+
+---
+
+## 52. Cancel is Terragrunt's own interrupt
+
+**Date:** 2026-11-18 · **Status:** Claude's call, under Lee's rule not to reinvent the tools. Amends 39.
+
+**Context.** Decision 39 has a cancel let running units finish what they started and start no more. Terragrunt 1.1.6 has no such stop. On an interrupt it starts no more units, then after 15 seconds passes one interrupt to each running OpenTofu, which stops gracefully: it saves state and releases the lock, but cancels work in flight. The only way to let running units finish would be for terrace to schedule units itself.
+
+**Decision.** Cancelling an applying run sends Terragrunt alone one interrupt, and terrace waits for it to exit and write its report. No more units start. A unit still running gets Terragrunt's 15 seconds, then OpenTofu's graceful stop. terrace never signals OpenTofu itself, and kills what's left of the process group only once Terragrunt has exited.
+
+**Why.** It's what Ctrl-C on `terragrunt` does, so terrace adds no scheduling of its own.
+
+**Considered.** Stopping only at the end of the round, sending no signal: nothing is cut, but every unit left in the round still applies, so a cancel isn't a stop.
+
+A cost: a resource mid-change when OpenTofu stops can be left half made, as with Ctrl-C on Terragrunt.
+
+
+---
+
+## 53. A target's boundary is the root, a nested `terrace.hcl` and git's own work tree
+
+**Date:** 2026-11-18 · **Status:** Claude's call, under Lee's rule not to reinvent the tools.
+
+**Context.** Review rounds on M1's groundwork had grown `internal/repo` past spec 2.1.3, which asks only that a target sit inside the root. It spelled paths through its own walk of the disk, resolving links, case and Unicode forms by hand. It also refused a bare repo, a `.git` folder, a `core.worktree` clone and a garbled `.git` file, each with an error of its own. An audit against Lee's rule found both re-deriving what macOS and git already answer.
+
+**Decision.**
+- A path is spelled as macOS names it: `fcntl(F_GETPATH)` on the folder, opened with `O_SEARCH`, so nothing but a folder is ever opened.
+- A target is accepted when all three hold:
+  - it sits inside the root
+  - no other `terrace.hcl` sits above it below the root
+  - `git rev-parse --show-toplevel` from it names the root's own work tree, compared by file identity
+- Anything else git can't place is a config error. The special cases are gone.
+
+**Why.** The OS and git already answer both questions, and the extra cases came from reviews, not from Lee or the spec.
+
+**Considered.** Keeping the walk and the cases: about 300 lines that the OS and git make unnecessary.
+
+A cost: a `core.worktree` clone pointed at the root is accepted, as git places it in the root's work tree.

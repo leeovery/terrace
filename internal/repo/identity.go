@@ -102,13 +102,21 @@ func (f Finder) origin(ctx context.Context, top string) (string, error) {
 }
 
 // localOrigin is a remote on the local disk, spelled as the repo it names
-// spells its own root, so a clone and its remote-less original agree.
+// spells its own root, so a clone and its remote-less original agree. It
+// may be a file, as a bundle is. Past the deepest folder of it terrace can
+// open, the rest is kept as written, so clones of one original that's gone
+// still agree.
 func localOrigin(p string) (string, error) {
-	p, err := physical(filepath.FromSlash(p))
+	dir, rest := filepath.FromSlash(p), ""
+	resolved, err := realpathOfAny(dir)
+	for err != nil && filepath.Dir(dir) != dir {
+		dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest)
+		resolved, err = realpath(dir)
+	}
 	if err != nil {
 		return "", err
 	}
-	return filepath.ToSlash(p), nil
+	return filepath.ToSlash(filepath.Join(resolved, rest)), nil
 }
 
 // mainWorktree is the root of the main worktree of the repo holding top,
@@ -119,7 +127,7 @@ func (f Finder) mainWorktree(ctx context.Context, top string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	common, err = physical(common)
+	common, err = realpath(common)
 	if err != nil {
 		return "", err
 	}
