@@ -231,16 +231,3 @@ func (s *streaming) pid(t *testing.T) int {
 	}
 	return pid
 }
-
-// gone reports whether the process pid has ended and been reaped, waiting
-// a while for the system to reap it.
-func gone(pid int) bool {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
-			return true
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return false
-}
