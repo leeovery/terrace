@@ -670,10 +670,7 @@ func TestApplyFromSavedPlansReportsAFailureAndWhatItStopped(t *testing.T) {
 // cancelled. The run's error is its context's, of no kind.
 func TestApplyInterruptedReadsTheUnitItStoppedWaitingForAsUnknown(t *testing.T) {
 	d := newDemo(t, "fresh")
-	dep := func(on string) string {
-		return "dependency \"" + on + "\" {\n  config_path  = \"../" + on + "\"\n  mock_outputs = { o = \"m\" }\n}\n"
-	}
-	writeScratch(t, d, map[string]string{"quick": "", "after": dep("quick"), "last": dep("after")})
+	writeScratch(t, d, map[string]string{"quick": "", "after": dependencyOn("quick"), "last": dependencyOn("after")})
 	writeFile(t, filepath.Join(d.root, "scratch", "quick", "main.tf"),
 		"resource \"terraform_data\" \"x\" {\n  input = \"x\"\n  provisioner \"local-exec\" {\n    command = \"sleep 4\"\n  }\n}\n\noutput \"o\" {\n  value = \"v\"\n}\n")
 	c := d.client()
@@ -712,6 +709,167 @@ func TestApplyInterruptedReadsTheUnitItStoppedWaitingForAsUnknown(t *testing.T) 
 		t.Fatal(err)
 	}
 	d.sample(t, "apply/cancelled.report.json", report, runDir, sampleRun)
+}
+
+// dependencyOn is a dependency block on the scratch unit name, which reads
+// mock outputs until it's applied.
+func dependencyOn(name string) string {
+	return "dependency \"" + name + "\" {\n  config_path  = \"../" + name + "\"\n  mock_outputs = { o = \"m\" }\n}\n"
+}
+
+// applyDownChain writes d's scratch units base, vpc and app, each
+// depending on the one before, app's destroy running command, and applies
+// them: their units.
+func applyDownChain(t *testing.T, d demo, c terragrunt.Client, command string) []terragrunt.Unit {
+	t.Helper()
+	writeScratch(t, d, map[string]string{"base": "", "vpc": dependencyOn("base"), "app": dependencyOn("vpc")})
+	writeFile(t, filepath.Join(d.root, "scratch", "app", "main.tf"),
+		"resource \"terraform_data\" \"x\" {\n  input = \"x\"\n  provisioner \"local-exec\" {\n    when    = destroy\n    command = \""+command+"\"\n  }\n}\n\noutput \"o\" {\n  value = \"v\"\n}\n")
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply}); err != nil {
+		t.Fatal(err)
+	}
+	return units
+}
+
+// sampleReport writes runDir's report as the sample name.
+func (d demo) sampleReport(t *testing.T, name, runDir string, swaps ...string) {
+	t.Helper()
+	report, err := os.ReadFile(filepath.Join(runDir, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sample(t, name, report, swaps...)
+}
+
+// A destroy runs dependents first, and Terragrunt reports the unit it ran
+// and failed as an early exit, naming one of its dependencies: read from
+// its log, it failed, in OpenTofu's words, and its dependencies, which
+// waited on it, name it.
+func TestDestroyReadsTheUnitItRanThatFailed(t *testing.T) {
+	d := newDemo(t, "fresh")
+	c := d.client()
+	units := applyDownChain(t, d, c, "exit 1")
+	runDir := physicalTempDir(t)
+	var log bytes.Buffer
+
+	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: runDir, Log: &log, Verb: config.VerbDestroy})
+
+	byUnit := map[unit.Path]terragrunt.Result{}
+	for _, r := range got.Results {
+		byUnit[r.Unit] = r
+	}
+	app, vpc := mustPath(t, "scratch/app"), mustPath(t, "scratch/vpc")
+	if r := byUnit[app]; err != nil || r.Status != terragrunt.StatusFailed || !slices.Contains(r.Diagnostic, "Error: local-exec provisioner error") {
+		t.Errorf("Apply(destroy) = %v, %s %s with diagnostic %q, want it failed in OpenTofu's words, and no error", err, app, r.Status, r.Diagnostic)
+	}
+	for _, u := range []unit.Path{vpc, mustPath(t, "scratch/base")} {
+		if r := byUnit[u]; r.Status != terragrunt.StatusEarlyExit {
+			t.Errorf("Apply(destroy) read %s %s, want an early exit", u, r.Status)
+		}
+	}
+	if r := byUnit[vpc]; r.Ancestor != app {
+		t.Errorf("Apply(destroy) read %s needing %q, want %s", vpc, r.Ancestor, app)
+	}
+	d.sample(t, "destroy/failed.log", log.Bytes(), runDir, sampleRun)
+	d.sampleReport(t, "destroy/failed.report.json", runDir, runDir, sampleRun)
+}
+
+// Interrupted as the unit it ran destroys, Terragrunt waits for OpenTofu,
+// which finishes, then reports every unit an early exit, exiting 0: the
+// unit it ran reads unknown, as it may have destroyed what it holds, and
+// its dependencies, which waited on it, cancelled.
+func TestDestroyInterruptedAsAUnitDestroysReadsItUnknown(t *testing.T) {
+	d := newDemo(t, "fresh")
+	c := d.client()
+	units := applyDownChain(t, d, c, "sleep 4")
+	app := mustPath(t, "scratch/app")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	interrupt := func(e terragrunt.Event) {
+		if e.Unit == app && e.Command == "destroy" && strings.Contains(e.Text, "Destroying...") {
+			cancel()
+		}
+	}
+	runDir := physicalTempDir(t)
+	var log bytes.Buffer
+
+	got, err := c.Apply(ctx, terragrunt.ApplyInput{Root: d.root, Units: units, Dir: runDir, Events: interrupt, Log: &log, Verb: config.VerbDestroy})
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Apply(destroy, interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+	}
+	want := map[unit.Path]terragrunt.Status{
+		app:                         terragrunt.StatusUnknown,
+		mustPath(t, "scratch/vpc"):  terragrunt.StatusCancelled,
+		mustPath(t, "scratch/base"): terragrunt.StatusCancelled,
+	}
+	for _, r := range got.Results {
+		if r.Status != want[r.Unit] {
+			t.Errorf("Apply(destroy, interrupted) read %s %s, want %s", r.Unit, r.Status, want[r.Unit])
+		}
+	}
+	d.sample(t, "destroy/interrupted.log", log.Bytes(), runDir, sampleRun)
+	d.sampleReport(t, "destroy/interrupted.report.json", runDir, runDir, sampleRun)
+}
+
+// A destroy's plan runs dependents first too, and Terragrunt reports the
+// unit it planned and failed as an early exit: read from its log, it
+// failed, in OpenTofu's words.
+func TestPlanOfADestroyReadsTheUnitItRanThatFailed(t *testing.T) {
+	d := newDemo(t, "fresh")
+	c := d.client()
+	units := applyDownChain(t, d, c, "true")
+	writeFile(t, filepath.Join(d.root, "scratch", "app", "broken.tf"), "output \"z\" {\n  value = file(\"/no/such/file\")\n}\n")
+	runDir := physicalTempDir(t)
+	var log bytes.Buffer
+
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: runDir, Log: &log, Destroy: true})
+
+	app := mustPath(t, "scratch/app")
+	for _, r := range got.Results {
+		want := terragrunt.StatusEarlyExit
+		if r.Unit == app {
+			want = terragrunt.StatusFailed
+		}
+		if r.Status != want {
+			t.Errorf("Plan(destroy) read %s %s, want %s", r.Unit, r.Status, want)
+		}
+	}
+	if err != nil || len(got.Plans) != 0 {
+		t.Errorf("Plan(destroy) = %d plans, %v, want none, and no error", len(got.Plans), err)
+	}
+	d.sample(t, "plan/destroy-failed.log", log.Bytes(), runDir, sampleRun)
+	d.sampleReport(t, "plan/destroy-failed.report.json", runDir, runDir, sampleRun)
+}
+
+// Terragrunt logs a warning of its own as its errors block retries a
+// unit's command: it's an event of the unit's, and the unit's result is
+// its last attempt's.
+func TestPlanReadsARetryOfAUnit(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{
+		"u": "errors {\n  retry \"any\" {\n    retryable_errors   = [\".*\"]\n    max_attempts       = 2\n    sleep_interval_sec = 1\n  }\n}\n",
+	})
+	writeFile(t, filepath.Join(d.root, "scratch", "u", "broken.tf"), "output \"z\" {\n  value = file(\"/no/such/file\")\n}\n")
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/u")})
+	u := mustPath(t, "scratch/u")
+	var retries []unit.Path
+	events := func(e terragrunt.Event) {
+		if e.Kind == terragrunt.EventRetry {
+			retries = append(retries, e.Unit)
+		}
+	}
+
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Events: events})
+
+	if err != nil || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusFailed {
+		t.Errorf("Plan(retried) = %+v, %v, want %s failed, and no error", got.Results, err, u)
+	}
+	if !slices.Equal(slices.Compact(retries), []unit.Path{u}) {
+		t.Errorf("Plan(retried) streamed retries of %v, want %s's alone", retries, u)
+	}
 }
 
 // A saved plan the state changed after is refused by OpenTofu as stale:

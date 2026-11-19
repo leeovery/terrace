@@ -128,7 +128,27 @@ func TestExecReportsABinaryOffThePath(t *testing.T) {
 
 	_, err := runner.Exec{}.Run(t.Context(), cmd)
 
-	if !errors.Is(err, runner.ErrNotFound) {
-		t.Errorf("Run(%s) = %v, want ErrNotFound", cmd, err)
+	if !errors.Is(err, runner.ErrNotFound) || !errors.Is(err, runner.ErrNotStarted) {
+		t.Errorf("Run(%s) = %v, want ErrNotFound, a run never started", cmd, err)
+	}
+}
+
+// A run that can't start ran nothing, whatever stopped it.
+func TestExecReportsARunThatNeverStarted(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  runner.Command
+	}{
+		{"in a folder that isn't there", runner.Command{Name: "sh", Args: []string{"-c", "true"}, Dir: filepath.Join(t.TempDir(), "gone")}},
+		{"with arguments past the system's limit", runner.Command{Name: "sh", Args: []string{"-c", "true", strings.Repeat("x", 4<<20)}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := runner.Exec{}.Run(t.Context(), tt.cmd)
+
+			if !errors.Is(err, runner.ErrNotStarted) || errors.Is(err, runner.ErrNotFound) {
+				t.Errorf("Run(%s) = %v, want ErrNotStarted alone", tt.name, err)
+			}
+		})
 	}
 }

@@ -176,6 +176,51 @@ func TestStreamHandsOverTheRunsIDsAsItStarts(t *testing.T) {
 	}
 }
 
+// An interrupt doesn't wait on OnStart: a run is stopped as its context
+// ends, however long the caller holds its ids.
+func TestStreamInterruptsARunWhileOnStartHoldsItsIDs(t *testing.T) {
+	cmd := runner.Command{Name: "sh", Args: []string{"-c", `trap 'echo interrupted; exit 7' INT; echo ready; while :; do sleep 0.1; done`}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r, w := io.Pipe()
+	lines := make(chan string, 8)
+	go func() {
+		scanner := bufio.NewScanner(r)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+	onStart := func(runner.Started) {
+		waitForLine(t, lines, "ready")
+		cancel()
+		waitForLine(t, lines, "interrupted")
+	}
+
+	_, err := runner.Exec{}.Stream(ctx, cmd, runner.Output{Stdout: w, Stderr: w, OnStart: onStart})
+	_ = w.Close()
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Stream(%s) = %v, want it interrupted and context.Canceled", cmd, err)
+	}
+}
+
+// waitForLine waits a while for want among lines.
+func waitForLine(t *testing.T, lines <-chan string, want string) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case line := <-lines:
+			if line == want {
+				return
+			}
+		case <-timeout:
+			t.Errorf("no line %q within 10s", want)
+			return
+		}
+	}
+}
+
 // pid reads a line of the run's output as a process id.
 func (s *streaming) pid(t *testing.T) int {
 	t.Helper()

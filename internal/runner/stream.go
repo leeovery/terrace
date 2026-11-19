@@ -35,8 +35,10 @@ const leftPoll = 100 * time.Millisecond
 type Output struct {
 	Stdout, Stderr io.Writer
 	// OnStart, where it's set, gets the run's process ids as soon as it
-	// has started, on the goroutine Stream runs on: what ends the run's
-	// group should terrace die before it does.
+	// has started: what ends the run's group should terrace die before it
+	// does. It's called on the goroutine Stream runs on, alongside the
+	// writes of the run's output, and must not block: the run is already
+	// going, and its interrupt doesn't wait on it.
 	OnStart func(Started)
 }
 
@@ -65,15 +67,15 @@ func (e Ending) Signalled() bool { return len(e.Signals) > 0 }
 // no chance to say how it ended.
 func (e Ending) Killed() bool { return slices.Contains(e.Signals, syscall.SIGKILL) }
 
-// Stream runs cmd in a process group of its own, writing its output to out
-// as it comes, and returns once the run has ended and its output is
-// written. When ctx ends, the process cmd started gets an interrupt, which
-// it passes on to its own children, as Terragrunt does, and its whole group
-// a kill if it hasn't ended within Grace; the run's error then holds ctx's.
-// Once that process has exited, what it left of its group is ended: killed
-// on a cancelled run, else interrupted, then killed if anything's still
-// there after Grace or once ctx ends. A run that exits non-zero is an
-// *ExitError.
+// Stream runs cmd in a session and process group of its own, writing its
+// output to out as it comes, and returns once the run has ended and its
+// output is written. When ctx ends, the process cmd started gets an
+// interrupt, which it passes on to its own children, as Terragrunt does,
+// and its whole group a kill if it hasn't ended within Grace; the run's
+// error then holds ctx's. Once that process has exited, what it left of
+// its group is ended: killed on a cancelled run, else interrupted, then
+// killed if anything's still there after Grace. A run that exits non-zero
+// is an *ExitError, and one that never started ErrNotStarted.
 func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, error) {
 	return x.run(ctx, cmd, out, Grace)
 }
@@ -88,29 +90,32 @@ func (x Exec) run(ctx context.Context, cmd Command, out Output, grace time.Durat
 	c.Dir = cmd.Dir
 	c.Env = cmd.environ()
 	c.Stdout, c.Stderr = out.Stdout, out.Stderr
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A session of its own makes the process its group's leader too, with
+	// no controlling terminal: a group in the background of terrace's
+	// terminal would stop the moment a child read it.
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	c.WaitDelay = outputGrace
 	if err := c.Start(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return Ending{}, fmt.Errorf("%s: %w", cmd.Name, ErrNotFound)
+			return Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, ErrNotFound)
 		}
-		return Ending{}, fmt.Errorf("run %s: %w", cmd.Name, err)
+		return Ending{}, fmt.Errorf("run %s: %w: %w", cmd.Name, ErrNotStarted, err)
 	}
 	group := processGroup(c.Process.Pid)
-	if out.OnStart != nil {
-		out.OnStart(Started{Pid: c.Process.Pid, Group: int(group)})
-	}
 	done := make(chan struct{})
 	var ending Ending
 	var wg sync.WaitGroup
 	wg.Go(func() { ending.Signals = stop(ctx, leader{c.Process}, group, done, grace) })
+	if out.OnStart != nil {
+		out.OnStart(Started{Pid: c.Process.Pid, Group: int(group)})
+	}
 	err := c.Wait()
 	close(done)
 	wg.Wait()
 	if ending.Signalled() {
 		grace = 0 // a cancelled run has had its grace
 	}
-	ending.Left = endLeft(ctx, group, grace)
+	ending.Left = endLeft(group, grace)
 	return ending, ended(ctx, cmd, ending, err)
 }
 
@@ -137,8 +142,9 @@ type signaller interface {
 }
 
 // leader is the process a run started, signalled through os.Process,
-// which refuses a signal once it has reaped the process: its id, free for
-// another process then, is never signalled.
+// which refuses a signal once Wait has marked the process done. On darwin
+// Go marks it so just after reaping it, so a signal sent in that brief
+// window could reach another process given its id since.
 type leader struct {
 	p *os.Process
 }
@@ -188,12 +194,13 @@ func stop(ctx context.Context, leader, group signaller, done <-chan struct{}, gr
 }
 
 // endLeft ends what a run's leader left of its group once it has exited:
-// with an interrupt, then a kill where anything's still there after grace
-// or once ctx ends, or with no grace a kill at once. Each signal goes to a
-// group just found there, whose id no other group can have while it's
-// there. It returns the signals that reached the group: none where
-// nothing's left.
-func endLeft(ctx context.Context, group signaller, grace time.Duration) []syscall.Signal {
+// with an interrupt, then a kill where anything's still there after
+// grace, or with no grace a kill at once. Once interrupted, what's left
+// has its grace whole: killing OpenTofu mid-apply can leave its state's
+// lock held and a resource half made. Each signal goes to a group just
+// found there, whose id no other group can have while it's there. It
+// returns the signals that reached the group: none where nothing's left.
+func endLeft(group signaller, grace time.Duration) []syscall.Signal {
 	if group.Signal(0) != nil {
 		return nil
 	}
@@ -205,7 +212,7 @@ func endLeft(ctx context.Context, group signaller, grace time.Duration) []syscal
 	}
 	if grace > 0 {
 		send(syscall.SIGINT)
-		if goneWithin(ctx, group, grace) {
+		if goneWithin(group, grace) {
 			return sent
 		}
 	}
@@ -213,9 +220,8 @@ func endLeft(ctx context.Context, group signaller, grace time.Duration) []syscal
 	return sent
 }
 
-// goneWithin reports whether nothing's left of group within grace, before
-// ctx ends.
-func goneWithin(ctx context.Context, group signaller, grace time.Duration) bool {
+// goneWithin reports whether nothing's left of group within grace.
+func goneWithin(group signaller, grace time.Duration) bool {
 	ticker := time.NewTicker(leftPoll)
 	defer ticker.Stop()
 	timer := time.NewTimer(grace)
@@ -224,8 +230,6 @@ func goneWithin(ctx context.Context, group signaller, grace time.Duration) bool 
 		select {
 		case <-ticker.C:
 		case <-timer.C:
-			return false
-		case <-ctx.Done():
 			return false
 		}
 	}

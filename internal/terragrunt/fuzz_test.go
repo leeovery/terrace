@@ -45,7 +45,8 @@ func seedSample(f *testing.F, name string) []byte {
 }
 
 func FuzzLogLine(f *testing.F) {
-	for _, name := range []string{"plan/production.log", "apply/production-fail.log", "plan/broken.log", "plan/no-outputs.log"} {
+	for _, name := range []string{"plan/production.log", "apply/production-fail.log", "plan/broken.log", "plan/no-outputs.log",
+		"destroy/failed.log", "destroy/interrupted.log", "plan/destroy-failed.log"} {
 		for line := range strings.Lines(string(seedSample(f, name))) {
 			f.Add(strings.TrimSuffix(line, "\n"))
 		}
@@ -75,8 +76,14 @@ func FuzzLogLine(f *testing.F) {
 			if e.Kind == EventText && (len(events) != 1 || e.Text != line) {
 				t.Errorf("events(%q) = %+v, want the line as text alone", line, events)
 			}
-			if e.Kind != EventMockOutputs && !e.MockFrom.IsZero() {
+			if e.Kind != EventMockOutputs && (!e.MockFrom.IsZero() || e.MockOutside != "") {
 				t.Errorf("events(%q) = %+v, mock outputs in an event of another kind", line, e)
+			}
+			if e.Kind == EventMockOutputs && e.MockFrom.IsZero() == (e.MockOutside == "") {
+				t.Errorf("events(%q) = %+v, want mock outputs read from a unit or from outside the root, not both", line, e)
+			}
+			if e.Kind == EventRetry && e.Unit.IsZero() {
+				t.Errorf("events(%q) = %+v, a retry of no unit", line, e)
 			}
 			for _, p := range []unit.Path{e.Unit, e.MockFrom} {
 				if again, err := unit.ParsePath(p.String()); !p.IsZero() && (err != nil || again != p) {
@@ -105,9 +112,12 @@ func FuzzReport(f *testing.F) {
 			}
 			failed[r.Unit] = failed[r.Unit] || r.Status == StatusFailed
 		}
-		for _, r := range results {
-			if !r.Ancestor.IsZero() && (r.Reason != ReasonAncestorError || !failed[r.Ancestor]) {
-				t.Errorf("readReport(%q) has %s needing %s, which didn't fail it", data, r.Unit, r.Ancestor)
+		for _, run := range []runArgs{{Tool: []string{"apply"}}, {Tool: []string{"destroy"}, Down: true}} {
+			ord := run.order(units)
+			for _, r := range ord.ancestors(slices.Clone(results)) {
+				if !r.Ancestor.IsZero() && (r.Reason != ReasonAncestorError || !failed[r.Ancestor] || !slices.Contains(ord.waits[r.Unit], r.Ancestor)) {
+					t.Errorf("ancestors(%q), down %v, has %s needing %s, which it doesn't wait on or didn't fail it", data, run.Down, r.Unit, r.Ancestor)
+				}
 			}
 		}
 	})

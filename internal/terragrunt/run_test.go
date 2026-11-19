@@ -164,6 +164,24 @@ func (s script) apply(t *testing.T, in terragrunt.RunInput) (terragrunt.Outcome,
 	return terragrunt.Client{Runner: fake}.Apply(t.Context(), terragrunt.ApplyInput{RunInput: in, Verb: config.VerbApply, Plans: plans})
 }
 
+// planDestroy plans the destruction of s's units as in says, Terragrunt
+// running as s says.
+func (s script) planDestroy(t *testing.T, in terragrunt.RunInput) (terragrunt.Outcome, error) {
+	t.Helper()
+	got, _, err := s.planned(t, terragrunt.PlanInput{RunInput: in, Destroy: true})
+	return got, err
+}
+
+// destroy destroys s's units as in says, with no plan, Terragrunt running
+// as s says.
+func (s script) destroy(t *testing.T, in terragrunt.RunInput) (terragrunt.Outcome, error) {
+	t.Helper()
+	in = s.prepared(t, in)
+	fake := runnertest.New()
+	fake.SeedStream(sampleRoot, runArgv(in.Dir, unitPaths(s.units), "--", "destroy"), s.streamed(in.Dir))
+	return terragrunt.Client{Runner: fake}.Apply(t.Context(), terragrunt.ApplyInput{RunInput: in, Verb: config.VerbDestroy})
+}
+
 // reviewedPlans is a folder of the test's own holding what a reviewed
 // plan of units leaves for verb: each one's plan file to apply, or a
 // destroy's plan JSON alone.
@@ -196,6 +214,19 @@ func planOfProduction(t *testing.T) script {
 func applyOfProduction(t *testing.T) script {
 	t.Helper()
 	return script{units: withoutEtl(t), log: readSample(t, "apply/production-fail.log"), report: readSample(t, "apply/production-fail.report.json")}
+}
+
+// chain are the units at paths as Discover finds them, each depending on
+// the one before it.
+func chain(paths ...unit.Path) []terragrunt.Unit {
+	units := make([]terragrunt.Unit, len(paths))
+	for i, p := range paths {
+		units[i] = terragrunt.Unit{Path: p}
+		if i > 0 {
+			units[i].Dependencies = []unit.Path{paths[i-1]}
+		}
+	}
+	return units
 }
 
 func resultsByUnit(results []terragrunt.Result) map[unit.Path]terragrunt.Result {
@@ -817,35 +848,42 @@ func TestApplyNamesTheFailedUnitAnEarlyExitNeeded(t *testing.T) {
 	}
 }
 
-// The report names the failed unit an early exit needed by its folder
-// name alone: the run's one failed unit of that name is it, and where two
-// are, it names none, the cause keeping Terragrunt's own words.
+// An early exit's ancestor is the failed unit of those it depends on: the
+// one alone that failed, else the one of them its cause names by folder
+// name, where one alone has the name. A failed unit it doesn't depend on
+// is never it, whatever its name. The cause keeps Terragrunt's own words.
 func TestRunReadsWhichUnitAnEarlyExitNeeded(t *testing.T) {
-	a, b, c := mustPath(t, "x/database"), mustPath(t, "y/database"), mustPath(t, "x/service")
+	a, b, cache, c := mustPath(t, "x/database"), mustPath(t, "y/database"), mustPath(t, "x/cache"), mustPath(t, "x/service")
 	failed := func(name string) string {
 		return `{"Name": "` + name + `", "Result": "failed", "Reason": "run error", "Cause": "error occurred"}`
 	}
+	succeeded := func(name string) string { return `{"Name": "` + name + `", "Result": "succeeded"}` }
 	exited := `{"Name": "x/service", "Result": "early exit", "Reason": "ancestor error", "Cause": "database"}`
 	tests := []struct {
-		name   string
-		report string
-		want   unit.Path
+		name  string
+		needs []unit.Path
+		rows  []string
+		want  unit.Path
 	}{
-		{"names the one failed unit of that name", `[` + failed("x/database") + `, {"Name": "y/database", "Result": "succeeded"}, ` + exited + `]`, a},
-		{"names none of two failed units of that name", `[` + failed("x/database") + `, ` + failed("y/database") + `, ` + exited + `]`, unit.Path{}},
-		{"names no unit that didn't fail", `[{"Name": "x/database", "Result": "succeeded"}, {"Name": "y/database", "Result": "succeeded"}, ` + exited + `]`, unit.Path{}},
+		{"names the one it needs that failed", []unit.Path{a, cache}, []string{failed("x/database"), succeeded("y/database"), succeeded("x/cache")}, a},
+		{"names the one it needs that failed, whatever its name", []unit.Path{a, cache}, []string{succeeded("x/database"), succeeded("y/database"), failed("x/cache")}, cache},
+		{"names the one of those that failed its cause names", []unit.Path{a, cache}, []string{failed("x/database"), succeeded("y/database"), failed("x/cache")}, a},
+		{"names none of two that failed of its cause's name", []unit.Path{a, b}, []string{failed("x/database"), failed("y/database"), succeeded("x/cache")}, unit.Path{}},
+		{"names none that failed it doesn't need", []unit.Path{a}, []string{succeeded("x/database"), failed("y/database"), succeeded("x/cache")}, unit.Path{}},
+		{"names none it needs that didn't fail", []unit.Path{a, b}, []string{succeeded("x/database"), succeeded("y/database"), succeeded("x/cache")}, unit.Path{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := script{units: []terragrunt.Unit{{Path: a}, {Path: b}, {Path: c}}, report: []byte(tt.report), err: runnertest.Exit(1)}
+			s := script{
+				units:  []terragrunt.Unit{{Path: a}, {Path: b}, {Path: cache}, {Path: c, Dependencies: tt.needs}},
+				report: []byte(`[` + strings.Join(append(tt.rows, exited), ", ") + `]`),
+				err:    runnertest.Exit(1),
+			}
 
 			got, err := s.plan(t, terragrunt.RunInput{})
 
-			if err != nil {
-				t.Fatalf("Plan() error = %v", err)
-			}
 			if r := resultsByUnit(got.Results)[c]; r.Ancestor != tt.want || r.Cause != "database" {
-				t.Errorf("Plan() result of %s needed %q for %q, want %q for Terragrunt's %q", c, r.Ancestor, r.Cause, tt.want, "database")
+				t.Errorf("Plan() = %v, result of %s needed %q for %q, want %q for Terragrunt's %q", err, c, r.Ancestor, r.Cause, tt.want, "database")
 			}
 		})
 	}
@@ -879,6 +917,16 @@ func TestRunNamesEachUnitAsTheReportDoes(t *testing.T) {
 // folder of u below sampleRoot, saying msg.
 func logLine(level, u, msg string) string {
 	b, err := json.Marshal(map[string]string{"level": level, "working-dir": sampleRoot + "/" + u, "msg": msg})
+	if err != nil {
+		panic(err)
+	}
+	return string(b) + "\n"
+}
+
+// toolLine is the log's line at level of msg, what OpenTofu, run with
+// args, wrote for unit u.
+func toolLine(level, u string, args []string, msg string) string {
+	b, err := json.Marshal(map[string]any{"level": level, "working-dir": sampleRoot + "/" + u, "tf-command-args": args, "msg": msg})
 	if err != nil {
 		panic(err)
 	}
@@ -954,36 +1002,47 @@ func TestRunReadsAUnitTheReportLeavesOutAsNotRun(t *testing.T) {
 }
 
 // A run that didn't end cleanly may have run a unit it gives no row: one
-// that wrote no report, one that exited as Terragrunt doesn't by itself,
-// as a panic's 2 or another's signal, one signalled, and one that left
-// processes running. Each such unit reads unknown, its missing row no
-// error of the report's; a signalled run's error is its context's alone,
-// of no kind, as it had no chance to write a report.
+// that wrote no report, or one it can't read, one that exited as
+// Terragrunt doesn't by itself, as a panic's 2 or another's signal, one
+// signalled, and one that left processes running. Each such unit reads
+// unknown, its missing row no error of the report's; a signalled run's
+// error is its context's alone, of no kind, as it had no chance to write
+// a report. A run that exits as Terragrunt doesn't by itself is an error
+// whatever its units say, one failing among them.
 func TestRunThatDidntEndCleanlyReadsTheUnitsItDidntReportAsUnknown(t *testing.T) {
 	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
 	some := []byte(`[{"Name": "acme-prod/a", "Result": "succeeded"}]`)
+	failed := []byte(`[{"Name": "acme-prod/a", "Result": "failed", "Reason": "run error", "Cause": "exit status 1"}]`)
+	unreadable := []byte(`[{"Name": `)
 	panicked, killedByAnother := runnertest.Exit(2), runnertest.Exit(-1)
 	cancelled := fmt.Errorf("terragrunt: %w", context.Canceled)
 	interrupted := runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}}
 	killed := runner.Ending{Signals: []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}}
+	unknown, succeeded := terragrunt.StatusUnknown, terragrunt.StatusSucceeded
 	tests := []struct {
 		name   string
 		report []byte
 		ending runner.Ending
 		err    error
+		// wantA is how a reads.
+		wantA terragrunt.Status
 		// want is what the run's error is, as errors.Is reads it; nil,
 		// none.
 		want error
 	}{
-		{"with no report", nil, runner.Ending{}, nil, terragrunt.ErrNoReport},
-		{"exiting 2 with no report", nil, runner.Ending{}, panicked, panicked},
-		{"exiting 2 with a report of some", some, runner.Ending{}, panicked, panicked},
-		{"ended by another's signal", some, runner.Ending{}, killedByAnother, killedByAnother},
-		{"leaving processes running", some, runner.Ending{Left: []syscall.Signal{syscall.SIGINT}}, nil, nil},
-		{"interrupted with no report", nil, interrupted, cancelled, context.Canceled},
-		{"interrupted with a report of some", some, interrupted, cancelled, context.Canceled},
-		{"killed with no report", nil, killed, cancelled, context.Canceled},
-		{"killed with a report of some", some, killed, cancelled, context.Canceled},
+		{"with no report", nil, runner.Ending{}, nil, unknown, terragrunt.ErrNoReport},
+		{"exiting 2 with no report", nil, runner.Ending{}, panicked, unknown, panicked},
+		{"exiting 2 with a report of some", some, runner.Ending{}, panicked, succeeded, panicked},
+		{"exiting 2 with a report of a failure", failed, runner.Ending{}, panicked, terragrunt.StatusFailed, panicked},
+		{"exiting 2 with a report it can't read", unreadable, runner.Ending{}, panicked, unknown, panicked},
+		{"ended by another's signal", some, runner.Ending{}, killedByAnother, succeeded, killedByAnother},
+		{"leaving processes running", some, runner.Ending{Left: []syscall.Signal{syscall.SIGINT}}, nil, succeeded, nil},
+		{"leaving processes running, with a report it can't read", unreadable, runner.Ending{Left: []syscall.Signal{syscall.SIGINT}}, nil, unknown, terragrunt.ErrUnreadableReport},
+		{"interrupted with no report", nil, interrupted, cancelled, unknown, context.Canceled},
+		{"interrupted with a report of some", some, interrupted, cancelled, succeeded, context.Canceled},
+		{"interrupted with a report it can't read", unreadable, interrupted, cancelled, unknown, terragrunt.ErrUnreadableReport},
+		{"killed with no report", nil, killed, cancelled, unknown, context.Canceled},
+		{"killed with a report of some", some, killed, cancelled, succeeded, context.Canceled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -991,13 +1050,9 @@ func TestRunThatDidntEndCleanlyReadsTheUnitsItDidntReportAsUnknown(t *testing.T)
 
 			got, err := s.plan(t, terragrunt.RunInput{})
 
-			wantA := terragrunt.StatusUnknown
-			if tt.report != nil {
-				wantA = terragrunt.StatusSucceeded
-			}
 			byUnit := resultsByUnit(got.Results)
-			if byUnit[a].Status != wantA || byUnit[b].Status != terragrunt.StatusUnknown {
-				t.Errorf("Plan() read %s %s and %s %s, want %s and unknown", a, byUnit[a].Status, b, byUnit[b].Status, wantA)
+			if byUnit[a].Status != tt.wantA || byUnit[b].Status != terragrunt.StatusUnknown {
+				t.Errorf("Plan() read %s %s and %s %s, want %s and unknown", a, byUnit[a].Status, b, byUnit[b].Status, tt.wantA)
 			}
 			if tt.want == nil && err != nil || tt.want != nil && !errors.Is(err, tt.want) || errors.Is(err, terragrunt.ErrUnreported) {
 				t.Errorf("Plan() error = %v, want %v, never ErrUnreported", err, tt.want)
@@ -1006,7 +1061,9 @@ func TestRunThatDidntEndCleanlyReadsTheUnitsItDidntReportAsUnknown(t *testing.T)
 				if !got.Signalled || errors.Is(err, terragrunt.ErrNoReport) {
 					t.Errorf("Plan(signalled) = signalled %v, %v, want signalled, without ErrNoReport", got.Signalled, err)
 				}
-				wantKind(t, err, "")
+				if !errors.Is(err, terragrunt.ErrUnreadableReport) {
+					wantKind(t, err, "")
+				}
 			}
 		})
 	}
@@ -1056,7 +1113,7 @@ func TestRunInterruptedReadsAUnitItStoppedWaitingForAsUnknown(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := script{
-				units: []terragrunt.Unit{{Path: quick}, {Path: after}, {Path: last}},
+				units: chain(quick, after, last),
 				log:   []byte(tt.log),
 				report: reportOf(t,
 					map[string]string{"Name": "acme-prod/quick", "Result": "failed", "Reason": "run error", "Cause": tt.cause},
@@ -1082,7 +1139,7 @@ func TestRunInterruptedReadsAUnitItStoppedWaitingForAsUnknown(t *testing.T) {
 func TestApplyReadsTheSamplesInterruptedApply(t *testing.T) {
 	quick, after, last := mustPath(t, "scratch/quick"), mustPath(t, "scratch/after"), mustPath(t, "scratch/last")
 	s := script{
-		units:  []terragrunt.Unit{{Path: quick}, {Path: after}, {Path: last}},
+		units:  chain(quick, after, last),
 		log:    readSample(t, "apply/cancelled.log"),
 		report: readSample(t, "apply/cancelled.report.json"),
 		ending: runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}},
@@ -1103,24 +1160,38 @@ func TestApplyReadsTheSamplesInterruptedApply(t *testing.T) {
 	wantKind(t, err, "")
 }
 
-// The report names the unit an early exit needed by its folder name
-// alone: one another unit failed for its own reasons shares could have
-// been needed, so the early exit stays one.
+// An early exit of an interrupted run waits on its own dependencies alone:
+// it was cancelled where none of them failed by itself, whatever another
+// unit of the run that shares a dependency's folder name did, and it's
+// still an early exit where one did, as that failure could have stopped
+// it.
 func TestRunInterruptedCancelsNoUnitAFailureCouldHaveStopped(t *testing.T) {
 	quick, other, after := mustPath(t, "acme-prod/quick"), mustPath(t, "acme-staging/quick"), mustPath(t, "acme-prod/after")
-	s := script{
-		units: []terragrunt.Unit{{Path: quick}, {Path: other}, {Path: after}},
-		report: reportOf(t,
-			map[string]string{"Name": "acme-prod/quick", "Result": "failed", "Reason": "run error", "Cause": canceledCause("acme-prod/quick")},
-			map[string]string{"Name": "acme-staging/quick", "Result": "failed", "Reason": "run error", "Cause": "exit status 1"},
-			map[string]string{"Name": "acme-prod/after", "Result": "early exit", "Reason": "ancestor error", "Cause": "quick"}),
-		ending: runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}},
+	tests := []struct {
+		name  string
+		needs []unit.Path
+		want  terragrunt.Status
+	}{
+		{"needing the unit it stopped waiting for alone", []unit.Path{quick}, terragrunt.StatusCancelled},
+		{"needing a unit that failed by itself too", []unit.Path{quick, other}, terragrunt.StatusEarlyExit},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := script{
+				units: []terragrunt.Unit{{Path: quick}, {Path: other}, {Path: after, Dependencies: tt.needs}},
+				report: reportOf(t,
+					map[string]string{"Name": "acme-prod/quick", "Result": "failed", "Reason": "run error", "Cause": canceledCause("acme-prod/quick")},
+					map[string]string{"Name": "acme-staging/quick", "Result": "failed", "Reason": "run error", "Cause": "exit status 1"},
+					map[string]string{"Name": "acme-prod/after", "Result": "early exit", "Reason": "ancestor error", "Cause": "quick"}),
+				ending: runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}},
+			}
 
-	got, _ := s.apply(t, terragrunt.RunInput{})
+			got, _ := s.apply(t, terragrunt.RunInput{})
 
-	if r := resultsByUnit(got.Results)[after]; r.Status != terragrunt.StatusEarlyExit {
-		t.Errorf("Apply() read %s %s, want it an early exit", after, r.Status)
+			if r := resultsByUnit(got.Results)[after]; r.Status != tt.want {
+				t.Errorf("Apply() read %s %s, want %s", after, r.Status, tt.want)
+			}
+		})
 	}
 }
 
@@ -1148,24 +1219,31 @@ func TestApplyReadsAStalePlan(t *testing.T) {
 }
 
 // Terragrunt's warning of a mock read names the dependency's folder, which
-// for one outside the root is no unit's: the unit's result says it read
-// one outside the root. Its rendered config clears it only where it has a
-// dependency outside the root and each skips its outputs.
+// for one outside the root is no unit's: the unit's result names the
+// folder. Its rendered config clears it only where each of the unit's
+// dependency blocks of that folder skips its outputs, as another outside
+// the root, read or not, says nothing of it.
 func TestPlanNotesAMockReadOutsideTheRoot(t *testing.T) {
 	a := mustPath(t, "acme-prod/a")
 	warning := "Config /srv/shared/net/terragrunt.hcl is a dependency of " + sampleRoot +
 		"/acme-prod/a/terragrunt.hcl that has no outputs, but mock outputs provided and returning those in dependency output."
-	block := func(path, skip string) string {
-		return `{"dependency": {"net": {"config_path": "` + path + `", "skip": ` + skip + `}}}`
+	block := func(name, path, skip string) string {
+		return `"` + name + `": {"config_path": "` + path + `", "skip": ` + skip + `}`
 	}
+	rendered := func(blocks ...string) string { return `{"dependency": {` + strings.Join(blocks, ", ") + `}}` }
+	net := []string{"/srv/shared/net"}
 	tests := []struct {
 		name     string
 		rendered string
-		want     bool
+		want     []string
 	}{
-		{"reads one", block("/srv/shared/net", "false"), true},
-		{"skips its outputs", block("/srv/shared/net", "true"), false},
-		{"renders none outside", block("../b", "true"), true},
+		{"reads one", rendered(block("net", "/srv/shared/net", "false")), net},
+		{"skips its outputs", rendered(block("net", "/srv/shared/net", "true")), nil},
+		{"skips its outputs, named by its config", rendered(block("net", "/srv/shared/net/terragrunt.hcl", "true")), nil},
+		{"skips them in one block of two", rendered(block("net", "/srv/shared/net", "true"), block("again", "/srv/shared/net", "false")), net},
+		{"renders none outside", rendered(block("b", "../b", "true")), net},
+		{"skips another's outputs, reading this one's", rendered(block("net", "/srv/shared/net", "false"), block("dns", "/srv/shared/dns", "true")), net},
+		{"reads another's outputs, skipping this one's", rendered(block("net", "/srv/shared/net", "true"), block("dns", "/srv/shared/dns", "false")), nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1178,9 +1256,264 @@ func TestPlanNotesAMockReadOutsideTheRoot(t *testing.T) {
 
 			got, err := s.plan(t, terragrunt.RunInput{})
 
-			if r := resultsByUnit(got.Results)[a]; err != nil || r.MockOutside != tt.want || len(r.MockFrom) != 0 {
-				t.Errorf("Plan() = %v, read %s mock outputs from outside %v, from %v, want outside %v and none named", err, a, r.MockOutside, r.MockFrom, tt.want)
+			if r := resultsByUnit(got.Results)[a]; err != nil || !slices.Equal(r.MockOutside, tt.want) || len(r.MockFrom) != 0 {
+				t.Errorf("Plan() = %v, read %s mock outputs from outside %q, from %v, want outside %q and none named", err, a, r.MockOutside, r.MockFrom, tt.want)
 			}
+		})
+	}
+}
+
+// downChain are base, vpc and app, each depending on the one before, and
+// a report of a run in which Terragrunt 1.1.6 ran app alone, which failed
+// or was interrupted, as it reports a destroy and a destroy's plan: each
+// unit an early exit, app's cause one of its dependencies.
+func downChain(t *testing.T) (base, vpc, app unit.Path, report []byte) {
+	t.Helper()
+	base, vpc, app = mustPath(t, "acme-prod/base"), mustPath(t, "acme-prod/vpc"), mustPath(t, "acme-prod/app")
+	report = reportOf(t,
+		map[string]string{"Name": "acme-prod/app", "Result": "early exit", "Reason": "ancestor error", "Cause": "vpc"},
+		map[string]string{"Name": "acme-prod/vpc", "Result": "early exit", "Reason": "ancestor error", "Cause": "base"},
+		map[string]string{"Name": "acme-prod/base", "Result": "early exit", "Reason": "ancestor error"})
+	return base, vpc, app, report
+}
+
+// A destroy, or a destroy's plan, runs a unit's dependents first, and
+// Terragrunt 1.1.6's report of one gives the unit it ran and failed as an
+// early exit, with the reason and cause of one of its dependencies. The
+// unit whose OpenTofu ran the run's command, as the log says, failed,
+// with OpenTofu's diagnostic and no borrowed cause, and the units that
+// waited on it, its dependencies, name it. A run taking dependencies
+// first, and a unit that ran only another command, aren't read so: the
+// run's failure is then one its report doesn't account for.
+func TestDownRunReadsTheUnitItsReportGivesAsAnEarlyExitFailed(t *testing.T) {
+	base, vpc, app, report := downChain(t)
+	tests := []struct {
+		name string
+		run  func(script, *testing.T, terragrunt.RunInput) (terragrunt.Outcome, error)
+		args []string
+		// failed reports whether app reads failed, else an early exit,
+		// with ErrUnreportedFailure.
+		failed bool
+	}{
+		{"of a destroy", script.destroy, []string{"destroy", "-no-color"}, true},
+		{"of a destroy's plan", script.planDestroy, []string{"plan", "-destroy", "-no-color"}, true},
+		{"of a destroy whose unit ran its init alone", script.destroy, []string{"init", "-no-color"}, false},
+		{"of an apply", script.apply, []string{"apply", "-no-color"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			log := toolLine("stdout", "acme-prod/app", tt.args, "terraform_data.y: Destroying...\n") +
+				toolLine("stderr", "acme-prod/app", tt.args, "\nError: local-exec provisioner error\n")
+			s := script{units: chain(base, vpc, app), log: []byte(log), report: report, err: runnertest.Exit(1)}
+
+			got, err := tt.run(s, t, terragrunt.RunInput{})
+
+			byUnit := resultsByUnit(got.Results)
+			if !tt.failed {
+				if byUnit[app].Status != terragrunt.StatusEarlyExit || !errors.Is(err, terragrunt.ErrUnreportedFailure) {
+					t.Errorf("run = %s %s, %v, want an early exit, and ErrUnreportedFailure", app, byUnit[app].Status, err)
+				}
+				wantKind(t, err, errkind.KindVersion)
+				return
+			}
+			if r := byUnit[app]; err != nil || r.Status != terragrunt.StatusFailed || r.Reason != "" || r.Cause != "" ||
+				!slices.Equal(r.Diagnostic, []string{"", "Error: local-exec provisioner error"}) {
+				t.Errorf("run = %v, %s %+v, want it failed in OpenTofu's words, with no cause, and no error", err, app, r)
+			}
+			if r := byUnit[vpc]; r.Status != terragrunt.StatusEarlyExit || r.Ancestor != app {
+				t.Errorf("run read %s %s needing %q, want an early exit needing %s", vpc, r.Status, r.Ancestor, app)
+			}
+			if r := byUnit[base]; r.Status != terragrunt.StatusEarlyExit || !r.Ancestor.IsZero() {
+				t.Errorf("run read %s %s needing %q, want an early exit needing no failed unit", base, r.Status, r.Ancestor)
+			}
+		})
+	}
+}
+
+// Interrupted, a destroy's report gives each unit an early exit, the one
+// it ran too, which may have destroyed what it holds: it reads unknown
+// where OpenTofu wrote nothing to its stderr, else failed, and the units
+// that waited on it, its dependencies, were cancelled where it reads
+// unknown.
+func TestDestroyInterruptedReadsTheUnitItRanAsUnknown(t *testing.T) {
+	base, vpc, app, report := downChain(t)
+	ran := toolLine("stdout", "acme-prod/app", []string{"destroy", "-no-color"}, "\nDestroy complete! Resources: 1 destroyed.\n")
+	said := toolLine("stderr", "acme-prod/app", []string{"destroy", "-no-color"}, "\nError: operation canceled\n")
+	tests := []struct {
+		name string
+		log  string
+		// want are app's, vpc's and base's.
+		want []terragrunt.Status
+	}{
+		{"with nothing from OpenTofu", ran, []terragrunt.Status{terragrunt.StatusUnknown, terragrunt.StatusCancelled, terragrunt.StatusCancelled}},
+		{"with OpenTofu's word", ran + said, []terragrunt.Status{terragrunt.StatusFailed, terragrunt.StatusEarlyExit, terragrunt.StatusEarlyExit}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := script{
+				units: chain(base, vpc, app), log: []byte(tt.log), report: report,
+				ending: runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}}, err: fmt.Errorf("terragrunt: %w", context.Canceled),
+			}
+
+			got, err := s.destroy(t, terragrunt.RunInput{})
+
+			byUnit := resultsByUnit(got.Results)
+			if read := []terragrunt.Status{byUnit[app].Status, byUnit[vpc].Status, byUnit[base].Status}; !slices.Equal(read, tt.want) {
+				t.Errorf("Apply(destroy) read app, vpc and base %v, want %v", read, tt.want)
+			}
+			if !got.Signalled || !errors.Is(err, context.Canceled) {
+				t.Errorf("Apply(destroy) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+			}
+		})
+	}
+}
+
+// The samples' destroys and destroy's plan of base, vpc and app, each
+// depending on the one before, ran app alone, which failed, or was
+// interrupted as it destroyed, Terragrunt reporting each unit an early
+// exit: app failed in OpenTofu's words, or reads unknown, and the units
+// that waited on it are early exits needing it, or cancelled.
+func TestDownRunReadsTheSamples(t *testing.T) {
+	base, vpc, app := mustPath(t, "scratch/base"), mustPath(t, "scratch/vpc"), mustPath(t, "scratch/app")
+	interrupted := runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}}
+	tests := []struct {
+		name   string
+		sample string
+		run    func(script, *testing.T, terragrunt.RunInput) (terragrunt.Outcome, error)
+		ending runner.Ending
+		err    error
+		// want are app's, vpc's and base's; wantErr the run's error, as
+		// errors.Is reads it, nil none.
+		want    []terragrunt.Status
+		wantErr error
+	}{
+		{"of a failed destroy", "destroy/failed", script.destroy, runner.Ending{}, runnertest.Exit(1),
+			[]terragrunt.Status{terragrunt.StatusFailed, terragrunt.StatusEarlyExit, terragrunt.StatusEarlyExit}, nil},
+		{"of an interrupted destroy", "destroy/interrupted", script.destroy, interrupted, fmt.Errorf("terragrunt: %w", context.Canceled),
+			[]terragrunt.Status{terragrunt.StatusUnknown, terragrunt.StatusCancelled, terragrunt.StatusCancelled}, context.Canceled},
+		{"of a failed destroy's plan", "plan/destroy-failed", script.planDestroy, runner.Ending{}, runnertest.Exit(1),
+			[]terragrunt.Status{terragrunt.StatusFailed, terragrunt.StatusEarlyExit, terragrunt.StatusEarlyExit}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := script{
+				units: chain(base, vpc, app), log: readSample(t, tt.sample+".log"), report: readSample(t, tt.sample+".report.json"),
+				ending: tt.ending, err: tt.err,
+			}
+
+			got, err := tt.run(s, t, terragrunt.RunInput{})
+
+			byUnit := resultsByUnit(got.Results)
+			if read := []terragrunt.Status{byUnit[app].Status, byUnit[vpc].Status, byUnit[base].Status}; !slices.Equal(read, tt.want) {
+				t.Errorf("run read app, vpc and base %v, want %v", read, tt.want)
+			}
+			if tt.wantErr == nil && err != nil || tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Errorf("run error = %v, want %v", err, tt.wantErr)
+			}
+			if r := byUnit[app]; r.Status == terragrunt.StatusFailed && !slices.ContainsFunc(r.Diagnostic, func(l string) bool { return strings.HasPrefix(l, "Error: ") }) {
+				t.Errorf("run read %s's diagnostic %q, want OpenTofu's error", app, r.Diagnostic)
+			}
+			if r := byUnit[vpc]; r.Status == terragrunt.StatusEarlyExit && r.Ancestor != app {
+				t.Errorf("run read %s needing %q, want %s", vpc, r.Ancestor, app)
+			}
+		})
+	}
+}
+
+// Terragrunt failing a run by itself, its report giving units it ran or
+// stopped but no unit failed, is an error of kind version: the report
+// doesn't say how the run failed.
+func TestRunThatFailsWithNoUnitFailedIsAnError(t *testing.T) {
+	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
+	tests := []struct{ name, report string }{
+		{"each unit an early exit", `[{"Name": "acme-prod/a", "Result": "early exit", "Reason": "ancestor error", "Cause": "b"}, {"Name": "acme-prod/b", "Result": "early exit", "Reason": "ancestor error"}]`},
+		{"each unit succeeded", `[{"Name": "acme-prod/a", "Result": "succeeded"}, {"Name": "acme-prod/b", "Result": "succeeded"}]`},
+	}
+	failure := `{"level": "error", "msg": "Run failed: 1 error occurred"}` + "\n"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := script{units: chain(b, a), log: []byte(failure), report: []byte(tt.report), err: runnertest.Exit(1)}
+
+			_, err := s.plan(t, terragrunt.RunInput{})
+
+			if e, ok := errors.AsType[*terragrunt.Error](err); !ok || !errors.Is(err, terragrunt.ErrUnreportedFailure) || e.Said != "Run failed: 1 error occurred" {
+				t.Errorf("Plan() error = %v, want a *terragrunt.Error in Terragrunt's words, and ErrUnreportedFailure", err)
+			}
+			if exit, ok := errors.AsType[*runner.ExitError](err); !ok || exit.Code != 1 {
+				t.Errorf("Plan() error = %v, want it to carry Terragrunt's exit status", err)
+			}
+			wantKind(t, err, errkind.KindVersion)
+		})
+	}
+}
+
+// Terragrunt runs a unit's command again where its errors block retries
+// it: what OpenTofu said in an attempt that's over says nothing of how the
+// unit ended. A plan stale before a retry isn't, and an interrupted unit
+// OpenTofu has said nothing of since reads unknown. Its diagnostic keeps
+// every attempt's, and the retry is an event of its own.
+func TestRunReadsAUnitByItsLastAttempt(t *testing.T) {
+	a := mustPath(t, "acme-prod/a")
+	stale := logLine("stderr", "acme-prod/a", "\nError: Saved plan is stale\n")
+	other := logLine("stderr", "acme-prod/a", "\nError: Unsupported argument\n")
+	retry := logLine("warn", "acme-prod/a", "Encountered retryable error: any\nAttempt 1 of 2. Waiting 1 second(s) before retrying...")
+	failed := reportOf(t, map[string]string{"Name": "acme-prod/a", "Result": "failed", "Reason": "run error", "Cause": "exit status 1"})
+	interrupted := reportOf(t, map[string]string{"Name": "acme-prod/a", "Result": "failed", "Reason": "run error", "Cause": canceledCause("acme-prod/a")})
+	signalled := runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}}
+	tests := []struct {
+		name   string
+		log    string
+		report []byte
+		ending runner.Ending
+		stale  bool
+		status terragrunt.Status
+	}{
+		{"stale, then retried", stale + retry + other, failed, runner.Ending{}, false, terragrunt.StatusFailed},
+		{"retried, then stale", other + retry + stale, failed, runner.Ending{}, true, terragrunt.StatusFailed},
+		{"interrupted, OpenTofu silent since a retry", other + retry, interrupted, signalled, false, terragrunt.StatusUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := script{units: []terragrunt.Unit{{Path: a}}, log: []byte(tt.log), report: tt.report, ending: tt.ending, err: runnertest.Exit(1)}
+			var retries []unit.Path
+			events := func(e terragrunt.Event) {
+				if e.Kind == terragrunt.EventRetry {
+					retries = append(retries, e.Unit)
+				}
+			}
+
+			got, _ := s.apply(t, terragrunt.RunInput{Events: events})
+
+			r := resultsByUnit(got.Results)[a]
+			if r.Stale != tt.stale || r.Status != tt.status {
+				t.Errorf("Apply() read %s %s, stale %v, want %s, stale %v", a, r.Status, r.Stale, tt.status, tt.stale)
+			}
+			if !slices.Contains(r.Diagnostic, "Error: Unsupported argument") {
+				t.Errorf("Apply() read %s's diagnostic %q, want every attempt's", a, r.Diagnostic)
+			}
+			if len(retries) == 0 || retries[0] != a {
+				t.Errorf("Apply() streamed retries of %v, want one of %s", retries, a)
+			}
+		})
+	}
+}
+
+// A plan asking for OpenTofu's detailed exit code is refused before
+// anything runs: Terragrunt would exit 2 for a plan with changes, as it
+// does crashing.
+func TestPlanRefusesTheDetailedExitCode(t *testing.T) {
+	for _, arg := range []string{"-detailed-exitcode", "--detailed-exitcode", "-detailed-exitcode=true"} {
+		t.Run(arg, func(t *testing.T) {
+			fake := runnertest.New()
+			args := []string{"-lock-timeout=5m", arg}
+			in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), Args: args}
+
+			_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), in)
+
+			if e, ok := errors.AsType[*terragrunt.DetailedExitCodeError](err); !ok || !slices.Equal(e.Args, []string{arg}) || len(fake.Ran()) != 0 {
+				t.Errorf("Plan(%q) = %v, ran %v, want a DetailedExitCodeError of %q, nothing run", args, err, fake.Ran(), arg)
+			}
+			wantKind(t, err, errkind.KindConfig)
 		})
 	}
 }
@@ -1216,6 +1549,8 @@ func TestRunRefusesARowNamingTheRootsUnitAndAnotherAlike(t *testing.T) {
 	wantKind(t, err, errkind.KindVersion)
 }
 
+// A report terrace can't read says nothing of how the run's units ended,
+// so each reads unknown, as with no report.
 func TestRunRefusesAReportItCantRead(t *testing.T) {
 	tests := []struct{ name, report string }{
 		{"refuses one that isn't JSON", `[{"Name": `},
@@ -1225,20 +1560,19 @@ func TestRunRefusesAReportItCantRead(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := script{units: []terragrunt.Unit{{Path: mustPath(t, "acme-prod/a")}}, report: []byte(tt.report)}
+			units := []terragrunt.Unit{{Path: mustPath(t, "acme-prod/a")}}
+			s := script{units: units, report: []byte(tt.report)}
 
-			_, err := s.plan(t, terragrunt.RunInput{})
+			got, err := s.plan(t, terragrunt.RunInput{})
 
-			if !errors.Is(err, terragrunt.ErrUnreadableReport) {
-				t.Errorf("Plan() error = %v, want ErrUnreadableReport", err)
+			if !errors.Is(err, terragrunt.ErrUnreadableReport) || !allRead(got.Results, units, terragrunt.StatusUnknown) {
+				t.Errorf("Plan() = %v, %v, want the unit unknown, and ErrUnreadableReport", got.Results, err)
 			}
 			wantKind(t, err, errkind.KindVersion)
 		})
 	}
 }
 
-// notRun reports whether results are a StatusNotRun for each of units, in
-// their order, and nothing else.
 // allRead reports whether results are units', in order, each read as
 // status.
 func allRead(results []terragrunt.Result, units []terragrunt.Unit, status terragrunt.Status) bool {
@@ -1355,9 +1689,20 @@ func TestRunThatFailsBeforeAnyUnitIsAnErrorSayingWhatTerragruntSaid(t *testing.T
 	}
 }
 
-// A Terragrunt that never started ran nothing.
+// A Terragrunt that never started ran nothing, whatever stopped it.
+func TestRunThatNeverStartedRanNothing(t *testing.T) {
+	s := script{units: production(t), err: fmt.Errorf("run terragrunt: %w: %w", runner.ErrNotStarted, syscall.E2BIG)}
+
+	got, err := s.plan(t, terragrunt.RunInput{})
+
+	if _, ok := errors.AsType[*terragrunt.Error](err); !ok || !errors.Is(err, syscall.E2BIG) || !allRead(got.Results, production(t), terragrunt.StatusNotRun) {
+		t.Errorf("Plan() = %v, %v, want each unit not run, and a *terragrunt.Error of why it never started", got.Results, err)
+	}
+}
+
+// A Terragrunt that isn't there never started, so ran nothing.
 func TestRunWithTerragruntMissingIsErrNotInstalled(t *testing.T) {
-	s := script{units: production(t), err: fmt.Errorf("terragrunt: %w", runner.ErrNotFound)}
+	s := script{units: production(t), err: runnertest.NotFound("terragrunt")}
 
 	got, err := s.plan(t, terragrunt.RunInput{})
 

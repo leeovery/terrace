@@ -245,9 +245,9 @@ func TestWorkTreesAndGitlinksNameTheCheckoutsARepoHolds(t *testing.T) {
 	}
 }
 
-// git lists a repo of its own inside the work tree, untracked or ignored,
-// as a folder it doesn't look inside, as it lists a folder wholly
-// untracked or ignored.
+// git lists a repo of its own inside the work tree as a folder it doesn't
+// look inside, untracked however deep in untracked folders, or ignored;
+// and a folder wholly ignored, though not one wholly untracked, as one.
 func TestUntrackedFoldersNameTheReposGitDoesntTrack(t *testing.T) {
 	env := gitEnv(t)
 	top := filepath.Join(physicalTempDir(t), "infra")
@@ -260,10 +260,13 @@ func TestUntrackedFoldersNameTheReposGitDoesntTrack(t *testing.T) {
 	ignored := filepath.Join(top, "tmp")
 	newRepo(t, env, ignored)
 	writeFile(t, filepath.Join(top, "acme-prod", ".terragrunt-cache", "x"), "")
+	deep := filepath.Join(top, "scratch", "clone")
+	newRepo(t, env, deep)
+	writeFile(t, filepath.Join(top, "scratch", "notes.txt"), "")
 
 	got, err := realClient(env).UntrackedFolders(t.Context(), top)
 
-	want := []string{filepath.Join(top, "acme-prod"), clone, ignored, filepath.Join(top, "acme-prod", ".terragrunt-cache")}
+	want := []string{clone, deep, ignored, filepath.Join(top, "acme-prod"), filepath.Join(top, "acme-prod", ".terragrunt-cache")}
 	slices.Sort(got)
 	slices.Sort(want)
 	if err != nil || !slices.Equal(got, want) {

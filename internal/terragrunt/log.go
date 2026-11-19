@@ -40,6 +40,10 @@ const (
 	// EventMockOutputs is Terragrunt saying a unit read a dependency's mock
 	// outputs, as a unit planned before its dependency exists does.
 	EventMockOutputs EventKind = "mock_outputs"
+	// EventRetry is Terragrunt saying it runs a unit's command again, as
+	// its errors block's retry says: what OpenTofu or Terraform said of
+	// the unit before is of an attempt that's over.
+	EventRetry EventKind = "retry"
 	// EventLog is a line of Terragrunt's own.
 	EventLog EventKind = "log"
 	// EventText is a line that isn't one of the log's JSON objects, such
@@ -60,8 +64,10 @@ type Event struct {
 	// Text is the line, verbatim.
 	Text string
 	// MockFrom is, for EventMockOutputs, the dependency whose mock outputs
-	// the unit read: the zero Path for one outside the root.
-	MockFrom unit.Path
+	// the unit read: the zero Path for one outside the root, whose folder
+	// MockOutside is, as the warning names it.
+	MockFrom    unit.Path
+	MockOutside string
 }
 
 // logLine is one of the JSON objects --log-format json writes, a line
@@ -76,6 +82,10 @@ type logLine struct {
 // mockOutputs is the warning Terragrunt logs for a unit that reads a
 // dependency's mock outputs: the dependency's config, then the unit's.
 var mockOutputs = regexp.MustCompile(`^Config (.+) is a dependency of (.+) that has no outputs, but mock outputs provided and returning those in dependency output\.$`)
+
+// retrying begins the warning Terragrunt logs as it runs a unit's command
+// again, followed by the name of the retry block that matched.
+const retrying = "Encountered retryable error: "
 
 // logReader reads a run's log lines into events.
 type logReader struct {
@@ -121,16 +131,29 @@ func (r logReader) read(line []byte) message {
 	case LevelStderr:
 		e.Kind = EventDiagnostic
 	case LevelWarn:
-		if m := mockOutputs.FindStringSubmatch(l.Msg); m != nil {
-			e.Kind = EventMockOutputs
-			e.MockFrom = r.unitAt(filepath.Dir(m[1]))
-			if u := r.unitAt(filepath.Dir(m[2])); !u.IsZero() {
-				e.Unit = u
-			}
-		}
+		e = r.warning(e, l.Msg)
 	case LevelTrace, LevelDebug, LevelInfo, LevelError:
 	}
 	return message{Event: e, msg: l.Msg}
+}
+
+// warning reads e, a warning saying msg, as the warning it is, where it's
+// one the results need: a mock outputs read, or a unit's retry.
+func (r logReader) warning(e Event, msg string) Event {
+	switch m := mockOutputs.FindStringSubmatch(msg); {
+	case m != nil:
+		e.Kind = EventMockOutputs
+		dependency := filepath.Dir(m[1])
+		if e.MockFrom = r.unitAt(dependency); e.MockFrom.IsZero() {
+			e.MockOutside = dependency
+		}
+		if u := r.unitAt(filepath.Dir(m[2])); !u.IsZero() {
+			e.Unit = u
+		}
+	case strings.HasPrefix(msg, retrying) && !e.Unit.IsZero():
+		e.Kind = EventRetry
+	}
+	return e
 }
 
 // lines is e once for each line of msg, a message ending in a newline

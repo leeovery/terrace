@@ -2,6 +2,7 @@ package record_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -250,47 +251,51 @@ func writeRaw(t *testing.T, path, text string) {
 }
 
 // limitFileSize stops this process writing a file past size bytes, as a
-// full disk would, until the restore it gives, or the test's end. APFS
-// checks a write against the descriptor's offset, not the end an O_APPEND
-// write lands at: from an offset of 0, a write longer than size writes
-// size bytes at the end, then fails, and a truncate to size goes through.
-func limitFileSize(t *testing.T, size int64) (restore func()) {
+// full disk would. The limit is the whole process's, so only a helper
+// process sets it: in the tests' own, the test binary's log would fail
+// its writes too. APFS checks a write against the descriptor's offset,
+// not the end an O_APPEND write lands at: from an offset of 0, a write
+// longer than size writes size bytes at the end, then fails, and a
+// truncate to size goes through.
+func limitFileSize(t *testing.T, size int64) {
 	t.Helper()
-	var was syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &was); err != nil {
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
 		t.Fatal(err)
 	}
 	signal.Ignore(syscall.SIGXFSZ)
-	limit := was
 	limit.Cur = uint64(size)
 	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
 		t.Fatal(err)
 	}
-	var once sync.Once
-	restore = func() {
-		once.Do(func() {
-			if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &was); err != nil {
-				t.Error(err)
-			}
-			signal.Reset(syscall.SIGXFSZ)
-		})
+}
+
+// appendPastTheLimit appends to a run, past a file size limit set at its
+// events file's size, and says whether the append failed.
+func appendPastTheLimit(t *testing.T) {
+	t.Helper()
+	run := helperRun(t)
+	before := eventsSize(t, run)
+	limitFileSize(t, before)
+	if _, _, err := run.Append(t.Context(), seam.NoteAttached{Text: strings.Repeat("past the disk's end ", int(before))}); err != nil {
+		fmt.Println("failed")
+		return
 	}
-	t.Cleanup(restore)
-	return restore
+	fmt.Println("written")
 }
 
 // A write that fails part way is cut back off, so the record holds no part
-// of a line its caller was told failed, and the next line is whole.
+// of a line its caller was told failed, and the next line is whole. The
+// write runs in another process, which a file size limit stops part way.
 func TestAWriteThatFailsPartWayLeavesNoPartOfItsLine(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api))
+	stateDir := t.TempDir()
+	run := startRun(t, openStoreIn(t, stateDir, newClock()), apply(api))
 	before := eventsSize(t, run)
-	restore := limitFileSize(t, before)
 
-	_, _, err := run.Append(t.Context(), seam.NoteAttached{Text: strings.Repeat("past the disk's end ", int(before))})
-	restore()
+	out, err := again(t, "limit", "-record.dir="+stateDir, "-record.code="+string(run.Code())).CombinedOutput()
 
-	if err == nil {
-		t.Fatal("Append() past the file size limit error = nil, want it to fail")
+	if err != nil || said(out) != "failed" {
+		t.Fatalf("Append() past the file size limit said %q, %v, want it to fail\n%s", said(out), err, out)
 	}
 	if got := eventsSize(t, run); got != before {
 		t.Errorf("the events file after the failed write is %d bytes, want %d, as before it", got, before)

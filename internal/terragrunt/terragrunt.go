@@ -23,12 +23,13 @@
 // filter each: linked work trees, the repos git's index records, and the
 // folders git lists untracked or ignored that hold a .git, as a clone of
 // the estate inside itself, each spelled as the disk holds it. git lists
-// a folder wholly untracked or ignored as one, without looking inside it,
-// so a repo inside such a folder goes unseen. --affected is read from git
-// by --filter-affected's own filter, the changes between the repo's
-// default branch and HEAD, the branch found as Terragrunt finds it. A
-// second find, of the units --affected found, in the work tree, tells
-// those there from those removed on the branch.
+// a repo untracked however deep in untracked folders, but a folder wholly
+// ignored as one, without looking inside it, so a repo inside such a
+// folder goes unseen. --affected is read from git by --filter-affected's
+// own filter, the changes between the repo's default branch and HEAD, the
+// branch found as Terragrunt finds it. A second find, of the units
+// --affected found, in the work tree, tells those there from those
+// removed on the branch.
 //
 // Every run starts in the repo's root and names its units with a --filter
 // each, so it runs exactly the units discovery found, and Terragrunt lays
@@ -50,16 +51,26 @@
 // A run's reading of its units follows how it ended. One that ended
 // cleanly, exiting 0 or 1 by itself with a report and nothing left
 // running, reads a unit its report leaves out as not run. One that didn't
-// may have run such a unit, which reads unknown. Interrupted, Terragrunt
+// may have run such a unit, which reads unknown, as does every unit of a
+// run whose report is missing or can't be read. Interrupted, Terragrunt
 // waits for OpenTofu, then reports a unit still running failed for its own
 // context alone, though it may have applied: such a unit reads unknown,
-// and the early exits that needed it cancelled.
+// and the early exits that waited on it cancelled. A unit waits on its
+// dependencies, or in a destroy and a destroy's plan, which run
+// dependents first, on its dependents. Terragrunt 1.1.6's report of such
+// a down run gives the unit it ran and failed as an early exit, with the
+// reason and cause of one of its dependencies: an early exit whose
+// OpenTofu ran the run's command, as the log says, failed. A run
+// Terragrunt fails by itself whose report gives no unit failed is an
+// error. Where Terragrunt retries a unit's command, as its errors block
+// says, what OpenTofu wrote of an attempt that's over says nothing of how
+// the unit ended.
 //
 // A unit's mock outputs are read from the warning Terragrunt logs as it
-// returns them, a dependency outside the root flagged apart, as no unit
-// names it. A dependency set to skip_outputs logs the same warning, so a
-// unit that warns has its config rendered, and a dependency every block
-// of which skips its outputs is dropped. A dependency whose
+// returns them, a dependency outside the root named by its folder, as no
+// unit names it. A dependency set to skip_outputs logs the same warning,
+// so a unit that warns has its config rendered, and a dependency every
+// block of which skips its outputs is dropped. A dependency whose
 // mock_outputs_merge_strategy_with_state merges mock outputs into real
 // ones logs nothing at all, so that read goes unseen: a plan can show a
 // mock value as the dependency's own, with no word of it.
@@ -189,11 +200,12 @@ func (e *Error) Unwrap() []error {
 
 // Kind is errkind.KindVersion where Terragrunt, or the tool it runs, isn't
 // there, can't say its version, or a unit's version constraint refuses
-// it, or where Terragrunt refuses the experiment it's run under; else
+// it, where Terragrunt refuses the experiment it's run under, or where
+// its report gives no unit failed of a run it failed; else
 // errkind.KindConfig, since what Terragrunt fails on, as a find or a
 // stack's generation that fails, is the estate's config.
 func (e *Error) Kind() errkind.Kind {
-	versions := []error{ErrNotInstalled, ErrToolNotFound, ErrRefusedExperiment, ErrVersionConstraint, ErrNoVersion}
+	versions := []error{ErrNotInstalled, ErrToolNotFound, ErrRefusedExperiment, ErrVersionConstraint, ErrNoVersion, ErrUnreportedFailure}
 	if slices.ContainsFunc(versions, func(class error) bool { return errors.Is(e.class, class) }) {
 		return errkind.KindVersion
 	}

@@ -1,7 +1,6 @@
 package terragrunt_test
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -73,7 +72,7 @@ func TestTerragruntVersionRefusesOneTerraceCantRun(t *testing.T) {
 		{"refuses one below its minimum", "terragrunt version v1.1.5\n", nil, terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Found: "v1.1.5", Minimum: minimum}},
 		{"refuses a pre-release of its minimum", "terragrunt version v1.1.6-rc2\n", nil, terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Found: "v1.1.6-rc2", Minimum: minimum}},
 		{"refuses one whose version can't be read", "terragrunt version latest\n", nil, terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Found: "latest", Minimum: minimum}},
-		{"refuses one not on the PATH", "", fmt.Errorf("terragrunt: %w", runner.ErrNotFound), terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Minimum: minimum}},
+		{"refuses one not on the PATH", "", runnertest.NotFound("terragrunt"), terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Minimum: minimum}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,13 +133,7 @@ func (v versionRun) check(t *testing.T, c terragrunt.Client) (map[unit.Path]terr
 // versionLine is the log's line of msg, what unit u's version command
 // wrote to its stdout.
 func versionLine(u, msg string) string {
-	b, err := json.Marshal(map[string]any{
-		"level": "stdout", "working-dir": sampleRoot + "/" + u, "tf-command-args": []string{"version", "-no-color"}, "msg": msg,
-	})
-	if err != nil {
-		panic(err)
-	}
-	return string(b) + "\n"
+	return toolLine("stdout", u, []string{"version", "-no-color"}, msg)
 }
 
 // A terragrunt --version that fails is a Terragrunt terrace can't run.
@@ -185,23 +178,26 @@ func TestToolVersionsReadEachUnitsOwnTool(t *testing.T) {
 	}
 }
 
-// A unit's version is what its version command printed: a line of its
-// stdout from another command, as a hook's, is no version.
+// A unit's version is what its version command printed: a hook's output,
+// which Terragrunt writes raw, of no unit, and the unit's stdout from
+// another command, as its init, are no version.
 func TestToolVersionsReadTheVersionCommandsOwnOutput(t *testing.T) {
 	a := mustPath(t, "acme-prod/a")
-	hook, err := json.Marshal(map[string]any{
-		"level": "stdout", "working-dir": sampleRoot + "/acme-prod/a", "tf-command-args": []string{"init"}, "msg": "OpenTofu v9.9.9\n",
-	})
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct{ name, log string }{
+		{"beside a hook's output", "OpenTofu v9.9.9\n"},
+		{"beside its init's output", toolLine("stdout", "acme-prod/a", []string{"init"}, "OpenTofu v9.9.9\n")},
+		{"beside its output of no command", logLine("stdout", "acme-prod/a", "OpenTofu v9.9.9\n")},
 	}
-	log := slices.Concat(hook, []byte("\n"), []byte(logLine("stdout", "acme-prod/a", "OpenTofu v8.8.8\n")))
-	v := versionRun{units: []unit.Path{a}, log: log, says: map[unit.Path]string{a: "OpenTofu v1.12.1\n"}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := versionRun{units: []unit.Path{a}, log: []byte(tt.log), says: map[unit.Path]string{a: "OpenTofu v1.12.1\n"}}
 
-	got, _, err := v.check(t, terragrunt.Client{})
+			got, _, err := v.check(t, terragrunt.Client{})
 
-	if err != nil || got[a].Version.String() != "1.12.1" {
-		t.Errorf("ToolVersions() of %s = %s, %v, want 1.12.1", a, got[a].Version, err)
+			if err != nil || got[a].Version.String() != "1.12.1" {
+				t.Errorf("ToolVersions() of %s = %s, %v, want 1.12.1", a, got[a].Version, err)
+			}
+		})
 	}
 }
 

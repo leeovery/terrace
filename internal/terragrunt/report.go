@@ -19,8 +19,9 @@ type Status string
 const (
 	StatusSucceeded Status = "succeeded"
 	StatusFailed    Status = "failed"
-	// StatusEarlyExit is a unit that didn't run, since a unit it needs
-	// failed.
+	// StatusEarlyExit is a unit that didn't run, since a unit it waits on
+	// failed: a dependency, or in a destroy or a destroy's plan, which run
+	// a unit's dependents first, a dependent.
 	StatusEarlyExit Status = "early exit"
 	StatusExcluded  Status = "excluded"
 	// StatusErrorIgnored is a unit whose run failed with an error its
@@ -37,8 +38,8 @@ const (
 	// which may have applied in the time Terragrunt gives it.
 	StatusUnknown Status = "unknown"
 	// StatusCancelled is a unit an interrupted run never ran, which
-	// Terragrunt reports an early exit since a unit it needs reads
-	// StatusUnknown, or was itself cancelled.
+	// Terragrunt reports an early exit since the units it waits on read
+	// StatusUnknown, or were themselves cancelled.
 	StatusCancelled Status = "cancelled"
 )
 
@@ -62,10 +63,15 @@ type Result struct {
 	// Reason is why, where the report gives one.
 	Reason Reason
 	// Cause is the report's own account: Terragrunt's error for a failed
-	// unit, the folder name of the failed unit for an early exit.
+	// unit; for an early exit, the folder name of the unit it waited on,
+	// or in a destroy or its plan, of one of its dependencies. Such a
+	// run's report gives a unit it ran and failed as an early exit, with
+	// another's reason and cause: read failed, it has neither.
 	Cause string
-	// Ancestor is, for an early exit, the failed unit it needed, where its
-	// folder name names one alone.
+	// Ancestor is, for an early exit, the failed unit it waited on: of
+	// the units it waits on, the one that failed; where more than one did,
+	// outside a destroy and its plan, the one of those its cause names,
+	// where one alone has the name.
 	Ancestor       unit.Path
 	Started, Ended time.Time
 	// Diagnostic are the lines OpenTofu or Terraform wrote to its stderr
@@ -74,9 +80,10 @@ type Result struct {
 	// MockFrom are the dependencies whose mock outputs the unit read (spec
 	// 4.3.5).
 	MockFrom []unit.Path
-	// MockOutside reports whether the unit read the mock outputs of a
-	// dependency outside the root, which MockFrom can't name.
-	MockOutside bool
+	// MockOutside are the folders of the dependencies outside the root
+	// whose mock outputs the unit read, which no unit Path can name, as
+	// Terragrunt names them.
+	MockOutside []string
 	// Stale reports whether OpenTofu or Terraform refused the unit's
 	// saved plan as stale: the state changed after it was planned.
 	Stale bool
@@ -105,7 +112,8 @@ var ErrUnreported error = unexpected("terragrunt's report gives no row for a uni
 // result each: the report's, in its order, then one StatusNotRun for each
 // unit it gives no row, with ErrUnreported. Terragrunt names a unit by its
 // path from the folder it ran in, and a unit that is that folder by the
-// folder's own name.
+// folder's own name. Which unit an early exit waited on is read apart,
+// once the run's own reading of its units is done.
 func readReport(data []byte, root string, units []Unit) ([]Result, error) {
 	var rows []reportRow
 	if err := json.Unmarshal(data, &rows); err != nil {
@@ -121,11 +129,6 @@ func readReport(data []byte, root string, units []Unit) ([]Result, error) {
 			return nil, fmt.Errorf("%w: it gives %s twice", ErrUnreadableReport, u)
 		}
 		results = append(results, row.result(u))
-	}
-	for i, r := range results {
-		if r.Reason == ReasonAncestorError {
-			results[i].Ancestor = ancestor(r.Cause, results)
-		}
 	}
 	return notRun(results, units)
 }
@@ -193,19 +196,55 @@ func named(name, root string, units []Unit) (unit.Path, error) {
 	return unit.Path{}, fmt.Errorf("%w: it names %q, both the root's unit and %s", ErrUnreadableReport, name, match[0])
 }
 
-// ancestor is the failed unit an early exit names as its cause, by the
-// unit's folder name, which is all the report names it by. It's the zero
-// Path where no failed unit of the run, or more than one, has that name:
-// the result's Cause keeps Terragrunt's own words.
-func ancestor(cause string, results []Result) unit.Path {
-	var match []unit.Path
+// order is the order a run takes its units in.
+type order struct {
+	// down reports whether the run takes a unit's dependents before it,
+	// as a destroy and a destroy's plan do, not its dependencies.
+	down bool
+	// waits are, for each unit, the units of the run it waits on.
+	waits map[unit.Path][]unit.Path
+}
+
+// ancestors names, for each early exit for an ancestor's error, the
+// failed unit it waited on: of the units it waits on, the one that
+// failed; where more than one did, in a run that takes dependencies
+// first, the one of those its cause names by folder name, where one alone
+// has the name. A down run's report names a dependency, which it doesn't
+// wait on.
+func (o order) ancestors(results []Result) []Result {
+	failed := map[unit.Path]bool{}
 	for _, r := range results {
-		if r.Status == StatusFailed && r.Unit.Base() == cause {
-			match = append(match, r.Unit)
+		failed[r.Unit] = r.Status == StatusFailed
+	}
+	for i, r := range results {
+		if r.Status != StatusEarlyExit || r.Reason != ReasonAncestorError {
+			continue
+		}
+		match := slices.DeleteFunc(slices.Clone(o.waits[r.Unit]), func(p unit.Path) bool { return !failed[p] })
+		if len(match) > 1 && !o.down {
+			match = slices.DeleteFunc(match, func(p unit.Path) bool { return p.Base() != r.Cause })
+		}
+		if len(match) == 1 {
+			results[i].Ancestor = match[0]
 		}
 	}
-	if len(match) != 1 {
-		return unit.Path{}
+	return results
+}
+
+// waitedOnOnly reports whether those of the units early, an early exit,
+// waits on that failed or didn't run themselves are all of gone, and
+// there's one.
+func (o order) waitedOnOnly(early Result, results []Result, gone []unit.Path) bool {
+	stopped := []Status{StatusFailed, StatusUnknown, StatusEarlyExit, StatusCancelled}
+	found := false
+	for _, r := range results {
+		if !slices.Contains(o.waits[early.Unit], r.Unit) || !slices.Contains(stopped, r.Status) {
+			continue
+		}
+		if !slices.Contains(gone, r.Unit) {
+			return false
+		}
+		found = true
 	}
-	return match[0]
+	return found
 }

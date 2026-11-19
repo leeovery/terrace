@@ -23,6 +23,11 @@ type fakeProcess struct {
 	gone bool
 	// endsOn is the signal it ends on, where there's one.
 	endsOn syscall.Signal
+	// vanishesAt, where it's set, is the ask from which signal 0 finds it
+	// gone, its id since taken by another: a signal sent anyway lands on
+	// that other, and is recorded.
+	vanishesAt int
+	asked      int
 }
 
 func (p *fakeProcess) Signal(sig syscall.Signal) error {
@@ -32,6 +37,10 @@ func (p *fakeProcess) Signal(sig syscall.Signal) error {
 		return syscall.ESRCH
 	}
 	if sig == 0 {
+		p.asked++
+		if p.vanishesAt > 0 && p.asked >= p.vanishesAt {
+			return syscall.ESRCH
+		}
 		return nil
 	}
 	p.got = append(p.got, sig)
@@ -101,36 +110,30 @@ func TestStopInterruptsTheLeaderAloneAsItsContextEnds(t *testing.T) {
 
 // What a run's leader left of its group once it exited is ended: at once
 // on a cancelled run, which has had its grace, else with an interrupt, and
-// a kill only where something's still there once the grace is over or the
-// context has ended.
+// a kill only where something's still there once the grace is over. Each
+// signal goes only to a group just found there: one gone since the last
+// look, its id perhaps another's now, is sent nothing.
 func TestEndLeftEndsWhatTheLeaderLeftOfItsGroup(t *testing.T) {
 	tests := []struct {
 		name  string
 		group *fakeProcess
 		grace time.Duration
-		// ended ends the context first.
-		ended bool
 		want  []syscall.Signal
 		// waits reports whether the grace is waited out.
 		waits bool
 	}{
-		{"sends nothing where nothing's left", &fakeProcess{gone: true}, Grace, false, nil, false},
-		{"interrupts what's left", &fakeProcess{endsOn: syscall.SIGINT}, Grace, false, []syscall.Signal{syscall.SIGINT}, false},
-		{"kills what's left once the grace is over", &fakeProcess{}, Grace, false, []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}, true},
-		{"kills what's left at once with no grace", &fakeProcess{endsOn: syscall.SIGINT}, 0, false, []syscall.Signal{syscall.SIGKILL}, false},
-		{"kills what's left at once the context ends", &fakeProcess{}, Grace, true, []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}, false},
+		{"sends nothing where nothing's left", &fakeProcess{gone: true}, Grace, nil, false},
+		{"interrupts what's left", &fakeProcess{endsOn: syscall.SIGINT}, Grace, []syscall.Signal{syscall.SIGINT}, false},
+		{"kills what's left once the grace is over", &fakeProcess{}, Grace, []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}, true},
+		{"kills what's left at once with no grace", &fakeProcess{endsOn: syscall.SIGINT}, 0, []syscall.Signal{syscall.SIGKILL}, false},
+		{"sends nothing to a group gone since its first look", &fakeProcess{vanishesAt: 2}, 0, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				if tt.ended {
-					cancel()
-				}
 				started := time.Now()
 
-				got := endLeft(ctx, tt.group, tt.grace)
+				got := endLeft(tt.group, tt.grace)
 
 				if !slices.Equal(got, tt.want) || !slices.Equal(tt.group.signals(), tt.want) {
 					t.Errorf("endLeft() = %v, sent %v, want %v", got, tt.group.signals(), tt.want)

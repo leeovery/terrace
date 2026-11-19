@@ -184,13 +184,16 @@ func parseGitlinks(out []byte) []string {
 }
 
 // UntrackedFolders are the folders of dir's work tree git lists untracked
-// or ignored, by their absolute paths: each a folder git doesn't look
-// inside, as it doesn't a repo of its own, or one wholly untracked or
-// ignored. dir is the top of the work tree, which git names them from.
+// or ignored, by their absolute paths, each a folder git doesn't look
+// inside. Untracked, git lists each file but stops at a repo of its own,
+// which it lists as a folder, however deep in untracked folders it lies.
+// Ignored, it lists a folder wholly ignored as one, without looking
+// inside, so a repo inside it isn't listed apart. dir is the top of the
+// work tree, which git names them from.
 func (c Client) UntrackedFolders(ctx context.Context, dir string) ([]string, error) {
 	var folders []string
-	for _, ignored := range [][]string{nil, {"--ignored", "--exclude-standard"}} {
-		out, err := c.run(ctx, dir, slices.Concat([]string{"ls-files", "-z", "--others", "--directory"}, ignored)...)
+	for _, which := range [][]string{{"--exclude-standard"}, {"--ignored", "--exclude-standard", "--directory"}} {
+		out, err := c.run(ctx, dir, slices.Concat([]string{"ls-files", "-z", "--others"}, which)...)
 		if err != nil {
 			return nil, err
 		}
@@ -203,8 +206,8 @@ func (c Client) UntrackedFolders(ctx context.Context, dir string) ([]string, err
 	return folders, nil
 }
 
-// parseFolders reads ls-files --others --directory -z: an entry each, a
-// folder ending in a slash, a file not.
+// parseFolders reads ls-files --others -z: an entry each, a folder ending
+// in a slash, a file not.
 func parseFolders(out []byte) []string {
 	var folders []string
 	for entry := range strings.SplitSeq(string(out), "\x00") {

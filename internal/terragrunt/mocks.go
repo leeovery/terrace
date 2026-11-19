@@ -18,14 +18,13 @@ var ErrUnreadableRender error = unexpected("terragrunt render's output unreadabl
 // unmocked drops from each result's mock reads the dependencies its unit
 // reads no outputs of, as Terragrunt renders the unit's config: one whose
 // every dependency block sets skip_outputs. Terragrunt logs the warning it
-// logs for a mock read for such a dependency too. A read outside the root,
-// which the warning names no dependency of, goes where the unit has a
-// dependency outside the root and each skips its outputs. A unit whose
+// logs for a mock read for such a dependency too. A dependency outside the
+// root is matched by its folder, as the warning names it. A unit whose
 // config can't be rendered keeps its reads whole, with the error.
 func (c Client) unmocked(ctx context.Context, in RunInput, results []Result) ([]Result, error) {
 	var errs []error
 	for i, r := range results {
-		if len(r.MockFrom) == 0 && !r.MockOutside {
+		if len(r.MockFrom) == 0 && len(r.MockOutside) == 0 {
 			continue
 		}
 		read, err := c.outputsRead(ctx, in, r.Unit)
@@ -36,7 +35,9 @@ func (c Client) unmocked(ctx context.Context, in RunInput, results []Result) ([]
 		results[i].MockFrom = slices.DeleteFunc(slices.Clone(r.MockFrom), func(p unit.Path) bool {
 			return slices.Contains(read.skipped, p)
 		})
-		results[i].MockOutside = r.MockOutside && (read.outside || !read.outsideAny)
+		results[i].MockOutside = slices.DeleteFunc(slices.Clone(r.MockOutside), func(folder string) bool {
+			return slices.Contains(read.skippedOutside, folder)
+		})
 	}
 	return results, errors.Join(errs...)
 }
@@ -55,12 +56,10 @@ type renderedConfig struct {
 // outputs.
 type outputs struct {
 	// skipped are its dependencies inside the root whose every dependency
-	// block sets skip_outputs.
-	skipped []unit.Path
-	// outsideAny reports whether it has a dependency outside the root, and
-	// outside whether one of those is read: a dependency block of one
-	// doesn't set skip_outputs.
-	outsideAny, outside bool
+	// block sets skip_outputs, and skippedOutside the folders of those
+	// outside it.
+	skipped        []unit.Path
+	skippedOutside []string
 }
 
 // outputsRead is what Terragrunt renders of u's config of its
@@ -82,33 +81,32 @@ func (c Client) outputsRead(ctx context.Context, in RunInput, u unit.Path) (outp
 	if err := json.Unmarshal(out, &config); err != nil {
 		return outputs{}, fmt.Errorf("render %s's config: %w: %w", u, ErrUnreadableRender, err)
 	}
-	var read outputs
-	skips := map[unit.Path]bool{}
+	skips := map[string]bool{}
 	for _, d := range config.Dependency {
+		folder := dependencyFolder(dir, d.ConfigPath)
 		skip := d.Skip != nil && *d.Skip
-		p, ok := dependencyAt(in.Root, dir, d.ConfigPath)
-		if !ok {
-			read.outsideAny = true
-			read.outside = read.outside || !skip
-			continue
-		}
-		if all, seen := skips[p]; seen {
+		if all, seen := skips[folder]; seen {
 			skip = skip && all
 		}
-		skips[p] = skip
+		skips[folder] = skip
 	}
-	for p, skip := range skips {
-		if skip {
+	var read outputs
+	for folder, skip := range skips {
+		p, inside := dependencyAt(in.Root, folder)
+		switch {
+		case !skip:
+		case inside:
 			read.skipped = append(read.skipped, p)
+		default:
+			read.skippedOutside = append(read.skippedOutside, folder)
 		}
 	}
 	return read, nil
 }
 
-// dependencyAt is the unit a dependency block of the unit in dir names by
-// configPath, a folder or its config file, from root; false where it's
-// outside root.
-func dependencyAt(root, dir, configPath string) (unit.Path, bool) {
+// dependencyFolder is the folder a dependency block of the unit in dir
+// names by configPath, a folder or its config file.
+func dependencyFolder(dir, configPath string) string {
 	at := configPath
 	if !filepath.IsAbs(at) {
 		at = filepath.Join(dir, at)
@@ -116,7 +114,13 @@ func dependencyAt(root, dir, configPath string) (unit.Path, bool) {
 	if filepath.Ext(at) == ".hcl" {
 		at = filepath.Dir(at)
 	}
-	rel, err := filepath.Rel(root, at)
+	return filepath.Clean(at)
+}
+
+// dependencyAt is the unit at folder, a dependency's, from root; false
+// where it's outside root.
+func dependencyAt(root, folder string) (unit.Path, bool) {
+	rel, err := filepath.Rel(root, folder)
 	if err != nil {
 		return unit.Path{}, false
 	}

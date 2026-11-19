@@ -143,4 +143,10 @@ func (f *Fake) Ran() []runner.Command {
 // Exit is the error of a run that exited with code.
 func Exit(code int) error { return &runner.ExitError{Code: code} }
 
+// NotFound is the error of a run of name, a binary not on the PATH, as
+// the real runner gives it.
+func NotFound(name string) error {
+	return fmt.Errorf("%s: %w: %w", name, runner.ErrNotStarted, runner.ErrNotFound)
+}
+
 func key(dir, argv string) string { return dir + "\x00" + argv }

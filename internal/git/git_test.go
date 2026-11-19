@@ -210,14 +210,14 @@ func TestGitlinksReadsEachGitlinkTheIndexRecords(t *testing.T) {
 // each once, and files not at all.
 func TestUntrackedFoldersReadsTheFoldersGitListsUntrackedOrIgnored(t *testing.T) {
 	fake := runnertest.New()
-	fake.Seed("/srv/infra", "git ls-files -z --others --directory",
-		runner.Result{Stdout: []byte("clone/\x00notes.txt\x00.terragrunt-cache/\x00odd\nname/\x00")}, nil)
-	fake.Seed("/srv/infra", "git ls-files -z --others --directory --ignored --exclude-standard",
-		runner.Result{Stdout: []byte(".terragrunt-cache/\x00tmp/ignored/\x00")}, nil)
+	fake.Seed("/srv/infra", "git ls-files -z --others --exclude-standard",
+		runner.Result{Stdout: []byte("clone/\x00scratch/notes.txt\x00scratch/clone/\x00odd\nname/\x00")}, nil)
+	fake.Seed("/srv/infra", "git ls-files -z --others --ignored --exclude-standard --directory",
+		runner.Result{Stdout: []byte(".terragrunt-cache/\x00tmp/ignored/\x00clone/\x00")}, nil)
 
 	got, err := git.Client{Runner: fake}.UntrackedFolders(t.Context(), "/srv/infra")
 
-	want := []string{"/srv/infra/clone", "/srv/infra/.terragrunt-cache", "/srv/infra/odd\nname", "/srv/infra/tmp/ignored"}
+	want := []string{"/srv/infra/clone", "/srv/infra/scratch/clone", "/srv/infra/odd\nname", "/srv/infra/.terragrunt-cache", "/srv/infra/tmp/ignored"}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("UntrackedFolders(/srv/infra) = %q, %v, want %q", got, err, want)
 	}

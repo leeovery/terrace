@@ -871,7 +871,7 @@ func TestDiscoverPassesOnWhatTerragruntSaidOfAFailure(t *testing.T) {
 func TestDiscoverRefusesWithTerragruntMissing(t *testing.T) {
 	root := t.TempDir()
 	fake := runnertest.New()
-	fake.Seed(root, generateArgs, runner.Result{}, fmt.Errorf("terragrunt: %w", runner.ErrNotFound))
+	fake.Seed(root, generateArgs, runner.Result{}, runnertest.NotFound("terragrunt"))
 	c := terragrunt.Client{Runner: fake, Git: gitRepo{top: root}}
 
 	_, err := c.Discover(t.Context(), terragrunt.DiscoverInput{Repo: repo.Repo{Root: root, GitTop: root}, Target: unit.Root()})

@@ -48,6 +48,11 @@ type Result struct {
 // ErrNotFound is returned, wrapped, when the binary isn't on the PATH.
 var ErrNotFound = errors.New("not found on the PATH")
 
+// ErrNotStarted is returned, wrapped, for a run that never started: its
+// binary not found, not one it may run, a folder it can't run in, or
+// arguments past the system's limit. Nothing ran.
+var ErrNotStarted = errors.New("not started")
+
 // ExitError is a run that ended with a status other than 0.
 type ExitError struct {
 	Code int
@@ -61,8 +66,11 @@ func (e *ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code
 func (e *ExitError) Unwrap() error { return e.Err }
 
 // Exec runs real processes. Each gets exactly its command's environment,
-// PWD aside, and never the terminal: stdin is empty, and both output
-// streams are captured. The binary is found on terrace's own PATH.
+// PWD aside, and never the terminal: stdin is empty, both output streams
+// are captured, and it runs in a session of its own, with no controlling
+// terminal, so a child that opens /dev/tty to prompt fails at once rather
+// than stopping until it's killed. The binary is found on terrace's own
+// PATH.
 type Exec struct{}
 
 // interruptGrace is how long a whole run has to end once its context ends

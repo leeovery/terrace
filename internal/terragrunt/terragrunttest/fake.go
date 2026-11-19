@@ -27,8 +27,9 @@ type Run struct {
 	Started runner.Started
 	// Events are streamed to the run's Events, each text a line of its
 	// Log, in order. A unit's results read their diagnostic, the mock
-	// outputs it read, and whether it read one outside the root, a
-	// mock read from the zero Path, from them, as the real run's do.
+	// outputs it read, inside the root or outside it, and whether its
+	// saved plan was stale, as OpenTofu's diagnostic in its last attempt
+	// says, from them, as the real run's do.
 	Events []terragrunt.Event
 	// Plans are each unit's plan JSON, saved by a plan where the real one
 	// saves it, beside a plan file of its own.
@@ -37,17 +38,18 @@ type Run struct {
 	// streamed, until Hold closes or the run's context ends.
 	Hold <-chan struct{}
 	// Results are the units' results the run reports, of any status, as
-	// unknown or cancelled for an interrupted run's, and stale where
-	// they're scripted so, their Diagnostic, MockFrom and MockOutside read
-	// from Events. A unit of the run with none reads as not run, with
-	// terragrunt.ErrUnreported, as a run that ended cleanly reads it, or
-	// unknown where it was signalled or Left; and one Exclude leaves out
-	// of the run's command as excluded.
+	// unknown or cancelled for an interrupted run's, their Diagnostic,
+	// MockFrom, MockOutside and Stale read from Events. A unit of the run
+	// with none reads as not run, with terragrunt.ErrUnreported, as a run
+	// that ended cleanly reads it, or unknown where it didn't: signalled,
+	// Left, or exiting as Terragrunt doesn't by itself; and one Exclude
+	// leaves out of the run's command as excluded.
 	Results []terragrunt.Result
 	// Left and LogErr are the Outcome's.
 	Left   bool
 	LogErr error
-	// Err is the run's error, where it has one.
+	// Err is the run's error, where it has one: a *runner.ExitError of
+	// other than 1 is an exit Terragrunt doesn't make by itself.
 	Err error
 }
 
@@ -271,14 +273,18 @@ func (f *Fake) ToolVersions(ctx context.Context, in terragrunt.RunInput) (map[un
 }
 
 // Plan runs the next scripted plan, and records in. As the real one does,
-// it refuses a destroy's plan narrowed by its arguments, no units and a
-// folder that isn't an absolute path, clears in.Dir/plans before it checks
-// its context, saves the plans there where the real one lays them out,
-// gives those of the units whose plan succeeded, a destroy's JSON alone,
-// and leaves no other there.
+// it refuses a destroy's plan narrowed by its arguments, arguments that
+// ask for the detailed exit code, no units and a folder that isn't an
+// absolute path, clears in.Dir/plans before it checks its context, saves
+// the plans there where the real one lays them out, gives those of the
+// units whose plan succeeded, a destroy's JSON alone, and leaves no other
+// there.
 func (f *Fake) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Outcome, error) {
 	if narrowing := terragrunt.Narrowing(in.Args); in.Destroy && len(narrowing) > 0 {
 		return terragrunt.Outcome{}, &terragrunt.NarrowedDestroyError{Args: narrowing}
+	}
+	if detailed := terragrunt.DetailedExitCode(in.Args); len(detailed) > 0 {
+		return terragrunt.Outcome{}, &terragrunt.DetailedExitCodeError{Args: detailed}
 	}
 	if len(in.Units) == 0 {
 		return terragrunt.Outcome{}, terragrunt.ErrNothingToRun
@@ -452,8 +458,10 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		}
 	}
 	signalled := ctx.Err() != nil
+	exit, exited := errors.AsType[*runner.ExitError](r.Err)
+	unclean := signalled || r.Left || exited && exit.Code != 1
 	f.mu.Lock()
-	results, unreported := resultsOf(r, in.Units, func(u unit.Path) bool { return f.excludedFrom(command, u) }, signalled || r.Left)
+	results, unreported := resultsOf(r, in.Units, func(u unit.Path) bool { return f.excludedFrom(command, u) }, unclean)
 	removed := terragrunt.CleanEnvironment(f.environ, in.Profile).Removed
 	f.mu.Unlock()
 	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, LogErr: r.LogErr}
@@ -493,22 +501,31 @@ func resultsOf(r Run, units []terragrunt.Unit, excluded func(unit.Path) bool, un
 	return results, nil
 }
 
-// readFrom is res with its unit's diagnostic and the mock outputs it read
-// taken from events, as the real run takes them from its log: the lines
-// of the unit's stderr and of Terragrunt's errors about it, and a mock
-// read from the zero Path one outside the root.
+// stalePlan is how OpenTofu refuses a saved plan the state changed after.
+const stalePlan = "Error: Saved plan is stale"
+
+// readFrom is res with its unit's diagnostic, the mock outputs it read,
+// and whether its saved plan was stale taken from events, as the real run
+// takes them from its log: the lines of the unit's stderr and of
+// Terragrunt's errors about it, and OpenTofu's refusal of its plan since
+// its last retry.
 func readFrom(res terragrunt.Result, events []terragrunt.Event) terragrunt.Result {
-	res.Diagnostic, res.MockFrom, res.MockOutside = nil, nil, false
+	res.Diagnostic, res.MockFrom, res.MockOutside, res.Stale = nil, nil, nil, false
 	for _, e := range events {
 		if e.Unit != res.Unit {
 			continue
 		}
 		switch {
-		case e.Kind == terragrunt.EventDiagnostic, e.Kind == terragrunt.EventLog && e.Level == terragrunt.LevelError:
+		case e.Kind == terragrunt.EventDiagnostic:
 			res.Diagnostic = append(res.Diagnostic, e.Text)
-		case e.Kind == terragrunt.EventMockOutputs && e.MockFrom.IsZero():
-			res.MockOutside = true
-		case e.Kind == terragrunt.EventMockOutputs && !slices.Contains(res.MockFrom, e.MockFrom):
+			res.Stale = res.Stale || strings.Contains(e.Text, stalePlan)
+		case e.Kind == terragrunt.EventLog && e.Level == terragrunt.LevelError:
+			res.Diagnostic = append(res.Diagnostic, e.Text)
+		case e.Kind == terragrunt.EventRetry:
+			res.Stale = false
+		case e.Kind == terragrunt.EventMockOutputs && e.MockFrom.IsZero() && !slices.Contains(res.MockOutside, e.MockOutside):
+			res.MockOutside = append(res.MockOutside, e.MockOutside)
+		case e.Kind == terragrunt.EventMockOutputs && !e.MockFrom.IsZero() && !slices.Contains(res.MockFrom, e.MockFrom):
 			res.MockFrom = append(res.MockFrom, e.MockFrom)
 		}
 	}
@@ -517,7 +534,8 @@ func readFrom(res terragrunt.Result, events []terragrunt.Event) terragrunt.Resul
 
 // reviewed refuses in's units where in.Plans holds no reviewed plan of
 // one, as the real Apply does: the plan file an apply applies, or the JSON
-// a destroy's plan keeps, with no plan file beside it.
+// a destroy's plan keeps, with no plan file beside it, each a regular
+// file.
 func reviewed(in terragrunt.ApplyInput) error {
 	if in.Plans == "" {
 		return nil
@@ -525,11 +543,10 @@ func reviewed(in terragrunt.ApplyInput) error {
 	var missing []unit.Path
 	for _, u := range in.Units {
 		plan := terragrunt.SavedPlanOf(in.Plans, u.Path)
-		_, fileErr := os.Stat(plan.File)
-		ok := fileErr == nil
+		ok := regular(plan.File)
 		if in.Verb == config.VerbDestroy {
-			_, jsonErr := os.Stat(plan.JSON)
-			ok = jsonErr == nil && errors.Is(fileErr, os.ErrNotExist)
+			_, fileErr := os.Lstat(plan.File)
+			ok = regular(plan.JSON) && errors.Is(fileErr, os.ErrNotExist)
 		}
 		if !ok {
 			missing = append(missing, u.Path)
@@ -592,4 +609,10 @@ func prune(planDir string, units []terragrunt.Unit, plans map[unit.Path]terragru
 		}
 	}
 	return clearPlans(planDir, gone)
+}
+
+// regular reports whether path is a regular file.
+func regular(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }
