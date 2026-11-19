@@ -1,6 +1,6 @@
 # terrace: build spec
 
-This is the spec terrace v1 is built from, and the plan of milestones it's built in. It turns the design (`docs/design.md`), the decision log (`docs/decisions.md`, entries 1 to 47) and the terminal-UI spec (`design/terminal-ui.md`) into checkable points, one to a numbered line.
+This is the spec terrace v1 is built from, and the plan of milestones it's built in. It turns the design (`docs/design.md`), the decision log (`docs/decisions.md`, entries 1 to 56) and the terminal-UI spec (`design/terminal-ui.md`) into checkable points, one to a numbered line.
 
 How to read it:
 
@@ -75,6 +75,8 @@ Examples use the frames' world: a repo at `~/infra` with the accounts acme-prod,
 
 1.3.5 Runs are shared between the clones and worktrees of a repo on one machine. Runs on other machines are left to the cloud's state lock. [decisions 41, 42]
 
+1.3.6 terrace supports macOS only. There are no Linux builds and no Linux-only code paths. [decision 48]
+
 ### 1.4 Not in v1
 
 1.4.1 No MCP server: the agent drives the CLI. A thin MCP adapter may come later if one is wanted. [decision 17]
@@ -114,6 +116,12 @@ Examples use the frames' world: a repo at `~/infra` with the accounts acme-prod,
 2.1.3 A target is a path, read from the current directory as any path is. It must be inside the root. Views name it by its path from the root (`acme-prod/production`). [Claude's proposal]
 
 2.1.4 A unit is known by its path from the root, so the same unit in two clones or worktrees of a repo is the same unit. [decision 41; Claude's derivation]
+
+2.1.5 The search for `terrace.hcl` stops at the top of the git work tree it starts in. A worktree nested in another checkout reads its own `terrace.hcl`, or gets zero config. [Claude's derivation, from 1.1.7 and 2.1.4]
+
+2.1.6 A `terrace.hcl` with another above it in the same git work tree is a config error that names both. [Claude's proposal, from 1.1.7]
+
+2.1.7 A run's root and each of its targets sit in one git work tree and under one `terrace.hcl`. A target in a nested work tree (a worktree, a submodule or a nested clone), or below another `terrace.hcl`, is refused, and a target git can't place is a config error. Work trees are compared by file identity, never by spelling. [decision 53; Claude's call]
 
 ### 2.2 Zero config
 
@@ -206,6 +214,8 @@ parallelism  = 10
 source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 ```
 
+2.3.21 `{account}` in a profile's name with no `account_guard` block is a config error at its file and line. [Claude's derivation, from 2.5.6 and 2.3.19]
+
 ### 2.4 Tiers across a run
 
 2.4.1 Tiers match units, not targets. A run over a folder takes, for each verb, the strictest setting across its units: `never` over `human` over `allow`. A target above the environment level takes the strictest tier beneath it. [decision 9; docs/design.md §5]
@@ -220,6 +230,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.4.6 The tier a run shows, in its header, in `runs` and in `--json`, is the tier of its strictest unit for its verb; between tiers equally strict, the first in the file. [design/terminal-ui.md, "The output seam"; Claude's proposal]
 
+2.4.7 A tier that names no profile for a phase sets no requirement for it. A run's profile for a phase is the one its units' tiers name; where none names one, the run uses the environment's own credentials (6.1.3). A conflict (2.4.5) is two units naming different profiles. [Claude's derivation, so a plan of an account folder works under 2.3.20's example]
+
 ### 2.5 The account guard
 
 2.5.1 The account guard has two layers. OpenTofu's `allowed_account_ids` in the provider is the hard one, and holds even when terrace is bypassed. terrace's pre-flight is the fast one: it refuses before touching state, with a clear message. [docs/design.md §6]
@@ -233,6 +245,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 2.5.5 With the guard set, a unit with no guard file above it can't be applied or destroyed: terrace refuses the run, naming the unit. Plans and outputs of it run without the check. [Claude's proposal]
 
 2.5.6 An account is a folder that holds the guard's file. Its name is that folder's name (`acme-prod`), and its units are the units under it. With no guard there are no accounts: `accounts` lists the profiles the tiers name instead, and home's accounts column lists the root's top-level folders. [design/terminal-ui.md, "The lists"; Claude's proposal]
+
+2.5.7 A guard file at the root names its account after the repo: the last segment of the repo's identity (10.1.3), so clones and worktrees agree. [Claude's derivation, from 2.1.4]
 
 ### 2.6 Discovering units
 
@@ -249,6 +263,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 2.6.6 The engine talks to Terragrunt through one narrow internal interface: list units, plan, apply, read results. Terragrunt's CLI details live in one place, and engine tests run against a fake. [decision 16; docs/design.md §4.3]
 
 2.6.7 Left to the builder: whether and how discovery is cached between commands, provided every run takes its units, and so its tiers, from a discovery made as it starts, never from a cache; a cache may serve home's browsing alone, and home shows what it has found while discovery runs. [design/terminal-ui.md, "The full-screen views"; the proviso on runs is Claude's derivation, from 1.1.7]
+
+2.6.8 Every unit under the target counts toward the run's tier policy (2.4.1), whether or not its exclude block leaves it out. Exclusions come from Terragrunt's own report as the run goes, and the summary lists them with their reasons (2.6.4). [decision 50]
 
 ### 2.7 Unit names
 
@@ -390,6 +406,14 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.4.17 Left to the builder: the shape of each flag kind's facts and of the fields below these, provided the agent's guide documents every field and a field, once released, keeps its meaning. [Claude's proposal]
 
+3.4.18 A unit's outcome in `results` may also be `unknown`: the unit may have applied, and terrace can't say (4.8.10, 4.8.11). It amends 3.4.10. [decision 56; Claude's call]
+
+3.4.19 3.4.16's kinds gain `no_account`, for 2.5.5's refusal of a unit with no guard file above it. [Claude's proposal]
+
+3.4.20 3.4.16's kinds gain `state`, for terrace's own state folder failing: permission denied, an I/O error, a failed write or rename, a full disk. `version` stays the kind for a record a later terrace wrote. [Claude's proposal]
+
+3.4.21 The time an account is signed in until (3.4.13) is unknown for an Identity Center sign-in through an `sso-session`, which renews itself, and `accounts` says so rather than give a time. [Claude's derivation]
+
 ### 3.5 Exit statuses
 
 3.5.1 Exit 0: the command did what it was asked. A run started with `--json`, a run done, a plan with or without changes, a list printed, an approval recorded, a detach. [Claude's proposal]
@@ -442,6 +466,12 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.1.9 Left to the builder: how the run's process detaches, and how views and answers reach it. [Claude's derivation]
 
+4.1.10 It amends 4.1.1's order. Terragrunt's own version is checked first. A first `terragrunt find` gives the units' paths and evaluates no config, and the tiers settle from those paths. Then, under the plan profile's clean environment, `terragrunt hcl validate`, the per-unit tool versions and a second `find` with dependencies run, before any plan. They wait for the profile because each evaluates the estate's config, such as `get_aws_account_id()`, which under the shell's stray credentials reads the wrong account or fails. [decision 55; Claude's call]
+
+4.1.11 The second find's units and dependencies are the run's, in place of 2.6.1's single listing. If its set of units differs from the first find's, on which the tiers were settled, the run is refused, naming the difference. [decision 55; Claude's call]
+
+4.1.12 With `--affected`, a unit removed on the branch, which Terragrunt lists from its base worktree and which has no config in the work tree, is reported as removed. It's never planned, version-checked or destroyed. [Claude's derivation]
+
 ### 4.2 Overlapping runs
 
 4.2.1 Before a run starts, terrace checks the repo's other runs, across every clone and worktree. [decision 42]
@@ -478,6 +508,16 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.3.9 A plan with no changes asks nothing and prints no summary. It closes as `✓ b6m3 planned · no changes`. [decision 34; design/terminal-ui.md, "The close"]
 
+4.3.10 A destroy that needs a person plans with `-destroy` for the summary and the question. Once it's approved, terrace runs `terragrunt run --all destroy`, which orders the units and plans again as it destroys. The destroy's saved plans serve only the summary, and their plan files go once their JSON is written. Applies keep their saved plans. It amends 4.3.2 and 4.5.1 for destroys. [decision 49]
+
+4.3.11 Only reviewed units run. An apply of saved plans refuses, before anything runs, a unit with no reviewed plan file. A destroy refuses a unit with no reviewed plan JSON, or whose folder still holds plan files. [decision 56; Claude's call]
+
+4.3.12 A plan clears its folder of plan files before it runs, so the folder holds only the plans it gives of the run's own units. [decision 56; Claude's call]
+
+4.3.13 Plan arguments that change what terrace reads are refused before the run starts: `-destroy`, `-json`, `-out` and `-detailed-exitcode`. So are arguments that narrow a destroy's plan (`-target`, `-exclude` and their file forms), since Terragrunt's destroy runs with no plan and wouldn't narrow the same way. [decision 56; Claude's call]
+
+4.3.14 In a destroy or a `plan -destroy`, Terragrunt 1.1.6 reports the unit it ran as an early exit, naming one of that unit's own dependencies. terrace reads an early exit that none of its in-run dependents stopped as the unit Terragrunt ran, since Terragrunt runs a unit only once every in-run dependent has succeeded. [decision 56; Claude's call]
+
 ### 4.4 Waiting for approval
 
 4.4.1 A run that needs a person stops after planning, shows its summary and waits. [decision 19]
@@ -495,6 +535,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 4.4.7 Before applying, terrace checks the apply profile's login again. If it has expired, the run doesn't apply: it says to log in, gives the command, and holds the click until the plan expires. [Claude's proposal]
 
 4.4.8 Two answers can't both land: the first wins, and a later one is told what happened (`already approved 14:10`). [Claude's derivation]
+
+4.4.9 When 4.4.7 holds the click, the run reads `waiting` with the click recorded and the login command among its facts, and it goes on holding its units. Once the login is fixed it goes on to apply. At the plan's expiry it closes as `expired`. [Claude's derivation, from 4.4.7 and 4.4.4]
+
+4.4.10 A reject while the delete sign-in is under way is refused, since the click was the first answer (4.4.8). Cancel still stops the run (4.8.3). [Claude's derivation]
 
 ### 4.5 Applying and rounds
 
@@ -571,6 +615,12 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 4.8.7 A hangup or a terminate signal detaches, never cancels. [design/terminal-ui.md, "The live region"]
 
 4.8.8 The agent can cancel any run, as the person can. [docs/design.md §4.7]
+
+4.8.9 It amends 4.8.2 and 3.1.15. Cancelling an applying run sends Terragrunt alone one interrupt, as Ctrl-C on `terragrunt` does, and terrace waits for it to exit and write its report. No more units start. A unit still running gets Terragrunt's 15 seconds, then OpenTofu's graceful stop, which saves state and releases the lock but cancels work in flight. terrace never signals OpenTofu itself, and kills what's left of the process group only once Terragrunt has exited. [decision 52; Claude's call]
+
+4.8.10 A unit an interrupt stopped reads as failed where its own words give a reason before any of them says the interrupt; as unknown, "may have applied", where its OpenTofu ran the run's command; and as cancelled otherwise. [decision 56; Claude's call]
+
+4.8.11 A run that didn't end cleanly reads its unreported units as unknown. A run whose Terragrunt hasn't exited by the end of terrace's grace is killed and has no report, so its units read "unknown: the run was killed", never "not run". [decision 56; Claude's call]
 
 ### 4.9 The end of a run
 
@@ -674,6 +724,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.4.6 `approve` on a run that's neither waiting for the click nor holding a plan's offer approves nothing. On an expired run it starts a new run that plans and asks again (4.4.6). On any other run it starts nothing, and says what the run is doing, or how and when it ended. [decision 20; Claude's proposal]
 
+5.4.7 An approval answers the question it was given against. A Yes on a prompt raised for one round or question approves nothing once that question is answered or gone; terrace says so and asks again. [Claude's derivation, from 5.3.4]
+
 ### 5.5 The delete sign-in
 
 5.5.1 The code for the click-and-sign-in level is the cloud's own sign-in. For AWS, terrace starts an IAM Identity Center device sign-in for the profile the tier's delete sign-in names, whose permission set can delete. The person approves it in a browser, as the user who holds that permission set, with whatever MFA their organisation requires. [decision 21]
@@ -736,6 +788,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.7.6 Left to the builder: which delete actions the check asks about, provided they cover the data-holding kinds in 7.3.2. [Claude's derivation]
 
+5.7.7 The check stays the tripwire of 5.7.3. What it doesn't see is listed in `docs/credentials.md`: other-account hubs, trust and resource policies, scoped grants and `NotResource` denies, escalation through IAM or other services, and other cached credentials. [Claude's derivation, from 5.7.3]
+
+5.7.8 `docs/credentials.md` lists the IAM read permissions the check needs, `iam:ListRoles` and `iam:SimulatePrincipalPolicy` among them. [Claude's proposal]
+
 ## 5-S. Scenarios for §5
 
 5.S1 Given a tier that allows apply, when the agent applies a change that destroys a resource there, then it applies with no question. (5.1.1)
@@ -794,6 +850,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 6.1.4 terrace passes the profile to the tools as `AWS_PROFILE`. A provider block that names its own profile, or assumes a role of its own, decides its credentials itself, and the docs say so. [decision 46; Claude's proposal]
 
+6.1.5 For its own calls to AWS, terrace refuses a profile whose credentials rely on `credential_process`, `credential_source`, web identity, `login_session` or a role that needs an MFA code. It takes static keys and Identity Center sign-ins, with roles assumed on top. [Claude's proposal]
+
 ### 6.2 A clean environment
 
 6.2.1 Every run gets a clean environment. Before the tools start, terrace removes stray credential variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, an `AWS_PROFILE` that would override the tier's, and the rest of 6.2.5) and the provider-cache variables that break parallel runs, and logs what it removed in the run's record. [decision 46; the reference to 6.2.5 is Claude's proposal]
@@ -805,6 +863,16 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 6.2.4 Left to the builder: the full list of provider-cache variables, starting with `TF_PLUGIN_CACHE_DIR`. [decision 46]
 
 6.2.5 The stray credential variables are every AWS variable that selects or supplies credentials, a profile, a role or a config file, and Terragrunt's IAM-role variables. Today that's `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN` and `AWS_CREDENTIAL_EXPIRATION`; `AWS_PROFILE` and `AWS_DEFAULT_PROFILE`; `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` and `AWS_SDK_LOAD_CONFIG`; `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME` and `AWS_WEB_IDENTITY_TOKEN_FILE`; `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN` and `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`; `AWS_EC2_METADATA_SERVICE_ENDPOINT` and `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE`; `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_STS`, `AWS_ENDPOINT_URL_SSO` and `AWS_ENDPOINT_URL_SSO_OIDC`, which choose where credentials and the account check's answer come from; and Terragrunt's `TG_IAM_ASSUME_ROLE`, `TG_IAM_ASSUME_ROLE_DURATION`, `TG_IAM_ASSUME_ROLE_SESSION_NAME`, `TG_IAM_ASSUME_ROLE_WEB_IDENTITY_TOKEN` and `TG_AUTH_PROVIDER_CMD`, with their older `TERRAGRUNT_` names. terrace and the tools then read the AWS config and credentials files from their default places, and terrace sets `AWS_PROFILE` to the tier's profile. The builder keeps the list current as the AWS SDKs and Terragrunt add variables. [decision 46; the list is Claude's proposal]
+
+6.2.6 Terragrunt runs with `--no-filters-file`. The clean environment removes every `TG_` and `TERRAGRUNT_` variable, which can change which units run or how (filters, queue settings, out dirs, auto-approve and the rest), whether or not the tier names a profile. It keeps an allowlist: today `TG_TF_PATH` and `TG_DOWNLOAD_DIR`, with their older `TERRAGRUNT_` names. [Claude's derivation, from 1.1.7 and 6.2.2]
+
+6.2.7 Proxy and CA variables (`HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `AWS_CA_BUNDLE`) stay, and still steer terrace's own calls and the tools'. It's a known exception to 6.2.2: corporate networks need them, and changing them is a deliberate act outside what the gate stops (1.4.9). [Claude's proposal]
+
+6.2.8 6.2.5's list also holds every `AWS_ENDPOINT_URL_*`, kept by prefix; `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`; the SDK's older key names `AWS_ACCESS_KEY` and `AWS_SECRET_KEY`, which beat `AWS_PROFILE`; the older endpoint names `AWS_STS_ENDPOINT`, `AWS_IAM_ENDPOINT`, `AWS_S3_ENDPOINT` and `AWS_DYNAMODB_ENDPOINT`; `AWS_METADATA_URL`; and `AWS_LOGIN_CACHE_DIRECTORY`. [decision 46; the list is Claude's proposal]
+
+6.2.9 The clean environment also removes `TERRAFORM_CONFIG`, `TF_CLOUD_ORGANIZATION`, `TF_CLOUD_HOSTNAME`, `TF_CLOUD_PROJECT` and `TOFU_X_EXPERIMENTAL_RUNTIME`, which choose or change the state or the CLI config a command runs with. [Claude's derivation, from 6.2.2]
+
+6.2.10 Every `TF_VAR_` variable is removed from a run's environment, whether or not the tier names a profile, and logged as removed. Terragrunt never overrides a `TF_VAR_` already set, so a stray one beats the estate's inputs, its account included. An estate reads its own variables with `get_env`. `TF_ENCRYPTION` stays: it's OpenTofu's way to supply state keys, and it can't change the account. [decision 55; Claude's call]
 
 ### 6.3 Logins
 
@@ -899,6 +967,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 7.5.2 The record keeps each unit's plan JSON with its sensitive values masked, so `show` works after the plan files are deleted. [Claude's derivation]
 
 7.5.3 Plan files hold sensitive values in plain text, so they live only in the user's state folder, readable by the user alone, and go once applied or expired. [decision 41]
+
+7.5.4 Sensitive values (7.5.1) are exactly those OpenTofu's marks hide, masked as OpenTofu's own plan display masks them, no more. Values OpenTofu leaves unmarked show, as they do in its plan text, which the record's log keeps verbatim (10.2.4). [decision 54; Claude's call]
+
+7.5.5 Every copy of a value in a plan counts: a part any copy marks is hidden in every copy, across the change's two sides, `planned_values`, `prior_state` and drift. [decision 54; Claude's call]
 
 ### 7.6 The drill-down
 
@@ -1106,6 +1178,12 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 10.1.4 The XDG default holds on macOS too: terrace doesn't use `~/Library`. [Claude's proposal]
 
+10.1.5 The repo's identity folds to lower case, so clones whose remote URLs differ only in case share their runs. [Claude's derivation]
+
+10.1.6 terrace's state folder must be on a local disk. On a network or FUSE filesystem, terrace refuses, with a message that names `XDG_STATE_HOME`. [Claude's derivation, from 4.2.6]
+
+10.1.7 A run's liveness is judged by its lease on this boot of this machine; a run from an earlier boot is gone (4.6.6). The host a run started on is shown, never decided by. [Claude's derivation, from 4.2.6]
+
 ### 10.2 What a record holds
 
 10.2.1 Every run writes a record: the raw log, the per-unit events (started, planned with its add, change and destroy counts, applied, failed, waiting for the next round) and a summary, with a pointer to the current run. Every surface reads the same record while the run is live. [docs/design.md §4.5; decision 3]
@@ -1125,6 +1203,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 10.3.3 Records are kept for 30 days. [decision 41]
 
 10.3.4 Left to the builder: the file modes, the layout inside a run's folder, and when old records are pruned, provided only the user can read the folder and no live run's record goes. [docs/design.md §4.5; decision 41]
+
+10.3.5 A run record terrace can't read and whose lease it's denied, such as one a `sudo terrace` left owned by root, holds its units only while its folder is younger than the longest plan expiry plus a day. The message names the folder and the likely cause. [Claude's proposal]
 
 ## 10-S. Scenarios for §10
 
@@ -1156,9 +1236,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 11.1.9 Each `--json` shape is held by a golden of its own, so a field that changes fails a test. [Claude's proposal]
 
-11.1.10 CI runs the tests on Linux and macOS for every push and pull request. [Claude's proposal]
-
 11.1.11 Left to the builder: the test harness, the fakes' shapes and where fixtures live, provided the program's own binary never imports the fakes. [design/terminal-ui.md, "Testing"]
+
+11.1.12 There's no CI. The gates run on Lee's Mac, on the whole, before every merge. Where this spec says CI, it means these local runs. [decision 48]
 
 ## 11-S. Scenarios for §11
 
@@ -1174,7 +1254,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 12.1.2 `scripts/release-build` builds on Lee's Mac before the tag, with no CI release job, so a failed build stops the release before anything is public. [decision 45]
 
-12.1.3 It builds four targets: macOS arm64 and amd64, signed and notarised, and Linux arm64 and amd64. [decision 45]
+12.1.3 It builds two targets: macOS arm64 and amd64, signed and notarised. [decisions 45, 48]
 
 12.1.4 `scripts/release-upload` attaches the binaries to the GitHub release and moves the Homebrew formula in `leeovery/homebrew-tools`. [decision 45]
 
@@ -1187,6 +1267,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 12.1.8 The docs are the README and a page each for the config (`docs/config.md`), the credentials setup (`docs/credentials.md`) and the agent's side (`docs/agents.md`, holding the guide's text). [Claude's proposal]
 
 12.1.9 The repo goes public with v0.1.0, once the spikes carry no machine's paths. [decision 5; spikes/README.md; Claude's proposal]
+
+12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. The details settle at the release milestone. It amends 12.1.2 and 12.1.4. [decision 48]
 
 ## 12-S. Scenarios for §12
 
