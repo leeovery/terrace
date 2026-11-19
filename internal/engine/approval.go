@@ -1,0 +1,118 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+// approve has round r approved where it must be, and begins its apply, and
+// is how the run closes instead, or "": a round that needs nothing begins
+// at once, but a plan's offer, which always asks (4.7.2). Otherwise it asks
+// at the round's level and waits on the record for the answer (4.4), for
+// the delete sign-in where the round needs it, then for the apply profile's
+// login to work (4.4.7).
+func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
+	if r.need == seam.NeedNone && !l.offers(r) {
+		return l.startApply(ctx, r.n)
+	}
+	st, err := l.record(ctx, seam.ApprovalWaiting{Round: r.n, Needs: r.need, ExpiresAt: r.expiresAt})
+	if err != nil {
+		return interrupted(err)
+	}
+	if end, err := l.wait(ctx, l.approved(r)); end != "" || err != nil {
+		return end, err
+	}
+	if end, err := l.holdForLogin(ctx, st.Question); end != "" || err != nil {
+		return end, err
+	}
+	return l.startApply(ctx, r.n)
+}
+
+// offers reports whether round r is a plan's offer: its first round, whose
+// question stands for watch and approve until its plan expires, whoever
+// started it (4.7.7, 4.7.8).
+func (l *life) offers(r *round) bool { return l.st.Verb == config.VerbPlan && r.n == 1 }
+
+// approved is whether round r's question has been approved: its click
+// landed, and where the round needs it, the delete sign-in, which is the
+// one place the sign-in is waited for. Nothing in M1 lands the sign-in
+// (5.5), and where it isn't set up, none can approve the round (5.1.6).
+func (l *life) approved(r *round) func(context.Context, record.RunState) (bool, error) {
+	return func(_ context.Context, st record.RunState) (bool, error) {
+		signedIn := r.need != seam.NeedClickAndSignin || l.spec.DeleteSignIn
+		return st.State == l.applyState() && signedIn, nil
+	}
+}
+
+// holdForLogin checks the apply profile's login just before an approved
+// round applies (4.4.7). Where it has expired, the run holds question q's
+// click, and checks again every loginEvery until it works, or the run ends
+// or its plan expires. Credentials the environment has, where the tier
+// names no profile, have no login to check or command to give.
+func (l *life) holdForLogin(ctx context.Context, q seam.Question) (seam.State, error) {
+	profile := l.applyPolicy().Profiles[config.PhaseApply]
+	if profile == "" {
+		return "", nil
+	}
+	if live, err := l.loggedIn(ctx, profile); live || err != nil {
+		return "", err
+	}
+	if _, err := l.record(ctx, seam.ClickHeld{Question: q, Profile: profile}); err != nil {
+		return interrupted(err)
+	}
+	next := l.e.now().Add(loginEvery)
+	return l.wait(ctx, func(ctx context.Context, _ record.RunState) (bool, error) {
+		if l.e.now().Before(next) {
+			return false, nil
+		}
+		next = l.e.now().Add(loginEvery)
+		return l.loggedIn(ctx, profile)
+	})
+}
+
+// loggedIn reports whether profile's login works. Only a login that the
+// cloud says has expired or been refused doesn't: any other answer, as the
+// cloud out of reach, holds nothing back, and the apply says what it meets.
+func (l *life) loggedIn(ctx context.Context, profile config.ProfileName) (bool, error) {
+	_, err := l.e.Logins.Identity(ctx, cloud.ProfileCredentials(profile))
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	_, expired := errors.AsType[*cloud.SignedOutError](err)
+	return !expired, nil
+}
+
+// wait waits until ready says the run, as its record stands, may go on:
+// for its question's answer, its sign-in, or a held click's login. It reads
+// the record each time something lands on it and each tick, and the record,
+// read, expires a question whose plan has lapsed by the wall clock (4.4.4).
+// A run that ends, expired or answered no, or is cancelled meanwhile closes
+// as it says (4.8.3).
+func (l *life) wait(ctx context.Context, ready func(context.Context, record.RunState) (bool, error)) (seam.State, error) {
+	ticker := time.NewTicker(tick)
+	defer ticker.Stop()
+	for {
+		st, err := l.state(ctx)
+		if err != nil {
+			return "", err
+		}
+		if end := endOf(st); end != "" {
+			return end, nil
+		}
+		if ok, err := ready(ctx, st); ok || err != nil {
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-l.watch.changed:
+		case <-ticker.C:
+		}
+	}
+}

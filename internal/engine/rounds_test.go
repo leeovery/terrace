@@ -1,0 +1,269 @@
+package engine_test
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terragrunt"
+	"github.com/leeovery/terrace/internal/terragrunt/terragrunttest"
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+// 4.S6, 4.3.5, 4.5.4, 4.5.5, 4.5.7: data/etl, planned against data/stream's
+// mock outputs, waits for round 2; round 1 applies data/stream; data/etl is
+// planned again in round 2's own folder, and the run asks again with a
+// summary of round 2 alone.
+func TestAUnitPlannedAgainstMocksWaitsForTheNextRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events:  []terragrunt.Event{mockRead(etl, stream)},
+			Plans:   plans{stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}, "stream_arn"), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+			Results: succeeded(stream, etl),
+		})
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(stream)})
+		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})}, Results: succeeded(etl)})
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(etl)})
+		done := w.start()
+		settle(time.Second)
+		first := w.state().Summary
+		w.approve()
+		settle(time.Second)
+		second := w.state()
+		w.approve()
+		close := w.finish(done)
+
+		waits := seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{stream}}
+		if first.Rounds != 2 || !hasFlag(first.Flags, seam.Flag{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: etl, Wait: &waits}) {
+			t.Errorf("round 1's summary is of %d rounds, flags %+v, want 2, data/etl waiting on data/stream's mocks", first.Rounds, first.Flags)
+		}
+		applied, planned := w.tg.Applied(), w.tg.Planned()
+		if len(applied) != 2 || !slices.Equal(unitsOf(applied[0].Units), []unit.Path{stream}) || !slices.Equal(unitsOf(applied[1].Units), []unit.Path{etl}) {
+			t.Fatalf("applied %v, want data/stream, then data/etl", applied)
+		}
+		if len(planned) != 2 || !slices.Equal(unitsOf(planned[1].Units), []unit.Path{etl}) || planned[1].Dir == planned[0].Dir {
+			t.Errorf("planned %d times, the second %v in %s, want data/etl alone again, in a folder of its own", len(planned), unitsOf(planned[1].Units), planned[1].Dir)
+		}
+		if s := second.Summary; s.Round != 2 || len(s.Units) != 1 || s.Units[0].Unit != etl || second.Question != (seam.Question{Round: 2, Seq: 2}) {
+			t.Errorf("round 2 asks %+v with a summary of %v, want its own question with data/etl alone", second.Question, s.Units)
+		}
+		finishes := events[seam.RoundFinished](w)
+		if len(finishes) != 2 || !reflect.DeepEqual(finishes[0].Waiting, []seam.UnitWait{{Unit: etl, Wait: waits}}) {
+			t.Errorf("the rounds finished as %+v, want round 1 sending data/etl on", finishes)
+		}
+		if close.End != seam.StateDone || close.Round != 2 || close.Rounds != 2 {
+			t.Errorf("the close = %s in round %d of %d, want done in round 2 of 2", close.End, close.Round, close.Rounds)
+		}
+	})
+}
+
+// 4.S7, 4.3.6, 4.3.7: api/service depends on api/database, whose plan
+// changes its endpoint output, so api/service waits for the next round,
+// whichever outputs it reads.
+func TestADependentOfAnOutputChangeWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(service, database)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")}, "endpoint"), service: planJSON(t, []resourceChange{modify("aws_ecs_service.api")})},
+			Results: succeeded(database, service),
+		})
+		done := w.start()
+		settle(time.Second)
+
+		planned := events[seam.UnitPlanned](w)
+		want := &seam.Wait{Reason: seam.WaitReasonOutputChange, From: []unit.Path{database}}
+		if len(planned) != 2 || planned[0].Wait != nil || !reflect.DeepEqual(planned[1].Wait, want) {
+			t.Errorf("the plans wait as %+v, want api/service alone, on api/database's output change", planned)
+		}
+		cancelRun(t, w)
+		w.finish(done)
+	})
+}
+
+// 4.3.8: a unit whose dependency waits waits too, and the rounds count
+// the layers of the units that wait (4.5.7).
+func TestADependentOfAWaitingUnitWaitsAndTheRoundsCountItsLayers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream), tgUnit(cache, etl)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events:  []terragrunt.Event{mockRead(etl, stream)},
+			Plans:   plans{stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}), etl: unchangedPlan(t), cache: unchangedPlan(t)},
+			Results: succeeded(stream, etl, cache),
+		})
+		done := w.start()
+		settle(time.Second)
+
+		st := w.state()
+		want := &seam.Wait{Reason: seam.WaitReasonDependency, From: []unit.Path{etl}}
+		if got := events[seam.UnitPlanned](w)[2].Wait; !reflect.DeepEqual(got, want) {
+			t.Errorf("api/cache waits as %+v, want on data/etl, which waits", got)
+		}
+		if st.Summary.Rounds != 3 {
+			t.Errorf("the summary is of %d rounds, want 3: two layers wait", st.Summary.Rounds)
+		}
+		cancelRun(t, w)
+		if close := w.finish(done); close.Unchanged != nil {
+			t.Errorf("the close's unchanged = %v, want none: the units with no changes wait", close.Unchanged)
+		}
+	})
+}
+
+// 4.S10, 4.5.2, 4.5.3: OpenTofu refuses api/cache's saved plan as stale, so
+// it's planned again in the next round and asked again, as is api/service,
+// which Terragrunt stopped for it; neither failed.
+func TestAStalePlanIsPlannedAgainInTheNextRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(cache), tgUnit(service, cache)})
+		both := plans{cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")}), service: planJSON(t, []resourceChange{modify("aws_ecs_service.api")})}
+		w.tg.QueuePlan(terragrunttest.Run{Plans: both, Results: succeeded(cache, service)})
+		w.tg.QueueApply(terragrunttest.Run{
+			Events: []terragrunt.Event{tofuErr(cache, "apply", "Error: Saved plan is stale")},
+			Results: []terragrunt.Result{
+				{Unit: cache, Status: terragrunt.StatusFailed},
+				{Unit: service, Status: terragrunt.StatusEarlyExit, Reason: terragrunt.ReasonAncestorError, Ancestor: cache},
+			},
+		})
+		w.tg.QueuePlan(terragrunttest.Run{Plans: both, Results: succeeded(cache, service)})
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(cache, service)})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		settle(time.Second)
+		asked := w.state().Question
+		w.approve()
+		close := w.finish(done)
+
+		want := []seam.UnitWait{
+			{Unit: cache, Reason: seam.WaitReasonStale},
+			{Unit: service, Reason: seam.WaitReasonDependency, From: []unit.Path{cache}},
+		}
+		if got := events[seam.RoundFinished](w)[0].Waiting; !reflect.DeepEqual(got, want) {
+			t.Errorf("round 1 sent on %+v, want %+v", got, want)
+		}
+		if len(events[seam.UnitFailed](w)) != 0 || len(events[seam.UnitSkipped](w)) != 0 {
+			t.Error("a stale plan read as a failure, want it planned again")
+		}
+		if asked.Round != 2 || len(w.tg.Planned()) != 2 || close.End != seam.StateDone {
+			t.Errorf("round 2 asked %+v after %d plans, closing %s, want it asked again and done", asked, len(w.tg.Planned()), close.End)
+		}
+	})
+}
+
+// A round that would plan again with nothing applied since ends the run:
+// data/etl read data/stream's mocks, and data/stream has nothing to apply,
+// so no round can clear them.
+func TestARoundWithNothingAppliedEndsTheRunRatherThanLooping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events:  []terragrunt.Event{mockRead(etl, stream)},
+			Plans:   plans{stream: unchangedPlan(t), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+			Results: succeeded(stream, etl),
+		})
+		close := w.finish(w.start())
+
+		if close.End != seam.StateFailed || len(w.tg.Planned()) != 1 || len(w.tg.Applied()) != 0 {
+			t.Errorf("the close = %s after %d plans and %d applies, want failed after one plan", close.End, len(w.tg.Planned()), len(w.tg.Applied()))
+		}
+		if r := resultFor(t, close, etl); r.Outcome != seam.OutcomeNotReached || r.Unreached != seam.StateFailed || r.Round != 2 {
+			t.Errorf("data/etl's result = %+v, want not reached in round 2, as the run failed", r)
+		}
+		if len(events[seam.ApprovalWaiting](w)) != 0 {
+			t.Error("the run asked to apply nothing, want no question")
+		}
+	})
+}
+
+// A round whose apply applied nothing ends the run rather than planning its
+// waiting units again: data/stream's exclude block leaves it out of the
+// apply, so data/etl would meet the same mocks.
+func TestARoundWhoseApplyAppliedNothingEndsTheRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)})
+		w.tg.Exclude("apply", stream)
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events:  []terragrunt.Event{mockRead(etl, stream)},
+			Plans:   plans{stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+			Results: succeeded(stream, etl),
+		})
+		w.tg.QueueApply(terragrunttest.Run{})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		close := w.finish(done)
+
+		if close.End != seam.StateFailed || len(w.tg.Planned()) != 1 {
+			t.Errorf("the close = %s after %d plans, want failed after one", close.End, len(w.tg.Planned()))
+		}
+		if r := resultFor(t, close, etl); r.Outcome != seam.OutcomeNotReached || r.Unreached != seam.StateFailed {
+			t.Errorf("data/etl's result = %+v, want not reached, as the run failed", r)
+		}
+	})
+}
+
+// A unit planned against mock outputs from outside the run, of a unit it
+// doesn't take or a folder outside the root, never applies and never
+// waits: it's reported with what it needs, and the rest applies.
+func TestAUnitMockedFromOutsideTheRunNeverAppliesNorWaits(t *testing.T) {
+	tests := []struct {
+		name  string
+		read  terragrunt.Event
+		mocks seam.Mocks
+	}{
+		{"a unit the run doesn't take", mockRead(etl, outside), seam.Mocks{Units: []unit.Path{outside}}},
+		{
+			"a folder outside the root",
+			terragrunt.Event{Kind: terragrunt.EventMockOutputs, Unit: etl, MockOutside: "/home/acme/shared/vpc"},
+			seam.Mocks{Folders: []string{"/home/acme/shared/vpc"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(etl, outside), tgUnit(cache)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Events:  []terragrunt.Event{tt.read},
+					Plans:   plans{etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")}), cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")})},
+					Results: succeeded(etl, cache),
+				})
+				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(cache)})
+				done := w.start()
+				settle(time.Second)
+				flags := w.state().Summary.Flags
+				w.approve()
+				close := w.finish(done)
+
+				if !hasFlag(flags, seam.Flag{Level: seam.FlagLevelNote, Kind: seam.FlagKindMocked, Unit: etl, Mocks: &tt.mocks}) {
+					t.Errorf("the summary's flags = %+v, want data/etl flagged mocked by %+v", flags, tt.mocks)
+				}
+				if applied := w.tg.Applied(); len(applied) != 1 || !slices.Equal(unitsOf(applied[0].Units), []unit.Path{cache}) {
+					t.Errorf("applied %v, want api/cache alone", applied)
+				}
+				if r := resultFor(t, close, etl); r.Outcome != seam.OutcomeNotReached || !reflect.DeepEqual(r.Mocks, &tt.mocks) {
+					t.Errorf("data/etl's result = %+v, want not reached for its mocks", r)
+				}
+				if close.End != seam.StateDone || len(w.tg.Planned()) != 1 || events[seam.RoundFinished](w)[0].Waiting != nil {
+					t.Errorf("the close = %s after %d plans, want done after one, with nothing waiting", close.End, len(w.tg.Planned()))
+				}
+			})
+		})
+	}
+}
+
+// hasFlag reports whether flags hold want.
+func hasFlag(flags []seam.Flag, want seam.Flag) bool {
+	return slices.ContainsFunc(flags, func(f seam.Flag) bool { return reflect.DeepEqual(f, want) })
+}
+
+// cancelRun cancels the world's run, from the person's terminal.
+func cancelRun(t *testing.T, w *world) {
+	t.Helper()
+	if _, err := w.run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+}

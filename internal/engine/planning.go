@@ -1,0 +1,291 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/plan"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terragrunt"
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+// round is one of a run's rounds: the units it plans, what their plans
+// hold, and what it applies (4.5.4).
+type round struct {
+	n     int
+	units []terragrunt.Unit
+	// dir is the round's folder in the record, and planDir the folder of its
+	// saved plans in it.
+	dir, planDir         string
+	plannedAt, expiresAt time.Time
+	need                 seam.Need
+	facts                map[unit.Path]plan.Unit
+	waits                map[unit.Path]seam.Wait
+	mocked               map[unit.Path]seam.Mocks
+	// applies are the units it applies: those whose plan changes something,
+	// that don't wait and weren't planned against mocks from outside.
+	applies []terragrunt.Unit
+	// flags are the flags its plans raise beside their changes': the units
+	// that wait, those mocked, and those that failed.
+	flags    []seam.Flag
+	excluded []seam.UnitExcluded
+	// failed is whether a unit neither planned nor was left out: its plan
+	// failed, or didn't run or end as Terragrunt can say.
+	failed bool
+}
+
+// planRound plans r's units with their plans saved in the round's folder
+// (4.3.1), and writes each unit's plan and the round's summary, and is how
+// the run closes after it, or "" where it goes on: cancelled where a cancel
+// landed, failed where a unit's plan failed.
+func (l *life) planRound(ctx context.Context, r *round) (seam.State, error) {
+	dir, err := l.run.RoundDir(r.n)
+	if err != nil {
+		return "", err
+	}
+	r.dir = dir
+	in := terragrunt.PlanInput{Destroy: l.st.Verb == config.VerbDestroy, Args: l.spec.Policy.PlanArgs}
+	c := call{phase: seam.PhasePlan, round: r.n, units: r.units, dir: dir, profile: l.spec.Policy.Profiles[config.PhasePlan]}
+	ran, err := l.terragrunt(ctx, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
+		in.RunInput = ri
+		return l.e.Terragrunt.Plan(ctx, in)
+	})
+	switch {
+	case err != nil:
+		return "", err
+	case ran.cancelled:
+		return seam.StateCancelled, nil
+	case ran.err != nil:
+		return "", fmt.Errorf("plan round %d: %w", r.n, ran.err)
+	}
+	r.planDir, r.plannedAt = ran.outcome.PlanDir, l.e.now()
+	results := byUnit(ran.outcome.Results)
+	if err := l.readPlans(r, ran.outcome); err != nil {
+		return "", err
+	}
+	l.weigh(r, results)
+	if err := l.writePlans(ctx, r, results, ran.outcome); err != nil {
+		return "", err
+	}
+	if _, err := l.record(ctx, l.summary(r)); err != nil {
+		return interrupted(err)
+	}
+	if r.failed {
+		return seam.StateFailed, nil
+	}
+	return "", nil
+}
+
+// readPlans reads the facts of each unit's saved plan, and keeps its JSON,
+// masked, in the record (7.5.2). The facts are held, never read back from
+// the masked copy, which reads both sides of a change hidden on both alike.
+// The plan's own JSON holds secrets in plain text, so it goes once read,
+// but for a destroy's, which its destroy refuses a unit without (decision
+// 49).
+func (l *life) readPlans(r *round, o terragrunt.Outcome) error {
+	r.facts = map[unit.Path]plan.Unit{}
+	for _, u := range r.units {
+		saved, ok := o.Plans[u.Path]
+		if !ok {
+			continue
+		}
+		data, err := os.ReadFile(saved.JSON)
+		if err != nil {
+			return fmt.Errorf("read the plan of %s: %w", u.Path, err)
+		}
+		f, err := plan.Read(u.Path, data, l.spec.Holding)
+		if err != nil {
+			return err
+		}
+		if err := l.run.SavePlanJSON(r.n, u.Path, f.Masked); err != nil {
+			return err
+		}
+		r.facts[u.Path] = f
+		if l.st.Verb != config.VerbDestroy {
+			l.keep(os.Remove(saved.JSON))
+		}
+	}
+	return nil
+}
+
+// weigh settles what round r does with its plans: which units wait, which
+// apply, the approval that needs (5.1), when its plan expires (2.4.3), and
+// how many rounds the run now has (4.5.7). A destroy is one round, which
+// Terragrunt orders (decision 49).
+func (l *life) weigh(r *round, results map[unit.Path]terragrunt.Result) {
+	if l.st.Verb != config.VerbDestroy {
+		r.waits, r.mocked = waitsOf(r.units, r.facts, results, l.inRun)
+	}
+	for _, u := range r.units {
+		f, planned := r.facts[u.Path]
+		_, waits := r.waits[u.Path]
+		_, mocked := r.mocked[u.Path]
+		if planned && f.HasChanges() && !waits && !mocked {
+			r.applies = append(r.applies, u)
+		}
+	}
+	r.need = l.need(r)
+	r.expiresAt = r.plannedAt.Add(l.spec.Policy.Expiry)
+	l.rounds = max(l.rounds, r.n+layers(r.units, r.waits))
+	l.pending = nil
+	for _, u := range r.units {
+		if w, ok := r.waits[u.Path]; ok {
+			l.pending = append(l.pending, seam.UnitWait{Unit: u.Path, Wait: w})
+		}
+	}
+}
+
+// need is the approval round r needs (5.1): none for nothing to apply or a
+// tier that allows the apply; the click and the delete sign-in for a
+// destroy, or a plan that deletes or replaces a resource; else the click.
+func (l *life) need(r *round) seam.Need {
+	if len(r.applies) == 0 || l.applyPolicy().Level == config.LevelAllow {
+		return seam.NeedNone
+	}
+	deletes := slices.ContainsFunc(r.applies, func(u terragrunt.Unit) bool { return r.facts[u.Path].Deletes() })
+	if l.st.Verb == config.VerbDestroy || deletes {
+		return seam.NeedClickAndSignin
+	}
+	return seam.NeedClick
+}
+
+// inRun reports whether p is one of the run's units.
+func (l *life) inRun(p unit.Path) bool {
+	return slices.ContainsFunc(l.spec.Units, func(u terragrunt.Unit) bool { return u.Path == p })
+}
+
+// writePlans writes each of r's units' plan, in run order, as Terragrunt's
+// results say how it went. A unit that neither planned nor was left out
+// fails the round.
+func (l *life) writePlans(ctx context.Context, r *round, results map[unit.Path]terragrunt.Result, o terragrunt.Outcome) error {
+	whole := []terragrunt.Status{terragrunt.StatusSucceeded, terragrunt.StatusExcluded, terragrunt.StatusErrorIgnored}
+	for _, u := range r.units {
+		res := results[u.Path]
+		var err error
+		switch res.Status {
+		case terragrunt.StatusSucceeded:
+			err = l.writePlanned(ctx, r, res)
+		case terragrunt.StatusExcluded, terragrunt.StatusErrorIgnored:
+			ex := excludedOf(res)
+			r.excluded = append(r.excluded, ex)
+			err = l.write(ctx, ex)
+		case terragrunt.StatusFailed:
+			err = l.writePlanFailed(ctx, r, res, o)
+		case terragrunt.StatusEarlyExit:
+			err = l.writeSkipped(ctx, r.n, res)
+		case terragrunt.StatusNotRun, terragrunt.StatusUnknown, terragrunt.StatusCancelled:
+			fallthrough
+		default:
+			l.results = append(l.results, resultOf(res, r.n))
+		}
+		if err != nil {
+			return err
+		}
+		r.failed = r.failed || !slices.Contains(whole, res.Status)
+	}
+	return nil
+}
+
+// errNoSavedPlan is returned, wrapped, for a unit Terragrunt says planned
+// whose plan it saved none of.
+var errNoSavedPlan = errors.New("terragrunt reported it planned, and saved no plan")
+
+func (l *life) writePlanned(ctx context.Context, r *round, res terragrunt.Result) error {
+	f, ok := r.facts[res.Unit]
+	if !ok {
+		return fmt.Errorf("%s: %w", res.Unit, errNoSavedPlan)
+	}
+	ev := seam.UnitPlanned{Unit: res.Unit, Round: r.n, Changes: f.Changes, Duration: duration(res)}
+	if w, ok := r.waits[res.Unit]; ok {
+		ev.Wait = &w
+		r.flags = append(r.flags, seam.Flag{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: res.Unit, Wait: &w})
+	}
+	if m, ok := r.mocked[res.Unit]; ok {
+		ev.Mocks = &m
+		r.flags = append(r.flags, seam.Flag{Level: seam.FlagLevelNote, Kind: seam.FlagKindMocked, Unit: res.Unit, Mocks: &m})
+		l.results = append(l.results, seam.Result{Unit: res.Unit, Outcome: seam.OutcomeNotReached, Round: r.n, Mocks: &m})
+	}
+	if !f.HasChanges() && ev.Wait == nil && ev.Mocks == nil {
+		l.unchanged[res.Unit] = true
+	} else {
+		delete(l.unchanged, res.Unit)
+	}
+	return l.write(ctx, ev)
+}
+
+func (l *life) writePlanFailed(ctx context.Context, r *round, res terragrunt.Result, o terragrunt.Outcome) error {
+	failure := seam.Failure{Diagnostic: diagnosticOf(res, o)}
+	r.flags = append(r.flags, seam.Flag{Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: res.Unit, Diagnostic: failure.Diagnostic})
+	result := resultOf(res, r.n)
+	result.Failure = failure
+	l.results = append(l.results, result)
+	return l.write(ctx, seam.UnitFailed{Unit: res.Unit, Phase: seam.PhasePlan, Round: r.n, Duration: duration(res), Failure: failure})
+}
+
+// writeSkipped writes a unit that didn't run because the unit it waited on
+// stopped (4.6.2).
+func (l *life) writeSkipped(ctx context.Context, n int, res terragrunt.Result) error {
+	l.results = append(l.results, resultOf(res, n))
+	return l.write(ctx, seam.UnitSkipped{Unit: res.Unit, Round: n, Needs: res.Ancestor})
+}
+
+// summary is round r's summary (7.2): its plans' changes and flags, with
+// the units that wait, those mocked and those that failed flagged, and the
+// units left out. A round with nothing to apply has no expiry.
+func (l *life) summary(r *round) seam.Summary {
+	var planned []plan.Unit
+	for _, u := range r.units {
+		if f, ok := r.facts[u.Path]; ok {
+			planned = append(planned, f)
+		}
+	}
+	s := plan.Summarize(l.st.Verb, planned)
+	s.Round, s.Rounds, s.PlannedAt, s.Needs = r.n, l.rounds, r.plannedAt, r.need
+	if len(r.applies) > 0 && !r.failed {
+		s.ExpiresAt = r.expiresAt
+	}
+	s.Flags = append(s.Flags, r.flags...)
+	seam.SortFlags(s.Flags)
+	s.Excluded = slices.Clone(r.excluded)
+	return s
+}
+
+func excludedOf(res terragrunt.Result) seam.UnitExcluded {
+	reason := string(res.Reason)
+	if reason == "" {
+		reason = string(res.Status)
+	}
+	return seam.UnitExcluded{Unit: res.Unit, Reason: reason}
+}
+
+// diagnosticOf is a failed unit's diagnostic: its own words, verbatim, or
+// where it has none, what Terragrunt said of the run's failure.
+func diagnosticOf(res terragrunt.Result, o terragrunt.Outcome) []string {
+	if len(res.Diagnostic) > 0 || o.Said == "" {
+		return slices.Clone(res.Diagnostic)
+	}
+	return strings.Split(o.Said, "\n")
+}
+
+func byUnit(results []terragrunt.Result) map[unit.Path]terragrunt.Result {
+	m := make(map[unit.Path]terragrunt.Result, len(results))
+	for _, r := range results {
+		m[r.Unit] = r
+	}
+	return m
+}
+
+// duration is how long a unit's run took, as Terragrunt's report says.
+func duration(r terragrunt.Result) time.Duration {
+	if r.Started.IsZero() || r.Ended.Before(r.Started) {
+		return 0
+	}
+	return min(r.Ended.Sub(r.Started), seam.MaxDuration)
+}

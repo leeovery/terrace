@@ -35,12 +35,21 @@ func (f Flag) clone() Flag {
 		w := f.Wait.clone()
 		f.Wait = &w
 	}
+	f.Mocks = f.Mocks.clone()
 	return f
 }
 
 func (w Wait) clone() Wait {
 	w.From = slices.Clone(w.From)
 	return w
+}
+
+// clone is m with slices of its own; nil stays nil.
+func (m *Mocks) clone() *Mocks {
+	if m == nil {
+		return nil
+	}
+	return &Mocks{Units: slices.Clone(m.Units), Folders: slices.Clone(m.Folders)}
 }
 
 func (u UnitChanges) clone() UnitChanges {
@@ -61,6 +70,7 @@ func (a Attribute) clone() Attribute {
 }
 
 func (r Result) clone() Result {
+	r.Mocks = r.Mocks.clone()
 	r.Failure = r.Failure.clone()
 	return r
 }

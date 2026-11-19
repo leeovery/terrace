@@ -332,7 +332,8 @@ func (l FlagLevel) MarshalText() ([]byte, error) { return marshal(l, FlagLevels(
 type FlagKind string
 
 // The kinds of flag. A destroy flag with a count folds that many destroys
-// into one (7.3.6).
+// into one (7.3.6). A mocked unit was planned against mock outputs from
+// outside the run, and never applies in it.
 const (
 	FlagKindReplace   FlagKind = "replace"
 	FlagKindDestroy   FlagKind = "destroy"
@@ -341,6 +342,7 @@ const (
 	FlagKindMove      FlagKind = "move"
 	FlagKindForget    FlagKind = "forget"
 	FlagKindNextRound FlagKind = "next_round"
+	FlagKindMocked    FlagKind = "mocked"
 	FlagKindError     FlagKind = "error"
 )
 
@@ -348,7 +350,7 @@ const (
 func FlagKinds() []FlagKind {
 	return []FlagKind{
 		FlagKindReplace, FlagKindDestroy, FlagKindImport, FlagKindDrift, FlagKindMove,
-		FlagKindForget, FlagKindNextRound, FlagKindError,
+		FlagKindForget, FlagKindNextRound, FlagKindMocked, FlagKindError,
 	}
 }
 

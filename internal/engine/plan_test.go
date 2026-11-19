@@ -1,0 +1,218 @@
+package engine_test
+
+import (
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/engine"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terragrunt"
+	"github.com/leeovery/terrace/internal/terragrunt/terragrunttest"
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+// 4.3.9, 4.7.8: a plan with no changes asks nothing, and closes planned with
+// no changes, every unit unchanged and no next step.
+func TestAPlanWithNoChangesClosesWithNoQuestionAndNoNext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: unchangedPlan(t), cache: unchangedPlan(t)}, Results: succeeded(database, cache)})
+
+		close := w.finish(w.start())
+
+		if close.End != seam.StateDone || close.Next != nil || !slices.Equal(close.Unchanged, []unit.Path{database, cache}) {
+			t.Errorf("the close = %s, next %+v, unchanged %v, want done with no next, both unchanged", close.End, close.Next, close.Unchanged)
+		}
+		if len(events[seam.ApprovalWaiting](w)) != 0 || w.roundsLeft() {
+			t.Errorf("the plan with no changes asked, or kept its plan files")
+		}
+		if s := w.state().Summary; !s.ExpiresAt.IsZero() {
+			t.Errorf("the summary of nothing to apply expires at %v, want never", s.ExpiresAt)
+		}
+	})
+}
+
+// 4.7.1, 4.7.3, 4.7.5, 4.7.8: a plan with changes offers to apply its own
+// saved plans, at the apply's level, whoever started it; taken, the offer
+// applies exactly those plans, with no second plan.
+func TestAPlansOfferTakenAppliesItsOwnPlans(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)})
+		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+		done := w.start()
+		settle(time.Second)
+		if st := w.state(); st.State != seam.StatePlanned || st.Needs != seam.NeedClick {
+			t.Fatalf("the plan with changes is %s needing %s, want its offer standing at the apply's click", st.State, st.Needs)
+		}
+
+		w.approve()
+		close := w.finish(done)
+
+		planned, applied := w.tg.Planned(), w.tg.Applied()
+		if len(planned) != 1 || len(applied) != 1 || applied[0].Plans != terragrunt.PlanDir(planned[0].Dir) || applied[0].Verb != config.VerbApply {
+			t.Fatalf("planned %d times, applied %+v, want the plan's own files applied", len(planned), applied)
+		}
+		if applied[0].Profile != applyProfile {
+			t.Errorf("the offer applied with profile %q, want the apply's %q", applied[0].Profile, applyProfile)
+		}
+		want := []seam.Step{{Kind: seam.StepKindShow, Command: "terrace show " + string(w.run.Code())}}
+		if close.End != seam.StateDone || !reflect.DeepEqual(close.Next, want) {
+			t.Errorf("the close = %s, next %+v, want done, its summary next", close.End, close.Next)
+		}
+	})
+}
+
+// 4.S11, 4.S12, 4.7.3, 4.7.4: a plan's offer asks at the apply's level: in
+// a tier that allows apply, nothing beyond taking it, and the plan's own
+// files apply with no further question; where a person approves, the
+// click, and the sign-in too for a plan that replaces a resource.
+func TestAPlansOfferAsksAtTheApplysLevel(t *testing.T) {
+	tests := []struct {
+		name   string
+		level  config.Level
+		change resourceChange
+		want   seam.Need
+	}{
+		{"a tier that allows apply", config.LevelAllow, modify("aws_db_instance.main"), seam.NeedNone},
+		{"a tier where a person approves", config.LevelHuman, modify("aws_db_instance.main"), seam.NeedClick},
+		{"a replacement where a person approves", config.LevelHuman, replace("aws_db_instance.main"), seam.NeedClickAndSignin},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)}, signInSetUp, func(ev *seam.RunStarted, spec *engine.Spec) {
+					ev.Levels.Apply, spec.Apply.Level = tt.level, tt.level
+				})
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{tt.change})}, Results: succeeded(database)})
+				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+				done := w.start()
+				settle(time.Second)
+				if st := w.state(); st.State != seam.StatePlanned || st.Needs != tt.want {
+					t.Fatalf("the offer is %s needing %s, want planned needing %s", st.State, st.Needs, tt.want)
+				}
+
+				w.approve()
+				if tt.want == seam.NeedClickAndSignin {
+					if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				close := w.finish(done)
+
+				if len(w.tg.Planned()) != 1 || len(w.tg.Applied()) != 1 || len(events[seam.ApprovalWaiting](w)) != 1 || close.End != seam.StateDone {
+					t.Errorf("planned %d times, applied %d, asked %d, closing %s, want the offer's plan applied with no second question",
+						len(w.tg.Planned()), len(w.tg.Applied()), len(events[seam.ApprovalWaiting](w)), close.End)
+				}
+			})
+		})
+	}
+}
+
+// 4.S13, 4.7.6: an offer left standing is withdrawn once its plan expires,
+// and next is to plan again.
+func TestAPlansOfferIsWithdrawnWhenItsPlanExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)}, withFlags(seam.Flags{WithDeps: true}))
+		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
+
+		close := w.finish(w.start())
+
+		want := []seam.Step{{Kind: seam.StepKindPlan, Command: "terrace plan acme-prod/production --with-deps"}}
+		if close.End != seam.StateExpired || !reflect.DeepEqual(close.Next, want) || w.roundsLeft() {
+			t.Errorf("the close = %s, next %+v, plan files kept: %t, want expired, the plan again, files gone", close.End, close.Next, w.roundsLeft())
+		}
+	})
+}
+
+// Decision 52: a cancel while Terragrunt plans interrupts it, through the
+// plan's context, and the run closes cancelled.
+func TestACancelDuringAPlanInterruptsItAndClosesCancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+		hold := make(chan struct{})
+		w.tg.QueuePlan(terragrunttest.Run{Hold: hold, Results: []terragrunt.Result{{Unit: database, Status: terragrunt.StatusCancelled}}})
+		done := w.start()
+		settle(time.Second)
+		if got := w.state().State; got != seam.StatePlanning {
+			t.Fatalf("the run is %s, want planning", got)
+		}
+
+		cancelRun(t, w)
+		close := w.finish(done)
+
+		if close.End != seam.StateCancelled || len(events[seam.Summary](w)) != 0 {
+			t.Errorf("the close = %s after a summary: %t, want cancelled, with no summary", close.End, len(events[seam.Summary](w)) != 0)
+		}
+	})
+}
+
+// A plan that fails beyond what its units report fails the run, asking
+// nothing, and is Run's error.
+func TestAPlanFailingBeyondItsUnitsFailsTheRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})},
+			Results: succeeded(database),
+			Err:     errExit,
+		})
+
+		err := <-w.start()
+
+		if _, ok := errors.AsType[*terragrunt.Error](err); !ok {
+			t.Errorf("Run() error = %v, want Terragrunt's", err)
+		}
+		if st := w.state(); st.State != seam.StateFailed || len(events[seam.ApprovalWaiting](w)) != 0 {
+			t.Errorf("the run is %s, asked: %t, want failed, asking nothing", st.State, len(events[seam.ApprovalWaiting](w)) != 0)
+		}
+	})
+}
+
+// 4.6.1, 7.3.5: a unit whose plan fails shows OpenTofu's diagnostic
+// verbatim, flagged as an error in the summary, and the run closes failed,
+// asking nothing and applying nothing.
+func TestAFailedPlanClosesTheRunFailedWithItsDiagnostic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(service, database), tgUnit(cache)})
+		diag := []string{"╷", "│ Error: Unsupported argument", "╵"}
+		var said []terragrunt.Event
+		for _, line := range diag {
+			said = append(said, tofuErr(database, "plan", line))
+		}
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events: said,
+			Plans:  plans{cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")})},
+			Results: []terragrunt.Result{
+				{Unit: database, Status: terragrunt.StatusFailed},
+				{Unit: service, Status: terragrunt.StatusEarlyExit, Reason: terragrunt.ReasonAncestorError, Ancestor: database},
+				{Unit: cache, Status: terragrunt.StatusSucceeded},
+			},
+		})
+
+		close := w.finish(w.start())
+
+		failed := events[seam.UnitFailed](w)
+		if len(failed) != 1 || failed[0].Phase != seam.PhasePlan || !slices.Equal(failed[0].Diagnostic, diag) {
+			t.Errorf("the failures = %+v, want api/database's plan with its diagnostic verbatim", failed)
+		}
+		summary := w.state().Summary
+		if !hasFlag(summary.Flags, seam.Flag{Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: database, Diagnostic: diag}) {
+			t.Errorf("the summary's flags = %+v, want api/database's error", summary.Flags)
+		}
+		if !summary.ExpiresAt.IsZero() {
+			t.Errorf("the failed plan's summary expires at %v, want never: api/cache's change never applies", summary.ExpiresAt)
+		}
+		if r := resultFor(t, close, service); r.Outcome != seam.OutcomeSkipped || r.Needs != database {
+			t.Errorf("api/service's result = %+v, want skipped, needing api/database", r)
+		}
+		if close.End != seam.StateFailed || len(events[seam.ApprovalWaiting](w)) != 0 || len(w.tg.Applied()) != 0 {
+			t.Errorf("the close = %s, asked or applied after a failed plan, want failed with neither", close.End)
+		}
+	})
+}

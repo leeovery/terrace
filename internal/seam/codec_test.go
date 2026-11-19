@@ -66,6 +66,9 @@ func sampleEntries() []seam.Entry {
 	}
 	deletes := []seam.Deletion{{Unit: path("acme-prod/production/api/database"), Change: replaceDatabase()}}
 	waits := seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{path("acme-prod/production/data/stream")}}
+	mocks := func() *seam.Mocks {
+		return &seam.Mocks{Units: []unit.Path{path("acme-prod/production/data/stream")}, Folders: []string{"/home/acme/shared/vpc"}}
+	}
 	return []seam.Entry{
 		{Time: at(0), Event: seam.RunStarted{
 			Code:   "k7f2",
@@ -93,6 +96,7 @@ func sampleEntries() []seam.Entry {
 			Changes:  []seam.Change{replaceDatabase(), moveRole()},
 			Duration: 4100 * time.Millisecond,
 			Wait:     &waits,
+			Mocks:    mocks(),
 		}},
 		{Time: at(3), Event: seam.UnitApplied{
 			Unit:     path("acme-prod/production/api/database"),
@@ -135,6 +139,7 @@ func sampleEntries() []seam.Entry {
 					Unit: path("acme-prod/production/iam"), From: "aws_iam_role.readonly",
 				},
 				{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: path("acme-prod/production/data/etl"), Wait: &waits},
+				{Level: seam.FlagLevelNote, Kind: seam.FlagKindMocked, Unit: path("acme-prod/production/data/etl"), Mocks: mocks()},
 				{Level: seam.FlagLevelAmber, Kind: seam.FlagKindDestroy, Count: 212},
 				{
 					Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: path("acme-prod/production/ops/alarms"),
@@ -188,7 +193,7 @@ func sampleEntries() []seam.Entry {
 				{
 					Unit: path("acme-prod/production/api/database"), Outcome: seam.OutcomeFailed, Round: 1,
 					Duration: 65 * time.Second, Applied: 3, Planned: 4, Needs: path("acme-prod/production/platform/vpc"),
-					Unreached: seam.StateCancelled, Failure: failure,
+					Unreached: seam.StateCancelled, Mocks: mocks(), Failure: failure,
 				},
 			},
 			Totals:       seam.Totals{Add: 15, Change: 20, Replace: 1, Destroy: 2, Import: 1, Move: 1, Forget: 1},

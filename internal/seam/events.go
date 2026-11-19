@@ -57,6 +57,9 @@ type UnitPlanned struct {
 	// Wait is why the unit waits for the next round, nil where it doesn't:
 	// planned against mock outputs, and from which units.
 	Wait *Wait `json:"wait,omitempty"`
+	// Mocks are the mock outputs from outside the run the plan read, nil
+	// where it read none: such a plan never applies.
+	Mocks *Mocks `json:"mocks,omitempty"`
 }
 
 // Totals count the plan's changes by kind.
@@ -75,7 +78,10 @@ type UnitFailed struct {
 	Unit  unit.Path `json:"unit"`
 	Phase Phase     `json:"phase"`
 	Round int       `json:"round"`
-	// Applied is how many changes applied, of the Planned.
+	// Applied is how many changes applied, of the Planned, as OpenTofu's own
+	// lines of each resource it finished say, and NotApplied the changes
+	// they say didn't. Those the lines can't say either way, as a move's,
+	// are neither: Applied and NotApplied may count fewer than Planned.
 	Applied  int           `json:"applied"`
 	Planned  int           `json:"planned"`
 	Duration time.Duration `json:"duration"`

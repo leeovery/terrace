@@ -194,6 +194,9 @@ type Flag struct {
 	From string `json:"from,omitempty"`
 	// Wait is why a unit waits for the next round.
 	Wait *Wait `json:"wait,omitempty"`
+	// Mocks are the mock outputs from outside the run a mocked unit's plan
+	// read.
+	Mocks *Mocks `json:"mocks,omitempty"`
 	// Count is how many changes a folded flag stands for, 0 for a flag of
 	// one (7.3.6).
 	Count int `json:"count,omitzero"`
@@ -231,6 +234,16 @@ type UnitWait struct {
 	Wait
 }
 
+// Mocks are the dependencies outside a run whose mock outputs a unit's plan
+// read: units of the repo the run doesn't take, and folders outside the
+// root, as Terragrunt names them. No round of the run can replace them with
+// real outputs, so the plan never applies, and the unit never waits for a
+// round.
+type Mocks struct {
+	Units   []unit.Path `json:"units,omitempty"`
+	Folders []string    `json:"folders,omitempty"`
+}
+
 // Failure is what a unit's failed apply left (4.6.4): the changes that didn't
 // apply, the resources that stand as they were, and the tools' diagnostic,
 // verbatim, a line to an entry.
@@ -247,7 +260,8 @@ type Result struct {
 	// Round is the round the unit's part was in, or would have been.
 	Round    int           `json:"round"`
 	Duration time.Duration `json:"duration,omitzero"`
-	// Applied is how many changes applied, of the Planned.
+	// Applied is how many changes applied, of the Planned, as UnitFailed
+	// counts them.
 	Applied int `json:"applied"`
 	Planned int `json:"planned"`
 	// Needs is the failed unit that kept a skipped unit from running.
@@ -255,6 +269,9 @@ type Result struct {
 	// Unreached is why a unit wasn't reached: how the run ended before its
 	// round, failed, cancelled, rejected or expired (4.6.4, 4.8.4).
 	Unreached State `json:"unreached,omitzero"`
+	// Mocks are what kept a unit not reached from applying in any round:
+	// the mock outputs from outside the run its plan read.
+	Mocks *Mocks `json:"mocks,omitempty"`
 	Failure
 }
 
