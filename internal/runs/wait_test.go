@@ -177,8 +177,8 @@ func TestWaitReturnsARunEndedByAnAnswerWithItsClose(t *testing.T) {
 	})
 }
 
-// A run ended whose process never closes it, as one gone since, returns
-// once the grace for its close has passed, as it stands.
+// A run ended whose process, alive, never closes it returns once the grace
+// for its close has passed, as it stands.
 func TestWaitReturnsARunNeverClosedAfterItsGrace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := waiting(t, openStore(t, &clock{now: epoch}), config.VerbApply, seam.NeedClick)
@@ -194,6 +194,34 @@ func TestWaitReturnsARunNeverClosedAfterItsGrace(t *testing.T) {
 		}
 		if waited := time.Since(begun); waited < 5*time.Second || waited > 6*time.Second {
 			t.Errorf("Wait() waited %v for the close, want 5s", waited)
+		}
+	})
+}
+
+// 4.6.6: a run ended whose process has gone without closing it is closed as
+// it ended, so wait returns at once with its close.
+func TestWaitReturnsARunEndedWhoseProcessWentClosedAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, lease, err := openStore(t, &clock{now: epoch}).Start(t.Context(), started(config.VerbApply), record.Facts{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		appendAll(t, run, planned(seam.NeedClick), asks(seam.NeedClick))
+		if _, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
+		begun := time.Now()
+
+		st, err := runs.Wait(t.Context(), run)
+
+		if err != nil || st.State != seam.StateRejected || st.Finished == nil || st.Finished.End != seam.StateRejected {
+			t.Errorf("Wait() = %s, closed %+v, %v; want rejected, with its close", st.State, st.Finished, err)
+		}
+		if waited := time.Since(begun); waited != 0 {
+			t.Errorf("Wait() waited %v, want none", waited)
 		}
 	})
 }

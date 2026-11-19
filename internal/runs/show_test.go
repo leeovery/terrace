@@ -66,13 +66,17 @@ func TestFindUnitTakesAPathOrAName(t *testing.T) {
 	}
 }
 
-// clashing is a run under the root whose unit s/s/t is named s/t, the path
-// of its other unit, named t; each changes terraform_data.x.
-func clashing(t *testing.T) (*record.Run, record.RunState) {
+// clashing are units of which s/s/t is named s/t, the path of the other,
+// named t.
+var clashing = []seam.Unit{{Path: path("s/s/t"), Name: "s/t"}, {Path: path("s/t"), Name: "t"}}
+
+// changingX is a run under the root of units, each changing
+// terraform_data.x.
+func changingX(t *testing.T, units ...seam.Unit) (*record.Run, record.RunState) {
 	t.Helper()
 	ev := started(config.VerbPlan)
 	ev.Target = unit.Root()
-	ev.Units = []seam.Unit{{Path: path("s/s/t"), Name: "s/t"}, {Path: path("s/t"), Name: "t"}}
+	ev.Units = units
 	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClick}
 	for _, u := range ev.Units {
 		sum.Units = append(sum.Units, seam.UnitChanges{Unit: u.Path, Changes: []seam.Change{{Kind: seam.ChangeKindAdd, Address: "terraform_data.x"}}})
@@ -88,13 +92,14 @@ func clashing(t *testing.T) (*record.Run, record.RunState) {
 // 7.6.7: a path names its unit before a name does, where one unit's name
 // is another's path.
 func TestFindUnitTakesAPathBeforeAName(t *testing.T) {
-	_, st := clashing(t)
+	_, st := changingX(t, clashing...)
 	tests := []struct {
 		arg  string
 		want unit.Path
 	}{
 		{"s/t", path("s/t")},
 		{"s/s/t", path("s/s/t")},
+		{"./s/t", path("s/t")},
 		{"t", path("s/t")},
 	}
 	for _, tt := range tests {
@@ -106,19 +111,44 @@ func TestFindUnitTakesAPathBeforeAName(t *testing.T) {
 	}
 }
 
-// 7.S8: an address in several units names each unit by what finds it: its
-// name, or its path where its name is another unit's path.
+// 7.S8: an address in several units names each unit by what finds it as a
+// command's argument: its name, or its path where its name is another
+// unit's path or reads as a flag, a path that reads as one written from
+// "./".
 func TestAnAmbiguousAddressNamesEachUnitByWhatFindsIt(t *testing.T) {
-	run, st := clashing(t)
-
-	_, err := runs.FindResource(run, st, unit.Path{}, "terraform_data.x")
-
-	ambiguous, ok := errors.AsType[*runs.AmbiguousError](err)
-	if !ok || len(ambiguous.Units) != 2 {
-		t.Fatalf("FindResource() error = %v, want an *AmbiguousError of 2 units", err)
+	tests := []struct {
+		name  string
+		units []seam.Unit
+		want  []string
+	}{
+		{"a name that's another's path", clashing, []string{"s/s/t", "t"}},
+		{"names that read as flags", []seam.Unit{
+			{Path: path("-blue"), Name: "-blue"},
+			{Path: path("acme-prod/-green"), Name: "-green"},
+			{Path: path("acme-prod/red"), Name: "red"},
+		}, []string{"./-blue", "acme-prod/-green", "red"}},
 	}
-	if got := []string{ambiguous.Units[0].Arg, ambiguous.Units[1].Arg}; !slices.Equal(got, []string{"s/s/t", "t"}) {
-		t.Errorf("the units are named %q, want s/s/t by its path and s/t by its name", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run, st := changingX(t, tt.units...)
+
+			_, err := runs.FindResource(run, st, unit.Path{}, "terraform_data.x")
+
+			ambiguous, ok := errors.AsType[*runs.AmbiguousError](err)
+			if !ok || len(ambiguous.Units) != len(tt.units) {
+				t.Fatalf("FindResource() error = %v, want an *AmbiguousError of %d units", err, len(tt.units))
+			}
+			var got []string
+			for _, u := range ambiguous.Units {
+				got = append(got, u.Arg)
+				if found, _ := runs.FindUnit(st, u.Arg); found.Path != u.Path {
+					t.Errorf("FindUnit(%q) = %s, want %s, the unit it names", u.Arg, found.Path, u.Path)
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("the units are named %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

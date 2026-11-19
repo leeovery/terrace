@@ -94,6 +94,47 @@ func TestShowGivesWhatItCanReadOfARecord(t *testing.T) {
 	}
 }
 
+// 10.3.5: show of a unit or a resource of such a record refuses it as
+// the record's being unreadable, exiting 1, as a run whose units it can't
+// read has none to look in.
+func TestShowOfAUnitRefusesARecordItCantRead(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"a unit", []string{database.String()}},
+		{"an address", []string{"aws_db_instance.main"}},
+		{"a unit's address", []string{database.String(), "aws_db_instance.main"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			run := noStart(t, w.start(started(config.VerbApply)))
+			args := append([]string{"show", "k7f2"}, tt.args...)
+
+			code, stdout, _ := w.terrace(append(args, "--json")...)
+			plainCode, _, stderr := w.terrace(args...)
+
+			var got struct {
+				Error struct {
+					Kind    errkind.Kind `json:"kind"`
+					Message string       `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("terrace %v --json printed %q: %v", args, stdout, err)
+			}
+			want := fmt.Sprintf("run k7f2's record in %s can't be read: a later terrace most likely wrote it", run.Dir())
+			if code != 1 || got.Error.Kind != errkind.KindVersion || got.Error.Message != want {
+				t.Errorf("terrace %v --json = %d, %+v; want 1, version, %q", args, code, got.Error, want)
+			}
+			if plainCode != 1 || stderr != "terrace: "+want+"\n" {
+				t.Errorf("terrace %v = %d, %q; want 1 and the same words", args, plainCode, stderr)
+			}
+		})
+	}
+}
+
 // Every write to such a record is refused alike: a note, as the record's
 // being unreadable, exiting 1.
 func TestNoteRefusesARecordItCantRead(t *testing.T) {

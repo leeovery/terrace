@@ -137,14 +137,6 @@ func (notARunError) Kind() errkind.Kind { return errkind.KindUsage }
 // *terragrunt.ChangedUnitsError; or a *record.OverlapError. Where Input
 // fails, its error is the run's, and the run gets no code.
 func (s Starter) Start(ctx context.Context, in Input) (Started, error) {
-	started, err := s.start(ctx, in)
-	if err != nil {
-		return Started{}, fmt.Errorf("start %s %s: %w", in.Verb, in.Target, err)
-	}
-	return started, nil
-}
-
-func (s Starter) start(ctx context.Context, in Input) (Started, error) {
 	if err := ensureRun(in.Verb); err != nil {
 		return Started{}, err
 	}

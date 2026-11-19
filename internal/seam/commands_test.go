@@ -1,6 +1,7 @@
 package seam_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -37,5 +38,43 @@ func TestRunCommandTakesEachFlag(t *testing.T) {
 	got := seam.RunCommand(config.VerbDestroy, "acme-staging", seam.Flags{Local: true})
 	if want := "terrace destroy acme-staging --local"; got != want {
 		t.Errorf("RunCommand() = %q, want %q", got, want)
+	}
+}
+
+// 4.9.1, 4.6.5, 4.8.4: each end but done has its next steps: a failure, its
+// log and the run again; a cancel, what applied and the run again; a
+// reject, the run again; an expiry, the run again, or of a plan whose offer
+// wasn't taken, the plan again. An end not reached, or done, has none here.
+func TestEndKinds(t *testing.T) {
+	tests := []struct {
+		end   seam.State
+		rerun config.Verb
+		want  []seam.StepKind
+	}{
+		{seam.StateFailed, config.VerbApply, []seam.StepKind{seam.StepKindLog, seam.StepKindAgain}},
+		{seam.StateCancelled, config.VerbDestroy, []seam.StepKind{seam.StepKindShow, seam.StepKindAgain}},
+		{seam.StateRejected, config.VerbApply, []seam.StepKind{seam.StepKindAgain}},
+		{seam.StateExpired, config.VerbApply, []seam.StepKind{seam.StepKindAgain}},
+		{seam.StateExpired, config.VerbPlan, []seam.StepKind{seam.StepKindPlan}},
+		{seam.StateDone, config.VerbApply, nil},
+		{seam.StateWaiting, config.VerbApply, nil},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.end)+" "+string(tt.rerun), func(t *testing.T) {
+			if got := seam.EndKinds(tt.end, tt.rerun); !slices.Equal(got, tt.want) {
+				t.Errorf("EndKinds(%s, %s) = %v, want %v", tt.end, tt.rerun, got, tt.want)
+			}
+		})
+	}
+}
+
+// A path that reads as a flag is written from "./", and any other as it is.
+func TestPathArg(t *testing.T) {
+	for path, want := range map[string]string{"-blue": "./-blue", "acme-prod/-blue": "acme-prod/-blue", ".": "."} {
+		t.Run(path, func(t *testing.T) {
+			if got := seam.PathArg(path); got != want {
+				t.Errorf("PathArg(%q) = %q, want %q", path, got, want)
+			}
+		})
 	}
 }

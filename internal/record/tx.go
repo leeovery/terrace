@@ -259,24 +259,34 @@ func (t *tx) expire(after *aftermath, now time.Time) error {
 	return after.take(err)
 }
 
-// closeIfDead closes the live run as failed where its process has gone,
-// though a cancel had landed, as goneClose says. A lease that can't be
-// probed is taken as held, so nothing is closed.
+// closeIfDead closes the run where its process has gone without closing
+// it, as goneFinish says. A lease that can't be probed is taken as held, so
+// nothing is closed.
 func (t *tx) closeIfDead(now time.Time) error {
 	st := t.v.st
-	if !st.Live() {
+	if !st.Live() && !st.unclosed() {
 		return nil
 	}
 	if gone, _ := t.run.gone(st); !gone {
 		return nil
 	}
-	_, err := t.record(seam.RunFinished{
-		End:          seam.StateFailed,
-		Round:        st.Round,
-		Rounds:       st.Rounds,
-		Duration:     min(max(now.Sub(st.StartedAt), 0), seam.MaxDuration),
-		Next:         seam.Steps(st.Rerun(), seam.FailedKinds()...),
-		StoppedWhile: st.doing(),
-	}, now)
+	_, err := t.record(st.goneFinish(now), now)
 	return err
+}
+
+// goneFinish is the record's close at now of the run in s, whose process
+// has gone without closing it (4.6.6): a live run failed, saying what it
+// was doing, though a cancel had landed, as goneClose says; a run that
+// ended as it asked, by an answer, an expiry or a cancel, as it ended then.
+// Either way its next steps are its end's, of the run as it runs again.
+func (s RunState) goneFinish(now time.Time) seam.RunFinished {
+	close := seam.RunFinished{End: seam.StateFailed, Round: s.Round, Rounds: s.Rounds, StoppedWhile: s.doing()}
+	until := now
+	if s.State.Ended() {
+		close.End, close.StoppedWhile, until = s.State, "", s.EndedAt
+	}
+	close.Duration = min(max(until.Sub(s.StartedAt), 0), seam.MaxDuration)
+	rerun := s.Rerun()
+	close.Next = seam.Steps(rerun, seam.EndKinds(close.End, rerun.Verb)...)
+	return close
 }

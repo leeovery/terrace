@@ -5,15 +5,19 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/hashicorp/hcl/v2"
+
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/hcldiag"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
@@ -74,10 +78,18 @@ func TestARefusalExitsByItsKind(t *testing.T) {
 	}
 }
 
-// The CLI words each refusal from its facts, with nothing of the start's
-// own wrapping (3.3.1).
+// The CLI words each refusal from its facts (3.3.1). One no case words
+// gives the words of the first error in its chain that knows its kind, as
+// HCL's own diagnostics, with nothing wrapped round them; an error that
+// knows none gives all its words.
 func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 	prod := cloud.ProfileCredentials("acme-prod")
+	diags := hcl.Diagnostics{{
+		Severity: hcl.DiagError,
+		Summary:  "Unsupported argument",
+		Detail:   `An argument named "tire" is not expected here.`,
+		Subject:  &hcl.Range{Filename: root + "/terrace.hcl", Start: hcl.Pos{Line: 3, Column: 3}, End: hcl.Pos{Line: 3, Column: 7}},
+	}}
 	tests := []struct {
 		name string
 		err  error
@@ -104,11 +116,48 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			"the run's log couldn't be read whole as Terragrunt wrote it, running run --all apply in " + root + ", so what it says of its units may be short: follow: " + runner.ErrFollowFailed.Error()},
 		{"a run's folder failing", &terragrunt.FolderError{Err: errors.New("open /state/k7f2/log: permission denied")},
 			"the run's folder in terrace's state folder, or a file in it, failed: open /state/k7f2/log: permission denied"},
+		{"a target outside the repo", &repo.TargetError{Target: "../elsewhere", Root: root, Err: repo.ErrOutsideRoot},
+			"../elsewhere is outside the repo at " + root},
+		{"a target that isn't a folder", &repo.TargetError{Target: "acme-prod/README.md", Root: root, Err: repo.ErrNotFolder},
+			"acme-prod/README.md isn't a folder"},
+		{"a target that isn't there", &repo.TargetError{Target: "acme-prod/nowhere", Root: root, Err: repo.ErrNotFound},
+			"acme-prod/nowhere isn't there"},
+		{"a target that can't be read", &repo.TargetError{Target: "acme-prod/secret", Root: root, Err: fmt.Errorf("%w: %w", repo.ErrUnreadable, fs.ErrPermission)},
+			"acme-prod/secret can't be read: permission denied"},
+		{"a target under another terrace.hcl", &repo.BoundaryError{Target: "acme-prod/nested", Root: root, Other: root + "/acme-prod/nested/terrace.hcl", Err: repo.ErrOtherConfig},
+			"acme-prod/nested isn't in the repo at " + root + ": it's under another terrace.hcl, " + root + "/acme-prod/nested/terrace.hcl"},
+		{"a target in another work tree", &repo.BoundaryError{Target: "vendor/modules", Root: root, Other: root + "/vendor/modules", Err: repo.ErrOtherWorkTree},
+			"vendor/modules isn't in the repo at " + root + ": it's in another git work tree, at " + root + "/vendor/modules"},
+		{"a target in no work tree", &repo.BoundaryError{Target: "unpacked", Root: root, Err: repo.ErrOtherWorkTree},
+			"unpacked isn't in the repo at " + root + ": it's in another git work tree"},
+		{"a target git can't place", &repo.BoundaryError{Target: ".git/hooks", Root: root,
+			Err: fmt.Errorf("%w: %w", repo.ErrNoWorkTree, errors.New("fatal: this operation must be run in a work tree"))},
+			".git/hooks isn't in the repo at " + root + ": it's in no git work tree git can read: fatal: this operation must be run in a work tree"},
+		{"a terrace.hcl below another", &repo.NestedConfigError{Inner: root + "/acme-prod/terrace.hcl", Outer: root + "/terrace.hcl"},
+			root + "/acme-prod/terrace.hcl sits below " + root + "/terrace.hcl in one git work tree, so which of the two sets this repo's rules isn't clear"},
+		{"plan arguments that change what terrace reads", &terragrunt.PlanArgsError{Args: []string{"-out", "tfplan", "-json"}},
+			"the tiers' plan_args give the plan -out tfplan -json, which changes what terrace reads of it"},
+		{"a destroy narrowed by its plan arguments", &terragrunt.NarrowedDestroyError{Args: []string{"-target=aws_instance.web"}},
+			"the tiers' plan_args narrow the destroy's plan with -target=aws_instance.web, and Terragrunt's destroy, which runs with no plan, wouldn't narrow the same way"},
+		{"units found as well", &terragrunt.ChangedUnitsError{Added: []unit.Path{vpc, database, path("acme-prod/production/api/service"), path("acme-prod/production/web")}},
+			"under the run's own environment, Terragrunt finds other units than its tiers were settled on: it finds " +
+				vpc.String() + ", " + database.String() + ", acme-prod/production/api/service, and 1 more as well"},
+		{"units found and gone", &terragrunt.ChangedUnitsError{Added: []unit.Path{vpc}, Gone: []unit.Path{database}},
+			"under the run's own environment, Terragrunt finds other units than its tiers were settled on: it finds " +
+				vpc.String() + " as well, and it no longer finds " + database.String()},
+		{"a unit outside the repo", &terragrunt.OutsideError{Unit: "../shared/vpc"},
+			"Terragrunt lists a unit outside the repo's root: ../shared/vpc"},
+		{"a unit named as the root's", &terragrunt.NamedAlikeError{Unit: path("infra")},
+			"the root's own unit and infra have one name in Terragrunt's report, so none of its rows can say which of the two it's about"},
+		{"HCL's own words", fmt.Errorf("read the config: %w", &hcldiag.Error{Diagnostics: diags}),
+			diags.Error()},
+		{"an error that knows no kind", fmt.Errorf("run k7f2: detach its process: %w", errors.New("fork failed")),
+			"run k7f2: detach its process: fork failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newWorld(t)
-			w.launcher.err = fmt.Errorf("start apply acme-prod: %w", tt.err)
+			w.launcher.err = tt.err
 
 			_, _, stderr := w.terrace("apply", "acme-prod")
 

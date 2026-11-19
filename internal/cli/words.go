@@ -87,66 +87,170 @@ func line(st record.RunState) string {
 }
 
 // message words err for the person and the agent alike, its times in
-// zone. HCL's own diagnostics reach them verbatim, as does an error no case
-// words.
+// zone. An error no case words gives the words of the first error in its
+// chain that knows its kind, so HCL's and Terragrunt's own reach them
+// verbatim, with nothing a package wrapped them in.
 func message(err error, zone *time.Location) string {
-	if e, ok := errors.AsType[*record.OverlapError](err); ok {
-		return overlap(e)
-	}
 	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
 		return notWaiting(e, zone)
 	}
-	if e, ok := errors.AsType[*record.UnreadableError](err); ok {
-		return fmt.Sprintf("run %s's record in %s can't be read: %s", e.Code, e.Dir, unreadableCause(e))
-	}
-	if e, ok := errors.AsType[*launch.RunError](err); ok {
-		if e.Started {
-			return fmt.Sprintf("run %s started, and goes on, but: %v", e.Run.Code, e.Err)
+	for _, word := range wordings {
+		if words, ok := word(err); ok {
+			return words
 		}
-		return fmt.Sprintf("run %s was recorded, but its process didn't start: %v", e.Run.Code, e.Err)
 	}
-	if e, ok := errors.AsType[*runs.AmbiguousError](err); ok {
-		return fmt.Sprintf("%s is in %d of run %s's units: name the unit before it", e.Address, len(e.Units), e.Code)
-	}
-	if e, ok := errors.AsType[*runs.NoSuchError](err); ok {
-		if e.Unit.IsZero() {
-			return fmt.Sprintf("%q is neither a unit of run %s nor a resource its plans change", e.Address, e.Code)
-		}
-		return fmt.Sprintf("run %s's plan of %s changes no resource %s", e.Code, e.Unit, e.Address)
-	}
-	if e, ok := errors.AsType[*config.NeverError](err); ok {
-		return never(e)
-	}
-	if e, ok := errors.AsType[*terragrunt.NoUnitsError](err); ok {
-		return noUnits(e)
-	}
-	if e, ok := errors.AsType[*cloud.AccountMismatchError](err); ok {
-		return accountMismatch(e)
-	}
-	if e, ok := errors.AsType[*terragrunt.VersionError](err); ok {
-		return toolVersion(e)
-	}
-	if e, ok := errors.AsType[*terragrunt.Error](err); ok && errors.Is(e, terragrunt.ErrLogReadShort) {
-		return fmt.Sprintf("the run's log couldn't be read whole as Terragrunt wrote it, running %s in %s, so what it says of its units may be short: %v",
-			strings.Join(e.Args, " "), e.Dir, e.Err)
-	}
-	if e, ok := errors.AsType[*terragrunt.FolderError](err); ok {
-		return fmt.Sprintf("the run's folder in terrace's state folder, or a file in it, failed: %v", e.Err)
-	}
-	if e, ok := errors.AsType[*config.NoAccountError](err); ok {
-		return fmt.Sprintf("%s checks each unit's account, and %s no guard file above %s: %s",
-			e.Verb, count(len(e.Units), "unit has", "units have"), pronoun(len(e.Units)), paths(e.Units))
-	}
-	if e, ok := errors.AsType[*config.ProfilesError](err); ok {
-		return profiles(e)
-	}
-	if e, ok := errors.AsType[*repo.NoRepoError](err); ok {
-		return fmt.Sprintf("%s is in no repo: there's no %s or git work tree at or above it", e.Dir, repo.ConfigFile)
-	}
-	if e, ok := errors.AsType[*cloud.SignedOutError](err); ok {
-		return signedOut(e)
+	if k, ok := errors.AsType[errkind.Kinded](err); ok {
+		return k.Error()
 	}
 	return err.Error()
+}
+
+// wording words the errors of one type, and gives false for any other.
+type wording func(err error) (string, bool)
+
+// as words the errors of type E with word.
+func as[E error](word func(E) string) wording {
+	return func(err error) (string, bool) {
+		e, ok := errors.AsType[E](err)
+		if !ok {
+			return "", false
+		}
+		return word(e), true
+	}
+}
+
+// wordings are the errors the CLI words from their facts, the first to take
+// an error wording it.
+var wordings = []wording{
+	as(overlap),
+	as(unreadable),
+	as(runFailed),
+	as(ambiguous),
+	as(noSuch),
+	as(never),
+	as(noUnits),
+	as(accountMismatch),
+	as(toolVersion),
+	logReadShort,
+	as(folderFailed),
+	as(noAccount),
+	as(profiles),
+	as(noRepo),
+	as(signedOut),
+	as(badTarget),
+	as(boundary),
+	as(nestedConfig),
+	as(planArgs),
+	as(narrowedDestroy),
+	as(changedUnits),
+	as(outside),
+	as(namedAlike),
+}
+
+func unreadable(e *record.UnreadableError) string {
+	return fmt.Sprintf("run %s's record in %s can't be read: %s", e.Code, e.Dir, unreadableCause(e))
+}
+
+func runFailed(e *launch.RunError) string {
+	if e.Started {
+		return fmt.Sprintf("run %s started, and goes on, but: %v", e.Run.Code, e.Err)
+	}
+	return fmt.Sprintf("run %s was recorded, but its process didn't start: %v", e.Run.Code, e.Err)
+}
+
+func ambiguous(e *runs.AmbiguousError) string {
+	return fmt.Sprintf("%s is in %d of run %s's units: name the unit before it", e.Address, len(e.Units), e.Code)
+}
+
+func noSuch(e *runs.NoSuchError) string {
+	if e.Unit.IsZero() {
+		return fmt.Sprintf("%q is neither a unit of run %s nor a resource its plans change", e.Address, e.Code)
+	}
+	return fmt.Sprintf("run %s's plan of %s changes no resource %s", e.Code, e.Unit, e.Address)
+}
+
+func logReadShort(err error) (string, bool) {
+	e, ok := errors.AsType[*terragrunt.Error](err)
+	if !ok || !errors.Is(e, terragrunt.ErrLogReadShort) {
+		return "", false
+	}
+	return fmt.Sprintf("the run's log couldn't be read whole as Terragrunt wrote it, running %s in %s, so what it says of its units may be short: %v",
+		strings.Join(e.Args, " "), e.Dir, e.Err), true
+}
+
+func folderFailed(e *terragrunt.FolderError) string {
+	return fmt.Sprintf("the run's folder in terrace's state folder, or a file in it, failed: %v", e.Err)
+}
+
+func noAccount(e *config.NoAccountError) string {
+	return fmt.Sprintf("%s checks each unit's account, and %s no guard file above %s: %s",
+		e.Verb, count(len(e.Units), "unit has", "units have"), pronoun(len(e.Units)), paths(e.Units))
+}
+
+func noRepo(e *repo.NoRepoError) string {
+	return fmt.Sprintf("%s is in no repo: there's no %s or git work tree at or above it", e.Dir, repo.ConfigFile)
+}
+
+// badTarget words a target that can't be run, as given.
+func badTarget(e *repo.TargetError) string {
+	switch {
+	case errors.Is(e.Err, repo.ErrOutsideRoot):
+		return fmt.Sprintf("%s is outside the repo at %s", e.Target, e.Root)
+	case errors.Is(e.Err, repo.ErrNotFolder):
+		return fmt.Sprintf("%s isn't a folder", e.Target)
+	case errors.Is(e.Err, repo.ErrNotFound):
+		return fmt.Sprintf("%s isn't there", e.Target)
+	}
+	return fmt.Sprintf("%s %v", e.Target, e.Err)
+}
+
+// boundary words a target across one of its repo's boundaries (2.1.7).
+func boundary(e *repo.BoundaryError) string {
+	away := fmt.Sprintf("%s isn't in the repo at %s", e.Target, e.Root)
+	switch {
+	case errors.Is(e.Err, repo.ErrOtherConfig):
+		return fmt.Sprintf("%s: it's under another %s, %s", away, repo.ConfigFile, e.Other)
+	case e.Other != "":
+		return fmt.Sprintf("%s: it's in another git work tree, at %s", away, e.Other)
+	}
+	return fmt.Sprintf("%s: it's %v", away, e.Err)
+}
+
+func nestedConfig(e *repo.NestedConfigError) string {
+	return fmt.Sprintf("%s sits below %s in one git work tree, so which of the two sets this repo's rules isn't clear", e.Inner, e.Outer)
+}
+
+// planArgs words plan arguments refused for changing what terrace reads of
+// a plan (4.3.13).
+func planArgs(e *terragrunt.PlanArgsError) string {
+	return fmt.Sprintf("the tiers' plan_args give the plan %s, which changes what terrace reads of it", strings.Join(e.Args, " "))
+}
+
+// narrowedDestroy words a destroy whose plan arguments narrow it (4.3.13).
+func narrowedDestroy(e *terragrunt.NarrowedDestroyError) string {
+	return fmt.Sprintf("the tiers' plan_args narrow the destroy's plan with %s, and Terragrunt's destroy, which runs with no plan, wouldn't narrow the same way",
+		strings.Join(e.Args, " "))
+}
+
+// changedUnits words units Terragrunt finds other than those the run's
+// tiers were settled on, once it looks under the run's own environment.
+func changedUnits(e *terragrunt.ChangedUnitsError) string {
+	var parts []string
+	if len(e.Added) > 0 {
+		parts = append(parts, "it finds "+paths(e.Added)+" as well")
+	}
+	if len(e.Gone) > 0 {
+		parts = append(parts, "it no longer finds "+paths(e.Gone))
+	}
+	return "under the run's own environment, Terragrunt finds other units than its tiers were settled on: " + strings.Join(parts, ", and ")
+}
+
+func outside(e *terragrunt.OutsideError) string {
+	return fmt.Sprintf("Terragrunt lists a unit outside the repo's root: %s", e.Unit)
+}
+
+func namedAlike(e *terragrunt.NamedAlikeError) string {
+	return fmt.Sprintf("the root's own unit and %s have one name in Terragrunt's report, so none of its rows can say which of the two it's about", e.Unit)
 }
 
 // overlap words a run in the way (4.2.2): what it's doing, or for one

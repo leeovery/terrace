@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/plan"
@@ -76,12 +77,13 @@ func (e *AmbiguousError) Error() string {
 // Kind is errkind.KindUsage.
 func (e *AmbiguousError) Kind() errkind.Kind { return errkind.KindUsage }
 
-// FindUnit is the unit of the run in st that arg names, by its path or by
-// the name views show it by, and false where none has it (7.6.7). A path
-// comes first: where one unit's name is another's path, arg names the unit
-// at that path.
+// FindUnit is the unit of the run in st that arg names, by its path, as is
+// or written from "./", or by the name views show it by, and false where
+// none has it (7.6.7). A path comes first: where one unit's name is
+// another's path, arg names the unit at that path.
 func FindUnit(st record.RunState, arg string) (seam.Unit, bool) {
-	i := slices.IndexFunc(st.Units, func(u seam.Unit) bool { return u.Path.String() == arg })
+	path := strings.TrimPrefix(arg, "./")
+	i := slices.IndexFunc(st.Units, func(u seam.Unit) bool { return u.Path.String() == path })
 	if i < 0 {
 		i = slices.IndexFunc(st.Units, func(u seam.Unit) bool { return u.Name == arg })
 	}
@@ -91,12 +93,14 @@ func FindUnit(st record.RunState, arg string) (seam.Unit, bool) {
 	return st.Units[i], true
 }
 
-// named is u with what names it to FindUnit in st.
+// named is u with what names it to FindUnit in st as a command's
+// argument: its name, but for one that names another unit or reads as a
+// flag, its path.
 func named(st record.RunState, u seam.Unit) Named {
-	if found, _ := FindUnit(st, u.Name); found.Path == u.Path {
+	if found, _ := FindUnit(st, u.Name); found.Path == u.Path && seam.PathArg(u.Name) == u.Name {
 		return Named{Unit: u, Arg: u.Name}
 	}
-	return Named{Unit: u, Arg: u.Path.String()}
+	return Named{Unit: u, Arg: seam.PathArg(u.Path.String())}
 }
 
 // PlanOf is u's part in the latest round of run that planned it.

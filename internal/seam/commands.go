@@ -44,13 +44,34 @@ func Steps(run RunStarted, kinds ...StepKind) []Step {
 // process stopped (4.6.6).
 func FailedKinds() []StepKind { return []StepKind{StepKindLog, StepKindAgain} }
 
-// RunCommand is the command that runs v over target with flags. A target
-// that reads as a flag is written from "./", so it's typed as a target.
-func RunCommand(v config.Verb, target string, flags Flags) string {
-	if strings.HasPrefix(target, "-") {
-		target = "./" + target
+// EndKinds are the kinds of the next steps after a run that ended as end,
+// any end but done, whose steps turn on what the run changed (4.9.1): a
+// failure, FailedKinds; a cancel, what applied and the run again; a
+// reject, the run again; an expiry, the run again, or for a plan's offer
+// withdrawn, the plan again. rerun is the verb the run runs again as: a
+// plan whose offer was taken runs again as an apply (4.8.4).
+func EndKinds(end State, rerun config.Verb) []StepKind {
+	switch end {
+	case StateFailed:
+		return FailedKinds()
+	case StateCancelled:
+		return []StepKind{StepKindShow, StepKindAgain}
+	case StateRejected:
+		return []StepKind{StepKindAgain}
+	case StateExpired:
+		if rerun == config.VerbPlan {
+			return []StepKind{StepKindPlan}
+		}
+		return []StepKind{StepKindAgain}
+	case StatePlanning, StatePlanned, StateWaiting, StateSigningIn, StateApplying, StateDestroying, StateCancelling,
+		StateDone:
 	}
-	words := []string{"terrace", string(v), target}
+	return nil
+}
+
+// RunCommand is the command that runs v over target with flags.
+func RunCommand(v config.Verb, target string, flags Flags) string {
+	words := []string{"terrace", string(v), PathArg(target)}
 	for _, flag := range []struct {
 		set  bool
 		name string
@@ -64,4 +85,13 @@ func RunCommand(v config.Verb, target string, flags Flags) string {
 		}
 	}
 	return shellword.Join(words...)
+}
+
+// PathArg is path as a command's argument: one that reads as a flag is
+// written from "./", so it's typed as a path.
+func PathArg(path string) string {
+	if strings.HasPrefix(path, "-") {
+		return "./" + path
+	}
+	return path
 }

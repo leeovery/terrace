@@ -236,9 +236,9 @@ func (r *Run) leaseHeld() (bool, error) {
 	return !free, nil
 }
 
-// gone reports whether the live run in st has lost its process, and the
-// tools it started. A run from another boot has: a process doesn't outlive
-// its kernel. One from this boot is judged by its lease, never probed where
+// gone reports whether the run in st has lost its process, and the tools it
+// started. A run from another boot has: a process doesn't outlive its
+// kernel. One from this boot is judged by its lease, never probed where
 // this process holds it, then, its lease free, by its tools' process group,
 // which outlives the run's process: a run whose group is alive hasn't gone
 // (4.6.6). A run whose boot can't be read is judged as one from this boot.

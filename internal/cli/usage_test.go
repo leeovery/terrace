@@ -108,7 +108,7 @@ func TestExecuteExitsTwoForAnyErrorOfKindUsage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			code, stdout, stderr := executeOn(t.Context(), t, tt.c.root(), "approve", "--plan", "p1")
 
-			if want := "terrace: " + outside.Error() + "\n"; code != 2 || stdout != "" || stderr != want {
+			if want := "terrace: ../elsewhere is outside the repo at /srv/infra\n"; code != 2 || stdout != "" || stderr != want {
 				t.Errorf("terrace approve = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
 			}
 		})
@@ -129,7 +129,7 @@ func TestExecuteKeepsTheKindOfAnArgumentChecksError(t *testing.T) {
 
 	code, stdout, stderr := executeOn(t.Context(), t, root, "plan", "estates/east")
 
-	if want := "terrace: " + crossing.Error() + "\n"; code != 3 || stdout != "" || stderr != want {
+	if want := "terrace: estates/east isn't in the repo at /srv/infra: it's under another terrace.hcl, /srv/infra/estates/east/terrace.hcl\n"; code != 3 || stdout != "" || stderr != want {
 		t.Errorf("terrace plan = %d, stdout %q, stderr %q; want 3 and %q", code, stdout, stderr, want)
 	}
 }

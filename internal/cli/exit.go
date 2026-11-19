@@ -214,7 +214,7 @@ func (s Shower) Text(err error) {
 
 // JSON shows err as its error document on w (3.4.1). Where the run in it
 // can't be written, the document goes without it; where nothing can be
-// written, err goes to Stderr in text.
+// written, err goes to Stderr in text, and the write's error after it.
 func (s Shower) JSON(w io.Writer, err error) {
 	r := repoOf(err)
 	kind, _ := errkind.Of(err)
@@ -228,6 +228,7 @@ func (s Shower) JSON(w io.Writer, err error) {
 		doc.Error.Run = nil
 	}
 	if werr := writeJSON(w, doc); werr != nil {
-		s.Text(errors.Join(err, werr))
+		s.Text(err)
+		_, _ = fmt.Fprintf(s.Stderr, "terrace: and its error document couldn't be written: %v\n", werr)
 	}
 }

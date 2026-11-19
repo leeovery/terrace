@@ -19,8 +19,11 @@ const stderrWindow = 64 << 10
 // n, and ahead of them, where it comes earlier, the first line that says
 // why a Go process died, a panic or a fatal error. Each line is as written
 // but for bytes that aren't UTF-8, each run of which reads as one U+FFFD,
-// so a line always prints as JSON. It's nil where the process wrote no
-// whole line. Where the state folder fails, its error is a *StateError.
+// so a line always prints as JSON; the last needs no newline after it. Of
+// a file longer than stderrWindow it reads each end alone, and leaves out
+// a line either cuts short. Blank lines at the end go too, so it's nil
+// where nothing else is left. Where the state folder fails, its error is a
+// *StateError.
 func (r *Run) Stderr(n int) ([]string, error) {
 	f, err := os.Open(r.path(stderrFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -51,19 +54,24 @@ func (r *Run) stderrFailed(err error) error {
 	return stateFailed(fmt.Errorf("stderr of run %s: %w", r.code, err))
 }
 
-// span is the bytes of a file of size bytes from offset at.
+// span is the bytes of a file of size bytes from offset at, and whether
+// they start mid-line.
 type span struct {
 	b        []byte
 	at, size int64
+	midLine  bool
 }
 
-// readSpan is the n bytes of f, of size bytes, from off.
+// readSpan is the n bytes of f, of size bytes, from off, read with the byte
+// before them, which says whether they start mid-line.
 func readSpan(f *os.File, off, n, size int64) (span, error) {
-	b := make([]byte, n)
-	if _, err := f.ReadAt(b, off); err != nil && !errors.Is(err, io.EOF) {
+	from := max(off-1, 0)
+	b := make([]byte, off-from+n)
+	if _, err := f.ReadAt(b, from); err != nil && !errors.Is(err, io.EOF) {
 		return span{}, err
 	}
-	return span{b: b, at: off, size: size}, nil
+	before, b := b[:off-from], b[off-from:]
+	return span{b: b, at: off, size: size, midLine: len(before) > 0 && before[0] != '\n'}, nil
 }
 
 // line is a line of a file, and the offset it starts at.
@@ -72,15 +80,15 @@ type line struct {
 	at   int64
 }
 
-// lines are the span's whole lines: its first where it starts past the
-// file's start, and its last where it ends short of the file's end, may be
-// cut short, and go.
+// lines are the span's whole lines: its first where it starts mid-line, and
+// its last where it ends short of the file's end with no newline, are cut
+// short, and go.
 func (s span) lines() []line {
 	var out []line
 	at, b := s.at, s.b
 	for len(b) > 0 {
 		text, rest, ended := bytes.Cut(b, []byte("\n"))
-		cutFirst := at == s.at && s.at > 0
+		cutFirst := at == s.at && s.midLine
 		cutLast := !ended && s.at+int64(len(s.b)) < s.size
 		if !cutFirst && !cutLast {
 			out = append(out, line{text: string(text), at: at})

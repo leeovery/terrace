@@ -125,8 +125,9 @@ func goCrash() (text, cause string, last []string) {
 	return strings.Join(lines, "\n") + "\n", cause, lines[len(lines)-20:]
 }
 
-// Stderr is the last lines the process wrote, verbatim, and the panic that
-// started them ahead of them where it's earlier; none where it wrote none.
+// Stderr is the last lines the process wrote, verbatim, the last of them
+// whole with no newline after it, and the panic that started them ahead
+// of them where it's earlier; none where it wrote none.
 func TestStderrIsTheCauseAndTheLastLines(t *testing.T) {
 	text, cause, last := goCrash()
 	tests := []struct {
@@ -139,6 +140,7 @@ func TestStderrIsTheCauseAndTheLastLines(t *testing.T) {
 		}},
 		{"a Go crash", text, append([]string{cause}, last...)},
 		{"a byte that isn't UTF-8", "panic: bad path /tmp/\xff\n", []string{"panic: bad path /tmp/\uFFFD"}},
+		{"a last line with no newline", "starting\nkilled", []string{"starting", "killed"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,10 +161,28 @@ func TestStderrIsTheCauseAndTheLastLines(t *testing.T) {
 	}
 }
 
+// pages are 25 lines of 4 KiB each with its newline, 100 KiB in all, so
+// Stderr's two 64 KiB ends overlap, and the tail starts on a line, the
+// tenth; the line at cause says why a Go process died.
+func pages(cause int) []string {
+	lines := make([]string, 25)
+	for i := range lines {
+		lead := fmt.Sprintf("line %02d ", i)
+		if i == cause {
+			lead = "panic: boom "
+		}
+		lines[i] = lead + strings.Repeat(".", 4<<10-1-len(lead))
+	}
+	return lines
+}
+
 // A file longer than both ends Stderr reads gives the cause from its head
-// and the last lines from its tail; one with no newline in its tail gives
-// no line it would have to cut, and is nil.
+// and the last lines from its tail, but no line either end cuts short: of
+// a tail that starts on a line, that line is whole. One with no newline in
+// its tail gives no line it would have to cut, and is nil; a last line
+// with no newline is whole all the same.
 func TestStderrReadsBothEndsOfALongFile(t *testing.T) {
+	first, inBoth := pages(0), pages(10)
 	tests := []struct {
 		name, text string
 		want       []string
@@ -170,6 +190,9 @@ func TestStderrReadsBothEndsOfALongFile(t *testing.T) {
 		{"a long dump", "panic: boom\n" + strings.Repeat("\tframe\n", 20_000) + "exit status 2\n",
 			append(append([]string{"panic: boom"}, slices.Repeat([]string{"\tframe"}, 19)...), "exit status 2")},
 		{"no newline", strings.Repeat("x", 70<<10), nil},
+		{"a tail starting on a line", strings.Join(first, "\n") + "\n", append(first[:1:1], first[9:]...)},
+		{"the cause in both ends", strings.Join(inBoth, "\n") + "\n", inBoth[9:]},
+		{"a tail starting mid-line", strings.Join(first, "\n") + "\nexit", append(append(first[:1:1], first[10:]...), "exit")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

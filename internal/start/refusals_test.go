@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/cloud"
@@ -35,7 +36,8 @@ func withPlanArgs(args string) string {
 // 4.1.1, 4.1.2, decision 55: a check that fails refuses the run with its
 // kind, before any later check runs, and the run gets no code and no
 // record. A refused version runs no find, a refused tier checks no login,
-// and a refused login reads no config.
+// and a refused login reads no config. The refusal is its check's, with
+// nothing of Start's round it: the CLI words it, knowing the command.
 func TestStartRefusesAtTheFirstCheckThatFails(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -150,6 +152,9 @@ func TestStartRefusesAtTheFirstCheckThatFails(t *testing.T) {
 
 			if kind, _ := errkind.Of(err); kind != tt.wantKind {
 				t.Errorf("Start(%s %s) error = %v, of kind %q, want kind %q", tt.verb, tt.target, err, kind, tt.wantKind)
+			}
+			if strings.HasPrefix(err.Error(), "start ") {
+				t.Errorf("Start(%s %s) error = %q, want its check's own, unwrapped", tt.verb, tt.target, err)
 			}
 			if got := w.tg.Calls(); !slices.Equal(got, tt.wantCalls) {
 				t.Errorf("Start(%s %s) asked Terragrunt %v, want %v", tt.verb, tt.target, got, tt.wantCalls)

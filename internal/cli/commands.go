@@ -213,11 +213,15 @@ func (c commands) showCommand() *cobra.Command {
 
 // shown is what show gives of the run in st for args: the run, a unit of
 // it, or one resource, in the unit args names first where they name two
-// (7.6.7).
+// (7.6.7). Of a run whose record it can't read in full, it gives the run
+// alone.
 func (c commands) shown(r runs.Repo, st record.RunState, run *record.Run, args []string) (any, error) {
 	sh := c.shapes(r)
-	if len(args) == 0 {
+	switch {
+	case len(args) == 0:
 		return sh.full(st), nil
+	case st.Unreadable != nil:
+		return nil, st.Unreadable
 	}
 	u, isUnit := runs.FindUnit(st, args[0])
 	switch {

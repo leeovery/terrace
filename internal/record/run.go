@@ -60,11 +60,12 @@ func (r *Run) Entries() ([]seam.Entry, error) {
 	return entries, r.failed(err)
 }
 
-// State is the run as it stands. A live run whose process has gone without
-// closing it is closed as failed first (4.6.6), and one whose question has
-// outlived its plan has expired (4.4.4), whoever looks first. A run whose
-// lease can't be probed is taken as alive, and one that can't be closed or
-// expired here stands as read, its Unsettled saying why. A run whose record
+// State is the run as it stands. A run whose process has gone without
+// closing it is closed first, as failed where it was live (4.6.6), and one
+// whose question has outlived its plan has expired (4.4.4), whoever looks
+// first. A run whose lease can't be probed is taken as alive, and one that
+// can't be closed or expired here stands as read, its Unsettled saying
+// why. A run whose record
 // can't be read is the state its readable lines fold to, its Unreadable
 // saying why: it isn't closed, and it holds its units while its lease is
 // held or can't be probed, but for one closed to this user, which holds them
@@ -75,7 +76,7 @@ func (r *Run) Entries() ([]seam.Entry, error) {
 // expiry left, where what followed it failed.
 func (r *Run) State(ctx context.Context) (RunState, error) {
 	st, err := r.read()
-	if err != nil || st.State.Ended() {
+	if err != nil || st.State.Ended() && !st.unclosed() {
 		return st, err
 	}
 	gone, probe := r.gone(st)
@@ -101,7 +102,7 @@ func unsettled(st RunState, err error) RunState {
 	return st
 }
 
-// judged is the live run in st with what its lease says: gone, or held,
+// judged is the run in st with what its lease says: gone, or held,
 // where probe is nil; taken as held where it isn't, probe being its
 // Unsettled. A run whose record can't be read holds its units while its
 // lease is held, but one closed to this user, its lease too, holds them only

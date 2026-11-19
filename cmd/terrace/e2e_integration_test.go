@@ -157,7 +157,7 @@ func buildWorld(ctx context.Context, miseData, mode, bin string) (string, error)
 func stopRuns(t *testing.T, dir string) {
 	t.Helper()
 	for range 50 {
-		out, _ := exec.Command("pgrep", "-f", dir).Output() //nolint:noctx // the test's context has ended
+		out, _ := exec.Command("pgrep", "-f", regexp.QuoteMeta(dir)).Output() //nolint:noctx // the test's context has ended
 		pids := strings.Fields(string(out))
 		if len(pids) == 0 {
 			return
@@ -789,7 +789,7 @@ func (w *world) holding() {
 	w.t.Helper()
 	hook := filepath.Join(w.root, ".demo", "hold")
 	for range 600 {
-		if exec.CommandContext(w.t.Context(), "pgrep", "-f", hook).Run() == nil {
+		if exec.CommandContext(w.t.Context(), "pgrep", "-f", regexp.QuoteMeta(hook)).Run() == nil {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -886,7 +886,7 @@ func TestE2ECrashClosedAsFailed(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
 	w.wait(r.Code, 4)
-	out, err := exec.CommandContext(t.Context(), "pgrep", "-f", launch.ProcessCommand+" "+string(r.Code)+" ").Output()
+	out, err := exec.CommandContext(t.Context(), "pgrep", "-f", regexp.QuoteMeta(launch.ProcessCommand+" "+string(r.Code)+" "+w.dir)).Output()
 	if err != nil {
 		t.Fatalf("pgrep: %v", err)
 	}
