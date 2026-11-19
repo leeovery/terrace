@@ -128,9 +128,18 @@ type runJSON struct {
 	// Summary is the latest round's plan, summed up. Optional: present once
 	// the run has planned, where the command gives it (3.4.6, 3.4.11).
 	Summary *summaryJSON `json:"summary,omitzero"`
-	// Results are each unit's outcome. Optional: present once the run has
-	// ended with its results (3.4.10).
+	// Results are each unit's outcome. Optional: present once a run that
+	// applied, an apply, a destroy or a plan whose offer was taken, has
+	// closed (3.4.10); a plan that applied nothing has none, its summary
+	// saying what each unit planned.
 	Results []seam.Result `json:"results,omitzero"`
+	// Unchanged are the units the run's close found nothing to change in,
+	// and Excluded those Terragrunt left out of its plan or its apply, each
+	// with its reason, so every unit of a run that applied is in results,
+	// unchanged or excluded. Optional: present once the run has closed,
+	// where it names any.
+	Unchanged []unit.Path         `json:"unchanged,omitzero"`
+	Excluded  []seam.UnitExcluded `json:"excluded,omitzero"`
 }
 
 // heldJSON is a click held for a login.
@@ -338,7 +347,7 @@ func (sh shapes) run(st record.RunState) runJSON {
 	if st.Finished != nil {
 		j.Next = sh.steps(st)
 		j.StoppedWhile = st.Finished.StoppedWhile
-		j.Results = st.Finished.Results
+		j.Results, j.Unchanged, j.Excluded = st.Finished.Results, st.Finished.Unchanged, st.Finished.Excluded
 	}
 	if j.StoppedWhile != "" {
 		j.StoppedSaid = sh.said(st)
@@ -349,11 +358,12 @@ func (sh shapes) run(st record.RunState) runJSON {
 // steps are the close's next steps of the run in st, each with its lead,
 // and its target written from where the command runs.
 func (sh shapes) steps(st record.RunState) []stepJSON {
+	run := st.Rerun()
 	out := make([]stepJSON, len(st.Finished.Next))
 	for i, s := range st.Finished.Next {
 		out[i] = stepJSON{
 			Lead:    lead(st.Finished.End, s.Kind),
-			Command: seam.StepCommand(s.Kind, st.RunStarted, sh.repo.Target(st.Target)),
+			Command: seam.StepCommand(s.Kind, run, sh.repo.Target(st.Target)),
 		}
 	}
 	return out

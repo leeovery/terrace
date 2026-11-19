@@ -150,25 +150,26 @@ func buildWorld(ctx context.Context, miseData, mode, bin string) (string, error)
 	return dir, nil
 }
 
-// stopRuns kills the process group of every run's process still going in
-// the world at dir, its tools with it, and waits for them to go, so none
-// writes to the world as it's deleted.
+// stopRuns kills every process still going that names the world at dir,
+// and the process group of each that leads one, and waits for them to go,
+// so none writes to the world as it's deleted: a run's process, and
+// Terragrunt, which runs in a process group of its own, its tools with it.
 func stopRuns(t *testing.T, dir string) {
 	t.Helper()
 	for range 50 {
-		out, _ := exec.Command("pgrep", "-f", launch.ProcessCommand+" .* "+dir).Output() //nolint:noctx // the test's context has ended
+		out, _ := exec.Command("pgrep", "-f", dir).Output() //nolint:noctx // the test's context has ended
 		pids := strings.Fields(string(out))
 		if len(pids) == 0 {
 			return
 		}
 		for _, p := range pids {
-			if pid, err := strconv.Atoi(p); err == nil {
-				_ = syscall.Kill(-pid, syscall.SIGKILL) // a group gone already is what's wanted
+			if pid, err := strconv.Atoi(p); err == nil && syscall.Kill(-pid, syscall.SIGKILL) != nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL) // one gone already is what's wanted
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Errorf("runs' processes in %s outlived the test", dir)
+	t.Errorf("processes in %s outlived the test", dir)
 }
 
 // miseData is mise's own folder, which the terragrunt on the PATH is a

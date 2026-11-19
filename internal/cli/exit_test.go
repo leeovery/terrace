@@ -97,6 +97,13 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			"terrace needs Terragrunt 1.1.6 or later, and found 0.99.0"},
 		{"a unit's tool missing", &terragrunt.VersionError{Unit: vpc, Minimum: terragrunt.ToolTerraform.Minimum()},
 			"terrace needs OpenTofu or Terraform 1.7.0 or later for " + vpc.String() + ", and found none"},
+		{"a profile no AWS config can name", &config.ProfilesError{Invalid: []config.InvalidProfile{
+			{Unit: vpc, Phase: config.PhaseApply, Profile: "acme prod-apply"},
+		}}, "this run can't start: " + vpc.String() + "'s apply profile \"acme prod-apply\", made from its account's name, can't name an AWS profile"},
+		{"a log read short", terragrunt.Ended{Dir: root, Args: []string{"run", "--all", "apply"}, RunErr: fmt.Errorf("follow: %w", runner.ErrFollowFailed)}.Failure(nil, nil),
+			"the run's log couldn't be read whole as Terragrunt wrote it, running run --all apply in " + root + ", so what it says of its units may be short: follow: " + runner.ErrFollowFailed.Error()},
+		{"a run's folder failing", &terragrunt.FolderError{Err: errors.New("open /state/k7f2/log: permission denied")},
+			"the run's folder in terrace's state folder, or a file in it, failed: open /state/k7f2/log: permission denied"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

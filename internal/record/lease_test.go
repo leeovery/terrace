@@ -59,6 +59,27 @@ func deadRun(t *testing.T, s *record.Store) *record.Run {
 	return run
 }
 
+// 4.8.4: a plan whose offer was taken is an apply, and its crash close's
+// next step runs it again as one.
+func TestADeadTakenOfferRunsAgainAsAnApply(t *testing.T) {
+	s := openStore(t, newClock())
+	run, lease, err := s.Start(t.Context(), plan(api), record.Facts{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, run, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
+	approve(t, run, q1)
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st := stateOf(t, run)
+
+	if st.Finished == nil || len(st.Finished.Next) != 2 || st.Finished.Next[1].Command != "terrace apply acme-prod/production" {
+		t.Errorf("the dead taken offer's close = %+v, want the apply again", st.Finished)
+	}
+}
+
 // 4.6.6, 4.S18, 4.6.5: a run whose process stopped while it applied reads
 // as failed, with what it was doing and a failure's next steps, and an apply
 // of its units is no longer refused.

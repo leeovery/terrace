@@ -102,8 +102,9 @@ func (a App) Run(ctx context.Context, o launch.Opening, lease uintptr) error {
 	if err != nil {
 		return err
 	}
+	tg := a.terragrunt()
 	p := launch.Process{
-		Engine: engine.Engine{Terragrunt: a.terragrunt(), Logins: c, Now: time.Now, Environ: a.p.Environ},
+		Engine: engine.Engine{Terragrunt: tg, Logins: c, Now: time.Now, Environ: tg.Environ},
 		Host:   host,
 	}
 	return p.Run(ctx, o, lease)

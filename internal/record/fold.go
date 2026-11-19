@@ -94,6 +94,16 @@ type Note struct {
 	At   time.Time
 }
 
+// Rerun is the run as its next steps run it again: a plan whose offer was
+// taken as the apply it became, of what's left (4.8.4).
+func (s RunState) Rerun() seam.RunStarted {
+	run := s.RunStarted
+	if s.OfferTaken {
+		run.Verb = config.VerbApply
+	}
+	return run
+}
+
 // Fold is the state entries leave a run in, read in order.
 func Fold(entries []seam.Entry) RunState {
 	var s RunState

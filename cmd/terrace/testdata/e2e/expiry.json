@@ -87,5 +87,15 @@
     "unchanged": [],
     "excluded": [],
     "notes": []
-  }
+  },
+  "results": [
+    {
+      "unit": "acme-prod/production/platform/eu-west-1/vpc",
+      "outcome": "not_reached",
+      "round": 1,
+      "applied": 0,
+      "planned": 0,
+      "unreached": "expired"
+    }
+  ]
 }

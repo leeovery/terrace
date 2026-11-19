@@ -126,6 +126,13 @@ func message(err error, zone *time.Location) string {
 	if e, ok := errors.AsType[*terragrunt.VersionError](err); ok {
 		return toolVersion(e)
 	}
+	if e, ok := errors.AsType[*terragrunt.Error](err); ok && errors.Is(e, terragrunt.ErrLogReadShort) {
+		return fmt.Sprintf("the run's log couldn't be read whole as Terragrunt wrote it, running %s in %s, so what it says of its units may be short: %v",
+			strings.Join(e.Args, " "), e.Dir, e.Err)
+	}
+	if e, ok := errors.AsType[*terragrunt.FolderError](err); ok {
+		return fmt.Sprintf("the run's folder in terrace's state folder, or a file in it, failed: %v", e.Err)
+	}
 	if e, ok := errors.AsType[*config.NoAccountError](err); ok {
 		return fmt.Sprintf("%s checks each unit's account, and %s no guard file above %s: %s",
 			e.Verb, count(len(e.Units), "unit has", "units have"), pronoun(len(e.Units)), paths(e.Units))
@@ -223,6 +230,9 @@ func profiles(e *config.ProfilesError) string {
 	}
 	for _, a := range e.Accountless {
 		parts = append(parts, fmt.Sprintf("%s has no account to make its %s profile %s from", a.Unit, a.Phase, a.Profile))
+	}
+	for _, i := range e.Invalid {
+		parts = append(parts, fmt.Sprintf("%s's %s profile %q, made from its account's name, can't name an AWS profile", i.Unit, i.Phase, i.Profile))
 	}
 	return "this run can't start: " + strings.Join(parts, "; ")
 }

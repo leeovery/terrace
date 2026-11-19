@@ -101,6 +101,44 @@ func TestTheShapesOfARun(t *testing.T) {
 			w.append(run, seam.ClickHeld{Question: q1, Profile: "acme-prod-apply"})
 			return run
 		}},
+		{"a close with units unchanged and left out", "show-closed.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			sum := fullSummary()
+			sum.Needs = seam.NeedClick
+			run := w.start(everyShape(config.VerbApply), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+			w.append(run, seam.ApplyStarted{Round: 1}, seam.RoundFinished{Round: 1}, seam.RunFinished{
+				End: seam.StateDone, Round: 1, Rounds: 1, Duration: 3 * time.Minute,
+				Results: []seam.Result{
+					{Unit: vpc, Outcome: seam.OutcomeApplied, Round: 1, Duration: time.Minute, Applied: 2, Planned: 2},
+					{Unit: database, Outcome: seam.OutcomeApplied, Round: 1, Duration: 2 * time.Minute, Applied: 1, Planned: 1},
+				},
+				Unchanged: []unit.Path{service},
+				Excluded:  []seam.UnitExcluded{{Unit: alarms, Reason: "--queue-exclude-dir"}},
+				Next:      []seam.Step{{Kind: seam.StepKindShow, Command: "terrace show k7f2"}},
+			})
+			return run
+		}},
+		{"a plan whose offer was taken, failed", "show-taken-failed.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			sum := fullSummary()
+			sum.Needs = seam.NeedClick
+			run := w.start(everyShape(config.VerbPlan), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+			w.append(run, seam.ApplyStarted{Round: 1}, seam.RunFinished{
+				End: seam.StateFailed, Round: 1, Rounds: 1, StoppedWhile: seam.StateApplying,
+				Results: []seam.Result{{Unit: vpc, Outcome: seam.OutcomeUnknown, Round: 1, Planned: 2}},
+				Next: []seam.Step{
+					{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"},
+					{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"},
+				},
+			})
+			return run
+		}},
 		{"a run whose process stopped, saying why", "show-crashed.json", func(t *testing.T, w *world) *record.Run {
 			t.Helper()
 			run, lease, err := w.store.Start(t.Context(), started(config.VerbApply), record.Facts{Root: root}, nil)

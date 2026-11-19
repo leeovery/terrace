@@ -39,5 +39,8 @@
     ],
     "excluded": [],
     "notes": []
-  }
+  },
+  "unchanged": [
+    "acme-staging/staging/platform/eu-west-1/vpc"
+  ]
 }

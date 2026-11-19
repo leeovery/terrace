@@ -275,7 +275,7 @@ func (t *tx) closeIfDead(now time.Time) error {
 		Round:        st.Round,
 		Rounds:       st.Rounds,
 		Duration:     min(max(now.Sub(st.StartedAt), 0), seam.MaxDuration),
-		Next:         seam.Steps(st.RunStarted, seam.FailedKinds()...),
+		Next:         seam.Steps(st.Rerun(), seam.FailedKinds()...),
 		StoppedWhile: st.doing(),
 	}, now)
 	return err
