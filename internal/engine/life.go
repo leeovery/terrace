@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"io"
 	"sync"
 	"time"
 
@@ -23,7 +22,6 @@ type life struct {
 	spec  Spec
 	st    record.RunState // the record's start
 	watch *watch
-	log   io.Writer
 	// round is the round the run is in, of the rounds it has so far
 	// (4.5.7).
 	round, rounds int
@@ -250,9 +248,10 @@ type ran struct {
 	err error
 }
 
-// terragrunt runs c through do, its events and log the run's, its process
-// group recorded on the run while it runs. Where a cancel has landed, or
-// the run has ended, by the time it's to start, it starts nothing. A cancel
+// terragrunt runs c through do, its events the run's, and its output
+// written to the run's raw log, opened for it alone, its process group
+// recorded on the run while it runs. Where a cancel has landed, or the run
+// has ended, by the time it's to start, it starts nothing. A cancel
 // landing ends do's context, which has the runner interrupt Terragrunt
 // alone and wait for it to exit and report (decision 52), as does a
 // process group that can't be recorded, which would leave the run's tools
@@ -267,6 +266,11 @@ func (l *life) terragrunt(ctx context.Context, c call, do func(context.Context, 
 	if endOf(st) != "" {
 		return ran{tofu: newTofuLines(), cancelled: true}, nil
 	}
+	log, err := l.run.LogFile()
+	if err != nil {
+		return ran{}, err
+	}
+	defer func() { l.keep(log.Close()) }()
 	runCtx, interrupt := context.WithCancel(ctx)
 	defer interrupt()
 	var wg sync.WaitGroup
@@ -286,7 +290,7 @@ func (l *life) terragrunt(ctx context.Context, c call, do func(context.Context, 
 		Parallelism: l.spec.Parallelism,
 		Dir:         c.dir,
 		Events:      func(e terragrunt.Event) { s.see(ctx, e) },
-		Log:         l.log,
+		LogFile:     log,
 		OnStart: func(p runner.Started) {
 			if err := l.run.ToolsStarted(p.Pid); err != nil {
 				l.keep(err)
@@ -296,7 +300,7 @@ func (l *life) terragrunt(ctx context.Context, c call, do func(context.Context, 
 	})
 	interrupt()
 	wg.Wait()
-	l.keep(errors.Join(l.run.ToolsExited(), s.err, o.LogErr))
+	l.keep(errors.Join(l.run.ToolsExited(), s.err))
 	if o.Signalled {
 		err = nil
 	}

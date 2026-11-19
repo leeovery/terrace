@@ -153,15 +153,11 @@ func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 	if err := ensureStartable(st, spec); err != nil {
 		return fmt.Errorf("run %s: %w", run.Code(), err)
 	}
-	log, err := run.LogFile()
-	if err != nil {
-		return fmt.Errorf("run %s: %w", run.Code(), err)
-	}
 	w := watchRun(ctx, run)
-	l := &life{e: e, run: run, spec: spec, st: st, watch: w, log: log, round: 1, rounds: 1}
+	l := &life{e: e, run: run, spec: spec, st: st, watch: w, round: 1, rounds: 1}
 	err = l.live(ctx)
 	w.close()
-	return errors.Join(err, l.trouble(), log.Close())
+	return errors.Join(err, l.trouble())
 }
 
 // now is the wall clock, in UTC with no monotonic reading.

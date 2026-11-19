@@ -2,13 +2,17 @@ package engine_test
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/engine"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/terragrunt/terragrunttest"
@@ -68,21 +72,58 @@ func TestAnAskedApplyPlansAsksAndAppliesItsSavedPlans(t *testing.T) {
 	})
 }
 
-// A log short of what Terragrunt wrote is Run's error, beside a run that
-// closes as it went.
-func TestALogShortOfTheToolsWordsIsRunsError(t *testing.T) {
+// Decision 58, 10.2.4: each Terragrunt run writes its output to the run's
+// raw log, opened for it alone and closed once it's done, so the log keeps
+// every phase's lines as written.
+func TestEachTerragruntRunWritesToTheRunsLogOpenedForItAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, allowed)
-		short := errors.New("write log: no space left on device")
-		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database), LogErr: short})
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+		planLine, applyLine := "Plan: 0 to add, 1 to change, 0 to destroy.", "Apply complete! Resources: 0 added, 1 changed, 0 destroyed."
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events:  []terragrunt.Event{tofuSaid(database, "plan", planLine)},
+			Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})},
+			Results: succeeded(database),
+		})
+		w.tg.QueueApply(terragrunttest.Run{Events: []terragrunt.Event{tofuSaid(database, "apply", applyLine)}, Results: succeeded(database)})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		w.finish(done)
+
+		planLog, applyLog := w.tg.Planned()[0].LogFile, w.tg.Applied()[0].LogFile
+		if planLog == applyLog {
+			t.Error("the plan and the apply shared one open log, want one each")
+		}
+		for name, log := range map[string]*os.File{"plan": planLog, "apply": applyLog} {
+			if _, err := log.Write(nil); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("the %s's log once it's done: %v, want it closed", name, err)
+			}
+		}
+		if log := readLog(t, w); !strings.Contains(log, planLine) || strings.Index(log, applyLine) < strings.Index(log, planLine) {
+			t.Errorf("the raw log = %q, want the plan's line, then the apply's", log)
+		}
+	})
+}
+
+// Decision 58: a run whose log couldn't be read whole as Terragrunt wrote
+// it never ended cleanly: its units unreported read unknown, the round
+// fails, and Run gives Terragrunt's error, the state folder's to mend.
+func TestAnApplyWhoseLogWasReadShortFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)}, allowed)
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database), Err: fmt.Errorf("read the log: %w", runner.ErrFollowFailed)})
 
 		err := <-w.start()
 
-		if !errors.Is(err, short) {
-			t.Errorf("Run() error = %v, want the log's", err)
+		if !errors.Is(err, terragrunt.ErrLogReadShort) {
+			t.Errorf("Run() error = %v, want the log read short", err)
 		}
-		if st := w.state(); st.State != seam.StateDone {
-			t.Errorf("the run is %s, want done", st.State)
+		st := w.state()
+		if st.Finished == nil || st.Finished.End != seam.StateFailed {
+			t.Fatalf("the run is %s, want closed failed", st.State)
+		}
+		if r := resultFor(t, *st.Finished, cache); r.Outcome != seam.OutcomeUnknown {
+			t.Errorf("api/cache's result = %+v, want unknown", r)
 		}
 	})
 }
