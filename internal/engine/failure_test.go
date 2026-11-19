@@ -2,6 +2,8 @@ package engine_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/terragrunt/terragrunttest"
@@ -225,46 +228,80 @@ func TestAFailedUnitWithNoWordsOfItsOwnTakesTheRunsWords(t *testing.T) {
 	}
 }
 
-// 4.8.4, 4.8.10: a unit a cancel stopped, cancelled or unknown, says what
-// of its plan applied, as a failed unit does: none of it where it was
-// cancelled before it started, and where it may have applied, what
-// OpenTofu's own lines say.
+// 4.8.4, 4.8.10, decision 56: a unit a cancel stopped, cancelled or
+// unknown, says what of its plan applied, as a failed unit does. One
+// cancelled before it started applied none of it: every change didn't
+// apply, and what it changes stands as it was. One unknown may have
+// applied what no line says, its log whole or read short: it counts what
+// OpenTofu's own lines say applied, and never claims a change didn't, or
+// a resource stands. A log read short is Run's error beside the close.
 func TestACancelledOrUnknownUnitSaysWhatOfItsPlanApplied(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(vpc)})
-		w.tg.QueuePlan(terragrunttest.Run{
-			Plans: plans{
-				database: planJSON(t, []resourceChange{add("aws_db_parameter_group.main"), modify("aws_db_instance.main")}),
-				vpc:      planJSON(t, []resourceChange{add("aws_vpc.main")}),
-			},
-			Results: succeeded(database, vpc),
-		})
-		w.tg.QueueApply(terragrunttest.Run{
-			Events: []terragrunt.Event{tofuSaid(database, "apply", "aws_db_parameter_group.main: Creation complete after 2s [id=acme-prod]")},
-			Hold:   make(chan struct{}),
-			Results: []terragrunt.Result{
-				{Unit: database, Status: terragrunt.StatusUnknown},
-				{Unit: vpc, Status: terragrunt.StatusCancelled},
-			},
-		})
-		done := w.start()
-		settle(time.Second)
-		w.approve()
-		settle(time.Second)
+	short := fmt.Errorf("read the log: %w", runner.ErrFollowFailed)
+	created := tofuSaid(database, "apply", "aws_db_parameter_group.main: Creation complete after 2s [id=acme-prod]")
+	tests := []struct {
+		name   string
+		events []terragrunt.Event
+		err    error
+		// applied is how many of api/database's changes applied.
+		applied int
+	}{
+		{"its log whole", []terragrunt.Event{created}, nil, 1},
+		{"its log read short", nil, short, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(vpc)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Plans: plans{
+						database: planJSON(t, []resourceChange{add("aws_db_parameter_group.main"), modify("aws_db_instance.main")}),
+						vpc:      planJSON(t, []resourceChange{modify("aws_vpc.main")}),
+					},
+					Results: succeeded(database, vpc),
+				})
+				w.tg.QueueApply(terragrunttest.Run{
+					Events: tt.events,
+					Hold:   make(chan struct{}),
+					Results: []terragrunt.Result{
+						{Unit: database, Status: terragrunt.StatusUnknown},
+						{Unit: vpc, Status: terragrunt.StatusCancelled},
+					},
+					Err: tt.err,
+				})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+				settle(time.Second)
 
-		cancelRun(t, w)
-		close := w.finish(done)
+				cancelRun(t, w)
+				err := <-done
 
-		want := map[unit.Path]struct {
-			outcome          seam.Outcome
-			applied, planned int
-		}{database: {seam.OutcomeUnknown, 1, 2}, vpc: {seam.OutcomeCancelled, 0, 1}}
-		for u, wanted := range want {
-			if r := resultFor(t, close, u); r.Outcome != wanted.outcome || r.Applied != wanted.applied || r.Planned != wanted.planned {
-				t.Errorf("%s's result = %+v, want %s, %d of %d applied", u, r, wanted.outcome, wanted.applied, wanted.planned)
-			}
-		}
-	})
+				if errors.Is(err, runner.ErrFollowFailed) != (tt.err != nil) {
+					t.Errorf("Run() error = %v, want the log read short only where it was", err)
+				}
+				st := w.state()
+				if st.Finished == nil || st.Finished.End != seam.StateCancelled {
+					t.Fatalf("the run is %s, closed %+v, want closed cancelled", st.State, st.Finished)
+				}
+				want := map[unit.Path]struct {
+					outcome              seam.Outcome
+					applied, planned     int
+					notApplied, standing []string
+				}{
+					database: {seam.OutcomeUnknown, tt.applied, 2, nil, nil},
+					vpc:      {seam.OutcomeCancelled, 0, 1, []string{"change aws_vpc.main"}, []string{"aws_vpc.main"}},
+				}
+				for u, wanted := range want {
+					r := resultFor(t, *st.Finished, u)
+					if r.Outcome != wanted.outcome || r.Applied != wanted.applied || r.Planned != wanted.planned ||
+						!slices.Equal(changeKeys(r.NotApplied), wanted.notApplied) || !slices.Equal(r.Standing, wanted.standing) {
+						t.Errorf("%s's result = %+v, want %s, %d of %d applied, not applied %v, standing %v",
+							u, r, wanted.outcome, wanted.applied, wanted.planned, wanted.notApplied, wanted.standing)
+					}
+				}
+			})
+		})
+	}
 }
 
 // 4.S14, 4.8.2, 4.8.4, decision 52: a cancel while the run applies ends

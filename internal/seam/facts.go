@@ -248,7 +248,9 @@ type Mocks struct {
 
 // Failure is what a unit's failed apply left (4.6.4): the changes that didn't
 // apply, the resources that stand as they were, and the tools' diagnostic,
-// verbatim, a line to an entry.
+// verbatim, a line to an entry. A unit whose outcome is unknown may have
+// applied what no line says, so has neither changes not applied nor
+// resources standing (decision 56).
 type Failure struct {
 	NotApplied []Change `json:"not_applied,omitempty"`
 	Standing   []string `json:"standing,omitempty"`

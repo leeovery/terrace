@@ -1403,6 +1403,59 @@ func TestRunInterruptedReadsAUnitItStoppedWaitingForAsUnknown(t *testing.T) {
 	}
 }
 
+// Decision 56: in an interrupted run whose log couldn't be followed whole,
+// the lines that would show a unit's OpenTofu ran may be the ones missing:
+// a unit the interrupt stopped reads unknown, never cancelled, though its
+// log says nothing of OpenTofu, and the units that needed it were
+// cancelled. A unit whose words give a reason still failed. The run's
+// error carries the log read short beside the interrupt.
+func TestRunInterruptedWhoseLogWasReadShortReadsAUnitItStoppedAsUnknown(t *testing.T) {
+	quick, after, last := mustPath(t, "acme-prod/quick"), mustPath(t, "acme-prod/after"), mustPath(t, "acme-prod/last")
+	short := fmt.Errorf("%w: read the output: %w", runner.ErrFollowFailed, io.ErrUnexpectedEOF)
+	hookCancelled := logLine("error", "acme-prod/quick", "Hook \"pre\" failed to execute: Failed to execute \"sh -c sleep 4\" in ./.terragrunt-cache/x/y\n\ncontext canceled")
+	notRunning := logLine("error", "acme-prod/quick", "Errors encountered running before_hooks. Not running 'terraform'.")
+	hookFailed := logLine("error", "acme-prod/quick", "Hook \"pre\" (command: sh -c exit 1) exited with non-zero exit code 1:\npolicy check failed")
+	unknown := []terragrunt.Status{terragrunt.StatusUnknown, terragrunt.StatusCancelled, terragrunt.StatusCancelled}
+	tests := []struct {
+		name string
+		log  string
+		err  error
+		// want are quick's, after's and last's.
+		want []terragrunt.Status
+	}{
+		{"with nothing said of it", "", errors.Join(runnertest.Exit(1), short), unknown},
+		{"its hook cancelled", hookCancelled + notRunning, errors.Join(runnertest.Exit(1), short), unknown},
+		{"its words giving a reason", hookFailed + notRunning, errors.Join(runnertest.Exit(1), short),
+			[]terragrunt.Status{terragrunt.StatusFailed, terragrunt.StatusEarlyExit, terragrunt.StatusEarlyExit}},
+		{"with nothing said of it, the log read whole", "", runnertest.Exit(1),
+			[]terragrunt.Status{terragrunt.StatusCancelled, terragrunt.StatusCancelled, terragrunt.StatusCancelled}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := script{
+				units: chain(quick, after, last),
+				log:   []byte(tt.log),
+				report: reportOf(t,
+					map[string]string{"Name": "acme-prod/quick", "Result": "failed", "Reason": "run error", "Cause": canceledCause("acme-prod/quick")},
+					map[string]string{"Name": "acme-prod/after", "Result": "early exit", "Reason": "ancestor error", "Cause": "quick"},
+					map[string]string{"Name": "acme-prod/last", "Result": "early exit", "Reason": "ancestor error", "Cause": "after"}),
+				ending: runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}},
+				err:    tt.err,
+			}
+
+			got, err := s.apply(t, terragrunt.RunInput{})
+
+			byUnit := resultsByUnit(got.Results)
+			if read := []terragrunt.Status{byUnit[quick].Status, byUnit[after].Status, byUnit[last].Status}; !slices.Equal(read, tt.want) {
+				t.Errorf("Apply() read quick, after and last %v, want %v", read, tt.want)
+			}
+			if !got.Signalled || errors.Is(err, runner.ErrFollowFailed) != errors.Is(tt.err, runner.ErrFollowFailed) {
+				t.Errorf("Apply() = signalled %t, %v, want signalled, carrying the log read short where it was", got.Signalled, err)
+			}
+		})
+	}
+}
+
 // The sample's apply failed a unit by itself before OpenTofu ran, reading
 // a dependency's outputs, which only its report's cause words, then was
 // interrupted as another unit applied: the unit still failed, and the one

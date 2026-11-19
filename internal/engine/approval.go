@@ -29,7 +29,6 @@ func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 	if end, err := l.wait(ctx, l.approved(r)); end != "" || err != nil {
 		return end, err
 	}
-	l.taken = l.taken || l.offers(r)
 	if end, err := l.holdForLogin(ctx, st.Question); end != "" || err != nil {
 		return end, err
 	}

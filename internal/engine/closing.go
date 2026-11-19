@@ -10,10 +10,11 @@ import (
 
 // finished is the run's close, ending as end (4.9): each unit's result,
 // those it never reached and why, what applied, what's unchanged, what
-// Terragrunt left out, what the run was doing where its process stopped
-// before the run came to its end (4.6.6), and the next steps. A run that
-// applied has every unit in its close; a plan that applied nothing has no
-// results (3.4.10), its summary saying what each unit planned.
+// Terragrunt left out, where it failed as its process stopped before the
+// run came to its end, what the run was doing then (4.6.6), and the next
+// steps. A run that applied has every unit in its close; a plan that
+// applied nothing has no results (3.4.10), its summary saying what each
+// unit planned.
 func (l *life) finished(end seam.State) seam.RunFinished {
 	var results []seam.Result
 	if l.isApply() {
@@ -28,18 +29,21 @@ func (l *life) finished(end seam.State) seam.RunFinished {
 			unchanged = append(unchanged, u.Path)
 		}
 	}
-	return seam.RunFinished{
-		End:          end,
-		Round:        l.round,
-		Rounds:       max(l.rounds, l.round),
-		Duration:     min(max(l.e.now().Sub(l.st.StartedAt), 0), seam.MaxDuration),
-		Results:      results,
-		Totals:       l.totals,
-		Unchanged:    unchanged,
-		Excluded:     slices.Clone(l.excluded),
-		StoppedWhile: l.stoppedWhile,
-		Next:         l.next(end),
+	f := seam.RunFinished{
+		End:       end,
+		Round:     l.round,
+		Rounds:    max(l.rounds, l.round),
+		Duration:  min(max(l.e.now().Sub(l.st.StartedAt), 0), seam.MaxDuration),
+		Results:   results,
+		Totals:    l.totals,
+		Unchanged: unchanged,
+		Excluded:  slices.Clone(l.excluded),
+		Next:      l.next(end),
 	}
+	if end == seam.StateFailed {
+		f.StoppedWhile = l.stoppedWhile
+	}
+	return f
 }
 
 // unreached are the results of the run's units it never reached, as it

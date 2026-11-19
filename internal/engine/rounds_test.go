@@ -319,35 +319,86 @@ func TestAUnitReadingMocksOfAUnitLeftOutIsMocked(t *testing.T) {
 // A unit planned in round 2 against mock outputs of a unit Terragrunt left
 // out of round 1 is mocked, as no round can make them real, rather than
 // waiting for a round 3 that would plan it again: the run closes done.
+// Terragrunt leaves a unit out of the run by its exclude block, from the
+// round's plan or its apply, or by its errors block, ignoring its apply's
+// error, which leaves the unit's own result unknown.
 func TestAUnitReadingMocksOfAUnitLeftOutOfAnEarlierRoundIsMocked(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(cache), tgUnit(etl, stream, cache)})
-		w.tg.Exclude("plan", stream)
-		w.tg.QueuePlan(terragrunttest.Run{
-			Plans:   plans{cache: planJSON(t, []resourceChange{add("aws_elasticache_cluster.main")}, "endpoint"), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
-			Results: succeeded(cache, etl),
-		})
-		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(cache)})
-		w.tg.QueuePlan(terragrunttest.Run{
-			Events:  []terragrunt.Event{mockRead(etl, stream)},
-			Plans:   plans{etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
-			Results: succeeded(etl),
-		})
-		done := w.start()
-		settle(time.Second)
-		w.approve()
+	tests := []struct {
+		name string
+		// leaveOut leaves data/stream out of w's round 1, its plan or its
+		// apply, which applies api/cache.
+		leaveOut func(*testing.T, *world)
+		// stream is data/stream's outcome, "" where it's left out alone.
+		stream seam.Outcome
+	}{
+		{"by its exclude block, from the plan", func(t *testing.T, w *world) {
+			t.Helper()
+			w.tg.Exclude("plan", stream)
+			w.tg.QueuePlan(terragrunttest.Run{
+				Plans:   plans{cache: planJSON(t, []resourceChange{add("aws_elasticache_cluster.main")}, "endpoint"), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+				Results: succeeded(cache, etl),
+			})
+			w.tg.QueueApply(terragrunttest.Run{Results: succeeded(cache)})
+		}, ""},
+		{"by its exclude block, from the apply", func(t *testing.T, w *world) {
+			t.Helper()
+			w.tg.Exclude("apply", stream)
+			w.tg.QueuePlan(streamCacheAndETL(t))
+			w.tg.QueueApply(terragrunttest.Run{Results: succeeded(cache)})
+		}, ""},
+		{"by its errors block, ignoring its apply's error", func(t *testing.T, w *world) {
+			t.Helper()
+			w.tg.QueuePlan(streamCacheAndETL(t))
+			w.tg.QueueApply(terragrunttest.Run{Results: []terragrunt.Result{{Unit: stream, Status: terragrunt.StatusErrorIgnored}, {Unit: cache, Status: terragrunt.StatusSucceeded}}})
+		}, seam.OutcomeUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(cache), tgUnit(etl, stream, cache)})
+				tt.leaveOut(t, w)
+				w.tg.QueuePlan(terragrunttest.Run{
+					Events:  []terragrunt.Event{mockRead(etl, stream)},
+					Plans:   plans{etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+					Results: succeeded(etl),
+				})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
 
-		close := w.finish(done)
+				close := w.finish(done)
 
-		mocks := seam.Mocks{Units: []unit.Path{stream}}
-		if r := resultFor(t, close, etl); r.Outcome != seam.OutcomeNotReached || r.Round != 2 || !reflect.DeepEqual(r.Mocks, &mocks) {
-			t.Errorf("data/etl's result = %+v, want not reached in round 2 for its mocks %+v", r, mocks)
-		}
-		if close.End != seam.StateDone || len(w.tg.Planned()) != 2 {
-			t.Errorf("the close = %s after %d plans, want done after two", close.End, len(w.tg.Planned()))
-		}
-		eachUnitOnce(t, close, stream, cache, etl)
-	})
+				mocks := seam.Mocks{Units: []unit.Path{stream}}
+				if r := resultFor(t, close, etl); r.Outcome != seam.OutcomeNotReached || r.Round != 2 || !reflect.DeepEqual(r.Mocks, &mocks) {
+					t.Errorf("data/etl's result = %+v, want not reached in round 2 for its mocks %+v", r, mocks)
+				}
+				if close.End != seam.StateDone || len(w.tg.Planned()) != 2 {
+					t.Errorf("the close = %s after %d plans, want done after two", close.End, len(w.tg.Planned()))
+				}
+				if tt.stream != "" {
+					if r := resultFor(t, close, stream); r.Outcome != tt.stream {
+						t.Errorf("data/stream's result = %+v, want %s", r, tt.stream)
+					}
+				}
+				eachUnitOnce(t, close, stream, cache, etl)
+			})
+		})
+	}
+}
+
+// streamCacheAndETL is a round 1 plan in which data/stream, api/cache and
+// data/etl each add a resource, and api/cache changes an output, which
+// data/etl, depending on it, waits for.
+func streamCacheAndETL(t *testing.T) terragrunttest.Run {
+	t.Helper()
+	return terragrunttest.Run{
+		Plans: plans{
+			stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}),
+			cache:  planJSON(t, []resourceChange{add("aws_elasticache_cluster.main")}, "endpoint"),
+			etl:    planJSON(t, []resourceChange{add("aws_glue_job.etl")}),
+		},
+		Results: succeeded(stream, cache, etl),
+	}
 }
 
 // A unit planned against mock outputs of a unit of the run that's mocked

@@ -26,10 +26,12 @@ type round struct {
 	// saved plans in it.
 	dir, planDir         string
 	plannedAt, expiresAt time.Time
-	need                 seam.Need
-	facts                map[unit.Path]plan.Unit
-	waits                map[unit.Path]seam.Wait
-	mocked               map[unit.Path]seam.Mocks
+	// applyBegan is when its apply began, which its finish counts from.
+	applyBegan time.Time
+	need       seam.Need
+	facts      map[unit.Path]plan.Unit
+	waits      map[unit.Path]seam.Wait
+	mocked     map[unit.Path]seam.Mocks
 	// applies are the units it applies: those whose plan changes something,
 	// that don't wait and weren't planned against mocks from outside.
 	applies []terragrunt.Unit
@@ -50,7 +52,7 @@ type round struct {
 // Where ctx has ended, the run's process is stopping, and the round goes
 // no further: no summary, no question. Its plans are as old as its start,
 // which their expiry runs from.
-func (l *life) planRound(ctx context.Context, r *round) (seam.State, error) {
+func (l *life) planRound(ctx, out context.Context, r *round) (seam.State, error) {
 	dir, err := l.run.RoundDir(r.n)
 	if err != nil {
 		return "", err
@@ -58,7 +60,7 @@ func (l *life) planRound(ctx context.Context, r *round) (seam.State, error) {
 	r.dir, r.plannedAt = dir, l.e.now()
 	in := terragrunt.PlanInput{Destroy: l.st.Verb == config.VerbDestroy, Args: l.spec.Policy.PlanArgs}
 	c := call{phase: seam.PhasePlan, round: r.n, units: r.units, dir: dir, profile: l.spec.Policy.Profiles[config.PhasePlan]}
-	ran, err := l.terragrunt(ctx, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
+	ran, err := l.terragrunt(ctx, out, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
 		in.RunInput = ri
 		return l.e.Terragrunt.Plan(ctx, in)
 	})
@@ -66,9 +68,10 @@ func (l *life) planRound(ctx context.Context, r *round) (seam.State, error) {
 	case err != nil:
 		return "", err
 	case ran.cancelled:
+		l.keep(ran.err)
 		return seam.StateCancelled, nil
 	case ctx.Err() != nil:
-		return "", ctx.Err()
+		return "", errors.Join(ctx.Err(), ran.err)
 	case ran.err != nil:
 		return "", fmt.Errorf("plan round %d: %w", r.n, ran.err)
 	case ran.outcome.Signalled:
@@ -192,8 +195,7 @@ func (l *life) need(r *round) seam.Need {
 // left out of none of its rounds so far.
 func (l *life) mayApply(p unit.Path) bool {
 	inRun := slices.ContainsFunc(l.spec.Units, func(u terragrunt.Unit) bool { return u.Path == p })
-	leftOut := slices.ContainsFunc(l.excluded, func(ex seam.UnitExcluded) bool { return ex.Unit == p })
-	return inRun && !leftOut
+	return inRun && !l.leftOut[p]
 }
 
 // writePlans writes each of r's units' plan, in run order, as Terragrunt's
@@ -295,7 +297,7 @@ func (l *life) summary(r *round) seam.Summary {
 // writeExcluded writes a unit Terragrunt left out of the run, which the
 // close names with its reason.
 func (l *life) writeExcluded(ctx context.Context, ex seam.UnitExcluded) error {
-	l.excluded = append(l.excluded, ex)
+	l.excluded, l.leftOut[ex.Unit] = append(l.excluded, ex), true
 	return l.write(ctx, ex)
 }
 

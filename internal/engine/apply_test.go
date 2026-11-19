@@ -1,9 +1,12 @@
 package engine_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/engine"
+	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -126,6 +130,133 @@ func TestAnApplyWhoseLogWasReadShortFails(t *testing.T) {
 			t.Errorf("api/cache's result = %+v, want unknown", r)
 		}
 	})
+}
+
+// Decision 58: a plan whose log couldn't be read whole fails the run, its
+// plans unread: no summary, no question, nothing applied, and Run gives
+// Terragrunt's error. One a cancel interrupted closes cancelled, and one
+// the run's process stopping interrupted is left for the record to close,
+// and Run still gives the log read short.
+func TestAPlanWhoseLogWasReadShortGoesNoFurther(t *testing.T) {
+	tests := []struct {
+		name string
+		// end ends the plan, held where it's set, as a cancel or the run's
+		// process stopping does.
+		end func(*testing.T, *world, context.CancelFunc)
+		// want is how the run closes, "" for no close.
+		want seam.State
+		// short is what says Run's error is the log read short.
+		short error
+	}{
+		{"ending by itself", nil, seam.StateFailed, terragrunt.ErrLogReadShort},
+		{"cancelled", func(t *testing.T, w *world, _ context.CancelFunc) {
+			t.Helper()
+			cancelRun(t, w)
+		}, seam.StateCancelled, runner.ErrFollowFailed},
+		{"its process stopping", func(_ *testing.T, _ *world, stop context.CancelFunc) { stop() }, "", runner.ErrFollowFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+				plan := terragrunttest.Run{
+					Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})},
+					Results: succeeded(database),
+					Err:     fmt.Errorf("read the log: %w", runner.ErrFollowFailed),
+				}
+				if tt.end != nil {
+					plan.Hold = make(chan struct{})
+				}
+				w.tg.QueuePlan(plan)
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				done := w.startIn(ctx)
+				settle(time.Second)
+				if tt.end != nil {
+					tt.end(t, w, stop)
+				}
+				err := <-done
+
+				if !errors.Is(err, tt.short) {
+					t.Errorf("Run() error = %v, want the log read short", err)
+				}
+				st := w.state()
+				closed := st.Finished != nil && st.Finished.End == tt.want || st.Finished == nil && tt.want == ""
+				if !closed || len(events[seam.Summary](w)) != 0 || len(w.tg.Applied()) != 0 {
+					t.Errorf("the run is %s, closed %+v, after %d summaries and %d applies, want closed %q with none", st.State, st.Finished, len(events[seam.Summary](w)), len(w.tg.Applied()), tt.want)
+				}
+			})
+		})
+	}
+}
+
+// closingLog is Terragrunt that closes the log it's handed as its apply
+// ends, so the run's own close of it fails.
+type closingLog struct {
+	*terragrunttest.Fake
+}
+
+func (c closingLog) Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrunt.Outcome, error) {
+	o, err := c.Fake.Apply(ctx, in)
+	return o, errors.Join(err, in.LogFile.Close())
+}
+
+// A log that can't be closed once its Terragrunt run is done changes
+// nothing the run did, which closes as it would: Run gives its error.
+func TestALogThatCantBeClosedIsRunsError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, allowed)
+		w.engine.Terragrunt = closingLog{w.tg}
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+
+		err := <-w.start()
+
+		if !errors.Is(err, os.ErrClosed) {
+			t.Errorf("Run() error = %v, want the log's close", err)
+		}
+		if st := w.state(); st.Finished == nil || st.Finished.End != seam.StateDone {
+			t.Errorf("the run is %s, closed %+v, want closed done", st.State, st.Finished)
+		}
+	})
+}
+
+// A log the run can't open for its Terragrunt run starts nothing: the run
+// fails, as the state folder's to mend, which Run says, its units not
+// reached, as of a plan or an apply.
+func TestALogThatCantBeOpenedStartsNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		opts []option
+	}{
+		{"for a plan", nil},
+		{"for an apply with no plan", []option{allowed}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, tt.opts...)
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
+				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+				if err := os.Mkdir(filepath.Join(w.run.Dir(), "log"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+
+				err := <-w.start()
+
+				if _, ok := errors.AsType[*record.StateError](err); !ok {
+					t.Errorf("Run() error = %v, want the state folder's", err)
+				}
+				st := w.state()
+				if st.Finished == nil || st.Finished.End != seam.StateFailed || len(w.tg.Calls()) != 0 {
+					t.Fatalf("the run is %s, closed %+v, after calls %v, want closed failed with none", st.State, st.Finished, w.tg.Calls())
+				}
+				want := seam.Result{Unit: database, Outcome: seam.OutcomeNotReached, Round: 1, Unreached: seam.StateFailed}
+				if r := resultFor(t, *st.Finished, database); !reflect.DeepEqual(r, want) {
+					t.Errorf("api/database's result = %+v, want %+v", r, want)
+				}
+			})
+		})
+	}
 }
 
 // Run refuses a spec that doesn't fit its run's record, running nothing:
