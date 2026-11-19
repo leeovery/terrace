@@ -98,7 +98,7 @@
       "outcome": "not_reached",
       "round": 1,
       "applied": 0,
-      "planned": 0,
+      "planned": 1,
       "unreached": "cancelled"
     }
   ]

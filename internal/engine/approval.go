@@ -88,7 +88,7 @@ func (l *life) holdForLogin(ctx context.Context, q seam.Question) (seam.State, e
 func (l *life) loggedIn(ctx context.Context, profile config.ProfileName) (bool, error) {
 	_, err := l.e.Logins.Identity(ctx, cloud.ProfileCredentials(profile))
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return false, l.stop(ctx)
 	}
 	signedOut, ok := errors.AsType[*cloud.SignedOutError](err)
 	switch {
@@ -122,7 +122,7 @@ func (l *life) wait(ctx context.Context, ready func(context.Context, record.RunS
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return "", l.stop(ctx)
 		case <-l.watch.changed:
 		case <-ticker.C:
 		}

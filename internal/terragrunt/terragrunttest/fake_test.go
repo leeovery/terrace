@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
@@ -829,6 +831,30 @@ func TestFakeHeldRunEndsSignalledAsItsContextEnds(t *testing.T) {
 	if !got.Signalled || !errors.Is(err, context.Canceled) || len(got.Results) != 1 || got.Results[0].Unit != a {
 		t.Errorf("Plan(held, cancelled) = %+v, %v, want signalled with its results, and context.Canceled", got, err)
 	}
+}
+
+// A held run winds down for as long as it's scripted to once its context
+// ends, then ends signalled, as the real one waits before passing an
+// interrupt on.
+func TestFakeHeldRunWindsDownOnceItsContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := terragrunttest.New()
+		a := mustPath(t, "acme-prod/a")
+		fake.QueueApply(terragrunttest.Run{Hold: make(chan struct{}), WindDown: 15 * time.Second, Results: []terragrunt.Result{succeeded(a)}})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var stopped time.Time
+
+		got, err := fake.Apply(ctx, terragrunt.ApplyInput{
+			Units: unitsOf(a), LogFile: logFile(t), Verb: config.VerbApply, OnStart: func(runner.Started) {
+				stopped = time.Now()
+				cancel()
+			}})
+
+		if took := time.Since(stopped); took != 15*time.Second || !got.Signalled || !errors.Is(err, context.Canceled) {
+			t.Errorf("Apply(held, cancelled) = signalled %t, %v, after %v, want signalled, context.Canceled, after its wind-down of 15s", got.Signalled, err, took)
+		}
+	})
 }
 
 // A held run ending signalled carries its scripted error beside its

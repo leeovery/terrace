@@ -59,16 +59,15 @@ func (l *life) applyRound(ctx, out context.Context, r *round, planned changes) (
 // round, which won't begin (4.6.6).
 func (l *life) finishApply(ctx, out context.Context, r *round, ran ran, planned changes) (seam.State, error) {
 	s, err := l.settle(out, r.n, r.applies, ran, planned)
-	end := l.afterApply(r.n, ran, s)
-	if err != nil {
-		return "", err
-	}
-	stopped := ran.stopped
+	end, stopped := l.afterApply(r.n, ran, s), ran.stopped
 	if end == "" {
 		stopped = ctx.Err()
 	}
 	if stopped != nil {
-		end = seam.StateFailed
+		end, l.stopped = seam.StateFailed, true
+	}
+	if err != nil {
+		return "", errors.Join(err, stopped)
 	}
 	finish := seam.RoundFinished{Round: r.n, Applied: s.applied, Totals: s.totals, Duration: min(l.e.now().Sub(r.applyBegan), seam.MaxDuration)}
 	if end == "" {
@@ -76,7 +75,8 @@ func (l *life) finishApply(ctx, out context.Context, r *round, ran ran, planned 
 	}
 	st, err := l.record(out, finish)
 	if err != nil {
-		return interrupted(err)
+		end, err = interrupted(err)
+		return end, errors.Join(err, stopped)
 	}
 	if landed := endOf(st); landed != "" {
 		end = landed
@@ -165,10 +165,10 @@ func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran r
 			s.failed = true
 		case res.Status == terragrunt.StatusErrorIgnored:
 			l.leftOut[res.Unit] = true
-			l.results = append(l.results, unfinishedResult(res, n, ran.tofu, planned))
+			l.results = append(l.results, unfinishedResult(res, n, ran, planned))
 		default:
 			s.failed = s.failed || res.Status != terragrunt.StatusCancelled
-			l.results = append(l.results, unfinishedResult(res, n, ran.tofu, planned))
+			l.results = append(l.results, unfinishedResult(res, n, ran, planned))
 		}
 		errs = append(errs, err)
 	}
@@ -214,7 +214,7 @@ func (l *life) writeApplied(ctx context.Context, n int, res terragrunt.Result, a
 }
 
 func (l *life) writeApplyFailed(ctx context.Context, n int, res terragrunt.Result, ran ran, planned changes) error {
-	result := unfinishedResult(res, n, ran.tofu, planned)
+	result := unfinishedResult(res, n, ran, planned)
 	result.Diagnostic = diagnosticOf(res, ran.outcome)
 	l.results = append(l.results, result)
 	return l.write(ctx, seam.UnitFailed{
@@ -226,12 +226,14 @@ func (l *life) writeApplyFailed(ctx context.Context, n int, res terragrunt.Resul
 // unfinishedResult is the result of round n of a unit whose apply didn't
 // finish, failed, cancelled or unknown, as Terragrunt's report says how it
 // ended: what of its plan OpenTofu's own lines say it applied, and didn't.
-// An unknown unit may have applied what no line says, so never claims a
-// change didn't apply, or a resource stands as it was (decision 56).
-func unfinishedResult(res terragrunt.Result, n int, tofu *tofuLines, planned changes) seam.Result {
+// An unknown unit may have applied what no line says, as may a failed one
+// where the log was read short, the lines that would say so missing: it
+// never claims a change didn't apply, or a resource stands as it was
+// (decision 56).
+func unfinishedResult(res terragrunt.Result, n int, ran ran, planned changes) seam.Result {
 	result := resultOf(res, n)
-	result.Applied, result.Planned, result.Failure = planned.unfinished(res.Unit, tofu)
-	if result.Outcome == seam.OutcomeUnknown {
+	result.Applied, result.Planned, result.Failure = planned.unfinished(res.Unit, ran.tofu)
+	if result.Outcome == seam.OutcomeUnknown || result.Outcome == seam.OutcomeFailed && ran.short {
 		result.NotApplied, result.Standing = nil, nil
 	}
 	return result

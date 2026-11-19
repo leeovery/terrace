@@ -135,9 +135,11 @@ const (
 // Run takes run from its start to its close, by spec, and returns once the
 // run has closed: done, failed, cancelled, rejected or expired. The caller
 // holds the run's lease. Where ctx ends, Terragrunt is interrupted as a
-// cancel does. Once an apply's Terragrunt has been started, Run writes
-// what Terragrunt reported and closes the run however ctx ends, within a
-// few seconds of its end, so what applied is kept: done where Terragrunt
+// cancel does, and winds down as it will. Once the run has handed an apply
+// to Terragrunt, though ctx had ended by then and Terragrunt starts
+// nothing, Run writes what Terragrunt reported and closes the run however
+// ctx ends, within a few seconds of ctx's end or Terragrunt's exit,
+// whichever is later, so what applied is kept: done where Terragrunt
 // reached its end by itself and the run came to its end; failed where the
 // stop cut the run short, its close saying what the run was doing, and
 // Run returning ctx's error. Before that, a stop leaves the run to the
@@ -155,9 +157,9 @@ func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 		return fmt.Errorf("run %s: %w", run.Code(), err)
 	}
 	w := watchRun(ctx, run)
-	out, release := outlive(ctx)
-	defer release()
-	l := &life{e: e, run: run, spec: spec, st: st, watch: w, round: 1, rounds: 1}
+	out, g := outlive(ctx)
+	defer g.release()
+	l := &life{e: e, run: run, spec: spec, st: st, watch: w, grace: g, round: 1, rounds: 1}
 	err = l.live(ctx, out)
 	w.close()
 	return errors.Join(err, l.trouble())
