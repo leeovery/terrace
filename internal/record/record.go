@@ -33,6 +33,8 @@ import (
 //	  tools              the process group its tools run in, while they run
 //	  log                the tools' output, as written
 //	  facts.json         the facts beside its events
+//	  input              what the run's process runs with, as its starter encoded it
+//	  stderr             what the run's process writes to its stderr
 //	  rounds/<round>/    a round's Terragrunt runs: their plan files and report
 //	  plan-json/<round>/ each unit's plan JSON, masked, at the unit's path
 const (
@@ -45,6 +47,8 @@ const (
 	toolsFile    = "tools"
 	logFile      = "log"
 	factsFile    = "facts.json"
+	inputFile    = "input"
+	stderrFile   = "stderr"
 	roundsDir    = "rounds"
 	planJSONDir  = "plan-json"
 	// makingPrefix begins the name of a run's folder while its start writes

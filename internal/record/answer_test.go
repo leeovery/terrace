@@ -208,7 +208,7 @@ func TestAnAnswersRefusalIsntHiddenByWhatItRecordedFirst(t *testing.T) {
 		want    seam.State
 	}{
 		{name: "a dead run", arrange: func(t *testing.T, s *record.Store, _ *clock) *record.Run {
-			run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+			run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -512,7 +512,7 @@ func TestALapsedQuestionIsRecordedExpiredByWhoeverLooks(t *testing.T) {
 		{"a start over its units", func(t *testing.T, s *record.Store, _ *record.Run) func() error {
 			t.Helper()
 			return func() error {
-				_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+				_, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 				if err == nil {
 					_ = lease.Close()
 				}
@@ -668,7 +668,7 @@ func TestAnswersLandOnARunWhoseLeaseCantBeProbed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+			run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -780,7 +780,7 @@ func TestAnswersFromSeparateProcessesLetTheFirstWin(t *testing.T) {
 
 func TestAnAnswerToARunWhoseProcessHasGoneFindsItFailed(t *testing.T) {
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

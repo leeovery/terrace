@@ -57,7 +57,7 @@ func rejectedRun(t *testing.T) *record.Run {
 		Verb: config.VerbApply, Target: database, By: seam.ByAgent, Tier: "production",
 		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelHuman},
 		Units:  []seam.Unit{{Path: database, Name: database.String()}}, Count: 1,
-	}, record.Facts{Root: t.TempDir()})
+	}, record.Facts{Root: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

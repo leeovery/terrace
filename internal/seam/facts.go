@@ -8,6 +8,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -288,6 +289,20 @@ type AccountMismatch struct {
 	// Profile is the profile the apply runs with, empty where it runs with
 	// the environment's own credentials (6.1.3).
 	Profile config.ProfileName `json:"profile,omitempty"`
+}
+
+// OfferRefused is the refusal an apply of a plan's units would meet, which
+// keeps its offer from being taken: its kind, as the refusal's error knows
+// it (a tier that never applies, a unit with no account, or profiles that
+// differ), and what it names.
+type OfferRefused struct {
+	Kind errkind.Kind `json:"kind"`
+	// Tiers are the tiers that never allow the apply, for a refusal of that
+	// kind.
+	Tiers []config.TierName `json:"tiers,omitempty"`
+	// Units are the units in the way: those in the tiers that never allow
+	// it, those with no account, or those whose profiles differ.
+	Units []unit.Path `json:"units,omitempty"`
 }
 
 // Question is one of a run's questions: the round it asks in, and its place

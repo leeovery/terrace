@@ -48,7 +48,7 @@ func kill(t *testing.T, cmd *exec.Cmd) {
 // is given up at once.
 func deadRun(t *testing.T, s *record.Store) *record.Run {
 	t.Helper()
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func deadRun(t *testing.T, s *record.Store) *record.Run {
 // with what it was doing, and an apply of its units is no longer refused.
 func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 // cancel landed.
 func TestADeadCancellingRunSaysWhatItWasDoing(t *testing.T) {
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestProbesDontCollide(t *testing.T) {
 func TestAToolLeftRunningCantKeepADeadRunAlive(t *testing.T) {
 	stateDir := t.TempDir()
 	s := openStoreIn(t, stateDir, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestTheRunsOwnProcessNeverProbesItsLease(t *testing.T) {
 		t.Skip("root reads a file whatever its mode")
 	}
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

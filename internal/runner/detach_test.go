@@ -227,7 +227,7 @@ func detachARun(t *testing.T) {
 		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
 		Units:  []seam.Unit{{Path: api, Name: "api"}},
 		Count:  1,
-	}, record.Facts{Root: "/home/acme/infra"})
+	}, record.Facts{Root: "/home/acme/infra"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

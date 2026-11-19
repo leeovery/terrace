@@ -28,6 +28,10 @@ type RunStarted struct {
 	Region string `json:"region,omitempty"`
 	// Count is how many units the run plans or applies.
 	Count int `json:"count"`
+	// OfferRefused is why a plan's offer can't be taken, nil where it can,
+	// and for an apply or a destroy: the apply of the same units that its
+	// tiers would refuse (4.7.3).
+	OfferRefused *OfferRefused `json:"offer_refused,omitempty"`
 	// Host is the machine the run's process runs on, which the record fills
 	// in: only there can its liveness be told (4.6.6).
 	Host Host `json:"host"`

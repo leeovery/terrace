@@ -1,0 +1,18 @@
+{
+  "code": "k7f2",
+  "verb": "apply",
+  "target": "acme-prod/production",
+  "flags": {
+    "with_deps": true,
+    "local": false,
+    "affected": false
+  },
+  "tier": "production",
+  "by": "agent",
+  "started_at": "2026-11-17T14:00:00+01:00",
+  "state": "planning",
+  "round": 1,
+  "rounds": 1,
+  "watch": "terrace watch k7f2",
+  "next": []
+}

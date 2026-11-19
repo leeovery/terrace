@@ -1,0 +1,233 @@
+package cli_test
+
+import (
+	"bytes"
+	"context"
+	"flag"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/leeovery/terrace/internal/cli"
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/plan"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/start"
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+var update = flag.Bool("update", false, "write testdata's goldens from what the commands print")
+
+// zone is the tests' local zone, an hour east of UTC, so every time shows
+// its offset.
+var zone = time.FixedZone("CET", 60*60)
+
+var (
+	epoch    = time.Date(2026, 11, 17, 13, 0, 0, 0, time.UTC)
+	here     = seam.Host{Name: "build-01", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"}
+	vpc      = path("acme-prod/production/platform/vpc")
+	database = path("acme-prod/production/api/database")
+	q1       = seam.Question{Round: 1, Seq: 1}
+)
+
+// world is a repo's records in a state folder of the test's own, on a
+// clock the test moves, giving codes in order, and a launcher that starts
+// runs in them, as the commands see them from /srv/infra.
+type world struct {
+	t         *testing.T
+	clock     *clock
+	store     *record.Store
+	launcher  *launcher
+	terminals cli.Terminals
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	clk := &clock{now: epoch}
+	codes := &codes{left: []seam.Code{"k7f2", "b6m3", "u3k9", "h3w8", "n5v9"}}
+	s, err := record.Open(record.Config{
+		Dir: t.TempDir(), Identity: repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()},
+		Now: clk.Now, NewCode: codes.next, Host: here, LongestPlanExpiry: config.DefaultPlanExpiry,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t: t, clock: clk, store: s}
+	w.launcher = &launcher{w: w}
+	return w
+}
+
+// Store opens the world's records, wherever the command runs.
+func (w *world) Store(context.Context, string) (*record.Store, error) { return w.store, nil }
+
+func (w *world) deps() cli.Deps {
+	return cli.Deps{
+		Version:   "1.2.3",
+		Launcher:  w.launcher,
+		Records:   w,
+		Getwd:     func() (string, error) { return "/srv/infra", nil },
+		Now:       func() time.Time { return w.clock.Now().In(zone) },
+		Terminals: w.terminals,
+	}
+}
+
+// terrace runs terrace's command line args in the world.
+func (w *world) terrace(args ...string) (code int, stdout, stderr string) {
+	w.t.Helper()
+	var out, errOut bytes.Buffer
+	root := cli.NewRootCommand(w.deps())
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	code = cli.Execute(w.t.Context(), root, args, cli.Shower{Stderr: &errOut, Zone: zone})
+	return code, out.String(), errOut.String()
+}
+
+// start starts a run of ev in the world's records, its lease held until
+// the test ends, as its process would hold it, then records events.
+func (w *world) start(ev seam.RunStarted, events ...seam.Event) *record.Run {
+	w.t.Helper()
+	return w.startIn(w.t.Context(), ev, events...)
+}
+
+func (w *world) startIn(ctx context.Context, ev seam.RunStarted, events ...seam.Event) *record.Run {
+	w.t.Helper()
+	run, lease, err := w.store.Start(ctx, ev, record.Facts{Root: "/srv/infra"}, nil)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { _ = lease.Close() })
+	w.appendIn(ctx, run, events...)
+	return run
+}
+
+func (w *world) append(run *record.Run, events ...seam.Event) {
+	w.t.Helper()
+	w.appendIn(w.t.Context(), run, events...)
+}
+
+func (w *world) appendIn(ctx context.Context, run *record.Run, events ...seam.Event) {
+	w.t.Helper()
+	for _, ev := range events {
+		if _, _, err := run.Append(ctx, ev); err != nil {
+			w.t.Fatalf("Append(%s) error = %v", ev.Type(), err)
+		}
+	}
+}
+
+// waiting is an apply of vpc and database waiting at its first question for
+// need, its summary read from the plan package's sensitive fixture for both
+// units, their masked plan JSON kept.
+func (w *world) waiting(need seam.Need) *record.Run {
+	w.t.Helper()
+	run := w.start(started(config.VerbApply))
+	data, err := os.ReadFile(filepath.Join("..", "plan", "testdata", "tofu", "sensitive.json"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: need}
+	for _, u := range []unit.Path{vpc, database} {
+		read, err := plan.Read(u, data, plan.DataHolding{Added: []string{"terraform_data"}})
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if err := run.SavePlanJSON(1, u, read.Masked); err != nil {
+			w.t.Fatal(err)
+		}
+		sum.Units = append(sum.Units, seam.UnitChanges{Unit: u, Changes: read.Changes, Outputs: read.Outputs})
+		sum.Flags = append(sum.Flags, read.Flags...)
+	}
+	seam.SortFlags(sum.Flags)
+	w.append(run, sum, seam.ApprovalWaiting{Round: 1, Needs: need, ExpiresAt: epoch.Add(time.Hour)})
+	return run
+}
+
+// started is a run of verb on acme-prod/production over vpc and database,
+// in a tier where apply and destroy need a person.
+func started(verb config.Verb) seam.RunStarted {
+	return seam.RunStarted{
+		Verb: verb, Target: path("acme-prod/production"), By: seam.ByAgent, Tier: "production",
+		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
+		Units:  []seam.Unit{{Path: vpc, Name: "platform/vpc"}, {Path: database, Name: "api/database"}},
+		Count:  2,
+	}
+}
+
+// launcher starts each run it's asked for in its world's records, with
+// the command's verb, target, flags and starter, or refuses it with err.
+type launcher struct {
+	w     *world
+	err   error
+	asked []start.Input
+}
+
+func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
+	l.asked = append(l.asked, in)
+	if l.err != nil {
+		return record.RunState{}, l.err
+	}
+	ev := started(in.Verb)
+	ev.Target, ev.Flags, ev.By = path(in.Target), in.Flags, in.By
+	return l.w.startIn(ctx, ev).State(ctx)
+}
+
+// clock is a clock the test moves on by hand.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = t
+}
+
+// codes gives the codes it holds, in order.
+type codes struct {
+	mu   sync.Mutex
+	left []seam.Code
+}
+
+func (c *codes) next() (seam.Code, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	code := c.left[0]
+	c.left = c.left[1:]
+	return code, nil
+}
+
+// golden checks got against testdata/name, writing it there with -update.
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	file := filepath.Join("testdata", name)
+	if *update {
+		if err := os.WriteFile(file, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("%s =\n%s\nwant\n%s", name, got, want)
+	}
+}
+
+func path(s string) unit.Path {
+	p, err := unit.ParsePath(s)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}

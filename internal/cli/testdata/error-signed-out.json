@@ -1,0 +1,12 @@
+{
+  "error": {
+    "kind": "signed_out",
+    "message": "profile acme-prod isn't signed in: sign-in expired",
+    "next": [
+      {
+        "lead": "sign in, then run it again",
+        "command": "aws sso login --profile acme-prod"
+      }
+    ]
+  }
+}

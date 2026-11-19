@@ -1,0 +1,279 @@
+package cli_test
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terragrunt"
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+// 3.5, 3.4.16: a refusal exits by its kind, the same with --json as
+// without, and --json prints its kind.
+func TestARefusalExitsByItsKind(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		kind errkind.Kind
+		code int
+	}{
+		{"a target outside the repo", &repo.TargetError{Target: "../elsewhere", Root: "/srv/infra", Err: repo.ErrOutsideRoot}, errkind.KindUsage, 2},
+		{"a folder in no repo", &repo.NoRepoError{Dir: "/srv"}, errkind.KindNoRepo, 3},
+		{"no units", &terragrunt.NoUnitsError{Target: path("acme-prod/production")}, errkind.KindNoUnits, 3},
+		{"a tier that never allows it", &config.NeverError{Verb: config.VerbDestroy, Tiers: []config.TierUnits{
+			{Tier: "production", Units: []unit.Path{vpc, database}},
+		}}, errkind.KindNever, 3},
+		{"a unit with no account", &config.NoAccountError{Verb: config.VerbApply, Units: []unit.Path{vpc}}, errkind.KindNoAccount, 3},
+		{"signed out", &cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-prod"), Err: cloud.ErrExpired}, errkind.KindSignedOut, 3},
+		{"the wrong account", &cloud.AccountMismatchError{Unit: vpc, Credentials: cloud.ProfileCredentials("acme-prod"),
+			Expected: "111122223333", Found: "444455556666"}, errkind.KindAccountMismatch, 3},
+		{"a tool below its minimum", &terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Found: "0.99.0",
+			Minimum: terragrunt.ToolTerragrunt.Minimum()}, errkind.KindVersion, 3},
+		{"the state folder failing", &record.StateError{Err: errors.New("no space left on device")}, errkind.KindState, 1},
+		{"an error of terrace's own", fmt.Errorf("run k7f2: start its process: %w", errors.New("fork failed")), "", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.launcher.err = tt.err
+
+			code, stdout, _ := w.terrace("apply", "acme-prod/production", "--json")
+			plain, _, stderr := w.terrace("apply", "acme-prod/production")
+
+			var got struct {
+				Error struct {
+					Kind    errkind.Kind `json:"kind"`
+					Message string       `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("terrace apply --json printed %q: %v", stdout, err)
+			}
+			if code != tt.code || plain != tt.code || got.Error.Kind != tt.kind {
+				t.Errorf("terrace apply = %d, %d without --json, kind %q; want %d and %q", code, plain, got.Error.Kind, tt.code, tt.kind)
+			}
+			if want := "terrace: " + got.Error.Message + "\n"; stderr != want {
+				t.Errorf("terrace apply without --json = %q, want the same words: %q", stderr, want)
+			}
+		})
+	}
+}
+
+// 4.2.2, 3.S4: an overlap names the run in the way and what it's doing,
+// with watch and cancel as its next steps, and exits 3.
+func TestAnOverlapNamesTheRunInTheWay(t *testing.T) {
+	w := newWorld(t)
+	inTheWay := w.waiting(seam.NeedClickAndSignin)
+	st, err := inTheWay.State(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.launcher.err = &record.OverlapError{Run: st}
+
+	code, stdout, _ := w.terrace("destroy", "acme-prod/production", "--json")
+	_, _, stderr := w.terrace("destroy", "acme-prod/production")
+
+	if code != 3 {
+		t.Errorf("terrace destroy --json = %d, want 3", code)
+	}
+	golden(t, "error-overlap.json", stdout)
+	golden(t, "error-overlap.txt", stderr)
+}
+
+// 3.4.16: profiles that differ give a run of each account's units on their
+// own as next steps, with the command's flags; a sign-in, its login.
+func TestARefusalsNextSteps(t *testing.T) {
+	tests := []struct {
+		name, golden string
+		err          error
+	}{
+		{"profiles that differ", "error-profiles.json", &config.ProfilesError{Conflicts: []config.ProfileConflict{{
+			Phase: config.PhaseApply,
+			Needs: []config.ProfileNeed{
+				{Account: "acme-prod", Profile: "acme-prod-apply", Units: []unit.Path{vpc, database}},
+				{Account: "acme-staging", Profile: "acme-staging-apply", Units: []unit.Path{path("acme-staging/staging/api/database")}},
+			},
+		}}}},
+		{"signed out", "error-signed-out.json", &cloud.SignedOutError{
+			Credentials: cloud.ProfileCredentials("acme-prod"), Login: "aws sso login --profile acme-prod",
+			ExpiredAt: epoch.Add(-time.Hour), Err: cloud.ErrExpired,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.launcher.err = tt.err
+
+			code, stdout, _ := w.terrace("apply", ".", "--affected", "--json")
+
+			if code != 3 {
+				t.Errorf("terrace apply --json = %d, want 3", code)
+			}
+			golden(t, tt.golden, stdout)
+		})
+	}
+}
+
+// 3.5.1, 3.5.2, 3.5.5, 3.5.6, 3.S5: wait exits by how the run stands when
+// it returns: 0 done, 1 failed, 4 waiting for a person, 5 ended without
+// applying; rejected stays apart from cancelled.
+func TestWaitExitsByTheRun(t *testing.T) {
+	reject := func(t *testing.T, run *record.Run) error {
+		t.Helper()
+		_, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+		return err
+	}
+	cancel := func(t *testing.T, run *record.Run) error {
+		t.Helper()
+		_, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal)
+		return err
+	}
+	expire := func(t *testing.T, run *record.Run) error {
+		t.Helper()
+		_, err := run.Expire(t.Context(), q1)
+		return err
+	}
+	apply := func(t *testing.T, run *record.Run) error {
+		t.Helper()
+		if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+			return err
+		}
+		for _, ev := range []seam.Event{seam.ApplyStarted{Round: 1}, seam.RoundFinished{Round: 1}} {
+			if _, _, err := run.Append(t.Context(), ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	tests := []struct {
+		end    seam.State
+		answer func(*testing.T, *record.Run) error
+		code   int
+	}{
+		{seam.StateDone, apply, 0},
+		{seam.StateFailed, nil, 1},
+		{seam.StateRejected, reject, 5},
+		{seam.StateCancelled, cancel, 5},
+		{seam.StateExpired, expire, 5},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.end), func(t *testing.T) {
+			w := newWorld(t)
+			run := w.waiting(seam.NeedClick)
+			if tt.answer != nil {
+				if err := tt.answer(t, run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.append(run, seam.RunFinished{End: tt.end, Round: 1, Rounds: 1})
+
+			code, stdout, _ := w.terrace("wait", "k7f2", "--json")
+
+			var got struct {
+				State seam.State `json:"state"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil || code != tt.code || got.State != tt.end {
+				t.Errorf("terrace wait --json = %d, %q, %v; want %d and %s", code, stdout, err, tt.code, tt.end)
+			}
+		})
+	}
+}
+
+// 3.5.5, 9.2.1: wait on a run that comes to its question returns there,
+// exiting 4; a plan whose offer stands needs no one, and exits 0 (9.2.7).
+func TestWaitExitsFourAtAQuestion(t *testing.T) {
+	tests := []struct {
+		verb  config.Verb
+		state seam.State
+		code  int
+	}{
+		{config.VerbApply, seam.StateWaiting, 4},
+		{config.VerbPlan, seam.StatePlanned, 0},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.verb), func(t *testing.T) {
+			w := newWorld(t)
+			run := w.start(started(tt.verb))
+			var asked sync.WaitGroup
+			defer asked.Wait()
+			asked.Go(func() {
+				time.Sleep(200 * time.Millisecond)
+				asks := seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: epoch.Add(time.Hour)}
+				_, _, _ = run.Append(context.WithoutCancel(t.Context()), asks) // a failure shows as wait never returning
+			})
+
+			code, stdout, _ := w.terrace("wait", "k7f2")
+
+			if want := fmt.Sprintf("k7f2 %s · terrace watch k7f2\n", tt.state); code != tt.code || stdout != want {
+				t.Errorf("terrace wait = %d, %q; want %d and %q", code, stdout, tt.code, want)
+			}
+		})
+	}
+}
+
+// 4.8.3, 3.1.15: cancel ends a waiting run, waits for its close, prints it
+// and exits 0, as it did what it was asked.
+func TestCancelPrintsTheRunsClose(t *testing.T) {
+	w := newWorld(t)
+	run := w.waiting(seam.NeedClick)
+	var closing sync.WaitGroup
+	defer closing.Wait()
+	closing.Go(func() { closeOnceCancelled(t, run) })
+
+	code, stdout, _ := w.terrace("cancel", "k7f2", "--json")
+
+	var got struct {
+		State seam.State `json:"state"`
+		Next  []struct {
+			Lead string `json:"lead"`
+		} `json:"next"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil || code != 0 || got.State != seam.StateCancelled || len(got.Next) != 2 {
+		t.Errorf("terrace cancel --json = %d, %q, %v; want 0, cancelled, with its next steps", code, stdout, err)
+	}
+}
+
+// A cancel of a run that has ended is refused, naming how and when it
+// ended.
+func TestCancelOfAnEndedRunIsRefused(t *testing.T) {
+	w := newWorld(t)
+	w.clock.set(epoch.Add(5 * time.Minute))
+	w.start(started(config.VerbApply), seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1})
+
+	code, _, stderr := w.terrace("cancel", "k7f2")
+
+	if want := "terrace: run k7f2 has already ended: done at 14:05\n"; code != 1 || stderr != want {
+		t.Errorf("terrace cancel = %d, %q; want 1 and %q", code, stderr, want)
+	}
+}
+
+// closeOnceCancelled closes run, as its process would, once a cancel lands
+// on it.
+func closeOnceCancelled(t *testing.T, run *record.Run) {
+	t.Helper()
+	ctx := context.WithoutCancel(t.Context())
+	for range 100 {
+		if st, err := run.State(ctx); err == nil && st.State == seam.StateCancelled {
+			_, _, _ = run.Append(ctx, seam.RunFinished{ // a failure shows as cancel's close missing
+				End: seam.StateCancelled, Round: 1, Rounds: 1,
+				Next: []seam.Step{
+					{Kind: seam.StepKindShow, Command: "terrace show k7f2"},
+					{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"},
+				},
+			})
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

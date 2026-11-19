@@ -1,0 +1,124 @@
+// Package app assembles terrace from the process it runs in: git and
+// Terragrunt over the runner, the cloud the build picks, the run records in
+// the state folder, this machine and the wall clock, as the commands take
+// them. Each is built when a command asks for it, so a command that needs
+// none of them, as --version, reads nothing.
+package app
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/cloud/cloudbuild"
+	"github.com/leeovery/terrace/internal/engine"
+	"github.com/leeovery/terrace/internal/git"
+	"github.com/leeovery/terrace/internal/launch"
+	"github.com/leeovery/terrace/internal/machine"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/runner"
+	"github.com/leeovery/terrace/internal/runs"
+	"github.com/leeovery/terrace/internal/start"
+	"github.com/leeovery/terrace/internal/terragrunt"
+)
+
+// Process is what terrace takes from the process it runs in.
+type Process struct {
+	Getenv func(string) string
+	// Environ is terrace's own environment, as os.Environ gives it.
+	Environ []string
+	// Executable is terrace's own binary, as os.Executable gives it, which
+	// a run's process runs.
+	Executable func() (string, error)
+}
+
+// App is terrace assembled from its process: it launches runs, opens their
+// records, and runs a launched run, as the commands ask.
+type App struct {
+	p Process
+}
+
+// New assembles terrace from p.
+func New(p Process) App { return App{p: p} }
+
+// Launch starts a run of in and its process (4.1.5).
+func (a App) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
+	records, err := a.records()
+	if err != nil {
+		return record.RunState{}, err
+	}
+	c, err := a.cloud()
+	if err != nil {
+		return record.RunState{}, err
+	}
+	self, err := a.p.Executable()
+	if err != nil {
+		return record.RunState{}, fmt.Errorf("find terrace's own binary: %w", err)
+	}
+	l := launch.Launcher{
+		Starter: start.Starter{
+			Finder: a.finder(), Terragrunt: a.terragrunt(), Cloud: c, Environ: a.p.Environ, Records: records,
+		},
+		Profiles: c,
+		Detacher: runner.Exec{},
+		Self:     self,
+		Environ:  a.p.Environ,
+	}
+	return l.Launch(ctx, in)
+}
+
+// Store opens the run records of the repo cwd is in.
+func (a App) Store(ctx context.Context, cwd string) (*record.Store, error) {
+	records, err := a.records()
+	if err != nil {
+		return nil, err
+	}
+	return runs.Opener{Finder: a.finder(), Records: records}.Store(ctx, cwd)
+}
+
+// Run runs the launched run o opens in this process, its lease on the file
+// lease, to its close.
+func (a App) Run(ctx context.Context, o launch.Opening, lease uintptr) error {
+	host, err := machine.This()
+	if err != nil {
+		return err
+	}
+	c, err := a.cloud()
+	if err != nil {
+		return err
+	}
+	p := launch.Process{
+		Engine: engine.Engine{Terragrunt: a.terragrunt(), Logins: c, Now: time.Now, Environ: a.p.Environ},
+		Host:   host,
+	}
+	return p.Run(ctx, o, lease)
+}
+
+// records are where runs are recorded, in the state folder, on this
+// machine.
+func (a App) records() (record.Config, error) {
+	dir, err := record.StateDir(a.p.Getenv)
+	if err != nil {
+		return record.Config{}, err
+	}
+	host, err := machine.This()
+	if err != nil {
+		return record.Config{}, err
+	}
+	return record.Config{Dir: dir, Host: host}, nil
+}
+
+// cloud is the cloud the build picks, reading the AWS config under HOME.
+func (a App) cloud() (cloud.Cloud, error) {
+	return cloudbuild.New(cloud.Config{Home: a.p.Getenv("HOME"), Now: time.Now, CABundle: a.p.Getenv("AWS_CA_BUNDLE")})
+}
+
+func (a App) git() git.Client { return git.Client{Runner: runner.Exec{}, Environ: a.p.Environ} }
+
+func (a App) finder() repo.Finder { return repo.Finder{Git: a.git()} }
+
+func (a App) terragrunt() terragrunt.Client {
+	return terragrunt.Client{Runner: runner.Exec{}, Environ: a.p.Environ, Git: a.git()}
+}
