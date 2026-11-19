@@ -61,7 +61,12 @@ func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 		holdTheLease(t)
 		return
 	}
-	dir := t.TempDir()
+	// Physical, as the child's working folder reads: a Mac's temporary
+	// folder sits behind the /var link.
+	dir, err := repo.Physical(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mkdir(t, filepath.Join(dir, "work"))
 	parent := playAgain(t, "parent", dir)
 	parent.Env = append(parent.Env, inherited+"=1")
@@ -82,11 +87,7 @@ func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 	})
 	report := readReport(t, filepath.Join(dir, "report"))
 
-	wantFolder, err := filepath.EvalSymlinks(filepath.Join(dir, "work"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := detachedReport{OwnSession: true, NullInOut: true, Folder: wantFolder, Named: true}
+	want := detachedReport{OwnSession: true, NullInOut: true, Folder: filepath.Join(dir, "work"), Named: true}
 	if report != want {
 		t.Errorf("the detached child said %+v, want %+v", report, want)
 	}

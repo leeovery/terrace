@@ -35,6 +35,9 @@ func TestStartChecksTheLoginOfEachProfileTheRunUses(t *testing.T) {
 		{"6.S3 a run naming no profile, the environment's own", "", config.VerbPlan, prodAPI, map[cloud.Credentials]int{
 			cloud.EnvironmentCredentials(): 1, profile("acme-prod"): 0,
 		}},
+		{"an apply whose phases share credentials, them once", "", config.VerbApply, prodAPI, map[cloud.Credentials]int{
+			cloud.EnvironmentCredentials(): 1,
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

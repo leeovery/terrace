@@ -50,7 +50,7 @@ func (x Exec) Detach(ctx context.Context, d Detached) (Started, error) {
 	c.Stderr = d.Stderr
 	c.ExtraFiles = d.Files
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := closeOnExec(append([]*os.File{d.Stderr}, d.Files...)); err != nil {
+	if err := closeOnExec(); err != nil {
 		return Started{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, err)
 	}
 	if err := c.Start(); err != nil {
@@ -60,16 +60,13 @@ func (x Exec) Detach(ctx context.Context, d Detached) (Started, error) {
 	return Started{Pid: c.Process.Pid, Group: c.Process.Pid}, nil
 }
 
-// closeOnExec marks every fd this process holds from 3 up, but those of
-// keep, to close as a process it starts runs. Go opens its own so, but an
-// fd terrace inherited unmarked, as a harness's pipe can be, would reach a
-// detached process and stay open as long as it runs: a reader waiting for
-// the pipe's end would wait for the run's.
-func closeOnExec(keep []*os.File) error {
-	kept := map[int]bool{}
-	for _, f := range keep {
-		kept[int(f.Fd())] = true
-	}
+// closeOnExec marks every fd this process holds from 3 up to close as a
+// process it starts runs. Go opens its own so, but an fd terrace inherited
+// unmarked, as a harness's pipe can be, would reach a detached process and
+// stay open as long as it runs: a reader waiting for the pipe's end would
+// wait for the run's. The files a process is handed are marked too: the
+// child dup2s each onto its slot, which clears the mark there.
+func closeOnExec() error {
 	syscall.ForkLock.Lock()
 	defer syscall.ForkLock.Unlock()
 	entries, err := os.ReadDir("/dev/fd")
@@ -77,7 +74,7 @@ func closeOnExec(keep []*os.File) error {
 		return fmt.Errorf("list the open files: %w", err)
 	}
 	for _, e := range entries {
-		if fd, err := strconv.Atoi(e.Name()); err == nil && fd > 2 && !kept[fd] {
+		if fd, err := strconv.Atoi(e.Name()); err == nil && fd > 2 {
 			syscall.CloseOnExec(fd)
 		}
 	}

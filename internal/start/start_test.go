@@ -405,6 +405,21 @@ func TestStartGivesTheUnitsRemovedOnTheBranch(t *testing.T) {
 	}
 }
 
+// 2.6.5, 4.1.12: a target whose every changed unit was removed is refused,
+// naming what was removed.
+func TestStartRefusesATargetWhoseChangedUnitsWereAllRemoved(t *testing.T) {
+	w := newWorld(t, estate)
+	gone := path("acme-prod/production/eu-west-1/queue")
+	w.tg.SetDiscovery(terragrunt.Discovery{Removed: []unit.Path{gone}},
+		&terragrunt.NoUnitsError{Target: path("acme-prod/production"), Affected: true, Removed: []unit.Path{gone}})
+
+	_, err := w.start(t, config.VerbPlan, "acme-prod/production")
+
+	if e, ok := errors.AsType[*terragrunt.NoUnitsError](err); !ok || !slices.Equal(e.Removed, []unit.Path{gone}) {
+		t.Errorf("Start() error = %v, want a *terragrunt.NoUnitsError naming %s removed", err, gone)
+	}
+}
+
 // 2.5.7: a guard file at the root names its account after the repo, so
 // every worktree's runs reach the same profile.
 func TestStartNamesTheRootsAccountAfterTheRepo(t *testing.T) {
