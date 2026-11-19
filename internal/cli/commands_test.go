@@ -247,7 +247,7 @@ func TestANoteThatTookIsAttachedThoughWhatFollowedFailed(t *testing.T) {
 	if want := "✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
 		t.Errorf("terrace note = %d, %q; want 0 and %q", code, stdout, want)
 	}
-	if !strings.HasPrefix(stderr, "terrace: the note is attached, but what followed its write failed: ") || !strings.Contains(stderr, "permission denied") {
+	if !strings.HasPrefix(stderr, "terrace: the note is attached, but the record reported a failure beside it: ") || !strings.Contains(stderr, "permission denied") {
 		t.Errorf("terrace note's stderr = %q, want what failed after the note", stderr)
 	}
 	entries, err := run.Entries()

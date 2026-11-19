@@ -395,6 +395,34 @@ func TestDiscoverTakesTheUnitsChangedSinceTheReposDefaultBranch(t *testing.T) {
 	}
 }
 
+// 2.1.3: a folder no filter can hold is named by its path from the root,
+// as the person gives paths, though find runs from the top of the root's
+// work tree: the target, and a checkout within reach, outside the root
+// too. A default branch no filter holds is named as the branch.
+func TestAnUnfilterableNameIsGivenFromTheRoot(t *testing.T) {
+	tests := []struct {
+		name   string
+		d      discovery
+		want   string
+		branch bool
+	}{
+		{"the target", discovery{below: "infra", target: "a/b*"}, "a/b*", false},
+		{"a checkout under the root", discovery{below: "infra", target: ".", trees: []string{"infra/wt/fix[1]"}}, "wt/fix[1]", false},
+		{"a checkout outside the root, within reach", discovery{below: "infra", target: "acme-prod", flags: terragrunt.Flags{WithDeps: true},
+			trees: []string{"wt/fix[1]"}}, "../wt/fix[1]", false},
+		{"the default branch", discovery{target: "acme-prod", flags: terragrunt.Flags{Affected: true}, branch: "main]"}, "main]", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, _, err := tt.d.discover(t)
+
+			if e, ok := errors.AsType[*terragrunt.UnfilterableError](err); !ok || e.Name != tt.want || e.Branch != tt.branch {
+				t.Errorf("Discover() error = %#v, want an *UnfilterableError naming %q, a branch %t", err, tt.want, tt.branch)
+			}
+		})
+	}
+}
+
 // A default branch no filter can hold, or git's failing to name one, is
 // refused before find runs.
 func TestDiscoverRefusesADefaultBranchItCantCompareWith(t *testing.T) {

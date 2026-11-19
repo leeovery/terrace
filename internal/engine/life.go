@@ -232,8 +232,8 @@ func (l *life) recordClose(ctx context.Context, end seam.State) error {
 // a *record.RefusedError, and the run as it refused it is the one the
 // engine last read.
 func (l *life) record(ctx context.Context, ev seam.Event) (record.RunState, error) {
-	_, st, err := l.run.Append(ctx, ev)
-	st, err = l.kept(st, err)
+	entry, st, err := l.run.Append(ctx, ev)
+	err = l.taken(entry, err)
 	if refused, ok := errors.AsType[*record.RefusedError](err); ok {
 		l.read(refused.Run)
 	} else if err == nil {
@@ -245,14 +245,19 @@ func (l *life) record(ctx context.Context, ev seam.Event) (record.RunState, erro
 // write records ev, an event the run's state doesn't fold from, as record
 // does.
 func (l *life) write(ctx context.Context, ev seam.Event) error {
-	_, err := l.run.Write(ctx, ev)
-	_, err = l.kept(record.RunState{}, err)
-	return l.cutShort(ctx, err)
+	entry, err := l.run.Write(ctx, ev)
+	return l.cutShort(ctx, l.taken(entry, err))
 }
 
-// state is the run as its record stands, which the engine last read.
+// state is the run as its record stands, which the engine last read. A
+// close or expiry the record settled it with stands, though what followed
+// it failed, which Run gives.
 func (l *life) state(ctx context.Context) (record.RunState, error) {
-	st, err := l.kept(l.run.State(ctx))
+	st, err := l.run.State(ctx)
+	if _, settled := errors.AsType[*record.RecordedError](err); settled {
+		l.keep(err)
+		err = nil
+	}
 	if err == nil {
 		l.read(st)
 	}
@@ -285,22 +290,16 @@ func (l *life) read(st record.RunState) {
 	}
 }
 
-// kept is st and err, but where err is an event recorded whose aftermath
-// failed: the event took, so the run carries on, and Run gives the error.
-// A refusal stands, though a failed aftermath came with it, as of an
-// expiry recorded first, which Run gives.
-func (l *life) kept(st record.RunState, err error) (record.RunState, error) {
-	if refused, ok := errors.AsType[*record.RefusedError](err); ok {
-		if recorded, ok := errors.AsType[*record.RecordedError](err); ok {
-			l.keep(recorded)
-		}
-		return st, refused
+// taken is err, what the record gave of an event beside its entry: nil
+// where the event was recorded, its entry given, though an error came with
+// it, which Run gives, as note takes it; err whole otherwise, a refusal
+// with whatever came beside it, as an expiry's failed aftermath.
+func (l *life) taken(entry seam.Entry, err error) error {
+	if entry.Event != nil {
+		l.keep(err)
+		return nil
 	}
-	if recorded, ok := errors.AsType[*record.RecordedError](err); ok {
-		l.keep(recorded)
-		return recorded.Run, nil
-	}
-	return st, err
+	return err
 }
 
 // keep keeps err, where there's one, for Run to give.

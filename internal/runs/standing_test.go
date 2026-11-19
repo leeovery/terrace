@@ -79,6 +79,33 @@ func TestCancelFollowsACancelThatTook(t *testing.T) {
 	})
 }
 
+// A cancel the record refuses stands refused, the run beside it, though a
+// close the record settled the run with first came beside the refusal,
+// its aftermath failing: the cancel never landed.
+func TestCancelRefusedBesideACloseThatTookIsRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, lease, err := openStore(t, &clock{now: epoch}).Start(t.Context(), started(config.VerbApply), record.Facts{Root: "/home/acme/infra"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		appendAll(t, run, planned(seam.NeedClick), asks(seam.NeedClick))
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
+		stuck(t, run)
+
+		_, err = runs.Cancel(t.Context(), run, seam.ByAgent)
+
+		refusal, ok := errors.AsType[*record.NotWaitingError](err)
+		if !ok || refusal.Run.State != seam.StateFailed {
+			t.Errorf("runs.Cancel() of a run closed as it was asked error = %v, want a refusal of the run failed", err)
+		}
+		if !isRecorded(err) {
+			t.Errorf("runs.Cancel() error = %v, want the close's failed aftermath beside the refusal", err)
+		}
+	})
+}
+
 func isRecorded(err error) bool {
 	_, ok := errors.AsType[*record.RecordedError](err)
 	return ok

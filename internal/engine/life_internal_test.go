@@ -102,21 +102,45 @@ func TestTheRunTheEngineReadIsOneReadWhole(t *testing.T) {
 	})
 }
 
-// A refusal that comes with a failed aftermath, as of an expiry recorded
-// as the event was refused, stands as a refusal: nothing it was given took,
-// and the aftermath is the run's to give.
-func TestAKeptRefusalStandsThoughItsAftermathFailed(t *testing.T) {
-	l := &life{}
+// An event took only where the record gives its entry, as note takes it:
+// then an error beside it is the run's to give, and the event stands. A
+// refusal stands with whatever came beside it, as an expiry's failed
+// aftermath, and so does a write that failed outright beside one: no
+// failed aftermath of another event makes either taken.
+func TestAnEventTookOnlyWhereTheRecordGivesItsEntry(t *testing.T) {
+	note := seam.Entry{Event: seam.NoteAttached{Text: "checked"}}
 	refused := &record.RefusedError{Event: seam.TypeRunFinished, Run: record.RunState{State: seam.StateExpired}}
-	aftermath := &record.RecordedError{Entry: seam.Entry{Event: seam.Answered{Answer: seam.AnswerExpired}}, Err: errors.New("no space left on device")}
-
-	_, err := l.kept(record.RunState{}, errors.Join(refused, aftermath))
-
-	if got, ok := errors.AsType[*record.RefusedError](err); !ok || got != refused {
-		t.Errorf("kept() error = %v, want the refusal", err)
+	expiry := &record.RecordedError{Entry: seam.Entry{Event: seam.Answered{Answer: seam.AnswerExpired}}, Err: errors.New("no space left on device")}
+	lost := errors.New("write events.jsonl: input/output error")
+	tests := []struct {
+		name    string
+		entry   seam.Entry
+		err     error
+		want    []error
+		trouble error
+	}{
+		{"recorded, its aftermath failing", note, &record.RecordedError{Entry: note, Err: lost}, nil, lost},
+		{"refused beside an expiry's failed aftermath", seam.Entry{}, errors.Join(refused, expiry), []error{refused, expiry}, nil},
+		{"failing outright beside an expiry's failed aftermath", seam.Entry{}, errors.Join(lost, expiry), []error{lost, expiry}, nil},
 	}
-	if !errors.Is(l.trouble(), aftermath) {
-		t.Errorf("the run's trouble = %v, want the failed aftermath", l.trouble())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := &life{}
+
+			err := l.taken(tt.entry, tt.err)
+
+			if (err == nil) != (tt.want == nil) {
+				t.Fatalf("taken() = %v, want it taken %t", err, tt.want == nil)
+			}
+			for _, w := range tt.want {
+				if !errors.Is(err, w) {
+					t.Errorf("taken() = %v, want %v in it", err, w)
+				}
+			}
+			if !errors.Is(l.trouble(), tt.trouble) {
+				t.Errorf("the run's trouble = %v, want %v", l.trouble(), tt.trouble)
+			}
+		})
 	}
 }
 

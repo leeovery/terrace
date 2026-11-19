@@ -98,10 +98,21 @@ func State(ctx context.Context, run *record.Run) (record.RunState, error) {
 }
 
 // standing is st, and err but where it's a *record.RecordedError: the
-// event took.
+// event took. A refusal stands, though a failed aftermath came beside it,
+// as of a close the record settled the run with first.
 func standing(st record.RunState, err error) (record.RunState, error) {
+	if refused(err) {
+		return st, err
+	}
 	if _, recorded := errors.AsType[*record.RecordedError](err); recorded {
 		return st, nil
 	}
 	return st, err
+}
+
+// refused reports whether err refuses what was asked of the record.
+func refused(err error) bool {
+	_, notWaiting := errors.AsType[*record.NotWaitingError](err)
+	_, refusal := errors.AsType[*record.RefusedError](err)
+	return notWaiting || refusal
 }

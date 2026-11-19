@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -81,8 +82,9 @@ func TestARefusalExitsByItsKind(t *testing.T) {
 	}
 }
 
-// The CLI words each refusal from its facts (3.3.1). One no case words
-// gives all its words, as it says itself, so none is cut: HCL's and
+// The CLI words each refusal from its facts (3.3.1), following its
+// wrappers one at a time, and errors joined a line apiece. One no case
+// words gives all its words, as it says itself, so none is cut: HCL's and
 // Terragrunt's own, a sentinel's detail, and every error joined.
 func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 	prod := cloud.ProfileCredentials("acme-prod")
@@ -94,6 +96,14 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 	))
 	jsonErr := json.Unmarshal([]byte("[{\"path\": "), &[]struct{}{})
 	find := fmt.Errorf("find units in %s: %w", root, fmt.Errorf("%w: %w", terragrunt.ErrUnreadableFind, jsonErr))
+	stopped := errors.Join(errors.Join(context.Canceled, nil), errors.Join(
+		&record.StateError{Err: fmt.Errorf("record run k7f2's tools exited: %w", &fs.PathError{Op: "write", Path: "/state/k7f2/state.json", Err: syscall.ENOSPC})},
+		fmt.Errorf("read terragrunt's report: %w", &terragrunt.FolderError{Err: &fs.PathError{Op: "open", Path: "/state/k7f2/report.json", Err: syscall.EACCES}}),
+	))
+	terragruntSaid := fmt.Errorf("check the units' tools: %w", fmt.Errorf("the units' tools' versions: %w", &terragrunt.Error{
+		Dir: root, Args: []string{"run", "--all", "version"}, Said: "Error: Unsupported OpenTofu Core version",
+		Err: errors.Join(errors.New("exit status 1"), fmt.Errorf("read terragrunt's report: %w", &terragrunt.FolderError{Err: syscall.EIO})),
+	}))
 	diags := hcl.Diagnostics{{
 		Severity: hcl.DiagError,
 		Summary:  "Unsupported argument",
@@ -167,12 +177,22 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 		{"a terrace.hcl leading nowhere", &repo.ConfigFileError{Path: root + "/terrace.hcl",
 			Err: &fs.PathError{Op: "stat", Path: root + "/terrace.hcl", Err: fs.ErrNotExist}},
 			root + "/terrace.hcl is a link that leads nowhere"},
-		{"a name no filter holds", &terragrunt.UnfilterableError{Name: "acme-prod/a,b"},
-			"Terragrunt's filters can't name acme-prod/a,b: rename it with none of * ? [ ] { } | ! ^ = , ( ) \\, no run of three dots, and no space at either end of a name"},
+		{"a name no filter holds", &terragrunt.UnfilterableError{Name: "acme-prod/vpc "},
+			`Terragrunt's filters can't name "acme-prod/vpc ": rename it with none of * ? [ ] { } | ! ^ = , ( ) \, no run of three dots, and no space or other blank at either end of a name`},
+		{"a default branch no filter holds", &terragrunt.UnfilterableError{Name: "main]", Branch: true},
+			`--affected can't compare with the default branch "main]", because Terragrunt's filters can't hold ]`},
+		{"a target the OS won't open", &repo.TargetError{Target: "acme-prod", Root: root, Err: fmt.Errorf("%w: %w", repo.ErrUnreadable, syscall.EMFILE)},
+			"acme-prod can't be read: too many open files"},
+		{"a stop beside what the run kept", stopped, "context canceled\n" +
+			"record run k7f2's tools exited: write /state/k7f2/state.json: no space left on device\n" +
+			"the run's folder in terrace's state folder, or a file in it, failed: open /state/k7f2/report.json: permission denied"},
+		{"Terragrunt's own words beside a folder failing", terragruntSaid, terragruntSaid.Error()},
 		{"HCL's own words", fmt.Errorf("read the config: %w", &hcldiag.Error{Diagnostics: diags}),
 			"read the config: " + diags.Error()},
 		{"units the report misses", unreported, unreported.Error()},
-		{"two units' versions failing", versions, versions.Error()},
+		{"two units' versions failing", versions,
+			"terragrunt version in " + root + "/acme-prod/vpc: Unsupported OpenTofu Core version\n" +
+				"terragrunt version in " + root + "/acme-prod/db: Unsupported OpenTofu Core version"},
 		{"find's output unreadable", find, find.Error()},
 		{"an error that knows no kind", fmt.Errorf("run k7f2: detach its process: %w", errors.New("fork failed")),
 			"run k7f2: detach its process: fork failed"},

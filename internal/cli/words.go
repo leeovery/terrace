@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,19 +90,81 @@ func line(st record.RunState) string {
 }
 
 // message words err for the person and the agent alike, its times in
-// zone: from its facts, where the wordings know it, and else whole, as it
-// says itself, so nothing it holds is cut, HCL's and Terragrunt's own
-// words among them.
+// zone. It follows err's wrappers one at a time: the first error the
+// wordings know is worded from its facts, and errors joined are each
+// worded so, a line apiece. Where it meets an error they don't know that
+// wraps nothing, or that wraps several in words of its own, as
+// Terragrunt's own error does, err is given whole, as it says itself, so
+// nothing is cut.
 func message(err error, zone *time.Location) string {
-	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
-		return notWaiting(e, zone)
+	e := err
+	for {
+		if words, ok := worded(e, zone); ok {
+			return words
+		}
+		if _, ok := itself[*terragrunt.Error](e); ok {
+			return err.Error()
+		}
+		branches := branchesOf(e)
+		switch {
+		case len(branches) == 1:
+			e = branches[0]
+		case len(branches) > 1 && joined(e, branches):
+			lines := make([]string, len(branches))
+			for i, b := range branches {
+				lines[i] = message(b, zone)
+			}
+			return strings.Join(lines, "\n")
+		default:
+			return err.Error()
+		}
+	}
+}
+
+// joined reports whether err is its branches joined and nothing more, as
+// errors.Join gives them: its words are theirs, a line apiece.
+func joined(err error, branches []error) bool {
+	lines := make([]string, len(branches))
+	for i, b := range branches {
+		lines[i] = b.Error()
+	}
+	return err.Error() == strings.Join(lines, "\n")
+}
+
+// worded is err worded from its facts, its times in zone, and false where
+// the wordings don't know it.
+func worded(err error, zone *time.Location) (string, bool) {
+	if e, ok := itself[*record.NotWaitingError](err); ok {
+		return notWaiting(e, zone), true
 	}
 	for _, word := range wordings {
 		if words, ok := word(err); ok {
-			return words
+			return words, true
 		}
 	}
-	return err.Error()
+	return "", false
+}
+
+// itself is err as an E where it's one itself, never where it wraps one:
+// message follows the wrappers, and words each error as it is.
+func itself[E error](err error) (E, bool) {
+	e, ok := err.(E) //nolint:errorlint // message unwraps err itself; this looks at one error alone
+	return e, ok
+}
+
+// branchesOf are the errors err wraps, but nil ones: one for a wrapper,
+// each for errors joined.
+func branchesOf(err error) []error {
+	if multi, ok := itself[interface {
+		error
+		Unwrap() []error
+	}](err); ok {
+		return slices.DeleteFunc(slices.Clone(multi.Unwrap()), func(b error) bool { return b == nil })
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return []error{inner}
+	}
+	return nil
 }
 
 // wording words the errors of one type, and gives false for any other.
@@ -110,7 +173,7 @@ type wording func(err error) (string, bool)
 // as words the errors of type E with word.
 func as[E error](word func(E) string) wording {
 	return func(err error) (string, bool) {
-		e, ok := errors.AsType[E](err)
+		e, ok := itself[E](err)
 		if !ok {
 			return "", false
 		}
@@ -171,7 +234,7 @@ func noSuch(e *runs.NoSuchError) string {
 }
 
 func logReadShort(err error) (string, bool) {
-	e, ok := errors.AsType[*terragrunt.Error](err)
+	e, ok := itself[*terragrunt.Error](err)
 	if !ok || !errors.Is(e, terragrunt.ErrLogReadShort) {
 		return "", false
 	}
@@ -237,17 +300,30 @@ func configFile(e *repo.ConfigFileError) string {
 // unfilterable words a folder or branch Terragrunt's filters can't name,
 // and what to change.
 func unfilterable(e *terragrunt.UnfilterableError) string {
-	return fmt.Sprintf("Terragrunt's filters can't name %s: rename it with none of %s, no run of three dots, and no space at either end of a name",
+	if e.Branch {
+		return fmt.Sprintf("--affected can't compare with the default branch %q, because Terragrunt's filters can't hold ]", e.Name)
+	}
+	return fmt.Sprintf("Terragrunt's filters can't name %q: rename it with none of %s, no run of three dots, and no space or other blank at either end of a name",
 		e.Name, strings.Join(strings.Split(terragrunt.FilterSyntax, ""), " "))
 }
 
 // osCause is why the OS refused what err says, without the path a
-// *fs.PathError repeats.
+// *fs.PathError repeats, or repo's ErrUnreadable, which the words that
+// give it say already.
 func osCause(err error) string {
 	if e, ok := errors.AsType[*fs.PathError](err); ok {
 		return e.Err.Error()
 	}
-	return err.Error()
+	var causes []string
+	for _, b := range branchesOf(err) {
+		if !errors.Is(b, repo.ErrUnreadable) {
+			causes = append(causes, osCause(b))
+		}
+	}
+	if len(causes) == 0 {
+		return err.Error()
+	}
+	return strings.Join(causes, ": ")
 }
 
 // planArgs words plan arguments refused for changing what terrace reads of
