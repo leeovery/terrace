@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/record"
@@ -25,94 +23,80 @@ func exists(t *testing.T, path string) bool {
 	return err == nil
 }
 
+func roundDir(t *testing.T, run *record.Run, round int) string {
+	t.Helper()
+	dir, err := run.RoundDir(round)
+	if err != nil {
+		t.Fatalf("RoundDir(%d) error = %v", round, err)
+	}
+	return dir
+}
+
+// planFile saves a plan file for u in round's folder, where Terragrunt
+// saves one, with the mode OpenTofu gives it: readable by anyone.
 func planFile(t *testing.T, run *record.Run, round int, u unit.Path) string {
 	t.Helper()
-	p, err := run.PlanFile(round, u)
-	if err != nil {
-		t.Fatalf("PlanFile(%d, %s) error = %v", round, u, err)
+	p := filepath.Join(roundDir(t, run, round), "plans", filepath.FromSlash(u.String()), "tfplan.tfplan")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("a saved plan of "+u.String()), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	return p
 }
 
-// 7.5.3: plan files hold sensitive values in plain text, so only the user
-// can read them.
-func TestAPlanFileIsTheUsersAlone(t *testing.T) {
+// 7.5.3: plan files hold sensitive values in plain text, so the folder
+// they're saved in is the user's alone, however loose the tool leaves them.
+func TestARoundsFolderIsTheUsersAlone(t *testing.T) {
 	run := startRun(t, openStore(t, newClock()), apply(api))
 
-	p := planFile(t, run, 1, api)
+	got := roundDir(t, run, 1)
 
-	if got := mode(t, p); got != 0o600 {
-		t.Errorf("PlanFile() made %s with mode %v, want 0600", p, got)
-	}
-	if got := mode(t, filepath.Dir(p)); got != 0o700 {
-		t.Errorf("PlanFile() made %s with mode %v, want 0700", filepath.Dir(p), got)
+	if want := filepath.Join(run.Dir(), "rounds", "1"); got != want || mode(t, got) != 0o700 || mode(t, filepath.Dir(got)) != 0o700 {
+		t.Errorf("RoundDir(1) = %s, mode %v, in a folder of mode %v; want %s, 0700 in 0700",
+			got, mode(t, got), mode(t, filepath.Dir(got)), want)
 	}
 }
 
-func TestAUnitsPlanTightensAPlanFileTheToolLeftLoose(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api))
-	p := planFile(t, run, 1, api)
-	if err := os.Chmod(p, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	appendAll(t, run, seam.UnitPlanned{Unit: api, Round: 1})
-
-	if got := mode(t, p); got != 0o600 {
-		t.Errorf("plan file %s after its UnitPlanned has mode %v, want 0600", p, got)
-	}
-}
-
-// Each unit has a plan file of its own, even where its path differs from
-// another's only in case, which a folder that ignores case reads as one
-// name, or is longer than a name may be.
-func TestEachUnitHasAPlanFileOfItsOwn(t *testing.T) {
-	upper := path("acme-prod/production/API")
-	deep := path(strings.Repeat("nested/", 60) + "api")
-	run := startRun(t, openStore(t, newClock()), apply(api, upper, deep))
-
-	files := []string{planFile(t, run, 1, api), planFile(t, run, 1, upper), planFile(t, run, 1, deep)}
-
-	for i, f := range files {
-		if filepath.Dir(f) != filepath.Dir(files[0]) || slices.ContainsFunc(files[i+1:], func(g string) bool {
-			return strings.EqualFold(f, g)
-		}) {
-			t.Errorf("PlanFile() of %s, %s and %s = %v, want three files in round 1's folder, apart in any case", api, upper,
-				deep, files)
-		}
-	}
-}
-
-// 4.5.10: a unit's plan file goes as soon as a later round's replaces it.
-func TestALaterRoundsPlanReplacesTheUnitsEarlierOne(t *testing.T) {
+// 4.5.9, 4.5.10: a round's plan files go once its apply finishes, and a
+// later round's plans are saved afresh.
+func TestARoundsPlanFilesGoOnceItsApplyFinishes(t *testing.T) {
 	run := startRun(t, openStore(t, newClock()), apply(api, etl))
-	first, other := planFile(t, run, 1, etl), planFile(t, run, 1, api)
+	first := []string{planFile(t, run, 1, etl), planFile(t, run, 1, api)}
 	appendAll(t, run, seam.UnitPlanned{Unit: etl, Round: 1}, seam.UnitPlanned{Unit: api, Round: 1},
 		summary(1, 2, seam.NeedClick, api), asks(1, seam.NeedClick))
 	approve(t, run, q1)
-	appendAll(t, run, seam.RoundFinished{Round: 1, Waiting: []seam.UnitWait{waits(etl)}})
-	second := planFile(t, run, 2, etl)
+	appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: api, Round: 1})
+	if !exists(t, first[0]) || !exists(t, first[1]) {
+		t.Fatalf("round 1's plan files gone before its apply finished, want them kept until it does")
+	}
 
+	appendAll(t, run, seam.RoundFinished{Round: 1, Applied: []unit.Path{api}, Waiting: []seam.UnitWait{waits(etl)}})
+	second := planFile(t, run, 2, etl)
 	appendAll(t, run, seam.UnitPlanned{Unit: etl, Round: 2})
 
-	if exists(t, first) || !exists(t, second) || !exists(t, other) {
-		t.Errorf("after round 2's plan of %s: round 1's there %v, round 2's %v, %s's %v; want only round 1's of %s gone",
-			etl, exists(t, first), exists(t, second), api, exists(t, other), etl)
+	if exists(t, filepath.Join(run.Dir(), "rounds", "1")) || !exists(t, second) {
+		t.Errorf("after round 1 applied and round 2 planned: round 1's folder there %v, round 2's plan of %s %v; "+
+			"want round 1's gone, round 2's kept", exists(t, filepath.Join(run.Dir(), "rounds", "1")), etl, exists(t, second))
 	}
 }
 
-// 4.5.9: plan files go once applied.
-func TestAUnitsPlanFileGoesOnceItApplies(t *testing.T) {
-	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api, database)
-	applied, waiting := planFile(t, run, 1, api), planFile(t, run, 1, database)
-	approve(t, run, q1)
-	appendAll(t, run, seam.ApplyStarted{Round: 1})
+// Each unit's plan JSON is kept apart, one unit's folder holding another
+// or the root's holding every one.
+func TestEachUnitsPlanJSONIsKeptApart(t *testing.T) {
+	units := []unit.Path{path("."), api, database}
+	run := startRun(t, openStore(t, newClock()), apply(units...))
+	for _, u := range units {
+		if err := run.SavePlanJSON(1, u, []byte(`{"unit":"`+u.String()+`"}`)); err != nil {
+			t.Fatalf("SavePlanJSON(1, %s) error = %v", u, err)
+		}
+	}
 
-	appendAll(t, run, seam.UnitApplied{Unit: api, Round: 1})
-
-	if exists(t, applied) || !exists(t, waiting) {
-		t.Errorf("after %s applied: its plan file there %v, %s's %v; want only %s's gone",
-			api, exists(t, applied), database, exists(t, waiting), api)
+	for _, u := range units {
+		if got, err := run.PlanJSON(1, u); err != nil || string(got) != `{"unit":"`+u.String()+`"}` {
+			t.Errorf("PlanJSON(1, %s) = %s, %v, want its own", u, got, err)
+		}
 	}
 }
 
@@ -237,16 +221,16 @@ func TestAnEventWhosePlanFilesCantGoIsRecordedAllTheSame(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 	stuckPlan(t, run, api)
 	approve(t, run, q1)
-	appendAll(t, run, seam.ApplyStarted{Round: 1})
+	appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: api, Round: 1})
 
-	e, _, err := run.Append(t.Context(), seam.UnitApplied{Unit: api, Round: 1})
+	e, _, err := run.Append(t.Context(), seam.RoundFinished{Round: 1, Applied: []unit.Path{api}})
 
 	got := recordedAs(t, err)
 	if e.Event == nil || !reflect.DeepEqual(got.Entry, e) || got.Run.Code != run.Code() || got.Run.State != seam.StateApplying {
 		t.Errorf("Append() whose plan file can't go = %+v, recorded %+v as %s, want its entry, the run applying", e, got.Entry, got.Run.State)
 	}
-	if got := count(t, run, seam.TypeUnitApplied); got != 1 {
-		t.Errorf("the record holds %d UnitApplied, want it recorded", got)
+	if got := count(t, run, seam.TypeRoundFinished); got != 1 {
+		t.Errorf("the record holds %d RoundFinished, want it recorded", got)
 	}
 }
 

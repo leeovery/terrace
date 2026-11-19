@@ -1,0 +1,37 @@
+[
+  {
+    "Started": "2026-11-19T12:44:04.792058Z",
+    "Ended": "2026-11-19T12:44:08.849341Z",
+    "Reason": "ancestor error",
+    "Cause": "vpc",
+    "Name": "scratch/app",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T12:44:08.849343Z",
+    "Ended": "2026-11-19T12:44:08.849363Z",
+    "Reason": "ancestor error",
+    "Cause": "base",
+    "Name": "scratch/vpc",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T12:44:08.849364Z",
+    "Ended": "2026-11-19T12:44:08.849364Z",
+    "Reason": "ancestor error",
+    "Name": "scratch/base",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

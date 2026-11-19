@@ -1,0 +1,38 @@
+[
+  {
+    "Started": "2026-11-19T12:44:21.135383Z",
+    "Ended": "2026-11-19T12:44:24.308419Z",
+    "Reason": "run error",
+    "Cause": "error occurred:\n\n* Failed to execute \"tofu apply -no-color -auto-approve -input=false\" in /private/tmp/terrace-demo/home/infra/scratch/a/.terragrunt-cache/8l5upxIwzGVZCW4Q637a4EqBjWU/pOnSm38CkMQSNnK7BC4gabZn2JI\n  \n  context canceled\n",
+    "Name": "scratch/a",
+    "Result": "failed",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T12:44:24.306585Z",
+    "Ended": "2026-11-19T12:44:24.30842Z",
+    "Reason": "run error",
+    "Cause": "error occurred:\n\n* Failed to execute \"tofu init -no-color\" in /private/tmp/terrace-demo/home/infra/scratch/b/.terragrunt-cache/Rck648vVGJRE3w9U5OxOFJNYhtk/iExox45cmQFDWryNP-Ey5SNuls0\n  \n  context canceled\n",
+    "Name": "scratch/b",
+    "Result": "failed",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T12:44:24.308421Z",
+    "Ended": "2026-11-19T12:44:24.308422Z",
+    "Reason": "ancestor error",
+    "Cause": "a",
+    "Name": "scratch/x",
+    "Result": "early exit",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

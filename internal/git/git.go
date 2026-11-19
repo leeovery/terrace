@@ -1,5 +1,6 @@
 // Package git asks git about the work tree a folder is in: its top, its
-// common git folder and its remotes.
+// common git folder, its remotes, the work trees and other repos it holds,
+// and its default branch.
 package git
 
 import (
@@ -7,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/leeovery/terrace/internal/childenv"
@@ -122,6 +125,128 @@ func parseRemotes(out []byte) []Remote {
 		}
 	}
 	return remotes
+}
+
+// WorkTrees are the work trees of dir's repo, by their absolute paths, as
+// git lists them: the main one, then each linked one.
+func (c Client) WorkTrees(ctx context.Context, dir string) ([]string, error) {
+	out, err := c.run(ctx, dir, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return parseWorkTrees(out), nil
+}
+
+// parseWorkTrees reads worktree list --porcelain -z: each attribute ends in
+// a NUL, a work tree's first naming its path.
+func parseWorkTrees(out []byte) []string {
+	var trees []string
+	for field := range strings.SplitSeq(string(out), "\x00") {
+		if p, ok := strings.CutPrefix(field, "worktree "); ok && p != "" {
+			trees = append(trees, p)
+		}
+	}
+	return trees
+}
+
+// Gitlinks are the other repos dir's work tree holds, by their absolute
+// paths, as its index records them: each submodule, checked out or not,
+// and a checkout added with no .gitmodules entry. dir is the top of the
+// work tree, which git names them from.
+func (c Client) Gitlinks(ctx context.Context, dir string) ([]string, error) {
+	out, err := c.run(ctx, dir, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, err
+	}
+	paths := parseGitlinks(out)
+	for i, p := range paths {
+		paths[i] = filepath.Join(dir, filepath.FromSlash(p))
+	}
+	return paths, nil
+}
+
+// gitlinkMode is the mode git's index records a gitlink by.
+const gitlinkMode = "160000"
+
+// parseGitlinks reads ls-files --stage -z: an entry each, its mode, object
+// and stage, a tab, then its path whole, which may hold a newline. A path
+// in conflict is listed once for each of its stages, read once.
+func parseGitlinks(out []byte) []string {
+	var paths []string
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		meta, p, ok := strings.Cut(entry, "\t")
+		mode, _, _ := strings.Cut(meta, " ")
+		if ok && mode == gitlinkMode && p != "" && !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// UntrackedFolders are the folders of dir's work tree git lists untracked
+// or ignored, by their absolute paths, each a folder git doesn't look
+// inside. Untracked, git lists each file but stops at a repo of its own,
+// which it lists as a folder, however deep in untracked folders it lies.
+// Ignored, it lists a folder wholly ignored as one, without looking
+// inside, so a repo inside it isn't listed apart. dir is the top of the
+// work tree, which git names them from.
+func (c Client) UntrackedFolders(ctx context.Context, dir string) ([]string, error) {
+	var folders []string
+	for _, which := range [][]string{{"--exclude-standard"}, {"--ignored", "--exclude-standard", "--directory"}} {
+		out, err := c.run(ctx, dir, slices.Concat([]string{"ls-files", "-z", "--others"}, which)...)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range parseFolders(out) {
+			if p := filepath.Join(dir, filepath.FromSlash(f)); !slices.Contains(folders, p) {
+				folders = append(folders, p)
+			}
+		}
+	}
+	return folders, nil
+}
+
+// parseFolders reads ls-files --others -z: an entry each, a folder ending
+// in a slash, a file not.
+func parseFolders(out []byte) []string {
+	var folders []string
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		if f, ok := strings.CutSuffix(entry, "/"); ok && f != "" {
+			folders = append(folders, f)
+		}
+	}
+	return folders
+}
+
+// DefaultBranch is the default branch of dir's repo, found as Terragrunt's
+// --filter-affected finds it: the branch origin's HEAD names, else the
+// person's init.defaultBranch, else main.
+func (c Client) DefaultBranch(ctx context.Context, dir string) (string, error) {
+	// The ref whole, not --short, which gives remotes/origin/<branch> where
+	// a local branch is named origin/<branch>.
+	ref, err := c.optional(ctx, dir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", err
+	}
+	if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok && branch != "" {
+		return branch, nil
+	}
+	branch, err := c.optional(ctx, dir, "config", "--get", "init.defaultBranch")
+	if err != nil || branch != "" {
+		return branch, err
+	}
+	return "main", nil
+}
+
+// optional is the one line a call prints, or none where git exits 1 for
+// what it's asked having no value: a ref that isn't symbolic, or config
+// that isn't set.
+func (c Client) optional(ctx context.Context, dir string, args ...string) (string, error) {
+	line, err := c.line(ctx, dir, args...)
+	if exit, ok := errors.AsType[*runner.ExitError](err); ok && exit.Code == 1 {
+		return "", nil
+	}
+	return line, err
 }
 
 // line is the one line a call prints, as printed: a path may end in a space.

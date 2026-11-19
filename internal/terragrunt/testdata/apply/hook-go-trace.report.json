@@ -1,0 +1,24 @@
+[
+  {
+    "Started": "2026-11-19T14:32:57.660862Z",
+    "Ended": "2026-11-19T14:32:57.751195Z",
+    "Name": "scratch/x",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T14:32:57.661262Z",
+    "Ended": "2026-11-19T14:32:57.751256Z",
+    "Reason": "run error",
+    "Cause": "error occurred:\n\n* Failed to execute \"sh -c printf 'panic: runtime error: index out of range [1] with length 1\n  \n  goroutine 1 [running]:\n  main.main()\n  \t/x/main.go:5 +0x1d\n  exit status 2\n  ' \u003e\u00262; exit 2\" in /private/tmp/terrace-demo/home/infra/scratch/app/.terragrunt-cache/xihgj1ujctNLS_zWs_d9f-2V60E/w0QRbgL3AeFvQvU-xbvkDfL9zAc\n  panic: runtime error: index out of range [1] with length 1\n  \n  goroutine 1 [running]:\n  main.main()\n  \t/x/main.go:5 +0x1d\n  exit status 2\n  \n  exit status 2\n",
+    "Name": "scratch/app",
+    "Result": "failed",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

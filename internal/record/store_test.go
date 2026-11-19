@@ -129,9 +129,7 @@ func TestARecordIsReadableByTheUserAlone(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "terrace")
 	s := openStoreIn(t, stateDir, clk)
 	run := startRun(t, s, apply(api))
-	if _, err := run.PlanFile(1, api); err != nil {
-		t.Fatal(err)
-	}
+	planFile(t, run, 1, api)
 	appendAll(t, run, seam.UnitPlanned{Unit: api, Round: 1}, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
 	if err := run.SavePlanJSON(1, api, []byte(`{}`)); err != nil {
 		t.Fatal(err)
@@ -185,7 +183,7 @@ func TestARecordsModesHoldWhateverTheUmask(t *testing.T) {
 	t.Cleanup(func() { syscall.Umask(old) })
 	s := openStoreIn(t, stateDir, newClock())
 	run := startRun(t, s, apply(api))
-	planFile(t, run, 1, api)
+	roundDir(t, run, 1)
 	if err := run.SavePlanJSON(1, api, []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}

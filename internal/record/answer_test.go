@@ -31,16 +31,14 @@ func notWaiting(t *testing.T, err error) *record.NotWaitingError {
 
 func plansLeft(t *testing.T, run *record.Run) bool {
 	t.Helper()
-	_, err := os.Stat(filepath.Join(run.Dir(), "plans"))
+	_, err := os.Stat(filepath.Join(run.Dir(), "rounds"))
 	return !errors.Is(err, os.ErrNotExist)
 }
 
-// withPlan saves a plan file for unit in round 1, as the engine does.
+// withPlan saves a plan file for unit in round 1, as Terragrunt does.
 func withPlan(t *testing.T, run *record.Run, u unit.Path) {
 	t.Helper()
-	if _, err := run.PlanFile(1, u); err != nil {
-		t.Fatal(err)
-	}
+	planFile(t, run, 1, u)
 }
 
 // count is how many of the run's events are of type typ.

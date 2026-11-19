@@ -21,7 +21,7 @@ func TestMain(m *testing.M) { testguard.Main(m) }
 // The test binary runs again as another process where a test needs one:
 // these flags name the part it plays and what it plays it on.
 var (
-	helper       = flag.String("record.helper", "", "the part to play: append, approve or hold")
+	helper       = flag.String("record.helper", "", "the part to play: append, approve, hold or limit")
 	helperDir    = flag.String("record.dir", "", "the state folder")
 	helperCode   = flag.String("record.code", "", "the run's code")
 	helperWriter = flag.String("record.writer", "", "the writer's name, the unit its lines are of")
@@ -40,6 +40,8 @@ func TestHelper(t *testing.T) {
 		approveFirst(t)
 	case "hold":
 		hold(t)
+	case "limit":
+		appendPastTheLimit(t)
 	default:
 		t.Fatalf("no part %q", *helper)
 	}

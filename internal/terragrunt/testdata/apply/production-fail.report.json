@@ -1,0 +1,78 @@
+[
+  {
+    "Started": "2026-11-18T15:38:36.963538Z",
+    "Ended": "2026-11-18T15:38:37.070788Z",
+    "Name": "acme-prod/production/data/eu-west-1/stream",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:36.963924Z",
+    "Ended": "2026-11-18T15:38:37.075152Z",
+    "Name": "acme-prod/production/platform/eu-west-1/vpc",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:37.115484Z",
+    "Ended": "2026-11-18T15:38:37.332804Z",
+    "Reason": "run error",
+    "Cause": "error occurred:\n\n* Failed to execute \"tofu apply -no-color -auto-approve -input=false /private/tmp/terrace-plan-run/plans/acme-prod/production/api/eu-west-1/database/tfplan.tfplan\" in /private/tmp/terrace-demo/home/infra/acme-prod/production/api/eu-west-1/database/.terragrunt-cache/QGovfDG-au4xmodUcnOWoqwSOlg/ReaJ_vL9mGdOi1aMrqOPNDvDVKQ\n  \n  Error: local-exec provisioner error\n  \n    with terraform_data.main,\n    on main.tf line 31, in resource \"terraform_data\" \"main\":\n    31:   provisioner \"local-exec\" {\n  \n  Error running command 'aws rds create-db-instance --db-instance-identifier\n  acme-prod-api --engine postgres --engine-version 16.1': exit status 1.\n  Output: An error occurred (InvalidParameterCombination) when calling the\n  CreateDBInstance operation: Cannot find version 16.1 for postgres\n  \n  \n  exit status 1\n",
+    "Name": "acme-prod/production/api/eu-west-1/database",
+    "Result": "failed",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:37.115604Z",
+    "Ended": "2026-11-18T15:38:37.211524Z",
+    "Name": "acme-prod/production/api/eu-west-1/alb",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:37.248479Z",
+    "Ended": "2026-11-18T15:38:37.332745Z",
+    "Name": "acme-prod/production/web/eu-west-1/cdn",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:37.332809Z",
+    "Ended": "2026-11-18T15:38:37.332812Z",
+    "Reason": "ancestor error",
+    "Cause": "database",
+    "Name": "acme-prod/production/api/eu-west-1/service",
+    "Result": "early exit",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-18T15:38:37.332812Z",
+    "Ended": "2026-11-18T15:38:37.332813Z",
+    "Reason": "ancestor error",
+    "Cause": "database",
+    "Name": "acme-prod/production/ops/eu-west-1/alarms",
+    "Result": "early exit",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

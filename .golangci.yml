@@ -148,6 +148,10 @@ linters:
           deny:
             - pkg: github.com/leeovery/terrace/internal/cloud/cloudtest
               desc: "a fake cloud for tests; keep it out of every binary"
+            - pkg: github.com/leeovery/terrace/internal/terragrunt/terragrunttest
+              desc: "a fake Terragrunt for tests; keep it out of every binary"
+            - pkg: github.com/leeovery/terrace/internal/runner/runnertest
+              desc: "a fake runner for tests; keep it out of every binary"
             - pkg: github.com/leeovery/terrace/internal/testguard
               desc: "it changes and exits the process for tests; keep it out of every binary"
         cloud-drivers:

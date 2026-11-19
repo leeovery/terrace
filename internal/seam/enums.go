@@ -393,18 +393,20 @@ type Outcome string
 
 // The outcomes: a unit skipped needs a unit that failed; one not reached is
 // in a round the run never reached; one cancelled hadn't started when the
-// run was cancelled.
+// run was cancelled; one unknown was in a run killed before it could say
+// how the unit ended, which may have changed it.
 const (
 	OutcomeApplied    Outcome = "applied"
 	OutcomeFailed     Outcome = "failed"
 	OutcomeSkipped    Outcome = "skipped"
 	OutcomeNotReached Outcome = "not_reached"
 	OutcomeCancelled  Outcome = "cancelled"
+	OutcomeUnknown    Outcome = "unknown"
 )
 
 // Outcomes are the outcomes a unit can have.
 func Outcomes() []Outcome {
-	return []Outcome{OutcomeApplied, OutcomeFailed, OutcomeSkipped, OutcomeNotReached, OutcomeCancelled}
+	return []Outcome{OutcomeApplied, OutcomeFailed, OutcomeSkipped, OutcomeNotReached, OutcomeCancelled, OutcomeUnknown}
 }
 
 // ParseOutcome reads an outcome from its stored form.

@@ -1,0 +1,9 @@
+╷
+│ Error: Can't evaluate expression
+│
+│   on /private/tmp/terrace-demo/home/infra/scratch/broken/terragrunt.hcl line 2, in locals:
+│    2:   x = local.y
+│
+│ The local reference 'y' is not evaluated. Either it is not ready yet in the
+│ current pass, or there was an error evaluating it in an earlier stage.
+╵

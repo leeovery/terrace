@@ -1,0 +1,37 @@
+[
+  {
+    "Started": "2026-11-19T13:32:36.674375Z",
+    "Ended": "2026-11-19T13:32:39.822636Z",
+    "Reason": "ancestor error",
+    "Cause": "base",
+    "Name": "scratch/p",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T13:32:39.822067Z",
+    "Ended": "2026-11-19T13:32:39.822636Z",
+    "Reason": "ancestor error",
+    "Cause": "base",
+    "Name": "scratch/q",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T13:32:39.822639Z",
+    "Ended": "2026-11-19T13:32:39.822639Z",
+    "Reason": "ancestor error",
+    "Name": "scratch/base",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

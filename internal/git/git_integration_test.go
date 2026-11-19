@@ -81,6 +81,17 @@ func newRepo(t *testing.T, env []string, dir string) {
 	gitIn(t, env, dir, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
 }
 
+// writeFile writes content at path, and the folders it's in.
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTopLevelOutsideAWorkTreeIsNotARepository(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -203,5 +214,101 @@ func TestRemotesKeepsASpaceInAURL(t *testing.T) {
 
 	if want := []git.Remote{{Name: "origin", URL: "/srv/git/acme infra.git"}}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("Remotes(%s) = %v, %v, want %v", dir, got, err, want)
+	}
+}
+
+// A repo's checkouts are its work trees and the other repos its index
+// records: a submodule, and a checkout added with no .gitmodules entry,
+// which submodule status refuses to list.
+func TestWorkTreesAndGitlinksNameTheCheckoutsARepoHolds(t *testing.T) {
+	env := gitEnv(t)
+	base := physicalTempDir(t)
+	top := filepath.Join(base, "infra")
+	newRepo(t, env, top)
+	worktree := filepath.Join(top, ".claude", "worktrees", "agent")
+	gitIn(t, env, top, "worktree", "add", "-q", "-b", "agent", worktree)
+	module := filepath.Join(base, "modules")
+	newRepo(t, env, module)
+	gitIn(t, env, top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", module, "vendor/modules")
+	stray := filepath.Join(top, "scratch", "embedded")
+	newRepo(t, env, stray)
+	gitIn(t, env, top, "add", "scratch/embedded")
+	c := realClient(env)
+
+	trees, err := c.WorkTrees(t.Context(), top)
+	if want := []string{top, worktree}; err != nil || !slices.Equal(trees, want) {
+		t.Errorf("WorkTrees(%s) = %q, %v, want %q", top, trees, err, want)
+	}
+	links, err := c.Gitlinks(t.Context(), top)
+	if want := []string{stray, filepath.Join(top, "vendor", "modules")}; err != nil || !slices.Equal(links, want) {
+		t.Errorf("Gitlinks(%s) = %q, %v, want %q", top, links, err, want)
+	}
+}
+
+// git lists a repo of its own inside the work tree as a folder it doesn't
+// look inside, untracked however deep in untracked folders, or ignored;
+// and a folder wholly ignored, though not one wholly untracked, as one.
+func TestUntrackedFoldersNameTheReposGitDoesntTrack(t *testing.T) {
+	env := gitEnv(t)
+	top := filepath.Join(physicalTempDir(t), "infra")
+	newRepo(t, env, top)
+	writeFile(t, filepath.Join(top, ".gitignore"), "tmp/\n.terragrunt-cache/\n")
+	gitIn(t, env, top, "add", ".gitignore")
+	gitIn(t, env, top, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "Ignore tmp")
+	clone := filepath.Join(top, "clone")
+	gitIn(t, env, top, "clone", "-q", top, clone)
+	ignored := filepath.Join(top, "tmp")
+	newRepo(t, env, ignored)
+	writeFile(t, filepath.Join(top, "acme-prod", ".terragrunt-cache", "x"), "")
+	deep := filepath.Join(top, "scratch", "clone")
+	newRepo(t, env, deep)
+	writeFile(t, filepath.Join(top, "scratch", "notes.txt"), "")
+
+	got, err := realClient(env).UntrackedFolders(t.Context(), top)
+
+	want := []string{clone, deep, ignored, filepath.Join(top, "acme-prod"), filepath.Join(top, "acme-prod", ".terragrunt-cache")}
+	slices.Sort(got)
+	slices.Sort(want)
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("UntrackedFolders(%s) = %q, %v, want %q", top, got, err, want)
+	}
+}
+
+// A repo cloned from one whose branch is master has origin's HEAD naming
+// it, whatever init.defaultBranch says; one with no origin falls back to
+// init.defaultBranch, then main.
+func TestDefaultBranchOfAMasterRepo(t *testing.T) {
+	tests := []struct {
+		name   string
+		clone  bool
+		config string
+		want   string
+	}{
+		{"takes the master origin's HEAD names", true, "trunk", "master"},
+		{"takes init.defaultBranch with no origin", false, "trunk", "trunk"},
+		{"takes main with neither", false, "", "main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := gitEnv(t)
+			base := physicalTempDir(t)
+			repo := filepath.Join(base, "infra")
+			gitIn(t, env, base, "init", "-q", "-b", "master", repo)
+			gitIn(t, env, repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "start")
+			if tt.clone {
+				clone := filepath.Join(base, "clone")
+				gitIn(t, env, base, "clone", "-q", repo, clone)
+				repo = clone
+			}
+			if tt.config != "" {
+				gitIn(t, env, repo, "config", "--global", "init.defaultBranch", tt.config)
+			}
+
+			got, err := realClient(env).DefaultBranch(t.Context(), repo)
+
+			if err != nil || got != tt.want {
+				t.Errorf("DefaultBranch(%s) = %q, %v, want %q", repo, got, err, tt.want)
+			}
+		})
 	}
 }

@@ -1,0 +1,36 @@
+[
+  {
+    "Started": "2026-11-19T14:32:46.119528Z",
+    "Ended": "2026-11-19T14:32:46.225908Z",
+    "Name": "scratch/vpc",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T14:32:46.119528Z",
+    "Ended": "2026-11-19T14:32:56.233572Z",
+    "Reason": "run error",
+    "Cause": "error occurred:\n\n* Failed to execute \"tofu apply -no-color -auto-approve -input=false\" in /private/tmp/terrace-demo/home/infra/scratch/slow/.terragrunt-cache/fTwY7Lt9ZhMW5lZ316J6-TfqWv0/uskAXLEsCPYl7SM8sSvgwL60Vzo\n  \n  context canceled\n",
+    "Name": "scratch/slow",
+    "Result": "failed",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T14:32:56.233579Z",
+    "Ended": "2026-11-19T14:32:56.233585Z",
+    "Reason": "run error",
+    "Cause": "resolving dependency \"vpc\" outputs: /private/tmp/terrace-demo/home/infra/scratch/vpc/terragrunt.hcl is a dependency of /private/tmp/terrace-demo/home/infra/scratch/app/terragrunt.hcl but detected no outputs. Either the target module has not been applied yet, or the module has no outputs.\n\nIf this dependency is accessed before the outputs are ready (which can happen during the planning phase of an unapplied stack), consider using mock_outputs:\n\ndependency \"vpc\" {\n    config_path = \"../vpc\"\n\n    mock_outputs = {\n        vpc_output = \"mock-vpc-output\"\n    }\n}\n\nFor more info, see:\nhttps://docs.terragrunt.com/features/stacks/#unapplied-dependency-and-mock-outputs\n\nIf you do not require outputs from your dependency, consider using the dependencies block instead:\nhttps://docs.terragrunt.com/reference/config-blocks-and-attributes/#dependencies\n",
+    "Name": "scratch/app",
+    "Result": "failed",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

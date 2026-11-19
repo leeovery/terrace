@@ -1,0 +1,26 @@
+[
+  {
+    "Started": "2026-11-19T14:33:04.175932Z",
+    "Ended": "2026-11-19T14:33:19.243633Z",
+    "Reason": "run error",
+    "Cause": "error occurred:\n\n* Failed to execute \"sh -c sleep 30\" in /private/tmp/terrace-demo/home/infra/scratch/app/.terragrunt-cache/S7TfIAkx-LT1NMqWQOQlXsYVVkE/dAidF40q3Ln94BKs08nr5Lu-NQI\n  \n  signal: interrupt\n",
+    "Name": "scratch/app",
+    "Result": "failed",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T14:33:19.243639Z",
+    "Ended": "2026-11-19T14:33:19.243641Z",
+    "Reason": "ancestor error",
+    "Cause": "app",
+    "Name": "scratch/after",
+    "Result": "early exit",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

@@ -1,0 +1,61 @@
+[
+  {
+    "Started": "2026-11-19T12:43:56.728669Z",
+    "Ended": "2026-11-19T12:43:56.884224Z",
+    "Reason": "ancestor error",
+    "Cause": "vpc",
+    "Name": "scratch/hook",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T12:43:56.728674Z",
+    "Ended": "2026-11-19T12:43:56.884225Z",
+    "Reason": "ancestor error",
+    "Cause": "vpc",
+    "Name": "scratch/init",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T12:43:56.728739Z",
+    "Ended": "2026-11-19T12:43:56.884225Z",
+    "Reason": "ancestor error",
+    "Cause": "vpc",
+    "Name": "scratch/tofu",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T12:43:56.884228Z",
+    "Ended": "2026-11-19T12:43:56.884229Z",
+    "Reason": "ancestor error",
+    "Cause": "base",
+    "Name": "scratch/vpc",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-19T12:43:56.88423Z",
+    "Ended": "2026-11-19T12:43:56.88423Z",
+    "Reason": "ancestor error",
+    "Name": "scratch/base",
+    "Result": "early exit",
+    "Cmd": "destroy",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

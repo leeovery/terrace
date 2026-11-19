@@ -34,6 +34,13 @@ func realpath(p string) (string, error) {
 	return getPath(p, oSearch)
 }
 
+// Physical is p, an absolute path to a folder that exists, spelled as a
+// Repo spells its paths: every symlink resolved, and each name as the disk
+// holds it, so a path git gives as it was typed reads as the repo's own.
+func Physical(p string) (string, error) {
+	return realpath(p)
+}
+
 // realpathOfAny is realpath for a p that may be a file too.
 func realpathOfAny(p string) (string, error) {
 	// O_NONBLOCK, so opening a FIFO doesn't wait for a writer.

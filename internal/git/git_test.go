@@ -173,3 +173,124 @@ func TestRemotesReadsFetchURLsSpacesIncluded(t *testing.T) {
 		t.Errorf("Remotes(/srv/infra) = %v, %v, want %v", got, err, want)
 	}
 }
+
+func TestWorkTreesReadsEachWorkTreesPath(t *testing.T) {
+	fake := runnertest.New()
+	out := "worktree /srv/infra\x00HEAD 96709b0e\x00branch refs/heads/main\x00\x00" +
+		"worktree /srv/infra/.claude/worktrees/agent one\x00HEAD 96709b0e\x00detached\x00\x00"
+	fake.Seed("/srv/infra", "git worktree list --porcelain -z", runner.Result{Stdout: []byte(out)}, nil)
+
+	got, err := git.Client{Runner: fake}.WorkTrees(t.Context(), "/srv/infra")
+
+	if want := []string{"/srv/infra", "/srv/infra/.claude/worktrees/agent one"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("WorkTrees(/srv/infra) = %q, %v, want %q", got, err, want)
+	}
+}
+
+// Each entry the index records as a gitlink, mode 160000, is another repo,
+// named whole from the top, and in conflict only once.
+func TestGitlinksReadsEachGitlinkTheIndexRecords(t *testing.T) {
+	fake := runnertest.New()
+	out := "160000 5f1c2a9e3b7d4c6a8e0f1b2c3d4e5f6a7b8c9d0e 0\tmodules/vpc\x00" +
+		"100644 0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b 0\tmain.tf\x00" +
+		"160000 1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c 0\tvendor/not\tchecked out\x00" +
+		"160000 2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d 2\tmodules/changed\x00" +
+		"160000 3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e 3\tmodules/changed\x00"
+	fake.Seed("/srv/infra", "git ls-files --stage -z", runner.Result{Stdout: []byte(out)}, nil)
+
+	got, err := git.Client{Runner: fake}.Gitlinks(t.Context(), "/srv/infra")
+
+	want := []string{"/srv/infra/modules/vpc", "/srv/infra/vendor/not\tchecked out", "/srv/infra/modules/changed"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("Gitlinks(/srv/infra) = %q, %v, want %q", got, err, want)
+	}
+}
+
+// git lists the untracked folders and the ignored ones apart, a folder
+// each once, and files not at all.
+func TestUntrackedFoldersReadsTheFoldersGitListsUntrackedOrIgnored(t *testing.T) {
+	fake := runnertest.New()
+	fake.Seed("/srv/infra", "git ls-files -z --others --exclude-standard",
+		runner.Result{Stdout: []byte("clone/\x00scratch/notes.txt\x00scratch/clone/\x00odd\nname/\x00")}, nil)
+	fake.Seed("/srv/infra", "git ls-files -z --others --ignored --exclude-standard --directory",
+		runner.Result{Stdout: []byte(".terragrunt-cache/\x00tmp/ignored/\x00clone/\x00")}, nil)
+
+	got, err := git.Client{Runner: fake}.UntrackedFolders(t.Context(), "/srv/infra")
+
+	want := []string{"/srv/infra/clone", "/srv/infra/scratch/clone", "/srv/infra/odd\nname", "/srv/infra/.terragrunt-cache", "/srv/infra/tmp/ignored"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("UntrackedFolders(/srv/infra) = %q, %v, want %q", got, err, want)
+	}
+}
+
+// answer is what one git call answers: what it printed, and how it ended.
+type answer struct {
+	res runner.Result
+	err error
+}
+
+func printed(s string) answer { return answer{res: runner.Result{Stdout: []byte(s)}} }
+
+// unset is git's answer for a ref that isn't symbolic, or config that
+// isn't set: nothing printed, and exit 1.
+var unset = answer{err: runnertest.Exit(1)}
+
+// seedDefaultBranch answers DefaultBranch's calls in /srv/infra: origin's
+// HEAD, then init.defaultBranch.
+func seedDefaultBranch(originHEAD, init answer) *runnertest.Fake {
+	fake := runnertest.New()
+	fake.Seed("/srv/infra", "git symbolic-ref -q refs/remotes/origin/HEAD", originHEAD.res, originHEAD.err)
+	fake.Seed("/srv/infra", "git config --get init.defaultBranch", init.res, init.err)
+	return fake
+}
+
+// The default branch is found in Terragrunt's order: origin's HEAD, then
+// the person's init.defaultBranch, then main.
+func TestDefaultBranchReadsWhatGitSaysInTerragruntsOrder(t *testing.T) {
+	tests := []struct {
+		name             string
+		originHEAD, init answer
+		want             string
+	}{
+		{"takes the branch origin's HEAD names", printed("refs/remotes/origin/master\n"), printed("trunk\n"), "master"},
+		{"keeps a branch's slashes", printed("refs/remotes/origin/release/v2\n"), unset, "release/v2"},
+		{"takes init.defaultBranch where origin has no HEAD", unset, printed("trunk\n"), "trunk"},
+		{"takes main where git names neither", unset, unset, "main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := git.Client{Runner: seedDefaultBranch(tt.originHEAD, tt.init)}.DefaultBranch(t.Context(), "/srv/infra")
+
+			if err != nil || got != tt.want {
+				t.Errorf("DefaultBranch(/srv/infra) = %q, %v, want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// Only git's exit 1 for a value that isn't set falls through: any other
+// failure is the call's error.
+func TestDefaultBranchReturnsGitsFailure(t *testing.T) {
+	tests := []struct {
+		name             string
+		originHEAD, init answer
+	}{
+		{
+			"of a folder in no repo",
+			answer{res: runner.Result{Stderr: stderr(t, "not-a-repository.stderr")}, err: runnertest.Exit(128)}, unset,
+		},
+		{
+			"of config it can't read",
+			unset, answer{res: runner.Result{Stderr: []byte("fatal: bad config line 1 in file /home/acme/gitconfig\n")}, err: runnertest.Exit(3)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := git.Client{Runner: seedDefaultBranch(tt.originHEAD, tt.init)}.DefaultBranch(t.Context(), "/srv/infra")
+
+			if _, ok := errors.AsType[*git.Error](err); !ok || got != "" {
+				t.Errorf("DefaultBranch(/srv/infra) = %q, %v, want git's failure", got, err)
+			}
+		})
+	}
+}
