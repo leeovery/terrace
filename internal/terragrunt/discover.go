@@ -123,8 +123,8 @@ var ErrUnreadableFind error = unexpected("terragrunt find's output unreadable")
 // 2.6): every unit, whatever its exclude block says, since Terragrunt's
 // report says which it leaves out. A target with no unit, or none there,
 // is a *NoUnitsError naming what --affected found removed, as the
-// Discovery beside it does, where it found any. A unit under a ConfigFile other than the root's is
-// refused.
+// Discovery beside it does, where it found any. A unit under a ConfigFile
+// other than the root's is refused.
 //
 // find runs at the top of the root's git work tree: beside a git filter,
 // Terragrunt 1.1.6 reads paths and lists units from there, wherever it
