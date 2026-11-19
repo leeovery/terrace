@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,15 +41,17 @@ const (
 
 // detachedReport is what the detached child says of itself.
 type detachedReport struct {
-	OwnSession bool `json:"own_session"`
-	NullStdio  bool `json:"null_stdio"`
-	Named      bool `json:"named"`
-	Inherited  bool `json:"inherited"`
+	OwnSession bool   `json:"own_session"`
+	NullInOut  bool   `json:"null_in_out"`
+	Folder     string `json:"folder"`
+	Named      bool   `json:"named"`
+	Inherited  bool   `json:"inherited"`
 }
 
 // 4.1.5, 4.8.7: a run's process, detached, outlives the command that
-// started it, in a session of its own, with no stream of its parent's and
-// exactly the environment named for it, holding the run's lease.
+// started it, in a session of its own and the folder named for it, with no
+// stream of its parent's, its stderr on the file named for it, and exactly
+// the environment named for it, holding the run's lease.
 func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 	switch *detachPart {
 	case "parent":
@@ -59,6 +62,7 @@ func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
+	mkdir(t, filepath.Join(dir, "work"))
 	parent := playAgain(t, "parent", dir)
 	parent.Env = append(parent.Env, inherited+"=1")
 
@@ -78,8 +82,16 @@ func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 	})
 	report := readReport(t, filepath.Join(dir, "report"))
 
-	if !report.OwnSession || !report.NullStdio || !report.Named || report.Inherited {
-		t.Errorf("the detached child said %+v, want its own session, null stdio, the named variable and not the inherited one", report)
+	wantFolder, err := filepath.EvalSymlinks(filepath.Join(dir, "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := detachedReport{OwnSession: true, NullInOut: true, Folder: wantFolder, Named: true}
+	if report != want {
+		t.Errorf("the detached child said %+v, want %+v", report, want)
+	}
+	if stderr, err := os.ReadFile(filepath.Join(dir, "stderr")); err != nil || string(stderr) != "held\n" {
+		t.Errorf("the detached child's stderr file holds %q, %v, want its words", stderr, err)
 	}
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Errorf("the detached child %d, once its parent exited: %v, want it running", pid, err)
@@ -98,14 +110,77 @@ func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 	}
 }
 
+// 4.1.6: an fd terrace inherited without close-on-exec, as a harness's pipe
+// can be, never reaches the detached process, so the pipe's reader sees its
+// end once terrace's copy closes, not once the run ends.
+func TestDetachPassesOnNoFdButThoseItsHanded(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }() // read only
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, w.Fd(), syscall.F_SETFD, 0); errno != 0 {
+		t.Fatal(errno)
+	}
+	started, err := runner.Exec{}.Detach(t.Context(), detached(t, runner.Command{Name: "/bin/sleep", Args: []string{"30"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(started.Pid, syscall.SIGKILL) })
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = io.ReadAll(r)
+
+	if err != nil {
+		t.Errorf("reading a pipe whose write end terrace inherited, once closed: %v, want its end, the detached process holding none", err)
+	}
+}
+
 func TestDetachRefusesACommandItCantStart(t *testing.T) {
 	cmd := runner.Command{Name: "terrace-no-such-binary"}
 
-	_, err := runner.Exec{}.Detach(t.Context(), cmd, nil)
+	_, err := runner.Exec{}.Detach(t.Context(), detached(t, cmd))
 
 	if !errors.Is(err, runner.ErrNotStarted) || !errors.Is(err, runner.ErrNotFound) {
 		t.Errorf("Detach(%s) error = %v, want ErrNotStarted and ErrNotFound", cmd, err)
 	}
+}
+
+// 4.1.5: a detached process is given a folder to run in and a file for its
+// stderr, or it doesn't start.
+func TestDetachRefusesAProcessWithNoFolderOrStderr(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*runner.Detached)
+	}{
+		{"no folder", func(d *runner.Detached) { d.Command.Dir = "" }},
+		{"no stderr", func(d *runner.Detached) { d.Stderr = nil }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := detached(t, runner.Command{Name: "/bin/sleep", Args: []string{"30"}})
+			tt.edit(&d)
+
+			_, err := runner.Exec{}.Detach(t.Context(), d)
+
+			if !errors.Is(err, runner.ErrNotStarted) || !errors.Is(err, runner.ErrIncompleteDetach) {
+				t.Errorf("Detach() with %s error = %v, want ErrNotStarted and ErrIncompleteDetach", tt.name, err)
+			}
+		})
+	}
+}
+
+// detached is cmd to start detached, in a folder of its own, its stderr on
+// a file there.
+func detached(t *testing.T, cmd runner.Command) runner.Detached {
+	t.Helper()
+	cmd.Dir = t.TempDir()
+	return runner.Detached{Command: cmd, Stderr: create(t, filepath.Join(cmd.Dir, "stderr"))}
 }
 
 // playAgain is a command that runs this test binary again as part, in dir,
@@ -155,36 +230,49 @@ func detachARun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := runner.Command{
-		Name: exe,
-		Args: partArgs("child", *detachDir, "-runner.code="+string(run.Code())),
-		Env:  append(partEnv(*detachDir), named+"=1"),
-	}
-	started, err := runner.Exec{}.Detach(t.Context(), child, []*os.File{lease.File()})
+	stderr := create(t, filepath.Join(*detachDir, "stderr"))
+	started, err := runner.Exec{}.Detach(t.Context(), runner.Detached{
+		Command: runner.Command{
+			Dir:  filepath.Join(*detachDir, "work"),
+			Name: exe,
+			Args: partArgs("child", *detachDir, "-runner.code="+string(run.Code())),
+			Env:  append(partEnv(*detachDir), named+"=1"),
+		},
+		Stderr: stderr,
+		Files:  []*os.File{lease.File()},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lease.Close(); err != nil {
+	if err := errors.Join(lease.Close(), stderr.Close()); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Println(started.Pid, run.Code())
 }
 
 // holdTheLease plays the run's detached process: it takes up the lease
-// handed to it as fd 3, reports on itself, and holds the lease until it's
-// released.
+// handed to it as fd 3, says a word on its stderr, reports on itself, and
+// holds the lease until it's released.
 func holdTheLease(t *testing.T) {
 	t.Helper()
 	if _, err := detachStore(t, *detachDir).Adopt(seam.Code(*detachCode), 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syscall.Write(2, []byte("held\n")); err != nil {
 		t.Fatal(err)
 	}
 	sid, err := syscall.Getsid(0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	folder, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	report := detachedReport{
 		OwnSession: sid == os.Getpid(),
-		NullStdio:  nullStdio(t),
+		NullInOut:  nullInOut(t),
+		Folder:     folder,
 		Named:      hasVariable(named),
 		Inherited:  hasVariable(inherited),
 	}
@@ -235,15 +323,14 @@ func runState(t *testing.T, dir, code string) record.RunState {
 	return st
 }
 
-// nullStdio reports whether stdin, stdout and stderr are each the null
-// device.
-func nullStdio(t *testing.T) bool {
+// nullInOut reports whether stdin and stdout are each the null device.
+func nullInOut(t *testing.T) bool {
 	t.Helper()
 	var null syscall.Stat_t
 	if err := syscall.Stat(os.DevNull, &null); err != nil {
 		t.Fatal(err)
 	}
-	for fd := range 3 {
+	for fd := range 2 {
 		var st syscall.Stat_t
 		if err := syscall.Fstat(fd, &st); err != nil || st.Rdev != null.Rdev || st.Mode&syscall.S_IFMT != syscall.S_IFCHR {
 			return false
@@ -283,6 +370,23 @@ func readReport(t *testing.T, path string) detachedReport {
 		t.Fatalf("the detached child's report %s: %v", b, err)
 	}
 	return r
+}
+
+func create(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() }) // closed already, where the test closed it
+	return f
+}
+
+func mkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // gone reports whether the process pid has ended and been reaped, waiting

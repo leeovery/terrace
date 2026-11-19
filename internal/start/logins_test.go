@@ -23,8 +23,11 @@ func TestStartChecksTheLoginOfEachProfileTheRunUses(t *testing.T) {
 		{"an apply, its plan's and its apply's", estate, config.VerbApply, prodAPI, map[cloud.Credentials]int{
 			profile("acme-prod"): 1, profile("acme-prod-apply"): 1, profile("acme-prod-delete"): 0,
 		}},
-		{"a destroy, its plan's and its apply's", estate, config.VerbDestroy, sharedDNS, map[cloud.Credentials]int{
-			profile("acme-shared"): 1,
+		{"5.1.3 a destroy waiting for a person, its plan's alone, the sign-in approval's", estate, config.VerbDestroy, sharedDNS, map[cloud.Credentials]int{
+			profile("acme-shared"): 1, profile("acme-shared-apply"): 0, profile("acme-shared-delete"): 0,
+		}},
+		{"a destroy its tier allows, its plan's and its apply's", estate, config.VerbDestroy, sandboxApp, map[cloud.Credentials]int{
+			profile("acme-prod"): 1, profile("acme-prod-apply"): 1,
 		}},
 		{"a plan, its plan's alone", estate, config.VerbPlan, prodAPI, map[cloud.Credentials]int{
 			profile("acme-prod"): 1, profile("acme-prod-apply"): 0,
@@ -59,5 +62,17 @@ func TestStartAsksOnceForAnAccountsUnits(t *testing.T) {
 
 	if got := w.cloud.IdentityCalls(profile("acme-prod")); got != 1 {
 		t.Errorf("Start() of two units in acme-prod asked for acme-prod's identity %d times, want once", got)
+	}
+}
+
+// 5.1.3, 6.1.1: a destroy that waits for a person never uses its apply
+// profile, so one signed out doesn't refuse it.
+func TestStartDestroysWithItsApplyProfileSignedOutWhereAPersonApproves(t *testing.T) {
+	w := newWorld(t, estate)
+	w.discover(sharedDNS)
+	w.cloud.SignOut(profile("acme-shared-apply"))
+
+	if _, err := w.start(t, config.VerbDestroy, sharedDNS.String()); err != nil {
+		t.Errorf("Start(destroy %s) with its apply profile signed out error = %v, want it started", sharedDNS, err)
 	}
 }

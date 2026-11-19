@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -35,41 +34,50 @@ func startedEvent(w where, in Input, t tiers, units []terragrunt.Unit) seam.RunS
 }
 
 // facts are the run's facts (spec 10.2.3): the tools it runs with (spec
-// 4.1.8), the names of the variables its clean environment removes, never
-// their values (spec 6.2.1), and the root.
-func (s Starter) facts(w where, version terragrunt.Version, tools map[unit.Path]terragrunt.ToolVersion, t tiers) record.Facts {
-	return record.Facts{
-		Tools: toolsOf(version, tools),
-		Unset: s.unset(t.policy.Profiles, t.offer.Profiles),
-		Root:  w.repo.Root,
+// 4.1.8), the credentials each of its phases runs with and the names of
+// the variables each one's clean environment removes, never their values
+// (spec 6.1.3, 6.2.1), and the root.
+func (s Starter) facts(w where, version terragrunt.Version, tools map[unit.Path]terragrunt.ToolVersion, phases []phase) record.Facts {
+	facts := record.Facts{Tools: toolsOf(version, tools), Root: w.repo.Root}
+	for _, p := range phases {
+		facts.Phases = append(facts.Phases, record.PhaseFacts{
+			Phase:   p.name,
+			Profile: p.profile,
+			Unset:   terragrunt.CleanEnvironment(s.Environ, p.profile).Removed,
+		})
 	}
+	return facts
 }
 
 // toolsOf are Terragrunt at version, then each tool the units run at each
-// version, once, in order.
+// version, once, by name and then by version.
 func toolsOf(version terragrunt.Version, tools map[unit.Path]terragrunt.ToolVersion) []record.Tool {
-	var used []record.Tool
+	var used []terragrunt.ToolVersion
 	for _, tv := range tools {
-		if t := (record.Tool{Name: string(tv.Tool), Version: tv.Version.String()}); !slices.Contains(used, t) {
-			used = append(used, t)
+		if !slices.ContainsFunc(used, func(u terragrunt.ToolVersion) bool { return sameTool(u, tv) }) {
+			used = append(used, tv)
 		}
 	}
-	slices.SortFunc(used, func(a, b record.Tool) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
+	slices.SortFunc(used, func(a, b terragrunt.ToolVersion) int {
+		return cmp.Or(cmp.Compare(a.Tool, b.Tool), compareVersions(a.Version, b.Version))
 	})
-	return append([]record.Tool{{Name: string(terragrunt.ToolTerragrunt), Version: version.String()}}, used...)
+	out := []record.Tool{{Name: string(terragrunt.ToolTerragrunt), Version: version.String()}}
+	for _, tv := range used {
+		out = append(out, record.Tool{Name: string(tv.Tool), Version: tv.Version.String()})
+	}
+	return out
 }
 
-// unset are the names of the variables the run's clean environments
-// remove, under any profile a phase of the run or its offer runs with, and
-// under none for a phase that names none.
-func (s Starter) unset(profiles ...map[config.Phase]config.ProfileName) []string {
-	names := terragrunt.CleanEnvironment(s.Environ, "").Removed
-	for _, ps := range profiles {
-		for _, p := range ps {
-			names = append(names, terragrunt.CleanEnvironment(s.Environ, p).Removed...)
-		}
+func sameTool(a, b terragrunt.ToolVersion) bool {
+	return a.Tool == b.Tool && a.Version.String() == b.Version.String()
+}
+
+func compareVersions(a, b terragrunt.Version) int {
+	switch {
+	case a.Before(b):
+		return -1
+	case b.Before(a):
+		return 1
 	}
-	slices.Sort(names)
-	return slices.Compact(names)
+	return 0
 }

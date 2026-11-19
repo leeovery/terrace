@@ -3,10 +3,12 @@ package start_test
 import (
 	"errors"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
@@ -51,7 +53,11 @@ func TestStartRecordsTheRunsStartAndFacts(t *testing.T) {
 	}
 	wantFacts := record.Facts{
 		Tools: []record.Tool{{Name: "Terragrunt", Version: "1.1.6"}, {Name: "OpenTofu", Version: "1.12.1"}},
-		Root:  w.root,
+		Phases: []record.PhaseFacts{
+			{Phase: config.PhasePlan, Profile: "acme-prod"},
+			{Phase: config.PhaseApply, Profile: "acme-prod-apply"},
+		},
+		Root: w.root,
 	}
 	if !reflect.DeepEqual(facts, wantFacts) {
 		t.Errorf("the recorded facts = %+v, want %+v", facts, wantFacts)
@@ -59,14 +65,15 @@ func TestStartRecordsTheRunsStartAndFacts(t *testing.T) {
 }
 
 // 4.1.8: the facts name Terragrunt, then each tool the units run at each
-// version, once.
+// version, once, versions in their own order.
 func TestStartRecordsEveryToolTheUnitsRun(t *testing.T) {
 	w := newWorld(t, estate)
-	w.discover(prodAPI, prodDatabase, sandboxApp)
+	w.discover(prodAPI, prodDatabase, sandboxApp, opsApp)
 	w.tg.SetToolVersions(map[unit.Path]terragrunt.ToolVersion{
-		prodAPI:      {Tool: terragrunt.ToolOpenTofu, Version: version(t, "1.12.1")},
-		prodDatabase: {Tool: terragrunt.ToolOpenTofu, Version: version(t, "1.12.1")},
+		prodAPI:      {Tool: terragrunt.ToolOpenTofu, Version: version(t, "1.10.0")},
+		prodDatabase: {Tool: terragrunt.ToolOpenTofu, Version: version(t, "1.9.0")},
 		sandboxApp:   {Tool: terragrunt.ToolTerraform, Version: version(t, "1.9.0")},
+		opsApp:       {Tool: terragrunt.ToolOpenTofu, Version: version(t, "1.10.0")},
 	}, nil)
 
 	started := w.started(t, config.VerbPlan, "acme-prod")
@@ -75,7 +82,9 @@ func TestStartRecordsEveryToolTheUnitsRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []record.Tool{{Name: "Terragrunt", Version: "1.1.6"}, {Name: "OpenTofu", Version: "1.12.1"}, {Name: "Terraform", Version: "1.9.0"}}
+	want := []record.Tool{
+		{Name: "Terragrunt", Version: "1.1.6"}, {Name: "OpenTofu", Version: "1.9.0"}, {Name: "OpenTofu", Version: "1.10.0"}, {Name: "Terraform", Version: "1.9.0"},
+	}
 	if !reflect.DeepEqual(facts.Tools, want) {
 		t.Errorf("the recorded tools = %+v, want %+v", facts.Tools, want)
 	}
@@ -289,8 +298,9 @@ func TestStartMatchesAStacksUnitsByTheirGeneratedPaths(t *testing.T) {
 	}
 }
 
-// 6.2.1, 6.S1: the record names the variables the clean environment
-// removes, never their values, a stray profile and keys among them.
+// 6.2.1, 6.S1: the record names the variables the plan's clean environment
+// removes, never their values, a stray profile and keys among them; a
+// plan's offer records nothing until it's taken.
 func TestStartRecordsTheVariablesTheCleanEnvironmentRemoves(t *testing.T) {
 	w := newWorld(t, estate)
 	w.environ = append(w.environ, "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE", "AWS_PROFILE=admin", "TF_VAR_account_id=444455556666")
@@ -302,13 +312,15 @@ func TestStartRecordsTheVariablesTheCleanEnvironmentRemoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"AWS_ACCESS_KEY_ID", "AWS_PROFILE", "TF_VAR_account_id"}; !slices.Equal(facts.Unset, want) {
-		t.Errorf("the recorded removals = %v, want %v", facts.Unset, want)
+	want := []record.PhaseFacts{{Phase: config.PhasePlan, Profile: "acme-prod", Unset: []string{"AWS_ACCESS_KEY_ID", "AWS_PROFILE", "TF_VAR_account_id"}}}
+	if !reflect.DeepEqual(facts.Phases, want) {
+		t.Errorf("the recorded phases = %+v, want %+v", facts.Phases, want)
 	}
 }
 
 // 6.1.3, 6.2.3, 6.S3: with no terrace.hcl, a plan runs with the
-// environment's own credentials, which the clean environment keeps.
+// environment's own credentials, which the clean environment keeps, and
+// the record says so.
 func TestStartPlansWithTheEnvironmentsCredentialsWhereNoProfileIsNamed(t *testing.T) {
 	w := newWorld(t, "")
 	w.environ = append(w.environ, "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE", "TF_VAR_region=eu-west-1")
@@ -320,11 +332,96 @@ func TestStartPlansWithTheEnvironmentsCredentialsWhereNoProfileIsNamed(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"TF_VAR_region"}; !slices.Equal(facts.Unset, want) {
-		t.Errorf("the recorded removals = %v, want %v, the credentials kept", facts.Unset, want)
+	want := []record.PhaseFacts{{Phase: config.PhasePlan, Unset: []string{"TF_VAR_region"}}}
+	if !reflect.DeepEqual(facts.Phases, want) {
+		t.Errorf("the recorded phases = %+v, want %+v, the environment's credentials kept", facts.Phases, want)
 	}
 	if v := w.tg.Validated(); len(v) != 1 || v[0].Profile != "" {
 		t.Errorf("Start() validated %+v, want once, under no profile", v)
+	}
+}
+
+// 6.2.2, 6.2.6: a run that names no profile still goes without
+// Terragrunt's IAM role and auth variables, which would move its account.
+func TestStartRemovesTerragruntsRoleWhereNoProfileIsNamed(t *testing.T) {
+	w := newWorld(t, "")
+	w.environ = append(w.environ, "TG_IAM_ASSUME_ROLE=arn:aws:iam::444455556666:role/admin", "TERRAGRUNT_IAM_ROLE=arn:aws:iam::444455556666:role/admin")
+	w.discover(prodAPI)
+
+	started := w.started(t, config.VerbPlan, prodAPI.String())
+
+	facts, err := started.Run.Facts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"TERRAGRUNT_IAM_ROLE", "TG_IAM_ASSUME_ROLE"}; len(facts.Phases) != 1 || !slices.Equal(facts.Phases[0].Unset, want) {
+		t.Errorf("the recorded phases = %+v, want the plan's removing %v", facts.Phases, want)
+	}
+}
+
+// 5.1.3, 6.1.1: a destroy that waits for a person runs under the delete
+// sign-in, so its record names the plan's credentials alone, and one its
+// tier allows names its apply's too.
+func TestStartRecordsTheCredentialsEachPhaseOfADestroyRunsWith(t *testing.T) {
+	tests := []struct {
+		name   string
+		target unit.Path
+		want   []record.PhaseFacts
+	}{
+		{"waiting for a person", sharedDNS, []record.PhaseFacts{{Phase: config.PhasePlan, Profile: "acme-shared"}}},
+		{"its tier allows", sandboxApp, []record.PhaseFacts{
+			{Phase: config.PhasePlan, Profile: "acme-prod"}, {Phase: config.PhaseApply, Profile: "acme-prod-apply"},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, estate)
+			w.discover(tt.target)
+
+			started := w.started(t, config.VerbDestroy, tt.target.String())
+
+			facts, err := started.Run.Facts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(facts.Phases, tt.want) {
+				t.Errorf("a destroy %s recorded phases %+v, want %+v", tt.name, facts.Phases, tt.want)
+			}
+		})
+	}
+}
+
+// 4.1.12: the units --affected found removed on the branch come back with
+// the run, which runs none of them.
+func TestStartGivesTheUnitsRemovedOnTheBranch(t *testing.T) {
+	w := newWorld(t, estate)
+	gone := path("acme-prod/production/eu-west-1/queue")
+	w.tg.SetDiscovery(terragrunt.Discovery{Units: tgUnits(prodAPI), Removed: []unit.Path{gone}}, nil)
+
+	started := w.started(t, config.VerbPlan, "acme-prod/production")
+
+	if !slices.Equal(started.Removed, []unit.Path{gone}) || len(started.Units) != 1 {
+		t.Errorf("Started = removed %v, units %+v, want %s removed, %s alone run", started.Removed, started.Units, gone, prodAPI)
+	}
+}
+
+// 2.5.7: a guard file at the root names its account after the repo, so
+// every worktree's runs reach the same profile.
+func TestStartNamesTheRootsAccountAfterTheRepo(t *testing.T) {
+	tools := estate + "\ntier \"tools\" {\n  match        = [\"tools/**\"]\n  plan_profile = \"{account}\"\n}\n"
+	w := newWorld(t, tools)
+	second := w.checkout(t, "infra-agent", tools)
+	write(t, filepath.Join(second, "account.hcl"), "locals {\n  account_id = \"777788889999\"\n}\n")
+	w.cloud.SetIdentity(cloud.Identity{Credentials: profile("infra"), Account: "777788889999"})
+	w.discover(toolsCI)
+
+	_, err := w.startIn(t, second, config.VerbPlan, toolsCI.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := w.cloud.IdentityCalls(profile("infra")); got != 1 {
+		t.Errorf("a plan of %s from worktree infra-agent checked profile infra %d times, want once", toolsCI, got)
 	}
 }
 

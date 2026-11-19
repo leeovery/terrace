@@ -12,7 +12,6 @@ package start
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/seam"
@@ -37,11 +37,9 @@ type Terragrunt interface {
 	Rediscover(ctx context.Context, in terragrunt.RediscoverInput) ([]terragrunt.Unit, error)
 }
 
-// Cloud is what a start asks of the cloud: whose credentials the run holds,
-// and, for a profile signed out, what the AWS config says of it.
+// Cloud is what a start asks of the cloud: whose credentials the run holds.
 type Cloud interface {
 	Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error)
-	Profile(ctx context.Context, name config.ProfileName) (cloud.Profile, bool, error)
 }
 
 // Starter starts runs.
@@ -79,6 +77,9 @@ type Started struct {
 	// Units are the run's units in run order, with their dependencies, as
 	// Terragrunt found them under the run's own environment.
 	Units []terragrunt.Unit
+	// Removed are the units --affected found removed on the branch, which
+	// nothing runs (spec 4.1.12).
+	Removed []unit.Path
 	// Policy is what the run of its verb needs: its level, expiry, plan
 	// arguments and a profile per phase.
 	Policy config.Policy
@@ -97,22 +98,31 @@ type Started struct {
 
 // ErrNotARun is returned, wrapped, for a verb that starts no run: output,
 // or one terrace doesn't know.
-var ErrNotARun = errors.New("not a verb that starts a run")
+var ErrNotARun error = notARunError{}
+
+type notARunError struct{}
+
+func (notARunError) Error() string { return "not a verb that starts a run" }
+
+// Kind is errkind.KindUsage.
+func (notARunError) Kind() errkind.Kind { return errkind.KindUsage }
 
 // Start starts in's run, checking in this order and refusing it at the
 // first check that fails, before anything later runs: Terragrunt's own
 // version; the root, the target and the config; the units under the
-// target; the tiers; under the plan profile's clean environment, the units'
-// config, their tools' versions and the units found again; the logins of
-// the profiles the run uses; the account guard; and overlapping runs, as
-// the run is given its code and record.
+// target; the tiers and the plan arguments they give; the logins of the
+// profiles the run uses and the account guard, which ask the cloud alone;
+// under the plan profile's clean environment, the units' config, their
+// tools' versions and the units found again; and overlapping runs, as the
+// run is given its code and record.
 //
 // A refusal is the error of the package that owns its check, each knowing
 // its kind: a *terragrunt.VersionError; repo's and config's; a
 // *terragrunt.NoUnitsError; a *config.NeverError, *config.NoAccountError or
-// *config.ProfilesError; a *terragrunt.Error or *terragrunt.ChangedUnitsError;
-// a *SignedOutError; a *cloud.AccountMismatchError; or a
-// *record.OverlapError.
+// *config.ProfilesError; a *terragrunt.PlanArgsError or
+// *terragrunt.NarrowedDestroyError; a *cloud.SignedOutError or
+// *cloud.AccountMismatchError; a *terragrunt.Error or
+// *terragrunt.ChangedUnitsError; or a *record.OverlapError.
 func (s Starter) Start(ctx context.Context, in Input) (Started, error) {
 	started, err := s.start(ctx, in)
 	if err != nil {
@@ -141,15 +151,16 @@ func (s Starter) start(ctx context.Context, in Input) (Started, error) {
 	if err != nil {
 		return Started{}, err
 	}
+	phases := phasesOf(in.Verb, t.policy)
+	if err := s.ensureLogins(ctx, phases, found.accountsOf(found.units)); err != nil {
+		return Started{}, err
+	}
 	preflight := runInput(w, found.units, t.policy.Profiles[config.PhasePlan], in.Flags)
 	checked, err := s.check(ctx, preflight, w.discoverInput(in.Flags))
 	if err != nil {
 		return Started{}, err
 	}
-	if err := s.ensureLogins(ctx, in.Verb, t.policy.Profiles, found.accountsOf(checked.units)); err != nil {
-		return Started{}, err
-	}
-	run, lease, err := s.record(ctx, w, startedEvent(w, in, t, checked.units), s.facts(w, version, checked.tools, t))
+	run, lease, err := s.record(ctx, w, startedEvent(w, in, t, checked.units), s.facts(w, version, checked.tools, phases))
 	if err != nil {
 		return Started{}, err
 	}
@@ -158,6 +169,7 @@ func (s Starter) start(ctx context.Context, in Input) (Started, error) {
 		Lease:        lease,
 		Root:         w.repo.Root,
 		Units:        checked.units,
+		Removed:      found.removed,
 		Policy:       t.policy,
 		Offer:        t.offer,
 		OfferRefused: t.offerRefused,
@@ -218,10 +230,12 @@ func loadConfig(r repo.Repo) (*config.Config, error) {
 	return config.Load(r.Config)
 }
 
-// found are the units a first find gives, and each one's account.
+// found are the units a first find gives, each one's account, and those
+// --affected found removed.
 type found struct {
 	units    []terragrunt.Unit
 	accounts map[unit.Path]account.Account
+	removed  []unit.Path
 }
 
 // policyUnits are the units as policy sees them, every one of them, any
@@ -270,7 +284,7 @@ func (s Starter) discover(ctx context.Context, w where, flags seam.Flags) (found
 	if err != nil {
 		return found{}, err
 	}
-	return found{units: d.Units, accounts: accounts}, nil
+	return found{units: d.Units, accounts: accounts, removed: d.Removed}, nil
 }
 
 // runInput is what the checks before any plan run with: the first find's

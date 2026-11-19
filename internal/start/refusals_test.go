@@ -26,10 +26,16 @@ var (
 	toRefind   = append(slices.Clone(toTools), terragrunttest.CallRediscover)
 )
 
+// withPlanArgs is the estate with a tier for */ops/** that plans with args,
+// written as HCL, and allows a destroy.
+func withPlanArgs(args string) string {
+	return estate + "\ntier \"ops\" {\n  match     = [\"*/ops/**\"]\n  destroy   = \"allow\"\n  plan_args = " + args + "\n}\n"
+}
+
 // 4.1.1, 4.1.2, decision 55: a check that fails refuses the run with its
 // kind, before any later check runs, and the run gets no code and no
-// record. A refused version runs no find, and a refused tier checks no
-// login.
+// record. A refused version runs no find, a refused tier checks no login,
+// and a refused login reads no config.
 func TestStartRefusesAtTheFirstCheckThatFails(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -56,38 +62,84 @@ func TestStartRefusesAtTheFirstCheckThatFails(t *testing.T) {
 			},
 			verb: config.VerbPlan, target: prodAPI.String(), wantKind: errkind.KindConfig, wantCalls: toVersion,
 		},
-		{"2.6.5 a target with no units settles no tier", func(_ *testing.T, w *world) {
-			w.tg.SetDiscovery(terragrunt.Discovery{}, &terragrunt.NoUnitsError{Target: prodAPI})
-		}, config.VerbPlan, prodAPI.String(), errkind.KindNoUnits, toFind, 0},
-		{"2.S1 a tier that never applies checks no config and no login", func(_ *testing.T, w *world) {
-			w.discover(legacyDNS, prodAPI)
-		}, config.VerbApply, ".", errkind.KindNever, toFind, 0},
-		{"2.S7 units needing different profiles check no config and no login", func(_ *testing.T, w *world) {
-			w.discover(prodAPI, stagingAPI)
-		}, config.VerbApply, ".", errkind.KindProfiles, toFind, 0},
-		{"2.5.5 an apply of a unit with no guard file checks no config and no login", func(_ *testing.T, w *world) {
-			w.discover(toolsCI)
-		}, config.VerbApply, toolsCI.String(), errkind.KindNoAccount, toFind, 0},
-		{"config Terragrunt can't read checks no tools", func(_ *testing.T, w *world) {
-			w.discover(prodAPI)
-			w.tg.SetValidation(&terragrunt.Error{Dir: w.root, Said: "Unsupported argument", Err: errors.New("exit status 1")})
-		}, config.VerbApply, prodAPI.String(), errkind.KindConfig, toValidate, 0},
-		{"1.3.4 a unit's tool below its minimum finds no units again", func(_ *testing.T, w *world) {
-			w.discover(prodAPI)
-			w.tg.SetToolVersions(nil, &terragrunt.VersionError{Tool: terragrunt.ToolOpenTofu, Found: "1.6.2", Unit: prodAPI})
-		}, config.VerbApply, prodAPI.String(), errkind.KindVersion, toTools, 0},
-		{"decision 55 units found otherwise under the run's environment check no login", func(_ *testing.T, w *world) {
-			w.discover(prodAPI)
-			w.tg.SetRediscovery(tgUnits(prodAPI, prodDatabase), nil)
-		}, config.VerbApply, prodAPI.String(), errkind.KindConfig, toRefind, 0},
-		{"6.S2 a signed-out login checks no other", func(_ *testing.T, w *world) {
-			w.discover(prodAPI)
-			w.cloud.SignOut(profile("acme-prod"))
-		}, config.VerbApply, prodAPI.String(), errkind.KindSignedOut, toRefind, 1},
-		{"2.S6 credentials in another account than the guard expects", func(_ *testing.T, w *world) {
-			w.discover(prodAPI)
-			w.cloud.SetIdentity(cloud.Identity{Credentials: profile("acme-prod"), Account: accountIDs["acme-staging"]})
-		}, config.VerbApply, prodAPI.String(), errkind.KindAccountMismatch, toRefind, 2},
+		{
+			name: "2.6.5 a target with no units settles no tier",
+			arrange: func(_ *testing.T, w *world) {
+				w.tg.SetDiscovery(terragrunt.Discovery{}, &terragrunt.NoUnitsError{Target: prodAPI})
+			},
+			verb: config.VerbPlan, target: prodAPI.String(), wantKind: errkind.KindNoUnits, wantCalls: toFind,
+		},
+		{
+			name:    "2.S1 a tier that never applies checks no login",
+			arrange: func(_ *testing.T, w *world) { w.discover(legacyDNS, prodAPI) },
+			verb:    config.VerbApply, target: ".", wantKind: errkind.KindNever, wantCalls: toFind,
+		},
+		{
+			name:    "2.S7 units needing different profiles check no login",
+			arrange: func(_ *testing.T, w *world) { w.discover(prodAPI, stagingAPI) },
+			verb:    config.VerbApply, target: ".", wantKind: errkind.KindProfiles, wantCalls: toFind,
+		},
+		{
+			name:    "2.5.5 an apply of a unit with no guard file checks no login",
+			arrange: func(_ *testing.T, w *world) { w.discover(toolsCI) },
+			verb:    config.VerbApply, target: toolsCI.String(), wantKind: errkind.KindNoAccount, wantCalls: toFind,
+		},
+		{
+			name: "4.3.13 plan arguments that change what terrace reads check no login",
+			arrange: func(t *testing.T, w *world) {
+				write(t, filepath.Join(w.root, repo.ConfigFile), withPlanArgs(`["-json"]`))
+				w.discover(opsApp)
+			},
+			verb: config.VerbPlan, target: opsApp.String(), wantKind: errkind.KindConfig, wantCalls: toFind,
+		},
+		{
+			name: "4.3.13 a destroy whose plan arguments narrow it checks no login",
+			arrange: func(t *testing.T, w *world) {
+				write(t, filepath.Join(w.root, repo.ConfigFile), withPlanArgs(`["-target=aws_s3_bucket.logs"]`))
+				w.discover(opsApp)
+			},
+			verb: config.VerbDestroy, target: opsApp.String(), wantKind: errkind.KindConfig, wantCalls: toFind,
+		},
+		{
+			name: "6.S2 a signed-out login reads no config",
+			arrange: func(_ *testing.T, w *world) {
+				w.discover(prodAPI)
+				w.cloud.SignOut(profile("acme-prod"))
+			},
+			verb: config.VerbApply, target: prodAPI.String(), wantKind: errkind.KindSignedOut, wantCalls: toFind, wantLogins: 1,
+		},
+		{
+			name: "2.S6 credentials in another account than the guard expects read no config",
+			arrange: func(_ *testing.T, w *world) {
+				w.discover(prodAPI)
+				w.cloud.SetIdentity(cloud.Identity{Credentials: profile("acme-prod"), Account: accountIDs["acme-staging"]})
+			},
+			verb: config.VerbApply, target: prodAPI.String(), wantKind: errkind.KindAccountMismatch, wantCalls: toFind, wantLogins: 2,
+		},
+		{
+			name: "config Terragrunt can't read checks no tools",
+			arrange: func(_ *testing.T, w *world) {
+				w.discover(prodAPI)
+				w.tg.SetValidation(&terragrunt.Error{Dir: w.root, Said: "Unsupported argument", Err: errors.New("exit status 1")})
+			},
+			verb: config.VerbApply, target: prodAPI.String(), wantKind: errkind.KindConfig, wantCalls: toValidate, wantLogins: 2,
+		},
+		{
+			name: "1.3.4 a unit's tool below its minimum finds no units again",
+			arrange: func(_ *testing.T, w *world) {
+				w.discover(prodAPI)
+				w.tg.SetToolVersions(nil, &terragrunt.VersionError{Tool: terragrunt.ToolOpenTofu, Found: "1.6.2", Unit: prodAPI})
+			},
+			verb: config.VerbApply, target: prodAPI.String(), wantKind: errkind.KindVersion, wantCalls: toTools, wantLogins: 2,
+		},
+		{
+			name: "4.1.11 units found otherwise under the run's environment get no record",
+			arrange: func(_ *testing.T, w *world) {
+				w.discover(prodAPI)
+				w.tg.SetRediscovery(tgUnits(prodAPI, prodDatabase), nil)
+			},
+			verb: config.VerbApply, target: prodAPI.String(), wantKind: errkind.KindConfig, wantCalls: toRefind, wantLogins: 2,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,8 +185,8 @@ func TestStartRefusesAVerbThatStartsNoRun(t *testing.T) {
 
 	_, err := w.start(t, config.VerbOutput, prodAPI.String())
 
-	if !errors.Is(err, start.ErrNotARun) || len(w.tg.Calls()) != 0 {
-		t.Errorf("Start(output) error = %v, asking Terragrunt %v, want ErrNotARun, asking nothing", err, w.tg.Calls())
+	if kind, _ := errkind.Of(err); !errors.Is(err, start.ErrNotARun) || kind != errkind.KindUsage || len(w.tg.Calls()) != 0 {
+		t.Errorf("Start(output) error = %v, of kind %q, asking Terragrunt %v, want ErrNotARun, of kind usage, asking nothing", err, kind, w.tg.Calls())
 	}
 }
 
@@ -204,8 +256,46 @@ func TestStartRefusesAnApplyOfAUnitWithNoGuardFile(t *testing.T) {
 	}
 }
 
-// Decision 55: units the run's own environment finds otherwise than the
-// first find refuse the run, naming the difference.
+// 4.3.13: plan arguments that change what terrace reads, and those that
+// narrow a destroy's plan, refuse the run, naming them.
+func TestStartRefusesPlanArgumentsNamingThem(t *testing.T) {
+	t.Run("that change what terrace reads", func(t *testing.T) {
+		w := newWorld(t, withPlanArgs(`["-lock=false", "-out=plan.tfplan"]`))
+		w.discover(opsApp)
+
+		_, err := w.start(t, config.VerbPlan, opsApp.String())
+
+		if e, ok := errors.AsType[*terragrunt.PlanArgsError](err); !ok || !slices.Equal(e.Args, []string{"-out=plan.tfplan"}) {
+			t.Errorf("Start() error = %v, want a *terragrunt.PlanArgsError naming -out=plan.tfplan", err)
+		}
+	})
+	t.Run("that narrow a destroy", func(t *testing.T) {
+		w := newWorld(t, withPlanArgs(`["-target=aws_s3_bucket.logs"]`))
+		w.discover(opsApp)
+
+		_, err := w.start(t, config.VerbDestroy, opsApp.String())
+
+		if e, ok := errors.AsType[*terragrunt.NarrowedDestroyError](err); !ok || !slices.Equal(e.Args, []string{"-target=aws_s3_bucket.logs"}) {
+			t.Errorf("Start() error = %v, want a *terragrunt.NarrowedDestroyError naming -target=aws_s3_bucket.logs", err)
+		}
+	})
+}
+
+// 4.3.13: arguments that narrow a plan narrow it, where it's not a
+// destroy's.
+func TestStartPlansWithArgumentsThatNarrowIt(t *testing.T) {
+	w := newWorld(t, withPlanArgs(`["-target=aws_s3_bucket.logs"]`))
+	w.discover(opsApp)
+
+	started := w.started(t, config.VerbPlan, opsApp.String())
+
+	if !slices.Equal(started.Policy.PlanArgs, []string{"-target=aws_s3_bucket.logs"}) {
+		t.Errorf("the plan's arguments = %v, want -target=aws_s3_bucket.logs", started.Policy.PlanArgs)
+	}
+}
+
+// 4.1.11: units the run's own environment finds otherwise than the first
+// find refuse the run, naming the difference.
 func TestStartRefusesUnitsFoundOtherwiseUnderTheRunsEnvironment(t *testing.T) {
 	w := newWorld(t, estate)
 	w.discover(prodAPI, prodDatabase)
@@ -234,6 +324,22 @@ func TestStartRefusesCredentialsInAnotherAccount(t *testing.T) {
 	}
 }
 
+// 2.5.3: every account the run reaches is checked: credentials that reach
+// one of them are refused on the other's unit.
+func TestStartRefusesCredentialsThatReachOneOfTheRunsAccounts(t *testing.T) {
+	w := newWorld(t, estate)
+	w.discover(opsApp, stagingApp)
+
+	_, err := w.start(t, config.VerbApply, ".")
+
+	want := cloud.AccountMismatchError{
+		Unit: stagingApp, Credentials: cloud.EnvironmentCredentials(), Expected: accountIDs["acme-staging"], Found: accountIDs["acme-prod"],
+	}
+	if e, ok := errors.AsType[*cloud.AccountMismatchError](err); !ok || *e != want {
+		t.Errorf("Start() error = %v, want %+v", err, want)
+	}
+}
+
 // 2.5.3: an apply checks the account of its apply profile too.
 func TestStartRefusesAnApplyProfileInAnotherAccount(t *testing.T) {
 	w := newWorld(t, estate)
@@ -247,40 +353,42 @@ func TestStartRefusesAnApplyProfileInAnotherAccount(t *testing.T) {
 	}
 }
 
-// 6.3.2, 6.3.5, 6.S2: a signed-out login refuses the run with what its
-// login command is made from: the profile, and whether it's set up for
-// Identity Center.
+// 6.3.2, 6.3.5, 6.S2: a signed-out login refuses the run with the cloud's
+// own refusal, which gives the login command where signing in helps.
 func TestStartRefusesASignedOutLogin(t *testing.T) {
-	tests := []struct {
-		name               string
-		setup              *cloud.IdentityCenter
-		wantIdentityCenter bool
-	}{
-		{"set up for Identity Center", &cloud.IdentityCenter{Profile: "acme-shared", StartURL: "https://acme.awsapps.com/start", Region: "eu-west-1", AccountID: "777788889999", RoleName: "Apply"}, true},
-		{"set up otherwise", nil, false},
+	w := newWorld(t, estate)
+	w.discover(sharedDNS)
+	setup := cloud.Profile{Name: "acme-shared", IdentityCenter: &cloud.IdentityCenter{
+		Profile: "acme-shared", StartURL: "https://acme.awsapps.com/start", Region: "eu-west-1", AccountID: "777788889999", RoleName: "Apply",
+	}}
+	w.cloud.SetProfile(setup)
+	w.cloud.SignOut(profile("acme-shared"))
+
+	_, err := w.start(t, config.VerbApply, "acme-shared/shared")
+
+	e, ok := errors.AsType[*cloud.SignedOutError](err)
+	if !ok || e.Credentials != profile("acme-shared") || e.Login != setup.LoginCommand() || e.Login == "" {
+		t.Errorf("Start() error = %v, want a *cloud.SignedOutError of acme-shared, with its login %q", err, setup.LoginCommand())
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			w := newWorld(t, estate)
-			w.discover(sharedDNS)
-			w.cloud.SetProfile(cloud.Profile{Name: "acme-shared", IdentityCenter: tt.setup})
-			w.cloud.SignOut(profile("acme-shared"))
+}
 
-			_, err := w.start(t, config.VerbApply, "acme-shared/shared")
+// 6.S2, decision 55: a signed-out login is refused as such before the
+// units' config is read, which under it would fail as config.
+func TestStartRefusesASignedOutLoginBeforeReadingTheConfig(t *testing.T) {
+	w := newWorld(t, estate)
+	w.discover(prodAPI)
+	w.cloud.SignOut(profile("acme-prod"))
+	w.tg.SetValidation(&terragrunt.Error{Dir: w.root, Said: "get_aws_account_id: no valid credential sources", Err: errors.New("exit status 1")})
 
-			e, ok := errors.AsType[*start.SignedOutError](err)
-			if !ok {
-				t.Fatalf("Start() error = %v, want a *start.SignedOutError", err)
-			}
-			if e.Credentials != profile("acme-shared") || e.IdentityCenter != tt.wantIdentityCenter || !errors.Is(e, cloud.ErrExpired) {
-				t.Errorf("Start() refused %+v, want acme-shared, Identity Center %v, expired", e, tt.wantIdentityCenter)
-			}
-		})
+	_, err := w.start(t, config.VerbPlan, prodAPI.String())
+
+	if _, ok := errors.AsType[*cloud.SignedOutError](err); !ok {
+		t.Errorf("Start() error = %v, want a *cloud.SignedOutError", err)
 	}
 }
 
 // 6.3.3: where the run names no profile, a signed-out environment refuses
-// it as the environment's own credentials, asking the AWS config nothing.
+// it as the environment's own credentials.
 func TestStartRefusesTheEnvironmentsCredentialsSignedOut(t *testing.T) {
 	w := newWorld(t, "")
 	w.discover(prodAPI)
@@ -288,8 +396,8 @@ func TestStartRefusesTheEnvironmentsCredentialsSignedOut(t *testing.T) {
 
 	_, err := w.start(t, config.VerbPlan, prodAPI.String())
 
-	if e, ok := errors.AsType[*start.SignedOutError](err); !ok || !e.Credentials.IsEnvironment() || e.IdentityCenter {
-		t.Errorf("Start() error = %v, want a *start.SignedOutError of the environment's own credentials", err)
+	if e, ok := errors.AsType[*cloud.SignedOutError](err); !ok || !e.Credentials.IsEnvironment() {
+		t.Errorf("Start() error = %v, want a *cloud.SignedOutError of the environment's own credentials", err)
 	}
 }
 

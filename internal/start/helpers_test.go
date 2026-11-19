@@ -44,8 +44,11 @@ tier "legacy" {
 }
 
 tier "sandbox" {
-  match = ["*/sandbox/**"]
-  apply = "allow"
+  match         = ["*/sandbox/**"]
+  apply         = "allow"
+  destroy       = "allow"
+  plan_profile  = "{account}"
+  apply_profile = "{account}-apply"
 }
 
 tier "production" {
@@ -61,7 +64,7 @@ tier "shared" {
   match         = ["acme-shared/**"]
   destroy       = "human"
   plan_profile  = "{account}"
-  apply_profile = "{account}"
+  apply_profile = "{account}-apply"
 }
 
 account_guard {
@@ -91,10 +94,13 @@ var (
 	sharedDNS    = path("acme-shared/shared/eu-west-1/dns")
 	legacyDNS    = path("legacy/common/global/dns-writer-a")
 	toolsCI      = path("tools/ci")
+	// opsApp and stagingApp take the default tier, which names no profile.
+	opsApp     = path("acme-prod/ops/eu-west-1/app")
+	stagingApp = path("acme-staging/staging/eu-west-1/app")
 )
 
 func estateUnits() []unit.Path {
-	return []unit.Path{prodAPI, prodDatabase, sandboxApp, stagingAPI, sharedDNS, legacyDNS, toolsCI}
+	return []unit.Path{prodAPI, prodDatabase, sandboxApp, stagingAPI, sharedDNS, legacyDNS, toolsCI, opsApp, stagingApp}
 }
 
 // here is the machine the tests' runs start on.
