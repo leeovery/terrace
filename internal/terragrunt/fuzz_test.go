@@ -131,9 +131,9 @@ func FuzzReport(f *testing.F) {
 }
 
 // fuzzAncestors checks the results of a report's data, read in ord: an
-// early exit's ancestor is a unit it waits on that stopped it, one that
-// failed, or in a down run, failed or exited early; and a down run's
-// early exit waits on a unit that stopped.
+// early exit's ancestor is a unit it waits on that stopped it, failed or
+// exited early itself; and a down run's early exit waits on a unit that
+// stopped.
 func fuzzAncestors(t *testing.T, data []byte, ord order, results []Result) {
 	t.Helper()
 	status := map[unit.Path]Status{}
@@ -141,7 +141,7 @@ func fuzzAncestors(t *testing.T, data []byte, ord order, results []Result) {
 		status[r.Unit] = r.Status
 	}
 	for _, r := range results {
-		stoppedIt := status[r.Ancestor] == StatusFailed || ord.down && status[r.Ancestor] == StatusEarlyExit
+		stoppedIt := status[r.Ancestor] == StatusFailed || status[r.Ancestor] == StatusEarlyExit
 		if !r.Ancestor.IsZero() && (r.Reason != ReasonAncestorError || !stoppedIt || !slices.Contains(ord.waits[r.Unit], r.Ancestor)) {
 			t.Errorf("ancestors(%q), down %v, has %s needing %s, which it doesn't wait on or didn't stop it", data, ord.down, r.Unit, r.Ancestor)
 		}

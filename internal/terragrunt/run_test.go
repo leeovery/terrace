@@ -901,10 +901,12 @@ func TestApplyNamesTheFailedUnitAnEarlyExitNeeded(t *testing.T) {
 	}
 }
 
-// An early exit's ancestor is the failed unit of those it depends on: the
-// one alone that failed, else the one of them its cause names by folder
-// name, where one alone has the name. A failed unit it doesn't depend on
-// is never it, whatever its name. The cause keeps Terragrunt's own words.
+// An early exit's ancestor is the unit of those it depends on that
+// stopped it, failed or exited early itself, so each early exit leads to
+// the failure: the one alone that stopped, else the one of them its cause
+// names by folder name, where one alone has the name. A failed unit it
+// doesn't depend on is never it, whatever its name. The cause keeps
+// Terragrunt's own words.
 func TestRunReadsWhichUnitAnEarlyExitNeeded(t *testing.T) {
 	a, b, cache, c := mustPath(t, "x/database"), mustPath(t, "y/database"), mustPath(t, "x/cache"), mustPath(t, "x/service")
 	failed := func(name string) string {
@@ -927,7 +929,8 @@ func TestRunReadsWhichUnitAnEarlyExitNeeded(t *testing.T) {
 		{"names none of two that failed of its cause's name", []unit.Path{a, b}, []string{failed("x/database"), failed("y/database"), succeeded("x/cache")}, unit.Path{}},
 		{"names none that failed it doesn't need", []unit.Path{a}, []string{succeeded("x/database"), failed("y/database"), succeeded("x/cache")}, unit.Path{}},
 		{"names none it needs that didn't fail", []unit.Path{a, b}, []string{succeeded("x/database"), succeeded("y/database"), succeeded("x/cache")}, unit.Path{}},
-		{"names none it needs that exited early itself", []unit.Path{a}, []string{earlyExit("x/database"), succeeded("y/database"), succeeded("x/cache")}, unit.Path{}},
+		{"names the one it needs that exited early itself", []unit.Path{a}, []string{earlyExit("x/database"), succeeded("y/database"), succeeded("x/cache")}, a},
+		{"names the one of those that stopped its cause names", []unit.Path{a, cache}, []string{earlyExit("x/database"), succeeded("y/database"), failed("x/cache")}, a},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

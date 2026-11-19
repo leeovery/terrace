@@ -71,10 +71,10 @@ type Result struct {
 	// Diagnostic says why.
 	Cause string
 	// Ancestor is, for an early exit, the unit it waited on that stopped
-	// it: of the units it waits on, the one that failed; where more than
-	// one did, the one of those its cause names, where one alone has the
-	// name. In a destroy or its plan, it's the one that failed or exited
-	// early itself, so each early exit leads to the failure.
+	// it: of the units it waits on, the one that failed or exited early
+	// itself, so each early exit leads to the failure; where more than one
+	// did, outside a destroy and its plan, the one of those its cause
+	// names, where one alone has the name.
 	Ancestor       unit.Path
 	Started, Ended time.Time
 	// Diagnostic are the lines OpenTofu or Terraform wrote to its stderr
@@ -237,12 +237,12 @@ func (o order) misnamed(results []Result) ([]Result, []unit.Path) {
 }
 
 // ancestors names, for each early exit for an ancestor's error, the unit
-// it waited on that stopped it. In a run that takes dependencies first,
-// that's the one of the units it waits on that failed; where more than
-// one did, the one of those its cause names by folder name, where one
-// alone has the name. In a down run, whose report's cause names a
-// dependency, which it doesn't wait on, it's the one that failed or
-// exited early itself, so each early exit leads to the failure.
+// it waited on that stopped it: of the units it waits on, the one that
+// failed or exited early itself, so each early exit leads to the failure.
+// Where more than one did, in a run that takes dependencies first, it's
+// the one of those its cause names by folder name, where one alone has
+// the name; a down run's report's cause names a dependency, which it
+// doesn't wait on, so names none.
 func (o order) ancestors(results []Result) []Result {
 	status := map[unit.Path]Status{}
 	for _, r := range results {
@@ -261,7 +261,7 @@ func (o order) ancestors(results []Result) []Result {
 // can't say which.
 func (o order) ancestor(early Result, status map[unit.Path]Status) unit.Path {
 	match := slices.DeleteFunc(slices.Clone(o.waits[early.Unit]), func(p unit.Path) bool {
-		return status[p] != StatusFailed && (!o.down || status[p] != StatusEarlyExit)
+		return status[p] != StatusFailed && status[p] != StatusEarlyExit
 	})
 	if len(match) > 1 && !o.down {
 		match = slices.DeleteFunc(match, func(p unit.Path) bool { return p.Base() != early.Cause })
