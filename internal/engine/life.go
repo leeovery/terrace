@@ -35,19 +35,24 @@ type life struct {
 	refused map[unit.Path]*seam.AccountMismatch
 	// changed is whether any of the run's plans changes something.
 	changed bool
-	// taken is whether a plan's offer was taken: its approval landed.
+	// taken is whether a plan's offer was taken: its click landed, as the
+	// record says.
 	taken bool
-	// stopBy is when the run's process, stopping as Terragrunt applied or as
-	// the run came to its end, must have written the run's close; zero
-	// while it isn't stopping so.
-	stopBy time.Time
+	// applyStarted is whether an apply's Terragrunt has been started in the
+	// run: from then on, the run's process writes its close however it
+	// stops, so what applied is kept.
+	applyStarted bool
+	// leftOut are the units Terragrunt has left out of the run's rounds so
+	// far, by its exclude block or its errors block, whose outputs no round
+	// makes real.
+	leftOut map[unit.Path]bool
 	// stoppedWhile is what the run was doing when its process stopped
-	// before the run came to its end, which its close says (4.6.6).
+	// before the run came to its end, which a failed close says (4.6.6).
 	stoppedWhile seam.State
 	// failures are what Run gives beside the run's close: what followed an
 	// event recorded, what the tools wrote that couldn't be read, the
-	// record's errors over the tools, and the context that stopped the
-	// process mid-apply.
+	// record's errors over the tools and their log, and Terragrunt's own
+	// errors of an apply.
 	failures []error
 }
 
@@ -55,21 +60,39 @@ type life struct {
 // what Terragrunt reported and the run's close.
 const stopGrace = 5 * time.Second
 
-// live lives the run to its close.
-func (l *life) live(ctx context.Context) error {
-	l.unchanged, l.refused = map[unit.Path]bool{}, map[unit.Path]*seam.AccountMismatch{}
+// outlive is a context of ctx's values that outlives it by stopGrace
+// (go-concurrency 5), which a run's process that's stopping writes what
+// Terragrunt reported and the run's close on, and the release that lets it
+// go, which its one owner calls once done with it. A grace begun after the
+// release stops at once, as the release ended out.
+func outlive(ctx context.Context) (context.Context, func()) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	unwatch := context.AfterFunc(ctx, func() {
+		grace := time.AfterFunc(stopGrace, cancel)
+		context.AfterFunc(out, func() { grace.Stop() })
+	})
+	return out, func() {
+		unwatch()
+		cancel()
+	}
+}
+
+// live lives the run to its close, what follows an apply's Terragrunt
+// written on out, which outlives ctx.
+func (l *life) live(ctx, out context.Context) error {
+	l.unchanged, l.refused, l.leftOut = map[unit.Path]bool{}, map[unit.Path]*seam.AccountMismatch{}, map[unit.Path]bool{}
 	if end := endOf(l.st); end != "" {
-		return l.close(ctx, end, nil)
+		return l.close(ctx, out, end, nil)
 	}
 	if l.st.Verb != config.VerbPlan && l.spec.Policy.Level == config.LevelAllow {
-		end, err := l.applyFree(ctx)
-		return l.close(ctx, end, err)
+		end, err := l.applyFree(ctx, out)
+		return l.close(ctx, out, end, err)
 	}
 	units := l.spec.Units
 	for n := 1; ; n++ {
-		end, err := l.runRound(ctx, &round{n: n, units: units})
+		end, err := l.runRound(ctx, out, &round{n: n, units: units})
 		if end != "" || err != nil {
-			return l.close(ctx, end, err)
+			return l.close(ctx, out, end, err)
 		}
 		units = l.unitsOf(l.pending)
 	}
@@ -78,9 +101,9 @@ func (l *life) live(ctx context.Context) error {
 // runRound plans round r, asks where it must, and applies it, and is how
 // the run closes after it, or "" where it goes on to the next round. The
 // units that waited for it are its own from its start.
-func (l *life) runRound(ctx context.Context, r *round) (seam.State, error) {
+func (l *life) runRound(ctx, out context.Context, r *round) (seam.State, error) {
 	l.round, l.pending = r.n, nil
-	if end, err := l.planRound(ctx, r); end != "" || err != nil {
+	if end, err := l.planRound(ctx, out, r); end != "" || err != nil {
 		return end, err
 	}
 	if len(r.applies) == 0 {
@@ -89,7 +112,7 @@ func (l *life) runRound(ctx context.Context, r *round) (seam.State, error) {
 	if end, err := l.approve(ctx, r); end != "" || err != nil {
 		return end, err
 	}
-	return l.applyRound(ctx, r, l.planned(r))
+	return l.applyRound(ctx, out, r, l.planned(r))
 }
 
 // unapplied is how a round with nothing to apply closes the run (4.3.9,
@@ -106,41 +129,32 @@ func (l *life) unapplied() seam.State {
 // whose offer was taken, which applies as an apply does.
 func (l *life) isApply() bool { return l.st.Verb != config.VerbPlan || l.taken }
 
-// close writes the run's close, ending as end, or failed where cause is an
-// error, which comes back beside what closing it gave; but a cancel that
-// landed outranks both, as does an end the record came to itself (4.8).
-// Where ctx has ended, the run's process is stopping, and the record closes
-// the run once it has gone (4.6.6); but one stopping mid-apply has written
-// what Terragrunt reported, and its close is written as it stops, within
-// the grace its stop began, as is an end the run came to.
-func (l *life) close(ctx context.Context, end seam.State, cause error) error {
-	if ctx.Err() != nil {
-		if cause != nil && l.stopBy.IsZero() {
-			return cause
-		}
-		var cancel context.CancelFunc
-		ctx, cancel = l.stopContext(ctx)
-		defer cancel()
+// close writes the run's close on out, ending as end, or failed where
+// cause is an error, which comes back beside what closing it gave; but a
+// cancel that landed outranks both, as does an end the record came to
+// itself (4.8). Where the run's process is stopping, ctx ended with a
+// cause, the record closes the run once it has gone (4.6.6); but once an
+// apply's Terragrunt has been started, the close is written as it stops,
+// so what applied is kept, saying what the run was doing.
+func (l *life) close(ctx, out context.Context, end seam.State, cause error) error {
+	stopping := ctx.Err() != nil && cause != nil
+	if stopping && !l.applyStarted {
+		return cause
 	}
 	if cause != nil {
 		end = seam.StateFailed
 	}
 	// A record that can't be read fails the close's append as well, which
 	// says so.
-	if st, err := l.state(ctx); err == nil && endOf(st) != "" {
-		end = endOf(st)
+	if st, err := l.state(out); err == nil {
+		if endOf(st) != "" {
+			end = endOf(st)
+		}
+		if stopping {
+			l.stoppedWhile = st.State
+		}
 	}
-	return errors.Join(cause, l.recordClose(ctx, end))
-}
-
-// stopContext is ctx past its end, for the run's process that's stopping
-// to write on until the grace that began with its stop runs out
-// (go-concurrency 5): one grace, however many writes it takes.
-func (l *life) stopContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if l.stopBy.IsZero() {
-		l.stopBy = time.Now().Add(stopGrace)
-	}
-	return context.WithDeadline(context.WithoutCancel(ctx), l.stopBy)
+	return errors.Join(cause, l.recordClose(out, end))
 }
 
 // recordClose records the run's close, ending as end, or as what landed on
@@ -175,9 +189,12 @@ func (l *life) write(ctx context.Context, ev seam.Event) error {
 	return err
 }
 
-// state is the run as its record stands.
+// state is the run as its record stands, which says whether a plan's offer
+// was taken.
 func (l *life) state(ctx context.Context) (record.RunState, error) {
-	return l.kept(l.run.State(ctx))
+	st, err := l.kept(l.run.State(ctx))
+	l.taken = l.taken || st.OfferTaken
+	return st, err
 }
 
 // kept is st and err, but where err is an event recorded whose aftermath
@@ -241,15 +258,22 @@ type ran struct {
 	// done, which interrupted it where it was still running, or by the time
 	// it was to start, which it then never did.
 	cancelled bool
-	// err is Terragrunt's own where nothing interrupted it: a run it
-	// couldn't read, or one that failed beyond its units. An interrupted
-	// run's error is the interrupt's, which the outcome's Signalled and the
-	// run's end say.
+	// stopped is the context's error where the run's process stopping
+	// interrupted Terragrunt, or had it start nothing; nil otherwise.
+	stopped error
+	// err is Terragrunt's own: a run it couldn't read, one that failed
+	// beyond its units, or an interrupted run whose log couldn't be followed
+	// whole or whose report couldn't be read. The interrupt's own error is
+	// none, as the outcome's Signalled and the run's end say it.
 	err error
 }
 
-// terragrunt runs c through do, its events the run's, and its output
-// written to the run's raw log, opened for it alone, its process group
+// errOwnInterrupt is why the run interrupts Terragrunt itself: a cancel
+// landed, its process group couldn't be recorded, or it has exited.
+var errOwnInterrupt = errors.New("interrupted by the run")
+
+// terragrunt runs c through do, its events written to the run on out, and
+// its output to the run's raw log, opened for it alone, its process group
 // recorded on the run while it runs. Where a cancel has landed, or the run
 // has ended, by the time it's to start, it starts nothing. A cancel
 // landing ends do's context, which has the runner interrupt Terragrunt
@@ -258,7 +282,7 @@ type ran struct {
 // unseen were its process to stop: the record's error is kept for Run to
 // give. Where ctx ends, Terragrunt is interrupted alike, and its report is
 // still given.
-func (l *life) terragrunt(ctx context.Context, c call, do func(context.Context, terragrunt.RunInput) (terragrunt.Outcome, error)) (ran, error) {
+func (l *life) terragrunt(ctx, out context.Context, c call, do func(context.Context, terragrunt.RunInput) (terragrunt.Outcome, error)) (ran, error) {
 	st, err := l.state(ctx)
 	if err != nil {
 		return ran{}, err
@@ -271,13 +295,13 @@ func (l *life) terragrunt(ctx context.Context, c call, do func(context.Context, 
 		return ran{}, err
 	}
 	defer func() { l.keep(log.Close()) }()
-	runCtx, interrupt := context.WithCancel(ctx)
-	defer interrupt()
+	runCtx, interrupt := context.WithCancelCause(ctx)
+	defer interrupt(errOwnInterrupt)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		select {
 		case <-l.watch.cancelled:
-			interrupt()
+			interrupt(errOwnInterrupt)
 		case <-runCtx.Done():
 		}
 	})
@@ -289,22 +313,36 @@ func (l *life) terragrunt(ctx context.Context, c call, do func(context.Context, 
 		SourceMap:   l.spec.SourceMap,
 		Parallelism: l.spec.Parallelism,
 		Dir:         c.dir,
-		Events:      func(e terragrunt.Event) { s.see(ctx, e) },
+		Events:      func(e terragrunt.Event) { s.see(out, e) },
 		LogFile:     log,
 		OnStart: func(p runner.Started) {
 			if err := l.run.ToolsStarted(p.Pid); err != nil {
 				l.keep(err)
-				interrupt()
+				interrupt(errOwnInterrupt)
 			}
 		},
 	})
-	interrupt()
+	interrupt(errOwnInterrupt)
 	wg.Wait()
 	l.keep(errors.Join(l.run.ToolsExited(), s.err))
+	r := ran{outcome: o, tofu: s.tofu, cancelled: l.watch.isCancelled(), err: err}
 	if o.Signalled {
-		err = nil
+		r.err = beyondInterrupt(err)
+		if cause := context.Cause(runCtx); !errors.Is(cause, errOwnInterrupt) {
+			r.stopped = cause
+		}
 	}
-	return ran{outcome: o, tofu: s.tofu, cancelled: l.watch.isCancelled(), err: err}, nil
+	return r, nil
+}
+
+// beyondInterrupt is what err, an interrupted Terragrunt's, says beyond
+// the interrupt: its log couldn't be followed whole, or its report
+// couldn't be read; nil where it says nothing more.
+func beyondInterrupt(err error) error {
+	if _, unread := errors.AsType[*terragrunt.FolderError](err); unread || errors.Is(err, runner.ErrFollowFailed) {
+		return err
+	}
+	return nil
 }
 
 // applyVerb is the verb the run applies with: destroy for a destroy, apply

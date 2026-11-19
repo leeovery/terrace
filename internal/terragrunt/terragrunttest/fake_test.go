@@ -831,6 +831,24 @@ func TestFakeHeldRunEndsSignalledAsItsContextEnds(t *testing.T) {
 	}
 }
 
+// A held run ending signalled carries its scripted error beside its
+// context's, as the real one carries a log read short.
+func TestFakeHeldRunEndsSignalledWithItsScriptedError(t *testing.T) {
+	fake := terragrunttest.New()
+	a := mustPath(t, "acme-prod/a")
+	short := fmt.Errorf("read the log: %w", runner.ErrFollowFailed)
+	fake.QueueApply(terragrunttest.Run{Hold: make(chan struct{}), Results: []terragrunt.Result{{Unit: a, Status: terragrunt.StatusUnknown}}, Err: short})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	got, err := fake.Apply(ctx, terragrunt.ApplyInput{
+		Units: unitsOf(a), LogFile: logFile(t), OnStart: func(runner.Started) { cancel() }, Verb: config.VerbApply})
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) || !errors.Is(err, runner.ErrFollowFailed) {
+		t.Errorf("Apply(held, cancelled) = signalled %t, %v, want signalled, context.Canceled beside the log read short", got.Signalled, err)
+	}
+}
+
 func TestFakeHeldRunEndsAsScriptedOnceReleased(t *testing.T) {
 	fake := terragrunttest.New()
 	a := mustPath(t, "acme-prod/a")

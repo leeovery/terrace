@@ -14,27 +14,30 @@ import (
 
 // tools is the process group a run's tools run in, by its leader: its pid,
 // and when it started, so a pid the system has given another process since
-// is never taken for it.
+// is never taken for it; and the boot session it ran in, as the record's
+// host gives it, as no process outlives its kernel.
 type tools struct {
 	Pid     int       `json:"pid"`
 	Started time.Time `json:"started"`
+	Boot    string    `json:"boot,omitempty"`
 }
 
 // ToolsStarted records the process group the run's tools run in, by its
-// leader's pid, in the run's folder, readable by the user alone. The run's
-// process calls it as soon as it starts them. Terragrunt runs in a session
-// of its own and outlives the run's process, so while the group is alive a
-// run whose process has gone is taken as live, holding its units, and it's
-// closed as failed only once the group has gone (4.6.6). Nothing ever
-// signals the group: stopping OpenTofu mid-apply can leave a lock held and
-// a resource half made. A leader already gone records nothing. Where the
-// state folder fails, its error is a *StateError.
+// leader's pid, and the boot session they run in, in the run's folder,
+// readable by the user alone. The run's process calls it as soon as it
+// starts them. Terragrunt runs in a session of its own and outlives the
+// run's process, so while the group is alive a run whose process has gone
+// is taken as live, holding its units, and it's closed as failed only once
+// the group has gone (4.6.6). Nothing ever signals the group: stopping
+// OpenTofu mid-apply can leave a lock held and a resource half made. A
+// leader already gone records nothing. Where the state folder fails, its
+// error is a *StateError.
 func (r *Run) ToolsStarted(pid int) error {
 	started, alive, err := processStart(pid)
 	if err != nil || !alive {
 		return err
 	}
-	b, err := json.Marshal(tools{Pid: pid, Started: started})
+	b, err := json.Marshal(tools{Pid: pid, Started: started, Boot: r.store.host.Boot})
 	if err == nil {
 		err = writeFile(r.path(toolsFile), b)
 	}
@@ -54,13 +57,15 @@ func (r *Run) ToolsExited() error {
 }
 
 // toolsAlive reports whether the process group the run's tools run in, as
-// recorded, is alive: recorded since the machine last booted, its leader's
-// pid names a process that started when the leader did, or, where no
-// process has the pid, the group is still the tools', as groupAlive says,
-// as OpenTofu can outlive Terragrunt. A pid another process has is never
-// the group's: macOS gives no process a pid a group still has. A run whose
-// tools never started, or have exited, has none. Its error is for a record
-// of them that can't be read, or a process that can't be asked about.
+// recorded, is alive: its leader's pid names a process that started when
+// the leader did, or, where no process has the pid, the group, recorded in
+// this boot session, is still the tools', as groupAlive says, as OpenTofu
+// can outlive Terragrunt. A pid another process has is never the group's:
+// macOS gives no process a pid a group still has. A group whose boot
+// session wasn't recorded is judged as one of this boot, as gone judges a
+// run. A run whose tools never started, or have exited, has none. Its
+// error is for a record of them that can't be read, or a process that
+// can't be asked about.
 func (r *Run) toolsAlive() (bool, error) {
 	b, err := os.ReadFile(r.path(toolsFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -73,13 +78,12 @@ func (r *Run) toolsAlive() (bool, error) {
 	if err := json.Unmarshal(b, &t); err != nil {
 		return false, fmt.Errorf("read %s: %w", r.path(toolsFile), err)
 	}
-	booted, err := bootTime()
-	if err != nil || booted.After(t.Started) {
-		return false, err
-	}
 	started, alive, err := processStart(t.Pid)
-	if err != nil || alive {
+	switch {
+	case err != nil || alive:
 		return alive && started.Equal(t.Started), err
+	case t.Boot != "" && t.Boot != r.store.host.Boot:
+		return false, nil
 	}
 	return groupAlive(t.Pid, os.Getuid())
 }
@@ -120,13 +124,12 @@ type member struct {
 
 // The MIBs of the sysctls read, <sys/sysctl.h>'s CTL_KERN and the rest:
 // kern.proc.pid and kern.proc.pgrp, whose names syscall.Sysctl reads can't
-// carry the pid or the group, and kern.boottime, a timeval it cuts short.
+// carry the pid or the group.
 const (
 	ctlKern      = 1
 	kernProc     = 14
 	kernProcPID  = 1
 	kernProcPgrp = 2
-	kernBoottime = 21
 )
 
 // Where the fields read lie in the kernel's struct kinfo_proc on 64-bit
@@ -139,7 +142,6 @@ const (
 	startAt       = 0
 	pidAt         = 40
 	ruidAt        = 392
-	timevalSize   = 16
 )
 
 // processStart is when the process with pid started, as sysctl
@@ -163,12 +165,17 @@ func processStart(pid int) (time.Time, bool, error) {
 
 // groupMembers are the processes of the process group pgid, as sysctl
 // kern.proc.pgrp gives them. The size the kernel gives has room for a few
-// to join between its two reads; a group growing past it is the error.
+// to join between its two reads; a group growing past it is the error. A
+// group the size says has no process has none: a read into no room would
+// read the size again.
 func groupMembers(pgid int) ([]member, error) {
 	mib := []int32{ctlKern, kernProc, kernProcPgrp, int32(pgid)}
 	size, err := sysctl(mib, nil)
-	if err != nil {
+	switch {
+	case err != nil:
 		return nil, fmt.Errorf("sysctl kern.proc.pgrp.%d: %w", pgid, err)
+	case size == 0:
+		return nil, nil
 	}
 	info := make([]byte, size)
 	n, err := sysctl(mib, info)
@@ -186,20 +193,6 @@ func groupMembers(pgid int) ([]member, error) {
 		})
 	}
 	return members, nil
-}
-
-// bootTime is when the machine last booted, as sysctl kern.boottime gives
-// it.
-func bootTime() (time.Time, error) {
-	var tv [timevalSize]byte
-	n, err := sysctl([]int32{ctlKern, kernBoottime}, tv[:])
-	switch {
-	case err != nil:
-		return time.Time{}, fmt.Errorf("sysctl kern.boottime: %w", err)
-	case n != timevalSize:
-		return time.Time{}, fmt.Errorf("sysctl kern.boottime: %d bytes, want %d", n, timevalSize)
-	}
-	return timeval(tv[:]), nil
 }
 
 // timeval reads b's struct timeval of 64-bit seconds and 32-bit

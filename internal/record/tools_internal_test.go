@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/leeovery/terrace/internal/seam"
 )
 
 // processStart reads a live process's start, the same each time, and says
@@ -27,15 +29,39 @@ func TestProcessStartReadsALiveProcessAndNoneForAFreePid(t *testing.T) {
 	}
 }
 
-// The machine booted before this process started, and before now.
-func TestBootTimeIsBeforeThisProcessStarted(t *testing.T) {
-	started, _, err := processStart(os.Getpid())
+// The boot sessions of the tools tests' records: this one, the store's,
+// and another, as before the machine last booted.
+const (
+	thisBoot  = "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"
+	otherBoot = "0f1e2d3c-4b5a-4968-8776-655443322110"
+)
+
+// toolsRun is a run of a store of this boot session, its folder made.
+func toolsRun(t *testing.T) *Run {
+	t.Helper()
+	r := &Run{store: &Store{dir: t.TempDir(), host: seam.Host{Boot: thisBoot}}, code: "k7f2", folder: "k7f2"}
+	if err := os.MkdirAll(r.path(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// The tools' group is recorded with the boot session it runs in, as the
+// record's host gives it.
+func TestToolsStartedRecordsTheBootSession(t *testing.T) {
+	r := toolsRun(t)
+
+	if err := r.ToolsStarted(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := os.ReadFile(filepath.Join(r.path(), toolsFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	booted, err := bootTime()
-	if err != nil || booted.IsZero() || !booted.Before(started) {
-		t.Errorf("bootTime() = %v, %v, want a time before this process started, %v", booted, err, started)
+	var got tools
+	if err := json.Unmarshal(b, &got); err != nil || got.Pid != os.Getpid() || got.Boot != thisBoot {
+		t.Errorf("the recorded tools = %+v, %v, want this process, in boot session %s", got, err, thisBoot)
 	}
 }
 
@@ -83,16 +109,14 @@ func leaderGone(t *testing.T) int {
 	return pgid
 }
 
-// A recorded group is alive only where it was recorded since the machine
-// last booted, and its leader's pid names a process that started when the
-// leader did, or its leader gone, the group is still the tools': a pid
-// given to another process since is never taken for it.
+// A recorded group is alive only where its leader's pid names a process
+// that started when the leader did, whatever boot session it was recorded
+// in, the leader probed first; or, its leader gone, the group, recorded in
+// this boot session or none recorded, is still the tools': a pid given to
+// another process since is never taken for it, nor a group of another
+// boot session.
 func TestToolsAreAliveOnlyWhereTheirLeaderStartedWhenRecorded(t *testing.T) {
 	started, _, err := processStart(os.Getpid())
-	if err != nil {
-		t.Fatal(err)
-	}
-	booted, err := bootTime()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,18 +126,17 @@ func TestToolsAreAliveOnlyWhereTheirLeaderStartedWhenRecorded(t *testing.T) {
 		tools tools
 		want  bool
 	}{
-		{"the leader as recorded", tools{Pid: os.Getpid(), Started: started}, true},
-		{"its pid, given to another process since", tools{Pid: os.Getpid(), Started: started.Add(-time.Second)}, false},
-		{"a pid no process has", tools{Pid: 999999, Started: started}, false},
-		{"its leader gone, a process of it left", tools{Pid: orphaned, Started: started}, true},
-		{"its leader gone, recorded before the machine last booted", tools{Pid: orphaned, Started: booted.Add(-time.Hour)}, false},
+		{"the leader as recorded", tools{Pid: os.Getpid(), Started: started, Boot: thisBoot}, true},
+		{"the leader as recorded, of another boot session", tools{Pid: os.Getpid(), Started: started, Boot: otherBoot}, true},
+		{"its pid, given to another process since", tools{Pid: os.Getpid(), Started: started.Add(-time.Second), Boot: thisBoot}, false},
+		{"a pid no process has", tools{Pid: 999999, Started: started, Boot: thisBoot}, false},
+		{"its leader gone, a process of it left", tools{Pid: orphaned, Started: started, Boot: thisBoot}, true},
+		{"its leader gone, its boot session unrecorded", tools{Pid: orphaned, Started: started}, true},
+		{"its leader gone, recorded in another boot session", tools{Pid: orphaned, Started: started, Boot: otherBoot}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Run{store: &Store{dir: t.TempDir()}, code: "k7f2", folder: "k7f2"}
-			if err := os.MkdirAll(r.path(), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			r := toolsRun(t)
 			b, err := json.Marshal(tt.tools)
 			if err != nil {
 				t.Fatal(err)

@@ -264,6 +264,54 @@ func TestATakenOfferEndsAsAnApply(t *testing.T) {
 	}
 }
 
+// 4.2.5, 4.8.4: a plan's offer is taken once its click lands, as the
+// record says, though it still waits for the delete sign-in: one that
+// never comes leaves an apply, which ends as one, expired or cancelled,
+// its close holding each unit, not reached, and running it again as an
+// apply.
+func TestAnOfferClickedAwaitingTheDeleteSignInIsAnApply(t *testing.T) {
+	tests := []struct {
+		name string
+		end  func(*testing.T, *world)
+		want seam.State
+		next []seam.StepKind
+	}{
+		{"expiring", func(*testing.T, *world) { settle(2 * time.Hour) }, seam.StateExpired, []seam.StepKind{seam.StepKindAgain}},
+		{"cancelled", cancelRun, seam.StateCancelled, []seam.StepKind{seam.StepKindShow, seam.StepKindAgain}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)})
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{destroy("aws_db_instance.main")})}, Results: succeeded(database)})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+				settle(time.Second)
+				if st := w.state(); st.State != seam.StateSigningIn || !st.OfferTaken {
+					t.Fatalf("the run is %s, offer taken %t, want signing in, taken", st.State, st.OfferTaken)
+				}
+
+				tt.end(t, w)
+				finished := w.finish(done)
+
+				var kinds []seam.StepKind
+				for _, step := range finished.Next {
+					kinds = append(kinds, step.Kind)
+				}
+				again := seam.Step{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"}
+				if finished.End != tt.want || !slices.Equal(kinds, tt.next) || !slices.Contains(finished.Next, again) {
+					t.Errorf("the close = %s, next %+v, want %s, next %v, the apply again", finished.End, finished.Next, tt.want, tt.next)
+				}
+				want := seam.Result{Unit: database, Outcome: seam.OutcomeNotReached, Round: 1, Unreached: tt.want}
+				if r := resultFor(t, finished, database); !reflect.DeepEqual(r, want) {
+					t.Errorf("api/database's result = %+v, want %+v", r, want)
+				}
+			})
+		})
+	}
+}
+
 // 4.5.6, 4.8.4: a plan's offer taken stays an apply through a later
 // round's question: approved there, a failure runs again as an apply, and
 // a round planning units that still wait, with nothing applied since,

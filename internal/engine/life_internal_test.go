@@ -3,6 +3,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -13,6 +16,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
@@ -31,7 +35,7 @@ func TestCloseTakesTheEndTheRecordGaveTheRun(t *testing.T) {
 		l := &life{run: run, st: st, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
 		lost := errors.New("the record went unreadable")
 
-		err = l.close(t.Context(), seam.StateFailed, lost)
+		err = l.close(t.Context(), t.Context(), seam.StateFailed, lost)
 
 		if !errors.Is(err, lost) {
 			t.Errorf("close() error = %v, want the engine's", err)
@@ -90,33 +94,95 @@ func TestARecordedCloseTakesTheEndAnotherProcessGaveTheRun(t *testing.T) {
 	}
 }
 
-// 4.6.6: a run whose process stops mid-apply writes its close on a context
-// of its own once its own has ended, waiting a moment for a record another
-// process holds, and gives its context's error beside it.
+// 4.6.6: a run whose process stops once an apply's Terragrunt has been
+// started writes its close on the context that outlives its own, waiting a
+// moment for a record another process holds, failed, saying what the run
+// was doing, and gives its context's error beside it. Before that, it
+// writes none, leaving the run for the record to close.
 func TestAStoppingRunsCloseOutlivesItsContext(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		run := startedRun(t)
-		st, err := run.State(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		l := &life{run: run, st: st, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}, stopBy: time.Now().Add(stopGrace)}
-		ctx, stop := context.WithCancel(t.Context())
-		stop()
-		held := holdRecord(t, run)
-		go func() {
-			time.Sleep(time.Second)
-			_ = held.Close() // closing the file lets the lock go
-		}()
+	tests := []struct {
+		name         string
+		applyStarted bool
+	}{
+		{"once an apply's Terragrunt has been started", true},
+		{"before any has", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				run := startedRun(t)
+				st, err := run.State(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				l := &life{run: run, st: st, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}, applyStarted: tt.applyStarted}
+				ctx, stop := context.WithCancel(t.Context())
+				out, release := outlive(ctx)
+				defer release()
+				stop()
+				held, let := holdRecord(t, run), make(chan struct{})
+				go func() {
+					defer close(let)
+					time.Sleep(time.Second)
+					_ = held.Close() // closing the file lets the lock go
+				}()
+				defer func() { <-let }()
 
-		err = l.close(ctx, "", context.Canceled)
+				err = l.close(ctx, out, "", context.Canceled)
 
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("close() error = %v, want the context's", err)
-		}
-		if st, _ := run.State(t.Context()); st.Finished == nil || st.Finished.End != seam.StateFailed {
-			t.Errorf("the run's close = %+v, want failed", st.Finished)
-		}
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("close() error = %v, want the context's", err)
+				}
+				st, _ = run.State(t.Context())
+				switch {
+				case !tt.applyStarted && st.Finished != nil:
+					t.Errorf("the run's close = %+v, want none", st.Finished)
+				case tt.applyStarted && (st.Finished == nil || st.Finished.End != seam.StateFailed || st.Finished.StoppedWhile != seam.StatePlanning):
+					t.Errorf("the run's close = %+v, want failed, stopped while planning", st.Finished)
+				}
+			})
+		})
+	}
+}
+
+// outliving is a context key of the tests' own.
+type outliving struct{}
+
+// The context a stopping run writes on keeps its context's values, and
+// outlives it by one grace, or ends as it's let go, a grace begun after
+// that ending at once.
+func TestOutliveOutlivesItsContextByOneGrace(t *testing.T) {
+	t.Run("its context ending", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, stop := context.WithCancel(context.WithValue(t.Context(), outliving{}, "kept"))
+			out, release := outlive(ctx)
+			defer release()
+
+			stop()
+			time.Sleep(stopGrace - time.Nanosecond)
+			synctest.Wait()
+			alive := out.Err() == nil
+			time.Sleep(time.Nanosecond)
+			synctest.Wait()
+
+			if !alive || out.Err() == nil || out.Value(outliving{}) != "kept" {
+				t.Errorf("out alive %t just before the grace ran out, ended %v after it, its value %v; want alive, then ended, the value kept", alive, out.Err(), out.Value(outliving{}))
+			}
+		})
+	})
+	t.Run("let go", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, stop := context.WithCancel(t.Context())
+			out, release := outlive(ctx)
+
+			release()
+			stop()
+			synctest.Wait()
+
+			if out.Err() == nil {
+				t.Error("out alive once let go, want it ended")
+			}
+		})
 	})
 }
 
@@ -139,7 +205,7 @@ func TestAnApplysEveryResultIsTheRunsThoughItsEventCantBeWritten(t *testing.T) {
 		}}}
 		r := &round{n: 1, applies: []terragrunt.Unit{{Path: database}, {Path: cache}, {Path: stream}}}
 
-		_, err := l.finishApply(ctx, r, reported, savedChanges{}, time.Now())
+		_, err := l.finishApply(ctx, ctx, r, reported, savedChanges{})
 
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("finishApply() error = %v, want the writes' errors", err)
@@ -180,7 +246,7 @@ func TestTerragruntStartsNothingOnceACancelHasLanded(t *testing.T) {
 	l := &life{run: run, watch: unseen}
 	started := false
 
-	ran, err := l.terragrunt(t.Context(), call{phase: seam.PhaseApply, round: 1}, func(context.Context, terragrunt.RunInput) (terragrunt.Outcome, error) {
+	ran, err := l.terragrunt(t.Context(), t.Context(), call{phase: seam.PhaseApply, round: 1}, func(context.Context, terragrunt.RunInput) (terragrunt.Outcome, error) {
 		started = true
 		return terragrunt.Outcome{}, nil
 	})
@@ -230,4 +296,29 @@ func startedRun(t *testing.T) *record.Run {
 	}
 	t.Cleanup(func() { _ = lease.Close() })
 	return run
+}
+
+// An interrupted Terragrunt's error is Run's only for what it says beyond
+// the interrupt: its log read short, or its report unreadable. The
+// interrupt alone says nothing the run's end doesn't.
+func TestBeyondInterruptKeepsWhatTheInterruptDoesntSay(t *testing.T) {
+	interrupt := fmt.Errorf("terragrunt run in /acme: %w", context.Canceled)
+	short := fmt.Errorf("%w: read the output: %w", runner.ErrFollowFailed, io.ErrUnexpectedEOF)
+	unreadable := fmt.Errorf("read terragrunt's report: %w", &terragrunt.FolderError{Err: fs.ErrPermission})
+	tests := []struct {
+		name string
+		err  error
+		kept bool
+	}{
+		{"the interrupt alone", interrupt, false},
+		{"its log read short", errors.Join(interrupt, short), true},
+		{"its report unreadable", errors.Join(interrupt, unreadable), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := beyondInterrupt(tt.err); (got != nil) != tt.kept {
+				t.Errorf("beyondInterrupt(%v) = %v, want it kept: %t", tt.err, got, tt.kept)
+			}
+		})
+	}
 }

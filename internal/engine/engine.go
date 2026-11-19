@@ -135,16 +135,17 @@ const (
 // Run takes run from its start to its close, by spec, and returns once the
 // run has closed: done, failed, cancelled, rejected or expired. The caller
 // holds the run's lease. Where ctx ends, Terragrunt is interrupted as a
-// cancel does, and Run returns ctx's error. Once an apply's Terragrunt has
-// exited, it writes what Terragrunt reported and closes the run, within a
-// few seconds of its own, so what applied is kept: done where Terragrunt
-// finished by itself and the run came to its end, failed otherwise, its
-// close saying it stopped while it applied. Elsewhere it leaves the run to
-// the record, which closes it as failed once this process has gone
-// (4.6.6). Its error is also for what kept the run from its close, or what
-// followed an event recorded, and for what the tools wrote that couldn't
-// be read, or the record couldn't keep of them, beside the close that
-// records it.
+// cancel does. Once an apply's Terragrunt has been started, Run writes
+// what Terragrunt reported and closes the run however ctx ends, within a
+// few seconds of its end, so what applied is kept: done where Terragrunt
+// reached its end by itself and the run came to its end; failed where the
+// stop cut the run short, its close saying what the run was doing, and
+// Run returning ctx's error. Before that, a stop leaves the run to the
+// record, which closes it as failed once this process has gone (4.6.6),
+// and Run returns ctx's error. Its error is also for what kept the run
+// from its close, or what followed an event recorded, and for what the
+// tools wrote that couldn't be read, or the record couldn't keep of them,
+// beside the close that records it.
 func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 	st, err := run.State(ctx)
 	if err != nil {
@@ -154,8 +155,10 @@ func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 		return fmt.Errorf("run %s: %w", run.Code(), err)
 	}
 	w := watchRun(ctx, run)
+	out, release := outlive(ctx)
+	defer release()
 	l := &life{e: e, run: run, spec: spec, st: st, watch: w, round: 1, rounds: 1}
-	err = l.live(ctx)
+	err = l.live(ctx, out)
 	w.close()
 	return errors.Join(err, l.trouble())
 }

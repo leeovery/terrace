@@ -282,8 +282,9 @@ type RunFinished struct {
 	// Excluded are the units Terragrunt left out of the run, its plan or its
 	// apply, with its reason.
 	Excluded []UnitExcluded `json:"excluded,omitempty"`
-	// StoppedWhile is set where the run's process stopped before the run
-	// came to its end: what the run was doing then (4.6.6).
+	// StoppedWhile is set on a failed close where the run's process stopped
+	// before the run came to its end: what the run was doing then (4.6.6).
+	// A cancelled close, the cancel having won, has none.
 	StoppedWhile State  `json:"stopped_while,omitzero"`
 	Next         []Step `json:"next,omitempty"`
 }

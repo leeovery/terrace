@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/plan"
@@ -15,7 +14,7 @@ import (
 // applyFree applies or destroys every unit with no plan phase and no
 // question, in a tier that allows the verb: Terragrunt plans as it applies
 // (4.3.3).
-func (l *life) applyFree(ctx context.Context) (seam.State, error) {
+func (l *life) applyFree(ctx, out context.Context) (seam.State, error) {
 	dir, err := l.run.RoundDir(1)
 	if err != nil {
 		return "", err
@@ -24,73 +23,65 @@ func (l *life) applyFree(ctx context.Context) (seam.State, error) {
 	if end, err := l.startApply(ctx, r); end != "" || err != nil {
 		return end, err
 	}
-	return l.applyRound(ctx, r, toldChanges{})
+	return l.applyRound(ctx, out, r, toldChanges{})
 }
 
 // applyRound applies round r: exactly its saved plans, from the folder its
 // summary came from (4.5.1), or for a destroy Terragrunt's own destroy of
 // the units they hold (decision 49), or where r has no plans, its units
 // with no plan phase. Terragrunt orders the units. The credentials it
-// applies with are recorded before Terragrunt starts (6.1.3, 6.2.1). It
-// writes each unit's result and the round's finish, and is how the run
-// closes after it, or "" where units wait for the next round. Where ctx
-// ends, the run's process is stopping, as stopApply says.
-func (l *life) applyRound(ctx context.Context, r *round, planned changes) (seam.State, error) {
-	started := l.e.now()
+// applies with are recorded before Terragrunt starts (6.1.3, 6.2.1). Once
+// Terragrunt is started, all it writes is on out, however the run's
+// process stops: each unit's result and the round's finish. It is how the
+// run closes after it, or "" where units wait for the next round.
+func (l *life) applyRound(ctx, out context.Context, r *round, planned changes) (seam.State, error) {
+	r.applyBegan = l.e.now()
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
 	c := call{phase: seam.PhaseApply, round: r.n, units: r.applies, dir: r.dir, profile: l.applyProfile()}
-	ran, err := l.terragrunt(ctx, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
+	ran, err := l.terragrunt(ctx, out, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
 		l.keep(l.recordPhase(ri.Profile))
 		in.RunInput = ri
+		l.applyStarted = true
 		return l.e.Terragrunt.Apply(ctx, in)
 	})
 	if err != nil {
 		return "", err
 	}
 	l.keep(ran.err)
-	if ctx.Err() != nil {
-		return l.stopApply(ctx, r, ran, planned, started)
-	}
-	return l.finishApply(ctx, r, ran, planned, started)
+	return l.finishApply(ctx, out, r, ran, planned)
 }
 
-// stopApply writes what round r's apply came to as the run's process stops,
-// once Terragrunt has exited, within the grace the stop begins, and is how
-// the run closes: done where the run came to its end, as only a Terragrunt
-// that finished by itself lets it; otherwise failed, its close saying the
-// process stopped as the run applied (4.6.6). Run gives ctx's error.
-func (l *life) stopApply(ctx context.Context, r *round, ran ran, planned changes, started time.Time) (seam.State, error) {
-	l.keep(ctx.Err())
-	ctx, cancel := l.stopContext(ctx)
-	defer cancel()
-	end, err := l.finishApply(ctx, r, ran, planned, started)
-	if err != nil || end != seam.StateDone {
-		end, l.stoppedWhile = seam.StateFailed, l.applyState()
-	}
-	return end, err
-}
-
-// finishApply writes what round r's apply, begun at started, came to, and
-// the round's finish, and is how the run closes after it, or "" where
-// units wait for the next round.
-func (l *life) finishApply(ctx context.Context, r *round, ran ran, planned changes, started time.Time) (seam.State, error) {
-	s, err := l.settle(ctx, r.n, r.applies, ran, planned)
+// finishApply writes on out what round r's apply came to, and the round's
+// finish, and is how the run closes after it, or "" where units wait for
+// the next round. The run's process stopping as Terragrunt applied, or
+// before the run goes on, fails the run, which goes no further: ctx's
+// error is what that gives, and the round's finish waits for no next
+// round, which won't begin (4.6.6).
+func (l *life) finishApply(ctx, out context.Context, r *round, ran ran, planned changes) (seam.State, error) {
+	s, err := l.settle(out, r.n, r.applies, ran, planned)
 	end := l.afterApply(r.n, ran, s)
 	if err != nil {
 		return "", err
 	}
-	finish := seam.RoundFinished{Round: r.n, Applied: s.applied, Totals: s.totals, Duration: min(l.e.now().Sub(started), seam.MaxDuration)}
+	stopped := ran.stopped
+	if end == "" {
+		stopped = ctx.Err()
+	}
+	if stopped != nil {
+		end = seam.StateFailed
+	}
+	finish := seam.RoundFinished{Round: r.n, Applied: s.applied, Totals: s.totals, Duration: min(l.e.now().Sub(r.applyBegan), seam.MaxDuration)}
 	if end == "" {
 		finish.Waiting = l.pending
 	}
-	st, err := l.record(ctx, finish)
+	st, err := l.record(out, finish)
 	if err != nil {
 		return interrupted(err)
 	}
 	if landed := endOf(st); landed != "" {
-		return landed, nil
+		end = landed
 	}
-	return end, nil
+	return end, stopped
 }
 
 // afterApply is how the run closes once round n's apply has settled as s,
@@ -135,9 +126,11 @@ type settled struct {
 // as Terragrunt's results say: never re-derived (decision 56). Each is the
 // run's whether or not its event could be written, which the error says.
 // A unit Terragrunt didn't run has no result of its own, and fails the
-// round: the close reads it not reached, as the run ends. Where Terragrunt
-// reported none, as where it refused the apply before it started, every
-// unit is held back alike.
+// round: the close reads it not reached, as the run ends. A unit whose
+// error its errors block ignored reads unknown, and is left out of the
+// run from then on, as one its exclude block leaves out is. Where
+// Terragrunt reported none, as where it refused the apply before it
+// started, every unit is held back alike.
 func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran ran, planned changes) (settled, error) {
 	var s settled
 	results := byUnit(ran.outcome.Results)
@@ -170,8 +163,11 @@ func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran r
 			err = l.writeExcluded(ctx, excludedOf(res))
 		case res.Status == terragrunt.StatusNotRun:
 			s.failed = true
+		case res.Status == terragrunt.StatusErrorIgnored:
+			l.leftOut[res.Unit] = true
+			l.results = append(l.results, unfinishedResult(res, n, ran.tofu, planned))
 		default:
-			s.failed = s.failed || res.Status != terragrunt.StatusCancelled && res.Status != terragrunt.StatusErrorIgnored
+			s.failed = s.failed || res.Status != terragrunt.StatusCancelled
 			l.results = append(l.results, unfinishedResult(res, n, ran.tofu, planned))
 		}
 		errs = append(errs, err)
@@ -230,9 +226,14 @@ func (l *life) writeApplyFailed(ctx context.Context, n int, res terragrunt.Resul
 // unfinishedResult is the result of round n of a unit whose apply didn't
 // finish, failed, cancelled or unknown, as Terragrunt's report says how it
 // ended: what of its plan OpenTofu's own lines say it applied, and didn't.
+// An unknown unit may have applied what no line says, so never claims a
+// change didn't apply, or a resource stands as it was (decision 56).
 func unfinishedResult(res terragrunt.Result, n int, tofu *tofuLines, planned changes) seam.Result {
 	result := resultOf(res, n)
 	result.Applied, result.Planned, result.Failure = planned.unfinished(res.Unit, tofu)
+	if result.Outcome == seam.OutcomeUnknown {
+		result.NotApplied, result.Standing = nil, nil
+	}
 	return result
 }
 

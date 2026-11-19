@@ -391,11 +391,13 @@ func (a runArgs) order(units []Unit) order {
 // have run, so reads StatusUnknown. In a signalled run, a failed unit
 // reads failed only where its words give a reason before any says the
 // interrupt reached it, else StatusUnknown where its OpenTofu ran the
-// run's command, else StatusCancelled, as do those that waited on it. A
-// down run's report gives the unit it ran and failed as an early exit,
-// which reads failed. A run Terragrunt fails is an error where no unit's
-// failure accounts for it. A log the runner can't stream Terragrunt
-// through is a *FolderError, and nothing ran.
+// run's command or the log was read short, else StatusCancelled, as do
+// those that waited on it; its error carries a log read short or a report
+// that couldn't be read beside the context's. A down run's report gives
+// the unit it ran and failed as an early exit, which reads failed. A run
+// Terragrunt fails is an error where no unit's failure accounts for it. A
+// log the runner can't stream Terragrunt through is a *FolderError, and
+// nothing ran.
 func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome, error) {
 	if len(in.Units) == 0 {
 		return Outcome{}, ErrNothingToRun
@@ -420,6 +422,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 		return Outcome{}, fmt.Errorf("stream terragrunt through its log: %w", &FolderError{Err: runErr})
 	}
 	l.flush()
+	l.short = errors.Is(runErr, runner.ErrFollowFailed)
 	// A context that ends once Terragrunt has exited by itself changes
 	// nothing it did, so the runner's word alone says it was signalled.
 	signalled := ending.Signalled() || errors.Is(runErr, runner.ErrNotStarted) && errors.Is(runErr, ctx.Err())
@@ -743,6 +746,9 @@ type logCollector struct {
 	// before its log begins.
 	text  []string
 	crash CrashSigns
+	// short is whether the runner couldn't follow the log whole, so the
+	// lines that would show a unit's OpenTofu ran may be the ones missing.
+	short bool
 }
 
 // ownWords are what was said of a unit's attempt, heard in the order it
@@ -1064,12 +1070,13 @@ func (l *logCollector) interrupted(results []Result, ord order) []Result {
 // Else the interrupt stopped it: it reads unknown where its OpenTofu ran
 // the run's command, as it may have applied, and cancelled where it never
 // did. A real failure nothing said reads so too: either way, it changed
-// nothing.
+// nothing. Where the log was read short, the lines that would show its
+// OpenTofu ran may be the ones missing, so it reads unknown.
 func (l *logCollector) interruptedAs(u unit.Path) Status {
 	switch {
 	case l.words[u].reason:
 		return StatusFailed
-	case l.ran[u]:
+	case l.ran[u] || l.short:
 		return StatusUnknown
 	}
 	return StatusCancelled

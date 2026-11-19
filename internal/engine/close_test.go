@@ -259,35 +259,99 @@ func TestACancelOutranksTheGuardsRefusal(t *testing.T) {
 }
 
 // stoppingAsItExits is Terragrunt whose command exits by itself just as
-// the run's process begins to stop.
+// the run's process begins to stop, another process taking the run's
+// record as it does where hold is set, which hands held what lets it go.
 type stoppingAsItExits struct {
 	*terragrunttest.Fake
 	stop    context.CancelFunc
 	command string
+	hold    func() (release func())
+	held    chan<- func()
 }
 
 func (s stoppingAsItExits) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Outcome, error) {
 	o, err := s.Fake.Plan(ctx, in)
-	if s.command == "plan" {
-		s.stop()
-	}
+	s.exited("plan")
 	return o, err
 }
 
 func (s stoppingAsItExits) Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrunt.Outcome, error) {
 	o, err := s.Fake.Apply(ctx, in)
-	if s.command == "apply" {
-		s.stop()
-	}
+	s.exited("apply")
 	return o, err
 }
 
-// 4.6.6: the run's process stopping mid-apply writes what Terragrunt
-// reported once it has exited, so what applied is kept, waiting a moment
-// for the record where another process holds it, and closes the run:
-// failed where it interrupted Terragrunt, its close saying it stopped while
-// applying, but done where Terragrunt exited by itself as it stopped and
-// the run came to its end. Run's error is the context's.
+// exited stops the run's process where command is the one it stops as.
+func (s stoppingAsItExits) exited(command string) {
+	if command != s.command {
+		return
+	}
+	if s.hold != nil {
+		s.held <- s.hold()
+	}
+	s.stop()
+}
+
+// interruptSaid is what OpenTofu writes as an interrupt reaches it.
+const interruptSaid = "Interrupt received."
+
+// sayingAsItStops is Terragrunt whose apply, once interrupted, has OpenTofu
+// write a last line of api/database's before it exits.
+type sayingAsItStops struct {
+	*terragrunttest.Fake
+}
+
+func (s sayingAsItStops) Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrunt.Outcome, error) {
+	o, err := s.Fake.Apply(ctx, in)
+	in.Events(tofuSaid(database, "apply", interruptSaid))
+	return o, err
+}
+
+// 4.6.6: a process stopping mid-apply whose units Terragrunt reports
+// nothing to write of, as one it interrupted before any said how it went,
+// still writes the round's finish and the run's close once another process
+// lets the record go: the run fails, stopped while applying, each unit
+// unknown, as it may have applied.
+func TestAProcessStoppingWithNothingOfItsUnitsToWriteStillFinishesItsRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
+		w.tg.QueueApply(terragrunttest.Run{Hold: make(chan struct{})})
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		done := w.startIn(ctx)
+		settle(time.Second)
+		w.approve()
+		settle(time.Second)
+
+		release := w.holdRecord()
+		stop()
+		settle(time.Second)
+		release()
+		err := <-done
+
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Run() error = %v, want the context's", err)
+		}
+		st := w.state()
+		if st.Finished == nil || st.Finished.End != seam.StateFailed || st.Finished.StoppedWhile != seam.StateApplying || len(events[seam.RoundFinished](w)) != 1 {
+			t.Fatalf("the run is %s, closed %+v, want closed failed, stopped while applying, its round finished", st.State, st.Finished)
+		}
+		if r := resultFor(t, *st.Finished, database); r.Outcome != seam.OutcomeUnknown {
+			t.Errorf("api/database's result = %+v, want unknown", r)
+		}
+	})
+}
+
+// 4.6.6: the run's process stopping once an apply's Terragrunt has been
+// started writes what Terragrunt reported once it has exited, so every
+// unit that applied is kept, waiting a moment for the record where another
+// process holds it, and closes the run. Where the stop interrupted
+// Terragrunt, the run fails, its close saying it stopped while applying,
+// and Run gives the context's error. Where Terragrunt reached its end by
+// itself, as the stop landed or just before, the run comes to its end,
+// done, and the stop cut nothing short. What Terragrunt writes as it's
+// interrupted is kept too.
 func TestAProcessStoppingMidApplyKeepsWhatApplied(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -297,21 +361,31 @@ func TestAProcessStoppingMidApplyKeepsWhatApplied(t *testing.T) {
 		stoppedWhile seam.State
 	}{
 		{"interrupting Terragrunt", false, false, seam.StateFailed, seam.StateApplying},
+		{"the record busy as it interrupts Terragrunt", false, true, seam.StateFailed, seam.StateApplying},
 		{"as Terragrunt exits by itself", true, false, seam.StateDone, ""},
-		{"the record busy as it stops", false, true, seam.StateFailed, seam.StateApplying},
+		{"just after Terragrunt exits by itself, the record busy", true, true, seam.StateDone, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
-				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")}), cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")})},
+					Results: succeeded(database, cache),
+				})
 				ctx, stop := context.WithCancel(t.Context())
 				defer stop()
+				held := make(chan func(), 1)
 				if tt.asItExits {
-					w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
-					w.engine.Terragrunt = stoppingAsItExits{Fake: w.tg, stop: stop, command: "apply"}
+					w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database, cache)})
+					exiting := stoppingAsItExits{Fake: w.tg, stop: stop, command: "apply"}
+					if tt.busy {
+						exiting.hold, exiting.held = w.holdRecord, held
+					}
+					w.engine.Terragrunt = exiting
 				} else {
-					w.tg.QueueApply(terragrunttest.Run{Hold: make(chan struct{}), Results: succeeded(database)})
+					w.tg.QueueApply(terragrunttest.Run{Hold: make(chan struct{}), Results: succeeded(database, cache)})
+					w.engine.Terragrunt = sayingAsItStops{w.tg}
 				}
 				done := w.startIn(ctx)
 				settle(time.Second)
@@ -319,7 +393,10 @@ func TestAProcessStoppingMidApplyKeepsWhatApplied(t *testing.T) {
 				settle(time.Second)
 
 				release := func() {}
-				if tt.busy {
+				switch {
+				case tt.busy && tt.asItExits:
+					release = <-held
+				case tt.busy:
 					release = w.holdRecord()
 				}
 				stop()
@@ -327,15 +404,162 @@ func TestAProcessStoppingMidApplyKeepsWhatApplied(t *testing.T) {
 				release()
 				err := <-done
 
-				if !errors.Is(err, context.Canceled) {
-					t.Errorf("Run() error = %v, want the context's", err)
+				if errors.Is(err, context.Canceled) != (tt.stoppedWhile != "") {
+					t.Errorf("Run() error = %v, want the context's only where the stop cut the run short", err)
 				}
 				st := w.state()
 				if st.Finished == nil || st.Finished.End != tt.want || st.Finished.StoppedWhile != tt.stoppedWhile || len(events[seam.RoundFinished](w)) != 1 {
 					t.Fatalf("the run is %s, closed %+v, want closed %s by its own process, stopped while %q, its round finished", st.State, st.Finished, tt.want, tt.stoppedWhile)
 				}
-				if r := resultFor(t, *st.Finished, database); r.Outcome != seam.OutcomeApplied || len(events[seam.UnitApplied](w)) != 1 {
-					t.Errorf("api/database's result = %+v, want applied, as Terragrunt reported", r)
+				for _, u := range []unit.Path{database, cache} {
+					if r := resultFor(t, *st.Finished, u); r.Outcome != seam.OutcomeApplied {
+						t.Errorf("%s's result = %+v, want applied, as Terragrunt reported", u, r)
+					}
+				}
+				if n := len(events[seam.UnitApplied](w)); n != 2 {
+					t.Errorf("%d units' applies written, want both", n)
+				}
+				said := slices.ContainsFunc(events[seam.UnitOutput](w), func(o seam.UnitOutput) bool { return o.Line == interruptSaid })
+				if !tt.asItExits && !said {
+					t.Errorf("what OpenTofu wrote as it was interrupted is lost, want it kept")
+				}
+			})
+		})
+	}
+}
+
+// 4.5.3, 4.6.6: a process stopping as an apply ends with a unit sent on to
+// the next round, its saved plan stale, begins no next round: the round's
+// finish waits for none, so the record stays in the round the close says,
+// and the run fails, stopped while applying, whether the stop interrupted
+// Terragrunt or Terragrunt exited by itself as it landed. The unit waiting
+// reads not reached in the round it waited for, which the run's rounds
+// count; what applied is kept, and Run gives the context's error.
+func TestAProcessStoppingWithAUnitWaitingBeginsNoNextRound(t *testing.T) {
+	for _, asItExits := range []bool{false, true} {
+		name := "interrupting Terragrunt"
+		if asItExits {
+			name = "as Terragrunt exits by itself"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")}), cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")})},
+					Results: succeeded(database, cache),
+				})
+				apply := terragrunttest.Run{
+					Events:  []terragrunt.Event{tofuErr(cache, "apply", "Error: Saved plan is stale")},
+					Results: []terragrunt.Result{{Unit: database, Status: terragrunt.StatusSucceeded}, {Unit: cache, Status: terragrunt.StatusFailed}},
+				}
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				if asItExits {
+					w.engine.Terragrunt = stoppingAsItExits{Fake: w.tg, stop: stop, command: "apply"}
+				} else {
+					apply.Hold = make(chan struct{})
+				}
+				w.tg.QueueApply(apply)
+				done := w.startIn(ctx)
+				settle(time.Second)
+				w.approve()
+				settle(time.Second)
+
+				stop()
+				err := <-done
+
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("Run() error = %v, want the context's", err)
+				}
+				st := w.state()
+				if st.Finished == nil || st.Finished.End != seam.StateFailed || st.Finished.StoppedWhile != seam.StateApplying {
+					t.Fatalf("the run is %s, closed %+v, want closed failed, stopped while applying", st.State, st.Finished)
+				}
+				if st.Round != 1 || st.Finished.Round != 1 || st.Finished.Rounds != 2 || len(w.tg.Planned()) != 1 {
+					t.Errorf("the record is in round %d, closed in round %d of %d, after %d plans, want round 1 of 2 both, planned once", st.Round, st.Finished.Round, st.Finished.Rounds, len(w.tg.Planned()))
+				}
+				if finished := events[seam.RoundFinished](w); len(finished) != 1 || len(finished[0].Waiting) != 0 {
+					t.Errorf("the rounds finished = %+v, want round 1's alone, waiting for none", finished)
+				}
+				want := seam.Result{Unit: cache, Outcome: seam.OutcomeNotReached, Round: 2, Unreached: seam.StateFailed}
+				if r := resultFor(t, *st.Finished, cache); !reflect.DeepEqual(r, want) {
+					t.Errorf("api/cache's result = %+v, want %+v", r, want)
+				}
+				if r := resultFor(t, *st.Finished, database); r.Outcome != seam.OutcomeApplied {
+					t.Errorf("api/database's result = %+v, want applied", r)
+				}
+			})
+		})
+	}
+}
+
+// cancellingAsItStops is Terragrunt whose apply, interrupted as the run's
+// process stops, sees a person's cancel land before it returns.
+type cancellingAsItStops struct {
+	*terragrunttest.Fake
+	w *world
+}
+
+func (c cancellingAsItStops) Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrunt.Outcome, error) {
+	o, err := c.Fake.Apply(ctx, in)
+	if _, cerr := c.w.run.Cancel(context.WithoutCancel(ctx), seam.ByYou, seam.ViaTerminal); cerr != nil {
+		c.w.t.Errorf("Cancel() error = %v", cerr) // on the engine's goroutine, where Fatal can't stop the test
+	}
+	return o, err
+}
+
+// 4.8, 4.6.6: a cancel outranks the run's process stopping: a cancel and a
+// stop both landing mid-apply, in either order, close the run cancelled,
+// with no word of what it was doing, which only a failed close says. What
+// applied is kept, and what the cancel stopped reads cancelled.
+func TestACancelAndAStopMidApplyCloseTheRunCancelled(t *testing.T) {
+	tests := []struct {
+		name       string
+		stopsFirst bool
+	}{
+		{"the cancel first", false},
+		{"the stop first", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")}), cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")})},
+					Results: succeeded(database, cache),
+				})
+				w.tg.QueueApply(terragrunttest.Run{
+					Hold:    make(chan struct{}),
+					Results: []terragrunt.Result{{Unit: database, Status: terragrunt.StatusSucceeded}, {Unit: cache, Status: terragrunt.StatusCancelled}},
+				})
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				if tt.stopsFirst {
+					w.engine.Terragrunt = cancellingAsItStops{Fake: w.tg, w: w}
+				}
+				done := w.startIn(ctx)
+				settle(time.Second)
+				w.approve()
+				settle(time.Second)
+
+				if !tt.stopsFirst {
+					cancelRun(t, w)
+				}
+				stop()
+				err := <-done
+
+				if tt.stopsFirst && !errors.Is(err, context.Canceled) {
+					t.Errorf("Run() error = %v, want the context's, as the stop interrupted Terragrunt", err)
+				}
+				st := w.state()
+				if st.Finished == nil || st.Finished.End != seam.StateCancelled || st.Finished.StoppedWhile != "" {
+					t.Fatalf("the run is %s, closed %+v, want closed cancelled, saying nothing of what it was doing", st.State, st.Finished)
+				}
+				if r := resultFor(t, *st.Finished, database); r.Outcome != seam.OutcomeApplied {
+					t.Errorf("api/database's result = %+v, want applied", r)
+				}
+				if r := resultFor(t, *st.Finished, cache); r.Outcome != seam.OutcomeCancelled {
+					t.Errorf("api/cache's result = %+v, want cancelled", r)
 				}
 			})
 		})
@@ -433,27 +657,28 @@ func (a atStart) Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrun
 // would go unseen were the run's process to stop: the run closes with what
 // Terragrunt reported, never a success, though every unit reports it
 // planned or applied, and Run gives the record's error, whatever ends the
-// run, but never the interrupt's as if the run's context had ended.
+// run, but never the interrupt's as if the run's context had ended. The
+// run's process stopping once the run has interrupted Terragrunt cuts
+// nothing short: the run failed already.
 func TestAToolsGroupThatCantBeRecordedInterruptsTheRun(t *testing.T) {
 	tests := []struct {
-		name         string
-		verb         config.Verb
-		at           func(*world, context.CancelFunc) func()
-		want         seam.State
-		stoppedWhile seam.State
+		name string
+		verb config.Verb
+		at   func(*world, context.CancelFunc) func()
+		want seam.State
 	}{
-		{"an apply", config.VerbApply, nil, seam.StateFailed, ""},
-		{"a plan", config.VerbPlan, nil, seam.StateFailed, ""},
+		{"an apply", config.VerbApply, nil, seam.StateFailed},
+		{"a plan", config.VerbPlan, nil, seam.StateFailed},
 		{"a cancel landing as it starts", config.VerbApply, func(w *world, _ context.CancelFunc) func() {
 			return func() {
 				if _, err := w.run.Cancel(w.t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
 					w.t.Errorf("Cancel() error = %v", err) // on the engine's goroutine, where Fatal can't stop the test
 				}
 			}
-		}, seam.StateCancelled, ""},
-		{"the process stopping as it starts", config.VerbApply, func(_ *world, stop context.CancelFunc) func() {
+		}, seam.StateCancelled},
+		{"the process stopping once the run has interrupted it", config.VerbApply, func(_ *world, stop context.CancelFunc) func() {
 			return stop
-		}, seam.StateFailed, seam.StateApplying},
+		}, seam.StateFailed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -482,12 +707,12 @@ func TestAToolsGroupThatCantBeRecordedInterruptsTheRun(t *testing.T) {
 				if _, ok := errors.AsType[*record.StateError](err); !ok {
 					t.Errorf("Run() error = %v, want the record's", err)
 				}
-				if stopped := tt.stoppedWhile != ""; errors.Is(err, context.Canceled) != stopped {
-					t.Errorf("Run() error = %v, want the context's only where the process stopped", err)
+				if errors.Is(err, context.Canceled) {
+					t.Errorf("Run() error = %v, want never the context's", err)
 				}
 				st := w.state()
-				if st.Finished == nil || st.Finished.End != tt.want || st.Finished.StoppedWhile != tt.stoppedWhile {
-					t.Fatalf("the run is %s, closed %+v, want closed %s, stopped while %q", st.State, st.Finished, tt.want, tt.stoppedWhile)
+				if st.Finished == nil || st.Finished.End != tt.want || st.Finished.StoppedWhile != "" {
+					t.Fatalf("the run is %s, closed %+v, want closed %s, saying nothing of a stop", st.State, st.Finished, tt.want)
 				}
 			})
 		})

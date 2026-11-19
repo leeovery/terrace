@@ -57,7 +57,8 @@ type Run struct {
 	// said, kept as the Outcome's Said, whose entries naming a failed unit
 	// with no words of its own are its diagnostic. A run writes its report
 	// but one that never started, so Go's words of a crash in Events are
-	// a hook's.
+	// a hook's. A signalled run's error carries it beside its context's,
+	// as the real run's carries a log read short.
 	Err error
 }
 
@@ -453,8 +454,8 @@ func (r Run) within(units []terragrunt.Unit) error {
 // run hands in's OnStart r's ids, streams r's events into in, each text a
 // line of its log, holds where r says, and ends as r does, or signalled
 // where ctx has ended once its events are streamed or it's held, with
-// ctx's error. Its results are command's, the units Exclude leaves out of
-// it reported excluded.
+// ctx's error beside r's, as of a log read short. Its results are
+// command's, the units Exclude leaves out of it reported excluded.
 func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, r Run) (terragrunt.Outcome, error) {
 	if in.OnStart != nil {
 		in.OnStart(r.Started)
@@ -492,7 +493,7 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 	results = withRunWords(results, terragrunt.ReadRunFailure(in.Root, in.Units, []string{failures}))
 	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, Said: failures}
 	if signalled {
-		return o, fmt.Errorf("%s: %w", command, ctx.Err())
+		return o, fmt.Errorf("%s: %w", command, errors.Join(ctx.Err(), r.Err))
 	}
 	return o, ended.Failure(results, unreported)
 }
