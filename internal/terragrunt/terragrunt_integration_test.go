@@ -748,6 +748,20 @@ func destroyRunning(command string) string {
 		"\"\n  }\n}\n\noutput \"o\" {\n  value = \"v\"\n}\n"
 }
 
+// heldInit is a unit's terraform_binary, written in d's world: OpenTofu,
+// but for its init, which says it's held and waits until release is made
+// before OpenTofu runs it. Terragrunt runs it only where TG_TF_PATH is
+// unset, which outranks a unit's terraform_binary.
+func heldInit(t *testing.T, d demo, release string) string {
+	t.Helper()
+	path := filepath.Join(d.world, "held-tofu")
+	writeFile(t, path, "#!/bin/sh\nif [ \"$1\" = init ]; then\n  echo \"OpenTofu's init held\"\n  while [ ! -e \""+release+"\" ]; do sleep 0.01; done\nfi\nexec tofu \"$@\"\n")
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return "terraform_binary = \"" + path + "\"\n"
+}
+
 // hookOn is a unit's terraform block running command before Terragrunt
 // runs OpenTofu's verb.
 func hookOn(verb, command string) string {
@@ -957,14 +971,19 @@ func TestDestroyInterruptedCancelsAUnitQueuedBehindAnother(t *testing.T) {
 	wantRead(t, results, map[string]reading{"p": {"unknown", ""}, "q": {"cancelled", ""}, "base": {"cancelled", ""}})
 }
 
-// Interrupted as a destroy's unit runs OpenTofu's init, Terragrunt reports
-// it an early exit, saying nothing of the cancel: OpenTofu never ran its
-// destroy, so it reads cancelled, and so do its dependencies, which waited
-// on it.
+// Interrupted as a destroy's unit runs OpenTofu's init, Terragrunt lets the
+// init finish but starts no destroy, and reports the unit an early exit,
+// saying nothing of the cancel: OpenTofu never ran its destroy, so it reads
+// cancelled, and so do its dependencies, which waited on it. The unit's
+// init is held until Terragrunt has the interrupt, so it lands in the init
+// however long terrace takes to see the init begin.
 func TestDestroyInterruptedInInitCancelsTheUnit(t *testing.T) {
 	d := newDemo(t, "fresh")
+	d.env = slices.DeleteFunc(d.env, func(v string) bool { return strings.HasPrefix(v, "TG_TF_PATH=") })
 	c := d.client()
 	units := applyScratch(t, d, c, map[string]string{"base": "", "vpc": dependencyOn("base"), "app": dependencyOn("vpc")}, nil)
+	release := filepath.Join(d.world, "release")
+	writeFile(t, filepath.Join(d.root, "scratch", "app", "terragrunt.hcl"), dependencyOn("vpc")+heldInit(t, d, release))
 	if err := os.RemoveAll(filepath.Join(d.root, "scratch", "app", ".terragrunt-cache")); err != nil {
 		t.Fatal(err)
 	}
@@ -972,8 +991,13 @@ func TestDestroyInterruptedInInitCancelsTheUnit(t *testing.T) {
 	defer cancel()
 	app := mustPath(t, "scratch/app")
 	interrupt := func(e terragrunt.Event) {
-		if e.Unit == app && e.Command == "init" {
+		switch {
+		case e.Unit == app && e.Command == "init":
 			cancel()
+		case strings.Contains(e.Text, "Interrupt signal received"):
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Error(err)
+			}
 		}
 	}
 
