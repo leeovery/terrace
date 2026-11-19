@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -833,26 +834,42 @@ func TestFakeHeldRunEndsSignalledAsItsContextEnds(t *testing.T) {
 	}
 }
 
-// A held run winds down for as long as it's scripted to once its context
-// ends, then ends signalled, as the real one waits before passing an
-// interrupt on.
+// A held run streams what it's scripted to say as its context ends, each
+// a line of its log, then winds down for as long as it's scripted to, and
+// ends signalled, as the real one waits before passing an interrupt on.
 func TestFakeHeldRunWindsDownOnceItsContextEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := terragrunttest.New()
 		a := mustPath(t, "acme-prod/a")
-		fake.QueueApply(terragrunttest.Run{Hold: make(chan struct{}), WindDown: 15 * time.Second, Results: []terragrunt.Result{succeeded(a)}})
+		said := terragrunt.Event{Unit: a, Kind: terragrunt.EventOutput, Text: "Interrupt received."}
+		fake.QueueApply(terragrunttest.Run{
+			Hold: make(chan struct{}), WindDown: 15 * time.Second, Interrupted: []terragrunt.Event{said}, Results: []terragrunt.Result{succeeded(a)},
+		})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		var stopped time.Time
+		log := logFile(t)
+		var (
+			stopped time.Time
+			heard   []terragrunt.Event
+			heardAt time.Duration
+		)
 
 		got, err := fake.Apply(ctx, terragrunt.ApplyInput{
-			Units: unitsOf(a), LogFile: logFile(t), Verb: config.VerbApply, OnStart: func(runner.Started) {
+			Units: unitsOf(a), LogFile: log, Verb: config.VerbApply,
+			Events: func(e terragrunt.Event) { heard, heardAt = append(heard, e), time.Since(stopped) },
+			OnStart: func(runner.Started) {
 				stopped = time.Now()
 				cancel()
 			}})
 
 		if took := time.Since(stopped); took != 15*time.Second || !got.Signalled || !errors.Is(err, context.Canceled) {
 			t.Errorf("Apply(held, cancelled) = signalled %t, %v, after %v, want signalled, context.Canceled, after its wind-down of 15s", got.Signalled, err, took)
+		}
+		if !reflect.DeepEqual(heard, []terragrunt.Event{said}) || heardAt != 0 {
+			t.Errorf("Apply(held, cancelled) streamed %+v, %v after the interrupt, want %+v as it landed", heard, heardAt, said)
+		}
+		if logged, err := os.ReadFile(log.Name()); err != nil || string(logged) != said.Text+"\n" {
+			t.Errorf("the log holds %q, %v, want %q", logged, err, said.Text+"\n")
 		}
 	})
 }

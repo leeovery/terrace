@@ -374,7 +374,7 @@
       "outcome": "not_reached",
       "round": 2,
       "applied": 0,
-      "planned": 2,
+      "planned": 0,
       "unreached": "failed"
     }
   ]

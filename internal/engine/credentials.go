@@ -36,7 +36,8 @@ func credentialsFor(profile config.ProfileName) cloud.Credentials {
 // Where the credentials reach another account, or can't say whose they
 // are, nothing applies: the round's units are held back, those the guard
 // refuses with the mismatch its close names, and the error is the cloud's,
-// the first *cloud.AccountMismatchError where the account is another.
+// the first *cloud.AccountMismatchError where the account is another. The
+// run's process stopping as the cloud is asked cuts the run short.
 func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 	var checked []unit.Path
 	for _, u := range r.applies {
@@ -49,6 +50,9 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 	}
 	profile := l.applyProfile()
 	id, err := l.e.Logins.Identity(ctx, credentialsFor(profile))
+	if ctx.Err() != nil {
+		return l.stop(ctx)
+	}
 	if err != nil {
 		return fmt.Errorf("check the account guard: %w", err)
 	}

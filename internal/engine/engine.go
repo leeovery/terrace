@@ -139,7 +139,11 @@ const (
 // to Terragrunt, though ctx had ended by then and Terragrunt starts
 // nothing, Run writes what Terragrunt reported and closes the run however
 // ctx ends, within a few seconds of ctx's end or Terragrunt's exit,
-// whichever is later, so what applied is kept: done where Terragrunt
+// whichever is later, and at most the runner's grace and twice those few
+// seconds after ctx's end, however long another process holds the record,
+// as the runner kills Terragrunt once its grace is out. Terragrunt's lines
+// reach the record for a few seconds after ctx's end, and the run's log
+// whatever happens. The close keeps what applied: done where Terragrunt
 // reached its end by itself and the run came to its end; failed where the
 // stop cut the run short, its close saying what the run was doing, and
 // Run returning ctx's error. Before that, a stop leaves the run to the
@@ -157,10 +161,10 @@ func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 		return fmt.Errorf("run %s: %w", run.Code(), err)
 	}
 	w := watchRun(ctx, run)
-	out, g := outlive(ctx)
+	out, lines, g := outlive(ctx)
 	defer g.release()
 	l := &life{e: e, run: run, spec: spec, st: st, watch: w, grace: g, round: 1, rounds: 1}
-	err = l.live(ctx, out)
+	err = l.live(ctx, out, lines)
 	w.close()
 	return errors.Join(err, l.trouble())
 }

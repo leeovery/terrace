@@ -33,19 +33,32 @@ func terragrunt(t *testing.T, script string) *exec.Cmd {
 	return cmd
 }
 
-// killGroup kills every process of cmd's group, and waits until none is
-// left.
+// killGroup kills every process of cmd's group, its leader reaped
+// alongside, and returns once the group is gone. macOS refuses to signal a
+// group whose processes are all exiting, mid-exec, or yet to be reaped,
+// with EPERM, so a refusal is tried again. tools_internal_test.go has its
+// twin, in a package of its own.
 func killGroup(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
 	pgid := cmd.Process.Pid
-	if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		t.Fatal(err)
-	}
-	_ = cmd.Wait() // it was killed, or had exited; its exit status says so
-	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(-pgid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("process group %d outlived its kill", pgid)
+	reaped := make(chan struct{})
+	go func() {
+		defer close(reaped)
+		_ = cmd.Wait() // it was killed, or had exited; its exit status says so
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := syscall.Kill(-pgid, syscall.SIGKILL)
+		switch {
+		case errors.Is(err, syscall.ESRCH):
+			<-reaped
+			return
+		case err != nil && !errors.Is(err, syscall.EPERM):
+			t.Fatal(err)
+		case time.Now().After(deadline):
+			t.Fatalf("process group %d outlived its kill: %v", pgid, err)
 		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

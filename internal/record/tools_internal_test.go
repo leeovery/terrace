@@ -65,48 +65,74 @@ func TestToolsStartedRecordsTheBootSession(t *testing.T) {
 	}
 }
 
-// group starts a process in a group of its own with attr, and is the group,
-// whose processes are killed once the test ends.
-func group(t *testing.T, script string, attr *syscall.SysProcAttr) int {
+// group starts a sleep in a group of its own with attr, and is the group,
+// gone once the test ends. Start returns only once the sleep is exec'd, its
+// group and session set, so it is never caught mid-exec.
+func group(t *testing.T, attr *syscall.SysProcAttr) int {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
+	cmd := exec.CommandContext(t.Context(), "/bin/sleep", "60")
 	cmd.Env, cmd.SysProcAttr = []string{}, attr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	pgid := cmd.Process.Pid
-	t.Cleanup(func() {
-		if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Error(err)
-		}
-		_ = cmd.Wait() // it was killed, or had exited; its exit status says so
-	})
-	return pgid
+	t.Cleanup(func() { killGroup(t, cmd) })
+	return cmd.Process.Pid
 }
 
 // sessionLeader is a group leading a session of its own, as Terragrunt's
 // does.
 func sessionLeader(t *testing.T) int {
 	t.Helper()
-	return group(t, "exec /bin/sleep 60", &syscall.SysProcAttr{Setsid: true})
+	return group(t, &syscall.SysProcAttr{Setsid: true})
 }
 
 // leaderGone is a group leading a session of its own whose leader has
 // exited, a process of it left running, as OpenTofu can outlive Terragrunt.
+// The process left is the shell's own fork, blocked reading a pipe: the fork
+// is done before the shell exits, and it never execs.
 func leaderGone(t *testing.T) int {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "/bin/sleep 60 &")
-	cmd.Env, cmd.SysProcAttr = []string{}, &syscall.SysProcAttr{Setsid: true}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = r.Close(), w.Close() })
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "read x <&3 &")
+	cmd.Env, cmd.SysProcAttr, cmd.ExtraFiles = []string{}, &syscall.SysProcAttr{Setsid: true}, []*os.File{r}
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { killGroup(t, cmd) })
+	return cmd.Process.Pid
+}
+
+// killGroup kills every process of cmd's group, its leader reaped
+// alongside, and returns once the group is gone. macOS refuses to signal a
+// group whose processes are all exiting, mid-exec, or yet to be reaped,
+// with EPERM, so a refusal is tried again. tools_test.go has its twin, in
+// a package of its own.
+func killGroup(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
 	pgid := cmd.Process.Pid
-	t.Cleanup(func() {
-		if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Error(err)
+	reaped := make(chan struct{})
+	go func() {
+		defer close(reaped)
+		_ = cmd.Wait() // it was killed, or had exited; its exit status says so
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := syscall.Kill(-pgid, syscall.SIGKILL)
+		switch {
+		case errors.Is(err, syscall.ESRCH):
+			<-reaped
+			return
+		case err != nil && !errors.Is(err, syscall.EPERM):
+			t.Fatal(err)
+		case time.Now().After(deadline):
+			t.Fatalf("process group %d outlived its kill: %v", pgid, err)
 		}
-	})
-	return pgid
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // A recorded group is alive only where its leader's pid names a process
@@ -170,7 +196,7 @@ func TestAGroupIsTheToolsOnlyWhileItLeadsTheSessionAProcessOfItIsIn(t *testing.T
 		{"another user's", sessionLeader, os.Getuid() + 1, false},
 		{"a group in another session, as a shell's pipeline is", func(t *testing.T) int {
 			t.Helper()
-			return group(t, "exec /bin/sleep 60", &syscall.SysProcAttr{Setpgid: true})
+			return group(t, &syscall.SysProcAttr{Setpgid: true})
 		}, os.Getuid(), false},
 		{"a pgid no group has", func(*testing.T) int { return 999999 }, os.Getuid(), false},
 		{"0, no group's", func(*testing.T) int { return 0 }, os.Getuid(), false},

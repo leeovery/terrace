@@ -48,10 +48,12 @@ func (l *life) finished(end seam.State) seam.RunFinished {
 
 // unreached are the results of the run's units it never reached, as it
 // ends as end (4.6.4, 4.8.4): each unit with no result that isn't unchanged
-// or left out. One that waits for the next round reads that round; any
-// other is the round the run is in, whose apply never began or never ran
-// it. Each counts the changes its latest plan in the run holds, and one
-// the account guard held back carries its mismatch.
+// or left out. One that waits for the next round reads that round, which
+// never planned it; any other reads the round the run is in, whose apply
+// never began or never ran it. Each counts the changes of its plan in the
+// round it reads, where one was read: an earlier round's may be against
+// mocks, or refused as stale. One the account guard held back carries its
+// mismatch.
 func (l *life) unreached(end seam.State) []seam.Result {
 	settled := map[unit.Path]bool{}
 	for _, r := range l.results {
@@ -65,9 +67,11 @@ func (l *life) unreached(end seam.State) []seam.Result {
 		if settled[u.Path] || l.unchanged[u.Path] {
 			continue
 		}
-		r := seam.Result{Unit: u.Path, Outcome: seam.OutcomeNotReached, Round: l.round, Planned: l.plannedChanges[u.Path], Unreached: end, Mismatch: l.refused[u.Path]}
+		r := seam.Result{Unit: u.Path, Outcome: seam.OutcomeNotReached, Round: l.round, Unreached: end, Mismatch: l.refused[u.Path]}
 		if slices.ContainsFunc(l.pending, func(w seam.UnitWait) bool { return w.Unit == u.Path }) {
 			r.Round++
+		} else {
+			r.Planned = l.plannedChanges[u.Path]
 		}
 		out = append(out, r)
 	}
