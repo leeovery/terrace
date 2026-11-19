@@ -1,9 +1,9 @@
 [
   {
-    "Started": "2026-11-19T14:32:59.354238Z",
-    "Ended": "2026-11-19T14:33:02.399312Z",
+    "Started": "2026-11-19T19:29:31.183301Z",
+    "Ended": "2026-11-19T19:29:31.252387Z",
     "Reason": "run error",
-    "Cause": "2 errors occurred:\n\n* Failed to execute \"sh -c sleep 3; echo 'policy check failed' \u003e\u00262; exit 1\" in /private/tmp/terrace-demo/home/infra/scratch/app/.terragrunt-cache/mZzbFUAgPfYGxsCSQ7X6HZDP_Wc/LDWdapkgDHxhJBg9ANzCJro4tNU\n  policy check failed\n  \n  exit status 1\n\n* Failed to execute \"sh -c true\" in /private/tmp/terrace-demo/home/infra/scratch/app/.terragrunt-cache/mZzbFUAgPfYGxsCSQ7X6HZDP_Wc/LDWdapkgDHxhJBg9ANzCJro4tNU\n  \n  context canceled\n",
+    "Cause": "2 errors occurred:\n\n* Failed to execute \"sh -c echo 'the pre hook is running'; while [ ! -e '/private/tmp/terrace-demo/release' ]; do sleep 0.01; done; echo 'policy check failed' \u003e\u00262; exit 1\" in /private/tmp/terrace-demo/home/infra/scratch/app/.terragrunt-cache/kokA5bQa4AHAHH5eQojllRwwF1o/JSRHDhlVcTe0oEFGxc7tRREaM1M\n  policy check failed\n  \n  exit status 1\n\n* Failed to execute \"sh -c true\" in /private/tmp/terrace-demo/home/infra/scratch/app/.terragrunt-cache/kokA5bQa4AHAHH5eQojllRwwF1o/JSRHDhlVcTe0oEFGxc7tRREaM1M\n  \n  context canceled\n",
     "Name": "scratch/app",
     "Result": "failed",
     "Cmd": "apply",
@@ -12,8 +12,8 @@
     ]
   },
   {
-    "Started": "2026-11-19T14:33:02.399314Z",
-    "Ended": "2026-11-19T14:33:02.39933Z",
+    "Started": "2026-11-19T19:29:31.252391Z",
+    "Ended": "2026-11-19T19:29:31.252397Z",
     "Reason": "ancestor error",
     "Cause": "app",
     "Name": "scratch/after",

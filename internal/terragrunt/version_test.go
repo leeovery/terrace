@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,6 +99,8 @@ type versionRun struct {
 	// noReport writes none, as a Terragrunt that fails before it runs.
 	noReport bool
 	err      error
+	// logFile is the run's log the check is given; nil, none.
+	logFile *os.File
 }
 
 // check checks v's units' tools from sampleRoot with c, its runner a fake
@@ -126,7 +129,7 @@ func (v versionRun) check(t *testing.T, c terragrunt.Client) (map[unit.Path]terr
 	fake := runnertest.New()
 	fake.SeedStream(sampleRoot, toolVersionsArgv(runDir, v.units), runnertest.Streamed{Files: files, Stdout: log, Stderr: v.stderr, Err: v.err})
 	c.Runner = fake
-	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: sampleRoot, Units: run, Dir: runDir, Profile: "acme-prod"})
+	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: sampleRoot, Units: run, Dir: runDir, Profile: "acme-prod", LogFile: v.logFile})
 	return got, fake, err
 }
 
@@ -160,6 +163,21 @@ func TestToolVersionsReadTheSamplesUnits(t *testing.T) {
 		if got[u.Path] != want {
 			t.Errorf("ToolVersions() of %s = %+v, want %+v", u.Path, got[u.Path], want)
 		}
+	}
+}
+
+// The check of the units' tools runs before a run exists, and changes
+// nothing: it reads Terragrunt through a pipe, writing nothing to a log
+// it's given.
+func TestToolVersionsReadTerragruntThroughAPipe(t *testing.T) {
+	units := production(t)
+	log := logFile(t)
+	v := versionRun{units: unitPaths(units), log: readSample(t, "version/tools.log"), logFile: log}
+
+	got, _, err := v.check(t, terragrunt.Client{})
+
+	if written := logged(t, log); err != nil || len(got) != len(units) || len(written) != 0 {
+		t.Errorf("ToolVersions() = %d units' tools, %v, writing %q to its log, want each of %d units', nothing written", len(got), err, written, len(units))
 	}
 }
 

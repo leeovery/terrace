@@ -69,52 +69,94 @@ func (e Ending) Signalled() bool { return len(e.Signals) > 0 }
 func (e Ending) Killed() bool { return slices.Contains(e.Signals, syscall.SIGKILL) }
 
 // Stream runs cmd in a session and process group of its own, writing its
-// output to out as it comes, and returns once the run has ended and its
-// output is written. When ctx ends, the process cmd started gets an
-// interrupt, which it passes on to its own children, as Terragrunt does,
-// and its whole group a kill if it hasn't ended within Grace; the run's
-// error then holds ctx's. Once that process has exited, what it left of
-// its group is ended: killed on a cancelled run, else terminated, then
+// output to out as it comes, through pipes, and returns once the run has
+// ended and its output is written. When ctx ends, the process cmd started
+// gets an interrupt, which it passes on to its own children, as Terragrunt
+// does, and its whole group a kill if it hasn't ended within Grace; the
+// run's error then holds ctx's. Once that process has exited, what it left
+// of its group is ended: killed on a cancelled run, else terminated, then
 // killed if anything's still there after Grace. A run that exits non-zero
 // is an *ExitError, and one that never started ErrNotStarted.
+//
+// A pipe dies with its reader: should terrace die first, the child dies at
+// its next write, and so does a child of its own writing to it. A run that
+// must outlive terrace streams through a file (StreamFile).
 func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, error) {
-	return x.run(ctx, cmd, out, Grace)
+	return x.run(ctx, cmd, pipes{stdout: out.Stdout, stderr: out.Stderr}, out.OnStart, Grace)
 }
 
-// run runs cmd as Stream does, grace the time an interrupted run, and what
-// a run leaves, has to end before it's killed.
-func (x Exec) run(ctx context.Context, cmd Command, out Output, grace time.Duration) (Ending, error) {
-	if err := ctx.Err(); err != nil {
-		return Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, err)
+// output is how a run's output reaches its caller.
+type output interface {
+	// wire gives c, before it starts, what it writes its output to.
+	wire(c *exec.Cmd)
+	// follow hands the caller what the run writes until ended closes, as
+	// what's left of the run's group has ended, then what's left of it,
+	// and returns once it has.
+	follow(ended <-chan struct{}) error
+}
+
+// pipes are a run's output through pipes, which os/exec reads itself,
+// handing each stream to its writer.
+type pipes struct {
+	stdout, stderr io.Writer
+}
+
+func (p pipes) wire(c *exec.Cmd) {
+	c.Stdout, c.Stderr = p.stdout, p.stderr
+	c.WaitDelay = outputGrace
+}
+
+// follow returns at once: the pipes are read to their end, or given up on
+// after outputGrace, before Wait returns.
+func (pipes) follow(<-chan struct{}) error { return nil }
+
+// run runs cmd as Stream does, its output as out wires it, onStart handed
+// its ids, and grace the time an interrupted run, and what a run leaves,
+// has to end before it's killed.
+func (x Exec) run(ctx context.Context, cmd Command, out output, onStart func(Started), grace time.Duration) (Ending, error) {
+	if err := startable(ctx, cmd); err != nil {
+		return Ending{}, err
 	}
 	c := exec.Command(cmd.Name, cmd.Args...) //nolint:noctx // ctx ends the run through stop, which exec.CommandContext can't do
 	c.Dir = cmd.Dir
 	c.Env = cmd.environ()
-	c.Stdout, c.Stderr = out.Stdout, out.Stderr
+	out.wire(c)
 	// A session of its own makes the process its group's leader too, with
 	// no controlling terminal: a group in the background of terrace's
 	// terminal would stop the moment a child read it.
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	c.WaitDelay = outputGrace
 	if err := c.Start(); err != nil {
 		return Ending{}, notStarted(cmd, err)
 	}
 	group := processGroup(c.Process.Pid)
-	done := make(chan struct{})
+	done, gone := make(chan struct{}), make(chan struct{})
 	var ending Ending
-	var wg sync.WaitGroup
-	wg.Go(func() { ending.Signals = stop(ctx, leader{c.Process}, group, done, grace) })
-	if out.OnStart != nil {
-		out.OnStart(Started{Pid: c.Process.Pid, Group: int(group)})
+	var followErr error
+	var stopping, following sync.WaitGroup
+	stopping.Go(func() { ending.Signals = stop(ctx, leader{c.Process}, group, done, grace) })
+	following.Go(func() { followErr = out.follow(gone) })
+	if onStart != nil {
+		onStart(Started{Pid: c.Process.Pid, Group: int(group)})
 	}
 	err := c.Wait()
 	close(done)
-	wg.Wait()
+	stopping.Wait()
 	if ending.Signalled() {
 		grace = 0 // a cancelled run has had its grace
 	}
 	ending.Left = endLeft(group, grace)
-	return ending, ended(ctx, cmd, ending, err)
+	close(gone)
+	following.Wait()
+	return ending, errors.Join(ended(ctx, cmd, ending, err), followErr)
+}
+
+// startable is nil where a run of cmd may start, else the error of one
+// whose context has already ended, which never starts.
+func startable(ctx context.Context, cmd Command) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, err)
+	}
+	return nil
 }
 
 // notStarted is the error of cmd's process that failed to start with err.

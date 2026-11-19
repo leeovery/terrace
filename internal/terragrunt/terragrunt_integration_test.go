@@ -3,7 +3,6 @@
 package terragrunt_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -34,8 +33,7 @@ func TestVersionsReadThePinnedTools(t *testing.T) {
 	if err != nil || tg.String() != "1.1.6" {
 		t.Fatalf("TerragruntVersion() = %s, %v, want mise.toml's 1.1.6", tg, err)
 	}
-	var log bytes.Buffer
-	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Log: &log})
+	got, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
 
 	if err != nil || len(got) != len(units) {
 		t.Fatalf("ToolVersions() = %v, %v, want each of %d units'", got, err, len(units))
@@ -46,21 +44,20 @@ func TestVersionsReadThePinnedTools(t *testing.T) {
 		}
 	}
 	d.sample(t, "version/terragrunt.stdout", c.Runner.(*recording).output(t, "--version").Stdout)
-	d.sample(t, "version/tools.log", log.Bytes())
+	d.sample(t, "version/tools.log", c.Runner.(*recording).streamedOutput())
 }
 
 func TestVersionsRefuseAToolTerragruntCantFind(t *testing.T) {
 	d := newDemo(t, "fresh")
 	c := d.client("TG_TF_PATH=terrace-no-such-tofu")
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production/platform")})
-	var log bytes.Buffer
 
-	_, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Log: &log})
+	_, err := c.ToolVersions(t.Context(), terragrunt.RunInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
 
 	if kind, _ := errkind.Of(err); kind != errkind.KindVersion || !errors.Is(err, terragrunt.ErrToolNotFound) {
 		t.Fatalf("ToolVersions() with no tool = %v, want ErrToolNotFound, a refusal of kind version", err)
 	}
-	d.sample(t, "version/tool-not-found.log", log.Bytes())
+	d.sample(t, "version/tool-not-found.log", c.Runner.(*recording).streamedOutput())
 }
 
 // writeScratch writes units at scratch/<name> in d, each config as hcl
@@ -220,7 +217,7 @@ func TestARunReportsTheUnitsExcludeBlocksLeaveOut(t *testing.T) {
 	}
 	for _, verb := range []config.Verb{config.VerbPlan, config.VerbApply} {
 		t.Run(string(verb), func(t *testing.T) {
-			in := terragrunt.RunInput{Root: d.root, Units: found, Dir: physicalTempDir(t)}
+			in := terragrunt.RunInput{Root: d.root, Units: found, Dir: physicalTempDir(t), LogFile: logFile(t)}
 			run := c.Plan
 			if verb == config.VerbApply {
 				run = func(ctx context.Context, p terragrunt.PlanInput) (terragrunt.Outcome, error) {
@@ -350,7 +347,7 @@ func TestDiscoverLeavesOutTheCheckoutsInsideTheEstate(t *testing.T) {
 			if !slices.Equal(unitPaths(got), unitPaths(before)) {
 				t.Fatalf("Discover(.) with %s inside = %v, want the estate's own %v", tt.name, unitPaths(got), unitPaths(before))
 			}
-			plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: got, Dir: physicalTempDir(t)})
+			plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: got, Dir: physicalTempDir(t), LogFile: logFile(t)})
 			if err != nil || len(plan.Results) != len(got) {
 				t.Errorf("Plan(.) with %s inside = %d results, %v, want the estate's %d", tt.name, len(plan.Results), err, len(got))
 			}
@@ -542,11 +539,11 @@ func TestPlanSavesEachUnitsPlanInItsOwnFolder(t *testing.T) {
 	target := mustPath(t, "acme-prod/production")
 	found := d.discover(t, c, terragrunt.DiscoverInput{Target: target})
 	runDir := physicalTempDir(t)
-	var log bytes.Buffer
+	log := logFile(t)
 	events := &eventLog{}
 
 	got, err := c.Plan(t.Context(), terragrunt.PlanInput{
-		Root: d.root, Units: found, Dir: runDir, Events: events.add, Log: &log})
+		Root: d.root, Units: found, Dir: runDir, Events: events.add, LogFile: log})
 
 	if err != nil {
 		t.Fatalf("Plan(%s) error = %v", target, err)
@@ -576,7 +573,7 @@ func TestPlanSavesEachUnitsPlanInItsOwnFolder(t *testing.T) {
 	if !slices.ContainsFunc(events.events, func(e terragrunt.Event) bool { return e.Kind == terragrunt.EventOutput && !e.Unit.IsZero() }) {
 		t.Errorf("Plan(%s) streamed no output naming its unit", target)
 	}
-	d.sample(t, "plan/production.log", log.Bytes(), runDir, sampleRun)
+	d.sample(t, "plan/production.log", logged(t, log), runDir, sampleRun)
 	d.sample(t, "render/etl.json", c.Runner.(*recording).output(t, "render", "--json", "--non-interactive", "--no-color",
 		"--experiment", "optional-dependency-outputs", "--no-dependency-outputs").Stdout)
 	report, err := os.ReadFile(filepath.Join(runDir, "report.json"))
@@ -605,7 +602,7 @@ func TestPlanWithDepsKeepsEveryPlanInsideItsFolder(t *testing.T) {
 	})
 	runDir := physicalTempDir(t)
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: runDir})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: runDir, LogFile: logFile(t)})
 
 	if err != nil {
 		t.Fatalf("Plan(database with its dependencies) error = %v", err)
@@ -624,17 +621,17 @@ func TestApplyFromSavedPlansReportsAFailureAndWhatItStopped(t *testing.T) {
 	c := d.client("TERRACE_DEMO_FAIL=1")
 	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production")})
 	planDir := physicalTempDir(t)
-	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: planDir})
+	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: planDir, LogFile: logFile(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	etl := mustPath(t, "acme-prod/production/data/eu-west-1/etl")
 	round1 := slices.DeleteFunc(slices.Clone(found), func(u terragrunt.Unit) bool { return u.Path == etl })
 	runDir := physicalTempDir(t)
-	var log bytes.Buffer
+	log := logFile(t)
 
 	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
-		Root: d.root, Units: round1, Dir: runDir, Log: &log,
+		Root: d.root, Units: round1, Dir: runDir, LogFile: log,
 		Verb:  config.VerbApply,
 		Plans: plan.PlanDir,
 	})
@@ -658,7 +655,7 @@ func TestApplyFromSavedPlansReportsAFailureAndWhatItStopped(t *testing.T) {
 	if _, ok := byUnit[etl]; ok {
 		t.Errorf("Apply() ran %s, which the apply left out", etl)
 	}
-	d.sample(t, "apply/production-fail.log", log.Bytes(), runDir, sampleRun, planDir, samplePlanRun)
+	d.sample(t, "apply/production-fail.log", logged(t, log), runDir, sampleRun, planDir, samplePlanRun)
 	report, err := os.ReadFile(filepath.Join(runDir, "report.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -686,10 +683,10 @@ func TestApplyInterruptedReadsTheUnitItStoppedWaitingForAsUnknown(t *testing.T) 
 		}
 	}
 	runDir := physicalTempDir(t)
-	var log bytes.Buffer
+	log := logFile(t)
 
 	got, err := c.Apply(ctx, terragrunt.ApplyInput{
-		Root: d.root, Units: units, Dir: runDir, Events: interrupt, Log: &log, Verb: config.VerbApply})
+		Root: d.root, Units: units, Dir: runDir, Events: interrupt, LogFile: log, Verb: config.VerbApply})
 
 	if !got.Signalled || !errors.Is(err, context.Canceled) {
 		t.Fatalf("Apply(interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
@@ -705,7 +702,7 @@ func TestApplyInterruptedReadsTheUnitItStoppedWaitingForAsUnknown(t *testing.T) 
 			t.Errorf("Apply(interrupted) read %s %s, cause %q, want %s", r.Unit, r.Status, r.Cause, want[r.Unit])
 		}
 	}
-	d.sample(t, "apply/cancelled.log", log.Bytes(), runDir, sampleRun)
+	d.sample(t, "apply/cancelled.log", logged(t, log), runDir, sampleRun)
 	report, err := os.ReadFile(filepath.Join(runDir, "report.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -738,7 +735,7 @@ func applyScratch(t *testing.T, d demo, c terragrunt.Client, hcl, modules map[st
 		writeFile(t, filepath.Join(d.root, "scratch", name, "main.tf"), module)
 	}
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
-	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply}); err != nil {
+	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply, LogFile: logFile(t)}); err != nil {
 		t.Fatal(err)
 	}
 	return units
@@ -749,6 +746,20 @@ func applyScratch(t *testing.T, d demo, c terragrunt.Client, hcl, modules map[st
 func destroyRunning(command string) string {
 	return "resource \"terraform_data\" \"x\" {\n  input = \"x\"\n  provisioner \"local-exec\" {\n    when    = destroy\n    command = \"" + command +
 		"\"\n  }\n}\n\noutput \"o\" {\n  value = \"v\"\n}\n"
+}
+
+// heldInit is a unit's terraform_binary, written in d's world: OpenTofu,
+// but for its init, which says it's held and waits until release is made
+// before OpenTofu runs it. Terragrunt runs it only where TG_TF_PATH is
+// unset, which outranks a unit's terraform_binary.
+func heldInit(t *testing.T, d demo, release string) string {
+	t.Helper()
+	path := filepath.Join(d.world, "held-tofu")
+	writeFile(t, path, "#!/bin/sh\nif [ \"$1\" = init ]; then\n  echo \"OpenTofu's init held\"\n  while [ ! -e \""+release+"\" ]; do sleep 0.01; done\nfi\nexec tofu \"$@\"\n")
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return "terraform_binary = \"" + path + "\"\n"
 }
 
 // hookOn is a unit's terraform block running command before Terragrunt
@@ -773,12 +784,12 @@ func (d demo) sampleReport(t *testing.T, name, runDir string, swaps ...string) {
 func (d demo) applySampled(ctx context.Context, t *testing.T, c terragrunt.Client, in terragrunt.ApplyInput, name string) (map[unit.Path]terragrunt.Result, terragrunt.Outcome, error) {
 	t.Helper()
 	runDir := physicalTempDir(t)
-	var log bytes.Buffer
-	in.Root, in.Dir, in.Log = d.root, runDir, &log
+	log := logFile(t)
+	in.Root, in.Dir, in.LogFile = d.root, runDir, log
 
 	got, err := c.Apply(ctx, in)
 
-	d.sample(t, name+".log", log.Bytes(), runDir, sampleRun)
+	d.sample(t, name+".log", logged(t, log), runDir, sampleRun)
 	d.sampleReport(t, name+".report.json", runDir, runDir, sampleRun)
 	return resultsByUnit(got.Results), got, err
 }
@@ -960,14 +971,19 @@ func TestDestroyInterruptedCancelsAUnitQueuedBehindAnother(t *testing.T) {
 	wantRead(t, results, map[string]reading{"p": {"unknown", ""}, "q": {"cancelled", ""}, "base": {"cancelled", ""}})
 }
 
-// Interrupted as a destroy's unit runs OpenTofu's init, Terragrunt reports
-// it an early exit, saying nothing of the cancel: OpenTofu never ran its
-// destroy, so it reads cancelled, and so do its dependencies, which waited
-// on it.
+// Interrupted as a destroy's unit runs OpenTofu's init, Terragrunt lets the
+// init finish but starts no destroy, and reports the unit an early exit,
+// saying nothing of the cancel: OpenTofu never ran its destroy, so it reads
+// cancelled, and so do its dependencies, which waited on it. The unit's
+// init is held until Terragrunt has the interrupt, so it lands in the init
+// however long terrace takes to see the init begin.
 func TestDestroyInterruptedInInitCancelsTheUnit(t *testing.T) {
 	d := newDemo(t, "fresh")
+	d.env = slices.DeleteFunc(d.env, func(v string) bool { return strings.HasPrefix(v, "TG_TF_PATH=") })
 	c := d.client()
 	units := applyScratch(t, d, c, map[string]string{"base": "", "vpc": dependencyOn("base"), "app": dependencyOn("vpc")}, nil)
+	release := filepath.Join(d.world, "release")
+	writeFile(t, filepath.Join(d.root, "scratch", "app", "terragrunt.hcl"), dependencyOn("vpc")+heldInit(t, d, release))
 	if err := os.RemoveAll(filepath.Join(d.root, "scratch", "app", ".terragrunt-cache")); err != nil {
 		t.Fatal(err)
 	}
@@ -975,8 +991,13 @@ func TestDestroyInterruptedInInitCancelsTheUnit(t *testing.T) {
 	defer cancel()
 	app := mustPath(t, "scratch/app")
 	interrupt := func(e terragrunt.Event) {
-		if e.Unit == app && e.Command == "init" {
+		switch {
+		case e.Unit == app && e.Command == "init":
 			cancel()
+		case strings.Contains(e.Text, "Interrupt signal received"):
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Error(err)
+			}
 		}
 	}
 
@@ -1067,20 +1088,29 @@ func TestApplyWhoseHookPanicsReadsTheUnitFailed(t *testing.T) {
 
 // A hook that fails by itself as the run is interrupted, its after hook
 // run on the error stopped by the interrupt, failed: Terragrunt logs the
-// failure first, and the cancel of the after hook follows from it.
+// failure first, and the cancel of the after hook follows from it. The
+// hook says it's running before the interrupt, and fails only once
+// Terragrunt has the interrupt, so the interrupt always lands while it
+// runs.
 func TestApplyInterruptedAsAHookFailsReadsTheUnitFailed(t *testing.T) {
 	d := newDemo(t, "fresh")
-	hooks := "terraform {\n  before_hook \"pre\" {\n    commands = [\"apply\"]\n    execute  = [\"sh\", \"-c\", \"sleep 3; echo 'policy check failed' >&2; exit 1\"]\n  }\n" +
+	release := filepath.Join(d.world, "release")
+	pre := "echo 'the pre hook is running'; while [ ! -e '" + release + "' ]; do sleep 0.01; done; echo 'policy check failed' >&2; exit 1"
+	hooks := "terraform {\n  before_hook \"pre\" {\n    commands = [\"apply\"]\n    execute  = [\"sh\", \"-c\", \"" + pre + "\"]\n  }\n" +
 		"  after_hook \"post\" {\n    commands     = [\"apply\"]\n    execute      = [\"sh\", \"-c\", \"true\"]\n    run_on_error = true\n  }\n}\n"
 	writeScratch(t, d, map[string]string{"app": hooks, "after": dependencyOn("app")})
 	c := d.client()
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	app := mustPath(t, "scratch/app")
 	interrupt := func(e terragrunt.Event) {
-		if e.Unit == app && strings.Contains(e.Text, "Executing hook: pre") {
+		switch {
+		case strings.Contains(e.Text, "the pre hook is running"):
 			cancel()
+		case strings.Contains(e.Text, "Interrupt signal received"):
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Error(err)
+			}
 		}
 	}
 
@@ -1186,9 +1216,9 @@ func TestDestroyInterruptedAsAUnitDestroysReadsItUnknown(t *testing.T) {
 		}
 	}
 	runDir := physicalTempDir(t)
-	var log bytes.Buffer
+	log := logFile(t)
 
-	got, err := c.Apply(ctx, terragrunt.ApplyInput{Root: d.root, Units: units, Dir: runDir, Events: interrupt, Log: &log, Verb: config.VerbDestroy})
+	got, err := c.Apply(ctx, terragrunt.ApplyInput{Root: d.root, Units: units, Dir: runDir, Events: interrupt, LogFile: log, Verb: config.VerbDestroy})
 
 	if !got.Signalled || !errors.Is(err, context.Canceled) {
 		t.Fatalf("Apply(destroy, interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
@@ -1203,7 +1233,7 @@ func TestDestroyInterruptedAsAUnitDestroysReadsItUnknown(t *testing.T) {
 			t.Errorf("Apply(destroy, interrupted) read %s %s, want %s", r.Unit, r.Status, want[r.Unit])
 		}
 	}
-	d.sample(t, "destroy/interrupted.log", log.Bytes(), runDir, sampleRun)
+	d.sample(t, "destroy/interrupted.log", logged(t, log), runDir, sampleRun)
 	d.sampleReport(t, "destroy/interrupted.report.json", runDir, runDir, sampleRun)
 }
 
@@ -1216,9 +1246,9 @@ func TestPlanOfADestroyReadsTheUnitItRanThatFailed(t *testing.T) {
 	units := applyDownChain(t, d, c, "true")
 	writeFile(t, filepath.Join(d.root, "scratch", "app", "broken.tf"), "output \"z\" {\n  value = file(\"/no/such/file\")\n}\n")
 	runDir := physicalTempDir(t)
-	var log bytes.Buffer
+	log := logFile(t)
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: runDir, Log: &log, Destroy: true})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: runDir, LogFile: log, Destroy: true})
 
 	app := mustPath(t, "scratch/app")
 	for _, r := range got.Results {
@@ -1233,7 +1263,7 @@ func TestPlanOfADestroyReadsTheUnitItRanThatFailed(t *testing.T) {
 	if err != nil || len(got.Plans) != 0 {
 		t.Errorf("Plan(destroy) = %d plans, %v, want none, and no error", len(got.Plans), err)
 	}
-	d.sample(t, "plan/destroy-failed.log", log.Bytes(), runDir, sampleRun)
+	d.sample(t, "plan/destroy-failed.log", logged(t, log), runDir, sampleRun)
 	d.sampleReport(t, "plan/destroy-failed.report.json", runDir, runDir, sampleRun)
 }
 
@@ -1256,7 +1286,7 @@ func TestPlanReadsARetryOfAUnit(t *testing.T) {
 		}
 	}
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Events: events})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Events: events, LogFile: logFile(t)})
 
 	if err != nil || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusFailed {
 		t.Errorf("Plan(retried) = %+v, %v, want %s failed, and no error", got.Results, err, u)
@@ -1273,16 +1303,16 @@ func TestApplyOfAStalePlanSaysSo(t *testing.T) {
 	writeScratch(t, d, map[string]string{"u": ""})
 	c := d.client()
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/u")})
-	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
+	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), LogFile: logFile(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply}); err != nil {
+	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply, LogFile: logFile(t)}); err != nil {
 		t.Fatal(err)
 	}
 
 	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
-		Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply, Plans: plan.PlanDir})
+		Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply, Plans: plan.PlanDir, LogFile: logFile(t)})
 
 	if err != nil || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusFailed || !got.Results[0].Stale {
 		t.Errorf("Apply(a stale plan) = %+v, %v, want the unit failed, its plan stale", got.Results, err)
@@ -1300,7 +1330,7 @@ func TestRunNeverGetsAnInputFromTheEnvironment(t *testing.T) {
 	c := d.client("TF_VAR_account_id=444455556666")
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/u")})
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), LogFile: logFile(t)})
 
 	if err != nil || len(got.Plans) != 1 || !slices.Contains(got.Removed, "TF_VAR_account_id") {
 		t.Fatalf("Plan() = %d plans, removing %q, %v, want its plan, TF_VAR_account_id removed", len(got.Plans), got.Removed, err)
@@ -1365,16 +1395,16 @@ func TestPlanOfABrokenConfigIsAnErrorSayingWhatTerragruntSaid(t *testing.T) {
 	broken := writeBroken(t, d)
 	c := d.client()
 	runDir := physicalTempDir(t)
-	var log bytes.Buffer
+	log := logFile(t)
 
 	got, err := c.Plan(t.Context(), terragrunt.PlanInput{
-		Root: d.root, Units: []terragrunt.Unit{{Path: broken}}, Dir: runDir, Log: &log})
+		Root: d.root, Units: []terragrunt.Unit{{Path: broken}}, Dir: runDir, LogFile: log})
 
 	e, ok := errors.AsType[*terragrunt.Error](err)
 	if !ok || e.Said == "" || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusNotRun || len(got.Plans) != 0 {
 		t.Fatalf("Plan(a broken config) = %v, %v, want %s not run, no plan, and an error saying what Terragrunt said", got.Results, err, broken)
 	}
-	d.sample(t, "plan/broken.log", log.Bytes(), runDir, sampleRun)
+	d.sample(t, "plan/broken.log", logged(t, log), runDir, sampleRun)
 	report, err := os.ReadFile(filepath.Join(runDir, "report.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -1394,7 +1424,7 @@ func TestPlanReadsAnIgnoredErrorAsItsOwnResult(t *testing.T) {
 	found := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch/ignored")})
 	runDir := physicalTempDir(t)
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: runDir})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: runDir, LogFile: logFile(t)})
 
 	if err != nil || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusErrorIgnored || got.Results[0].Cause != "everything" {
 		t.Fatalf("Plan(an ignored error) = %+v, %v, want its error ignored by the rule everything", got.Results, err)
@@ -1422,7 +1452,7 @@ func TestPlanLeavesNoPlanOfAUnitWhoseHookFailedIgnored(t *testing.T) {
 	hooked := mustPath(t, "scratch/hooked")
 	found := d.discover(t, c, terragrunt.DiscoverInput{Target: hooked})
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: physicalTempDir(t)})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: physicalTempDir(t), LogFile: logFile(t)})
 
 	if err != nil || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusErrorIgnored || len(got.Plans) != 0 {
 		t.Fatalf("Plan(a failed hook ignored) = %+v, plans %v, %v, want its error ignored and no plan", got.Results, got.Plans, err)
@@ -1443,19 +1473,19 @@ func TestDestroyFromAReviewedPlanRunsTheUnitsItReviewed(t *testing.T) {
 	writeScratch(t, d, map[string]string{"a": "", "unplanned": "exclude {\n  if      = true\n  actions = [\"plan\"]\n}\n"})
 	c := d.client()
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
-	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply}); err != nil {
+	if _, err := c.Apply(t.Context(), terragrunt.ApplyInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbApply, LogFile: logFile(t)}); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Destroy: true})
+	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Destroy: true, LogFile: logFile(t)})
 	a, unplanned := mustPath(t, "scratch/a"), mustPath(t, "scratch/unplanned")
 	if _, ok := plan.Plans[a]; err != nil || len(plan.Plans) != 1 || !ok {
 		t.Fatalf("Plan(destroy of scratch) = %v, %v, want a's plan alone", plan.Plans, err)
 	}
 
 	_, refused := c.Apply(t.Context(), terragrunt.ApplyInput{
-		Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbDestroy, Plans: plan.PlanDir})
+		Root: d.root, Units: units, Dir: physicalTempDir(t), Verb: config.VerbDestroy, Plans: plan.PlanDir, LogFile: logFile(t)})
 	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
-		Root: d.root, Units: []terragrunt.Unit{{Path: a}}, Dir: physicalTempDir(t), Verb: config.VerbDestroy, Plans: plan.PlanDir})
+		Root: d.root, Units: []terragrunt.Unit{{Path: a}}, Dir: physicalTempDir(t), Verb: config.VerbDestroy, Plans: plan.PlanDir, LogFile: logFile(t)})
 
 	if e, ok := errors.AsType[*terragrunt.UnreviewedError](refused); !ok || !slices.Equal(e.Units, []unit.Path{unplanned}) {
 		t.Errorf("Apply(destroy of scratch) = %v, want an UnreviewedError of %s", refused, unplanned)
@@ -1479,7 +1509,7 @@ func TestPlanReadsNoMocksFromADependencyWhoseOutputsAreSkipped(t *testing.T) {
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
 	events := &eventLog{}
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Events: events.add})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Events: events.add, LogFile: logFile(t)})
 
 	a, reads, skips := mustPath(t, "scratch/a"), mustPath(t, "scratch/reads"), mustPath(t, "scratch/skips")
 	if err != nil {
@@ -1518,9 +1548,9 @@ func TestPlanKeepsTerragruntsErrorAboutAUnitAsItsDiagnostic(t *testing.T) {
 	b := mustPath(t, "scratch/b")
 	found := d.discover(t, c, terragrunt.DiscoverInput{Target: b})
 	runDir := physicalTempDir(t)
-	var log bytes.Buffer
+	log := logFile(t)
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: runDir, Log: &log})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: found, Dir: runDir, LogFile: log})
 
 	if len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusFailed || len(got.Results[0].Diagnostic) == 0 {
 		t.Fatalf("Plan(%s with a dependency of no outputs) = %+v, %v, want it failed with Terragrunt's error", b, got.Results, err)
@@ -1532,7 +1562,7 @@ func TestPlanKeepsTerragruntsErrorAboutAUnitAsItsDiagnostic(t *testing.T) {
 	if !strings.Contains(r.Cause, "detected no outputs") {
 		t.Errorf("Plan(%s) cause = %q, want Terragrunt's saying its dependency has no outputs", b, r.Cause)
 	}
-	d.sample(t, "plan/no-outputs.log", log.Bytes(), runDir, sampleRun)
+	d.sample(t, "plan/no-outputs.log", logged(t, log), runDir, sampleRun)
 	report, err := os.ReadFile(filepath.Join(runDir, "report.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -1549,7 +1579,7 @@ func TestDestroyPlansItsSummaryThenDestroysDependentsFirst(t *testing.T) {
 	database, service := mustPath(t, "acme-staging/staging/api/eu-west-1/database"), mustPath(t, "acme-staging/staging/api/eu-west-1/service")
 	units := []terragrunt.Unit{{Path: database}, {Path: service}}
 
-	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Destroy: true})
+	plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), Destroy: true, LogFile: logFile(t)})
 	if err != nil || len(plan.Plans) != len(units) {
 		t.Fatalf("Plan(destroy) = %v, %v, want a plan of each unit", plan.Plans, err)
 	}
@@ -1566,7 +1596,7 @@ func TestDestroyPlansItsSummaryThenDestroysDependentsFirst(t *testing.T) {
 
 	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
 		Root: d.root, Units: units, Dir: physicalTempDir(t), Events: events.add,
-		Verb: config.VerbDestroy, Plans: plan.PlanDir,
+		Verb: config.VerbDestroy, Plans: plan.PlanDir, LogFile: logFile(t),
 	})
 
 	if err != nil || len(got.Results) != len(units) {
@@ -1614,7 +1644,7 @@ func TestPlanReadsTheRootsOwnUnit(t *testing.T) {
 	c := d.client()
 	units := []terragrunt.Unit{{Path: unit.Root()}, {Path: other}}
 
-	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t)})
+	got, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: units, Dir: physicalTempDir(t), LogFile: logFile(t)})
 
 	if err != nil || len(got.Results) != 2 {
 		t.Fatalf("Plan(the root's unit and %s) = %v, %v, want each one's result", other, got.Results, err)
@@ -1653,7 +1683,7 @@ func TestApplyWithNoPlanPhaseApplies(t *testing.T) {
 
 	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
 		Root: d.root, Units: found, Dir: physicalTempDir(t),
-		Verb: config.VerbApply,
+		Verb: config.VerbApply, LogFile: logFile(t),
 	})
 
 	if err != nil || len(got.Results) != 1 || got.Results[0].Status != terragrunt.StatusSucceeded {
@@ -1679,7 +1709,7 @@ func TestPlanCancelledKeepsTerragruntsReportAndIsSignalled(t *testing.T) {
 	}
 
 	got, err := c.Plan(ctx, terragrunt.PlanInput{
-		Root: d.root, Units: found, Dir: physicalTempDir(t), Events: cancelOnHold})
+		Root: d.root, Units: found, Dir: physicalTempDir(t), Events: cancelOnHold, LogFile: logFile(t)})
 
 	if !got.Signalled || !errors.Is(err, context.Canceled) {
 		t.Errorf("Plan(held, then cancelled) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
