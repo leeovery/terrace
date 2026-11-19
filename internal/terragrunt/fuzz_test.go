@@ -47,7 +47,7 @@ func seedSample(f *testing.F, name string) []byte {
 func FuzzLogLine(f *testing.F) {
 	for _, name := range []string{"plan/production.log", "apply/production-fail.log", "plan/broken.log", "plan/no-outputs.log",
 		"destroy/failed.log", "destroy/interrupted.log", "plan/destroy-failed.log", "destroy/before-opentofu.log", "destroy/hook-interrupted.log",
-		"apply/queued-interrupted.log"} {
+		"apply/queued-interrupted.log", "destroy/queued-interrupted.log", "destroy/config-failed.log"} {
 		for line := range strings.Lines(string(seedSample(f, name))) {
 			f.Add(strings.TrimSuffix(line, "\n"))
 		}

@@ -930,6 +930,86 @@ func TestApplyInterruptedCancelsAUnitQueuedBehindAnother(t *testing.T) {
 	wantRead(t, results, map[string]reading{"a": {"unknown", ""}, "b": {"cancelled", ""}, "x": {"cancelled", ""}})
 }
 
+// Interrupted with a destroy's unit queued behind the run's parallelism,
+// Terragrunt reports it an early exit, logging nothing of it: OpenTofu
+// never ran its destroy, so it reads cancelled, beside the unit it stopped
+// waiting for, which reads unknown, and their dependency, which waited on
+// both, cancelled.
+func TestDestroyInterruptedCancelsAUnitQueuedBehindAnother(t *testing.T) {
+	d := newDemo(t, "fresh")
+	c := d.client()
+	units := applyScratch(t, d, c, map[string]string{"base": "", "p": dependencyOn("base"), "q": dependencyOn("base")},
+		map[string]string{"p": destroyRunning("sleep 3"), "q": destroyRunning("sleep 3")})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	p := mustPath(t, "scratch/p")
+	interrupt := func(e terragrunt.Event) {
+		if e.Unit == p && e.Command == "destroy" && strings.Contains(e.Text, "Destroying...") {
+			cancel()
+		}
+	}
+	in := terragrunt.ApplyInput{Units: units, Events: interrupt, Parallelism: 1, Verb: config.VerbDestroy}
+
+	results, got, err := d.applySampled(ctx, t, c, in, "destroy/queued-interrupted")
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) {
+		t.Errorf("Apply(destroy, interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+	}
+	wantRead(t, results, map[string]reading{"p": {"unknown", ""}, "q": {"cancelled", ""}, "base": {"cancelled", ""}})
+}
+
+// Interrupted as a destroy's unit runs OpenTofu's init, Terragrunt reports
+// it an early exit, saying nothing of the cancel: OpenTofu never ran its
+// destroy, so it reads cancelled, and so do its dependencies, which waited
+// on it.
+func TestDestroyInterruptedInInitCancelsTheUnit(t *testing.T) {
+	d := newDemo(t, "fresh")
+	c := d.client()
+	units := applyScratch(t, d, c, map[string]string{"base": "", "vpc": dependencyOn("base"), "app": dependencyOn("vpc")}, nil)
+	if err := os.RemoveAll(filepath.Join(d.root, "scratch", "app", ".terragrunt-cache")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	app := mustPath(t, "scratch/app")
+	interrupt := func(e terragrunt.Event) {
+		if e.Unit == app && e.Command == "init" {
+			cancel()
+		}
+	}
+
+	results, got, err := d.applySampled(ctx, t, c, terragrunt.ApplyInput{Units: units, Events: interrupt, Verb: config.VerbDestroy}, "destroy/init-interrupted")
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) {
+		t.Errorf("Apply(destroy, interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+	}
+	wantRead(t, results, map[string]reading{"app": {"cancelled", ""}, "vpc": {"cancelled", ""}, "base": {"cancelled", ""}})
+}
+
+// A destroy's unit that fails reading a dependency's outputs, before
+// OpenTofu runs, has no words of its own: Terragrunt says why only in its
+// failure of the whole run. The unit reads failed, its diagnostic the
+// entries of that failure naming its folder, and the outcome keeps
+// Terragrunt's words of the run.
+func TestDestroyReadsAFailureOnlyTheRunsWordsSay(t *testing.T) {
+	d := newDemo(t, "fresh")
+	c := d.client()
+	units := applyScratch(t, d, c, map[string]string{"base": "", "vpc": dependencyOn("base"), "app": "dependency \"vpc\" {\n  config_path = \"../vpc\"\n}\n"}, nil)
+	if err := os.RemoveAll(filepath.Join(d.root, "scratch", "vpc", ".terragrunt-cache")); err != nil {
+		t.Fatal(err)
+	}
+
+	results, got, err := d.applySampled(t.Context(), t, c, terragrunt.ApplyInput{Units: units, Verb: config.VerbDestroy}, "destroy/config-failed")
+
+	if err != nil || !strings.HasPrefix(got.Said, "Run failed: ") {
+		t.Errorf("Apply(destroy) = %v, saying %q, want no error, and Terragrunt's failure of the run", err, got.Said)
+	}
+	wantRead(t, results, map[string]reading{"app": {"failed", ""}, "vpc": {"early exit", "app"}, "base": {"early exit", "vpc"}})
+	if r := results[mustPath(t, "scratch/app")]; !slices.ContainsFunc(r.Diagnostic, func(l string) bool { return strings.Contains(l, "detected no outputs") }) {
+		t.Errorf("Apply(destroy) read app's diagnostic %q, want Terragrunt's words of its dependency's outputs", r.Diagnostic)
+	}
+}
+
 // A destroy runs dependents first, and Terragrunt reports the unit it ran
 // and failed as an early exit, naming one of its dependencies: it failed,
 // in OpenTofu's words, and each of its dependencies, which waited on it,

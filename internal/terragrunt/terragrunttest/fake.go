@@ -52,8 +52,10 @@ type Run struct {
 	// Err is the run's error as the runner gives it: nil for an exit 0,
 	// a *runner.ExitError for another status, of -1 where a signal ended
 	// it. It's read into the run's own error as the real run's is
-	// (terragrunt.Ended.Failure), with Events' text saying whether
-	// Terragrunt crashed, and their errors of no unit what it said.
+	// (terragrunt.Ended.Failure), with Events saying whether Terragrunt
+	// crashed (terragrunt.CrashSigns), its run always writing a report,
+	// and their errors of no unit what it said, kept as the Outcome's
+	// Said. A run that never started wrote no report.
 	Err error
 }
 
@@ -301,7 +303,8 @@ func (f *Fake) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Ou
 		return terragrunt.Outcome{}, fmt.Errorf("terragrunttest: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return terragrunt.Outcome{Results: notRun(in.Units), Signalled: true}, fmt.Errorf("plan: %w", err)
+		o := terragrunt.Outcome{Results: notRun(in.Units), Signalled: true, PlanDir: planDir, Plans: map[unit.Path]terragrunt.SavedPlan{}}
+		return o, fmt.Errorf("plan: %w", err)
 	}
 	r, err := f.next(&f.plans, in.RunInput, func() { f.calls, f.planned = append(f.calls, CallPlan), append(f.planned, in) })
 	if err != nil {
@@ -462,38 +465,44 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		}
 	}
 	signalled := ctx.Err() != nil
-	ended := terragrunt.Ended{Dir: in.Root, Said: said(r.Events), RunErr: r.Err, Crashed: slices.ContainsFunc(r.Events, func(e terragrunt.Event) bool {
-		return e.Kind == terragrunt.EventText && terragrunt.SaysCrashed(e.Text)
-	})}
+	failures, text := saidOf(r.Events)
+	var crash terragrunt.CrashSigns
+	for _, e := range r.Events {
+		crash.See(e)
+	}
+	ended := terragrunt.Ended{Dir: in.Root, Said: failures, RunErr: r.Err, Crashed: crash.Crashed(nil)}
+	if failures == "" {
+		ended.Said = text
+	}
 	started := !errors.Is(r.Err, runner.ErrNotStarted)
 	f.mu.Lock()
 	results, unreported := resultsOf(r, in.Units, func(u unit.Path) bool { return f.excludedFrom(command, u) }, started && (signalled || r.Left || !ended.ByItself()))
 	removed := terragrunt.CleanEnvironment(f.environ, in.Profile).Removed
 	f.mu.Unlock()
-	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, LogErr: r.LogErr}
+	if !started {
+		unreported = fmt.Errorf("%s: %w", in.Dir, terragrunt.ErrNoReport)
+	}
+	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, LogErr: r.LogErr, Said: failures}
 	if signalled {
 		return o, fmt.Errorf("%s: %w", command, ctx.Err())
 	}
 	return o, ended.Failure(results, unreported)
 }
 
-// said is what Terragrunt said of a run in events, as the real run reads
-// it: its error lines of no unit, or where there are none, its lines that
-// aren't the log's JSON.
-func said(events []terragrunt.Event) string {
-	var failures, text []string
+// saidOf is what Terragrunt said of a run in events, as the real run reads
+// it: its error lines of no unit, and its lines that aren't the log's
+// JSON.
+func saidOf(events []terragrunt.Event) (failures, text string) {
+	var failed, other []string
 	for _, e := range events {
 		switch {
 		case e.Kind == terragrunt.EventLog && e.Level == terragrunt.LevelError && e.Unit.IsZero():
-			failures = append(failures, e.Text)
+			failed = append(failed, e.Text)
 		case e.Kind == terragrunt.EventText:
-			text = append(text, e.Text)
+			other = append(other, e.Text)
 		}
 	}
-	if len(failures) == 0 {
-		return strings.Join(text, "\n")
-	}
-	return strings.Join(failures, "\n")
+	return strings.Join(failed, "\n"), strings.Join(other, "\n")
 }
 
 // notRun are units' results of a run that ran none of them.

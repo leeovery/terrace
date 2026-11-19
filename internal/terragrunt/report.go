@@ -34,8 +34,9 @@ const (
 	StatusNotRun Status = "not run"
 	// StatusUnknown is a unit that may have run, which Terragrunt can't
 	// say how ended: one a run that didn't end cleanly gives no row for,
-	// or one an interrupted run stopped once its OpenTofu ran the run's
-	// command, which may have applied in the time Terragrunt gives it.
+	// one whose row gives no result, or one an interrupted run stopped
+	// once its OpenTofu ran the run's command, which may have applied in
+	// the time Terragrunt gives it.
 	StatusUnknown Status = "unknown"
 	// StatusCancelled is a unit an interrupted run stopped before it
 	// could change anything: one Terragrunt stopped before its OpenTofu
@@ -137,7 +138,8 @@ func readReport(data []byte, root string, units []Unit) ([]Result, error) {
 }
 
 // result is row's result for u: a success with an ignored error is
-// StatusErrorIgnored.
+// StatusErrorIgnored, and a row that gives no result StatusUnknown, as
+// the unit may have run.
 func (row reportRow) result(u unit.Path) Result {
 	r := Result{Unit: u, Status: row.Result, Started: row.Started, Ended: row.Ended}
 	if row.Reason != nil {
@@ -146,8 +148,11 @@ func (row reportRow) result(u unit.Path) Result {
 	if row.Cause != nil {
 		r.Cause = *row.Cause
 	}
-	if r.Status == StatusSucceeded && r.Reason == ReasonErrorIgnored {
+	switch {
+	case r.Status == StatusSucceeded && r.Reason == ReasonErrorIgnored:
 		r.Status = StatusErrorIgnored
+	case r.Status == "":
+		r.Status = StatusUnknown
 	}
 	return r
 }

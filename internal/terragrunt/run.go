@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,6 +111,10 @@ type Outcome struct {
 	// LogErr is the first error the run's Log gave: the log is short of
 	// what Terragrunt wrote, though the run went on whole.
 	LogErr error
+	// Said is what Terragrunt's own error lines said of the run as a
+	// whole, in its words, whatever the run's error: its failure of the
+	// run, which may say why a unit failed where nothing else does.
+	Said string
 }
 
 // reportFile is the name of a run's report in its Dir.
@@ -366,12 +371,12 @@ func (a runArgs) order(units []Unit) order {
 // reads its report. A run whose context ended, before it starts or as it
 // runs, is signalled, its error the context's. A unit a run that didn't
 // end cleanly gives no row for may have run, so reads StatusUnknown. In a
-// signalled run, one Terragrunt reports failed for the interrupt alone
-// reads StatusUnknown where its OpenTofu ran the run's command, else
-// StatusCancelled, as do those that waited on it. A down run's report
-// gives the unit it ran and failed as an early exit, which reads failed.
-// A run Terragrunt fails is an error where no unit's failure accounts for
-// it.
+// signalled run, a failed unit reads failed only where its own words give
+// a reason other than the interrupt, else StatusUnknown where its OpenTofu
+// ran the run's command, else StatusCancelled, as do those that waited on
+// it. A down run's report gives the unit it ran and failed as an early
+// exit, which reads failed. A run Terragrunt fails is an error where no
+// unit's failure accounts for it.
 func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome, error) {
 	if len(in.Units) == 0 {
 		return Outcome{}, ErrNothingToRun
@@ -393,30 +398,21 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	cmd := runner.Command{Dir: in.Root, Env: env.Vars, Name: binary, Args: args}
 	ending, runErr := c.Runner.Stream(ctx, cmd, runner.Output{Stdout: l, Stderr: l, OnStart: in.OnStart})
 	l.flush()
-	o := Outcome{Removed: env.Removed, Signalled: ending.Signalled() || ctx.Err() != nil, Left: len(ending.Left) > 0, LogErr: l.logErr}
-	end := Ended{Dir: in.Root, Args: args, Said: l.said(), RunErr: runErr, Crashed: l.crashed()}
+	o := Outcome{Removed: env.Removed, Signalled: ending.Signalled() || ctx.Err() != nil, Left: len(ending.Left) > 0, LogErr: l.logErr, Said: strings.Join(l.failures, "\n")}
 	results, readErr := readReportFile(report, in.Root, in.Units)
+	end := Ended{Dir: in.Root, Args: args, Said: l.said(), RunErr: runErr, Crashed: l.crash.Crashed(readErr)}
 	switch {
 	case errors.Is(runErr, runner.ErrNotStarted):
 		// Terragrunt never started, so ran nothing.
 	case o.Signalled || o.Left || !end.ByItself() || unread(readErr):
 		results, readErr = unknownUnreported(results, readErr)
 	}
-	ord := extra.order(in.Units)
-	o.Results = l.annotate(results)
-	var misnamed []unit.Path
-	if ord.down {
-		o.Results, misnamed = ord.misnamed(o.Results)
-	}
-	if o.Signalled {
-		o.Results = l.interrupted(o.Results, misnamed, ord)
-	}
-	o.Results = ord.ancestors(o.Results)
+	o.Results = l.read(o, results, extra.order(in.Units))
 	if !o.Signalled {
 		return o, end.Failure(o.Results, readErr)
 	}
-	if errors.Is(readErr, ErrNoReport) {
-		readErr = nil // it had no chance to write one
+	if errors.Is(readErr, ErrNoReport) || errors.Is(readErr, ErrUnreadableReport) {
+		readErr = nil // it may have had no chance to write one whole
 	}
 	if err := ctx.Err(); err != nil && !errors.Is(runErr, err) {
 		runErr = errors.Join(err, runErr)
@@ -429,6 +425,14 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 // failed: a report that doesn't say how the run failed.
 var ErrUnreportedFailure = errors.New("terragrunt failed a run its report gives no unit failed")
 
+// ErrCrashed is returned, wrapped, for a run Terragrunt crashed in: a
+// fault of Terragrunt's own.
+var ErrCrashed = errors.New("terragrunt crashed")
+
+// ErrKilled is returned, wrapped, for a run a signal terrace didn't send
+// ended Terragrunt in.
+var ErrKilled = errors.New("terragrunt ended by a signal terrace didn't send")
+
 // Ended is how Terragrunt ended a run of units it wasn't signalled in,
 // which the run's error is read from.
 type Ended struct {
@@ -440,8 +444,8 @@ type Ended struct {
 	// RunErr is the run's error as the runner gave it: nil where
 	// Terragrunt exited 0.
 	RunErr error
-	// Crashed reports whether Terragrunt crashed, as Go's own words in
-	// its log say (SaysCrashed).
+	// Crashed reports whether Terragrunt crashed, as its log says
+	// (CrashSigns).
 	Crashed bool
 }
 
@@ -463,6 +467,7 @@ func (e Ended) ByItself() bool {
 // Failure is the run's error, its units read as results, and readErr its
 // report's: readErr alone where Terragrunt succeeded, or ended the run
 // itself and a unit's failure accounts for its own. Else it's an *Error:
+// ErrCrashed where Terragrunt crashed; ErrKilled where a signal ended it;
 // ErrUnreportedFailure where Terragrunt ended the run itself, its report
 // giving units it ran or stopped but none failed; else classed as
 // Terragrunt said, as for a failure before any unit ran.
@@ -474,17 +479,53 @@ func (e Ended) Failure(results []Result, readErr error) error {
 		return !slices.Contains([]Status{StatusNotRun, StatusUnknown, StatusExcluded}, r.Status)
 	})
 	class := classOf(e.RunErr)
-	if e.ByItself() && reported {
+	switch exit, exited := errors.AsType[*runner.ExitError](e.RunErr); {
+	case e.Crashed:
+		class = ErrCrashed
+	case exited && exit.Code < 0:
+		class = ErrKilled
+	case e.ByItself() && reported:
 		class = ErrUnreportedFailure
 	}
 	return &Error{Dir: e.Dir, Args: e.Args, Said: e.Said, Err: errors.Join(e.RunErr, readErr), class: class}
 }
 
-// SaysCrashed reports whether line, one of a run's log that isn't its
-// JSON, is Go's own word of Terragrunt crashing: a panic, or a fatal
-// error.
-func SaysCrashed(line string) bool {
-	return strings.HasPrefix(line, "panic: ") || strings.HasPrefix(line, "fatal error: ")
+// crashBanner is the title of the banner Terragrunt logs as an error for
+// a crash it recovered from.
+const crashBanner = "TERRAGRUNT CRASH"
+
+// goroutineTrace is the line Go's trace of a crash begins with.
+var goroutineTrace = regexp.MustCompile(`^goroutine \d+ \[`)
+
+// CrashSigns are the signs in a run's log that Terragrunt crashed, read
+// event by event.
+type CrashSigns struct {
+	// said reports whether Go's own words of a crash are in the log, which
+	// a hook's raw output can say too; sure, whether Go's trace followed
+	// them, or Terragrunt logged its banner for a crash it recovered.
+	said, sure bool
+}
+
+// See reads e, an event of the run's log, for a sign of a crash: Go's own
+// words of a panic or a fatal error, outside the log's JSON, then the
+// trace of a goroutine Go writes after them; or Terragrunt's banner, an
+// error line.
+func (c *CrashSigns) See(e Event) {
+	switch {
+	case e.Kind == EventText && (strings.HasPrefix(e.Text, "panic: ") || strings.HasPrefix(e.Text, "fatal error: ")):
+		c.said = true
+	case e.Kind == EventText && c.said && goroutineTrace.MatchString(e.Text):
+		c.sure = true
+	case e.Kind == EventLog && e.Level == LevelError && strings.Contains(e.Text, crashBanner):
+		c.sure = true
+	}
+}
+
+// Crashed reports whether the signs say Terragrunt crashed, readErr its
+// report's error: its banner, or Go's words followed by Go's trace; or
+// Go's words alone, where Terragrunt wrote no report.
+func (c CrashSigns) Crashed(readErr error) bool {
+	return c.sure || c.said && errors.Is(readErr, ErrNoReport)
 }
 
 // unread reports whether readErr says the run's report can't say how its
@@ -653,17 +694,27 @@ type logCollector struct {
 	// the unit's last attempt.
 	diag, tool map[unit.Path]*strings.Builder
 	// ran are the units whose OpenTofu ran the run's command, as its
-	// output says, and cancelSaid those Terragrunt's own error lines say
-	// its cancelled context stopped.
-	ran, cancelSaid map[unit.Path]bool
-	mocks           map[unit.Path][]unit.Path
+	// output says, in any attempt.
+	ran map[unit.Path]bool
+	// words are what Terragrunt's own error lines said of each unit's
+	// last attempt.
+	words map[unit.Path]ownWords
+	mocks map[unit.Path][]unit.Path
 	// mockOutside are, for each unit, the folders of the dependencies
 	// outside the root whose mock outputs it read.
 	mockOutside map[unit.Path][]string
 	failures    []string
 	// text are the lines that aren't the log's JSON, as Terragrunt writes
 	// before its log begins.
-	text []string
+	text  []string
+	crash CrashSigns
+}
+
+// ownWords are what Terragrunt's own error lines said of a unit: whether
+// they said anything, and whether any said its context's cancel stopped
+// what it ran.
+type ownWords struct {
+	said, cancel bool
 }
 
 func newLogCollector(r logReader, command string, events func(Event), log io.Writer) *logCollector {
@@ -675,7 +726,7 @@ func newLogCollector(r logReader, command string, events func(Event), log io.Wri
 		diag:        map[unit.Path]*strings.Builder{},
 		tool:        map[unit.Path]*strings.Builder{},
 		ran:         map[unit.Path]bool{},
-		cancelSaid:  map[unit.Path]bool{},
+		words:       map[unit.Path]ownWords{},
 		mocks:       map[unit.Path][]unit.Path{},
 		mockOutside: map[unit.Path][]string{},
 	}
@@ -713,6 +764,7 @@ func (l *logCollector) line(line []byte) {
 	m := l.reader.read(line)
 	l.keep(m)
 	for _, e := range m.events() {
+		l.crash.See(e)
 		if l.events != nil {
 			l.events(e)
 		}
@@ -731,6 +783,7 @@ func (l *logCollector) keep(m message) {
 		builder(l.tool, e.Unit).WriteString(m.msg)
 	case e.Kind == EventRetry:
 		delete(l.tool, e.Unit)
+		delete(l.words, e.Unit)
 	case e.Kind == EventMockOutputs && e.MockFrom.IsZero():
 		if !slices.Contains(l.mockOutside[e.Unit], e.MockOutside) {
 			l.mockOutside[e.Unit] = append(l.mockOutside[e.Unit], e.MockOutside)
@@ -747,7 +800,10 @@ func (l *logCollector) keep(m message) {
 			d.WriteString("\n")
 		}
 		d.WriteString(strings.TrimSuffix(m.msg, "\n") + "\n")
-		l.cancelSaid[e.Unit] = l.cancelSaid[e.Unit] || saysCancelled(m.msg)
+		w := l.words[e.Unit]
+		w.said = w.said || strings.TrimSpace(m.msg) != ""
+		w.cancel = w.cancel || saysCancelled(m.msg)
+		l.words[e.Unit] = w
 	}
 }
 
@@ -758,9 +814,66 @@ func saysCancelled(said string) bool {
 	return strings.HasSuffix(strings.TrimSpace(said), context.Canceled.Error())
 }
 
-// crashed reports whether Terragrunt crashed, as Go's own words among the
-// log's lines that aren't its JSON say.
-func (l *logCollector) crashed() bool { return slices.ContainsFunc(l.text, SaysCrashed) }
+// read reads results, those of the run o is the outcome of, as its log
+// says, the run taking its units in ord.
+func (l *logCollector) read(o Outcome, results []Result, ord order) []Result {
+	results = l.annotate(results)
+	var misnamed []unit.Path
+	if ord.down {
+		results, misnamed = ord.misnamed(results)
+	}
+	if o.Signalled {
+		results = l.interrupted(results, ord)
+	}
+	return l.runWords(ord.ancestors(results), misnamed)
+}
+
+// runWords gives each of misnamed, the units a down run's report gave as
+// early exits though they failed, that has no words of its own the
+// entries of Terragrunt's failure of the whole run that name it: as for a
+// dependency's outputs it couldn't read, which Terragrunt words nowhere
+// else.
+func (l *logCollector) runWords(results []Result, misnamed []unit.Path) []Result {
+	entries := failureEntries(l.failures)
+	for i, r := range results {
+		if r.Status != StatusFailed || len(r.Diagnostic) > 0 || !slices.Contains(misnamed, r.Unit) {
+			continue
+		}
+		for _, entry := range entries {
+			if l.reader.names(entry, r.Unit) {
+				results[i].Diagnostic = append(results[i].Diagnostic, strings.Split(entry, "\n")...)
+			}
+		}
+	}
+	return results
+}
+
+// failureEntries are the entries of failures, Terragrunt's failures of a
+// run, each a "* " item of its list of errors, whole, as written: each
+// once, though Terragrunt logs its list more than once.
+func failureEntries(failures []string) []string {
+	var entries []string
+	keep := func(lines []string) {
+		if entry := strings.TrimRight(strings.Join(lines, "\n"), " \n"); entry != "" && !slices.Contains(entries, entry) {
+			entries = append(entries, entry)
+		}
+	}
+	for _, failure := range failures {
+		var entry []string
+		for line := range strings.Lines(failure) {
+			line = strings.TrimSuffix(line, "\n")
+			switch {
+			case strings.HasPrefix(line, "* "):
+				keep(entry)
+				entry = []string{line}
+			case entry != nil:
+				entry = append(entry, line)
+			}
+		}
+		keep(entry)
+	}
+	return entries
+}
 
 // diagnostic is u's diagnostic so far.
 func (l *logCollector) diagnostic(u unit.Path) *strings.Builder {
@@ -806,16 +919,16 @@ func (l *logCollector) toolSaid(u unit.Path) string {
 }
 
 // interrupted reads the results of a run Terragrunt was interrupted in,
-// which takes its units in ord, misnamed those its report gave as early
-// exits though they failed. A failed unit reads as interruptedAs says. An
-// early exit that waited only on units gone, reading unknown or
-// cancelled, was cancelled, not skipped for a failure: a unit reading
-// unknown already, given no row, may have run.
-func (l *logCollector) interrupted(results []Result, misnamed []unit.Path, ord order) []Result {
+// which takes its units in ord. A failed unit, as a down run's report
+// gives as an early exit too, reads as interruptedAs says. An early exit
+// that waited only on units gone, reading unknown or cancelled, was
+// cancelled, not skipped for a failure: a unit reading unknown already,
+// given no row, may have run.
+func (l *logCollector) interrupted(results []Result, ord order) []Result {
 	var gone []unit.Path
 	for i, r := range results {
 		if r.Status == StatusFailed {
-			results[i].Status = l.interruptedAs(r, misnamed)
+			results[i].Status = l.interruptedAs(r.Unit)
 		}
 		if s := results[i].Status; s == StatusUnknown || s == StatusCancelled {
 			gone = append(gone, r.Unit)
@@ -834,23 +947,23 @@ func (l *logCollector) interrupted(results []Result, misnamed []unit.Path, ord o
 	return results
 }
 
-// interruptedAs is how r, a failed unit of an interrupted run, reads,
-// misnamed the units its report gave as early exits though they failed.
-// Where the interrupt stopped it, its cause its context's, or misnamed, a
-// unit whose OpenTofu ran the run's command and wrote nothing to its
-// stderr may have applied, so reads unknown; one whose OpenTofu never ran
-// the command, Terragrunt saying its context's cancel stopped it, can't
-// have, so reads cancelled. Any other failed by itself, OpenTofu or
-// Terragrunt saying why.
-func (l *logCollector) interruptedAs(r Result, misnamed []unit.Path) Status {
-	cancelled, misread := saysCancelled(r.Cause), slices.Contains(misnamed, r.Unit)
-	switch ran := l.ran[r.Unit]; {
-	case ran && (cancelled || misread) && strings.TrimSpace(l.toolSaid(r.Unit)) == "":
+// interruptedAs is how u, a failed unit of an interrupted run, reads. It
+// failed only where its own words of its last attempt give a reason other
+// than the interrupt: OpenTofu's stderr, or Terragrunt's error lines
+// about it where none says its context's cancel stopped it, as one does
+// where the cancel stopped a hook. Else the interrupt stopped it: it
+// reads unknown where its OpenTofu ran the run's command, as it may have
+// applied, and cancelled where it never did. A real failure Terragrunt
+// said nothing of reads so too: either way, it changed nothing.
+func (l *logCollector) interruptedAs(u unit.Path) Status {
+	words := l.words[u]
+	switch {
+	case strings.TrimSpace(l.toolSaid(u)) != "" || words.said && !words.cancel:
+		return StatusFailed
+	case l.ran[u]:
 		return StatusUnknown
-	case !ran && (cancelled || misread && l.cancelSaid[r.Unit]):
-		return StatusCancelled
 	}
-	return StatusFailed
+	return StatusCancelled
 }
 
 // said is what Terragrunt's own error lines said of the run, or where it

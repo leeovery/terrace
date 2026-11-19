@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"syscall"
@@ -242,6 +243,31 @@ func TestEndingIsKilledOnlyWhereTheRunWasKilled(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := tt.ending.Killed(); got != tt.want {
 				t.Errorf("%v.Killed() = %v, want %v", tt.ending, got, tt.want)
+			}
+		})
+	}
+}
+
+// A run whose context has already ended never starts: its error says
+// so, holding the context's. The binary's one that isn't there, so a run
+// that did start would fail for that instead.
+func TestARunOfAnEndedContextNeverStarts(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cmd := Command{Name: "terrace-no-such-binary"}
+	tests := []struct {
+		name string
+		run  func() error
+	}{
+		{"whole", func() error { _, err := Exec{}.Run(ctx, cmd); return err }},
+		{"streamed", func() error { _, err := Exec{}.Stream(ctx, cmd, Output{}); return err }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.run()
+
+			if !errors.Is(err, ErrNotStarted) || !errors.Is(err, context.Canceled) || errors.Is(err, ErrNotFound) {
+				t.Errorf("a run of an ended context = %v, want ErrNotStarted and context.Canceled, never started", err)
 			}
 		})
 	}

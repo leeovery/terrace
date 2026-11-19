@@ -624,25 +624,30 @@ func TestFakeReadsAStalePlanFromItsLastAttempt(t *testing.T) {
 	}
 }
 
-// A run Terragrunt didn't end itself, a signal ending it or Go's own
-// words saying it crashed, didn't end cleanly, as the real one's doesn't:
-// a unit it gives no result may have run. Any status Terragrunt exits
+// A run Terragrunt didn't end itself, a signal ending it or crashing,
+// Go's trace following its words, didn't end cleanly, as the real one's
+// doesn't: a unit it gives no result may have run. Go's words alone are a
+// hook's, of a run that wrote its report. Any status Terragrunt exits
 // with is its own, a failing child's, and a run that never started ran
-// nothing.
+// nothing, writing no report.
 func TestFakeReadsAUnitOfARunThatExitedAbnormallyAsUnknown(t *testing.T) {
 	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
-	panicked := []terragrunt.Event{{Kind: terragrunt.EventText, Text: "panic: runtime error: index out of range"}}
+	said := []terragrunt.Event{{Kind: terragrunt.EventText, Text: "panic: runtime error: index out of range"}}
+	panicked := append(slices.Clone(said), terragrunt.Event{Kind: terragrunt.EventText, Text: "goroutine 1 [running]:"})
 	tests := []struct {
 		name   string
 		err    error
 		events []terragrunt.Event
 		want   terragrunt.Status
+		// wantErr is a class of the run's error, beside err.
+		wantErr error
 	}{
-		{"exiting 1", &runner.ExitError{Code: 1}, nil, terragrunt.StatusNotRun},
-		{"exiting a child's 2", &runner.ExitError{Code: 2}, nil, terragrunt.StatusNotRun},
-		{"crashing", &runner.ExitError{Code: 2}, panicked, terragrunt.StatusUnknown},
-		{"ended by a signal", &runner.ExitError{Code: -1}, nil, terragrunt.StatusUnknown},
-		{"never started", fmt.Errorf("terragrunt: %w", runner.ErrNotStarted), nil, terragrunt.StatusNotRun},
+		{"exiting 1", &runner.ExitError{Code: 1}, nil, terragrunt.StatusNotRun, terragrunt.ErrUnreported},
+		{"exiting a child's 2", &runner.ExitError{Code: 2}, nil, terragrunt.StatusNotRun, terragrunt.ErrUnreported},
+		{"exiting 2, a hook's output saying panic", &runner.ExitError{Code: 2}, said, terragrunt.StatusNotRun, terragrunt.ErrUnreported},
+		{"crashing", &runner.ExitError{Code: 2}, panicked, terragrunt.StatusUnknown, terragrunt.ErrCrashed},
+		{"ended by a signal", &runner.ExitError{Code: -1}, nil, terragrunt.StatusUnknown, terragrunt.ErrKilled},
+		{"never started", fmt.Errorf("terragrunt: %w", runner.ErrNotStarted), nil, terragrunt.StatusNotRun, terragrunt.ErrNoReport},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -651,8 +656,8 @@ func TestFakeReadsAUnitOfARunThatExitedAbnormallyAsUnknown(t *testing.T) {
 
 			got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a, b), Verb: config.VerbApply})
 
-			if !errors.Is(err, tt.err) || len(got.Results) != 2 || got.Results[1].Status != tt.want {
-				t.Errorf("Apply() = %+v, %v, want %s %s", got.Results, err, b, tt.want)
+			if !errors.Is(err, tt.err) || !errors.Is(err, tt.wantErr) || len(got.Results) != 2 || got.Results[1].Status != tt.want {
+				t.Errorf("Apply() = %+v, %v, want %s %s, and %v", got.Results, err, b, tt.want, tt.wantErr)
 			}
 		})
 	}
@@ -664,7 +669,9 @@ func TestFakeReadsAUnitOfARunThatExitedAbnormallyAsUnknown(t *testing.T) {
 func TestFakeReadsARunsErrorAsTheRealOneDoes(t *testing.T) {
 	a := mustPath(t, "acme-prod/a")
 	said := []terragrunt.Event{{Kind: terragrunt.EventLog, Level: terragrunt.LevelError, Text: "Run failed: 1 error occurred"}}
-	crashed := []terragrunt.Event{{Kind: terragrunt.EventText, Text: "fatal error: concurrent map writes"}}
+	crashed := []terragrunt.Event{
+		{Kind: terragrunt.EventText, Text: "fatal error: concurrent map writes"}, {Kind: terragrunt.EventText, Text: "goroutine 7 [running]:"},
+	}
 	tests := []struct {
 		name   string
 		result terragrunt.Status
@@ -680,15 +687,19 @@ func TestFakeReadsARunsErrorAsTheRealOneDoes(t *testing.T) {
 		{"of a unit that failed", terragrunt.StatusFailed, &runner.ExitError{Code: 1}, said, false, nil, "", ""},
 		{"of a unit that failed, a hook's status", terragrunt.StatusFailed, &runner.ExitError{Code: 3}, said, false, nil, "", ""},
 		{"of none failed", terragrunt.StatusSucceeded, &runner.ExitError{Code: 1}, said, true, terragrunt.ErrUnreportedFailure, errkind.KindVersion, "Run failed: 1 error occurred"},
-		{"of a unit that failed, crashing", terragrunt.StatusFailed, &runner.ExitError{Code: 2}, crashed, true, nil, errkind.KindConfig, "fatal error: concurrent map writes"},
+		{"of a unit that failed, crashing", terragrunt.StatusFailed, &runner.ExitError{Code: 2}, crashed, true, terragrunt.ErrCrashed, errkind.KindVersion,
+			"fatal error: concurrent map writes\ngoroutine 7 [running]:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := terragrunttest.New()
 			fake.QueueApply(terragrunttest.Run{Events: tt.events, Results: []terragrunt.Result{{Unit: a, Status: tt.result}}, Err: tt.err})
 
-			_, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply})
+			got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply})
 
+			if got.Said != "Run failed: 1 error occurred" && slices.Equal(tt.events, said) {
+				t.Errorf("Apply() said %q, want Terragrunt's failure of the run, whatever the run's error", got.Said)
+			}
 			if !tt.failure {
 				if err != nil {
 					t.Errorf("Apply() = %v, want no error: the unit's failure is the run's", err)
@@ -790,6 +801,9 @@ func TestFakeRefusesACallWhoseContextHasEnded(t *testing.T) {
 		if !got.o.Signalled || !errors.Is(got.err, context.Canceled) || !ranNone {
 			t.Errorf("a run of an ended context = %v, signalled %v, %v, want its unit not run, signalled and context.Canceled", got.o.Results, got.o.Signalled, got.err)
 		}
+	}
+	if planned.PlanDir != terragrunt.PlanDir(in.Dir) || planned.Plans == nil || len(planned.Plans) != 0 {
+		t.Errorf("a plan of an ended context = folder %q, plans %v, want %q and none", planned.PlanDir, planned.Plans, terragrunt.PlanDir(in.Dir))
 	}
 	if len(fake.Planned())+len(fake.Applied())+len(fake.Calls()) != 0 {
 		t.Errorf("runs of an ended context recorded %v, want nothing", fake.Calls())

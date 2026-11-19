@@ -168,6 +168,19 @@ func (e Event) lines(msg string) []Event {
 	return events
 }
 
+// names reports whether said, Terragrunt's words, names u: one of its
+// absolute paths is u's folder, or a file or folder inside it no deeper
+// unit of the run holds.
+func (r logReader) names(said string, u unit.Path) bool {
+	for field := range strings.FieldsSeq(said) {
+		path := strings.TrimRight(strings.TrimLeft(field, `'"`), `'".:,;`)
+		if filepath.IsAbs(path) && r.unitAt(path) == u {
+			return true
+		}
+	}
+	return false
+}
+
 // unitAt is the unit whose folder dir is, or is inside, from the root:
 // the deepest of the run's units at or above it, else the unit dir names,
 // else the zero Path for a dir outside the root or none.

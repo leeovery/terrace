@@ -52,14 +52,20 @@
 // cleanly, Terragrunt exiting by itself with a report and nothing left
 // running, reads a unit its report leaves out as not run. Terragrunt exits
 // with the status of the child that failed, a hook's or OpenTofu's, so any
-// exit status is its own; a signal ends it, or it crashes, in Go's own
-// words in its log. A run that didn't end cleanly may have run such a
-// unit, which reads unknown, as does every unit of a run whose report is
-// missing or can't be read. Interrupted, Terragrunt waits for OpenTofu,
-// then reports a unit still running failed for its own context alone:
-// such a unit reads unknown where its OpenTofu ran the run's command, as
-// it may have applied, and cancelled where it never did, as do the early
-// exits that waited on it.
+// exit status is its own; a signal ends it, or it crashes, as Go's words
+// with its trace, or Terragrunt's banner for a crash it recovered, say. A
+// run that didn't end cleanly may have run such a unit, which reads
+// unknown, as does every unit of a run whose report is missing or can't
+// be read. Interrupted, Terragrunt waits for OpenTofu, then reports a unit
+// still running failed, or in a down run an early exit, often saying
+// nothing of it. So in an interrupted run a unit that didn't succeed
+// failed only where its own words give a reason other than the interrupt:
+// OpenTofu's stderr, or Terragrunt's error lines about it where none says
+// its context's cancel stopped it. Else it reads unknown where its
+// OpenTofu ran the run's command, as it may have applied, and cancelled
+// where it never did, as do the early exits that waited on it. A real
+// failure Terragrunt said nothing of reads so too: either way, it changed
+// nothing.
 //
 // A unit waits on its dependencies, or in a destroy and a destroy's plan,
 // which run dependents first, on its dependents. Terragrunt 1.1.6's report
@@ -68,10 +74,13 @@
 // unit of a down run only once every unit it waits on has succeeded, and
 // early-exits only those that wait on a unit that stopped, so an early
 // exit none of whose units it waits on stopped failed, whether OpenTofu
-// ran or a hook or init failed before it. A run Terragrunt fails by itself
-// whose report gives no unit failed is an error. Where Terragrunt retries
-// a unit's command, as its errors block says, what OpenTofu wrote of an
-// attempt that's over says nothing of how the unit ended.
+// ran or a hook or init failed before it. Such a unit with no words of
+// its own, as one that couldn't read a dependency's outputs, takes the
+// entries of Terragrunt's failure of the whole run that name it, which
+// the outcome keeps whole. A run Terragrunt fails by itself whose report
+// gives no unit failed is an error. Where Terragrunt retries a unit's
+// command, as its errors block says, what OpenTofu or Terragrunt said of
+// an attempt that's over says nothing of how the unit ended.
 //
 // A unit's mock outputs are read from the warning Terragrunt logs as it
 // returns them, a dependency outside the root named by its folder, as no
@@ -207,12 +216,13 @@ func (e *Error) Unwrap() []error {
 
 // Kind is errkind.KindVersion where Terragrunt, or the tool it runs, isn't
 // there, can't say its version, or a unit's version constraint refuses
-// it, where Terragrunt refuses the experiment it's run under, or where
-// its report gives no unit failed of a run it failed; else
-// errkind.KindConfig, since what Terragrunt fails on, as a find or a
-// stack's generation that fails, is the estate's config.
+// it, where Terragrunt refuses the experiment it's run under, where its
+// report gives no unit failed of a run it failed, or where it crashed or
+// a signal terrace didn't send ended it: faults of Terragrunt's, not the
+// estate's. Else it's errkind.KindConfig, since what Terragrunt fails on,
+// as a find or a stack's generation that fails, is the estate's config.
 func (e *Error) Kind() errkind.Kind {
-	versions := []error{ErrNotInstalled, ErrToolNotFound, ErrRefusedExperiment, ErrVersionConstraint, ErrNoVersion, ErrUnreportedFailure}
+	versions := []error{ErrNotInstalled, ErrToolNotFound, ErrRefusedExperiment, ErrVersionConstraint, ErrNoVersion, ErrUnreportedFailure, ErrCrashed, ErrKilled}
 	if slices.ContainsFunc(versions, func(class error) bool { return errors.Is(e.class, class) }) {
 		return errkind.KindVersion
 	}
