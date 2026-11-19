@@ -1,0 +1,7 @@
+{"format_version":"1.2",
+"resource_changes":[{"address":"terraform_data.x","mode":"managed","type":"terraform_data","name":"x",
+  "change":{"actions":["update"],
+    "before":{"input":["a","b","c"]},
+    "after":{"input":["a","b","c"]},
+    "after_unknown":{"input":[false,{"UNKNAME-5":true}]},
+    "before_sensitive":{"input":[true,false]},"after_sensitive":{"input":[true,false]}}}]}

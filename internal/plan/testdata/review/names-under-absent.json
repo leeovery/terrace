@@ -1,0 +1,6 @@
+{"format_version":"1.2",
+"planned_values":{"root_module":{"resources":[{"address":"acme_thing.r","mode":"managed","type":"acme_thing","name":"r",
+  "values":{"name":"n"},"sensitive_values":{"tags":{"P6-NAMELEAK":[false]}}}]}},
+"resource_changes":[{"address":"acme_thing.r","mode":"managed","type":"acme_thing","name":"r",
+  "change":{"actions":["update"],"before":{"name":"n","tags":{"OLD-SECRET-KEY":["v"]}},"after":{"name":"n"},
+  "after_unknown":{"tags":true},"before_sensitive":{"tags":true},"after_sensitive":{"tags":{"P6-NAMELEAK":[false]}}}}]}

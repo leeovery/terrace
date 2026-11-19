@@ -30,13 +30,49 @@ const MaxDuration = 100 * 8766 * time.Hour
 // ErrNoTime is returned, wrapped, for an entry with no time.
 var ErrNoTime = errors.New("an entry has a time")
 
-// codec is the stored form's: times in UTC, durations in seconds within
-// MaxDuration, unit paths, verbs and levels as their text, each refused
-// where it isn't one, and a stray byte of invalid UTF-8 in the tools' output
-// replaced rather than refused.
+// ErrTimeOutOfRange is returned, wrapped, for a time whose year in UTC is
+// one RFC 3339 can't write: before 0 or after 9999.
+var ErrTimeOutOfRange = errors.New("a time falls in the years 0 to 9999, in UTC")
+
+// inRange refuses t with ErrTimeOutOfRange where its year in UTC is one
+// RFC 3339 can't write.
+func inRange(t time.Time) error {
+	if y := t.UTC().Year(); y < 0 || y > 9999 {
+		return fmt.Errorf("time %v: %w", t, ErrTimeOutOfRange)
+	}
+	return nil
+}
+
+// decodeTime reads an RFC 3339 time, refusing one inRange refuses.
+func decodeTime(dec *jsontext.Decoder, t *time.Time) error {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if tok.Kind() != '"' {
+		return fmt.Errorf("time: a %s, not a string", tok.Kind())
+	}
+	var parsed time.Time
+	if err := parsed.UnmarshalText([]byte(tok.String())); err != nil {
+		return err
+	}
+	if err := inRange(parsed); err != nil {
+		return err
+	}
+	*t = parsed
+	return nil
+}
+
+// codec is the stored form's: times in UTC within the years 0 to 9999,
+// durations in seconds within MaxDuration, unit paths, verbs and levels as
+// their text, each refused where it isn't one, and a stray byte of invalid
+// UTF-8 in the tools' output replaced rather than refused.
 var codec = json.JoinOptions(
 	json.WithMarshalers(json.JoinMarshalers(
 		json.MarshalToFunc(func(enc *jsontext.Encoder, t time.Time) error {
+			if err := inRange(t); err != nil {
+				return err
+			}
 			return enc.WriteToken(jsontext.String(t.UTC().Format(time.RFC3339Nano)))
 		}),
 		json.MarshalToFunc(func(enc *jsontext.Encoder, d time.Duration) error {
@@ -61,6 +97,7 @@ var codec = json.JoinOptions(
 		}),
 	)),
 	json.WithUnmarshalers(json.JoinUnmarshalers(
+		json.UnmarshalFromFunc(decodeTime),
 		json.UnmarshalFromFunc(decodeSeconds),
 		textUnmarshaler(unit.ParsePath),
 		textUnmarshaler(config.ParseVerb),

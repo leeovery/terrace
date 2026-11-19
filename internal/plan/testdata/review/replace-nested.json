@@ -1,0 +1,10 @@
+{"format_version":"1.2",
+"planned_values":{"root_module":{"resources":[{"address":"acme_listener.l","mode":"managed","type":"acme_listener","name":"l",
+  "values":{"port":443,"action":[{"client_secret":"NESTEDPW-TWO"}]},"sensitive_values":{"action":[{}]}}]}},
+"resource_changes":[{"address":"acme_listener.l","mode":"managed","type":"acme_listener","name":"l",
+  "change":{"actions":["delete","create"],
+    "before":{"port":80,"action":[{"client_secret":"NESTEDPW-ONE"}]},
+    "after":{"port":443,"action":[{"client_secret":"NESTEDPW-TWO"}]},
+    "after_unknown":{"action":[{}]},
+    "before_sensitive":{"action":[{"client_secret":true}]},"after_sensitive":{"action":[{"client_secret":true}]},
+    "replace_paths":[["port"]]}}]}
