@@ -624,16 +624,17 @@ func TestFakeReadsAStalePlanFromItsLastAttempt(t *testing.T) {
 	}
 }
 
-// A run Terragrunt didn't end itself, a signal ending it or crashing,
-// Go's trace following its words, didn't end cleanly, as the real one's
-// doesn't: a unit it gives no result may have run. Go's words alone are a
-// hook's, of a run that wrote its report. Any status Terragrunt exits
-// with is its own, a failing child's, and a run that never started ran
-// nothing, writing no report.
+// A run Terragrunt didn't end itself, a signal ending it or crashing, as
+// its banner says, didn't end cleanly, as the real one's doesn't: a unit
+// it gives no result may have run. Go's words of a crash, its trace
+// following or not, are a hook's, of a run that wrote its report. Any
+// status Terragrunt exits with is its own, a failing child's, and a run
+// that never started ran nothing, writing no report.
 func TestFakeReadsAUnitOfARunThatExitedAbnormallyAsUnknown(t *testing.T) {
 	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
 	said := []terragrunt.Event{{Kind: terragrunt.EventText, Text: "panic: runtime error: index out of range"}}
-	panicked := append(slices.Clone(said), terragrunt.Event{Kind: terragrunt.EventText, Text: "goroutine 1 [running]:"})
+	traced := append(slices.Clone(said), terragrunt.Event{Kind: terragrunt.EventText, Text: "goroutine 1 [running]:"})
+	banner := []terragrunt.Event{{Kind: terragrunt.EventLog, Level: terragrunt.LevelError, Text: "***** TERRAGRUNT CRASH *****"}}
 	tests := []struct {
 		name   string
 		err    error
@@ -645,7 +646,8 @@ func TestFakeReadsAUnitOfARunThatExitedAbnormallyAsUnknown(t *testing.T) {
 		{"exiting 1", &runner.ExitError{Code: 1}, nil, terragrunt.StatusNotRun, terragrunt.ErrUnreported},
 		{"exiting a child's 2", &runner.ExitError{Code: 2}, nil, terragrunt.StatusNotRun, terragrunt.ErrUnreported},
 		{"exiting 2, a hook's output saying panic", &runner.ExitError{Code: 2}, said, terragrunt.StatusNotRun, terragrunt.ErrUnreported},
-		{"crashing", &runner.ExitError{Code: 2}, panicked, terragrunt.StatusUnknown, terragrunt.ErrCrashed},
+		{"exiting 2, a hook's output giving Go's trace", &runner.ExitError{Code: 2}, traced, terragrunt.StatusNotRun, terragrunt.ErrUnreported},
+		{"crashing, as its banner says", &runner.ExitError{Code: 1}, banner, terragrunt.StatusUnknown, terragrunt.ErrCrashed},
 		{"ended by a signal", &runner.ExitError{Code: -1}, nil, terragrunt.StatusUnknown, terragrunt.ErrKilled},
 		{"never started", fmt.Errorf("terragrunt: %w", runner.ErrNotStarted), nil, terragrunt.StatusNotRun, terragrunt.ErrNoReport},
 	}
@@ -669,9 +671,7 @@ func TestFakeReadsAUnitOfARunThatExitedAbnormallyAsUnknown(t *testing.T) {
 func TestFakeReadsARunsErrorAsTheRealOneDoes(t *testing.T) {
 	a := mustPath(t, "acme-prod/a")
 	said := []terragrunt.Event{{Kind: terragrunt.EventLog, Level: terragrunt.LevelError, Text: "Run failed: 1 error occurred"}}
-	crashed := []terragrunt.Event{
-		{Kind: terragrunt.EventText, Text: "fatal error: concurrent map writes"}, {Kind: terragrunt.EventText, Text: "goroutine 7 [running]:"},
-	}
+	crashed := []terragrunt.Event{{Kind: terragrunt.EventLog, Level: terragrunt.LevelError, Text: "***** TERRAGRUNT CRASH *****"}}
 	tests := []struct {
 		name   string
 		result terragrunt.Status
@@ -687,8 +687,8 @@ func TestFakeReadsARunsErrorAsTheRealOneDoes(t *testing.T) {
 		{"of a unit that failed", terragrunt.StatusFailed, &runner.ExitError{Code: 1}, said, false, nil, "", ""},
 		{"of a unit that failed, a hook's status", terragrunt.StatusFailed, &runner.ExitError{Code: 3}, said, false, nil, "", ""},
 		{"of none failed", terragrunt.StatusSucceeded, &runner.ExitError{Code: 1}, said, true, terragrunt.ErrUnreportedFailure, errkind.KindVersion, "Run failed: 1 error occurred"},
-		{"of a unit that failed, crashing", terragrunt.StatusFailed, &runner.ExitError{Code: 2}, crashed, true, terragrunt.ErrCrashed, errkind.KindVersion,
-			"fatal error: concurrent map writes\ngoroutine 7 [running]:"},
+		{"of a unit that failed, crashing", terragrunt.StatusFailed, &runner.ExitError{Code: 1}, crashed, true, terragrunt.ErrCrashed, errkind.KindVersion,
+			"***** TERRAGRUNT CRASH *****"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -714,6 +714,45 @@ func TestFakeReadsARunsErrorAsTheRealOneDoes(t *testing.T) {
 				t.Errorf("Apply() = %v of kind %q, want %q", err, kind, tt.kind)
 			}
 		})
+	}
+}
+
+// A failed unit with no words of its own takes the entries of the run's
+// failure that name it, each once though Terragrunt logs its list twice,
+// as the real run gives a unit its report misnames. A unit with words of
+// its own keeps them alone, and a scripted result of no status reads
+// unknown, as the real report's row of no result does.
+func TestFakeReadsAUnitAsTheRealRunDoes(t *testing.T) {
+	root := "/srv/infra"
+	a, b, c := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b"), mustPath(t, "acme-prod/c")
+	list := []string{"3 errors occurred:", "", "* Unit '" + root + "/acme-prod/b' did not run", "",
+		"* resolving dependency outputs: " + root + "/acme-prod/a/terragrunt.hcl detected no outputs.", "  ", "  For more info, see the docs."}
+	var events []terragrunt.Event
+	for i, said := range append(append([]string{"Run failed: " + list[0]}, list[1:]...), list...) {
+		events = append(events, terragrunt.Event{Kind: terragrunt.EventLog, Level: terragrunt.LevelError, Text: said})
+		if i == 0 {
+			events = append(events, terragrunt.Event{Kind: terragrunt.EventLog, Level: terragrunt.LevelError, Unit: b, Text: "Hook \"pre\" exited 1"})
+		}
+	}
+	fake := terragrunttest.New()
+	fake.QueueApply(terragrunttest.Run{Events: events, Results: []terragrunt.Result{
+		{Unit: a, Status: terragrunt.StatusFailed}, {Unit: b, Status: terragrunt.StatusFailed}, {Unit: c},
+	}, Err: &runner.ExitError{Code: 1}})
+
+	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Root: root, Units: unitsOf(a, b, c), Verb: config.VerbApply})
+
+	want := map[unit.Path][]string{a: list[4:], b: {"Hook \"pre\" exited 1"}}
+	byUnit := map[unit.Path]terragrunt.Result{}
+	for _, r := range got.Results {
+		byUnit[r.Unit] = r
+	}
+	for _, u := range []unit.Path{a, b} {
+		if !slices.Equal(byUnit[u].Diagnostic, want[u]) {
+			t.Errorf("Apply() read %s saying %q, want %q", u, byUnit[u].Diagnostic, want[u])
+		}
+	}
+	if err != nil || byUnit[c].Status != terragrunt.StatusUnknown {
+		t.Errorf("Apply() = %v, read %s %s, want no error, and unknown", err, c, byUnit[c].Status)
 	}
 }
 

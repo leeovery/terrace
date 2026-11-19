@@ -53,19 +53,28 @@
 // running, reads a unit its report leaves out as not run. Terragrunt exits
 // with the status of the child that failed, a hook's or OpenTofu's, so any
 // exit status is its own; a signal ends it, or it crashes, as Go's words
-// with its trace, or Terragrunt's banner for a crash it recovered, say. A
-// run that didn't end cleanly may have run such a unit, which reads
-// unknown, as does every unit of a run whose report is missing or can't
-// be read. Interrupted, Terragrunt waits for OpenTofu, then reports a unit
-// still running failed, or in a down run an early exit, often saying
-// nothing of it. So in an interrupted run a unit that didn't succeed
-// failed only where its own words give a reason other than the interrupt:
-// OpenTofu's stderr, or Terragrunt's error lines about it where none says
-// its context's cancel stopped it. Else it reads unknown where its
-// OpenTofu ran the run's command, as it may have applied, and cancelled
-// where it never did, as do the early exits that waited on it. A real
-// failure Terragrunt said nothing of reads so too: either way, it changed
-// nothing.
+// where it wrote no report, or Terragrunt's banner for a crash it
+// recovered, say. A run that didn't end cleanly may have run such a unit,
+// which reads unknown, as does every unit of a run whose report is
+// missing or can't be read.
+//
+// A run is interrupted where the runner signalled Terragrunt. Terragrunt
+// waits for OpenTofu, forwarding the interrupt to its child after 15
+// seconds, then reports a unit still running failed, or in a down run an
+// early exit, often saying nothing of it. So in an interrupted run a unit
+// that didn't succeed failed only where its words give a reason before
+// any says the interrupt reached it: OpenTofu's stderr, Terragrunt's
+// error lines about it, its row's cause, but for a child's failure, whose
+// words the log holds, and the entries of Terragrunt's failure of the run
+// that name a unit it misnames. Terragrunt logs a failure before what
+// follows from it, so words after the interrupt are what it stopped. Else
+// the unit reads unknown where its OpenTofu ran the run's command, as it
+// may have applied, and cancelled where it never did, as do the early
+// exits that waited on it. A real failure nothing said reads so too:
+// either way, it changed nothing. An estate whose extra_arguments add
+// -json to its apply or destroy has Terragrunt pass OpenTofu's output
+// through raw, so a unit's OpenTofu reads as never having run, and its
+// stderr is lost: a limit of the reading.
 //
 // A unit waits on its dependencies, or in a destroy and a destroy's plan,
 // which run dependents first, on its dependents. Terragrunt 1.1.6's report
@@ -76,11 +85,12 @@
 // exit none of whose units it waits on stopped failed, whether OpenTofu
 // ran or a hook or init failed before it. Such a unit with no words of
 // its own, as one that couldn't read a dependency's outputs, takes the
-// entries of Terragrunt's failure of the whole run that name it, which
-// the outcome keeps whole. A run Terragrunt fails by itself whose report
-// gives no unit failed is an error. Where Terragrunt retries a unit's
-// command, as its errors block says, what OpenTofu or Terragrunt said of
-// an attempt that's over says nothing of how the unit ended.
+// entries of Terragrunt's failure of the whole run that name its folder
+// (RunFailure), which the outcome keeps whole. A run Terragrunt fails by
+// itself whose report gives no unit failed is an error. Where Terragrunt
+// retries a unit's command, as its errors block says, what OpenTofu or
+// Terragrunt said of an attempt that's over says nothing of how the unit
+// ended.
 //
 // A unit's mock outputs are read from the warning Terragrunt logs as it
 // returns them, a dependency outside the root named by its folder, as no

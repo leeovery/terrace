@@ -1,0 +1,14 @@
+[
+  {
+    "Started": "2026-11-19T14:33:21.595459Z",
+    "Ended": "2026-11-19T14:33:36.75163Z",
+    "Reason": "run error",
+    "Cause": "error occurred:\n\n* Failed to execute \"tofu apply -no-color -auto-approve -input=false\" in /private/tmp/terrace-demo/home/infra/scratch/quick/.terragrunt-cache/JZOuWMpYamZxJ8Ma6YqE3XSagPk/3O8ilpO5C1F1b_q4x7wiJQaweJE\n  \n  Error: execution halted\n  \n  \n  Error: execution halted\n  \n  \n  Error: local-exec provisioner error\n  \n    with terraform_data.x,\n    on main.tf line 3, in resource \"terraform_data\" \"x\":\n     3:   provisioner \"local-exec\" {\n  \n  Error running command 'sleep 30': signal: killed. Output: \n  \n  exit status 1\n",
+    "Name": "scratch/quick",
+    "Result": "failed",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

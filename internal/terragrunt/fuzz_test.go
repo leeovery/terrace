@@ -47,7 +47,8 @@ func seedSample(f *testing.F, name string) []byte {
 func FuzzLogLine(f *testing.F) {
 	for _, name := range []string{"plan/production.log", "apply/production-fail.log", "plan/broken.log", "plan/no-outputs.log",
 		"destroy/failed.log", "destroy/interrupted.log", "plan/destroy-failed.log", "destroy/before-opentofu.log", "destroy/hook-interrupted.log",
-		"apply/queued-interrupted.log", "destroy/queued-interrupted.log", "destroy/config-failed.log"} {
+		"apply/queued-interrupted.log", "destroy/queued-interrupted.log", "destroy/config-failed.log", "apply/config-failed-interrupted.log",
+		"apply/hook-go-trace.log", "apply/hook-failed-interrupted.log", "apply/hook-forwarded.log", "apply/tofu-forwarded.log"} {
 		for line := range strings.Lines(string(seedSample(f, name))) {
 			f.Add(strings.TrimSuffix(line, "\n"))
 		}
@@ -74,8 +75,8 @@ func FuzzLogLine(f *testing.F) {
 			if strings.Contains(e.Text, "\n") {
 				t.Errorf("events(%q) holds %q, more than a line", line, e.Text)
 			}
-			if e.Kind == EventText && (len(events) != 1 || e.Text != line) {
-				t.Errorf("events(%q) = %+v, want the line as text alone", line, events)
+			if e.Kind == EventText && (len(events) != 1 || e.Text != strings.TrimLeft(line, "\r")) {
+				t.Errorf("events(%q) = %+v, want the line as text alone, but for the carriage returns that lead it", line, events)
 			}
 			if e.Kind != EventMockOutputs && (!e.MockFrom.IsZero() || e.MockOutside != "") {
 				t.Errorf("events(%q) = %+v, mock outputs in an event of another kind", line, e)

@@ -56,10 +56,11 @@ func (f *Fake) Seed(dir, argv string, res runner.Result, err error) {
 }
 
 // Run answers cmd as seeded. An unseeded command is an error naming it, and
-// a context already ended is its error.
+// a context already ended is its error, of a run never started
+// (runner.ErrNotStarted), as the real runner's is.
 func (f *Fake) Run(ctx context.Context, cmd runner.Command) (runner.Result, error) {
 	if err := ctx.Err(); err != nil {
-		return runner.Result{}, err
+		return runner.Result{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -82,10 +83,11 @@ func (f *Fake) SeedStream(dir, argv string, s Streamed) {
 // Stream runs cmd as seeded: it hands out.OnStart the seeded ids, writes
 // the seeded files, then the seeded stdout to out.Stdout and stderr to
 // out.Stderr, and returns the seeded ending and error. An unseeded command
-// is an error naming it, and a context already ended is its error.
+// is an error naming it, and a context already ended is its error, of a
+// run never started (runner.ErrNotStarted), as the real runner's is.
 func (f *Fake) Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error) {
 	if err := ctx.Err(); err != nil {
-		return runner.Ending{}, err
+		return runner.Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
 	}
 	f.mu.Lock()
 	f.ran = append(f.ran, cmd)

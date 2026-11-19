@@ -114,9 +114,12 @@ func (m message) failure() bool {
 	return m.Kind == EventLog && m.Level == LevelError && m.Unit.IsZero()
 }
 
-// read reads line, without its newline. A line that isn't the log's JSON
-// is an EventText.
+// read reads line, without its newline, or the carriage returns that lead
+// it: Terragrunt writes one as it's interrupted, which the next line, a
+// unit's as well as its own, follows. A line that isn't the log's JSON is
+// an EventText.
 func (r logReader) read(line []byte) message {
+	line = bytes.TrimLeft(line, "\r")
 	var l logLine
 	if !bytes.HasPrefix(line, []byte("{")) || json.Unmarshal(line, &l) != nil {
 		return message{Kind: EventText, msg: string(line)}
@@ -169,16 +172,29 @@ func (e Event) lines(msg string) []Event {
 }
 
 // names reports whether said, Terragrunt's words, names u: one of its
-// absolute paths is u's folder, or a file or folder inside it no deeper
-// unit of the run holds.
+// absolute paths, quoted, bracketed or ending a sentence, is u's folder,
+// or a file or folder inside it no deeper unit of the run holds. A path
+// holding a space is read to the space, so a path that could be a unit's
+// folder cut short there names none: a name missed, never a wrong one.
 func (r logReader) names(said string, u unit.Path) bool {
 	for field := range strings.FieldsSeq(said) {
-		path := strings.TrimRight(strings.TrimLeft(field, `'"`), `'".:,;`)
-		if filepath.IsAbs(path) && r.unitAt(path) == u {
+		path := strings.TrimRight(strings.TrimLeft(field, `'"([`), `'".:,;)]`)
+		if filepath.IsAbs(path) && r.unitAt(path) == u && !r.cutShort(path) {
 			return true
 		}
 	}
 	return false
+}
+
+// cutShort reports whether path, absolute, may be the start of the folder
+// of one of the run's units whose name holds a space, cut short at it.
+func (r logReader) cutShort(path string) bool {
+	rel, err := filepath.Rel(r.Root, path)
+	if err != nil {
+		return false
+	}
+	start := filepath.ToSlash(rel) + " "
+	return slices.ContainsFunc(r.Units, func(p unit.Path) bool { return strings.HasPrefix(p.String(), start) })
 }
 
 // unitAt is the unit whose folder dir is, or is inside, from the root:

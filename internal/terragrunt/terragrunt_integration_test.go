@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
@@ -1007,6 +1009,141 @@ func TestDestroyReadsAFailureOnlyTheRunsWordsSay(t *testing.T) {
 	wantRead(t, results, map[string]reading{"app": {"failed", ""}, "vpc": {"early exit", "app"}, "base": {"early exit", "vpc"}})
 	if r := results[mustPath(t, "scratch/app")]; !slices.ContainsFunc(r.Diagnostic, func(l string) bool { return strings.Contains(l, "detected no outputs") }) {
 		t.Errorf("Apply(destroy) read app's diagnostic %q, want Terragrunt's words of its dependency's outputs", r.Diagnostic)
+	}
+}
+
+// An apply's unit that fails by itself before OpenTofu runs, reading a
+// dependency's outputs, says why in its report's cause alone; the run then
+// interrupted as another unit applies, the unit still reads failed, and
+// the one applying unknown.
+func TestApplyInterruptedReadsAFailureOnlyItsCauseSays(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{"vpc": "", "app": "dependency \"vpc\" {\n  config_path = \"../vpc\"\n}\n", "slow": ""})
+	writeFile(t, filepath.Join(d.root, "scratch", "vpc", "main.tf"), "resource \"terraform_data\" \"x\" {\n  input = \"x\"\n}\n")
+	writeFile(t, filepath.Join(d.root, "scratch", "slow", "main.tf"),
+		"resource \"terraform_data\" \"x\" {\n  input = \"x\"\n  provisioner \"local-exec\" {\n    command = \"sleep 10\"\n  }\n}\n")
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	slow := mustPath(t, "scratch/slow")
+	var once sync.Once
+	interrupt := func(e terragrunt.Event) {
+		if e.Unit == slow && e.Command == "apply" && strings.Contains(e.Text, "Creating...") {
+			once.Do(func() { time.AfterFunc(6*time.Second, cancel) })
+		}
+	}
+
+	results, got, err := d.applySampled(ctx, t, c, terragrunt.ApplyInput{Units: units, Events: interrupt, Verb: config.VerbApply}, "apply/config-failed-interrupted")
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) {
+		t.Errorf("Apply(interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+	}
+	if r := results[mustPath(t, "scratch/app")]; r.Status != terragrunt.StatusFailed || !strings.Contains(r.Cause, "detected no outputs") {
+		t.Errorf("Apply(interrupted) read app %s, its cause %q, want failed, its cause saying its dependency has no outputs", r.Status, r.Cause)
+	}
+	if r, s := results[mustPath(t, "scratch/vpc")], results[slow]; r.Status != terragrunt.StatusSucceeded || s.Status != terragrunt.StatusUnknown {
+		t.Errorf("Apply(interrupted) read vpc %s and slow %s, want succeeded and unknown", r.Status, s.Status)
+	}
+}
+
+// A hook that runs a Go tool which panics prints Go's words and trace
+// through raw, and Terragrunt writes its report: the unit failed, an
+// ordinary failure of the estate's, not a crash of Terragrunt's.
+func TestApplyWhoseHookPanicsReadsTheUnitFailed(t *testing.T) {
+	d := newDemo(t, "fresh")
+	c := d.client()
+	trace := `printf 'panic: runtime error: index out of range [1] with length 1\n\ngoroutine 1 [running]:\nmain.main()\n\t/x/main.go:5 +0x1d\nexit status 2\n' >&2; exit 2`
+	writeScratch(t, d, map[string]string{"app": hookOn("apply", trace), "x": ""})
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+
+	results, _, err := d.applySampled(t.Context(), t, c, terragrunt.ApplyInput{Units: units, Verb: config.VerbApply}, "apply/hook-go-trace")
+
+	if err != nil || c.Runner.(*recording).exited(t) != 2 {
+		t.Errorf("Apply() = %v, exiting %d, want no error, exiting the hook's 2", err, c.Runner.(*recording).exited(t))
+	}
+	wantRead(t, results, map[string]reading{"app": {"failed", ""}, "x": {"succeeded", ""}})
+}
+
+// A hook that fails by itself as the run is interrupted, its after hook
+// run on the error stopped by the interrupt, failed: Terragrunt logs the
+// failure first, and the cancel of the after hook follows from it.
+func TestApplyInterruptedAsAHookFailsReadsTheUnitFailed(t *testing.T) {
+	d := newDemo(t, "fresh")
+	hooks := "terraform {\n  before_hook \"pre\" {\n    commands = [\"apply\"]\n    execute  = [\"sh\", \"-c\", \"sleep 3; echo 'policy check failed' >&2; exit 1\"]\n  }\n" +
+		"  after_hook \"post\" {\n    commands     = [\"apply\"]\n    execute      = [\"sh\", \"-c\", \"true\"]\n    run_on_error = true\n  }\n}\n"
+	writeScratch(t, d, map[string]string{"app": hooks, "after": dependencyOn("app")})
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	app := mustPath(t, "scratch/app")
+	interrupt := func(e terragrunt.Event) {
+		if e.Unit == app && strings.Contains(e.Text, "Executing hook: pre") {
+			cancel()
+		}
+	}
+
+	results, got, err := d.applySampled(ctx, t, c, terragrunt.ApplyInput{Units: units, Events: interrupt, Verb: config.VerbApply}, "apply/hook-failed-interrupted")
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) {
+		t.Errorf("Apply(interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+	}
+	wantRead(t, results, map[string]reading{"app": {"failed", ""}, "after": {"early exit", "app"}})
+}
+
+// A hook still running 15 seconds after the interrupt gets it from
+// Terragrunt, which says it exited with Go's status for a process a
+// signal ended: the interrupt stopped the unit before OpenTofu ran, so it
+// reads cancelled, as does the unit that needed it.
+func TestApplyInterruptedCancelsAUnitWhoseHookGetsTheInterrupt(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{"app": hookOn("apply", "sleep 30"), "after": dependencyOn("app")})
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	app := mustPath(t, "scratch/app")
+	interrupt := func(e terragrunt.Event) {
+		if e.Unit == app && strings.Contains(e.Text, "Executing hook") {
+			cancel()
+		}
+	}
+
+	results, got, err := d.applySampled(ctx, t, c, terragrunt.ApplyInput{Units: units, Events: interrupt, Verb: config.VerbApply}, "apply/hook-forwarded")
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) {
+		t.Errorf("Apply(interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+	}
+	wantRead(t, results, map[string]reading{"app": {"cancelled", ""}, "after": {"cancelled", ""}})
+}
+
+// OpenTofu still applying 15 seconds after the interrupt gets it from
+// Terragrunt, says so, and writes the errors that follow from it to its
+// stderr: the unit may have applied, so reads unknown.
+func TestApplyInterruptedReadsAUnitWhoseOpenTofuGetsTheInterruptUnknown(t *testing.T) {
+	d := newDemo(t, "fresh")
+	writeScratch(t, d, map[string]string{"quick": ""})
+	writeFile(t, filepath.Join(d.root, "scratch", "quick", "main.tf"),
+		"resource \"terraform_data\" \"x\" {\n  input = \"x\"\n  provisioner \"local-exec\" {\n    command = \"sleep 30\"\n  }\n}\n")
+	c := d.client()
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	interrupt := func(e terragrunt.Event) {
+		if e.Command == "apply" && strings.Contains(e.Text, "Creating...") {
+			cancel()
+		}
+	}
+
+	results, got, err := d.applySampled(ctx, t, c, terragrunt.ApplyInput{Units: units, Events: interrupt, Verb: config.VerbApply}, "apply/tofu-forwarded")
+
+	if !got.Signalled || !errors.Is(err, context.Canceled) {
+		t.Errorf("Apply(interrupted) = signalled %v, %v, want signalled and context.Canceled", got.Signalled, err)
+	}
+	wantRead(t, results, map[string]reading{"quick": {"unknown", ""}})
+	if r := results[mustPath(t, "scratch/quick")]; !slices.ContainsFunc(r.Diagnostic, func(l string) bool { return strings.Contains(l, "execution halted") }) {
+		t.Errorf("Apply(interrupted) read quick's diagnostic %q, want OpenTofu's errors after the interrupt", r.Diagnostic)
 	}
 }
 

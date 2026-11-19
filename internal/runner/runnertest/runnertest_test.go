@@ -67,15 +67,30 @@ func TestStreamRefusesAnUnseededCommand(t *testing.T) {
 	}
 }
 
-func TestStreamReturnsAnEndedContextsError(t *testing.T) {
+// A run of an ended context never starts, as the real runner's doesn't:
+// its error is the context's, of a run not started, and nothing ran.
+func TestARunOfAnEndedContextReturnsItsError(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	fake := runnertest.New()
-	fake.SeedStream("", "terragrunt run", runnertest.Streamed{})
+	cmd := runner.Command{Name: "terragrunt", Args: []string{"run"}}
+	tests := []struct {
+		name string
+		run  func(*runnertest.Fake) error
+	}{
+		{"whole", func(f *runnertest.Fake) error { _, err := f.Run(ctx, cmd); return err }},
+		{"streamed", func(f *runnertest.Fake) error { _, err := f.Stream(ctx, cmd, runner.Output{}); return err }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := runnertest.New()
+			fake.Seed("", "terragrunt run", runner.Result{}, nil)
+			fake.SeedStream("", "terragrunt run", runnertest.Streamed{})
 
-	_, err := fake.Stream(ctx, runner.Command{Name: "terragrunt", Args: []string{"run"}}, runner.Output{})
+			err := tt.run(fake)
 
-	if !errors.Is(err, context.Canceled) || len(fake.Ran()) != 0 {
-		t.Errorf("Stream with an ended context = %v after running %d, want context.Canceled and nothing run", err, len(fake.Ran()))
+			if !errors.Is(err, context.Canceled) || !errors.Is(err, runner.ErrNotStarted) || len(fake.Ran()) != 0 {
+				t.Errorf("a run of an ended context = %v after running %d, want context.Canceled and ErrNotStarted, nothing run", err, len(fake.Ran()))
+			}
+		})
 	}
 }

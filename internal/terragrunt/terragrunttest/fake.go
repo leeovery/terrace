@@ -53,9 +53,11 @@ type Run struct {
 	// a *runner.ExitError for another status, of -1 where a signal ended
 	// it. It's read into the run's own error as the real run's is
 	// (terragrunt.Ended.Failure), with Events saying whether Terragrunt
-	// crashed (terragrunt.CrashSigns), its run always writing a report,
-	// and their errors of no unit what it said, kept as the Outcome's
-	// Said. A run that never started wrote no report.
+	// crashed (terragrunt.CrashSigns), and their errors of no unit what it
+	// said, kept as the Outcome's Said, whose entries naming a failed unit
+	// with no words of its own are its diagnostic. A run writes its report
+	// but one that never started, so Go's words of a crash in Events are
+	// a hook's.
 	Err error
 }
 
@@ -482,11 +484,27 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 	if !started {
 		unreported = fmt.Errorf("%s: %w", in.Dir, terragrunt.ErrNoReport)
 	}
+	results = withRunWords(results, terragrunt.ReadRunFailure(in.Root, in.Units, []string{failures}))
 	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, LogErr: r.LogErr, Said: failures}
 	if signalled {
 		return o, fmt.Errorf("%s: %w", command, ctx.Err())
 	}
 	return o, ended.Failure(results, unreported)
+}
+
+// withRunWords gives each failed unit of results with no words of its own
+// the entries of the run's failure that name it, as the real run gives a
+// unit its report misnames.
+func withRunWords(results []terragrunt.Result, failure terragrunt.RunFailure) []terragrunt.Result {
+	for i, r := range results {
+		if r.Status != terragrunt.StatusFailed || len(r.Diagnostic) > 0 {
+			continue
+		}
+		for _, entry := range failure.Naming(r.Unit) {
+			results[i].Diagnostic = append(results[i].Diagnostic, strings.Split(entry, "\n")...)
+		}
+	}
+	return results
 }
 
 // saidOf is what Terragrunt said of a run in events, as the real run reads
@@ -551,9 +569,13 @@ const stalePlan = "Error: Saved plan is stale"
 // and whether its saved plan was stale taken from events, as the real run
 // takes them from its log: the lines of the unit's stderr and of
 // Terragrunt's errors about it, and OpenTofu's refusal of its plan since
-// its last retry.
+// its last retry. A result of no status reads unknown, as the real
+// report's row of no result does.
 func readFrom(res terragrunt.Result, events []terragrunt.Event) terragrunt.Result {
 	res.Diagnostic, res.MockFrom, res.MockOutside, res.Stale = nil, nil, nil, false
+	if res.Status == "" {
+		res.Status = terragrunt.StatusUnknown
+	}
 	for _, e := range events {
 		if e.Unit != res.Unit {
 			continue
