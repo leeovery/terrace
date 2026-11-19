@@ -355,10 +355,7 @@ func (s Starter) check(ctx context.Context, in terragrunt.RunInput, discover ter
 
 // records are the repo's run records: the Starter's, with what w gives.
 func (s Starter) records(w where) record.Config {
-	cfg := s.Records
-	cfg.Identity = w.identity
-	cfg.LongestPlanExpiry = w.conf.LongestPlanExpiry()
-	return cfg
+	return s.Records.For(w.identity, w.conf)
 }
 
 // recordRun opens the run records cfg says and starts the run in them,

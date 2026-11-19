@@ -1,7 +1,10 @@
 package runs_test
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -94,6 +97,53 @@ func TestWaitReturnsAPlanWhenItsOfferStands(t *testing.T) {
 		again := background(func() (record.RunState, error) { return runs.Wait(t.Context(), run) })
 		notYet(t, again, "Wait() on a plan whose offer stands")
 	})
+}
+
+// 4.4.7: a click held for the apply profile's login waits on the person's
+// login, not their click, and wait doesn't return for it.
+func TestWaitDoesntReturnForAHeldClick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, &clock{now: epoch}), started(config.VerbApply), planned(seam.NeedClick), asks(seam.NeedClick))
+		done := background(func() (record.RunState, error) { return runs.Wait(t.Context(), run) })
+		if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+		appendAll(t, run, seam.ClickHeld{Question: q1, Profile: "acme-prod-apply"})
+		notYet(t, done, "Wait() at a held click")
+
+		appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.RoundFinished{Round: 1}, finished(seam.StateDone))
+
+		if r := <-done; r.err != nil || r.st.State != seam.StateDone {
+			t.Errorf("Wait() = %s, %v, want done", r.st.State, r.err)
+		}
+	})
+}
+
+// A run whose record holds no start this terrace knows can't be followed:
+// wait and cancel refuse it at once, as the record's being unreadable.
+func TestWaitAndCancelRefuseARecordWithNoStartTheyKnow(t *testing.T) {
+	calls := map[string]func(context.Context, *record.Run) (record.RunState, error){
+		"Wait": runs.Wait,
+		"Cancel": func(ctx context.Context, r *record.Run) (record.RunState, error) {
+			return runs.Cancel(ctx, r, seam.ByAgent)
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			run := startRun(t, openStore(t, &clock{now: epoch}), started(config.VerbApply))
+			later := `{"type":"RunBegun","time":"2026-11-17T14:00:00Z","payload":{}}` + "\n"
+			if err := os.WriteFile(filepath.Join(run.Dir(), "events.jsonl"), []byte(later), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_ = os.Remove(filepath.Join(run.Dir(), "state.jsonl")) // a checkpoint gone or never written alike
+
+			_, err := call(t.Context(), run)
+
+			if e, ok := errors.AsType[*record.UnreadableError](err); !ok || e.Code != run.Code() {
+				t.Errorf("%s() error = %v, want the record's *record.UnreadableError", name, err)
+			}
+		})
+	}
 }
 
 // 9.2.5: on a run that has ended, wait returns at once.
@@ -233,5 +283,29 @@ func TestTodayListsTheRunsStartedToday(t *testing.T) {
 
 	if err != nil || len(got) != 2 || got[0].Code != codes[2] || got[1].Code != codes[1] {
 		t.Errorf("Today() = %v, %v, want %s then %s", got, err, codes[2], codes[1])
+	}
+}
+
+// 10.3.5: a run whose record can't be read may hold units whenever it
+// started, and is listed with today's.
+func TestTodayListsAnUnreadableRunWhenever(t *testing.T) {
+	clk := &clock{now: epoch.AddDate(0, 0, -3)}
+	s := openStore(t, clk)
+	run := startRun(t, s, started(config.VerbApply))
+	f, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"type":"CancelRequested","time":"2026-11-14T14:05:00Z","payload":{"by":"someone","via":"terminal"}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := runs.Today(t.Context(), s, epoch)
+
+	if err != nil || len(got) != 1 || got[0].Code != run.Code() || got[0].Unreadable == nil {
+		t.Errorf("Today() = %v, %v, want the unreadable run", got, err)
 	}
 }

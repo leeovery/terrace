@@ -17,6 +17,12 @@
   "expires_at": "2026-11-17T15:00:00+01:00",
   "watch": "terrace watch k7f2",
   "next": [],
+  "notes": [
+    {
+      "text": "two replacements, both expected",
+      "at": "2026-11-17T14:00:00+01:00"
+    }
+  ],
   "summary": {
     "round": 1,
     "planned_at": "2026-11-17T14:00:00+01:00",

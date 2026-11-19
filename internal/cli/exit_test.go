@@ -5,15 +5,19 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"sync"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
@@ -203,21 +207,21 @@ func TestWaitExitsFourAtAQuestion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.verb), func(t *testing.T) {
-			w := newWorld(t)
-			run := w.start(started(tt.verb))
-			var asked sync.WaitGroup
-			defer asked.Wait()
-			asked.Go(func() {
-				time.Sleep(200 * time.Millisecond)
-				asks := seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: epoch.Add(time.Hour)}
-				_, _, _ = run.Append(context.WithoutCancel(t.Context()), asks) // a failure shows as wait never returning
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				run := w.start(started(tt.verb))
+				go func() {
+					time.Sleep(200 * time.Millisecond)
+					asks := seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: epoch.Add(time.Hour)}
+					_, _, _ = run.Append(context.WithoutCancel(t.Context()), asks) // a failure shows as wait never returning
+				}()
+
+				code, stdout, _ := w.terrace("wait", "k7f2")
+
+				if want := fmt.Sprintf("k7f2 %s · terrace watch k7f2\n", tt.state); code != tt.code || stdout != want {
+					t.Errorf("terrace wait = %d, %q; want %d and %q", code, stdout, tt.code, want)
+				}
 			})
-
-			code, stdout, _ := w.terrace("wait", "k7f2")
-
-			if want := fmt.Sprintf("k7f2 %s · terrace watch k7f2\n", tt.state); code != tt.code || stdout != want {
-				t.Errorf("terrace wait = %d, %q; want %d and %q", code, stdout, tt.code, want)
-			}
 		})
 	}
 }
@@ -225,23 +229,23 @@ func TestWaitExitsFourAtAQuestion(t *testing.T) {
 // 4.8.3, 3.1.15: cancel ends a waiting run, waits for its close, prints it
 // and exits 0, as it did what it was asked.
 func TestCancelPrintsTheRunsClose(t *testing.T) {
-	w := newWorld(t)
-	run := w.waiting(seam.NeedClick)
-	var closing sync.WaitGroup
-	defer closing.Wait()
-	closing.Go(func() { closeOnceCancelled(t, run) })
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		run := w.waiting(seam.NeedClick)
+		go closeOnceCancelled(t, run)
 
-	code, stdout, _ := w.terrace("cancel", "k7f2", "--json")
+		code, stdout, _ := w.terrace("cancel", "k7f2", "--json")
 
-	var got struct {
-		State seam.State `json:"state"`
-		Next  []struct {
-			Lead string `json:"lead"`
-		} `json:"next"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil || code != 0 || got.State != seam.StateCancelled || len(got.Next) != 2 {
-		t.Errorf("terrace cancel --json = %d, %q, %v; want 0, cancelled, with its next steps", code, stdout, err)
-	}
+		var got struct {
+			State seam.State `json:"state"`
+			Next  []struct {
+				Lead string `json:"lead"`
+			} `json:"next"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &got); err != nil || code != 0 || got.State != seam.StateCancelled || len(got.Next) != 2 {
+			t.Errorf("terrace cancel --json = %d, %q, %v; want 0, cancelled, with its next steps", code, stdout, err)
+		}
+	})
 }
 
 // A cancel of a run that has ended is refused, naming how and when it
@@ -252,9 +256,86 @@ func TestCancelOfAnEndedRunIsRefused(t *testing.T) {
 	w.start(started(config.VerbApply), seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1})
 
 	code, _, stderr := w.terrace("cancel", "k7f2")
+	_, stdout, _ := w.terrace("cancel", "k7f2", "--json")
 
 	if want := "terrace: run k7f2 has already ended: done at 14:05\n"; code != 1 || stderr != want {
 		t.Errorf("terrace cancel = %d, %q; want 1 and %q", code, stderr, want)
+	}
+	if kind := refusalKind(t, stdout); kind != errkind.KindNotWaiting {
+		t.Errorf("terrace cancel --json kind = %q, want not_waiting", kind)
+	}
+}
+
+// 3.4.1: --json after a flag that doesn't parse still has the error as
+// JSON; --json set false, or after "--", doesn't.
+func TestJSONIsReadFromTheArgumentsWhateverElseFails(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		json bool
+	}{
+		{"after a bad flag", []string{"wait", "k7f2", "--bogus", "--json"}, true},
+		{"before a bad flag", []string{"wait", "--json", "k7f2", "--bogus"}, true},
+		{"set true", []string{"wait", "k7f2", "--bogus", "--json=true"}, true},
+		{"set false", []string{"wait", "k7f2", "--bogus", "--json=false"}, false},
+		{"after --", []string{"wait", "k7f2", "--bogus", "--", "--json"}, false},
+		{"on a command without it", []string{"note", "k7f2", "--bogus", "--json"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+
+			code, stdout, stderr := w.terrace(tt.args...)
+
+			if code != 2 {
+				t.Errorf("terrace %q = %d, want 2", tt.args, code)
+			}
+			if tt.json && (refusalKind(t, stdout) != errkind.KindUsage || stderr != "") {
+				t.Errorf("terrace %q = %q, %q; want its usage error as JSON", tt.args, stdout, stderr)
+			}
+			if !tt.json && (stdout != "" || !strings.HasPrefix(stderr, "terrace: ")) {
+				t.Errorf("terrace %q = %q, %q; want its usage error in text", tt.args, stdout, stderr)
+			}
+		})
+	}
+}
+
+// A launch that fails once its run is recorded gives the run, and the step
+// that shows it, and exits 1: the run exists, and a retry would start a
+// second.
+func TestAFailedLaunchGivesItsRun(t *testing.T) {
+	failing := func(t *testing.T) *world {
+		t.Helper()
+		w := newWorld(t)
+		w.launcher.failed = func(st record.RunState) error {
+			return &launch.RunError{Run: st, Err: runner.ErrNotStarted}
+		}
+		return w
+	}
+
+	code, stdout, _ := failing(t).terrace("apply", "acme-prod/production", "--json")
+	_, _, stderr := failing(t).terrace("apply", "acme-prod/production")
+
+	if code != 1 {
+		t.Errorf("terrace apply --json = %d, want 1", code)
+	}
+	golden(t, "error-launch.json", stdout)
+	golden(t, "error-launch.txt", stderr)
+}
+
+// 3.4.1: where the run in an error can't be written, the error document
+// goes without it, on stdout all the same.
+func TestAnErrorDocumentGoesWithoutARunItCantWrite(t *testing.T) {
+	var stdout, stderr strings.Builder
+	shower := cli.Shower{Stderr: &stderr, Zone: zone}
+
+	shower.JSON(&stdout, &record.NotWaitingError{Run: record.RunState{State: seam.StateDone}})
+
+	var got struct {
+		Error map[string]any `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout.String()), &got); err != nil || got.Error["kind"] != "not_waiting" || got.Error["run"] != nil {
+		t.Errorf("Shower.JSON() = %q, %q, %v; want the document, kind not_waiting, without the run", stdout.String(), stderr.String(), err)
 	}
 }
 

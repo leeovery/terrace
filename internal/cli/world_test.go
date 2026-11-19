@@ -12,9 +12,11 @@ import (
 
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/plan"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/unit"
@@ -34,15 +36,21 @@ var (
 	q1       = seam.Question{Round: 1, Seq: 1}
 )
 
+// root is the world's repo's root.
+const root = "/srv/infra"
+
 // world is a repo's records in a state folder of the test's own, on a
 // clock the test moves, giving codes in order, and a launcher that starts
-// runs in them, as the commands see them from /srv/infra.
+// runs in them, as the commands see them from cwd, the repo's root unless
+// a test moves it.
 type world struct {
 	t         *testing.T
 	clock     *clock
 	store     *record.Store
 	launcher  *launcher
+	process   *process
 	terminals cli.Terminals
+	cwd       string
 }
 
 func newWorld(t *testing.T) *world {
@@ -56,20 +64,30 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, clock: clk, store: s}
+	w := &world{t: t, clock: clk, store: s, process: &process{}, cwd: root}
 	w.launcher = &launcher{w: w}
 	return w
 }
 
-// Store opens the world's records, wherever the command runs.
-func (w *world) Store(context.Context, string) (*record.Store, error) { return w.store, nil }
+// Open opens the world's records, from cwd.
+func (w *world) Open(ctx context.Context, cwd string) (runs.Repo, error) {
+	r, err := w.Locate(ctx, cwd)
+	r.Store = w.store
+	return r, err
+}
+
+// Locate is the world's repo, from cwd.
+func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
+	return runs.Repo{Root: root, Cwd: cwd}, nil
+}
 
 func (w *world) deps() cli.Deps {
 	return cli.Deps{
 		Version:   "1.2.3",
 		Launcher:  w.launcher,
 		Records:   w,
-		Getwd:     func() (string, error) { return "/srv/infra", nil },
+		Process:   w.process,
+		Getwd:     func() (string, error) { return w.cwd, nil },
 		Now:       func() time.Time { return w.clock.Now().In(zone) },
 		Terminals: w.terminals,
 	}
@@ -95,7 +113,7 @@ func (w *world) start(ev seam.RunStarted, events ...seam.Event) *record.Run {
 
 func (w *world) startIn(ctx context.Context, ev seam.RunStarted, events ...seam.Event) *record.Run {
 	w.t.Helper()
-	run, lease, err := w.store.Start(ctx, ev, record.Facts{Root: "/srv/infra"}, nil)
+	run, lease, err := w.store.Start(ctx, ev, record.Facts{Root: root}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -157,11 +175,13 @@ func started(verb config.Verb) seam.RunStarted {
 }
 
 // launcher starts each run it's asked for in its world's records, with
-// the command's verb, target, flags and starter, or refuses it with err.
+// the command's verb, target, flags and starter, or refuses it with err;
+// or, where failed is set, fails it with failed's error once recorded.
 type launcher struct {
-	w     *world
-	err   error
-	asked []start.Input
+	w      *world
+	err    error
+	failed func(record.RunState) error
+	asked  []start.Input
 }
 
 func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
@@ -169,9 +189,26 @@ func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState,
 	if l.err != nil {
 		return record.RunState{}, l.err
 	}
+	if l.failed != nil {
+		st, err := l.w.startIn(ctx, started(in.Verb)).State(ctx)
+		if err != nil {
+			l.w.t.Fatal(err)
+		}
+		return st, l.failed(st)
+	}
 	ev := started(in.Verb)
 	ev.Target, ev.Flags, ev.By = path(in.Target), in.Flags, in.By
 	return l.w.startIn(ctx, ev).State(ctx)
+}
+
+// process records the openings it's asked to run.
+type process struct {
+	asked []launch.Opening
+}
+
+func (p *process) Run(_ context.Context, o launch.Opening, _ uintptr) error {
+	p.asked = append(p.asked, o)
+	return nil
 }
 
 // clock is a clock the test moves on by hand.

@@ -41,7 +41,7 @@ type answer struct {
 // expired one is the caller's. Where the click lands but what follows its
 // write fails, the error is a *RecordedError: it took.
 func (r *Run) Approve(ctx context.Context, q seam.Question, by seam.By, via seam.Via) (RunState, error) {
-	if err := answerer(by, via); err != nil {
+	if err := answerer(answerKindApprove, by, via); err != nil {
 		return RunState{}, err
 	}
 	release, err := r.store.lockRepo(ctx)
@@ -58,7 +58,7 @@ func (r *Run) Approve(ctx context.Context, q seam.Question, by seam.By, via seam
 // that took it there won, its error is a *NotWaitingError (4.4.8); a person
 // stops that by cancelling.
 func (r *Run) Reject(ctx context.Context, q seam.Question, by seam.By, via seam.Via) (RunState, error) {
-	if err := answerer(by, via); err != nil {
+	if err := answerer(answerKindReject, by, via); err != nil {
 		return RunState{}, err
 	}
 	if by == seam.ByAgent {
@@ -72,7 +72,7 @@ func (r *Run) Reject(ctx context.Context, q seam.Question, by seam.By, via seam.
 // that are running finish and starts no more (4.8.2). On a run that has ended
 // or is already cancelling, its error is a *NotWaitingError.
 func (r *Run) Cancel(ctx context.Context, by seam.By, via seam.Via) (RunState, error) {
-	if err := answerer(by, via); err != nil {
+	if err := answerer(answerKindCancel, by, via); err != nil {
 		return RunState{}, err
 	}
 	return r.land(ctx, answer{kind: answerKindCancel, by: by, via: via})
@@ -95,15 +95,22 @@ func (r *Run) SignIn(ctx context.Context, user string) (RunState, error) {
 }
 
 // answerer refuses an answer by no one or from nowhere.
-func answerer(by seam.By, via seam.Via) error {
+func answerer(kind answerKind, by seam.By, via seam.Via) error {
 	if _, err := seam.ParseBy(string(by)); err != nil {
 		return fmt.Errorf("answer: %w", err)
 	}
 	if _, err := seam.ParseVia(string(via)); err != nil {
 		return fmt.Errorf("answer: %w", err)
 	}
+	if via == seam.ViaCancel && kind != answerKindCancel {
+		return fmt.Errorf("answer: %w", ErrViaCancel)
+	}
 	return nil
 }
+
+// ErrViaCancel is returned, wrapped, for an answer said to come from
+// terrace cancel that isn't a cancel.
+var ErrViaCancel = errors.New("only a cancel comes through terrace cancel")
 
 // land records a on the run, or refuses it, against the run's state under
 // its lock (4.4.8): the first answer wins, and a later one is told what
@@ -115,6 +122,9 @@ func answerer(by seam.By, via seam.Via) error {
 // place of it.
 func (r *Run) land(ctx context.Context, a answer) (RunState, error) {
 	return r.transact(ctx, func(t *tx) error {
+		if t.v.st.State == "" {
+			return r.unreadable(ErrNoStart)
+		}
 		var after aftermath
 		if err := t.settle(&after, r.store.now()); err != nil {
 			return err

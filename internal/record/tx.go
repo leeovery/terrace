@@ -46,6 +46,9 @@ func (r *Run) locked(ctx context.Context, flag int, fn func(*tx) error) (t *tx, 
 	if err != nil {
 		return nil, err
 	}
+	if v.st.Code == "" {
+		v.st.Code = r.code // as read does, for a record with no start this terrace knows
+	}
 	t = &tx{run: r, j: j, v: v}
 	err = fn(t)
 	r.mu.Lock()

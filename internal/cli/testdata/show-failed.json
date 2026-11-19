@@ -25,6 +25,7 @@
       "command": "terrace apply acme-prod/production"
     }
   ],
+  "notes": [],
   "summary": {
     "round": 1,
     "planned_at": "2026-11-17T14:00:00+01:00",

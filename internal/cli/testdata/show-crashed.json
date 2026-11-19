@@ -1,0 +1,27 @@
+{
+  "code": "k7f2",
+  "verb": "apply",
+  "target": "acme-prod/production",
+  "flags": {
+    "with_deps": false,
+    "local": false,
+    "affected": false
+  },
+  "tier": "production",
+  "by": "agent",
+  "started_at": "2026-11-17T14:00:00+01:00",
+  "state": "failed",
+  "round": 1,
+  "rounds": 1,
+  "ended_at": "2026-11-17T14:00:00+01:00",
+  "watch": "terrace watch k7f2",
+  "next": [],
+  "notes": [],
+  "stopped_while": "planning",
+  "stopped_said": [
+    "panic: runtime error: index out of range [3] with length 3",
+    "",
+    "goroutine 1 [running]:",
+    "main.main()"
+  ]
+}

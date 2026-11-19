@@ -11,9 +11,10 @@ import (
 )
 
 // commands are a root, terrace's own commands taken off it, with commands
-// that check what cobra checks of a command line: a required flag, flags that exclude each other, an argument
-// count, and a required flag on a command that leaves its arguments to
-// cobra. Each has a persistent hook of its own, which shadows the root's.
+// that check what cobra checks of a command line: a required flag, flags
+// that exclude each other, an argument count, and a required flag on a
+// command that leaves its arguments to cobra. Each has a persistent hook of
+// its own, which shadows the root's.
 type commands struct {
 	hookErr, runErr error
 	hookRan         bool

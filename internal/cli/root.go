@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
 )
@@ -50,19 +52,16 @@ func (t Terminals) by() seam.By {
 	return seam.ByYou
 }
 
-// canAsk reports whether a question can be asked: stdin and stdout are both
-// terminals (3.3.2).
-func (t Terminals) canAsk() bool { return t.Stdin && t.Stdout }
-
 // Launcher starts a run and its process, as launch.Launcher does.
 type Launcher interface {
 	Launch(ctx context.Context, in start.Input) (record.RunState, error)
 }
 
-// Records opens a repo's kept runs from a folder in it, as runs.Opener
-// does.
+// Records opens a repo's kept runs from a folder in it, or locates the repo
+// alone, as runs.Opener does.
 type Records interface {
-	Store(ctx context.Context, cwd string) (*record.Store, error)
+	Open(ctx context.Context, cwd string) (runs.Repo, error)
+	Locate(ctx context.Context, cwd string) (runs.Repo, error)
 }
 
 // Process runs a run in the process launched for it, as launch.Process
@@ -232,7 +231,7 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 		return statusOK
 	}
 	if _, shown := errors.AsType[*statusError](err); !shown {
-		if asksJSON(cmd) {
+		if asksJSON(cmd, args) {
 			show.JSON(cmd.OutOrStdout(), err)
 		} else {
 			show.Text(err)
@@ -241,8 +240,28 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 	return statusOf(ctx, err)
 }
 
-// asksJSON reports whether cmd was run with --json.
-func asksJSON(cmd *cobra.Command) bool {
-	f := cmd.Flags().Lookup(jsonFlag)
-	return f != nil && f.Changed && f.Value.String() == "true"
+// asksJSON reports whether args ask cmd, which has --json, for it: --json
+// among them before any "--", unless it's set false. It reads the
+// arguments, not the flag cobra parsed, so a command line whose flags don't
+// parse still gets its error as JSON.
+func asksJSON(cmd *cobra.Command, args []string) bool {
+	if cmd.Flags().Lookup(jsonFlag) == nil {
+		return false
+	}
+	asked := false
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		name, value, set := strings.Cut(a, "=")
+		if name != "--"+jsonFlag {
+			continue
+		}
+		asked = true
+		if set {
+			b, err := strconv.ParseBool(value)
+			asked = err != nil || b
+		}
+	}
+	return asked
 }

@@ -9,27 +9,18 @@ import (
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/shellword"
-	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
 // The CLI owns every word terrace says: the packages below it give facts
 // and structured errors, and these word them, in every mode alike (3.3.1).
-
-// steps are a close's next steps with their leads, the record holding each
-// one's kind and command.
-func steps(end seam.State, next []seam.Step) []stepJSON {
-	out := make([]stepJSON, len(next))
-	for i, s := range next {
-		out[i] = stepJSON{Lead: lead(end, s.Kind), Command: s.Command}
-	}
-	return out
-}
 
 // lead is what a next step of kind k is for, after a run that ended as end
 // (design/terminal-ui.md, "Next", "The close").
@@ -77,8 +68,6 @@ func doing(state seam.State) string {
 		return "waiting for approval"
 	case seam.StateSigningIn:
 		return "waiting for the delete sign-in"
-	case "":
-		return "unreadable"
 	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying, seam.StateCancelling, seam.StateDone,
 		seam.StateFailed, seam.StateCancelled, seam.StateRejected, seam.StateExpired:
 	}
@@ -90,10 +79,10 @@ func doing(state seam.State) string {
 // command without --json prints of a run (13.2.4).
 func line(st record.RunState) string {
 	state := string(st.State)
-	if state == "" {
+	if st.Unreadable != nil {
 		state = "unreadable"
 	}
-	return fmt.Sprintf("%s %s · %s", st.Code, state, shellword.Join("terrace", "watch", string(st.Code)))
+	return fmt.Sprintf("%s %s · %s", st.Code, state, seam.StepCommand(seam.StepKindWatch, st.RunStarted, ""))
 }
 
 // message words err for the person and the agent alike, its times in
@@ -101,10 +90,19 @@ func line(st record.RunState) string {
 // words.
 func message(err error, zone *time.Location) string {
 	if e, ok := errors.AsType[*record.OverlapError](err); ok {
-		return fmt.Sprintf("run %s holds units this run needs: it's %s", e.Run.Code, doing(e.Run.State))
+		return overlap(e)
 	}
 	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
 		return notWaiting(e, zone)
+	}
+	if e, ok := errors.AsType[*record.UnreadableError](err); ok {
+		return fmt.Sprintf("run %s's record in %s can't be read: %s", e.Code, e.Dir, unreadableCause(e))
+	}
+	if e, ok := errors.AsType[*launch.RunError](err); ok {
+		if e.Started {
+			return fmt.Sprintf("run %s started, and goes on, but: %v", e.Run.Code, e.Err)
+		}
+		return fmt.Sprintf("run %s was recorded, but its process didn't start: %v", e.Run.Code, e.Err)
 	}
 	if e, ok := errors.AsType[*runs.AmbiguousError](err); ok {
 		return fmt.Sprintf("%s is in %d of run %s's units: name the unit before it", e.Address, len(e.Units), e.Code)
@@ -134,12 +132,33 @@ func message(err error, zone *time.Location) string {
 	return err.Error()
 }
 
+// overlap words a run in the way (4.2.2): what it's doing, or for one
+// whose record can't be read, its folder and the likely cause (10.3.5).
+func overlap(e *record.OverlapError) string {
+	if u, ok := errors.AsType[*record.UnreadableError](e.Run.Unreadable); ok {
+		return fmt.Sprintf("run %s may hold units this run needs, and its record in %s can't be read: %s",
+			e.Run.Code, u.Dir, unreadableCause(u))
+	}
+	return fmt.Sprintf("run %s holds units this run needs: it's %s", e.Run.Code, doing(e.Run.State))
+}
+
+// unreadableCause is why a record can't be read, as far as its facts say.
+func unreadableCause(e *record.UnreadableError) string {
+	if e.Denied() {
+		return "it may belong to another user, such as a run started with sudo"
+	}
+	if kind, _ := errkind.Of(e); kind == errkind.KindVersion {
+		return "a later terrace most likely wrote it"
+	}
+	return e.Err.Error()
+}
+
 func notWaiting(e *record.NotWaitingError, zone *time.Location) string {
 	st := e.Run
 	if !st.State.Ended() {
 		return fmt.Sprintf("run %s isn't waiting: it's %s", st.Code, doing(st.State))
 	}
-	return fmt.Sprintf("run %s has already ended: %s at %s", st.Code, st.State, st.EndedAt.In(zone).Format("15:04"))
+	return fmt.Sprintf("run %s has already ended: %s at %s", st.Code, st.State, st.EndedAt.In(zone).Format(clockLayout))
 }
 
 func never(e *config.NeverError) string {
@@ -172,21 +191,30 @@ func signedOut(e *cloud.SignedOutError) string {
 	return fmt.Sprintf("%s isn't signed in: %v", e.Credentials, e.Err)
 }
 
-// next are the steps that get past err.
-func next(err error) []stepJSON {
+// next are the steps that get past err, their targets written from the
+// folder of repo the command runs in.
+func next(err error, r runs.Repo) []stepJSON {
 	if e, ok := errors.AsType[*record.OverlapError](err); ok {
-		code := string(e.Run.Code)
-		return []stepJSON{
-			{Lead: "follow it", Command: shellword.Join("terrace", "watch", code)},
-			{Lead: "cancel it, once its running units finish", Command: shellword.Join("terrace", "cancel", code)},
+		if e.Run.Unreadable != nil {
+			return []stepJSON{}
 		}
+		return []stepJSON{
+			{Lead: "follow it", Command: seam.StepCommand(seam.StepKindWatch, e.Run.RunStarted, "")},
+			{Lead: "cancel it, once its running units finish", Command: shellword.Join("terrace", "cancel", string(e.Run.Code))},
+		}
+	}
+	if e, ok := errors.AsType[*launch.RunError](err); ok {
+		if e.Started {
+			return []stepJSON{{Lead: "follow the run", Command: seam.StepCommand(seam.StepKindWatch, e.Run.RunStarted, "")}}
+		}
+		return []stepJSON{{Lead: "the run, and what its process said", Command: seam.StepCommand(seam.StepKindShow, e.Run.RunStarted, "")}}
 	}
 	if e, ok := errors.AsType[*cloud.SignedOutError](err); ok && e.Login != "" {
 		return []stepJSON{{Lead: "sign in, then run it again", Command: e.Login}}
 	}
 	if e, ok := errors.AsType[*config.ProfilesError](err); ok {
 		if s, ok := errors.AsType[*startError](err); ok {
-			return apart(e, s.in)
+			return apart(e, s, r)
 		}
 	}
 	if e, ok := errors.AsType[*runs.AmbiguousError](err); ok {
@@ -194,7 +222,7 @@ func next(err error) []stepJSON {
 		for i, u := range e.Units {
 			out[i] = stepJSON{
 				Lead:    "the one in " + u.Name,
-				Command: shellword.Join("terrace", "show", string(e.Code), u.Path.String(), e.Address),
+				Command: shellword.Join("terrace", "show", string(e.Code), u.Name, e.Address),
 			}
 		}
 		return out
@@ -207,7 +235,7 @@ func next(err error) []stepJSON {
 
 // apart are the runs that start each account's units of a run refused for
 // profiles that differ on their own.
-func apart(e *config.ProfilesError, in start.Input) []stepJSON {
+func apart(e *config.ProfilesError, s *startError, r runs.Repo) []stepJSON {
 	var out []stepJSON
 	seen := map[unit.Path]bool{}
 	for _, c := range e.Conflicts {
@@ -219,25 +247,11 @@ func apart(e *config.ProfilesError, in start.Input) []stepJSON {
 			seen[target] = true
 			out = append(out, stepJSON{
 				Lead:    fmt.Sprintf("%s's units on their own", accountName(n.Account)),
-				Command: verbCommand(in.Verb, target, in.Flags),
+				Command: seam.RunCommand(s.in.Verb, r.Target(target), s.in.Flags),
 			})
 		}
 	}
 	return out
-}
-
-// verbCommand is the command that runs v over target with flags.
-func verbCommand(v config.Verb, target unit.Path, flags seam.Flags) string {
-	words := []string{"terrace", string(v), target.String()}
-	for _, f := range []struct {
-		set  bool
-		name string
-	}{{flags.WithDeps, "--with-deps"}, {flags.Local, "--local"}, {flags.Affected, "--affected"}} {
-		if f.set {
-			words = append(words, f.name)
-		}
-	}
-	return shellword.Join(words...)
 }
 
 func accountName(a account.Name) string {

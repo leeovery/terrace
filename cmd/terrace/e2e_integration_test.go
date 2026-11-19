@@ -7,9 +7,13 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"flag"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,9 +39,13 @@ import (
 // gives are written to the record directly (13.2.4).
 
 const (
-	stagingVPC = "acme-staging/staging/platform/eu-west-1/vpc"
-	prodVPC    = "acme-prod/production/platform/eu-west-1/vpc"
+	stagingVPC   = "acme-staging/staging/platform/eu-west-1/vpc"
+	prodVPC      = "acme-prod/production/platform/eu-west-1/vpc"
+	prodAPI      = "acme-prod/production/api"
+	prodDatabase = "acme-prod/production/api/eu-west-1/database"
 )
+
+var update = flag.Bool("update", false, "write testdata/e2e's goldens from what terrace prints")
 
 // built holds what the tests build once, by name: terrace, and a world per
 // mode, each built by the first test that needs it.
@@ -202,21 +210,28 @@ func (w *world) terrace(args ...string) (int, string) {
 	return code, stdout.String()
 }
 
-// runJSON is a run as --json gives it, as far as the tests read it.
+// runJSON is a run as --json gives it, as far as the tests read it, and
+// the document it was read from.
 type runJSON struct {
 	Code         seam.Code  `json:"code"`
 	Verb         string     `json:"verb"`
 	State        seam.State `json:"state"`
 	Needs        seam.Need  `json:"needs"`
 	By           seam.By    `json:"by"`
+	Round        int        `json:"round"`
 	Watch        string     `json:"watch"`
 	StoppedWhile seam.State `json:"stopped_while"`
 	Next         []struct {
 		Lead    string `json:"lead"`
 		Command string `json:"command"`
 	} `json:"next"`
+	Notes []struct {
+		Text string `json:"text"`
+	} `json:"notes"`
 	Summary *struct {
+		Round  int         `json:"round"`
 		Totals seam.Totals `json:"totals"`
+		Flags  []flagJSON  `json:"flags"`
 		Units  []struct {
 			Unit string `json:"unit"`
 		} `json:"units"`
@@ -224,13 +239,55 @@ type runJSON struct {
 			Text string `json:"text"`
 		} `json:"notes"`
 	} `json:"summary"`
-	Results []struct {
-		Unit    string       `json:"unit"`
-		Outcome seam.Outcome `json:"outcome"`
-	} `json:"results"`
+	Results []result `json:"results"`
+	doc     string
 }
 
-// refusal is --json's error, as far as the tests read it.
+// flagJSON is a flag, as far as the tests read it.
+type flagJSON struct {
+	Kind seam.FlagKind `json:"kind"`
+	Unit string        `json:"unit"`
+}
+
+// unitJSON is a unit's part in a plan, as show gives it, as far as the
+// tests read it.
+type unitJSON struct {
+	Unit      string `json:"unit"`
+	Resources []struct {
+		Kind       seam.ChangeKind `json:"kind"`
+		Address    string          `json:"address"`
+		Attributes []attributeJSON `json:"attributes"`
+	} `json:"resources"`
+}
+
+// attributeJSON is an attribute of the demo's terraform_data, as far as the
+// tests read it: its input's CIDR block, where it has one.
+type attributeJSON struct {
+	Name  string `json:"name"`
+	After *struct {
+		CIDR string `json:"cidr_block"`
+	} `json:"after"`
+}
+
+// result is a unit's result, as far as the tests read it.
+type result struct {
+	Unit       string       `json:"unit"`
+	Outcome    seam.Outcome `json:"outcome"`
+	Round      int          `json:"round"`
+	Diagnostic []string     `json:"diagnostic"`
+}
+
+// outcomes are each result's unit and outcome, in order.
+func (r runJSON) outcomes() []string {
+	out := make([]string, len(r.Results))
+	for i, res := range r.Results {
+		out[i] = res.Unit + " " + string(res.Outcome)
+	}
+	return out
+}
+
+// refusal is --json's error, as far as the tests read it, and the document
+// it was read from.
 type refusal struct {
 	Error struct {
 		Kind    errkind.Kind `json:"kind"`
@@ -240,23 +297,31 @@ type refusal struct {
 			Command string `json:"command"`
 		} `json:"next"`
 	} `json:"error"`
+	doc string
 }
 
-// decode reads out as v, failing the test where it isn't one.
+// decode reads out as v, failing the test where it isn't one, keeping out
+// in it where it has a place for it.
 func decode[T any](t *testing.T, out string) T {
 	t.Helper()
 	var v T
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		t.Fatalf("terrace printed %q: %v", out, err)
 	}
+	switch d := any(&v).(type) {
+	case *runJSON:
+		d.doc = out
+	case *refusal:
+		d.doc = out
+	}
 	return v
 }
 
-// start starts a run of verb on target with --json, which returns at once
-// (3.3.4), exiting 0.
-func (w *world) start(verb, target string) runJSON {
+// start starts a run of verb on target with --json and flags, which
+// returns at once (3.3.4), exiting 0.
+func (w *world) start(verb, target string, flags ...string) runJSON {
 	w.t.Helper()
-	code, out := w.terrace(verb, target, "--json")
+	code, out := w.terrace(append([]string{verb, target, "--json"}, flags...)...)
 	r := decode[runJSON](w.t, out)
 	if code != 0 || r.Code == "" || r.State != seam.StatePlanning || r.By != seam.ByAgent || r.Watch != "terrace watch "+string(r.Code) {
 		w.t.Fatalf("terrace %s %s --json = %d, %+v; want 0, a run planning by the agent with its watch", verb, target, code, r)
@@ -284,11 +349,60 @@ func (w *world) record(code seam.Code) *record.Run {
 	}
 	finder := repo.Finder{Git: git.Client{Runner: runner.Exec{}, Environ: w.env}, Stop: w.dir}
 	o := runs.Opener{Finder: finder, Records: record.Config{Dir: filepath.Join(w.dir, "home", ".local", "state", "terrace"), Host: host}}
-	r, err := o.Run(w.t.Context(), w.root, code)
+	r, err := o.Open(w.t.Context(), w.root)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return r
+	run, err := r.Store.Run(code)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return run
+}
+
+// golden checks the JSON document doc against testdata/e2e/name.json,
+// writing it there with -update. What changes from one run to the next is
+// normalised first: times, durations, the world's folder, terraform_data's
+// random ids, and codes, each as the code at its place in codes.
+func (w *world) golden(name, doc string, codes ...seam.Code) {
+	w.t.Helper()
+	got := normalised(doc, w.dir, codes)
+	file := filepath.Join("testdata", "e2e", name+".json")
+	if *update {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			w.t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(got), 0o644); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(file)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if got != string(want) {
+		w.t.Errorf("%s =\n%s\nwant\n%s", file, got, want)
+	}
+}
+
+var (
+	timeRE     = regexp.MustCompile(`"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})"`)
+	durationRE = regexp.MustCompile(`"duration": [0-9.e+-]+`)
+	uuidRE     = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	wordRE     = regexp.MustCompile(`\b[a-z0-9]{4}\b`)
+)
+
+func normalised(doc, dir string, codes []seam.Code) string {
+	doc = strings.ReplaceAll(doc, dir, "<world>")
+	doc = timeRE.ReplaceAllString(doc, `"<time>"`)
+	doc = durationRE.ReplaceAllString(doc, `"duration": 0`)
+	doc = uuidRE.ReplaceAllString(doc, "<id>")
+	return wordRE.ReplaceAllStringFunc(doc, func(word string) string {
+		if i := slices.Index(codes, seam.Code(word)); i >= 0 {
+			return "<code " + strconv.Itoa(i+1) + ">"
+		}
+		return word
+	})
 }
 
 // approve clicks yes on the run's question, as the person.
@@ -337,8 +451,14 @@ func TestE2EPlanWithChanges(t *testing.T) {
 		t.Errorf("terrace show --json = %d, %+v; want the run with its note", code, shown.Summary)
 	}
 	code, out = w.terrace("show", string(r.Code), stagingVPC, "--json")
-	if code != 0 || !strings.Contains(out, `"resources"`) {
-		t.Errorf("terrace show <code> <unit> --json = %d, %s", code, out)
+	shownUnit := decode[unitJSON](t, out)
+	if code != 0 || shownUnit.Unit != stagingVPC || len(shownUnit.Resources) != 1 {
+		t.Fatalf("terrace show <code> <unit> --json = %d, %+v; want the unit's one resource", code, shownUnit)
+	}
+	res := shownUnit.Resources[0]
+	input := slices.IndexFunc(res.Attributes, func(a attributeJSON) bool { return a.Name == "input" })
+	if res.Kind != seam.ChangeKindAdd || res.Address != "terraform_data.main" || input < 0 || res.Attributes[input].After.CIDR != "10.20.0.0/16" {
+		t.Errorf("the unit's resource = %+v; want terraform_data.main added, its input's cidr_block 10.20.0.0/16", res)
 	}
 	code, out = w.terrace("runs", "--json")
 	listed := decode[struct {
@@ -347,6 +467,7 @@ func TestE2EPlanWithChanges(t *testing.T) {
 	if code != 0 || len(listed.Runs) != 1 || listed.Runs[0].Code != r.Code || listed.Runs[0].Summary != nil {
 		t.Errorf("terrace runs --json = %d, %+v; want the plan, without its summary", code, listed)
 	}
+	w.golden("plan", planned.doc, r.Code)
 }
 
 // 4.3.9: a plan with no changes closes done, with no next steps.
@@ -359,6 +480,7 @@ func TestE2EPlanWithoutChanges(t *testing.T) {
 	if done.State != seam.StateDone || len(done.Next) != 0 {
 		t.Errorf("a plan with no changes = %s, next %+v; want done, with no next", done.State, done.Next)
 	}
+	w.golden("plan-without-changes", done.doc, r.Code)
 }
 
 // 5.1, 3.5.1: an apply in a tier that allows it applies with no question,
@@ -372,10 +494,12 @@ func TestE2EApplyInAnAllowTier(t *testing.T) {
 	if done.State != seam.StateDone || len(done.Results) != 1 || done.Results[0].Outcome != seam.OutcomeApplied {
 		t.Errorf("the apply = %s, %+v; want done, its unit applied", done.State, done.Results)
 	}
+	w.golden("apply-allowed", done.doc, r.Code)
 }
 
-// 4.4, 3.5.5: an apply in a tier that needs a person waits for the click,
-// wait exiting 4; approved, it applies, and wait returns it done.
+// 4.4, 3.5.5, 10.S3: an apply in a tier that needs a person waits for the
+// click, wait exiting 4; approved, it applies, and wait returns it done. Its
+// plan files are gone, and its folder and files are the user's alone.
 func TestE2EApplyApprovedThenApplied(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
@@ -384,10 +508,40 @@ func TestE2EApplyApprovedThenApplied(t *testing.T) {
 	if waiting.State != seam.StateWaiting || waiting.Needs != seam.NeedClick {
 		t.Fatalf("the apply once waited on = %s needing %s; want waiting for the click", waiting.State, waiting.Needs)
 	}
+	w.golden("apply-waiting", waiting.doc, r.Code)
 	w.approve(r.Code)
 
-	if done := w.wait(r.Code, 0); done.State != seam.StateDone {
+	done := w.wait(r.Code, 0)
+	if done.State != seam.StateDone {
 		t.Errorf("the apply once approved = %s, want done", done.State)
+	}
+	w.golden("apply-approved", done.doc, r.Code)
+	dir := w.record(r.Code).Dir()
+	if _, err := os.Stat(filepath.Join(dir, "rounds")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the applied run's plan files are kept: %v", err)
+	}
+	userAlone(t, dir)
+}
+
+// userAlone fails t for anything in dir, dir included, that anyone but its
+// user can read, write or enter (10.3.1).
+func userAlone(t *testing.T, dir string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			t.Errorf("%s is %s, want it its user's alone", p, perm)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -411,6 +565,7 @@ func TestE2EReject(t *testing.T) {
 	if rejected.State != seam.StateRejected || len(rejected.Next) != 1 || rejected.Next[0].Command != "terrace apply "+prodVPC {
 		t.Errorf("the rejected run = %s, next %+v; want rejected, and the apply again", rejected.State, rejected.Next)
 	}
+	w.golden("reject", rejected.doc, r.Code)
 }
 
 // 4.4.4: a question left past its plan's expiry expires, and wait exits 5.
@@ -420,13 +575,16 @@ func TestE2EExpiry(t *testing.T) {
 	r := w.start("apply", prodVPC)
 	w.wait(r.Code, 4)
 
-	if expired := w.wait(r.Code, 5); expired.State != seam.StateExpired {
+	expired := w.wait(r.Code, 5)
+	if expired.State != seam.StateExpired {
 		t.Errorf("the run past its expiry = %s, want expired", expired.State)
 	}
+	w.golden("expiry", expired.doc, r.Code)
 }
 
-// 4.8.2, 4.8.9, 3.1.15: a cancel while applying lets the running unit
-// finish, then cancel returns the run's close, exiting 0.
+// 4.8.2, 4.8.9, 3.1.15: a cancel while applying waits while the running
+// unit stops, Terragrunt interrupted (decision 52), then returns the run's
+// close, the unit cancelled, exiting 0.
 func TestE2ECancelWhileApplying(t *testing.T) {
 	w := newWorld(t, "fresh")
 	hold := filepath.Join(w.dir, "tmp", "hold")
@@ -437,7 +595,7 @@ func TestE2ECancelWhileApplying(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.approve(r.Code)
-	w.until(r.Code, func(st record.RunState) bool { return st.State == seam.StateApplying })
+	w.holding()
 
 	var (
 		code int
@@ -448,33 +606,172 @@ func TestE2ECancelWhileApplying(t *testing.T) {
 		defer close(done)
 		code, out = w.terrace("cancel", string(r.Code), "--json")
 	}()
-	w.until(r.Code, func(st record.RunState) bool { return st.State == seam.StateCancelling })
+	w.logged(r.Code, "Interrupt signal received")
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
 	<-done
 
-	if cancelled := decode[runJSON](t, out); code != 0 || cancelled.State != seam.StateCancelled || len(cancelled.Results) != 1 {
-		t.Errorf("terrace cancel --json = %d, %+v; want 0, cancelled, with its unit's result", code, cancelled)
+	cancelled := decode[runJSON](t, out)
+	want := []string{prodVPC + " cancelled"}
+	if code != 0 || cancelled.State != seam.StateCancelled || !slices.Equal(cancelled.outcomes(), want) {
+		t.Errorf("terrace cancel --json = %d, %s, %v; want 0, cancelled, %v", code, cancelled.State, cancelled.outcomes(), want)
 	}
+	w.golden("cancel-applying", cancelled.doc, r.Code)
 }
 
-// until polls the run's record until done says so of its state, for up to
-// a minute.
-func (w *world) until(code seam.Code, done func(record.RunState) bool) {
+// 4.8.3, 4.S15: a cancel of a run waiting for approval ends it at once as
+// cancelled, nothing applied, exiting 0.
+func TestE2ECancelWhileWaiting(t *testing.T) {
+	w := newWorld(t, "fresh")
+	r := w.start("apply", prodVPC)
+	w.wait(r.Code, 4)
+
+	code, out := w.terrace("cancel", string(r.Code), "--json")
+
+	cancelled := decode[runJSON](t, out)
+	if code != 0 || cancelled.State != seam.StateCancelled || slices.ContainsFunc(cancelled.Results, func(r result) bool { return r.Outcome == seam.OutcomeApplied }) {
+		t.Errorf("terrace cancel --json = %d, %s, %v; want 0, cancelled, nothing applied", code, cancelled.State, cancelled.outcomes())
+	}
+	w.golden("cancel-waiting", cancelled.doc, r.Code)
+}
+
+// 4.S2, 4.2.4: a plan of the units an apply waiting for approval holds
+// runs.
+func TestE2EAPlanBesideAWaitingApply(t *testing.T) {
+	w := newWorld(t, "fresh")
+	apply := w.start("apply", prodVPC)
+	w.wait(apply.Code, 4)
+
+	plan := w.start("plan", prodVPC)
+
+	planned := w.wait(plan.Code, 0)
+	if planned.State != seam.StatePlanned {
+		t.Errorf("the plan beside the waiting apply = %s, want planned", planned.State)
+	}
+	w.golden("plan-beside-waiting", planned.doc, plan.Code, apply.Code)
+}
+
+// 4.S3, 4.2.4: a plan of the units an applying run holds is refused, naming
+// the run and that it's applying.
+func TestE2EAPlanBesideAnApplyingRunIsRefused(t *testing.T) {
+	w := newWorld(t, "fresh")
+	hold := filepath.Join(w.dir, "tmp", "hold")
+	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
+	apply := w.start("apply", prodVPC)
+	w.wait(apply.Code, 4)
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.approve(apply.Code)
+	w.holding()
+
+	code, out := w.terrace("plan", prodVPC, "--json")
+
+	got := decode[refusal](t, out)
+	if code != 3 || got.Error.Kind != errkind.KindOverlap || got.Error.Run == nil || got.Error.Run.Code != apply.Code ||
+		got.Error.Run.State != seam.StateApplying || !strings.Contains(got.Error.Message, "applying") {
+		t.Errorf("the plan beside the applying run = %d, %+v; want 3, an overlap naming %s, applying", code, got.Error, apply.Code)
+	}
+	w.golden("plan-beside-applying", got.doc, apply.Code)
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	w.wait(apply.Code, 0)
+}
+
+// 4.S6, 4.3.5, 4.5.4: a unit planned against mock outputs waits for round
+// 2; round 1 applies the rest; the unit is planned again against real
+// outputs, and the run asks again with a summary of round 2 alone.
+func TestE2ERounds(t *testing.T) {
+	w := newWorld(t, "fresh")
+	r := w.start("apply", prodDatabase, "--with-deps")
+
+	first := w.wait(r.Code, 4)
+	waits := slices.Contains(first.Summary.Flags, flagJSON{Kind: seam.FlagKindNextRound, Unit: prodDatabase})
+	if first.Round != 1 || first.Summary.Round != 1 || !waits {
+		t.Fatalf("round 1 = round %d, %+v; want the database flagged as waiting for round 2", first.Round, first.Summary)
+	}
+	w.golden("rounds-1", first.doc, r.Code)
+	w.approve(r.Code)
+
+	second := w.wait(r.Code, 4)
+	if second.Round != 2 || second.Summary.Round != 2 || len(second.Summary.Units) != 1 || second.Summary.Units[0].Unit != prodDatabase {
+		t.Fatalf("round 2 = round %d, %+v; want the database's changes alone", second.Round, second.Summary)
+	}
+	w.golden("rounds-2", second.doc, r.Code)
+	w.approve(r.Code)
+
+	done := w.wait(r.Code, 0)
+	want := []string{prodVPC + " applied", prodDatabase + " applied"}
+	if done.State != seam.StateDone || !slices.Equal(done.outcomes(), want) || done.Results[0].Round != 1 || done.Results[1].Round != 2 {
+		t.Errorf("the run = %s, %+v; want done, the vpc applied in round 1 and the database in round 2", done.State, done.Results)
+	}
+	w.golden("rounds-done", done.doc, r.Code)
+}
+
+// 4.S17, 4.6.1 to 4.6.4: where api/database fails in round 1, api/service,
+// which needs it, doesn't run, the alb, which doesn't, goes on, round 2
+// isn't reached, and the close says so with the diagnostic verbatim.
+func TestE2EAFailure(t *testing.T) {
+	w := newWorld(t, "fresh")
+	vpc := w.start("apply", prodVPC)
+	w.wait(vpc.Code, 4)
+	w.approve(vpc.Code)
+	w.wait(vpc.Code, 0)
+	w.switches = []string{"TERRACE_DEMO_FAIL=1"}
+	r := w.start("apply", prodAPI)
+	w.wait(r.Code, 4)
+	w.approve(r.Code)
+
+	failed := w.wait(r.Code, 1)
+
+	byUnit := map[string]result{}
+	for _, res := range failed.Results {
+		byUnit[res.Unit] = res
+	}
+	database := byUnit[prodDatabase]
+	if failed.State != seam.StateFailed || database.Outcome != seam.OutcomeFailed ||
+		!slices.ContainsFunc(database.Diagnostic, func(l string) bool { return strings.Contains(l, "create-db-instance") }) {
+		t.Errorf("the run = %s, the database %+v; want failed, the database failed with its diagnostic", failed.State, database)
+	}
+	if alb := byUnit["acme-prod/production/api/eu-west-1/alb"]; alb.Outcome != seam.OutcomeApplied {
+		t.Errorf("the alb = %+v, want it applied", alb)
+	}
+	if service := byUnit["acme-prod/production/api/eu-west-1/service"]; service.Outcome == seam.OutcomeApplied || service.Outcome == "" || service.Round != 2 {
+		t.Errorf("the service = %+v, want it not run, in the round 2 never reached", service)
+	}
+	w.golden("failure", failed.doc, r.Code)
+}
+
+// holding waits until TERRACE_DEMO_HOLD's hook holds a unit of the world,
+// for up to a minute: a run approved goes on to apply once its process
+// sees the click, and is held only once it's applying.
+func (w *world) holding() {
 	w.t.Helper()
-	rec := w.record(code)
+	hook := filepath.Join(w.root, ".demo", "hold")
 	for range 600 {
-		st, err := rec.State(w.t.Context())
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		if done(st) {
+		if exec.CommandContext(w.t.Context(), "pgrep", "-f", hook).Run() == nil {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	w.t.Fatalf("run %s never came to the state the test waits for", code)
+	w.t.Fatal("no unit of the world was ever held")
+}
+
+// logged waits until the run's log holds text, for up to a minute: the
+// held unit's outcome turns on whether Terragrunt had the cancel's interrupt
+// before the hold let it go, and Terragrunt logs that it had it.
+func (w *world) logged(code seam.Code, text string) {
+	w.t.Helper()
+	log := filepath.Join(w.record(code).Dir(), "log")
+	for range 600 {
+		if b, err := os.ReadFile(log); err == nil && bytes.Contains(b, []byte(text)) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	w.t.Fatalf("run %s's log never said %q", code, text)
 }
 
 // 4.2.2, 3.S4: an apply over units another apply holds is refused, naming
@@ -494,34 +791,35 @@ func TestE2EOverlapRefused(t *testing.T) {
 	if len(got.Error.Next) != 2 || got.Error.Next[0].Command != want[0] || got.Error.Next[1].Command != want[1] {
 		t.Errorf("the overlap's next = %+v, want %v", got.Error.Next, want)
 	}
+	w.golden("overlap", got.doc, first.Code)
 }
 
 // 3.4.16, 3.5.3, 3.5.4, 4.1.2: each refusal prints its error with its kind
 // and exit status, and starts no run.
 func TestE2ERefusals(t *testing.T) {
 	tests := []struct {
-		name  string
-		setup func(w *world)
-		args  []string
-		kind  errkind.Kind
-		code  int
+		name, golden string
+		setup        func(w *world)
+		args         []string
+		kind         errkind.Kind
+		code         int
 	}{
-		{"a tier that never allows it", nil, []string{"destroy", prodVPC}, errkind.KindNever, 3},
-		{"no units under the target", func(w *world) {
+		{"a tier that never allows it", "refusal-never", nil, []string{"destroy", prodVPC}, errkind.KindNever, 3},
+		{"no units under the target", "refusal-no-units", func(w *world) {
 			if err := os.Mkdir(filepath.Join(w.root, "empty"), 0o755); err != nil {
 				w.t.Fatal(err)
 			}
 		}, []string{"plan", "empty"}, errkind.KindNoUnits, 3},
-		{"signed-out credentials", func(w *world) {
+		{"signed-out credentials", "refusal-signed-out", func(w *world) {
 			if err := os.WriteFile(filepath.Join(w.dir, "home", ".aws", "terrace-demo.json"), []byte(`{"signed_out": ["acme-prod"]}`), 0o600); err != nil {
 				w.t.Fatal(err)
 			}
 		}, []string{"plan", prodVPC}, errkind.KindSignedOut, 3},
-		{"the wrong account", func(w *world) {
+		{"the wrong account", "refusal-account-mismatch", func(w *world) {
 			w.edit(filepath.Join("acme-prod", "account.hcl"), "111122223333", "777788889999")
 		}, []string{"apply", prodVPC}, errkind.KindAccountMismatch, 3},
-		{"a code no kept run has", nil, []string{"wait", "z9z9"}, errkind.KindNotFound, 2},
-		{"the log as JSON", nil, []string{"show", "z9z9", "--log"}, errkind.KindUsage, 2},
+		{"a code no kept run has", "refusal-not-found", nil, []string{"wait", "z9z9"}, errkind.KindNotFound, 2},
+		{"the log as JSON", "refusal-log", nil, []string{"show", "z9z9", "--log"}, errkind.KindUsage, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -535,6 +833,7 @@ func TestE2ERefusals(t *testing.T) {
 			if got := decode[refusal](t, out); code != tt.code || got.Error.Kind != tt.kind || got.Error.Message == "" {
 				t.Errorf("terrace %q --json = %d, %+v; want %d and kind %s", tt.args, code, got.Error, tt.code, tt.kind)
 			}
+			w.golden(tt.golden, out)
 			if _, listed := w.terrace("runs", "--json"); listed != "{\n  \"runs\": []\n}\n" {
 				t.Errorf("a refusal left runs: %s", listed)
 			}
@@ -542,13 +841,14 @@ func TestE2ERefusals(t *testing.T) {
 	}
 }
 
-// 4.6.6: a run whose process dies is closed as failed by the next command
-// that reads it, saying what it was doing.
+// 4.6.6, 4.S18: a run whose process dies is closed as failed by the wait
+// that follows it, saying what it was doing; its plan files are gone, and
+// it holds its units no more, so an apply of them starts.
 func TestE2ECrashClosedAsFailed(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
 	w.wait(r.Code, 4)
-	out, err := exec.CommandContext(t.Context(), "pgrep", "-f", "__run "+string(r.Code)+" ").Output()
+	out, err := exec.CommandContext(t.Context(), "pgrep", "-f", launch.ProcessCommand+" "+string(r.Code)+" ").Output()
 	if err != nil {
 		t.Fatalf("pgrep: %v", err)
 	}
@@ -559,11 +859,15 @@ func TestE2ECrashClosedAsFailed(t *testing.T) {
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	w.until(r.Code, func(st record.RunState) bool { return !st.Live() })
 
 	failed := w.wait(r.Code, 1)
 
 	if failed.State != seam.StateFailed || failed.StoppedWhile != seam.StateWaiting {
 		t.Errorf("the run whose process died = %s, stopped while %s; want failed, stopped while waiting", failed.State, failed.StoppedWhile)
 	}
+	w.golden("crash", failed.doc, r.Code)
+	if _, err := os.Stat(filepath.Join(w.record(r.Code).Dir(), "rounds")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the crashed run's plan files are kept: %v", err)
+	}
+	w.start("apply", prodVPC)
 }

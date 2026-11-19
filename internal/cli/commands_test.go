@@ -8,8 +8,10 @@ import (
 
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // 3.3.4, 3.4.3, 3.S1: with --json, a start returns the run at once, its
@@ -169,8 +171,8 @@ func TestShowRefusesTheLogAsJSON(t *testing.T) {
 	golden(t, "error-log.json", stdout)
 }
 
-// 7.6.7: an address more than one unit changes is refused, naming the
-// units, each a next step.
+// 7.6.7, 7.S8: an address more than one unit changes is refused, naming
+// the units, each a next step by the unit's name.
 func TestShowRefusesAnAddressInSeveralUnits(t *testing.T) {
 	w := newWorld(t)
 	w.waiting(seam.NeedClick)
@@ -181,9 +183,9 @@ func TestShowRefusesAnAddressInSeveralUnits(t *testing.T) {
 		"\n" +
 		"next\n" +
 		"  the one in platform/vpc\n" +
-		"    terrace show k7f2 acme-prod/production/platform/vpc terraform_data.whole\n" +
+		"    terrace show k7f2 platform/vpc terraform_data.whole\n" +
 		"  the one in api/database\n" +
-		"    terrace show k7f2 acme-prod/production/api/database terraform_data.whole\n"
+		"    terrace show k7f2 api/database terraform_data.whole\n"
 	if code != 2 || stderr != want {
 		t.Errorf("terrace show k7f2 terraform_data.whole = %d, stderr %q; want 2 and %q", code, stderr, want)
 	}
@@ -235,21 +237,15 @@ func TestNoteRefusesNoText(t *testing.T) {
 	}
 }
 
-// 5.4.5, 13.2.4: with no terminal, approve refuses, naming terrace setup,
-// and approves nothing; nor, until the terminal question comes, does it in
-// a terminal.
+// 13.2.4: this terrace approves nothing, in a terminal or not: approve
+// refuses as a later terrace's, the same in both, and exits 3.
 func TestApproveApprovesNothing(t *testing.T) {
 	tests := []struct {
 		name      string
 		terminals cli.Terminals
-		code      int
-		stderr    string
 	}{
-		{"with no terminal", cli.Terminals{}, 3,
-			"terrace: approve with no terminal needs terrace's ask rule and hook in this repo's .claude/settings.json, " +
-				"so Claude Code asks the user first; nothing is approved\n\nnext\n  set this repo up for the agent\n    terrace setup\n"},
-		{"in a terminal", cli.Terminals{Stdin: true, Stdout: true}, 2,
-			"terrace: this terrace can't ask its question yet: nothing is approved\n"},
+		{"with no terminal", cli.Terminals{}},
+		{"in a terminal", cli.Terminals{Stdin: true, Stdout: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -259,13 +255,121 @@ func TestApproveApprovesNothing(t *testing.T) {
 
 			code, _, stderr := w.terrace("approve", "k7f2")
 
-			if code != tt.code || stderr != tt.stderr {
-				t.Errorf("terrace approve = %d, %q; want %d and %q", code, stderr, tt.code, tt.stderr)
+			const want = "terrace: approve isn't built yet, in a terminal or for the agent: nothing is approved\n"
+			if code != 3 || stderr != want {
+				t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
 			}
 			if st, err := run.State(t.Context()); err != nil || st.State != seam.StateWaiting {
 				t.Errorf("the run after approve = %s, %v, want still waiting", st.State, err)
 			}
 		})
+	}
+}
+
+// refusalKind is the kind of the error document stdout holds.
+func refusalKind(t *testing.T, stdout string) errkind.Kind {
+	t.Helper()
+	var got struct {
+		Error struct {
+			Kind errkind.Kind `json:"kind"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("%q isn't an error document: %v", stdout, err)
+	}
+	return got.Error.Kind
+}
+
+// 7.6.7: with two arguments after the code, the first names a unit, and
+// only a unit.
+func TestShowRefusesANonUnitBeforeAnAddress(t *testing.T) {
+	w := newWorld(t)
+	w.waiting(seam.NeedClick)
+
+	code, _, stderr := w.terrace("show", "k7f2", "bogus", "terraform_data.whole")
+
+	const want = "terrace: \"bogus\" is no unit of run k7f2: before an address, only a unit fits\n"
+	if code != 2 || stderr != want {
+		t.Errorf("terrace show k7f2 bogus terraform_data.whole = %d, %q; want 2 and %q", code, stderr, want)
+	}
+}
+
+// 9.3: a run carries its notes, whether it has planned or not.
+func TestARunCarriesItsNotes(t *testing.T) {
+	w := newWorld(t)
+	w.start(started(config.VerbPlan), seam.NoteAttached{Text: "planning the vpc first"})
+
+	_, stdout, _ := w.terrace("show", "k7f2", "--json")
+
+	var got struct {
+		Notes []struct {
+			Text string `json:"text"`
+		} `json:"notes"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil || len(got.Notes) != 1 || got.Notes[0].Text != "planning the vpc first" {
+		t.Errorf("terrace show --json = %q, %v; want the run's note", stdout, err)
+	}
+}
+
+// 2.1.3: a next step's target is written from the folder the command runs
+// in, as the person would type it there.
+func TestNextStepsAreWrittenFromTheFolderTheCommandRunsIn(t *testing.T) {
+	tests := []struct {
+		cwd, want string
+	}{
+		{root, "terrace apply acme-prod/production --affected"},
+		{root + "/acme-prod/production", "terrace apply . --affected"},
+		{root + "/acme-prod", "terrace apply production --affected"},
+		{root + "/acme-staging", "terrace apply ../acme-prod/production --affected"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cwd, func(t *testing.T) {
+			w := newWorld(t)
+			ev := started(config.VerbApply)
+			ev.Flags.Affected = true
+			w.start(ev, seam.RunFinished{End: seam.StateFailed, Round: 1, Rounds: 1, Next: []seam.Step{
+				{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"},
+				{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production --affected"},
+			}})
+			w.cwd = tt.cwd
+
+			_, stdout, _ := w.terrace("show", "k7f2", "--json")
+
+			var got struct {
+				Next []struct {
+					Command string `json:"command"`
+				} `json:"next"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil || len(got.Next) != 2 {
+				t.Fatalf("terrace show --json = %q, %v", stdout, err)
+			}
+			if got.Next[0].Command != "terrace show k7f2 --log" || got.Next[1].Command != tt.want {
+				t.Errorf("next from %s = %+v, want the log, then %q", tt.cwd, got.Next, tt.want)
+			}
+		})
+	}
+}
+
+// 2.1.3, 3.4.16: a refusal's next steps are written from the folder the
+// command runs in too, in text as in JSON.
+func TestARefusalsNextStepsAreWrittenFromTheFolderTheCommandRunsIn(t *testing.T) {
+	w := newWorld(t)
+	w.cwd = root + "/acme-prod"
+	w.launcher.err = &config.ProfilesError{Conflicts: []config.ProfileConflict{{
+		Phase: config.PhaseApply,
+		Needs: []config.ProfileNeed{
+			{Account: "acme-prod", Profile: "acme-prod-apply", Units: []unit.Path{vpc, database}},
+			{Account: "acme-staging", Profile: "acme-staging-apply", Units: []unit.Path{path("acme-staging/staging/api/database")}},
+		},
+	}}}
+
+	_, _, stderr := w.terrace("apply", "..")
+
+	const want = "\nnext\n" +
+		"  acme-prod's units on their own\n    terrace apply production\n" +
+		"  acme-staging's units on their own\n    terrace apply ../acme-staging/staging/api/database\n"
+	if !strings.HasSuffix(stderr, want) {
+		t.Errorf("terrace apply from acme-prod = %q, want it to end %q", stderr, want)
 	}
 }
 

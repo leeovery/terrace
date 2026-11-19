@@ -14,9 +14,14 @@ import (
 // 9.2.7). It never returns for the sign-in, which only the person gives
 // (9.2.4), nor for a click already landed and held for a login (4.4.7),
 // and returns at once on a run that has ended (9.2.5). It's the run as it
-// stood then; where ctx ends first, ctx's error.
+// stood then; where ctx ends first, ctx's error. A run whose record this
+// terrace can't read in full can't be followed: its error is the record's
+// *record.UnreadableError, at once.
 func Wait(ctx context.Context, run *record.Run) (record.RunState, error) {
-	from, err := run.State(ctx)
+	from, err := State(ctx, run)
+	if err == nil {
+		err = from.Unreadable
+	}
 	if err != nil || closed(from) {
 		return from, err
 	}
@@ -29,9 +34,10 @@ func Wait(ctx context.Context, run *record.Run) (record.RunState, error) {
 // once for a run that waits on a person, and once its running units finish
 // for one that runs (4.8.2, 4.8.3). A run already cancelling is followed
 // to its close as well. On a run that has ended, its error is the
-// *record.NotWaitingError the record refuses it with.
+// *record.NotWaitingError the record refuses it with, and on one whose
+// record this terrace can't read in full, the *record.UnreadableError.
 func Cancel(ctx context.Context, run *record.Run, by seam.By) (record.RunState, error) {
-	_, err := run.Cancel(ctx, by, seam.ViaCancel)
+	_, err := standing(run.Cancel(ctx, by, seam.ViaCancel))
 	if notWaiting, ok := errors.AsType[*record.NotWaitingError](err); ok && notWaiting.Run.State == seam.StateCancelling {
 		err = nil
 	}
@@ -87,7 +93,8 @@ func until(ctx context.Context, run *record.Run, done func(record.RunState) bool
 }
 
 // Today are the kept runs started on now's day, in now's zone, newest
-// first (3.1.12).
+// first (3.1.12), and every run whose record can't be read in full, which
+// may hold units whenever it started (10.3.5).
 func Today(ctx context.Context, s *record.Store, now time.Time) ([]record.RunState, error) {
 	all, err := s.List(ctx)
 	if err != nil {
@@ -98,7 +105,7 @@ func Today(ctx context.Context, s *record.Store, now time.Time) ([]record.RunSta
 	to := from.AddDate(0, 0, 1)
 	var today []record.RunState
 	for _, st := range all {
-		if !st.StartedAt.Before(from) && st.StartedAt.Before(to) {
+		if st.Unreadable != nil || !st.StartedAt.Before(from) && st.StartedAt.Before(to) {
 			today = append(today, st)
 		}
 	}

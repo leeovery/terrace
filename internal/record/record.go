@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/seam"
 )
@@ -111,6 +112,20 @@ type Config struct {
 	// config.Config.LongestPlanExpiry gives it, and is needed: a run closed
 	// to this user holds its units for as long, and deniedMargin after.
 	LongestPlanExpiry time.Duration
+}
+
+// For is c for the repo id names, whose config is conf: its runs are kept
+// in id's folder of the state folder, and a plan in it lasts at most conf's
+// longest plan expiry. A nil conf, as for a terrace.hcl that doesn't parse,
+// which only reading runs goes past, takes config.DefaultPlanExpiry. Every
+// command that opens a repo's records opens them through For, so each looks
+// in the folder the run's start wrote to.
+func (c Config) For(id repo.Identity, conf *config.Config) Config {
+	c.Identity, c.LongestPlanExpiry = id, config.DefaultPlanExpiry
+	if conf != nil {
+		c.LongestPlanExpiry = conf.LongestPlanExpiry()
+	}
+	return c
 }
 
 // Store is a repo's run records.

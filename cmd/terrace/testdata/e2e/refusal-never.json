@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "never",
+    "message": "destroy refused: tier production never allows it, for acme-prod/production/platform/eu-west-1/vpc",
+    "next": []
+  }
+}

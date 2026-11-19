@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "account_mismatch",
+    "message": "start apply acme-prod/production/platform/eu-west-1/vpc: unit acme-prod/production/platform/eu-west-1/vpc expects account 777788889999, profile acme-prod reaches account 111122223333",
+    "next": []
+  }
+}

@@ -5,7 +5,6 @@ import (
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/seam"
-	"github.com/leeovery/terrace/internal/shellword"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -67,45 +66,7 @@ func (l *life) next(end seam.State) []seam.Step {
 	}
 	steps := make([]seam.Step, len(kinds))
 	for i, k := range kinds {
-		steps[i] = seam.Step{Kind: k, Command: l.command(k)}
+		steps[i] = seam.Step{Kind: k, Command: seam.StepCommand(k, l.st.RunStarted, l.st.Target.String())}
 	}
 	return steps
-}
-
-// command is the command that takes a step of kind k, with the run's own
-// code, or its own target and flags.
-func (l *life) command(k seam.StepKind) string {
-	code := string(l.st.Code)
-	switch k {
-	case seam.StepKindShow:
-		return shellword.Join("terrace", "show", code)
-	case seam.StepKindLog:
-		return shellword.Join("terrace", "show", code, "--log")
-	case seam.StepKindWatch:
-		return shellword.Join("terrace", "watch", code)
-	case seam.StepKindPlan:
-		return l.verbCommand(config.VerbPlan)
-	case seam.StepKindAgain:
-		return l.verbCommand(l.st.Verb)
-	}
-	return ""
-}
-
-// verbCommand is the command that runs v over the run's target, with its
-// flags (3.2.4).
-func (l *life) verbCommand(v config.Verb) string {
-	words := []string{"terrace", string(v), l.st.Target.String()}
-	for _, flag := range []struct {
-		set  bool
-		name string
-	}{
-		{l.st.Flags.WithDeps, "--with-deps"},
-		{l.st.Flags.Local, "--local"},
-		{l.st.Flags.Affected, "--affected"},
-	} {
-		if flag.set {
-			words = append(words, flag.name)
-		}
-	}
-	return shellword.Join(words...)
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"time"
 
@@ -11,7 +12,6 @@ import (
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
-	"github.com/leeovery/terrace/internal/shellword"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -65,7 +65,7 @@ type runJSON struct {
 	// Verb is "plan", "apply" or "destroy". Optional for a run whose record
 	// can't be read, as are the fields up to Watch.
 	Verb config.Verb `json:"verb,omitzero"`
-	// Target is the folder the run was started on.
+	// Target is the folder the run was started on, from the repo's root.
 	Target unit.Path `json:"target,omitzero"`
 	// Flags are the flags it was started with (3.2): with_deps, local and
 	// affected, each true or false.
@@ -93,12 +93,20 @@ type runJSON struct {
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	// EndedAt is when the run ended. Optional: present once it has.
 	EndedAt time.Time `json:"ended_at,omitzero"`
+	// Held is the click held for the apply profile's login (4.4.7, 4.4.9):
+	// profile, the profile to sign in to. Optional: present while it's held,
+	// when the run waits on a login, not an approval.
+	Held *heldJSON `json:"held,omitzero"`
 	// Watch is the command that follows the run.
 	Watch string `json:"watch"`
 	// Next are the steps that follow its close, in order, each a lead and
-	// the command that takes it; [] for a run that's live, and for a plan
-	// that ended with nothing to apply.
+	// the command that takes it, its target written from the folder the
+	// command ran in (2.1.3); [] for a run that's live, and for a plan that
+	// ended with nothing to apply.
 	Next []stepJSON `json:"next"`
+	// Notes are the agent's notes on the run, oldest first (9.3), on any
+	// run, planned or not.
+	Notes []noteJSON `json:"notes"`
 	// OfferRefused is why a plan's offer can't be taken: kind (an error's
 	// kind: "never", "no_account" or "profiles"), and, each optional, tiers
 	// (those that never allow the apply) and units (those it names).
@@ -107,16 +115,33 @@ type runJSON struct {
 	// StoppedWhile is what the run was doing when its process stopped
 	// without closing it, which closed it as failed (4.6.6). Optional.
 	StoppedWhile seam.State `json:"stopped_while,omitzero"`
-	// Unreadable is why the run's record can't be read in full, such as a
-	// later terrace's writing. Optional: present for such a run alone, which
-	// gives what can be read of it.
-	Unreadable string `json:"unreadable,omitzero"`
+	// StoppedSaid is what the run's process wrote to its stderr before it
+	// stopped without closing the run: its last lines, verbatim. Optional:
+	// present for such a run whose process said anything.
+	StoppedSaid []string `json:"stopped_said,omitzero"`
+	// Unreadable is why the run's record can't be read in full: kind
+	// ("version", most likely a later terrace's writing, or "state", the
+	// system refusing it, as for another user's record) and folder, the
+	// record's. Optional: present for such a run alone, which gives what can
+	// be read of it.
+	Unreadable *unreadableJSON `json:"unreadable,omitzero"`
 	// Summary is the latest round's plan, summed up. Optional: present once
 	// the run has planned, where the command gives it (3.4.6, 3.4.11).
 	Summary *summaryJSON `json:"summary,omitzero"`
 	// Results are each unit's outcome. Optional: present once the run has
 	// ended with its results (3.4.10).
 	Results []seam.Result `json:"results,omitzero"`
+}
+
+// heldJSON is a click held for a login.
+type heldJSON struct {
+	Profile config.ProfileName `json:"profile"`
+}
+
+// unreadableJSON is why a run's record can't be read in full.
+type unreadableJSON struct {
+	Kind   errkind.Kind `json:"kind"`
+	Folder string       `json:"folder"`
 }
 
 // stepJSON is a next step: what it's for, and the command that takes it,
@@ -261,10 +286,16 @@ type errorBody struct {
 	Next []stepJSON `json:"next"`
 }
 
-// shapes builds the shapes in a zone.
+// shapes builds the shapes in a zone, for a command in repo: next steps'
+// targets are written from where it runs.
 type shapes struct {
 	zone *time.Location
+	repo runs.Repo
 }
+
+// stoppedSaid is how many of its last lines a run's process wrote to its
+// stderr a run that stopped without closing carries.
+const stoppedSaid = 20
 
 // full is st as a run, with its summary once it has planned.
 func (sh shapes) full(st record.RunState) runJSON {
@@ -280,11 +311,13 @@ func (sh shapes) full(st record.RunState) runJSON {
 func (sh shapes) run(st record.RunState) runJSON {
 	j := runJSON{
 		Code:  st.Code,
-		Watch: shellword.Join("terrace", "watch", string(st.Code)),
+		Watch: seam.StepCommand(seam.StepKindWatch, st.RunStarted, ""),
 		Next:  []stepJSON{},
+		Notes: sh.notes(st),
 	}
-	if st.Unreadable != nil {
-		j.Unreadable = st.Unreadable.Error()
+	if e, ok := errors.AsType[*record.UnreadableError](st.Unreadable); ok {
+		kind, _ := errkind.Of(e)
+		j.Unreadable = &unreadableJSON{Kind: kind, Folder: e.Dir}
 	}
 	if st.State == "" {
 		return j
@@ -294,17 +327,62 @@ func (sh shapes) run(st record.RunState) runJSON {
 	j.StartedAt, j.State, j.Needs = sh.at(st.StartedAt), st.State, st.Needs
 	j.Round, j.Rounds = st.Round, st.Rounds
 	j.OfferRefused = st.OfferRefused
+	if st.Held != nil {
+		j.Held = &heldJSON{Profile: st.Held.Profile}
+	}
 	if st.Live() {
 		j.ExpiresAt = sh.at(st.ExpiresAt)
 	} else {
 		j.EndedAt = sh.at(st.EndedAt)
 	}
 	if st.Finished != nil {
-		j.Next = steps(st.Finished.End, st.Finished.Next)
+		j.Next = sh.steps(st)
 		j.StoppedWhile = st.Finished.StoppedWhile
 		j.Results = st.Finished.Results
 	}
+	if j.StoppedWhile != "" {
+		j.StoppedSaid = sh.said(st)
+	}
 	return j
+}
+
+// steps are the close's next steps of the run in st, each with its lead,
+// and its target written from where the command runs.
+func (sh shapes) steps(st record.RunState) []stepJSON {
+	out := make([]stepJSON, len(st.Finished.Next))
+	for i, s := range st.Finished.Next {
+		out[i] = stepJSON{
+			Lead:    lead(st.Finished.End, s.Kind),
+			Command: seam.StepCommand(s.Kind, st.RunStarted, sh.repo.Target(st.Target)),
+		}
+	}
+	return out
+}
+
+// said is what the process of the run in st wrote to its stderr, its last
+// lines; none where the command opened no records, or the file can't be
+// read, as its words are a help to whoever reads them, not the run's state.
+func (sh shapes) said(st record.RunState) []string {
+	if sh.repo.Store == nil {
+		return nil
+	}
+	run, err := sh.repo.Store.Run(st.Code)
+	if err != nil {
+		return nil
+	}
+	said, err := run.Stderr(stoppedSaid)
+	if err != nil {
+		return nil
+	}
+	return said
+}
+
+func (sh shapes) notes(st record.RunState) []noteJSON {
+	out := make([]noteJSON, len(st.Notes))
+	for i, n := range st.Notes {
+		out[i] = noteJSON{Text: n.Text, At: sh.at(n.At)}
+	}
+	return out
 }
 
 // summary is the latest round's plan of the run in st, summed up.
@@ -314,7 +392,7 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 	j := summaryJSON{
 		Round: s.Round, PlannedAt: sh.at(s.PlannedAt), ExpiresAt: sh.at(s.ExpiresAt), Needs: s.Needs,
 		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded,
-		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: []noteJSON{},
+		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: sh.notes(st),
 	}
 	for _, d := range s.Deletions() {
 		j.DestroyedOrReplaced = append(j.DestroyedOrReplaced, deletionJSON{
@@ -326,9 +404,6 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 			Unit: u.Unit, Name: names[u.Unit], Totals: u.Totals(), Changes: u.Changes, Outputs: u.Outputs,
 		})
 	}
-	for _, n := range st.Notes {
-		j.Notes = append(j.Notes, noteJSON{Text: n.Text, At: sh.at(n.At)})
-	}
 	return j
 }
 
@@ -336,15 +411,10 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 func (shapes) unit(code seam.Code, p runs.UnitPlan) unitShowJSON {
 	j := unitShowJSON{
 		Code: code, Unit: p.Unit.Path, Name: p.Unit.Name, Round: p.Round,
-		Flags: []seam.Flag{}, Resources: []resourceJSON{}, Outputs: p.Outputs,
-	}
-	for _, f := range p.Flags {
-		if f.Address == "" {
-			j.Flags = append(j.Flags, f)
-		}
+		Flags: p.OwnFlags(), Resources: []resourceJSON{}, Outputs: p.Outputs,
 	}
 	for _, c := range p.Changes {
-		j.Resources = append(j.Resources, resourceOf(c, flagsOn(p.Flags, c)))
+		j.Resources = append(j.Resources, resourceOf(c, p.FlagsOn(c)))
 	}
 	return j
 }
@@ -362,17 +432,6 @@ func resourceOf(c seam.Change, flags []seam.Flag) resourceJSON {
 		Kind: c.Kind, Address: c.Address, Deposed: c.Deposed, From: c.From, Imports: c.Imports, Why: c.Why,
 		Flags: flags, Attributes: c.Attributes,
 	}
-}
-
-// flagsOn are those of flags on the resource c changes.
-func flagsOn(flags []seam.Flag, c seam.Change) []seam.Flag {
-	var out []seam.Flag
-	for _, f := range flags {
-		if f.Address == c.Address && f.Deposed == c.Deposed {
-			out = append(out, f)
-		}
-	}
-	return out
 }
 
 // namesOf are the names of the run's units, by path.
@@ -397,7 +456,7 @@ func (sh shapes) at(t time.Time) time.Time {
 var codec = json.JoinOptions(
 	json.WithMarshalers(json.JoinMarshalers(
 		json.MarshalToFunc(func(enc *jsontext.Encoder, t time.Time) error {
-			return enc.WriteToken(jsontext.String(t.Format(time.RFC3339)))
+			return enc.WriteToken(jsontext.String(t.Format(timeLayout)))
 		}),
 		json.MarshalToFunc(func(enc *jsontext.Encoder, d time.Duration) error {
 			return enc.WriteToken(jsontext.Float(d.Seconds()))
@@ -407,6 +466,12 @@ var codec = json.JoinOptions(
 		}),
 	)),
 	jsontext.WithIndent("  "),
+)
+
+// The layouts times are written in: a shape's, and a clock time in words.
+const (
+	timeLayout  = time.RFC3339
+	clockLayout = "15:04"
 )
 
 // writeJSON writes v to w as one JSON document and a newline.

@@ -16,7 +16,8 @@
       "round": 1,
       "rounds": 1,
       "watch": "terrace watch u3k9",
-      "next": []
+      "next": [],
+      "notes": []
     },
     {
       "code": "b6m3",
@@ -36,7 +37,8 @@
       "rounds": 1,
       "expires_at": "2026-11-17T15:00:00+01:00",
       "watch": "terrace watch b6m3",
-      "next": []
+      "next": [],
+      "notes": []
     }
   ]
 }

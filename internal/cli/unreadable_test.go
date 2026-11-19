@@ -1,0 +1,154 @@
+package cli_test
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+// noStart makes run's record one whose start this terrace doesn't know:
+// its one line of a type a later terrace might write.
+func noStart(t *testing.T, run *record.Run) *record.Run {
+	t.Helper()
+	line := `{"type":"RunBegun","time":"2026-11-17T13:00:00Z","payload":{"code":"` + string(run.Code()) + `"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(run.Dir(), "events.jsonl"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(run.Dir(), "state.jsonl")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return run
+}
+
+// laterLine makes run's record one this terrace can read only up to a later
+// terrace's line in it: a cancel by someone it doesn't know.
+func laterLine(t *testing.T, run *record.Run) *record.Run {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString(`{"type":"CancelRequested","time":"2026-11-15T13:05:00Z","payload":{"by":"someone","via":"terminal"}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+// 10.3.5: wait and cancel refuse a record whose start this terrace doesn't
+// know at once, as a later terrace's, naming its folder and the likely
+// cause, the error document on stdout; reading it failed, so they exit 1
+// (3.5.2).
+func TestWaitAndCancelRefuseARecordTheyCantRead(t *testing.T) {
+	for _, command := range []string{"wait", "cancel"} {
+		t.Run(command, func(t *testing.T) {
+			w := newWorld(t)
+			run := noStart(t, w.start(started(config.VerbApply)))
+
+			code, stdout, _ := w.terrace(command, "k7f2", "--json")
+
+			var got struct {
+				Error struct {
+					Kind    errkind.Kind `json:"kind"`
+					Message string       `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("terrace %s --json printed %q: %v", command, stdout, err)
+			}
+			want := fmt.Sprintf("run k7f2's record in %s can't be read: a later terrace most likely wrote it", run.Dir())
+			if code != 1 || got.Error.Kind != errkind.KindVersion || got.Error.Message != want {
+				t.Errorf("terrace %s --json = %d, %+v; want 1, version, %q", command, code, got.Error, want)
+			}
+		})
+	}
+}
+
+// 10.3.5: show gives what it can read of such a record, why it can't read
+// the rest as facts, and exits 1.
+func TestShowGivesWhatItCanReadOfARecord(t *testing.T) {
+	w := newWorld(t)
+	run := noStart(t, w.start(started(config.VerbApply)))
+
+	code, stdout, _ := w.terrace("show", "k7f2", "--json")
+
+	if code != 1 {
+		t.Errorf("terrace show --json = %d, want 1", code)
+	}
+	golden(t, "show-unreadable.json", strings.ReplaceAll(stdout, run.Dir(), "/state/k7f2"))
+}
+
+// 10.3.5, 4.2.2: an overlap with a run whose record can't be read names its
+// folder and the likely cause, and offers no cancel, which such a record
+// refuses.
+func TestAnOverlapWithARunItCantReadNamesItsFolder(t *testing.T) {
+	tests := []struct {
+		name, cause string
+		err         error
+	}{
+		{"a later terrace's", "a later terrace most likely wrote it", record.ErrNoStart},
+		{"another user's", "it may belong to another user, such as a run started with sudo", fs.ErrPermission},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			inTheWay := record.RunState{Code: "h3w8"}
+			inTheWay.Unreadable = &record.UnreadableError{Code: "h3w8", Dir: "/state/h3w8", Err: tt.err}
+			w.launcher.err = &record.OverlapError{Run: inTheWay}
+
+			code, _, stderr := w.terrace("apply", "acme-prod/production")
+			_, stdout, _ := w.terrace("apply", "acme-prod/production", "--json")
+
+			want := "terrace: run h3w8 may hold units this run needs, and its record in /state/h3w8 can't be read: " + tt.cause + "\n"
+			if code != 3 || stderr != want {
+				t.Errorf("terrace apply = %d, %q; want 3 and %q", code, stderr, want)
+			}
+			var got struct {
+				Error struct {
+					Next []any `json:"next"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil || got.Error.Next == nil || len(got.Error.Next) != 0 {
+				t.Errorf("terrace apply --json = %q, %v; want no next steps", stdout, err)
+			}
+		})
+	}
+}
+
+// 3.4.11, 10.3.5: runs lists a run whose record can't be read whenever it
+// started, as far as it can be read, saying why.
+func TestRunsListsARunItCantRead(t *testing.T) {
+	w := newWorld(t)
+	w.clock.set(epoch.Add(-48 * time.Hour))
+	run, lease, err := w.store.Start(t.Context(), started(config.VerbApply), record.Facts{Root: root}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Close(); err != nil { // its process gone, so it holds nothing
+		t.Fatal(err)
+	}
+	old := laterLine(t, run)
+	w.clock.set(epoch)
+	w.waiting(seam.NeedClick)
+
+	code, stdout, _ := w.terrace("runs", "--json")
+	_, plain, _ := w.terrace("runs")
+
+	if code != 0 {
+		t.Errorf("terrace runs --json = %d, want 0", code)
+	}
+	golden(t, "runs-unreadable.json", strings.ReplaceAll(stdout, old.Dir(), "/state/k7f2"))
+	if want := "b6m3 waiting · terrace watch b6m3\nk7f2 unreadable · terrace watch k7f2\n"; plain != want {
+		t.Errorf("terrace runs = %q, want %q", plain, want)
+	}
+}

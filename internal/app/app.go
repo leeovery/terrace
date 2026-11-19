@@ -69,13 +69,26 @@ func (a App) Launch(ctx context.Context, in start.Input) (record.RunState, error
 	return l.Launch(ctx, in)
 }
 
-// Store opens the run records of the repo cwd is in.
-func (a App) Store(ctx context.Context, cwd string) (*record.Store, error) {
+// Open opens the run records of the repo cwd is in.
+func (a App) Open(ctx context.Context, cwd string) (runs.Repo, error) {
+	o, err := a.opener()
+	if err != nil {
+		return runs.Repo{}, err
+	}
+	return o.Open(ctx, cwd)
+}
+
+// Locate is the repo cwd is in, without its records.
+func (a App) Locate(ctx context.Context, cwd string) (runs.Repo, error) {
+	return runs.Opener{Finder: a.finder()}.Locate(ctx, cwd)
+}
+
+func (a App) opener() (runs.Opener, error) {
 	records, err := a.records()
 	if err != nil {
-		return nil, err
+		return runs.Opener{}, err
 	}
-	return runs.Opener{Finder: a.finder(), Records: records}.Store(ctx, cwd)
+	return runs.Opener{Finder: a.finder(), Records: records}, nil
 }
 
 // Run runs the launched run o opens in this process, its lease on the file

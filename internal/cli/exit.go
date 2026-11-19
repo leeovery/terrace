@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
 )
@@ -37,7 +39,10 @@ const (
 )
 
 // statusOf is the exit status of a command that ended with err, which isn't
-// nil: interrupted where ctx ended, and else by err's kind.
+// nil: interrupted where ctx ended, and else by err's kind. A run that was
+// recorded before its launch failed has started, as far as its exit goes,
+// and a record this terrace can't read is a failure to read it, not a
+// refusal before a start (3.5.4).
 func statusOf(ctx context.Context, err error) int {
 	if s, ok := errors.AsType[*statusError](err); ok {
 		return s.status
@@ -45,13 +50,20 @@ func statusOf(ctx context.Context, err error) int {
 	if ctx.Err() != nil {
 		return statusInterrupted
 	}
+	if _, ok := errors.AsType[*launch.RunError](err); ok {
+		return statusFailed
+	}
 	kind, _ := errkind.Of(err)
 	switch kind {
 	case errkind.KindUsage, errkind.KindNotFound:
 		return statusUsage
+	case errkind.KindVersion:
+		if _, ok := errors.AsType[*record.UnreadableError](err); ok {
+			return statusFailed
+		}
+		return statusRefused
 	case errkind.KindConfig, errkind.KindNoRepo, errkind.KindNoUnits, errkind.KindNever, errkind.KindProfiles,
-		errkind.KindOverlap, errkind.KindSignedOut, errkind.KindAccountMismatch, errkind.KindNoAccount,
-		errkind.KindVersion:
+		errkind.KindOverlap, errkind.KindSignedOut, errkind.KindAccountMismatch, errkind.KindNoAccount:
 		return statusRefused
 	case errkind.KindNotWaiting, errkind.KindState:
 	}
@@ -110,25 +122,56 @@ type stepsError struct {
 func (e *stepsError) Error() string { return e.err.Error() }
 func (e *stepsError) Unwrap() error { return e.err }
 
-// setupError refuses approve run with no terminal in a repo whose Claude
-// Code settings lack terrace's ask rule and hook (5.4.5), as every repo's do
-// until terrace setup writes them.
-type setupError struct{}
+// notBuiltError refuses approve, which this terrace doesn't have yet: the
+// terminal's question comes in M2, and the agent's approve in M3 (13.2.4).
+// It's a version refusal, as a later terrace approves.
+type notBuiltError struct{}
 
-func (setupError) Error() string {
-	return "approve with no terminal needs terrace's ask rule and hook in this repo's .claude/settings.json, " +
-		"so Claude Code asks the user first; nothing is approved"
+func (notBuiltError) Error() string {
+	return "approve isn't built yet, in a terminal or for the agent: nothing is approved"
 }
 
-// Kind is errkind.KindConfig.
-func (setupError) Kind() errkind.Kind { return errkind.KindConfig }
+// Kind is errkind.KindVersion.
+func (notBuiltError) Kind() errkind.Kind { return errkind.KindVersion }
 
-// runIn is the run in the way of err, where it names one.
+// repoError is an error of a command run in a repo, whose words, the
+// targets of next steps among them, are written from the folder it ran in
+// (2.1.3).
+type repoError struct {
+	err  error
+	repo runs.Repo
+}
+
+func (e *repoError) Error() string { return e.err.Error() }
+func (e *repoError) Unwrap() error { return e.err }
+
+// within is err of a command run in r, nil where err is.
+func within(r runs.Repo, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &repoError{err: err, repo: r}
+}
+
+// repoOf is the repo the command that ended with err ran in, the zero Repo,
+// which writes targets from the root, where it opened none.
+func repoOf(err error) runs.Repo {
+	if e, ok := errors.AsType[*repoError](err); ok {
+		return e.repo
+	}
+	return runs.Repo{}
+}
+
+// runIn is the run err names: the run in the way, or one recorded before
+// its launch failed.
 func runIn(err error) (record.RunState, bool) {
 	if e, ok := errors.AsType[*record.OverlapError](err); ok {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
+		return e.Run, true
+	}
+	if e, ok := errors.AsType[*launch.RunError](err); ok {
 		return e.Run, true
 	}
 	return record.RunState{}, false
@@ -150,7 +193,7 @@ func ShowError(w io.Writer) Shower { return Shower{Stderr: w, Zone: time.Local} 
 func (s Shower) Text(err error) {
 	// A failed write to stderr has nowhere left to go.
 	_, _ = fmt.Fprintf(s.Stderr, "terrace: %s\n", message(err, s.Zone))
-	steps := next(err)
+	steps := next(err, repoOf(err))
 	if len(steps) == 0 {
 		return
 	}
@@ -160,14 +203,20 @@ func (s Shower) Text(err error) {
 	}
 }
 
-// JSON shows err as its error document on w, falling back to text where it
-// can't be written.
+// JSON shows err as its error document on w (3.4.1). Where the run in it
+// can't be written, the document goes without it; where nothing can be
+// written, err goes to Stderr in text.
 func (s Shower) JSON(w io.Writer, err error) {
+	r := repoOf(err)
 	kind, _ := errkind.Of(err)
-	doc := errorJSON{Error: errorBody{Kind: kind, Message: message(err, s.Zone), Next: next(err)}}
+	doc := errorJSON{Error: errorBody{Kind: kind, Message: message(err, s.Zone), Next: next(err, r)}}
 	if st, ok := runIn(err); ok {
-		run := shapes{zone: s.Zone}.run(st)
+		run := shapes{zone: s.Zone, repo: r}.run(st)
 		doc.Error.Run = &run
+		if writeJSON(w, doc) == nil {
+			return
+		}
+		doc.Error.Run = nil
 	}
 	if werr := writeJSON(w, doc); werr != nil {
 		s.Text(errors.Join(err, werr))

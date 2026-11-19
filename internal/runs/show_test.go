@@ -139,47 +139,127 @@ func TestFindResourceRefusesAnAddressNoPlanChanges(t *testing.T) {
 	}
 }
 
-// The records the opener opens are the repo's of the folder it's given,
-// its config's longest plan expiry and all.
-func TestOpenerOpensTheReposRecords(t *testing.T) {
+// openerIn is an opener of repos outside git under base, keeping runs in
+// base's state folder.
+func openerIn(base string) runs.Opener {
+	return runs.Opener{Finder: repo.Finder{Git: noGit{}, Stop: base}, Records: record.Config{Dir: filepath.Join(base, "state"), Host: here}}
+}
+
+// estate is a repo outside git, with a terrace.hcl of config and a folder
+// acme-prod in it.
+func estate(t *testing.T, config string) (base, root string) {
+	t.Helper()
 	base, err := repo.Physical(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := filepath.Join(base, "infra")
+	root = filepath.Join(base, "infra")
 	if err := os.MkdirAll(filepath.Join(root, "acme-prod"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, repo.ConfigFile), []byte("parallelism = 2\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	o := runs.Opener{Finder: repo.Finder{Git: noGit{}, Stop: base}, Records: record.Config{Dir: filepath.Join(base, "state"), Host: here}}
-	s, err := o.Store(t.Context(), filepath.Join(root, "acme-prod"))
-	if err != nil {
-		t.Fatalf("Store() error = %v", err)
-	}
-	run, lease, err := s.Start(t.Context(), started(config.VerbPlan), record.Facts{Root: root}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = lease.Close() })
+	writeConfig(t, root, config)
+	return base, root
+}
 
-	again, err := o.Store(t.Context(), root)
+func writeConfig(t *testing.T, root, config string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, repo.ConfigFile), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The records the opener opens are the repo's of the folder it's given.
+func TestOpenerOpensTheReposRecords(t *testing.T) {
+	base, root := estate(t, "parallelism = 2\n")
+	o := openerIn(base)
+	from, err := o.Open(t.Context(), filepath.Join(root, "acme-prod"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	run := startRun(t, from.Store, started(config.VerbPlan))
+
+	again, err := o.Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := again.Run(run.Code()); err != nil {
+	if _, err := again.Store.Run(run.Code()); err != nil {
 		t.Errorf("the run started from acme-prod isn't the root's: %v", err)
+	}
+	if from.Root != root || from.Cwd != filepath.Join(root, "acme-prod") {
+		t.Errorf("Open() = root %s, from %s; want %s, from its acme-prod", from.Root, from.Cwd, root)
+	}
+}
+
+// 4.8.8: a terrace.hcl that doesn't parse keeps no one from reading a run
+// started before it broke, nor from cancelling it.
+func TestOpenerOpensTheRecordsPastAConfigThatDoesntParse(t *testing.T) {
+	base, root := estate(t, "parallelism = 2\n")
+	o := openerIn(base)
+	before, err := o.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := startRun(t, before.Store, started(config.VerbApply))
+	writeConfig(t, root, "tier \"production\" {\n")
+
+	broken, err := o.Open(t.Context(), root)
+	if err != nil {
+		t.Fatalf("Open() with a terrace.hcl that doesn't parse error = %v", err)
+	}
+	again, err := broken.Store.Run(run.Code())
+	if err != nil {
+		t.Fatalf("the run started before the config broke isn't found: %v", err)
+	}
+	if st, err := again.Cancel(t.Context(), seam.ByAgent, seam.ViaCancel); err != nil || st.State != seam.StateCancelling {
+		t.Errorf("Cancel() past the broken config = %s, %v; want cancelling", st.State, err)
 	}
 }
 
 func TestOpenerRefusesAFolderInNoRepo(t *testing.T) {
 	base := t.TempDir()
-	o := runs.Opener{Finder: repo.Finder{Git: noGit{}, Stop: base}, Records: record.Config{Dir: filepath.Join(base, "state"), Host: here}}
 
-	_, err := o.Store(t.Context(), base)
+	_, err := openerIn(base).Open(t.Context(), base)
 
 	if _, ok := errors.AsType[*repo.NoRepoError](err); !ok {
-		t.Errorf("Store(no repo) error = %v, want a *repo.NoRepoError", err)
+		t.Errorf("Open(no repo) error = %v, want a *repo.NoRepoError", err)
+	}
+}
+
+// 2.1.3: a target is written from the folder the command runs in.
+func TestTargetIsWrittenFromTheFolderTheCommandRunsIn(t *testing.T) {
+	tests := []struct {
+		cwd, target, want string
+	}{
+		{"/srv/infra", "acme-prod/production", "acme-prod/production"},
+		{"/srv/infra/acme-prod/production", "acme-prod/production", "."},
+		{"/srv/infra/acme-prod", "acme-prod/production/api", "production/api"},
+		{"/srv/infra/acme-staging", "acme-prod/x", "../acme-prod/x"},
+		{"/srv/infra/acme-prod", ".", ".."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cwd+" "+tt.target, func(t *testing.T) {
+			r := runs.Repo{Root: "/srv/infra", Cwd: tt.cwd}
+			if got := r.Target(path(tt.target)); got != tt.want {
+				t.Errorf("Target(%s) from %s = %q, want %q", tt.target, tt.cwd, got, tt.want)
+			}
+		})
+	}
+	if got := (runs.Repo{}).Target(path("acme-prod/x")); got != "acme-prod/x" {
+		t.Errorf("Target() of a repo opened from nowhere = %q, want it from the root", got)
+	}
+}
+
+// 7.6.3: with the unit's plan JSON gone, one resource is the attributes
+// that change, as the record's facts hold them.
+func TestFindResourceWithItsPlanJSONGoneGivesTheChangingAttributes(t *testing.T) {
+	run, st := plannedRun(t)
+	if err := os.RemoveAll(filepath.Join(run.Dir(), "plan-json")); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := runs.FindResource(run, st, database, "terraform_data.whole")
+
+	if err != nil || len(got.Change.Attributes) != 2 {
+		t.Errorf("FindResource() without its plan JSON = %+v, %v; want the 2 attributes that change", got.Change.Attributes, err)
 	}
 }

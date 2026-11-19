@@ -1,0 +1,95 @@
+{
+  "code": "<code 1>",
+  "verb": "apply",
+  "target": "acme-prod/production/platform/eu-west-1/vpc",
+  "flags": {
+    "with_deps": false,
+    "local": false,
+    "affected": false
+  },
+  "tier": "production",
+  "by": "agent",
+  "started_at": "<time>",
+  "state": "cancelled",
+  "needs": "click",
+  "round": 1,
+  "rounds": 1,
+  "ended_at": "<time>",
+  "watch": "terrace watch <code 1>",
+  "next": [
+    {
+      "lead": "what applied, and its log",
+      "command": "terrace show <code 1>"
+    },
+    {
+      "lead": "plan what's left and ask again",
+      "command": "terrace apply acme-prod/production/platform/eu-west-1/vpc"
+    }
+  ],
+  "notes": [],
+  "summary": {
+    "round": 1,
+    "planned_at": "<time>",
+    "expires_at": "<time>",
+    "needs": "click",
+    "flags": [],
+    "totals": {
+      "add": 1,
+      "change": 0,
+      "replace": 0,
+      "destroy": 0,
+      "import": 0,
+      "move": 0,
+      "forget": 0
+    },
+    "destroyed_or_replaced": [],
+    "units": [
+      {
+        "unit": "acme-prod/production/platform/eu-west-1/vpc",
+        "name": "vpc",
+        "totals": {
+          "add": 1,
+          "change": 0,
+          "replace": 0,
+          "destroy": 0,
+          "import": 0,
+          "move": 0,
+          "forget": 0
+        },
+        "changes": [
+          {
+            "kind": "add",
+            "address": "terraform_data.main",
+            "attributes": [
+              {
+                "name": "id",
+                "sensitive": false,
+                "known_after_apply": true
+              },
+              {
+                "name": "input",
+                "after": {
+                  "cidr_block": "10.10.0.0/16",
+                  "id": "vpc-0a1b2c3d4e5f60718"
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          }
+        ],
+        "outputs": [
+          "vpc_id"
+        ]
+      }
+    ],
+    "unchanged": [],
+    "excluded": [],
+    "notes": []
+  }
+}

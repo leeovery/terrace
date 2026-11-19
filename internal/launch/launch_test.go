@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/engine"
@@ -80,12 +81,29 @@ func TestLaunchOfAProcessThatCantStartLeavesARunThatFails(t *testing.T) {
 
 	_, err := w.launcher().Launch(t.Context(), start.Input{Verb: config.VerbApply, Target: prodVPC.String(), Cwd: w.root, By: seam.ByAgent})
 
-	if !errors.Is(err, runner.ErrNotStarted) {
-		t.Fatalf("Launch() error = %v, want the runner's", err)
+	failed, ok := errors.AsType[*launch.RunError](err)
+	if !ok || !errors.Is(err, runner.ErrNotStarted) || failed.Started {
+		t.Fatalf("Launch() error = %v, want a *launch.RunError of the runner's, its process not started", err)
+	}
+	if failed.Run.Code == "" || failed.Run.State != seam.StateFailed || failed.Run.Finished.StoppedWhile != seam.StatePlanning {
+		t.Errorf("the error's run = %s %s, want the run, failed, stopped while planning", failed.Run.Code, failed.Run.State)
 	}
 	runs, err := w.store().List(t.Context())
 	if err != nil || len(runs) != 1 || runs[0].State != seam.StateFailed {
 		t.Errorf("the records hold %+v, %v, want one run, failed", runs, err)
+	}
+}
+
+// Once the run is recorded, its process starts whatever becomes of the
+// command's context: an interrupt between the two can't leave a recorded
+// run with no process.
+func TestLaunchStartsARecordedRunsProcessPastItsContext(t *testing.T) {
+	w := newWorld(t)
+
+	w.launch(config.VerbPlan, stagingVPC)
+
+	if !w.detach.uncancellable {
+		t.Error("the detach was handed a context that can be cancelled")
 	}
 }
 
@@ -139,6 +157,25 @@ func TestProcessRefusesARunWhoseLeaseItWasntHanded(t *testing.T) {
 
 	if err := p.Run(t.Context(), o, stray); err == nil {
 		t.Errorf("Run(%s) with another file = nil, want an error", st.Code)
+	}
+}
+
+// The run's process reads its opening back as it was written, a sub-path
+// that reads as a flag included.
+func TestParseOpeningReadsBackWhatALaunchWrote(t *testing.T) {
+	for _, sub := range []string{".", "-infra", "--", "--help", "estates/-east"} {
+		t.Run(sub, func(t *testing.T) {
+			w := newWorld(t)
+			st := w.launch(config.VerbPlan, stagingVPC)
+			args := w.detach.asked[0].Command.Args[1:]
+			args[3] = sub
+
+			o, err := launch.ParseOpening(args)
+
+			if err != nil || o.Code != st.Code || o.Dir != w.state || o.Identity.Sub.String() != sub || o.LongestPlanExpiry != time.Hour {
+				t.Errorf("ParseOpening(%q) = %+v, %v", args, o, err)
+			}
+		})
 	}
 }
 

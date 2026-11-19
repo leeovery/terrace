@@ -197,10 +197,14 @@ type fakeDetacher struct {
 	held      bool
 	stderr    string
 	err       error
+	// uncancellable is whether the context it was last handed can't be
+	// cancelled.
+	uncancellable bool
 }
 
-func (d *fakeDetacher) Detach(_ context.Context, det runner.Detached) (runner.Started, error) {
+func (d *fakeDetacher) Detach(ctx context.Context, det runner.Detached) (runner.Started, error) {
 	d.asked = append(d.asked, det)
+	d.uncancellable = ctx.Done() == nil
 	if d.err != nil {
 		return runner.Started{}, d.err
 	}

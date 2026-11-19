@@ -52,10 +52,12 @@ type Launcher struct {
 
 // Launch starts in's run and detaches its process, and is the run as it
 // stands once that process has started. A refusal is start's, and the run
-// gets no code and no record (4.1.2). A process that can't be started has
-// left a record whose lease no process holds, which the next command that
-// reads it closes as failed (4.6.6); its error is the runner's, wrapped,
-// beside the run's code.
+// gets no code and no record (4.1.2). Once the run is recorded, a failure
+// is a *RunError carrying the run: a process that couldn't start has left
+// a record whose lease no process holds, which the next command that reads
+// it closes as failed (4.6.6); one that started goes on, and must never be
+// started again. Once the run is recorded, ctx ending doesn't stop its
+// process starting.
 func (l Launcher) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
 	s := l.Starter
 	s.Input = l.input
@@ -63,15 +65,38 @@ func (l Launcher) Launch(ctx context.Context, in start.Input) (record.RunState, 
 	if err != nil {
 		return record.RunState{}, err
 	}
-	err = l.detach(ctx, started)
+	ctx = context.WithoutCancel(ctx)
+	detached := l.detach(ctx, started)
 	// The run's process holds the lease from here, or none does and the run
 	// is gone: this process's copy goes either way.
-	err = errors.Join(err, started.Lease.Close())
-	if err != nil {
-		return record.RunState{}, fmt.Errorf("run %s: start its process: %w", started.Run.Code(), err)
+	closed := started.Lease.Close()
+	st, read := started.Run.State(ctx)
+	if err := errors.Join(detached, closed, read); err != nil {
+		if st.Code == "" {
+			st.Code = started.Run.Code()
+		}
+		return st, &RunError{Run: st, Started: detached == nil, Err: err}
 	}
-	return started.Run.State(ctx)
+	return st, nil
 }
+
+// RunError is a launch that failed once its run was recorded. Run is the
+// run as it stands, as far as it could be read; Started says whether its
+// process started, so the run goes on.
+type RunError struct {
+	Run     record.RunState
+	Started bool
+	Err     error
+}
+
+func (e *RunError) Error() string {
+	if e.Started {
+		return fmt.Sprintf("run %s started, then: %v", e.Run.Code, e.Err)
+	}
+	return fmt.Sprintf("run %s: its process didn't start: %v", e.Run.Code, e.Err)
+}
+
+func (e *RunError) Unwrap() error { return e.Err }
 
 // input encodes what the run's process runs with.
 func (l Launcher) input(ctx context.Context, s start.Started) ([]byte, error) {

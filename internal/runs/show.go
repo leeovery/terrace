@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -106,7 +107,7 @@ func FindResource(run *record.Run, st record.RunState, in unit.Path, address str
 		}
 		p := latest(summaries, u)
 		if c, ok := changeAt(p.Changes, address); ok {
-			found = append(found, Resource{Unit: u, Round: p.Round, Change: c, Flags: flagsOn(p.Flags, c)})
+			found = append(found, Resource{Unit: u, Round: p.Round, Change: c, Flags: p.FlagsOn(c)})
 		}
 	}
 	switch len(found) {
@@ -123,9 +124,13 @@ func FindResource(run *record.Run, st record.RunState, in unit.Path, address str
 }
 
 // inFull is r with every attribute its unit's kept plan JSON holds, those
-// that change as the record's facts hold them.
+// that change as the record's facts hold them. Where the plan JSON isn't
+// kept, it's r as the facts hold it: the attributes that change.
 func inFull(run *record.Run, r Resource) (Resource, error) {
 	masked, err := run.PlanJSON(r.Round, r.Unit.Path)
+	if errors.Is(err, record.ErrNotKept) {
+		return r, nil
+	}
 	if err != nil {
 		return Resource{}, err
 	}
@@ -194,20 +199,24 @@ func changeAt(changes []seam.Change, address string) (seam.Change, bool) {
 
 // unitFlags are those of flags on unit u.
 func unitFlags(flags []seam.Flag, u unit.Path) []seam.Flag {
-	var out []seam.Flag
-	for _, f := range flags {
-		if f.Unit == u {
-			out = append(out, f)
-		}
-	}
-	return out
+	return filterFlags(flags, func(f seam.Flag) bool { return f.Unit == u })
 }
 
-// flagsOn are those of a unit's flags on the resource c changes.
-func flagsOn(flags []seam.Flag, c seam.Change) []seam.Flag {
+// FlagsOn are the unit's flags on the resource c changes.
+func (p UnitPlan) FlagsOn(c seam.Change) []seam.Flag {
+	return filterFlags(p.Flags, func(f seam.Flag) bool { return f.Address == c.Address && f.Deposed == c.Deposed })
+}
+
+// OwnFlags are the unit's flags on the unit itself, not on one of its
+// resources.
+func (p UnitPlan) OwnFlags() []seam.Flag {
+	return filterFlags(p.Flags, func(f seam.Flag) bool { return f.Address == "" })
+}
+
+func filterFlags(flags []seam.Flag, keep func(seam.Flag) bool) []seam.Flag {
 	var out []seam.Flag
 	for _, f := range flags {
-		if f.Address == c.Address && f.Deposed == c.Deposed {
+		if keep(f) {
 			out = append(out, f)
 		}
 	}
