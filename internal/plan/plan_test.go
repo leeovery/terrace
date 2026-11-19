@@ -231,6 +231,10 @@ func TestReadShowsAHiddenPartKnownAfterApplyAsSensitive(t *testing.T) {
 			`{"plain":"shown","tags":"(sensitive)"}`},
 		{"an element the after holds null", `["shown", null]`, `[false, true]`, `[false, true]`,
 			`["shown","(sensitive)"]`},
+		{"a member marked within that the after leaves out", `{"plain": "shown"}`, `{"tags": {"HIDDEN-KEY": true}}`,
+			`{"tags": {"HIDDEN-KEY": true}}`, `{"plain":"shown","tags":"(sensitive)"}`},
+		{"a member marked within that the after holds null", `{"plain": "shown", "tags": null}`,
+			`{"tags": {"HIDDEN-KEY": true}}`, `{"tags": {"HIDDEN-KEY": true}}`, `{"plain":"shown","tags":"(sensitive)"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

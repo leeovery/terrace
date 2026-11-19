@@ -203,9 +203,9 @@ const (
 // markedValues are every value p holds with sensitive marks beside it: each
 // change's before and after, each resource's values in the prior state and
 // the planned values, and each output there. Every copy of a value is
-// hidden where any other marks it true: the prior state's where its change
-// will mark it, the planned values' where its change marked it, and a
-// drift's where its change will.
+// hidden where any other marks it true: the prior state's and the planned
+// values' as the side of the change each duplicates, and a drift's where
+// its change will mark it.
 func markedValues(p *wirePlan) ([]markedValue, error) {
 	var out []markedValue
 	changes := map[objectKey]sideMarks{}
@@ -232,7 +232,7 @@ func markedValues(p *wirePlan) ([]markedValue, error) {
 		if c == nil {
 			continue
 		}
-		mk, err := changeSides(c, effective)
+		mk, err := changeSides(c, outputMarks)
 		if err != nil {
 			return nil, fmt.Errorf("output %s: %w", name, err)
 		}
@@ -240,7 +240,7 @@ func markedValues(p *wirePlan) ([]markedValue, error) {
 		out = append(out, changeValues("output "+name, "", c, mk, nil)...)
 	}
 	for _, c := range copies(p) {
-		values, err := valuesOf(c.values, c.pairs, changes, outputs)
+		values, err := c.marked(changes, outputs)
 		if err != nil {
 			return nil, err
 		}
@@ -266,10 +266,17 @@ func changeValues(where, address string, c *wireChange, mk sideMarks, also marks
 }
 
 // changeSides are c's effective marks before and after, decided by eff
-// against each side's value.
-func changeSides(c *wireChange, eff func(any, marks) marks) (sideMarks, error) {
+// against each side's value, the after's unknown marks beside it.
+func changeSides(c *wireChange, eff func(v any, mk, unknown marks) marks) (sideMarks, error) {
 	var out sideMarks
-	for i, s := range [2]struct{ value, marks jsontext.Value }{{c.Before, c.BeforeSensitive}, {c.After, c.AfterSensitive}} {
+	unknown, err := readMarks(c.AfterUnknown)
+	if err != nil {
+		return out, err
+	}
+	for i, s := range [2]struct {
+		value, marks jsontext.Value
+		unknown      marks
+	}{{c.Before, c.BeforeSensitive, nil}, {c.After, c.AfterSensitive, unknown}} {
 		v, err := decoded(s.value)
 		if err != nil {
 			return out, err
@@ -278,10 +285,13 @@ func changeSides(c *wireChange, eff func(any, marks) marks) (sideMarks, error) {
 		if err != nil {
 			return out, err
 		}
-		out[i] = eff(v, mk)
+		out[i] = eff(v, mk, s.unknown)
 	}
 	return out, nil
 }
+
+// outputMarks are the effective marks of an output's value v.
+func outputMarks(v any, mk, _ marks) marks { return effective(v, mk) }
 
 // either are marks hiding whatever a or b mark true, by attribute and
 // object member: what other marks hide on a side.
@@ -309,31 +319,35 @@ func either(a, b marks) marks {
 	return out
 }
 
-// valuesCopy is a set of values a plan holds, and which side of a change
-// holds them too: the planned values its before, which OpenTofu shows the
-// value as it was, and the prior state its after.
+// valuesCopy is a set of values a plan holds, and the side of each change
+// it duplicates: the prior state is the change's before, the planned values
+// its after. A copy can lack marks its side has: OpenTofu writes the
+// planned values' from the value's marks alone, without the provider
+// schema's, which the change's after adds.
 type valuesCopy struct {
 	values *wireValues
-	pairs  int
+	is     int
 }
 
 func copies(p *wirePlan) []valuesCopy {
 	var out []valuesCopy
 	if p.PlannedValues != nil {
-		out = append(out, valuesCopy{p.PlannedValues, beforeSide})
+		out = append(out, valuesCopy{p.PlannedValues, afterSide})
 	}
 	if p.PriorState != nil && p.PriorState.Values != nil {
-		out = append(out, valuesCopy{p.PriorState.Values, afterSide})
+		out = append(out, valuesCopy{p.PriorState.Values, beforeSide})
 	}
 	return out
 }
 
-// valuesOf are the resources and outputs vals holds, each hidden along its
-// own marks and where its change's side pairs marks it true.
-func valuesOf(vals *wireValues, pairs int, changes map[objectKey]sideMarks, outputs map[string]sideMarks) ([]markedValue, error) {
+// marked are the resources and outputs c holds, each hidden along its own
+// marks and the side of its change it duplicates, whose marks follow it
+// into arrays too, as the same value; and where the change's other side
+// marks it true.
+func (c valuesCopy) marked(changes map[objectKey]sideMarks, outputs map[string]sideMarks) ([]markedValue, error) {
 	var out []markedValue
 	var err error
-	eachResource(vals.RootModule, func(r *wireResource) {
+	eachResource(c.values.RootModule, func(r *wireResource) {
 		if err != nil {
 			return
 		}
@@ -346,20 +360,28 @@ func valuesOf(vals *wireValues, pairs int, changes map[objectKey]sideMarks, outp
 			err = fmt.Errorf("%s: %w", r.Address, err)
 			return
 		}
+		change := changes[objectKey{r.Address, r.DeposedKey}]
 		out = append(out, markedValue{
 			where: r.Address, address: r.Address, value: &r.Values, markField: &r.SensitiveValues,
-			side: side{objectMarks(v, mk), changes[objectKey{r.Address, r.DeposedKey}][pairs]},
+			side: side{objectMarks(v, union(mk, change[c.is]), nil), change[1-c.is]},
 		})
 	})
 	if err != nil {
 		return nil, err
 	}
-	for name, o := range vals.Outputs {
-		if o != nil {
-			out = append(out, markedValue{
-				where: "output " + name, value: &o.Value, side: side{o.Sensitive, outputs[name][pairs]},
-			})
+	for name, o := range c.values.Outputs {
+		if o == nil {
+			continue
 		}
+		v, err := decoded(o.Value)
+		if err != nil {
+			return nil, fmt.Errorf("output %s: %w", name, err)
+		}
+		change := outputs[name]
+		out = append(out, markedValue{
+			where: "output " + name, value: &o.Value,
+			side: side{effective(v, union(o.Sensitive, change[c.is])), change[1-c.is]},
+		})
 	}
 	return out, nil
 }

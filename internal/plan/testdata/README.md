@@ -57,6 +57,14 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
     numbers and strings no secret equals
   - `partial.json`: an attribute partly known only after apply
   - `state-destroy.json`: a destroy plan
+  - `deferred-data.json`: a data source read during apply, from the tls provider; its planned
+    values lack the marks the provider's schema gives its change's after
+  - `webhook.json`: a replacement, from the github provider, of a block whose secret the planned
+    values leave unmarked within a list
+  - `local-replace.json`: a replacement, from the local provider, whose planned values leave its
+    content unmarked
+
+  Their secrets are planted strings.
 
   and plans the reviewers wrote by hand, in the form OpenTofu writes, to hold marks no config
   makes:
@@ -64,6 +72,8 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
   - `pathmisfit.json`: a path forcing a replacement, by a name, past a list its marks don't fit
   - `toplevel.json`: a resource marked sensitive whole
   - `unkmisfit.json`: unknown marks naming a part under a list its marks don't fit
+  - `replace-nested.json`: a replacement whose planned values leave a nested block's secret
+    unmarked, as `webhook.json`'s do
 - `errored/`: real plans that failed, which Read refuses:
   - `precondition.json`: a precondition failed after a delete was planned
   - `import-id.json`: an import whose id is sensitive

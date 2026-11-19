@@ -5,7 +5,9 @@
 // out OpenTofu's plan for itself.
 //
 // A sensitive value is one OpenTofu marks, and terrace hides exactly what
-// the marks hide, as OpenTofu's own display does. A value OpenTofu leaves
+// the marks hide, as OpenTofu's own display does, but for a drift: masked
+// where its change marks it, as OpenTofu doesn't print every drift, it may
+// hide what OpenTofu's text of a drift shows. A value OpenTofu leaves
 // unmarked shows, as it does in OpenTofu's plan text, which the record's log
 // keeps (10.2.4), even where it equals a sensitive one: OpenTofu 1.12.1's
 // terraform_data copies a sensitive input into its output unmarked.

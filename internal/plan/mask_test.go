@@ -137,20 +137,23 @@ func TestMaskedMasksAPathPastAPartAnyCopyHides(t *testing.T) {
 				{"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",
 				"values": {"input": {"PATHKEY-SECRET": "a"}}, "sensitive_values": {"input": true}}]}}}, ` + reads + `}`},
 	}
-	paths := [][]string{
-		{"resource_changes", "0", "change", "replace_paths", "0"},
-		{"relevant_attributes", "0", "attribute"},
+	paths := []struct {
+		name  string
+		steps []string
+	}{
+		{"forcing the replacement", []string{"resource_changes", "0", "change", "replace_paths", "0"}},
+		{"the configuration reads", []string{"relevant_attributes", "0", "attribute"}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			u := read(t, []byte(tt.doc), plan.DataHolding{})
+		for _, p := range paths {
+			t.Run(tt.name+", "+p.name, func(t *testing.T) {
+				u := read(t, []byte(tt.doc), plan.DataHolding{})
 
-			for _, path := range paths {
-				if got, want := at(t, u.Masked, path...), []any{"input", plan.Masked}; !reflect.DeepEqual(got, want) {
-					t.Errorf("masked %v = %v, want %v", path, got, want)
+				if got, want := at(t, u.Masked, p.steps...), []any{"input", plan.Masked}; !reflect.DeepEqual(got, want) {
+					t.Errorf("masked %v = %v, want %v", p.steps, got, want)
 				}
-			}
-		})
+			})
+		}
 	}
 }
 
@@ -181,6 +184,10 @@ func TestMaskedHidesEveryCopyOfAValueWhereAnyCopyMarksIt(t *testing.T) {
 	}{
 		{"a value made sensitive, in the prior state", "tofu/made-sensitive-trigger.json", firstSecret},
 		{"a value no longer sensitive, in the planned values", "tofu/made-plain-trigger.json", firstSecret},
+		{"a data source read during apply, in the planned values", "review/deferred-data.json", "TLSKEYSECRET-1"},
+		{"a replacement's create, in the planned values", "review/local-replace.json", "LOCALPW-TWO"},
+		{"a list's element in a replacement's planned values", "review/webhook.json", "WEBHOOKSECRET-1"},
+		{"a nested block's in a replacement's planned values", "review/replace-nested.json", "NESTEDPW-TWO"},
 		{"a drift its change marks", "review/drift-made-sensitive.json", "DRIFTSECRET-9"},
 		{"a name in a path past a list of another length", "review/pathmisfit.json", "PATHSECRET-3"},
 		{"a name in what's known after apply under a list of another length", "review/unkmisfit.json", "UNKNAME-5"},
@@ -190,6 +197,38 @@ func TestMaskedHidesEveryCopyOfAValueWhereAnyCopyMarksIt(t *testing.T) {
 			u := readFile(t, tt.fixture, plan.DataHolding{})
 
 			assertAbsent(t, u, tt.secret)
+		})
+	}
+}
+
+// An output's planned value is its change's after, and its value in the
+// prior state its before: each is hidden as that side's marks hide it,
+// whatever the copy's own say.
+func TestMaskedHidesAnOutputsCopiesAsTheSideTheyDuplicate(t *testing.T) {
+	tests := []struct {
+		name          string
+		before, after string
+		secret, copy  string
+	}{
+		{"made sensitive, planned", `false`, `{"pw": true}`, "NEW-OUTPUT-SECRET", "planned_values"},
+		{"no longer sensitive, in the prior state", `{"pw": true}`, `false`, "OLD-OUTPUT-SECRET", "prior_state"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := `{"format_version": "1.2",
+				"output_changes": {"o": {"actions": ["update"],
+					"before": {"pw": "OLD-OUTPUT-SECRET", "open": "a"}, "after": {"pw": "NEW-OUTPUT-SECRET", "open": "b"},
+					"after_unknown": false, "before_sensitive": ` + tt.before + `, "after_sensitive": ` + tt.after + `}},
+				"planned_values": {"outputs": {"o": {"sensitive": false, "value": {"pw": "NEW-OUTPUT-SECRET", "open": "b"}}}},
+				"prior_state": {"format_version": "1.0", "values": {"outputs": {"o": {"sensitive": false,
+					"value": {"pw": "OLD-OUTPUT-SECRET", "open": "a"}}}}}}`
+
+			u := read(t, []byte(doc), plan.DataHolding{})
+
+			assertAbsent(t, u, tt.secret)
+			if got := at(t, u.Masked, "planned_values", "outputs", "o", "value", "open"); got != "b" {
+				t.Errorf("masked planned output o's open = %v, want b", got)
+			}
 		})
 	}
 }
@@ -237,6 +276,25 @@ func TestReadMarksEachAttributeOfAResourceMarkedWhole(t *testing.T) {
 			t.Errorf("%s = %+v, want it sensitive", name, a)
 		}
 	}
+}
+
+// An attribute known only after apply, of a resource marked whole, is
+// marked too, with no name its unknown marks hold under it.
+func TestReadMarksAnUnknownAttributeOfAResourceMarkedWhole(t *testing.T) {
+	doc := `{"format_version": "1.2", "resource_changes": [{
+		"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",
+		"change": {"actions": ["create"], "before": null, "after": {"input": "SHOWN-SECRET"},
+			"after_unknown": {"tags": {"UNKNOWN-NAME": true}},
+			"before_sensitive": false, "after_sensitive": true}
+	}]}`
+
+	u := read(t, []byte(doc), plan.DataHolding{})
+
+	if a := attribute(t, change(t, u, "terraform_data.x"), "tags"); !a.Sensitive || !a.KnownAfterApply {
+		t.Errorf("tags = %+v, want it sensitive and known only after apply", a)
+	}
+	assertAbsent(t, u, "UNKNOWN-NAME")
+	assertAbsent(t, u, "SHOWN-SECRET")
 }
 
 func TestMaskedReadsEachSensitiveValueAsMasked(t *testing.T) {

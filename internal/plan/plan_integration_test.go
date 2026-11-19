@@ -102,17 +102,29 @@ type scenario struct {
 	secrets     []string
 }
 
-// plan plays s, and returns its plan as `tofu show` writes it, JSON and
-// text.
+// plantedSecret is a secret every scenario holds, unchanged, where nothing
+// copies it unmarked: so no copy of a plan may show it, as OpenTofu's text
+// never does.
+const (
+	plantedSecret = "PLANTED-SECRET-1"
+	planted       = `
+resource "terraform_data" "zz_planted" {
+  triggers_replace = sensitive("` + plantedSecret + `")
+}
+`
+)
+
+// plan plays s, beside the planted secret, and returns its plan as
+// `tofu show` writes it, JSON and text.
 func (tf tofu) plan(t *testing.T, s scenario) ([]byte, string) {
 	t.Helper()
-	tf.write(t, s.first)
+	tf.write(t, s.first+planted)
 	tf.run(t, "init", "-input=false", "-no-color")
 	tf.run(t, append([]string{"apply", "-auto-approve", "-input=false", "-no-color"}, s.vars[0]...)...)
 	if s.arrange != nil {
 		s.arrange(t, tf.dir)
 	}
-	tf.write(t, s.then)
+	tf.write(t, s.then+planted)
 	tf.run(t, append([]string{"plan", "-input=false", "-no-color", "-out=plan.out"}, s.vars[1]...)...)
 	return tf.run(t, "show", "-json", "plan.out"), string(tf.run(t, "show", "-no-color", "plan.out"))
 }
@@ -172,8 +184,9 @@ func keepState(t *testing.T, dir string) {
 	}
 }
 
-// depose gives each resource in the state at dir a deposed object beside
-// its current one, as a create_before_destroy whose destroy failed leaves.
+// depose gives each resource in the state at dir, but the planted one, a
+// deposed object beside its current one, as a create_before_destroy whose
+// destroy failed leaves.
 func depose(t *testing.T, dir string) {
 	t.Helper()
 	path := filepath.Join(dir, "terraform.tfstate")
@@ -187,6 +200,9 @@ func depose(t *testing.T, dir string) {
 	}
 	for _, r := range state["resources"].([]any) {
 		res := r.(map[string]any)
+		if res["name"] == "zz_planted" {
+			continue
+		}
 		current := res["instances"].([]any)[0].(map[string]any)
 		attrs := maps.Clone(current["attributes"].(map[string]any))
 		attrs["id"] = "old-object-id"
@@ -228,7 +244,7 @@ func TestRealOpenTofuPlansReadAsTheirFixtures(t *testing.T) {
 			}
 			assertMasksExactly(t, raw, got)
 			assertAttributesExact(t, raw, got)
-			assertHidesWhatOpenTofuHides(t, text, got, s.secrets)
+			assertHidesWhatOpenTofuHides(t, text, got, append(s.secrets, plantedSecret))
 		})
 	}
 }
@@ -314,7 +330,7 @@ func scenarios() []scenario {
 		{
 			name: "outputs made sensitive, and no longer", first: flipsBefore, then: flipsAfter,
 			vars:    [2][]string{{"-var", "token=tokval-1"}, {"-var", "token=tokval-1"}},
-			fixture: "sensitivity-flips.json", secrets: []string{"tokval-1", "constant-tok"},
+			fixture: "sensitivity-flips.json", secrets: []string{"tokval-1", "constant-tok", "was hidden", "the same"},
 		},
 		{
 			name: "a key copied unmarked from a sensitive value", first: copiedKeyBefore, then: copiedKeyAfter,

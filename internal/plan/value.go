@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 )
@@ -104,10 +105,11 @@ func asRead(m marks) marks {
 // effective are the marks mk, as read, as they hide the decoded value v,
 // decided once against v: a part whose marks don't fit it, an object's for
 // anything but an object, an array's for anything but an array of as many
-// elements, reads true. Marks that mark nothing fit anything, and a null
-// keeps its marks, as it holds nothing to hide.
+// elements, reads true; and so does a null or absent part they mark
+// anything in, so no name of a part under it shows, from what's known after
+// apply or anywhere else. Marks that mark nothing fit anything.
 func effective(v any, mk marks) marks {
-	if v == nil || !anyMarked(mk) {
+	if !anyMarked(mk) {
 		return mk
 	}
 	switch mk := mk.(type) {
@@ -135,20 +137,61 @@ func effective(v any, mk marks) marks {
 	return mk
 }
 
-// objectMarks are the effective marks of a resource's object v. Marked
-// true whole, each of its attributes is, as OpenTofu marks an attribute,
-// never the object, which holds every attribute's name.
-func objectMarks(v any, mk marks) marks {
+// objectMarks are the effective marks of a resource's object v, whose
+// unknown marks are unknown. Marked true whole, each of its attributes is,
+// those known only after apply too, as OpenTofu marks an attribute, never
+// the object, which holds every attribute's name.
+func objectMarks(v any, mk, unknown marks) marks {
 	eff := effective(v, mk)
-	obj, ok := v.(map[string]any)
-	if eff != true || !ok {
+	obj, isObj := v.(map[string]any)
+	unknownObj, _ := unknown.(map[string]any)
+	if eff != true || !isObj {
 		return eff
 	}
-	out := make(map[string]any, len(obj))
-	for name := range obj {
-		out[name] = true
+	out := make(map[string]any, len(obj)+len(unknownObj))
+	for _, names := range []map[string]any{obj, unknownObj} {
+		for name := range names {
+			out[name] = true
+		}
 	}
 	return out
+}
+
+// union are marks hiding whatever a or b hide, where both mark the same
+// value: by attribute, object member and array element alike. Where they
+// mark it in shapes that can't both fit it, the union hides it whole.
+func union(a, b marks) marks {
+	switch {
+	case hidden(a, b):
+		return true
+	case !anyMarked(b):
+		return a
+	case !anyMarked(a):
+		return b
+	}
+	switch a := a.(type) {
+	case map[string]any:
+		bo, ok := b.(map[string]any)
+		if !ok {
+			return true
+		}
+		out := maps.Clone(bo)
+		for name, sub := range a {
+			out[name] = union(sub, bo[name])
+		}
+		return out
+	case []any:
+		bs, ok := b.([]any)
+		if !ok || len(a) != len(bs) {
+			return true
+		}
+		out := make([]any, len(a))
+		for i := range a {
+			out[i] = union(a[i], bs[i])
+		}
+		return out
+	}
+	return true
 }
 
 // hidden reports whether a side's part is hidden whole: its own effective

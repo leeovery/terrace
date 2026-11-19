@@ -108,6 +108,8 @@ func FuzzReadMasksExactlyWhatTheMarksHide(f *testing.F) {
 		{`{"TOP-NAME":"TOP-SECRET","b":"same"}`, `{"TOP-NAME":"changed","b":"same"}`, `true`, `{}`, `{}`, `["TOP-NAME"]`},
 		{`{"a":[{"k":"a"},{"k":"b"},{"PATHSECRET":"v1"}]}`, `{"a":[{"k":"a"},{"k":"b"},{"PATHSECRET":"v2"}]}`,
 			`{"a":[true,false]}`, `{"a":[true,false]}`, `{"a":[false,{"UNKNAME":true}]}`, `["a",2,"PATHSECRET"]`},
+		{`{"a":["x"]}`, `{"a":["y"]}`, `{"a":[true]}`, `{"a":[true]}`, `{}`, `["a",-1]`},
+		{`{"a":[{"K":"v"}]}`, `{"a":[{"K":"w"}]}`, `{"a":[true]}`, `{"a":[true]}`, `{}`, `["a",0.5,"K"]`},
 	} {
 		f.Add(seed[0], seed[1], seed[2], seed[3], seed[4], seed[5])
 	}
@@ -151,8 +153,9 @@ type markedPlan struct {
 // doc is a plan that updates terraform_data.c from before, marked
 // beforeMarks, to after, marked afterMarks, with unknown its unknown marks
 // and steps a path into it, forcing the replacement and read by the
-// configuration. It drifted to before from after, and its prior state and
-// planned values hold it as its change does. It destroys terraform_data.d,
+// configuration. It drifted to before from after. Its prior state holds
+// before and its planned values after, each marked as the other side is, so
+// a copy may lack marks its side has. It destroys terraform_data.d,
 // which held before. Its output changes, and its outputs planned and prior,
 // hold values of their own, one marked afterMarks.
 func (m markedPlan) doc() string {
@@ -177,7 +180,7 @@ func (m markedPlan) doc() string {
 		`"relevant_attributes":[{"resource":"terraform_data.c","attribute":` + steps + `}],` +
 		`"output_changes":{"o":{"actions":["create"],"before":null,"after":"output-value",` +
 		`"after_unknown":false,"before_sensitive":false,"after_sensitive":` + afterMarks + `}},` +
-		`"planned_values":{"outputs":` + outputs + `,"root_module":{"resources":[` + values("c", after, afterMarks) + `]}},` +
+		`"planned_values":{"outputs":` + outputs + `,"root_module":{"resources":[` + values("c", after, beforeMarks) + `]}},` +
 		`"prior_state":{"format_version":"1.0","values":{"outputs":` + outputs + `,"root_module":{"resources":[` +
-		values("c", before, beforeMarks) + `,` + values("d", before, beforeMarks) + `]}}}}`
+		values("c", before, afterMarks) + `,` + values("d", before, beforeMarks) + `]}}}}`
 }
