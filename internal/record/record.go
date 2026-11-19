@@ -30,6 +30,7 @@ import (
 //	  events.jsonl       the run's events, a line each
 //	  state.jsonl        the events its state folds from, and the length of events.jsonl they cover
 //	  live.lock          the run's lease, held by its process for its whole life
+//	  tools              the process group its tools run in, while they run
 //	  log                the tools' output, as written
 //	  facts.json         the facts beside its events
 //	  rounds/<round>/    a round's Terragrunt runs: their plan files and report
@@ -41,6 +42,7 @@ const (
 	eventsFile   = "events.jsonl"
 	stateFile    = "state.jsonl"
 	leaseFile    = "live.lock"
+	toolsFile    = "tools"
 	logFile      = "log"
 	factsFile    = "facts.json"
 	roundsDir    = "rounds"

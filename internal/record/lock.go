@@ -236,25 +236,30 @@ func (r *Run) leaseHeld() (bool, error) {
 	return !free, nil
 }
 
-// gone reports whether the live run in st has lost its process. A run from
-// another boot has: a process doesn't outlive its kernel. One from this boot
-// is judged by its lease, never probed where this process holds it. A run
-// whose boot can't be read is judged by its lease. A run whose lease can't
-// be probed hasn't, as far as anyone can tell.
+// gone reports whether the live run in st has lost its process, and the
+// tools it started. A run from another boot has: a process doesn't outlive
+// its kernel. One from this boot is judged by its lease, never probed where
+// this process holds it, then, its lease free, by its tools' process group,
+// which outlives the run's process: a run whose group is alive hasn't gone
+// (4.6.6). A run whose boot can't be read is judged as one from this boot.
+// A run whose lease or tools can't be probed hasn't, as far as anyone can
+// tell.
 func (r *Run) gone(st RunState) (bool, error) {
 	if st.Host.Boot != "" && st.Host.Boot != r.store.host.Boot {
 		return true, nil
 	}
 	info, err := os.Stat(r.path(leaseFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
 		return false, err
-	}
-	if owned.holds(info) {
+	case owned.holds(info):
 		return false, nil
+	default:
+		if held, err := r.leaseHeld(); held || err != nil {
+			return false, err
+		}
 	}
-	held, err := r.leaseHeld()
-	return !held && err == nil, err
+	alive, err := r.toolsAlive()
+	return !alive && err == nil, err
 }
