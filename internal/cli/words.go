@@ -16,6 +16,7 @@ import (
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/shellword"
+	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -116,6 +117,15 @@ func message(err error, zone *time.Location) string {
 	if e, ok := errors.AsType[*config.NeverError](err); ok {
 		return never(e)
 	}
+	if e, ok := errors.AsType[*terragrunt.NoUnitsError](err); ok {
+		return noUnits(e)
+	}
+	if e, ok := errors.AsType[*cloud.AccountMismatchError](err); ok {
+		return accountMismatch(e)
+	}
+	if e, ok := errors.AsType[*terragrunt.VersionError](err); ok {
+		return toolVersion(e)
+	}
 	if e, ok := errors.AsType[*config.NoAccountError](err); ok {
 		return fmt.Sprintf("%s checks each unit's account, and %s no guard file above %s: %s",
 			e.Verb, count(len(e.Units), "unit has", "units have"), pronoun(len(e.Units)), paths(e.Units))
@@ -167,6 +177,39 @@ func never(e *config.NeverError) string {
 		parts[i] = fmt.Sprintf("tier %s never allows it, for %s", t.Tier, paths(t.Units))
 	}
 	return fmt.Sprintf("%s refused: %s", e.Verb, strings.Join(parts, "; "))
+}
+
+func noUnits(e *terragrunt.NoUnitsError) string {
+	switch {
+	case len(e.Removed) > 0:
+		return fmt.Sprintf("the units under %s that changed between main and this branch were all removed, and nothing runs them: %s",
+			e.Target, paths(e.Removed))
+	case e.Affected:
+		return fmt.Sprintf("no unit under %s changed between main and this branch", e.Target)
+	}
+	return fmt.Sprintf("there's no unit under %s", e.Target)
+}
+
+func accountMismatch(e *cloud.AccountMismatchError) string {
+	if e.Unit.IsZero() {
+		return fmt.Sprintf("%s reaches account %s, not %s", e.Credentials, e.Found, e.Expected)
+	}
+	return fmt.Sprintf("%s expects account %s, but %s reaches account %s", e.Unit, e.Expected, e.Credentials, e.Found)
+}
+
+func toolVersion(e *terragrunt.VersionError) string {
+	tool := string(e.Tool)
+	if tool == "" {
+		tool = "OpenTofu or Terraform"
+	}
+	needs := fmt.Sprintf("terrace needs %s %s or later", tool, e.Minimum)
+	if !e.Unit.IsZero() {
+		needs += " for " + e.Unit.String()
+	}
+	if e.Found == "" {
+		return needs + ", and found none"
+	}
+	return fmt.Sprintf("%s, and found %s", needs, e.Found)
 }
 
 func profiles(e *config.ProfilesError) string {
@@ -222,7 +265,7 @@ func next(err error, r runs.Repo) []stepJSON {
 		for i, u := range e.Units {
 			out[i] = stepJSON{
 				Lead:    "the one in " + u.Name,
-				Command: shellword.Join("terrace", "show", string(e.Code), u.Name, e.Address),
+				Command: shellword.Join("terrace", "show", string(e.Code), u.Arg, e.Address),
 			}
 		}
 		return out

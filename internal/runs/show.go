@@ -59,7 +59,14 @@ func (e *NoSuchError) Kind() errkind.Kind { return errkind.KindUsage }
 type AmbiguousError struct {
 	Code    seam.Code
 	Address string
-	Units   []seam.Unit
+	Units   []Named
+}
+
+// Named is a unit, and Arg, what names it to FindUnit: its name, or its
+// path where the name finds another unit.
+type Named struct {
+	seam.Unit
+	Arg string
 }
 
 func (e *AmbiguousError) Error() string {
@@ -70,13 +77,26 @@ func (e *AmbiguousError) Error() string {
 func (e *AmbiguousError) Kind() errkind.Kind { return errkind.KindUsage }
 
 // FindUnit is the unit of the run in st that arg names, by its path or by
-// the name views show it by, and false where none has it (7.6.7).
+// the name views show it by, and false where none has it (7.6.7). A path
+// comes first: where one unit's name is another's path, arg names the unit
+// at that path.
 func FindUnit(st record.RunState, arg string) (seam.Unit, bool) {
-	i := slices.IndexFunc(st.Units, func(u seam.Unit) bool { return u.Path.String() == arg || u.Name == arg })
+	i := slices.IndexFunc(st.Units, func(u seam.Unit) bool { return u.Path.String() == arg })
+	if i < 0 {
+		i = slices.IndexFunc(st.Units, func(u seam.Unit) bool { return u.Name == arg })
+	}
 	if i < 0 {
 		return seam.Unit{}, false
 	}
 	return st.Units[i], true
+}
+
+// named is u with what names it to FindUnit in st.
+func named(st record.RunState, u seam.Unit) Named {
+	if found, _ := FindUnit(st, u.Name); found.Path == u.Path {
+		return Named{Unit: u, Arg: u.Name}
+	}
+	return Named{Unit: u, Arg: u.Path.String()}
 }
 
 // PlanOf is u's part in the latest round of run that planned it.
@@ -116,9 +136,9 @@ func FindResource(run *record.Run, st record.RunState, in unit.Path, address str
 	case 1:
 		return inFull(run, found[0])
 	}
-	units := make([]seam.Unit, len(found))
+	units := make([]Named, len(found))
 	for i, r := range found {
-		units[i] = r.Unit
+		units[i] = named(st, r.Unit)
 	}
 	return Resource{}, &AmbiguousError{Code: st.Code, Address: address, Units: units}
 }

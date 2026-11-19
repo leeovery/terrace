@@ -74,6 +74,44 @@ func TestARefusalExitsByItsKind(t *testing.T) {
 	}
 }
 
+// The CLI words each refusal from its facts, with nothing of the start's
+// own wrapping (3.3.1).
+func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
+	prod := cloud.ProfileCredentials("acme-prod")
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no units", &terragrunt.NoUnitsError{Target: path("acme-prod/empty")},
+			"there's no unit under acme-prod/empty"},
+		{"none affected", &terragrunt.NoUnitsError{Target: path("acme-prod"), Affected: true},
+			"no unit under acme-prod changed between main and this branch"},
+		{"only removed", &terragrunt.NoUnitsError{Target: path("acme-prod"), Affected: true, Removed: []unit.Path{vpc}},
+			"the units under acme-prod that changed between main and this branch were all removed, and nothing runs them: " + vpc.String()},
+		{"the wrong account", &cloud.AccountMismatchError{Unit: vpc, Credentials: prod, Expected: "777788889999", Found: "111122223333"},
+			vpc.String() + " expects account 777788889999, but profile acme-prod reaches account 111122223333"},
+		{"the wrong account for no unit", &cloud.AccountMismatchError{Credentials: prod, Expected: "777788889999", Found: "111122223333"},
+			"profile acme-prod reaches account 111122223333, not 777788889999"},
+		{"a tool below its minimum", &terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Found: "0.99.0", Minimum: terragrunt.ToolTerragrunt.Minimum()},
+			"terrace needs Terragrunt 1.1.6 or later, and found 0.99.0"},
+		{"a unit's tool missing", &terragrunt.VersionError{Unit: vpc, Minimum: terragrunt.ToolTerraform.Minimum()},
+			"terrace needs OpenTofu or Terraform 1.7.0 or later for " + vpc.String() + ", and found none"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.launcher.err = fmt.Errorf("start apply acme-prod: %w", tt.err)
+
+			_, _, stderr := w.terrace("apply", "acme-prod")
+
+			if want := "terrace: " + tt.want + "\n"; stderr != want {
+				t.Errorf("terrace apply = %q, want %q", stderr, want)
+			}
+		})
+	}
+}
+
 // 4.2.2, 3.S4: an overlap names the run in the way and what it's doing,
 // with watch and cancel as its next steps, and exits 3.
 func TestAnOverlapNamesTheRunInTheWay(t *testing.T) {

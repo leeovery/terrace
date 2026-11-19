@@ -40,9 +40,10 @@ const (
 
 // statusOf is the exit status of a command that ended with err, which isn't
 // nil: interrupted where ctx ended, and else by err's kind. A run that was
-// recorded before its launch failed has started, as far as its exit goes,
-// and a record this terrace can't read is a failure to read it, not a
-// refusal before a start (3.5.4).
+// recorded before its launch failed has started, as far as its exit goes.
+// What this terrace can't read is a refusal before a start (3.5.4) where a
+// start meets it, or approve, which a later terrace has; anywhere else it's
+// a failure to read it (3.5.2).
 func statusOf(ctx context.Context, err error) int {
 	if s, ok := errors.AsType[*statusError](err); ok {
 		return s.status
@@ -58,16 +59,24 @@ func statusOf(ctx context.Context, err error) int {
 	case errkind.KindUsage, errkind.KindNotFound:
 		return statusUsage
 	case errkind.KindVersion:
-		if _, ok := errors.AsType[*record.UnreadableError](err); ok {
-			return statusFailed
+		if refusedBeforeStart(err) {
+			return statusRefused
 		}
-		return statusRefused
+		return statusFailed
 	case errkind.KindConfig, errkind.KindNoRepo, errkind.KindNoUnits, errkind.KindNever, errkind.KindProfiles,
 		errkind.KindOverlap, errkind.KindSignedOut, errkind.KindAccountMismatch, errkind.KindNoAccount:
 		return statusRefused
 	case errkind.KindNotWaiting, errkind.KindState:
 	}
 	return statusFailed
+}
+
+// refusedBeforeStart reports whether err refuses a run before it starts, or
+// approve, which doesn't start one.
+func refusedBeforeStart(err error) bool {
+	_, start := errors.AsType[*startError](err)
+	_, approve := errors.AsType[notBuiltError](err)
+	return start || approve
 }
 
 // endStatus is the exit status of a command that returns a run at st, as

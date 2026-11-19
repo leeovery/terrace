@@ -51,7 +51,7 @@ func (l *life) next(end seam.State) []seam.Step {
 			kinds = []seam.StepKind{seam.StepKindShow}
 		}
 	case seam.StateFailed:
-		kinds = []seam.StepKind{seam.StepKindLog, seam.StepKindAgain}
+		kinds = seam.FailedKinds()
 	case seam.StateCancelled:
 		kinds = []seam.StepKind{seam.StepKindShow, seam.StepKindAgain}
 	case seam.StateRejected:
@@ -64,9 +64,5 @@ func (l *life) next(end seam.State) []seam.Step {
 	case seam.StatePlanning, seam.StatePlanned, seam.StateWaiting, seam.StateSigningIn, seam.StateApplying,
 		seam.StateDestroying, seam.StateCancelling:
 	}
-	steps := make([]seam.Step, len(kinds))
-	for i, k := range kinds {
-		steps[i] = seam.Step{Kind: k, Command: seam.StepCommand(k, l.st.RunStarted, l.st.Target.String())}
-	}
-	return steps
+	return seam.Steps(l.st.RunStarted, kinds...)
 }

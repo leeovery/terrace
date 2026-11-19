@@ -16,7 +16,16 @@
   "rounds": 1,
   "ended_at": "<time>",
   "watch": "terrace watch <code 1>",
-  "next": [],
+  "next": [
+    {
+      "lead": "the whole log",
+      "command": "terrace show <code 1> --log"
+    },
+    {
+      "lead": "once it's fixed, plan what's left and ask again",
+      "command": "terrace apply acme-prod/production/platform/eu-west-1/vpc"
+    }
+  ],
   "notes": [],
   "stopped_while": "waiting",
   "summary": {

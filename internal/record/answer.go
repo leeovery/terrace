@@ -122,9 +122,6 @@ var ErrViaCancel = errors.New("only a cancel comes through terrace cancel")
 // place of it.
 func (r *Run) land(ctx context.Context, a answer) (RunState, error) {
 	return r.transact(ctx, func(t *tx) error {
-		if t.v.st.State == "" {
-			return r.unreadable(ErrNoStart)
-		}
 		var after aftermath
 		if err := t.settle(&after, r.store.now()); err != nil {
 			return err

@@ -1,6 +1,8 @@
 package seam
 
 import (
+	"strings"
+
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/shellword"
 )
@@ -27,8 +29,27 @@ func StepCommand(k StepKind, run RunStarted, target string) string {
 	return ""
 }
 
-// RunCommand is the command that runs v over target with flags.
+// Steps are the next steps of kinds after run, each with its command, its
+// target written from the repo's root, as a record keeps it.
+func Steps(run RunStarted, kinds ...StepKind) []Step {
+	steps := make([]Step, len(kinds))
+	for i, k := range kinds {
+		steps[i] = Step{Kind: k, Command: StepCommand(k, run, run.Target.String())}
+	}
+	return steps
+}
+
+// FailedKinds are the kinds of a failed run's next steps: its log, and the
+// run again once it's fixed (4.6.5), whether it failed in a unit or its
+// process stopped (4.6.6).
+func FailedKinds() []StepKind { return []StepKind{StepKindLog, StepKindAgain} }
+
+// RunCommand is the command that runs v over target with flags. A target
+// that reads as a flag is written from "./", so it's typed as a target.
 func RunCommand(v config.Verb, target string, flags Flags) string {
+	if strings.HasPrefix(target, "-") {
+		target = "./" + target
+	}
 	words := []string{"terrace", string(v), target}
 	for _, flag := range []struct {
 		set  bool

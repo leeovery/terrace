@@ -18,22 +18,35 @@ type tx struct {
 	v   view
 }
 
-// transact runs fn on the run's state under its lock, and is the state fn
-// leaves, with fn's error.
+// transact runs fn on the run's state under its lock, as locked does, and
+// is the state fn leaves, with fn's error.
 func (r *Run) transact(ctx context.Context, fn func(*tx) error) (RunState, error) {
-	t, err := r.locked(ctx, 0, fn)
+	t, err := r.locked(ctx, fn)
 	if t == nil {
 		return RunState{}, err
 	}
 	return t.v.st.Clone(), err
 }
 
-// locked runs fn on the run's state under its lock, opening the events file
-// with flag's further modes, and is the change fn made, nil where fn never
-// ran. The run's lock serialises its changes, in this process as across
-// processes; the handle's mutex guards only its copy of what it last read.
-// Where the state folder fails, its error is a *StateError.
-func (r *Run) locked(ctx context.Context, flag int, fn func(*tx) error) (t *tx, err error) {
+// locked runs fn on the state of the run under its lock, as lockedWith
+// does, every change to a run that has started going through it. A record
+// with no start this terrace knows takes no change: its error is an
+// *UnreadableError, as reading it gives.
+func (r *Run) locked(ctx context.Context, fn func(*tx) error) (*tx, error) {
+	return r.lockedWith(ctx, 0, func(t *tx) error {
+		if t.v.st.State == "" {
+			return r.unreadable(ErrNoStart)
+		}
+		return fn(t)
+	})
+}
+
+// lockedWith runs fn on the run's state under its lock, opening the events
+// file with flag's further modes, and is the change fn made, nil where fn
+// never ran. The run's lock serialises its changes, in this process as
+// across processes; the handle's mutex guards only its copy of what it last
+// read. Where the state folder fails, its error is a *StateError.
+func (r *Run) lockedWith(ctx context.Context, flag int, fn func(*tx) error) (t *tx, err error) {
 	j, err := openJournal(ctx, r.path(eventsFile), flag)
 	if err != nil {
 		return nil, r.failed(err)
@@ -45,9 +58,6 @@ func (r *Run) locked(ctx context.Context, flag int, fn func(*tx) error) (t *tx, 
 	v, err := r.catchUp(j)
 	if err != nil {
 		return nil, err
-	}
-	if v.st.Code == "" {
-		v.st.Code = r.code // as read does, for a record with no start this terrace knows
 	}
 	t = &tx{run: r, j: j, v: v}
 	err = fn(t)
@@ -173,7 +183,7 @@ func (r *Run) Append(ctx context.Context, e seam.Event) (seam.Entry, RunState, e
 // no copy of the run's state.
 func (r *Run) Write(ctx context.Context, e seam.Event) (seam.Entry, error) {
 	var entry seam.Entry
-	_, err := r.locked(ctx, 0, func(t *tx) error {
+	_, err := r.locked(ctx, func(t *tx) error {
 		var err error
 		entry, err = t.append(e)
 		return err
@@ -263,6 +273,7 @@ func (t *tx) closeIfDead(now time.Time) error {
 		Round:        st.Round,
 		Rounds:       st.Rounds,
 		Duration:     min(max(now.Sub(st.StartedAt), 0), seam.MaxDuration),
+		Next:         seam.Steps(st.RunStarted, seam.FailedKinds()...),
 		StoppedWhile: st.doing(),
 	}, now)
 	return err

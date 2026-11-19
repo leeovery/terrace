@@ -74,18 +74,38 @@ func TestWaitAndCancelRefuseARecordTheyCantRead(t *testing.T) {
 	}
 }
 
-// 10.3.5: show gives what it can read of such a record, why it can't read
-// the rest as facts, and exits 1.
+// 10.3.5: show gives what it can read of such a record and exits 1: why it
+// can't read the rest goes as facts in the run with --json, and on stderr,
+// as wait words it, without.
 func TestShowGivesWhatItCanReadOfARecord(t *testing.T) {
 	w := newWorld(t)
 	run := noStart(t, w.start(started(config.VerbApply)))
 
 	code, stdout, _ := w.terrace("show", "k7f2", "--json")
+	plainCode, plain, stderr := w.terrace("show", "k7f2")
 
-	if code != 1 {
-		t.Errorf("terrace show --json = %d, want 1", code)
+	if code != 1 || plainCode != 1 {
+		t.Errorf("terrace show = %d with --json, %d without; want 1", code, plainCode)
 	}
 	golden(t, "show-unreadable.json", strings.ReplaceAll(stdout, run.Dir(), "/state/k7f2"))
+	want := fmt.Sprintf("terrace: run k7f2's record in %s can't be read: a later terrace most likely wrote it\n", run.Dir())
+	if plain != "k7f2 unreadable · terrace watch k7f2\n" || stderr != want {
+		t.Errorf("terrace show = %q, %q; want its line, and %q", plain, stderr, want)
+	}
+}
+
+// Every write to such a record is refused alike: a note, as the record's
+// being unreadable, exiting 1.
+func TestNoteRefusesARecordItCantRead(t *testing.T) {
+	w := newWorld(t)
+	run := noStart(t, w.start(started(config.VerbApply)))
+
+	code, _, stderr := w.terrace("note", "k7f2", "past it")
+
+	want := fmt.Sprintf("terrace: run k7f2's record in %s can't be read: a later terrace most likely wrote it\n", run.Dir())
+	if code != 1 || stderr != want {
+		t.Errorf("terrace note = %d, %q; want 1 and %q", code, stderr, want)
+	}
 }
 
 // 10.3.5, 4.2.2: an overlap with a run whose record can't be read names its

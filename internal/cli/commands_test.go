@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"encoding/json/v2"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -312,20 +314,23 @@ func TestARunCarriesItsNotes(t *testing.T) {
 }
 
 // 2.1.3: a next step's target is written from the folder the command runs
-// in, as the person would type it there.
+// in, as the person would type it there: from "./" where it would read as a
+// flag.
 func TestNextStepsAreWrittenFromTheFolderTheCommandRunsIn(t *testing.T) {
 	tests := []struct {
-		cwd, want string
+		cwd, target, want string
 	}{
-		{root, "terrace apply acme-prod/production --affected"},
-		{root + "/acme-prod/production", "terrace apply . --affected"},
-		{root + "/acme-prod", "terrace apply production --affected"},
-		{root + "/acme-staging", "terrace apply ../acme-prod/production --affected"},
+		{root, "acme-prod/production", "terrace apply acme-prod/production --affected"},
+		{root + "/acme-prod/production", "acme-prod/production", "terrace apply . --affected"},
+		{root + "/acme-prod", "acme-prod/production", "terrace apply production --affected"},
+		{root + "/acme-staging", "acme-prod/production", "terrace apply ../acme-prod/production --affected"},
+		{root + "/acme-prod", "acme-prod/-blue", "terrace apply ./-blue --affected"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.cwd, func(t *testing.T) {
+		t.Run(tt.cwd+" "+tt.target, func(t *testing.T) {
 			w := newWorld(t)
 			ev := started(config.VerbApply)
+			ev.Target = path(tt.target)
 			ev.Flags.Affected = true
 			w.start(ev, seam.RunFinished{End: seam.StateFailed, Round: 1, Rounds: 1, Next: []seam.Step{
 				{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"},
@@ -370,6 +375,58 @@ func TestARefusalsNextStepsAreWrittenFromTheFolderTheCommandRunsIn(t *testing.T)
 		"  acme-staging's units on their own\n    terrace apply ../acme-staging/staging/api/database\n"
 	if !strings.HasSuffix(stderr, want) {
 		t.Errorf("terrace apply from acme-prod = %q, want it to end %q", stderr, want)
+	}
+}
+
+// 3.4.1: bytes a run's process wrote to its stderr that aren't UTF-8 read
+// as U+FFFD, a run of them as one, so the run, and the day's list with it,
+// still prints as JSON.
+func TestARunsStderrPrintsAsJSONWhateverItsBytes(t *testing.T) {
+	w := newWorld(t)
+	run, lease, err := w.store.Start(t.Context(), started(config.VerbApply), record.Facts{Root: root}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, err := run.StderrFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := said.WriteString("panic: open /tmp/\xff\xfe: no such file\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(said.Close(), lease.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := w.terrace("runs", "--json")
+
+	var got struct {
+		Runs []struct {
+			StoppedSaid []string `json:"stopped_said"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil || code != 0 || len(got.Runs) != 1 {
+		t.Fatalf("terrace runs --json = %d, %q, %q, %v; want the run", code, stdout, stderr, err)
+	}
+	if want := []string{"panic: open /tmp/\uFFFD: no such file"}; !slices.Equal(got.Runs[0].StoppedSaid, want) {
+		t.Errorf("the run's stopped_said = %q, want %q", got.Runs[0].StoppedSaid, want)
+	}
+}
+
+// 3.5.2: what this terrace can't read in the run's own files is a failure
+// to read it, not a refusal before a start: a kept plan JSON it can't read
+// exits 1.
+func TestAPlanItCantReadIsAFailure(t *testing.T) {
+	w := newWorld(t)
+	run := w.waiting(seam.NeedClick)
+	if err := run.SavePlanJSON(1, database, []byte(`{"format_version": "9.0"`)); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, _ := w.terrace("show", "k7f2", "api/database", "terraform_data.whole", "--json")
+
+	if kind := refusalKind(t, stdout); code != 1 || kind != errkind.KindVersion {
+		t.Errorf("terrace show <address> = %d, kind %q; want 1, version", code, kind)
 	}
 }
 

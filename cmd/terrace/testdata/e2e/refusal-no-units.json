@@ -1,7 +1,7 @@
 {
   "error": {
     "kind": "no_units",
-    "message": "start plan empty: no unit under empty",
+    "message": "there's no unit under empty",
     "next": []
   }
 }

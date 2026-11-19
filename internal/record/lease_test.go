@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,8 +59,9 @@ func deadRun(t *testing.T, s *record.Store) *record.Run {
 	return run
 }
 
-// 4.6.6, 4.S18: a run whose process stopped while it applied reads as failed,
-// with what it was doing, and an apply of its units is no longer refused.
+// 4.6.6, 4.S18, 4.6.5: a run whose process stopped while it applied reads
+// as failed, with what it was doing and a failure's next steps, and an apply
+// of its units is no longer refused.
 func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 	s := openStore(t, newClock())
 	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
@@ -81,6 +83,13 @@ func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 	if st.State != seam.StateFailed || st.Finished == nil || st.Finished.StoppedWhile != seam.StateApplying {
 		t.Errorf("the run once its process died is %s, closed %+v, want failed, its process stopped while applying",
 			st.State, st.Finished)
+	}
+	want := []seam.Step{
+		{Kind: seam.StepKindLog, Command: "terrace show " + string(run.Code()) + " --log"},
+		{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"},
+	}
+	if st.Finished != nil && !slices.Equal(st.Finished.Next, want) {
+		t.Errorf("the close's next steps = %+v, want %+v", st.Finished.Next, want)
 	}
 	if plansLeft(t, run) {
 		t.Error("the run closed as failed kept its plan files, want them deleted")

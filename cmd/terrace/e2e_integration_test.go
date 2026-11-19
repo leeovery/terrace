@@ -85,6 +85,9 @@ type world struct {
 	env []string
 	// switches are the TERRACE_DEMO_* switches terrace runs with.
 	switches []string
+	// cwd is the folder terrace runs in, from the estate's root: the root
+	// itself where it's empty.
+	cwd string
 }
 
 // newWorld copies a demo world built in mode, fresh or applied, with
@@ -189,11 +192,15 @@ func physicalTempDir(t *testing.T) string {
 	return dir
 }
 
-// terrace runs terrace's command line args in the world's estate, as the
-// agent, and is its exit status and stdout, its stderr in the log.
+// terrace runs terrace's command line args in the world's estate, in cwd,
+// as the agent, and is its exit status and stdout, its stderr in the log.
 func (w *world) terrace(args ...string) (int, string) {
 	w.t.Helper()
-	cmd := exec.CommandContext(w.t.Context(), filepath.Join(w.dir, "bin", "world-exec"), append([]string{"terrace"}, args...)...)
+	command := append([]string{"terrace"}, args...)
+	if w.cwd != "" {
+		command = append([]string{"/bin/sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", w.cwd}, command...)
+	}
+	cmd := exec.CommandContext(w.t.Context(), filepath.Join(w.dir, "bin", "world-exec"), command...)
 	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, w.switches...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -215,6 +222,7 @@ func (w *world) terrace(args ...string) (int, string) {
 type runJSON struct {
 	Code         seam.Code  `json:"code"`
 	Verb         string     `json:"verb"`
+	Target       string     `json:"target"`
 	State        seam.State `json:"state"`
 	Needs        seam.Need  `json:"needs"`
 	By           seam.By    `json:"by"`
@@ -551,14 +559,7 @@ func TestE2EReject(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
 	w.wait(r.Code, 4)
-	rec := w.record(r.Code)
-	st, err := rec.State(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rec.Reject(t.Context(), st.Question, seam.ByYou, seam.ViaTerminal); err != nil {
-		t.Fatal(err)
-	}
+	w.reject(r.Code)
 
 	rejected := w.wait(r.Code, 5)
 
@@ -566,6 +567,42 @@ func TestE2EReject(t *testing.T) {
 		t.Errorf("the rejected run = %s, next %+v; want rejected, and the apply again", rejected.State, rejected.Next)
 	}
 	w.golden("reject", rejected.doc, r.Code)
+}
+
+// reject clicks no on the run's question, as the person.
+func (w *world) reject(code seam.Code) {
+	w.t.Helper()
+	rec := w.record(code)
+	st, err := rec.State(w.t.Context())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := rec.Reject(w.t.Context(), st.Question, seam.ByYou, seam.ViaTerminal); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// 2.1.3: from a folder below the root, a target is read from that folder,
+// and the next steps are written from it, where the run's own target stays
+// the root's.
+func TestE2EFromAFolderBelowTheRoot(t *testing.T) {
+	w := newWorld(t, "fresh")
+	w.cwd = "acme-prod/production"
+	r := w.start("apply", "platform/eu-west-1/vpc")
+	w.wait(r.Code, 4)
+	w.reject(r.Code)
+
+	rejected := w.wait(r.Code, 5)
+
+	if rejected.Target != prodVPC || len(rejected.Next) != 1 || rejected.Next[0].Command != "terrace apply platform/eu-west-1/vpc" {
+		t.Errorf("the run from acme-prod/production = target %s, next %+v; want %s, and the apply again from there",
+			rejected.Target, rejected.Next, prodVPC)
+	}
+	w.golden("from-below-the-root", rejected.doc, r.Code)
+	w.cwd = ""
+	if fromRoot := w.wait(r.Code, 5); len(fromRoot.Next) != 1 || fromRoot.Next[0].Command != "terrace apply "+prodVPC {
+		t.Errorf("the run from the root = next %+v, want the apply again from the root", fromRoot.Next)
+	}
 }
 
 // 4.4.4: a question left past its plan's expiry expires, and wait exits 5.

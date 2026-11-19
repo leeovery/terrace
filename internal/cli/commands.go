@@ -161,7 +161,8 @@ func (c commands) cancelCommand() *cobra.Command {
 
 // showCommand gives a run, a unit's changes, one resource in full, or the
 // log (7.6). Of a run whose record it can't read in full, it gives what it
-// can, and exits 1.
+// can, and exits 1, saying why on stderr without --json, where the run
+// it gives says why with it.
 func (c commands) showCommand() *cobra.Command {
 	var (
 		out format
@@ -196,10 +197,13 @@ func (c commands) showCommand() *cobra.Command {
 			if err := out.emit(cmd, v, line(st)); err != nil {
 				return err
 			}
-			if st.Unreadable != nil {
+			switch {
+			case st.Unreadable == nil:
+				return nil
+			case out.json:
 				return exit(statusFailed)
 			}
-			return nil
+			return within(r, st.Unreadable)
 		},
 	}
 	out.bind(cmd)

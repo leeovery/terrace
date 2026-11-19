@@ -9,7 +9,7 @@ import (
 
 // 3.2.4: a next step's command takes the run's code, or its verb, or a
 // plan's, over the target it's given, with the run's flags, quoted for the
-// shell.
+// shell, and a target that would read as a flag written from "./".
 func TestStepCommand(t *testing.T) {
 	run := seam.RunStarted{Code: "k7f2", Verb: config.VerbApply, Flags: seam.Flags{WithDeps: true, Affected: true}}
 	tests := []struct {
@@ -22,6 +22,7 @@ func TestStepCommand(t *testing.T) {
 		{seam.StepKindAgain, "acme-prod/production", "terrace apply acme-prod/production --with-deps --affected"},
 		{seam.StepKindPlan, ".", "terrace plan . --with-deps --affected"},
 		{seam.StepKindAgain, "../acme prod", "terrace apply '../acme prod' --with-deps --affected"},
+		{seam.StepKindAgain, "-blue", "terrace apply ./-blue --with-deps --affected"},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.kind)+" "+tt.target, func(t *testing.T) {

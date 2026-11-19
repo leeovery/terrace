@@ -3,7 +3,9 @@ package record_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,11 +28,11 @@ func laterStart(t *testing.T, run *record.Run) *record.Run {
 	return run
 }
 
-// A record whose start this terrace doesn't know can't be answered or
-// cancelled: its refusal is the record's being unreadable, of kind version,
-// naming the run.
-func TestARecordWithNoStartItKnowsCantBeAnswered(t *testing.T) {
-	answers := map[string]func(context.Context, *record.Run) error{
+// Every change to a record whose start this terrace doesn't know is
+// refused alike, as the record's being unreadable, of kind version, naming
+// the run.
+func TestARecordWithNoStartItKnowsTakesNoChange(t *testing.T) {
+	writes := map[string]func(context.Context, *record.Run) error{
 		"Approve": func(ctx context.Context, r *record.Run) error {
 			_, err := r.Approve(ctx, q1, seam.ByYou, seam.ViaTerminal)
 			return err
@@ -43,12 +45,28 @@ func TestARecordWithNoStartItKnowsCantBeAnswered(t *testing.T) {
 			_, err := r.Cancel(ctx, seam.ByYou, seam.ViaCancel)
 			return err
 		},
+		"Expire": func(ctx context.Context, r *record.Run) error {
+			_, err := r.Expire(ctx, q1)
+			return err
+		},
+		"Append": func(ctx context.Context, r *record.Run) error {
+			_, _, err := r.Append(ctx, seam.NoteAttached{Text: "past it"})
+			return err
+		},
+		"Write": func(ctx context.Context, r *record.Run) error {
+			_, err := r.Write(ctx, seam.NoteAttached{Text: "past it"})
+			return err
+		},
 	}
-	for name, answer := range answers {
+	for name, write := range writes {
 		t.Run(name, func(t *testing.T) {
 			run := laterStart(t, waitingRun(t, openStore(t, newClock()), seam.NeedClick, api))
+			before, err := os.ReadFile(eventsFile(run))
+			if err != nil {
+				t.Fatal(err)
+			}
 
-			err := answer(t.Context(), run)
+			err = write(t.Context(), run)
 
 			refusal, ok := errors.AsType[*record.UnreadableError](err)
 			if !ok || refusal.Code != run.Code() || !errors.Is(err, record.ErrNoStart) {
@@ -57,19 +75,10 @@ func TestARecordWithNoStartItKnowsCantBeAnswered(t *testing.T) {
 			if kind, _ := errkind.Of(err); kind != errkind.KindVersion {
 				t.Errorf("its kind = %q, want version", kind)
 			}
+			if after, _ := os.ReadFile(eventsFile(run)); string(after) != string(before) {
+				t.Errorf("the record after %s() changed, want it as it was", name)
+			}
 		})
-	}
-}
-
-// A refusal's run names the run whatever its record holds, as reading it
-// does.
-func TestARefusalNamesARunWithNoStartItKnows(t *testing.T) {
-	run := laterStart(t, waitingRun(t, openStore(t, newClock()), seam.NeedClick, api))
-
-	_, _, err := run.Append(t.Context(), seam.NoteAttached{Text: "past it"})
-
-	if refused, ok := errors.AsType[*record.RefusedError](err); !ok || refused.Run.Code != run.Code() {
-		t.Errorf("Append() error = %v, want a *RefusedError naming %s", err, run.Code())
 	}
 }
 
@@ -88,31 +97,90 @@ func TestAnAnswerThroughCancelIsACancel(t *testing.T) {
 	}
 }
 
-// Stderr is the last lines the run's process wrote to its stderr, verbatim,
-// and none where it wrote none.
-func TestStderrIsTheLastLinesTheProcessWrote(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api))
-	if said, err := run.Stderr(20); err != nil || said != nil {
-		t.Fatalf("Stderr() before any = %q, %v; want none", said, err)
-	}
+// stderrOf is run's stderr file, written with text.
+func stderrOf(t *testing.T, run *record.Run, text string) {
+	t.Helper()
 	f, err := run.StderrFile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var written []string
-	for i := range 30 {
-		written = append(written, "line "+strings.Repeat("x", i))
-	}
-	if _, err := f.WriteString(strings.Join(written, "\n") + "\n"); err != nil {
+	if _, err := f.WriteString(text); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
 
-	said, err := run.Stderr(20)
+// goCrash is what a Go process that panics writes to its stderr: the panic
+// first, then each goroutine's stack, here deep enough to push the panic out
+// of its last 20 lines.
+func goCrash() (text, cause string, last []string) {
+	cause = "panic: runtime error: index out of range [3] with length 3 [recovered, repanicked]"
+	lines := []string{cause, "", "goroutine 18 [running]:"}
+	for i := range 16 {
+		lines = append(lines, fmt.Sprintf("main.deep(0x%x, ...)", i), fmt.Sprintf("\t/src/acme/main.go:%d +0x58", 9+i))
+	}
+	lines = append(lines, "created by main.main in goroutine 1", "\t/src/acme/main.go:40 +0x30", "exit status 2")
+	return strings.Join(lines, "\n") + "\n", cause, lines[len(lines)-20:]
+}
 
-	if err != nil || strings.Join(said, "\n") != strings.Join(written[10:], "\n") {
-		t.Errorf("Stderr(20) = %q, %v; want the last 20 lines", said, err)
+// Stderr is the last lines the process wrote, verbatim, and the panic that
+// started them ahead of them where it's earlier; none where it wrote none.
+func TestStderrIsTheCauseAndTheLastLines(t *testing.T) {
+	text, cause, last := goCrash()
+	tests := []struct {
+		name, text string
+		want       []string
+	}{
+		{"nothing", "", nil},
+		{"a few lines", "starting\nfatal error: all goroutines are asleep - deadlock!\n\n", []string{
+			"starting", "fatal error: all goroutines are asleep - deadlock!",
+		}},
+		{"a Go crash", text, append([]string{cause}, last...)},
+		{"a byte that isn't UTF-8", "panic: bad path /tmp/\xff\n", []string{"panic: bad path /tmp/\uFFFD"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := startRun(t, openStore(t, newClock()), apply(api))
+			if tt.text != "" {
+				stderrOf(t, run, tt.text)
+			}
+
+			said, err := run.Stderr(20)
+
+			if err != nil || !slices.Equal(said, tt.want) {
+				t.Errorf("Stderr(20) = %q, %v; want %q", said, err, tt.want)
+			}
+			if tt.want == nil && said != nil {
+				t.Error("Stderr(20) = [], want nil")
+			}
+		})
+	}
+}
+
+// A file longer than both ends Stderr reads gives the cause from its head
+// and the last lines from its tail; one with no newline in its tail gives
+// no line it would have to cut, and is nil.
+func TestStderrReadsBothEndsOfALongFile(t *testing.T) {
+	tests := []struct {
+		name, text string
+		want       []string
+	}{
+		{"a long dump", "panic: boom\n" + strings.Repeat("\tframe\n", 20_000) + "exit status 2\n",
+			append(append([]string{"panic: boom"}, slices.Repeat([]string{"\tframe"}, 19)...), "exit status 2")},
+		{"no newline", strings.Repeat("x", 70<<10), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := startRun(t, openStore(t, newClock()), apply(api))
+			stderrOf(t, run, tt.text)
+
+			said, err := run.Stderr(20)
+
+			if err != nil || !slices.Equal(said, tt.want) || tt.want == nil && said != nil {
+				t.Errorf("Stderr(20) = %d lines %q..., %v; want %d", len(said), said[:min(len(said), 2)], err, len(tt.want))
+			}
+		})
 	}
 }

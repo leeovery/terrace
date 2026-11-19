@@ -66,6 +66,62 @@ func TestFindUnitTakesAPathOrAName(t *testing.T) {
 	}
 }
 
+// clashing is a run under the root whose unit s/s/t is named s/t, the path
+// of its other unit, named t; each changes terraform_data.x.
+func clashing(t *testing.T) (*record.Run, record.RunState) {
+	t.Helper()
+	ev := started(config.VerbPlan)
+	ev.Target = unit.Root()
+	ev.Units = []seam.Unit{{Path: path("s/s/t"), Name: "s/t"}, {Path: path("s/t"), Name: "t"}}
+	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClick}
+	for _, u := range ev.Units {
+		sum.Units = append(sum.Units, seam.UnitChanges{Unit: u.Path, Changes: []seam.Change{{Kind: seam.ChangeKindAdd, Address: "terraform_data.x"}}})
+	}
+	run := startRun(t, openStore(t, &clock{now: epoch}), ev, sum)
+	st, err := run.State(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run, st
+}
+
+// 7.6.7: a path names its unit before a name does, where one unit's name
+// is another's path.
+func TestFindUnitTakesAPathBeforeAName(t *testing.T) {
+	_, st := clashing(t)
+	tests := []struct {
+		arg  string
+		want unit.Path
+	}{
+		{"s/t", path("s/t")},
+		{"s/s/t", path("s/s/t")},
+		{"t", path("s/t")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.arg, func(t *testing.T) {
+			if u, ok := runs.FindUnit(st, tt.arg); !ok || u.Path != tt.want {
+				t.Errorf("FindUnit(%q) = %s, %v; want %s", tt.arg, u.Path, ok, tt.want)
+			}
+		})
+	}
+}
+
+// 7.S8: an address in several units names each unit by what finds it: its
+// name, or its path where its name is another unit's path.
+func TestAnAmbiguousAddressNamesEachUnitByWhatFindsIt(t *testing.T) {
+	run, st := clashing(t)
+
+	_, err := runs.FindResource(run, st, unit.Path{}, "terraform_data.x")
+
+	ambiguous, ok := errors.AsType[*runs.AmbiguousError](err)
+	if !ok || len(ambiguous.Units) != 2 {
+		t.Fatalf("FindResource() error = %v, want an *AmbiguousError of 2 units", err)
+	}
+	if got := []string{ambiguous.Units[0].Arg, ambiguous.Units[1].Arg}; !slices.Equal(got, []string{"s/s/t", "t"}) {
+		t.Errorf("the units are named %q, want s/s/t by its path and s/t by its name", got)
+	}
+}
+
 // 7.6.2: a unit's changes are the latest round's that planned it, with the
 // flags on it.
 func TestPlanOfIsTheUnitsLatestPlan(t *testing.T) {

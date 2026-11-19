@@ -22,6 +22,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runner"
+	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/start"
 )
 
@@ -70,7 +71,7 @@ func (l Launcher) Launch(ctx context.Context, in start.Input) (record.RunState, 
 	// The run's process holds the lease from here, or none does and the run
 	// is gone: this process's copy goes either way.
 	closed := started.Lease.Close()
-	st, read := started.Run.State(ctx)
+	st, read := runs.State(ctx, started.Run)
 	if err := errors.Join(detached, closed, read); err != nil {
 		if st.Code == "" {
 			st.Code = started.Run.Code()

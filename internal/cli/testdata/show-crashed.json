@@ -15,7 +15,16 @@
   "rounds": 1,
   "ended_at": "2026-11-17T14:00:00+01:00",
   "watch": "terrace watch k7f2",
-  "next": [],
+  "next": [
+    {
+      "lead": "the whole log",
+      "command": "terrace show k7f2 --log"
+    },
+    {
+      "lead": "once it's fixed, plan what's left and ask again",
+      "command": "terrace apply acme-prod/production"
+    }
+  ],
   "notes": [],
   "stopped_while": "planning",
   "stopped_said": [

@@ -128,7 +128,7 @@ func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, beside ke
 			return err
 		}
 	}
-	_, err = r.locked(ctx, os.O_CREATE, func(t *tx) error {
+	_, err = r.lockedWith(ctx, os.O_CREATE, func(t *tx) error {
 		_, err := t.record(started, r.store.now())
 		return err
 	})
