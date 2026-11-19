@@ -106,10 +106,11 @@ func TestExecInterruptsARunAsItsContextEnds(t *testing.T) {
 }
 
 // A whole run is in a process group of its own, as a streamed one is:
-// what it leaves running once it exits is ended, and holds up neither the
-// run nor its output.
+// what it leaves running once it exits is ended, and doesn't hold the run
+// up. A shell's background job, which ignores an interrupt, ends at its
+// terminate, well within the grace.
 func TestExecEndsWhatAWholeRunLeaves(t *testing.T) {
-	cmd := runner.Command{Name: "sh", Args: []string{"-c", `perl -e '$SIG{INT} = "DEFAULT"; sleep 600' & echo $!`}}
+	cmd := runner.Command{Name: "sh", Args: []string{"-c", `sleep 600 >/dev/null 2>&1 & echo $!`}}
 	started := time.Now()
 
 	res, err := runner.Exec{}.Run(t.Context(), cmd)
@@ -118,8 +119,22 @@ func TestExecEndsWhatAWholeRunLeaves(t *testing.T) {
 	if err != nil || convErr != nil {
 		t.Fatalf("Run(%s) = %q, %v, want what it left's pid", cmd, res.Stdout, err)
 	}
-	if took := time.Since(started); took >= 30*time.Second || !gone(left) {
-		t.Errorf("Run(%s) took %v, with what it left, %d, gone %v: want it ended", cmd, took, left, gone(left))
+	if took := time.Since(started); took >= 2*time.Second || !gone(left) {
+		t.Errorf("Run(%s) took %v, with what it left, %d, gone %v: want it ended at once", cmd, took, left, gone(left))
+	}
+}
+
+// A run whose context has already ended never starts.
+func TestExecStartsNoRunWhoseContextHasEnded(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ran := filepath.Join(t.TempDir(), "ran")
+	cmd := runner.Command{Name: "sh", Args: []string{"-c", `: > "$1"`, "sh", ran}}
+
+	_, err := runner.Exec{}.Run(ctx, cmd)
+
+	if _, statErr := os.Stat(ran); !errors.Is(err, runner.ErrNotStarted) || !errors.Is(err, context.Canceled) || statErr == nil {
+		t.Errorf("Run(%s) of an ended context = %v, its mark %v, want ErrNotStarted and context.Canceled, nothing run", cmd, err, statErr)
 	}
 }
 

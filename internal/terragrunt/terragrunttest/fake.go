@@ -41,15 +41,19 @@ type Run struct {
 	// unknown or cancelled for an interrupted run's, their Diagnostic,
 	// MockFrom, MockOutside and Stale read from Events. A unit of the run
 	// with none reads as not run, with terragrunt.ErrUnreported, as a run
-	// that ended cleanly reads it, or unknown where it didn't: signalled,
-	// Left, or exiting as Terragrunt doesn't by itself; and one Exclude
-	// leaves out of the run's command as excluded.
+	// that ended cleanly or never started reads it, or unknown where it
+	// didn't end cleanly: signalled, Left, or not ended by Terragrunt
+	// itself (terragrunt.Ended); and one Exclude leaves out of the run's
+	// command as excluded.
 	Results []terragrunt.Result
 	// Left and LogErr are the Outcome's.
 	Left   bool
 	LogErr error
-	// Err is the run's error, where it has one: a *runner.ExitError of
-	// other than 1 is an exit Terragrunt doesn't make by itself.
+	// Err is the run's error as the runner gives it: nil for an exit 0,
+	// a *runner.ExitError for another status, of -1 where a signal ended
+	// it. It's read into the run's own error as the real run's is
+	// (terragrunt.Ended.Failure), with Events' text saying whether
+	// Terragrunt crashed, and their errors of no unit what it said.
 	Err error
 }
 
@@ -274,7 +278,7 @@ func (f *Fake) ToolVersions(ctx context.Context, in terragrunt.RunInput) (map[un
 
 // Plan runs the next scripted plan, and records in. As the real one does,
 // it refuses a destroy's plan narrowed by its arguments, arguments that
-// ask for the detailed exit code, no units and a folder that isn't an
+// change what terrace reads of it, no units and a folder that isn't an
 // absolute path, clears in.Dir/plans before it checks its context, saves
 // the plans there where the real one lays them out, gives those of the
 // units whose plan succeeded, a destroy's JSON alone, and leaves no other
@@ -283,8 +287,8 @@ func (f *Fake) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Ou
 	if narrowing := terragrunt.Narrowing(in.Args); in.Destroy && len(narrowing) > 0 {
 		return terragrunt.Outcome{}, &terragrunt.NarrowedDestroyError{Args: narrowing}
 	}
-	if detailed := terragrunt.DetailedExitCode(in.Args); len(detailed) > 0 {
-		return terragrunt.Outcome{}, &terragrunt.DetailedExitCodeError{Args: detailed}
+	if refused := terragrunt.RefusedPlanArgs(in.Args); len(refused) > 0 {
+		return terragrunt.Outcome{}, &terragrunt.PlanArgsError{Args: refused}
 	}
 	if len(in.Units) == 0 {
 		return terragrunt.Outcome{}, terragrunt.ErrNothingToRun
@@ -297,7 +301,7 @@ func (f *Fake) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Ou
 		return terragrunt.Outcome{}, fmt.Errorf("terragrunttest: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return terragrunt.Outcome{Signalled: true}, fmt.Errorf("plan: %w", err)
+		return terragrunt.Outcome{Results: notRun(in.Units), Signalled: true}, fmt.Errorf("plan: %w", err)
 	}
 	r, err := f.next(&f.plans, in.RunInput, func() { f.calls, f.planned = append(f.calls, CallPlan), append(f.planned, in) })
 	if err != nil {
@@ -334,7 +338,7 @@ func (f *Fake) Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrunt.
 		return terragrunt.Outcome{}, terragrunt.ErrNothingToRun
 	}
 	if err := ctx.Err(); err != nil {
-		return terragrunt.Outcome{Signalled: true}, fmt.Errorf("apply: %w", err)
+		return terragrunt.Outcome{Results: notRun(in.Units), Signalled: true}, fmt.Errorf("apply: %w", err)
 	}
 	r, err := f.next(&f.applies, in.RunInput, func() { f.calls, f.applied = append(f.calls, CallApply), append(f.applied, in) })
 	if err != nil {
@@ -458,17 +462,47 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		}
 	}
 	signalled := ctx.Err() != nil
-	exit, exited := errors.AsType[*runner.ExitError](r.Err)
-	unclean := signalled || r.Left || exited && exit.Code != 1
+	ended := terragrunt.Ended{Dir: in.Root, Said: said(r.Events), RunErr: r.Err, Crashed: slices.ContainsFunc(r.Events, func(e terragrunt.Event) bool {
+		return e.Kind == terragrunt.EventText && terragrunt.SaysCrashed(e.Text)
+	})}
+	started := !errors.Is(r.Err, runner.ErrNotStarted)
 	f.mu.Lock()
-	results, unreported := resultsOf(r, in.Units, func(u unit.Path) bool { return f.excludedFrom(command, u) }, unclean)
+	results, unreported := resultsOf(r, in.Units, func(u unit.Path) bool { return f.excludedFrom(command, u) }, started && (signalled || r.Left || !ended.ByItself()))
 	removed := terragrunt.CleanEnvironment(f.environ, in.Profile).Removed
 	f.mu.Unlock()
 	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, LogErr: r.LogErr}
 	if signalled {
 		return o, fmt.Errorf("%s: %w", command, ctx.Err())
 	}
-	return o, errors.Join(r.Err, unreported)
+	return o, ended.Failure(results, unreported)
+}
+
+// said is what Terragrunt said of a run in events, as the real run reads
+// it: its error lines of no unit, or where there are none, its lines that
+// aren't the log's JSON.
+func said(events []terragrunt.Event) string {
+	var failures, text []string
+	for _, e := range events {
+		switch {
+		case e.Kind == terragrunt.EventLog && e.Level == terragrunt.LevelError && e.Unit.IsZero():
+			failures = append(failures, e.Text)
+		case e.Kind == terragrunt.EventText:
+			text = append(text, e.Text)
+		}
+	}
+	if len(failures) == 0 {
+		return strings.Join(text, "\n")
+	}
+	return strings.Join(failures, "\n")
+}
+
+// notRun are units' results of a run that ran none of them.
+func notRun(units []terragrunt.Unit) []terragrunt.Result {
+	results := make([]terragrunt.Result, len(units))
+	for i, u := range units {
+		results[i] = terragrunt.Result{Unit: u.Path, Status: terragrunt.StatusNotRun}
+	}
+	return results
 }
 
 // resultsOf are r's results, each read from r's events, then those of

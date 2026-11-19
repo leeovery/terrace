@@ -49,12 +49,15 @@ type Result struct {
 var ErrNotFound = errors.New("not found on the PATH")
 
 // ErrNotStarted is returned, wrapped, for a run that never started: its
-// binary not found, not one it may run, a folder it can't run in, or
-// arguments past the system's limit. Nothing ran.
+// context already ended, its binary not found, not one it may run, a
+// folder it can't run in, or arguments past the system's limit. Nothing
+// ran.
 var ErrNotStarted = errors.New("not started")
 
-// ExitError is a run that ended with a status other than 0.
+// ExitError is a run that ended with a status other than 0, or that a
+// signal ended.
 type ExitError struct {
+	// Code is the run's exit status: -1 where a signal ended it.
 	Code int
 	Err  error
 }
@@ -74,8 +77,8 @@ func (e *ExitError) Unwrap() error { return e.Err }
 type Exec struct{}
 
 // interruptGrace is how long a whole run has to end once its context ends
-// and it's interrupted, and what it leaves once it exits, before they're
-// killed.
+// and it's interrupted, and what it leaves once it exits has to end once
+// terminated, before they're killed.
 const interruptGrace = 5 * time.Second
 
 // Run runs cmd and returns what it printed. A run that exits non-zero is an

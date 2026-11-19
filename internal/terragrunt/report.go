@@ -34,12 +34,13 @@ const (
 	StatusNotRun Status = "not run"
 	// StatusUnknown is a unit that may have run, which Terragrunt can't
 	// say how ended: one a run that didn't end cleanly gives no row for,
-	// or one an interrupted run reports failed for the interrupt alone,
-	// which may have applied in the time Terragrunt gives it.
+	// or one an interrupted run stopped once its OpenTofu ran the run's
+	// command, which may have applied in the time Terragrunt gives it.
 	StatusUnknown Status = "unknown"
-	// StatusCancelled is a unit an interrupted run never ran, which
-	// Terragrunt reports an early exit since the units it waits on read
-	// StatusUnknown, or were themselves cancelled.
+	// StatusCancelled is a unit an interrupted run stopped before it
+	// could change anything: one Terragrunt stopped before its OpenTofu
+	// ran the run's command, or reports an early exit since the units it
+	// waits on read StatusUnknown, or were cancelled themselves.
 	StatusCancelled Status = "cancelled"
 )
 
@@ -66,12 +67,14 @@ type Result struct {
 	// unit; for an early exit, the folder name of the unit it waited on,
 	// or in a destroy or its plan, of one of its dependencies. Such a
 	// run's report gives a unit it ran and failed as an early exit, with
-	// another's reason and cause: read failed, it has neither.
+	// another's reason and cause: read failed, it has neither, and its
+	// Diagnostic says why.
 	Cause string
-	// Ancestor is, for an early exit, the failed unit it waited on: of
-	// the units it waits on, the one that failed; where more than one did,
-	// outside a destroy and its plan, the one of those its cause names,
-	// where one alone has the name.
+	// Ancestor is, for an early exit, the unit it waited on that stopped
+	// it: of the units it waits on, the one that failed; where more than
+	// one did, the one of those its cause names, where one alone has the
+	// name. In a destroy or its plan, it's the one that failed or exited
+	// early itself, so each early exit leads to the failure.
 	Ancestor       unit.Path
 	Started, Ended time.Time
 	// Diagnostic are the lines OpenTofu or Terraform wrote to its stderr
@@ -205,40 +208,76 @@ type order struct {
 	waits map[unit.Path][]unit.Path
 }
 
-// ancestors names, for each early exit for an ancestor's error, the
-// failed unit it waited on: of the units it waits on, the one that
-// failed; where more than one did, in a run that takes dependencies
-// first, the one of those its cause names by folder name, where one alone
-// has the name. A down run's report names a dependency, which it doesn't
-// wait on.
-func (o order) ancestors(results []Result) []Result {
-	failed := map[unit.Path]bool{}
+// stopped reports whether a unit of status s stopped short: it failed,
+// exited early, was cancelled, or reads unknown, as it may have.
+func stopped(s Status) bool {
+	return slices.Contains([]Status{StatusFailed, StatusEarlyExit, StatusCancelled, StatusUnknown}, s)
+}
+
+// misnamed reads the results of a down run, whose report Terragrunt 1.1.6
+// gives a unit it ran and failed as an early exit, with the reason and
+// cause of one of its dependencies. Terragrunt runs a unit of a down run
+// once every unit it waits on has succeeded, and early-exits only those
+// that wait on a unit that stopped: an early exit none of whose units it
+// waits on stopped ran, and failed, OpenTofu or Terragrunt saying why. It
+// gives the units it reads failed.
+func (o order) misnamed(results []Result) ([]Result, []unit.Path) {
+	stop := map[unit.Path]bool{}
 	for _, r := range results {
-		failed[r.Unit] = r.Status == StatusFailed
+		stop[r.Unit] = stopped(r.Status)
+	}
+	var misnamed []unit.Path
+	for i, r := range results {
+		if r.Status == StatusEarlyExit && !slices.ContainsFunc(o.waits[r.Unit], func(p unit.Path) bool { return stop[p] }) {
+			results[i].Status, results[i].Reason, results[i].Cause = StatusFailed, "", ""
+			misnamed = append(misnamed, r.Unit)
+		}
+	}
+	return results, misnamed
+}
+
+// ancestors names, for each early exit for an ancestor's error, the unit
+// it waited on that stopped it. In a run that takes dependencies first,
+// that's the one of the units it waits on that failed; where more than
+// one did, the one of those its cause names by folder name, where one
+// alone has the name. In a down run, whose report's cause names a
+// dependency, which it doesn't wait on, it's the one that failed or
+// exited early itself, so each early exit leads to the failure.
+func (o order) ancestors(results []Result) []Result {
+	status := map[unit.Path]Status{}
+	for _, r := range results {
+		status[r.Unit] = r.Status
 	}
 	for i, r := range results {
-		if r.Status != StatusEarlyExit || r.Reason != ReasonAncestorError {
-			continue
-		}
-		match := slices.DeleteFunc(slices.Clone(o.waits[r.Unit]), func(p unit.Path) bool { return !failed[p] })
-		if len(match) > 1 && !o.down {
-			match = slices.DeleteFunc(match, func(p unit.Path) bool { return p.Base() != r.Cause })
-		}
-		if len(match) == 1 {
-			results[i].Ancestor = match[0]
+		if r.Status == StatusEarlyExit && r.Reason == ReasonAncestorError {
+			results[i].Ancestor = o.ancestor(r, status)
 		}
 	}
 	return results
 }
 
+// ancestor is the unit early, an early exit, waited on that stopped it,
+// as ancestors says, of the run's units' status; the zero Path where it
+// can't say which.
+func (o order) ancestor(early Result, status map[unit.Path]Status) unit.Path {
+	match := slices.DeleteFunc(slices.Clone(o.waits[early.Unit]), func(p unit.Path) bool {
+		return status[p] != StatusFailed && (!o.down || status[p] != StatusEarlyExit)
+	})
+	if len(match) > 1 && !o.down {
+		match = slices.DeleteFunc(match, func(p unit.Path) bool { return p.Base() != early.Cause })
+	}
+	if len(match) != 1 {
+		return unit.Path{}
+	}
+	return match[0]
+}
+
 // waitedOnOnly reports whether those of the units early, an early exit,
-// waits on that failed or didn't run themselves are all of gone, and
-// there's one.
+// waits on that stopped are all of gone, and there's one.
 func (o order) waitedOnOnly(early Result, results []Result, gone []unit.Path) bool {
-	stopped := []Status{StatusFailed, StatusUnknown, StatusEarlyExit, StatusCancelled}
 	found := false
 	for _, r := range results {
-		if !slices.Contains(o.waits[early.Unit], r.Unit) || !slices.Contains(stopped, r.Status) {
+		if !slices.Contains(o.waits[early.Unit], r.Unit) || !stopped(r.Status) {
 			continue
 		}
 		if !slices.Contains(gone, r.Unit) {

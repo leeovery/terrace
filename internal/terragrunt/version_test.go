@@ -179,13 +179,15 @@ func TestToolVersionsReadEachUnitsOwnTool(t *testing.T) {
 }
 
 // A unit's version is what its version command printed: a hook's output,
-// which Terragrunt writes raw, of no unit, and the unit's stdout from
-// another command, as its init, are no version.
+// which Terragrunt writes raw, of no unit, its init's, which Terragrunt
+// 1.1.6 logs at info, and the unit's stdout from another command are no
+// version.
 func TestToolVersionsReadTheVersionCommandsOwnOutput(t *testing.T) {
 	a := mustPath(t, "acme-prod/a")
 	tests := []struct{ name, log string }{
 		{"beside a hook's output", "OpenTofu v9.9.9\n"},
-		{"beside its init's output", toolLine("stdout", "acme-prod/a", []string{"init"}, "OpenTofu v9.9.9\n")},
+		{"beside its init's output", toolLine("info", "acme-prod/a", []string{"init", "-no-color"}, "OpenTofu v9.9.9\n")},
+		{"beside another command's stdout", toolLine("stdout", "acme-prod/a", []string{"providers"}, "OpenTofu v9.9.9\n")},
 		{"beside its output of no command", logLine("stdout", "acme-prod/a", "OpenTofu v9.9.9\n")},
 	}
 	for _, tt := range tests {

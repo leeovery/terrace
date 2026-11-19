@@ -46,7 +46,8 @@ func seedSample(f *testing.F, name string) []byte {
 
 func FuzzLogLine(f *testing.F) {
 	for _, name := range []string{"plan/production.log", "apply/production-fail.log", "plan/broken.log", "plan/no-outputs.log",
-		"destroy/failed.log", "destroy/interrupted.log", "plan/destroy-failed.log"} {
+		"destroy/failed.log", "destroy/interrupted.log", "plan/destroy-failed.log", "destroy/before-opentofu.log", "destroy/hook-interrupted.log",
+		"apply/queued-interrupted.log"} {
 		for line := range strings.Lines(string(seedSample(f, name))) {
 			f.Add(strings.TrimSuffix(line, "\n"))
 		}
@@ -98,6 +99,14 @@ func FuzzReport(f *testing.F) {
 	for _, name := range []string{"plan/production.report.json", "apply/production-fail.report.json", "plan/broken.report.json", "plan/ignored.report.json", "plan/no-outputs.report.json"} {
 		f.Add(seedSample(f, name))
 	}
+	// A down run's report, as Terragrunt 1.1.6 gives it: the unit it ran
+	// and failed, service, an early exit.
+	f.Add([]byte(`[
+		{"Name": "acme-prod/production/ops/eu-west-1/alarms", "Result": "succeeded"},
+		{"Name": "acme-prod/production/api/eu-west-1/service", "Result": "early exit", "Reason": "ancestor error", "Cause": "database"},
+		{"Name": "acme-prod/production/api/eu-west-1/database", "Result": "early exit", "Reason": "ancestor error", "Cause": "vpc"},
+		{"Name": "acme-prod/production/platform/eu-west-1/vpc", "Result": "early exit", "Reason": "ancestor error"}
+	]`))
 	units := fuzzUnits(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
 		results, err := readReport(data, fuzzRoot, units)
@@ -105,22 +114,41 @@ func FuzzReport(f *testing.F) {
 			return
 		}
 
-		failed := map[unit.Path]bool{}
 		for _, r := range results {
 			if !slices.ContainsFunc(units, func(u Unit) bool { return u.Path == r.Unit }) {
 				t.Errorf("readReport(%q) has a result of %s, no unit of the run", data, r.Unit)
 			}
-			failed[r.Unit] = failed[r.Unit] || r.Status == StatusFailed
 		}
 		for _, run := range []runArgs{{Tool: []string{"apply"}}, {Tool: []string{"destroy"}, Down: true}} {
 			ord := run.order(units)
-			for _, r := range ord.ancestors(slices.Clone(results)) {
-				if !r.Ancestor.IsZero() && (r.Reason != ReasonAncestorError || !failed[r.Ancestor] || !slices.Contains(ord.waits[r.Unit], r.Ancestor)) {
-					t.Errorf("ancestors(%q), down %v, has %s needing %s, which it doesn't wait on or didn't fail it", data, run.Down, r.Unit, r.Ancestor)
-				}
+			read := slices.Clone(results)
+			if ord.down {
+				read, _ = ord.misnamed(read)
 			}
+			fuzzAncestors(t, data, ord, ord.ancestors(read))
 		}
 	})
+}
+
+// fuzzAncestors checks the results of a report's data, read in ord: an
+// early exit's ancestor is a unit it waits on that stopped it, one that
+// failed, or in a down run, failed or exited early; and a down run's
+// early exit waits on a unit that stopped.
+func fuzzAncestors(t *testing.T, data []byte, ord order, results []Result) {
+	t.Helper()
+	status := map[unit.Path]Status{}
+	for _, r := range results {
+		status[r.Unit] = r.Status
+	}
+	for _, r := range results {
+		stoppedIt := status[r.Ancestor] == StatusFailed || ord.down && status[r.Ancestor] == StatusEarlyExit
+		if !r.Ancestor.IsZero() && (r.Reason != ReasonAncestorError || !stoppedIt || !slices.Contains(ord.waits[r.Unit], r.Ancestor)) {
+			t.Errorf("ancestors(%q), down %v, has %s needing %s, which it doesn't wait on or didn't stop it", data, ord.down, r.Unit, r.Ancestor)
+		}
+		if ord.down && r.Status == StatusEarlyExit && !slices.ContainsFunc(ord.waits[r.Unit], func(p unit.Path) bool { return stopped(status[p]) }) {
+			t.Errorf("misnamed(%q) left %s an early exit, though no unit it waits on stopped", data, r.Unit)
+		}
+	}
 }
 
 // The units discovery reads from find are those find listed, each once and

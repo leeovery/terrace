@@ -55,7 +55,8 @@ type Ending struct {
 	Signals []syscall.Signal
 	// Left are those sent to what the process cmd started left of its group
 	// once it had exited, as a local-exec's child, or OpenTofu where
-	// Terragrunt died: none where it left nothing.
+	// Terragrunt died: none where it left nothing, else a terminate, then
+	// a kill where anything's still there after its grace.
 	Left []syscall.Signal
 }
 
@@ -73,7 +74,7 @@ func (e Ending) Killed() bool { return slices.Contains(e.Signals, syscall.SIGKIL
 // interrupt, which it passes on to its own children, as Terragrunt does,
 // and its whole group a kill if it hasn't ended within Grace; the run's
 // error then holds ctx's. Once that process has exited, what it left of
-// its group is ended: killed on a cancelled run, else interrupted, then
+// its group is ended: killed on a cancelled run, else terminated, then
 // killed if anything's still there after Grace. A run that exits non-zero
 // is an *ExitError, and one that never started ErrNotStarted.
 func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, error) {
@@ -84,7 +85,7 @@ func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, erro
 // a run leaves, has to end before it's killed.
 func (x Exec) run(ctx context.Context, cmd Command, out Output, grace time.Duration) (Ending, error) {
 	if err := ctx.Err(); err != nil {
-		return Ending{}, fmt.Errorf("%s: %w", cmd.Name, err)
+		return Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, err)
 	}
 	c := exec.Command(cmd.Name, cmd.Args...) //nolint:noctx // ctx ends the run through stop, which exec.CommandContext can't do
 	c.Dir = cmd.Dir
@@ -194,12 +195,15 @@ func stop(ctx context.Context, leader, group signaller, done <-chan struct{}, gr
 }
 
 // endLeft ends what a run's leader left of its group once it has exited:
-// with an interrupt, then a kill where anything's still there after
-// grace, or with no grace a kill at once. Once interrupted, what's left
-// has its grace whole: killing OpenTofu mid-apply can leave its state's
-// lock held and a resource half made. Each signal goes to a group just
-// found there, whose id no other group can have while it's there. It
-// returns the signals that reached the group: none where nothing's left.
+// with a terminate, then a kill where anything's still there after grace,
+// or with no grace a kill at once. A terminate, not an interrupt: a
+// shell's background job, as a local-exec's, ignores interrupts, and
+// OpenTofu stops on a terminate as gracefully as on an interrupt. Once
+// terminated, what's left has its grace whole: killing OpenTofu mid-apply
+// can leave its state's lock held and a resource half made. Each signal
+// goes to a group just found there, whose id no other group can have
+// while it's there. It returns the signals that reached the group: none
+// where nothing's left.
 func endLeft(group signaller, grace time.Duration) []syscall.Signal {
 	if group.Signal(0) != nil {
 		return nil
@@ -211,7 +215,7 @@ func endLeft(group signaller, grace time.Duration) []syscall.Signal {
 		}
 	}
 	if grace > 0 {
-		send(syscall.SIGINT)
+		send(syscall.SIGTERM)
 		if goneWithin(group, grace) {
 			return sent
 		}

@@ -49,22 +49,29 @@
 // plan failed.
 //
 // A run's reading of its units follows how it ended. One that ended
-// cleanly, exiting 0 or 1 by itself with a report and nothing left
-// running, reads a unit its report leaves out as not run. One that didn't
-// may have run such a unit, which reads unknown, as does every unit of a
-// run whose report is missing or can't be read. Interrupted, Terragrunt
-// waits for OpenTofu, then reports a unit still running failed for its own
-// context alone, though it may have applied: such a unit reads unknown,
-// and the early exits that waited on it cancelled. A unit waits on its
-// dependencies, or in a destroy and a destroy's plan, which run
-// dependents first, on its dependents. Terragrunt 1.1.6's report of such
-// a down run gives the unit it ran and failed as an early exit, with the
-// reason and cause of one of its dependencies: an early exit whose
-// OpenTofu ran the run's command, as the log says, failed. A run
-// Terragrunt fails by itself whose report gives no unit failed is an
-// error. Where Terragrunt retries a unit's command, as its errors block
-// says, what OpenTofu wrote of an attempt that's over says nothing of how
-// the unit ended.
+// cleanly, Terragrunt exiting by itself with a report and nothing left
+// running, reads a unit its report leaves out as not run. Terragrunt exits
+// with the status of the child that failed, a hook's or OpenTofu's, so any
+// exit status is its own; a signal ends it, or it crashes, in Go's own
+// words in its log. A run that didn't end cleanly may have run such a
+// unit, which reads unknown, as does every unit of a run whose report is
+// missing or can't be read. Interrupted, Terragrunt waits for OpenTofu,
+// then reports a unit still running failed for its own context alone:
+// such a unit reads unknown where its OpenTofu ran the run's command, as
+// it may have applied, and cancelled where it never did, as do the early
+// exits that waited on it.
+//
+// A unit waits on its dependencies, or in a destroy and a destroy's plan,
+// which run dependents first, on its dependents. Terragrunt 1.1.6's report
+// of such a down run gives the unit it ran and failed as an early exit,
+// with the reason and cause of one of its dependencies. Terragrunt runs a
+// unit of a down run only once every unit it waits on has succeeded, and
+// early-exits only those that wait on a unit that stopped, so an early
+// exit none of whose units it waits on stopped failed, whether OpenTofu
+// ran or a hook or init failed before it. A run Terragrunt fails by itself
+// whose report gives no unit failed is an error. Where Terragrunt retries
+// a unit's command, as its errors block says, what OpenTofu wrote of an
+// attempt that's over says nothing of how the unit ended.
 //
 // A unit's mock outputs are read from the warning Terragrunt logs as it
 // returns them, a dependency outside the root named by its folder, as no

@@ -4,6 +4,7 @@ package terragrunt_test
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"os"
 	"os/exec"
@@ -102,11 +103,36 @@ func (d demo) discover(t *testing.T, c terragrunt.Client, in terragrunt.Discover
 }
 
 // recording runs as runner.Exec does, keeping each whole run's output by
-// its arguments, for samples.
+// its arguments, for samples, and the error of the last run it streamed.
 type recording struct {
 	runner.Exec
-	mu   sync.Mutex
-	outs map[string]runner.Result
+	mu       sync.Mutex
+	outs     map[string]runner.Result
+	streamed error
+}
+
+func (r *recording) Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error) {
+	ending, err := r.Exec.Stream(ctx, cmd, out)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.streamed = err
+	return ending, err
+}
+
+// exited is the status the last run it streamed exited with: 0 for none,
+// -1 where a signal ended it.
+func (r *recording) exited(t *testing.T) int {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.streamed == nil {
+		return 0
+	}
+	exit, ok := errors.AsType[*runner.ExitError](r.streamed)
+	if !ok {
+		t.Fatalf("the last run streamed = %v, no exit status", r.streamed)
+	}
+	return exit.Code
 }
 
 func (r *recording) Run(ctx context.Context, cmd runner.Command) (runner.Result, error) {

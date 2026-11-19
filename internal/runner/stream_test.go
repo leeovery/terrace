@@ -109,7 +109,7 @@ func TestStopInterruptsTheLeaderAloneAsItsContextEnds(t *testing.T) {
 }
 
 // What a run's leader left of its group once it exited is ended: at once
-// on a cancelled run, which has had its grace, else with an interrupt, and
+// on a cancelled run, which has had its grace, else with a terminate, and
 // a kill only where something's still there once the grace is over. Each
 // signal goes only to a group just found there: one gone since the last
 // look, its id perhaps another's now, is sent nothing.
@@ -123,9 +123,9 @@ func TestEndLeftEndsWhatTheLeaderLeftOfItsGroup(t *testing.T) {
 		waits bool
 	}{
 		{"sends nothing where nothing's left", &fakeProcess{gone: true}, Grace, nil, false},
-		{"interrupts what's left", &fakeProcess{endsOn: syscall.SIGINT}, Grace, []syscall.Signal{syscall.SIGINT}, false},
-		{"kills what's left once the grace is over", &fakeProcess{}, Grace, []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}, true},
-		{"kills what's left at once with no grace", &fakeProcess{endsOn: syscall.SIGINT}, 0, []syscall.Signal{syscall.SIGKILL}, false},
+		{"terminates what's left", &fakeProcess{endsOn: syscall.SIGTERM}, Grace, []syscall.Signal{syscall.SIGTERM}, false},
+		{"kills what's left once the grace is over", &fakeProcess{}, Grace, []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}, true},
+		{"kills what's left at once with no grace", &fakeProcess{endsOn: syscall.SIGTERM}, 0, []syscall.Signal{syscall.SIGKILL}, false},
 		{"sends nothing to a group gone since its first look", &fakeProcess{vanishesAt: 2}, 0, nil, false},
 	}
 	for _, tt := range tests {
