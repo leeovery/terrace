@@ -218,20 +218,35 @@ func TestReadGivesAPartKnownOnlyAfterApplyAsOpenTofuPrintsIt(t *testing.T) {
 	}
 }
 
-// A part the marks hide that's known only after apply reads as such, with
-// no name its unknown marks hold under it.
-func TestReadFillsAHiddenPartKnownAfterApplyWithoutItsNames(t *testing.T) {
-	doc := `{"format_version": "1.2", "resource_changes": [{
-		"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",
-		"change": {"actions": ["create"], "before": null, "after": {"input": {"plain": "shown"}},
-			"after_unknown": {"input": {"tags": {"HIDDEN-KEY": true}}},
-			"before_sensitive": false, "after_sensitive": {"input": {"tags": true}}}
-	}]}`
+// A part the marks hide that's known only after apply, whole or in part,
+// reads as sensitive, as OpenTofu prints it, with no name its unknown marks
+// hold under it.
+func TestReadShowsAHiddenPartKnownAfterApplyAsSensitive(t *testing.T) {
+	tests := []struct {
+		name                  string
+		after, unknown, marks string
+		want                  string
+	}{
+		{"a member the after leaves out", `{"plain": "shown"}`, `{"tags": {"HIDDEN-KEY": true}}`, `{"tags": true}`,
+			`{"plain":"shown","tags":"(sensitive)"}`},
+		{"an element the after holds null", `["shown", null]`, `[false, true]`, `[false, true]`,
+			`["shown","(sensitive)"]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := `{"format_version": "1.2", "resource_changes": [{
+				"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",
+				"change": {"actions": ["create"], "before": null, "after": {"input": ` + tt.after + `},
+					"after_unknown": {"input": ` + tt.unknown + `},
+					"before_sensitive": false, "after_sensitive": {"input": ` + tt.marks + `}}
+			}]}`
 
-	a := attribute(t, change(t, read(t, []byte(doc), plan.DataHolding{}), "terraform_data.x"), "input")
+			a := attribute(t, change(t, read(t, []byte(doc), plan.DataHolding{}), "terraform_data.x"), "input")
 
-	if want := `{"plain":"shown","tags":"(known after apply)"}`; string(a.After) != want {
-		t.Errorf("input After = %s, want %s", a.After, want)
+			if string(a.After) != tt.want {
+				t.Errorf("input After = %s, want %s", a.After, tt.want)
+			}
+		})
 	}
 }
 

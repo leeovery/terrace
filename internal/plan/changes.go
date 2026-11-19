@@ -105,7 +105,7 @@ func readResource(rc wireResourceChange, drift map[string]driftRecord) (resource
 
 // sides are a change's before and after by attribute: raw, to tell what
 // changes, and masked, to show it, the after with what's known only after
-// apply filled in. The marks are beside them.
+// apply filled in. The effective marks are beside them.
 type sides struct {
 	before, after             map[string]jsontext.Value
 	maskedBefore, maskedAfter map[string]jsontext.Value
@@ -116,13 +116,11 @@ type sides struct {
 
 func readSides(c wireChange) (sides, error) {
 	var s sides
-	var err error
-	if s.beforeSensitive, err = readMarks(c.BeforeSensitive); err != nil {
+	mk, err := changeSides(&c, objectMarks)
+	if err != nil {
 		return s, err
 	}
-	if s.afterSensitive, err = readMarks(c.AfterSensitive); err != nil {
-		return s, err
-	}
+	s.beforeSensitive, s.afterSensitive = mk[beforeSide], mk[afterSide]
 	if s.unknown, err = readMarks(c.AfterUnknown); err != nil {
 		return s, err
 	}
@@ -141,7 +139,7 @@ func readSides(c wireChange) (sides, error) {
 	if err != nil {
 		return s, err
 	}
-	if maskedAfter, err = fillUnknown(maskedAfter, c.AfterUnknown, afterSide); err != nil {
+	if maskedAfter, err = fillUnknown(maskedAfter, s.unknown, afterSide); err != nil {
 		return s, err
 	}
 	if s.maskedBefore, err = fields(maskedBefore); err != nil {
@@ -151,24 +149,19 @@ func readSides(c wireChange) (sides, error) {
 	return s, err
 }
 
-// attributes are the attributes the change changes, by name: those whose
-// value or marks differ before and after, that are known only after apply,
-// or that replacePaths starts at, which force the replacement. One that
-// forces it is listed even where it changes nothing a reader of the masked
-// copy can see.
+// attributes are the attributes the change changes, by the names its
+// masked sides hold: those whose value or marks differ before and after,
+// that are known only after apply, or that replacePaths starts at, which
+// force the replacement. One that forces it is listed even where it changes
+// nothing a reader of the masked copy can see.
 func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error) {
 	forced, err := forcingReplacement(replacePaths)
 	if err != nil {
 		return nil, err
 	}
 	names := map[string]bool{}
-	for _, side := range []map[string]jsontext.Value{s.before, s.after} {
+	for _, side := range []map[string]jsontext.Value{s.maskedBefore, s.maskedAfter} {
 		for name := range side {
-			names[name] = true
-		}
-	}
-	if obj, ok := s.unknown.(map[string]any); ok {
-		for name := range obj {
 			names[name] = true
 		}
 	}
@@ -185,15 +178,14 @@ func (s sides) attributes(replacePaths jsontext.Value) ([]seam.Attribute, error)
 }
 
 // attribute is the attribute name, forcing the replacement where forced
-// names it. It's sensitive where either side's marks hide it whole, or
-// don't fit it, and then has neither value, as OpenTofu shows a value made
+// names it. It's sensitive where either side's effective marks hide it
+// whole, and then has neither value, as OpenTofu shows a value made
 // sensitive, or no longer sensitive, as sensitive both sides. It's known
 // only after apply where unknown marks it whole, or, sensitive, any of it:
 // hidden, a part of it is the whole.
 func (s sides) attribute(name string, unknown marks, forced map[string]bool) seam.Attribute {
 	a := seam.Attribute{Name: name}
-	before, after := member(s.beforeSensitive, name), member(s.afterSensitive, name)
-	a.Sensitive = hidesWhole(s.before[name], before, after) || hidesWhole(s.after[name], after, before)
+	a.Sensitive = hidden(member(s.beforeSensitive, name), member(s.afterSensitive, name))
 	a.KnownAfterApply = unknown == true || a.Sensitive && anyMarked(unknown)
 	if !a.Sensitive {
 		a.Before = s.maskedBefore[name]
@@ -207,28 +199,16 @@ func (s sides) attribute(name string, unknown marks, forced map[string]bool) sea
 	return a
 }
 
-// member is the marks mk holds for a side's attribute name: all of it where
-// mk marks the side whole or can't be followed into its members.
+// member is the effective marks mk holds for a side's attribute name: all
+// of it where mk marks the side whole.
 func member(mk marks, name string) marks {
 	if obj, ok := mk.(map[string]any); ok {
 		return obj[name]
 	}
-	if !anyMarked(mk) {
-		return nil
-	}
-	return true
-}
-
-// hidesWhole reports whether a side's value v is hidden whole: its own
-// marks or the other side's mark it, or its own don't fit it.
-func hidesWhole(v jsontext.Value, own, other marks) bool {
-	if own == true || other == true {
+	if mk == true {
 		return true
 	}
-	if isNull(v) {
-		return false
-	}
-	return !fits(jsonKind(v), own, elementCount(v))
+	return nil
 }
 
 // forcingReplacement are the attributes whose paths OpenTofu says force the

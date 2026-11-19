@@ -1,0 +1,7 @@
+{"format_version":"1.2",
+"resource_changes":[{"address":"terraform_data.x","mode":"managed","type":"terraform_data","name":"x",
+  "change":{"actions":["delete","create"],
+    "before":{"input":[{"k":"a"},{"k":"b"},{"PATHSECRET-3":"v1"}]},
+    "after":{"input":[{"k":"a"},{"k":"b"},{"PATHSECRET-3":"v2"}]},
+    "after_unknown":{},"before_sensitive":{"input":[true,false]},"after_sensitive":{"input":[true,false]},
+    "replace_paths":[["input",2,"PATHSECRET-3"]]}}]}

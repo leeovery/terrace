@@ -23,25 +23,6 @@ func isNull(v jsontext.Value) bool {
 	return k == 0 || k == 'n'
 }
 
-// elementCount is how many elements the array v holds, 0 where v isn't an
-// array.
-func elementCount(v jsontext.Value) int64 {
-	if jsonKind(v) != '[' {
-		return 0
-	}
-	dec := jsontext.NewDecoder(bytes.NewReader(v))
-	if _, err := dec.ReadToken(); err != nil {
-		return 0
-	}
-	for dec.PeekKind() != ']' {
-		if err := dec.SkipValue(); err != nil {
-			return 0
-		}
-	}
-	_, n := dec.StackIndex(dec.StackDepth())
-	return n
-}
-
 // fields are the object v's members by name, none where v isn't an object.
 func fields(v jsontext.Value) (map[string]jsontext.Value, error) {
 	if jsonKind(v) != '{' {
@@ -82,8 +63,9 @@ func equal(a, b jsontext.Value) bool {
 }
 
 // marks is a plan's sensitive or unknown marks read into a tree: true marks a
-// value whole, an object or array marks its members or elements, and nil or
-// false marks nothing.
+// value whole, an object or array marks its members or elements, and false
+// or null marks nothing, as plan JSON takes null and absent alike. Anything
+// else marks what it stands at whole, as readMarks reads it.
 type marks = any
 
 func readMarks(v jsontext.Value) (marks, error) {
@@ -98,8 +80,7 @@ func readMarks(v jsontext.Value) (marks, error) {
 }
 
 // asRead is m with each part that's neither a boolean nor an object or
-// array of marks read as true: such a part doesn't fit what it marks, so
-// hides it whole.
+// array of marks read as true.
 func asRead(m marks) marks {
 	switch m := m.(type) {
 	case nil, bool:
@@ -120,12 +101,63 @@ func asRead(m marks) marks {
 	return true
 }
 
-// anyMarked reports whether m marks anything, at any depth, as asRead
-// takes it.
+// effective are the marks mk, as read, as they hide the decoded value v,
+// decided once against v: a part whose marks don't fit it, an object's for
+// anything but an object, an array's for anything but an array of as many
+// elements, reads true. Marks that mark nothing fit anything, and a null
+// keeps its marks, as it holds nothing to hide.
+func effective(v any, mk marks) marks {
+	if v == nil || !anyMarked(mk) {
+		return mk
+	}
+	switch mk := mk.(type) {
+	case map[string]any:
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return true
+		}
+		out := make(map[string]any, len(mk))
+		for name, sub := range mk {
+			out[name] = effective(obj[name], sub)
+		}
+		return out
+	case []any:
+		arr, ok := v.([]any)
+		if !ok || len(arr) != len(mk) {
+			return true
+		}
+		out := make([]any, len(mk))
+		for i, sub := range mk {
+			out[i] = effective(arr[i], sub)
+		}
+		return out
+	}
+	return mk
+}
+
+// objectMarks are the effective marks of a resource's object v. Marked
+// true whole, each of its attributes is, as OpenTofu marks an attribute,
+// never the object, which holds every attribute's name.
+func objectMarks(v any, mk marks) marks {
+	eff := effective(v, mk)
+	obj, ok := v.(map[string]any)
+	if eff != true || !ok {
+		return eff
+	}
+	out := make(map[string]any, len(obj))
+	for name := range obj {
+		out[name] = true
+	}
+	return out
+}
+
+// hidden reports whether a side's part is hidden whole: its own effective
+// marks, or the other side's, mark it true.
+func hidden(own, other marks) bool { return own == true || other == true }
+
+// anyMarked reports whether m, as read, marks anything at any depth.
 func anyMarked(m marks) bool {
 	switch m := m.(type) {
-	case nil:
-		return false
 	case bool:
 		return m
 	case map[string]any:
@@ -134,16 +166,15 @@ func anyMarked(m marks) bool {
 				return true
 			}
 		}
-		return false
 	case []any:
 		return slices.ContainsFunc(m, anyMarked)
 	}
-	return true
+	return false
 }
 
 // marked is m reduced to what it marks: nil where it marks nothing, true
 // where it marks a part whole, and an object or array of what's marked
-// within, an array keeping its length, which says what it fits.
+// within, an array keeping its length.
 func marked(m marks) marks {
 	if !anyMarked(m) {
 		return nil
@@ -164,7 +195,19 @@ func marked(m marks) marks {
 		}
 		return out
 	}
-	return true
+	return m
+}
+
+// decoded is the JSON v decoded, for its shape: nil where it's absent.
+func decoded(v jsontext.Value) (any, error) {
+	if len(v) == 0 {
+		return nil, nil
+	}
+	var out any
+	if err := json.Unmarshal(v, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // sameMarks reports whether a and b mark the same parts.

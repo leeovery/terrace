@@ -44,9 +44,11 @@ type Unit struct {
 	// output's type, and anything this terrace doesn't know. Read gives
 	// the same facts of it as of the plan, but where a value both sides of
 	// a change hide changes: masked, the two read alike, so the attribute
-	// or output reads unchanged, and drift it alone was put back reads as
-	// none. An attribute that forces a replacement is listed however it
-	// reads, so the replacement keeps what forces it.
+	// or output reads unchanged. A drift is the same but where masking
+	// changes whether its sides read alike: it hides what differs, or
+	// tells apart what doesn't, where a list's elements are marked
+	// otherwise by side. An attribute that forces a replacement is listed
+	// however it reads, so the replacement keeps what forces it.
 	Masked []byte
 }
 

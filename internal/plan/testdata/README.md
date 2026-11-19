@@ -40,6 +40,13 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
   - `copied-key-later.json`: the same, in one resource alone
   - `list-shift.json`: a list grown before its sensitive element, and a sensitive
     `triggers_replace` that changes, forcing a replacement
+  - `made-sensitive-trigger.json`: a `triggers_replace` and an output made sensitive, unchanged,
+    which the prior state holds unmarked
+  - `made-plain-trigger.json`: the same no longer sensitive, which the planned values hold
+    unmarked
+  - `data-source-path.json`: a path the configuration reads into a data source's sensitive map,
+    by a key; terraform_remote_state copies that map into its `outputs` unmarked, as OpenTofu
+    marks it
 - `review/`: real plans the reviewers made with OpenTofu 1.12.1, from configs of terraform_data
   alone, a deposed object written into the state where there is one:
   - `deposed-cbd.json`: a deposed object's destroy, and a removal from state
@@ -50,6 +57,13 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
     numbers and strings no secret equals
   - `partial.json`: an attribute partly known only after apply
   - `state-destroy.json`: a destroy plan
+
+  and plans the reviewers wrote by hand, in the form OpenTofu writes, to hold marks no config
+  makes:
+  - `drift-made-sensitive.json`: a drift whose change marks the value it drifted to
+  - `pathmisfit.json`: a path forcing a replacement, by a name, past a list its marks don't fit
+  - `toplevel.json`: a resource marked sensitive whole
+  - `unkmisfit.json`: unknown marks naming a part under a list its marks don't fit
 - `errored/`: real plans that failed, which Read refuses:
   - `precondition.json`: a precondition failed after a delete was planned
   - `import-id.json`: an import whose id is sensitive

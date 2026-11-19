@@ -60,7 +60,7 @@ func TestMaskedHoldsNoSensitiveValue(t *testing.T) {
 
 			u := read(t, raw, plan.DataHolding{})
 
-			assertHoldsNoHiddenValue(t, raw, u)
+			assertAttributesExact(t, raw, u)
 		})
 	}
 }
@@ -110,29 +110,132 @@ func TestMaskedWritesWhetherAnyOfAHiddenPartIsKnownOnlyAfterApply(t *testing.T) 
 	}
 }
 
-func TestMaskedMasksAPathPastAPartTheMarksHide(t *testing.T) {
-	doc := `{"format_version": "1.2", "resource_changes": [{
-		"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",
-		"change": {"actions": ["delete", "create"], "before": {"input": {"MAPKEY-SECRET": "a"}},
-			"after": {"input": {"MAPKEY-SECRET": "b"}}, "after_unknown": {},
-			"before_sensitive": {"input": true}, "after_sensitive": {"input": true},
-			"replace_paths": [["input", "MAPKEY-SECRET"]]}
-	}],
-	"relevant_attributes": [{"resource": "terraform_data.x", "attribute": ["input", "MAPKEY-SECRET"]}]}`
+// A path into a resource is masked past a part any copy of it hides, never
+// at the attribute it starts at: OpenTofu marks attributes, never a
+// resource's object.
+func TestMaskedMasksAPathPastAPartAnyCopyHides(t *testing.T) {
+	change := func(deposed, marks string) string {
+		return `{"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",` + deposed + `
+			"change": {"actions": ["delete", "create"], "before": {"input": {"PATHKEY-SECRET": "a"}},
+				"after": {"input": {"PATHKEY-SECRET": "b"}}, "after_unknown": {},
+				"before_sensitive": ` + marks + `, "after_sensitive": ` + marks + `,
+				"replace_paths": [["input", "PATHKEY-SECRET"]]}}`
+	}
+	reads := `"relevant_attributes": [{"resource": "terraform_data.x", "attribute": ["input", "PATHKEY-SECRET"]}]`
 	tests := []struct {
 		name string
-		path []string
+		doc  string
 	}{
-		{"one forcing the replacement", []string{"resource_changes", "0", "change", "replace_paths", "0"}},
-		{"one the configuration reads", []string{"relevant_attributes", "0", "attribute"}},
+		{"an attribute its change marks", `{"format_version": "1.2", "resource_changes": [` +
+			change("", `{"input": true}`) + `], ` + reads + `}`},
+		{"a resource its change marks whole", `{"format_version": "1.2", "resource_changes": [` +
+			change("", `true`) + `], ` + reads + `}`},
+		{"an attribute a deposed object of it leaves unmarked", `{"format_version": "1.2", "resource_changes": [` +
+			change("", `{"input": true}`) + `, ` + change(`"deposed": "abcd1234",`, `{}`) + `], ` + reads + `}`},
+		{"an attribute only its prior state marks", `{"format_version": "1.2", "resource_changes": [` +
+			change("", `{}`) + `], "prior_state": {"format_version": "1.0", "values": {"root_module": {"resources": [
+				{"address": "terraform_data.x", "mode": "managed", "type": "terraform_data", "name": "x",
+				"values": {"input": {"PATHKEY-SECRET": "a"}}, "sensitive_values": {"input": true}}]}}}, ` + reads + `}`},
 	}
-	u := read(t, []byte(doc), plan.DataHolding{})
+	paths := [][]string{
+		{"resource_changes", "0", "change", "replace_paths", "0"},
+		{"relevant_attributes", "0", "attribute"},
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, want := at(t, u.Masked, tt.path...), []any{"input", plan.Masked}; !reflect.DeepEqual(got, want) {
-				t.Errorf("masked %v = %v, want %v", tt.path, got, want)
+			u := read(t, []byte(tt.doc), plan.DataHolding{})
+
+			for _, path := range paths {
+				if got, want := at(t, u.Masked, path...), []any{"input", plan.Masked}; !reflect.DeepEqual(got, want) {
+					t.Errorf("masked %v = %v, want %v", path, got, want)
+				}
 			}
 		})
+	}
+}
+
+func TestMaskedMasksAPathIntoADataSourcePastAPartItsValuesHide(t *testing.T) {
+	doc := `{"format_version": "1.2",
+		"prior_state": {"format_version": "1.0", "values": {"root_module": {"resources": [
+			{"address": "data.terraform_remote_state.d", "mode": "data", "type": "terraform_remote_state", "name": "d",
+			"values": {"defaults": {"STEPKEY-SECRET": "v"}}, "sensitive_values": {"defaults": true}}]}}},
+		"relevant_attributes": [{"resource": "data.terraform_remote_state.d", "attribute": ["defaults", "STEPKEY-SECRET"]}]}`
+
+	u := read(t, []byte(doc), plan.DataHolding{})
+
+	if got, want := at(t, u.Masked, "relevant_attributes", "0", "attribute"), []any{"defaults", plan.Masked}; !reflect.DeepEqual(got, want) {
+		t.Errorf("masked path = %v, want %v", got, want)
+	}
+}
+
+// Every copy of a value is hidden where any copy marks it: a value made
+// sensitive or no longer, unchanged, in the prior state and the planned
+// values alike, and a drift its change marks. A part whose marks don't fit
+// it is hidden whole, with every name under it, in its value, what's known
+// after apply and the paths into it.
+func TestMaskedHidesEveryCopyOfAValueWhereAnyCopyMarksIt(t *testing.T) {
+	tests := []struct {
+		name    string
+		fixture string
+		secret  string
+	}{
+		{"a value made sensitive, in the prior state", "tofu/made-sensitive-trigger.json", firstSecret},
+		{"a value no longer sensitive, in the planned values", "tofu/made-plain-trigger.json", firstSecret},
+		{"a drift its change marks", "review/drift-made-sensitive.json", "DRIFTSECRET-9"},
+		{"a name in a path past a list of another length", "review/pathmisfit.json", "PATHSECRET-3"},
+		{"a name in what's known after apply under a list of another length", "review/unkmisfit.json", "UNKNAME-5"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := readFile(t, tt.fixture, plan.DataHolding{})
+
+			assertAbsent(t, u, tt.secret)
+		})
+	}
+}
+
+// A drift is hidden where its change will mark it, whatever marks of its
+// own it carries.
+func TestMaskedHidesADriftWhereItsChangeMarksIt(t *testing.T) {
+	tests := []struct {
+		name  string
+		marks string
+	}{
+		{"marks of the drift's own that mark nothing", `{"tags": {}}`},
+		{"no marks of the drift's own", `false`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resource := `"address": "aws_s3_bucket.b", "mode": "managed", "type": "aws_s3_bucket", "name": "b"`
+			doc := `{"format_version": "1.2",
+				"resource_drift": [{` + resource + `, "change": {"actions": ["update"],
+					"before": {"tags": {"owner": "OLD-OWNER"}}, "after": {"tags": {"owner": "DRIFTSECRET-9"}},
+					"after_unknown": {}, "before_sensitive": ` + tt.marks + `, "after_sensitive": ` + tt.marks + `}}],
+				"resource_changes": [{` + resource + `, "change": {"actions": ["update"],
+					"before": {"tags": {"owner": "DRIFTSECRET-9"}}, "after": {"tags": {"owner": "DRIFTSECRET-9"}},
+					"after_unknown": {}, "before_sensitive": {"tags": {}}, "after_sensitive": {"tags": {"owner": true}}}}]}`
+
+			u := read(t, []byte(doc), plan.DataHolding{})
+
+			assertAbsent(t, u, "DRIFTSECRET-9")
+		})
+	}
+}
+
+// A resource marked whole has each attribute marked, sensitive in what Read
+// gives, its name kept.
+func TestReadMarksEachAttributeOfAResourceMarkedWhole(t *testing.T) {
+	u := readFile(t, "review/toplevel.json", plan.DataHolding{})
+
+	got := at(t, u.Masked, "resource_changes", "0", "change", "before")
+
+	if want := map[string]any{"TOPNAME-1": plan.Masked, "b": plan.Masked}; !reflect.DeepEqual(got, want) {
+		t.Errorf("masked before = %v, want %v", got, want)
+	}
+	for _, name := range []string{"TOPNAME-1", "b"} {
+		if a := attribute(t, change(t, u, "terraform_data.x"), name); !a.Sensitive {
+			t.Errorf("%s = %+v, want it sensitive", name, a)
+		}
 	}
 }
 

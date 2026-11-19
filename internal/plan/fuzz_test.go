@@ -75,72 +75,109 @@ func assertValidAttributes(t *testing.T, u plan.Unit) {
 	}
 }
 
-// FuzzReadMasksExactlyWhatTheMarksHide holds, for any value and any marks
-// OpenTofu might give it, its own and the other side's of its change, and
-// any unknown marks, that the masked copy hides exactly what the marks hide,
-// in the value, its marks and its unknown marks; and that no attribute holds
-// what they hide, but where the value shows it unmarked elsewhere. The value
-// stands on both sides of an update and in a destroy, in the prior state;
-// the outputs hold values of their own, so a resource's marks alone decide
-// what of it shows.
+// FuzzReadMasksExactlyWhatTheMarksHide holds, for any resource before and
+// after and any marks OpenTofu might give each side, whole or in part, any
+// unknown marks, and any path into it, that the masked copy hides exactly
+// what the marks hide: in every copy of the resource, its change, its drift,
+// its planned values and its prior state; in their marks and unknown marks;
+// and past a part they hide in a path. Every attribute reads as the masked
+// copy says, and the masked copy reads back as the same facts and masks to
+// itself.
 func FuzzReadMasksExactlyWhatTheMarksHide(f *testing.F) {
-	for _, seed := range [][4]string{
-		{`"SHAPE-SECRET"`, `true`, `false`, `false`},
-		{`["public","SHAPE-SECRET"]`, `[true]`, `false`, `{}`},
-		{`{"MAPKEY-USER":"MAPKEY-PASS"}`, `true`, `{}`, `{"MAPKEY-USER":true}`},
-		{`{"from_port":5432,"to_port":5432}`, `{"from_port":true}`, `{"to_port":true}`, `{}`},
-		{`{"flag":true,"num":7919113}`, `{"flag":true}`, `{"num":true}`, `{"num":true}`},
-		{`[{"k":"v"},{"k":"v"}]`, `[true,{}]`, `[{},true]`, `[false,true]`},
-		{`"plain"`, `{"k":true}`, `false`, `false`},
-		{`{"a":{"b":"deep"}}`, `{"a":[true]}`, `{}`, `{"a":{}}`},
-		{`["alpha-one","SECRETEL-1"]`, `[false,true]`, `[true,false]`, `[]`},
-		{`{"parts":["a","b"]}`, `{"parts":[]}`, `{}`, `{"parts":true}`},
-		{`{"KEYSECRET-77":"later"}`, `{}`, `true`, `{"KEYSECRET-77":true}`},
-		{`{"k":{"INNER-NAME":"x"}}`, `{"k":true}`, `{"k":{"INNER-NAME":true}}`, `{}`},
+	both := func(value, after, before, unknown string) [6]string {
+		a := func(v string) string { return `{"a":` + v + `}` }
+		return [6]string{a(value), a(value), a(before), a(after), a(unknown), `["a"]`}
+	}
+	for _, seed := range [][6]string{
+		both(`"SHAPE-SECRET"`, `true`, `false`, `false`),
+		both(`["public","SHAPE-SECRET"]`, `[true]`, `false`, `{}`),
+		both(`{"MAPKEY-USER":"MAPKEY-PASS"}`, `true`, `{}`, `{"MAPKEY-USER":true}`),
+		both(`{"from_port":5432,"to_port":5432}`, `{"from_port":true}`, `{"to_port":true}`, `{}`),
+		both(`{"flag":true,"num":7919113}`, `{"flag":true}`, `{"num":true}`, `{"num":true}`),
+		both(`[{"k":"v"},{"k":"v"}]`, `[true,{}]`, `[{},true]`, `[false,true]`),
+		both(`"plain"`, `{"k":true}`, `false`, `false`),
+		both(`{"a":{"b":"deep"}}`, `{"a":[true]}`, `{}`, `{"a":{}}`),
+		both(`["alpha-one","SECRETEL-1"]`, `[false,true]`, `[true,false]`, `[]`),
+		both(`{"parts":["a","b"]}`, `{"parts":[]}`, `{}`, `{"parts":true}`),
+		both(`{"KEYSECRET-77":"later"}`, `{}`, `true`, `{"KEYSECRET-77":true}`),
+		both(`{"k":{"INNER-NAME":"x"}}`, `{"k":true}`, `{"k":{"INNER-NAME":true}}`, `{}`),
+		both(`"MADE-SECRET"`, `true`, `{}`, `false`),
+		{`{"a":{"OLD-KEY":"OLD-SECRET"}}`, `{"a":{"new":"value"}}`, `{"a":{"OLD-KEY":true}}`, `{}`, `{}`, `["a","OLD-KEY"]`},
+		{`{"a":["x","LIST-SECRET"]}`, `{"a":["x","LIST-SECRET","y"]}`, `{"a":[false,true]}`, `{"a":[false,true,false]}`,
+			`{"a":[false,false,true]}`, `["a",1]`},
+		{`{"TOP-NAME":"TOP-SECRET","b":"same"}`, `{"TOP-NAME":"changed","b":"same"}`, `true`, `{}`, `{}`, `["TOP-NAME"]`},
+		{`{"a":[{"k":"a"},{"k":"b"},{"PATHSECRET":"v1"}]}`, `{"a":[{"k":"a"},{"k":"b"},{"PATHSECRET":"v2"}]}`,
+			`{"a":[true,false]}`, `{"a":[true,false]}`, `{"a":[false,{"UNKNAME":true}]}`, `["a",2,"PATHSECRET"]`},
 	} {
-		f.Add(seed[0], seed[1], seed[2], seed[3])
+		f.Add(seed[0], seed[1], seed[2], seed[3], seed[4], seed[5])
 	}
 	path, err := unit.ParsePath("a/b")
 	if err != nil {
 		f.Fatal(err)
 	}
-	f.Fuzz(func(t *testing.T, value, marks, other, unknown string) {
-		for _, s := range []string{value, marks, other, unknown} {
+	f.Fuzz(func(t *testing.T, before, after, beforeMarks, afterMarks, unknown, steps string) {
+		for _, s := range []string{before, after, beforeMarks, afterMarks, unknown, steps} {
 			if !jsontext.Value(s).IsValid() {
 				return
 			}
 		}
-		raw := []byte(markedDoc(value, marks, other, unknown))
+		raw := []byte(markedPlan{before, after, beforeMarks, afterMarks, unknown, steps}.doc())
 		u, err := plan.Read(path, raw, plan.DataHolding{})
 		if err != nil {
 			return
 		}
 
 		assertMasksExactly(t, raw, u)
-		assertHoldsNoHiddenValue(t, raw, u)
+		assertAttributesExact(t, raw, u)
+		again, err := plan.Read(path, u.Masked, plan.DataHolding{})
+		if err != nil {
+			t.Fatalf("Read(its own masked copy) error = %v\nmasked: %s", err, u.Masked)
+		}
+		if !bytes.Equal(again.Masked, u.Masked) {
+			t.Errorf("masking again changed the masked copy:\nonce  %s\ntwice %s", u.Masked, again.Masked)
+		}
+		if diff := factsDiffer(t, raw, u, again); diff != "" {
+			t.Errorf("%s\nplan:   %s\nmasked: %s", diff, raw, u.Masked)
+		}
 	})
 }
 
-// markedDoc is a plan that updates a resource whose attribute "a" holds
-// value both sides, marked other before and marks after, with unknown its
-// unknown marks; and destroys one that held it, marked marks, as the prior
-// state holds it. Its output changes, and its outputs planned and prior,
-// hold values of their own, one marked marks.
-func markedDoc(value, marks, other, unknown string) string {
+// markedPlan is a resource's before and after, the marks of each, its
+// unknown marks, and a path into it, each as JSON.
+type markedPlan struct {
+	before, after, beforeMarks, afterMarks, unknown, steps string
+}
+
+// doc is a plan that updates terraform_data.c from before, marked
+// beforeMarks, to after, marked afterMarks, with unknown its unknown marks
+// and steps a path into it, forcing the replacement and read by the
+// configuration. It drifted to before from after, and its prior state and
+// planned values hold it as its change does. It destroys terraform_data.d,
+// which held before. Its output changes, and its outputs planned and prior,
+// hold values of their own, one marked afterMarks.
+func (m markedPlan) doc() string {
+	before, after, beforeMarks, afterMarks, unknown, steps := m.before, m.after, m.beforeMarks, m.afterMarks, m.unknown, m.steps
 	resource := func(name, change string) string {
 		return `{"address":"terraform_data.` + name + `","mode":"managed","type":"terraform_data","name":"` + name +
 			`","change":` + change + `}`
 	}
+	values := func(name, values, marks string) string {
+		return `{"address":"terraform_data.` + name + `","mode":"managed","type":"terraform_data","name":"` + name +
+			`","values":` + values + `,"sensitive_values":` + marks + `}`
+	}
 	outputs := `{"o":{"sensitive":true,"value":"output-value"},"p":{"sensitive":false,"value":"public-value"}}`
 	return `{"format_version":"1.2","resource_changes":[` +
-		resource("c", `{"actions":["update"],"before":{"a":`+value+`},"after":{"a":`+value+`},`+
-			`"after_unknown":{"a":`+unknown+`},"before_sensitive":{"a":`+other+`},"after_sensitive":{"a":`+marks+`}}`) + `,` +
-		resource("d", `{"actions":["delete"],"before":{"a":`+value+`},"after":null,`+
-			`"after_unknown":{},"before_sensitive":{"a":`+marks+`},"after_sensitive":false}`) + `],` +
+		resource("c", `{"actions":["update"],"before":`+before+`,"after":`+after+`,"after_unknown":`+unknown+
+			`,"before_sensitive":`+beforeMarks+`,"after_sensitive":`+afterMarks+`,"replace_paths":[`+steps+`]}`) + `,` +
+		resource("d", `{"actions":["delete"],"before":`+before+`,"after":null,`+
+			`"after_unknown":{},"before_sensitive":`+beforeMarks+`,"after_sensitive":false}`) + `],` +
+		`"resource_drift":[` +
+		resource("c", `{"actions":["update"],"before":`+after+`,"after":`+before+`,"after_unknown":{}`+
+			`,"before_sensitive":`+afterMarks+`,"after_sensitive":`+beforeMarks+`}`) + `],` +
+		`"relevant_attributes":[{"resource":"terraform_data.c","attribute":` + steps + `}],` +
 		`"output_changes":{"o":{"actions":["create"],"before":null,"after":"output-value",` +
-		`"after_unknown":false,"before_sensitive":false,"after_sensitive":` + marks + `}},` +
-		`"planned_values":{"outputs":` + outputs + `},` +
+		`"after_unknown":false,"before_sensitive":false,"after_sensitive":` + afterMarks + `}},` +
+		`"planned_values":{"outputs":` + outputs + `,"root_module":{"resources":[` + values("c", after, afterMarks) + `]}},` +
 		`"prior_state":{"format_version":"1.0","values":{"outputs":` + outputs + `,"root_module":{"resources":[` +
-		`{"address":"terraform_data.d","mode":"managed","type":"terraform_data","name":"d",` +
-		`"values":{"a":` + value + `},"sensitive_values":{"a":` + marks + `}}]}}}}`
+		values("c", before, beforeMarks) + `,` + values("d", before, beforeMarks) + `]}}}}`
 }
