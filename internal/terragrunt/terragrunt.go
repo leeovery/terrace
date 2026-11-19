@@ -48,6 +48,13 @@
 // would run one an exclude block leaves out of plans alone, or one whose
 // plan failed.
 //
+// A plan or an apply has Terragrunt write its output to the run's log, a
+// file read as it grows, never a pipe: should terrace die, a pipe would
+// end Terragrunt at its next line, and OpenTofu, whose output goes through
+// Terragrunt, at its own, mid-apply, its state's lock held. A file never
+// loses its reader, so both run on whatever happens to terrace. The checks
+// before a run, which change nothing, read Terragrunt through pipes.
+//
 // A run's reading of its units follows how it ended. One that ended
 // cleanly, Terragrunt exiting by itself with a report and nothing left
 // running, reads a unit its report leaves out as not run. Terragrunt exits
@@ -169,10 +176,12 @@ var ErrVersionConstraint = errors.New("a unit's version constraint refuses its t
 // ErrNoVersion is returned, wrapped, when terragrunt --version fails.
 var ErrNoVersion = errors.New("terragrunt can't say its version")
 
-// Runner runs a command, as runner.Exec does: whole, or streamed.
+// Runner runs a command, as runner.Exec does: whole, or streamed through a
+// pipe or a file.
 type Runner interface {
 	Run(ctx context.Context, cmd runner.Command) (runner.Result, error)
 	Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error)
+	StreamFile(ctx context.Context, cmd runner.Command, out runner.FileOutput) (runner.Ending, error)
 }
 
 // Git asks git about a repo, as git.Client does: the checkouts it holds,

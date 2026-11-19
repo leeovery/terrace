@@ -1,7 +1,6 @@
 package terragrunttest_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +36,18 @@ func unitsOf(paths ...unit.Path) []terragrunt.Unit {
 		units[i] = terragrunt.Unit{Path: p}
 	}
 	return units
+}
+
+// logFile is a run's log in a folder of the test's own, open to append as
+// a run's record opens it.
+func logFile(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(t.TempDir(), "log"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
 }
 
 func succeeded(u unit.Path) terragrunt.Result {
@@ -113,7 +124,7 @@ func TestFakeKeepsTheCallsInOrder(t *testing.T) {
 	a := mustPath(t, "acme-prod/a")
 	fake.SetDiscovery(terragrunt.Discovery{Units: unitsOf(a)}, nil)
 	fake.QueuePlan(terragrunttest.Run{Results: []terragrunt.Result{succeeded(a)}})
-	in := terragrunt.RunInput{Root: "/infra", Units: unitsOf(a), Dir: t.TempDir()}
+	in := terragrunt.RunInput{Root: "/infra", Units: unitsOf(a), Dir: t.TempDir(), LogFile: logFile(t)}
 
 	_, _ = fake.TerragruntVersion(t.Context(), "/infra")
 	_, _ = fake.Discover(t.Context(), terragrunt.DiscoverInput{Target: a})
@@ -139,7 +150,7 @@ func TestFakeExcludesAUnitFromTheCommandsItsBlockNames(t *testing.T) {
 	fake.Exclude("plan", b)
 	fake.Exclude("all", c)
 	fake.QueuePlan(terragrunttest.Run{Results: []terragrunt.Result{succeeded(a), succeeded(b)}})
-	in := terragrunt.RunInput{Units: unitsOf(a, b, c), Dir: t.TempDir()}
+	in := terragrunt.RunInput{Units: unitsOf(a, b, c), Dir: t.TempDir(), LogFile: logFile(t)}
 
 	planned, err := fake.Plan(t.Context(), terragrunt.PlanInput{RunInput: in})
 	tools, toolsErr := fake.ToolVersions(t.Context(), in)
@@ -165,7 +176,7 @@ func TestFakeRemovesWhatTheRealOneRemoves(t *testing.T) {
 	fake.SetEnviron([]string{"PATH=/bin", "AWS_ACCESS_KEY_ID=AKIA", "TG_FILTER=./b"})
 	fake.QueueApply(terragrunttest.Run{Results: []terragrunt.Result{succeeded(a)}})
 
-	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Profile: "acme-prod", Verb: config.VerbApply})
+	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Profile: "acme-prod", Verb: config.VerbApply, LogFile: logFile(t)})
 
 	if want := []string{"AWS_ACCESS_KEY_ID", "TG_FILTER"}; err != nil || !slices.Equal(got.Removed, want) {
 		t.Errorf("Apply() removed %q, %v, want %q", got.Removed, err, want)
@@ -183,7 +194,7 @@ func TestFakePlanSavesItsPlansWhereTheRealOneDoes(t *testing.T) {
 	})
 	dir := t.TempDir()
 
-	got, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a, b), Dir: dir})
+	got, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a, b), Dir: dir, LogFile: logFile(t)})
 
 	if err != nil {
 		t.Fatalf("Plan() error = %v", err)
@@ -218,7 +229,7 @@ func TestFakePlanLeavesTheReviewedPlansAlone(t *testing.T) {
 		}
 	}
 
-	got, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a, b, c), Dir: dir})
+	got, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a, b, c), Dir: dir, LogFile: logFile(t)})
 
 	if _, ok := got.Plans[a]; err != nil || len(got.Plans) != 1 || !ok {
 		t.Errorf("Plan() = %v, %v, want %s's plan alone", got.Plans, err, a)
@@ -247,13 +258,13 @@ func TestFakeRunsOnlyWhatItsPlanReviewed(t *testing.T) {
 				Results: []terragrunt.Result{succeeded(a), {Unit: b, Status: terragrunt.StatusFailed}},
 			})
 			fake.QueueApply(terragrunttest.Run{Results: []terragrunt.Result{succeeded(a)}})
-			plan, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a, b), Dir: t.TempDir(), Destroy: verb == config.VerbDestroy})
+			plan, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a, b), Dir: t.TempDir(), Destroy: verb == config.VerbDestroy, LogFile: logFile(t)})
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			_, refused := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a, b), Verb: verb, Plans: plan.PlanDir})
-			_, err = fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: verb, Plans: plan.PlanDir})
+			_, refused := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a, b), Verb: verb, Plans: plan.PlanDir, LogFile: logFile(t)})
+			_, err = fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: verb, Plans: plan.PlanDir, LogFile: logFile(t)})
 
 			if e, ok := errors.AsType[*terragrunt.UnreviewedError](refused); !ok || !slices.Equal(e.Units, []unit.Path{b}) {
 				t.Errorf("Apply(%s of a and b) = %v, want an UnreviewedError of b", verb, refused)
@@ -272,7 +283,7 @@ func TestFakePlanOfADestroyKeepsTheJSONAlone(t *testing.T) {
 	fake.QueuePlan(terragrunttest.Run{Plans: map[unit.Path][]byte{a: []byte(`{}`)}, Results: []terragrunt.Result{succeeded(a)}})
 	dir := t.TempDir()
 
-	got, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: dir, Destroy: true})
+	got, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: dir, Destroy: true, LogFile: logFile(t)})
 
 	saved := terragrunt.SavedPlanOf(terragrunt.PlanDir(dir), a)
 	_, fileErr := os.Stat(saved.File)
@@ -290,15 +301,16 @@ func TestFakeStreamsTheEventsAndLogItWasScriptedWith(t *testing.T) {
 	}
 	fake.QueueApply(terragrunttest.Run{Events: events, Results: []terragrunt.Result{succeeded(a)}})
 	var got []terragrunt.Event
-	var log bytes.Buffer
+	log := logFile(t)
 
 	_, err := fake.Apply(t.Context(), terragrunt.ApplyInput{
-		Units: unitsOf(a), Events: func(e terragrunt.Event) { got = append(got, e) }, Log: &log,
+		Units: unitsOf(a), Events: func(e terragrunt.Event) { got = append(got, e) }, LogFile: log,
 		Verb: config.VerbApply,
 	})
 
-	if err != nil || !slices.Equal(got, events) || log.String() != "No changes.\nsummary\n" {
-		t.Errorf("Apply() streamed %+v and logged %q, %v, want %+v and their lines", got, log.String(), err, events)
+	logged, readErr := os.ReadFile(log.Name())
+	if err != nil || readErr != nil || !slices.Equal(got, events) || string(logged) != "No changes.\nsummary\n" {
+		t.Errorf("Apply() streamed %+v and logged %q, %v, %v, want %+v and their lines", got, logged, err, readErr, events)
 	}
 }
 
@@ -320,7 +332,7 @@ func TestFakeReadsEachResultFromItsUnitsEvents(t *testing.T) {
 		},
 	})
 
-	got, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a, b), Dir: t.TempDir()})
+	got, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a, b), Dir: t.TempDir(), LogFile: logFile(t)})
 
 	if err != nil || len(got.Results) != 2 {
 		t.Fatalf("Plan() = %+v, %v, want both units' results", got.Results, err)
@@ -341,7 +353,7 @@ func TestFakeReadsAUnitWithNoResultAsNotRun(t *testing.T) {
 	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
 	fake.QueueApply(terragrunttest.Run{Results: []terragrunt.Result{succeeded(a)}})
 
-	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a, b), Verb: config.VerbApply})
+	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a, b), Verb: config.VerbApply, LogFile: logFile(t)})
 
 	if !errors.Is(err, terragrunt.ErrUnreported) || len(got.Results) != 2 || got.Results[1].Unit != b || got.Results[1].Status != terragrunt.StatusNotRun {
 		t.Errorf("Apply() = %+v, %v, want %s not run and ErrUnreported", got.Results, err, b)
@@ -364,7 +376,7 @@ func TestFakeRefusesARunScriptedForAUnitOutsideIt(t *testing.T) {
 			fake := terragrunttest.New()
 			fake.QueuePlan(tt.run)
 
-			_, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: t.TempDir()})
+			_, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: t.TempDir(), LogFile: logFile(t)})
 
 			if !errors.Is(err, terragrunttest.ErrOutsideRun) || len(fake.Planned()) != 0 {
 				t.Errorf("Plan(%s) scripted with %s = %v, recording %v, want ErrOutsideRun, nothing recorded", a, tt.name, err, fake.Planned())
@@ -375,24 +387,32 @@ func TestFakeRefusesARunScriptedForAUnitOutsideIt(t *testing.T) {
 
 // The fake refuses what the real one refuses, before taking a scripted run.
 func TestFakeRefusesWhatTheRealOneRefuses(t *testing.T) {
-	a := terragrunt.RunInput{Units: unitsOf(mustPath(t, "acme-prod/a"))}
+	a := terragrunt.RunInput{Units: unitsOf(mustPath(t, "acme-prod/a")), LogFile: logFile(t)}
 	tests := []struct {
 		name string
 		call func(*terragrunttest.Fake) error
 		want error
 	}{
 		{"a plan of no units", func(f *terragrunttest.Fake) error {
-			_, err := f.Plan(t.Context(), terragrunt.PlanInput{})
+			_, err := f.Plan(t.Context(), terragrunt.PlanInput{LogFile: logFile(t)})
 			return err
 		}, terragrunt.ErrNothingToRun},
 		{"an apply of no units", func(f *terragrunttest.Fake) error {
-			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{Verb: config.VerbApply})
+			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{Verb: config.VerbApply, LogFile: logFile(t)})
 			return err
 		}, terragrunt.ErrNothingToRun},
 		{"an apply of a plan", func(f *terragrunttest.Fake) error {
 			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{RunInput: a, Verb: config.VerbPlan})
 			return err
 		}, terragrunt.ErrNotAVerbToApply},
+		{"a plan with no log file", func(f *terragrunttest.Fake) error {
+			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: a.Units, Dir: t.TempDir()})
+			return err
+		}, terragrunt.ErrNoLogFile},
+		{"an apply with no log file", func(f *terragrunttest.Fake) error {
+			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{Units: a.Units, Verb: config.VerbApply})
+			return err
+		}, terragrunt.ErrNoLogFile},
 		{"a validation of no units", func(f *terragrunttest.Fake) error {
 			return f.Validate(t.Context(), terragrunt.RunInput{})
 		}, terragrunt.ErrNothingToRun},
@@ -439,23 +459,23 @@ func TestFakeRefusesWhatTheRealOneRefusesOfItsFolders(t *testing.T) {
 		want func(error) bool
 	}{
 		{"a destroy's plan narrowed", func(f *terragrunttest.Fake) error {
-			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: t.TempDir(), Destroy: true, Args: []string{"-target=x"}})
+			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: t.TempDir(), Destroy: true, Args: []string{"-target=x"}, LogFile: logFile(t)})
 			return err
 		}, func(err error) bool { _, ok := errors.AsType[*terragrunt.NarrowedDestroyError](err); return ok }},
 		{"a plan given arguments that change its reading", func(f *terragrunttest.Fake) error {
-			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: t.TempDir(), Args: []string{"-json"}})
+			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: t.TempDir(), Args: []string{"-json"}, LogFile: logFile(t)})
 			return err
 		}, func(err error) bool { _, ok := errors.AsType[*terragrunt.PlanArgsError](err); return ok }},
 		{"an apply from a linked plan file", func(f *terragrunttest.Fake) error {
-			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply, Plans: linkedPlans})
+			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply, Plans: linkedPlans, LogFile: logFile(t)})
 			return err
 		}, func(err error) bool { _, ok := errors.AsType[*terragrunt.UnreviewedError](err); return ok }},
 		{"a plan in a relative folder", func(f *terragrunttest.Fake) error {
-			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: "run"})
+			_, err := f.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(a), Dir: "run", LogFile: logFile(t)})
 			return err
 		}, func(err error) bool { _, ok := errors.AsType[*terragrunt.FolderError](err); return ok }},
 		{"a destroy from an apply's plan", func(f *terragrunttest.Fake) error {
-			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbDestroy, Plans: applyPlans})
+			_, err := f.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbDestroy, Plans: applyPlans, LogFile: logFile(t)})
 			return err
 		}, func(err error) bool { _, ok := errors.AsType[*terragrunt.UnreviewedError](err); return ok }},
 	}
@@ -529,7 +549,7 @@ func TestFakeRunEndsSignalledWhereItsContextEnded(t *testing.T) {
 			defer cancel()
 
 			got, err := fake.Apply(ctx, terragrunt.ApplyInput{
-				Units: unitsOf(a, b), Events: func(terragrunt.Event) { cancel() }, Verb: config.VerbApply})
+				Units: unitsOf(a, b), Events: func(terragrunt.Event) { cancel() }, Verb: config.VerbApply, LogFile: logFile(t)})
 
 			if !got.Signalled || !errors.Is(err, context.Canceled) || errors.Is(err, terragrunt.ErrUnreported) {
 				t.Errorf("Apply(cancelled as it streams) = signalled %v, %v, want signalled and context.Canceled alone", got.Signalled, err)
@@ -551,7 +571,7 @@ func TestFakePlanClearsItsFolderBeforeCheckingItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	got, err := fake.Plan(ctx, terragrunt.PlanInput{Units: unitsOf(mustPath(t, "acme-prod/a")), Dir: dir})
+	got, err := fake.Plan(ctx, terragrunt.PlanInput{Units: unitsOf(mustPath(t, "acme-prod/a")), Dir: dir, LogFile: logFile(t)})
 
 	if _, statErr := os.Stat(stray); !got.Signalled || !errors.Is(err, context.Canceled) || !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("Plan(cancelled) = signalled %v, %v, the earlier plan there %v, want signalled, context.Canceled, and it gone", got.Signalled, err, statErr)
@@ -559,13 +579,12 @@ func TestFakePlanClearsItsFolderBeforeCheckingItsContext(t *testing.T) {
 }
 
 // What a run's outcome says beyond its results is scriptable: processes
-// left running, which leave the units it gives no result unknown, the
-// log's error, a stale plan, and a mock read outside the root, read from
-// the events. Its ids are handed over as it starts.
+// left running, which leave the units it gives no result unknown, a stale
+// plan, and a mock read outside the root, read from the events. Its ids
+// are handed over as it starts.
 func TestFakeScriptsWhatTheOutcomeSays(t *testing.T) {
 	fake := terragrunttest.New()
 	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
-	logErr := errors.New("log full")
 	started := runner.Started{Pid: 4242, Group: 4242}
 	fake.QueueApply(terragrunttest.Run{
 		Started: started,
@@ -575,15 +594,14 @@ func TestFakeScriptsWhatTheOutcomeSays(t *testing.T) {
 		},
 		Results: []terragrunt.Result{{Unit: a, Status: terragrunt.StatusFailed}},
 		Left:    true,
-		LogErr:  logErr,
 	})
 	var ids []runner.Started
 
 	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{
-		Units: unitsOf(a, b), OnStart: func(s runner.Started) { ids = append(ids, s) }, Verb: config.VerbApply})
+		Units: unitsOf(a, b), OnStart: func(s runner.Started) { ids = append(ids, s) }, Verb: config.VerbApply, LogFile: logFile(t)})
 
-	if err != nil || !got.Left || !errors.Is(got.LogErr, logErr) || !slices.Equal(ids, []runner.Started{started}) {
-		t.Errorf("Apply() = left %v, log error %v, %v, handing over %+v, want left, %v, no error, %+v", got.Left, got.LogErr, err, ids, logErr, started)
+	if err != nil || !got.Left || !slices.Equal(ids, []runner.Started{started}) {
+		t.Errorf("Apply() = left %v, %v, handing over %+v, want left, no error, %+v", got.Left, err, ids, started)
 	}
 	if len(got.Results) != 2 {
 		t.Fatalf("Apply() = %+v, want both units' results", got.Results)
@@ -615,7 +633,7 @@ func TestFakeReadsAStalePlanFromItsLastAttempt(t *testing.T) {
 			fake := terragrunttest.New()
 			fake.QueueApply(terragrunttest.Run{Events: tt.events, Results: []terragrunt.Result{{Unit: a, Status: terragrunt.StatusFailed, Stale: true}}})
 
-			got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply})
+			got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply, LogFile: logFile(t)})
 
 			if err != nil || len(got.Results) != 1 || got.Results[0].Stale != tt.want {
 				t.Errorf("Apply() = %+v, %v, want stale %v", got.Results, err, tt.want)
@@ -656,7 +674,7 @@ func TestFakeReadsAUnitOfARunThatExitedAbnormallyAsUnknown(t *testing.T) {
 			fake := terragrunttest.New()
 			fake.QueueApply(terragrunttest.Run{Events: tt.events, Results: []terragrunt.Result{succeeded(a)}, Err: tt.err})
 
-			got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a, b), Verb: config.VerbApply})
+			got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a, b), Verb: config.VerbApply, LogFile: logFile(t)})
 
 			if !errors.Is(err, tt.err) || !errors.Is(err, tt.wantErr) || len(got.Results) != 2 || got.Results[1].Status != tt.want {
 				t.Errorf("Apply() = %+v, %v, want %s %s, and %v", got.Results, err, b, tt.want, tt.wantErr)
@@ -695,7 +713,7 @@ func TestFakeReadsARunsErrorAsTheRealOneDoes(t *testing.T) {
 			fake := terragrunttest.New()
 			fake.QueueApply(terragrunttest.Run{Events: tt.events, Results: []terragrunt.Result{{Unit: a, Status: tt.result}}, Err: tt.err})
 
-			got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply})
+			got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply, LogFile: logFile(t)})
 
 			if got.Said != "Run failed: 1 error occurred" && slices.Equal(tt.events, said) {
 				t.Errorf("Apply() said %q, want Terragrunt's failure of the run, whatever the run's error", got.Said)
@@ -739,7 +757,7 @@ func TestFakeReadsAUnitAsTheRealRunDoes(t *testing.T) {
 		{Unit: a, Status: terragrunt.StatusFailed}, {Unit: b, Status: terragrunt.StatusFailed}, {Unit: c},
 	}, Err: &runner.ExitError{Code: 1}})
 
-	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Root: root, Units: unitsOf(a, b, c), Verb: config.VerbApply})
+	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Root: root, Units: unitsOf(a, b, c), Verb: config.VerbApply, LogFile: logFile(t)})
 
 	want := map[unit.Path][]string{a: list[4:], b: {"Hook \"pre\" exited 1"}}
 	byUnit := map[unit.Path]terragrunt.Result{}
@@ -759,7 +777,7 @@ func TestFakeReadsAUnitAsTheRealRunDoes(t *testing.T) {
 func TestFakeAnswersRunsInTheOrderTheyWereQueued(t *testing.T) {
 	fake := terragrunttest.New()
 	a := mustPath(t, "acme-prod/a")
-	in := terragrunt.RunInput{Units: unitsOf(a)}
+	in := terragrunt.RunInput{Units: unitsOf(a), LogFile: logFile(t)}
 	first, second := errors.New("first"), errors.New("second")
 	fake.QueueApply(terragrunttest.Run{Results: []terragrunt.Result{succeeded(a)}, Err: first})
 	fake.QueueApply(terragrunttest.Run{Results: []terragrunt.Result{succeeded(a)}, Err: second})
@@ -778,7 +796,7 @@ func TestFakeAnswersRunsInTheOrderTheyWereQueued(t *testing.T) {
 func TestFakeRefusesARunItWasntScriptedFor(t *testing.T) {
 	fake := terragrunttest.New()
 
-	_, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(mustPath(t, "acme-prod/a")), Dir: t.TempDir()})
+	_, err := fake.Plan(t.Context(), terragrunt.PlanInput{Units: unitsOf(mustPath(t, "acme-prod/a")), Dir: t.TempDir(), LogFile: logFile(t)})
 
 	if !errors.Is(err, terragrunttest.ErrNotScripted) || len(fake.Planned()) != 0 {
 		t.Errorf("Plan() unscripted = %v, recording %v, want ErrNotScripted, nothing recorded", err, fake.Planned())
@@ -798,7 +816,7 @@ func TestFakeHeldRunEndsSignalledAsItsContextEnds(t *testing.T) {
 	defer cancel()
 
 	got, err := fake.Plan(ctx, terragrunt.PlanInput{
-		Units: unitsOf(a), Dir: t.TempDir(), Events: func(terragrunt.Event) { cancel() }})
+		Units: unitsOf(a), Dir: t.TempDir(), Events: func(terragrunt.Event) { cancel() }, LogFile: logFile(t)})
 
 	if !got.Signalled || !errors.Is(err, context.Canceled) || len(got.Results) != 1 || got.Results[0].Unit != a {
 		t.Errorf("Plan(held, cancelled) = %+v, %v, want signalled with its results, and context.Canceled", got, err)
@@ -813,7 +831,7 @@ func TestFakeHeldRunEndsAsScriptedOnceReleased(t *testing.T) {
 	failed := errors.New("failed")
 	fake.QueueApply(terragrunttest.Run{Hold: hold, Results: []terragrunt.Result{succeeded(a)}, Err: failed})
 
-	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply})
+	got, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Verb: config.VerbApply, LogFile: logFile(t)})
 
 	if got.Signalled || !errors.Is(err, failed) {
 		t.Errorf("Apply(released) = %+v, %v, want unsignalled and %v", got, err, failed)
@@ -827,7 +845,7 @@ func TestFakeRefusesACallWhoseContextHasEnded(t *testing.T) {
 	fake.QueueApply(terragrunttest.Run{})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	in := terragrunt.RunInput{Units: unitsOf(mustPath(t, "acme-prod/a")), Dir: t.TempDir()}
+	in := terragrunt.RunInput{Units: unitsOf(mustPath(t, "acme-prod/a")), Dir: t.TempDir(), LogFile: logFile(t)}
 
 	planned, planErr := fake.Plan(ctx, terragrunt.PlanInput{RunInput: in})
 	applied, applyErr := fake.Apply(ctx, terragrunt.ApplyInput{RunInput: in, Verb: config.VerbApply})

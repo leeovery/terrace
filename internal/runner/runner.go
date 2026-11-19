@@ -87,6 +87,6 @@ const interruptGrace = 5 * time.Second
 // Grace.
 func (x Exec) Run(ctx context.Context, cmd Command) (Result, error) {
 	var stdout, stderr bytes.Buffer
-	_, err := x.run(ctx, cmd, Output{Stdout: &stdout, Stderr: &stderr}, interruptGrace)
+	_, err := x.run(ctx, cmd, pipes{stdout: &stdout, stderr: &stderr}, nil, interruptGrace)
 	return Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, err
 }

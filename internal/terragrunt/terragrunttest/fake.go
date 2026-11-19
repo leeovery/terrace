@@ -25,11 +25,11 @@ import (
 type Run struct {
 	// Started are the ids handed to the run's OnStart as it starts.
 	Started runner.Started
-	// Events are streamed to the run's Events, each text a line of its
-	// Log, in order. A unit's results read their diagnostic, the mock
-	// outputs it read, inside the root or outside it, and whether its
-	// saved plan was stale, as OpenTofu's diagnostic in its last attempt
-	// says, from them, as the real run's do.
+	// Events are streamed to the run's Events, each text a line written
+	// to its LogFile, in order. A unit's results read their diagnostic,
+	// the mock outputs it read, inside the root or outside it, and whether
+	// its saved plan was stale, as OpenTofu's diagnostic in its last
+	// attempt says, from them, as the real run's do.
 	Events []terragrunt.Event
 	// Plans are each unit's plan JSON, saved by a plan where the real one
 	// saves it, beside a plan file of its own.
@@ -46,9 +46,8 @@ type Run struct {
 	// itself (terragrunt.Ended); and one Exclude leaves out of the run's
 	// command as excluded.
 	Results []terragrunt.Result
-	// Left and LogErr are the Outcome's.
-	Left   bool
-	LogErr error
+	// Left is the Outcome's.
+	Left bool
 	// Err is the run's error as the runner gives it: nil for an exit 0,
 	// a *runner.ExitError for another status, of -1 where a signal ended
 	// it. It's read into the run's own error as the real run's is
@@ -282,11 +281,11 @@ func (f *Fake) ToolVersions(ctx context.Context, in terragrunt.RunInput) (map[un
 
 // Plan runs the next scripted plan, and records in. As the real one does,
 // it refuses a destroy's plan narrowed by its arguments, arguments that
-// change what terrace reads of it, no units and a folder that isn't an
-// absolute path, clears in.Dir/plans before it checks its context, saves
-// the plans there where the real one lays them out, gives those of the
-// units whose plan succeeded, a destroy's JSON alone, and leaves no other
-// there.
+// change what terrace reads of it, no units, no log file and a folder that
+// isn't an absolute path, clears in.Dir/plans before it checks its
+// context, saves the plans there where the real one lays them out, gives
+// those of the units whose plan succeeded, a destroy's JSON alone, and
+// leaves no other there.
 func (f *Fake) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Outcome, error) {
 	if narrowing := terragrunt.Narrowing(in.Args); in.Destroy && len(narrowing) > 0 {
 		return terragrunt.Outcome{}, &terragrunt.NarrowedDestroyError{Args: narrowing}
@@ -296,6 +295,9 @@ func (f *Fake) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Ou
 	}
 	if len(in.Units) == 0 {
 		return terragrunt.Outcome{}, terragrunt.ErrNothingToRun
+	}
+	if in.LogFile == nil {
+		return terragrunt.Outcome{}, terragrunt.ErrNoLogFile
 	}
 	if !filepath.IsAbs(in.Dir) {
 		return terragrunt.Outcome{}, &terragrunt.FolderError{Err: fmt.Errorf("terragrunttest: %q isn't an absolute path", in.Dir)}
@@ -330,11 +332,14 @@ func (f *Fake) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Ou
 }
 
 // Apply runs the next scripted apply, and records in. It refuses what the
-// real one refuses: no units, a verb other than apply or destroy, and a
-// unit the reviewed plan in in.Plans holds no plan of.
+// real one refuses: no units, a verb other than apply or destroy, no log
+// file, and a unit the reviewed plan in in.Plans holds no plan of.
 func (f *Fake) Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrunt.Outcome, error) {
 	if in.Verb != config.VerbApply && in.Verb != config.VerbDestroy {
 		return terragrunt.Outcome{}, fmt.Errorf("apply %q: %w", in.Verb, terragrunt.ErrNotAVerbToApply)
+	}
+	if in.LogFile == nil {
+		return terragrunt.Outcome{}, terragrunt.ErrNoLogFile
 	}
 	if err := reviewed(in); err != nil {
 		return terragrunt.Outcome{}, err
@@ -444,10 +449,11 @@ func (r Run) within(units []terragrunt.Unit) error {
 	return nil
 }
 
-// run hands in's OnStart r's ids, streams r's events into in, holds where
-// r says, and ends as r does, or signalled where ctx has ended once its
-// events are streamed or it's held, with ctx's error. Its results are
-// command's, the units Exclude leaves out of it reported excluded.
+// run hands in's OnStart r's ids, streams r's events into in, each text a
+// line of its log, holds where r says, and ends as r does, or signalled
+// where ctx has ended once its events are streamed or it's held, with
+// ctx's error. Its results are command's, the units Exclude leaves out of
+// it reported excluded.
 func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, r Run) (terragrunt.Outcome, error) {
 	if in.OnStart != nil {
 		in.OnStart(r.Started)
@@ -456,9 +462,7 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		if in.Events != nil {
 			in.Events(e)
 		}
-		if in.Log != nil {
-			_, _ = io.WriteString(in.Log, e.Text+"\n") // a test's log takes what it's given
-		}
+		_, _ = io.WriteString(in.LogFile, e.Text+"\n") // Terragrunt's own write, whose failure terrace never hears of
 	}
 	if r.Hold != nil {
 		select {
@@ -485,7 +489,7 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		unreported = fmt.Errorf("%s: %w", in.Dir, terragrunt.ErrNoReport)
 	}
 	results = withRunWords(results, terragrunt.ReadRunFailure(in.Root, in.Units, []string{failures}))
-	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, LogErr: r.LogErr, Said: failures}
+	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, Said: failures}
 	if signalled {
 		return o, fmt.Errorf("%s: %w", command, ctx.Err())
 	}

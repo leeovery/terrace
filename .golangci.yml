@@ -233,3 +233,8 @@ linters:
       - path: _test\.go$
         source: '\b(setup|arrange): func\(t \*testing\.T\b'
         linters: [thelper]
+      # eachWay runs its body as a subtest, once for each way a run streams:
+      # the body isn't a helper.
+      - path: _test\.go$
+        source: '\beachWay\(t, func\(t \*testing\.T\b'
+        linters: [thelper]

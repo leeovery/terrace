@@ -1,7 +1,6 @@
 package terragrunt_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -119,13 +118,16 @@ func (s script) streamed(runDir string) runnertest.Streamed {
 	return runnertest.Streamed{Started: s.started, Files: files, Stdout: s.log, Stderr: s.stderr, Ending: s.ending, Err: s.err}
 }
 
-// prepared is in for a run of s's units from sampleRoot, its files in a
-// folder of the test's own where in names none.
+// prepared is in for a run of s's units from sampleRoot, its files and its
+// log in a folder of the test's own where in names none.
 func (s script) prepared(t *testing.T, in terragrunt.RunInput) terragrunt.RunInput {
 	t.Helper()
 	in.Root, in.Units = sampleRoot, s.units
 	if in.Dir == "" {
 		in.Dir = t.TempDir()
+	}
+	if in.LogFile == nil {
+		in.LogFile = logFile(t)
 	}
 	return in
 }
@@ -318,7 +320,7 @@ func TestPlanRunsTerragruntFromTheRoot(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			runDir := t.TempDir()
 			fake := seedRun(runDir, tt.want, tt.in.Units)
-			tt.in.Root, tt.in.Dir = sampleRoot, runDir
+			tt.in.Root, tt.in.Dir, tt.in.LogFile = sampleRoot, runDir, logFile(t)
 
 			_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), tt.in)
 
@@ -354,7 +356,7 @@ func TestApplyRunsTerragruntFromTheRoot(t *testing.T) {
 			}
 			want := strings.ReplaceAll(tt.want, "<plans>", plans)
 			fake := seedRun(runDir, want, ab)
-			in := terragrunt.ApplyInput{Root: sampleRoot, Units: ab, Dir: runDir, Verb: tt.verb, Plans: plans}
+			in := terragrunt.ApplyInput{Root: sampleRoot, Units: ab, Dir: runDir, Verb: tt.verb, Plans: plans, LogFile: logFile(t)}
 
 			_, err := terragrunt.Client{Runner: fake}.Apply(t.Context(), in)
 
@@ -394,7 +396,7 @@ func TestApplyRefusesAUnitItsPlanDidntReview(t *testing.T) {
 					writeEmpty(t, f)
 				}
 			}
-			in := terragrunt.ApplyInput{Root: sampleRoot, Units: []terragrunt.Unit{{Path: a}, {Path: b}}, Dir: t.TempDir(), Verb: tt.verb, Plans: plans}
+			in := terragrunt.ApplyInput{Root: sampleRoot, Units: []terragrunt.Unit{{Path: a}, {Path: b}}, Dir: t.TempDir(), Verb: tt.verb, Plans: plans, LogFile: logFile(t)}
 
 			_, err := terragrunt.Client{Runner: fake}.Apply(t.Context(), in)
 
@@ -410,7 +412,7 @@ func TestApplyRefusesAVerbOtherThanApplyOrDestroy(t *testing.T) {
 	for _, verb := range []config.Verb{config.VerbPlan, config.VerbOutput, ""} {
 		t.Run(string(verb), func(t *testing.T) {
 			fake := runnertest.New()
-			in := terragrunt.ApplyInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), Verb: verb}
+			in := terragrunt.ApplyInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), Verb: verb, LogFile: logFile(t)}
 
 			_, err := terragrunt.Client{Runner: fake}.Apply(t.Context(), in)
 
@@ -424,7 +426,7 @@ func TestApplyRefusesAVerbOtherThanApplyOrDestroy(t *testing.T) {
 func TestRunRefusesARunOfNoUnits(t *testing.T) {
 	fake := runnertest.New()
 
-	_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), terragrunt.PlanInput{Root: sampleRoot, Dir: t.TempDir()})
+	_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), terragrunt.PlanInput{Root: sampleRoot, Dir: t.TempDir(), LogFile: logFile(t)})
 
 	if !errors.Is(err, terragrunt.ErrNothingToRun) || len(fake.Ran()) != 0 {
 		t.Errorf("Plan(no units) = %v, running %v, want ErrNothingToRun, nothing run", err, fake.Ran())
@@ -437,7 +439,7 @@ func TestRunRefusesAUnitNoFilterNamesAlone(t *testing.T) {
 	for _, p := range []string{"a/b*", "a/b?", "a/[b]", "a/{b}", "a/b|c", "a/!b", "a/^b", "a/b=c", "a/b,c", "a/b...c"} {
 		t.Run(p, func(t *testing.T) {
 			fake := runnertest.New()
-			in := terragrunt.RunInput{Root: sampleRoot, Units: []terragrunt.Unit{{Path: mustPath(t, p)}}, Dir: t.TempDir()}
+			in := terragrunt.RunInput{Root: sampleRoot, Units: []terragrunt.Unit{{Path: mustPath(t, p)}}, Dir: t.TempDir(), LogFile: logFile(t)}
 
 			_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), terragrunt.PlanInput{RunInput: in})
 
@@ -456,7 +458,7 @@ func TestRunGetsTheEnvironmentCleanedForItsProfile(t *testing.T) {
 
 	got, err := c.Apply(t.Context(), terragrunt.ApplyInput{
 		Root: sampleRoot, Units: units, Dir: runDir, Profile: "acme-prod",
-		Verb: config.VerbApply,
+		Verb: config.VerbApply, LogFile: logFile(t),
 	})
 
 	want := []string{"PATH=/bin", "AWS_PROFILE=acme-prod"}
@@ -534,7 +536,7 @@ func TestPlanOfADestroyRefusesArgsThatNarrowIt(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := runnertest.New()
-			in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), Destroy: true, Args: tt.args}
+			in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), Destroy: true, Args: tt.args, LogFile: logFile(t)}
 
 			_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), in)
 
@@ -789,61 +791,68 @@ func TestRunStreamsARetryOfNoUnitAsTerragruntsOwnLine(t *testing.T) {
 	}
 }
 
+// A plan and an apply have Terragrunt write its output to the run's log,
+// as Terragrunt wrote it, both its streams in the order written, after
+// what the log held: an earlier phase's.
 func TestRunWritesTheLogAsTerragruntWroteIt(t *testing.T) {
 	s := planOfProduction(t)
-	var log bytes.Buffer
-
-	_, err := s.plan(t, terragrunt.RunInput{Log: &log})
-
-	if err != nil || !bytes.Equal(log.Bytes(), s.log) {
-		t.Errorf("Plan() wrote a log of %d bytes, %v, want the %d Terragrunt wrote", log.Len(), err, len(s.log))
-	}
-}
-
-// failingWriter refuses every write.
-type failingWriter struct{ err error }
-
-func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
-
-// A log that can't be written is short of the run, which goes on whole:
-// its error is the outcome's to say, not the run's.
-func TestRunCarriesOnPastALogThatFails(t *testing.T) {
-	full := errors.New("disk full")
-	var events int
-
-	got, err := planOfProduction(t).plan(t, terragrunt.RunInput{Log: failingWriter{full}, Events: func(terragrunt.Event) { events++ }})
-
-	if err != nil || !errors.Is(got.LogErr, full) || len(got.Results) != len(production(t)) || events == 0 {
-		t.Errorf("Plan() = %d results, %d events, log error %v, %v, want every result and event, the log's error, and no run error",
-			len(got.Results), events, got.LogErr, err)
-	}
-}
-
-// The caller's log failing leaves the run's own reading of its log whole:
-// whether a unit's OpenTofu ran the run's command still decides how an
-// interrupted unit reads.
-func TestRunInterruptedReadsItsUnitsWholePastALogThatFails(t *testing.T) {
-	quick := mustPath(t, "acme-prod/quick")
+	s.stderr = []byte("a line of Terragrunt's stderr\n")
+	const held = "a line an earlier phase wrote\n"
 	tests := []struct {
-		name, log string
-		want      terragrunt.Status
+		name string
+		run  func(script, *testing.T, terragrunt.RunInput) (terragrunt.Outcome, error)
 	}{
-		{"as OpenTofu ran", toolLine("stdout", "acme-prod/quick", []string{"apply", "-no-color"}, "terraform_data.x: Creating...\n"), terragrunt.StatusUnknown},
-		{"before OpenTofu ran", logLine("info", "acme-prod/quick", "Executing hook: pre"), terragrunt.StatusCancelled},
+		{"a plan", script.plan},
+		{"a destroy's plan", script.planDestroy},
+		{"an apply of a plan", script.apply},
+		{"a destroy", script.destroy},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := script{
-				units:  []terragrunt.Unit{{Path: quick}},
-				log:    []byte(tt.log),
-				report: reportOf(t, map[string]string{"Name": "acme-prod/quick", "Result": "failed", "Reason": "run error", "Cause": canceledCause("acme-prod/quick")}),
-				ending: runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}},
+			log := logFile(t)
+			if _, err := log.WriteString(held); err != nil {
+				t.Fatal(err)
 			}
 
-			got, _ := s.apply(t, terragrunt.RunInput{Log: failingWriter{errors.New("disk full")}})
+			_, err := tt.run(s, t, terragrunt.RunInput{LogFile: log})
 
-			if r := resultsByUnit(got.Results)[quick]; r.Status != tt.want || got.LogErr == nil {
-				t.Errorf("Apply() read %s %s, log error %v, want %s, and the log's error", quick, r.Status, got.LogErr, tt.want)
+			if got, want := logged(t, log), held+string(s.log)+string(s.stderr); err != nil || string(got) != want {
+				t.Errorf("%s wrote a log of %d bytes, %v, want the %d it held, then the %d Terragrunt wrote", tt.name, len(got), err, len(held), len(want)-len(held))
+			}
+		})
+	}
+}
+
+// A plan or an apply given no log would have Terragrunt write through a
+// pipe, which would end it, and the OpenTofu it runs, should terrace die:
+// it's refused before anything runs.
+func TestRunRefusesAPlanOrAnApplyWithNoLogFile(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(context.Context, terragrunt.Client, terragrunt.RunInput) error
+	}{
+		{"a plan", func(ctx context.Context, c terragrunt.Client, in terragrunt.RunInput) error {
+			_, err := c.Plan(ctx, terragrunt.PlanInput{RunInput: in})
+			return err
+		}},
+		{"an apply", func(ctx context.Context, c terragrunt.Client, in terragrunt.RunInput) error {
+			_, err := c.Apply(ctx, terragrunt.ApplyInput{RunInput: in, Verb: config.VerbApply})
+			return err
+		}},
+		{"a destroy", func(ctx context.Context, c terragrunt.Client, in terragrunt.RunInput) error {
+			_, err := c.Apply(ctx, terragrunt.ApplyInput{RunInput: in, Verb: config.VerbDestroy})
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := runnertest.New()
+			in := terragrunt.RunInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir()}
+
+			err := tt.run(t.Context(), terragrunt.Client{Runner: fake}, in)
+
+			if !errors.Is(err, terragrunt.ErrNoLogFile) || len(fake.Ran()) != 0 {
+				t.Errorf("%s with no log file = %v, running %v, want ErrNoLogFile, nothing run", tt.name, err, fake.Ran())
 			}
 		})
 	}
@@ -2103,7 +2112,7 @@ func TestPlanRefusesArgsThatChangeItsReading(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := runnertest.New()
-			in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), Args: tt.args}
+			in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), Args: tt.args, LogFile: logFile(t)}
 
 			_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), in)
 
@@ -2355,9 +2364,9 @@ type cancelledFirst struct {
 	cancel context.CancelFunc
 }
 
-func (c cancelledFirst) Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error) {
+func (c cancelledFirst) StreamFile(ctx context.Context, cmd runner.Command, out runner.FileOutput) (runner.Ending, error) {
 	c.cancel()
-	return c.Fake.Stream(ctx, cmd, out)
+	return c.Fake.StreamFile(ctx, cmd, out)
 }
 
 // cancelling is a runner whose context ends as its run does, before it
@@ -2367,8 +2376,8 @@ type cancelling struct {
 	cancel context.CancelFunc
 }
 
-func (c cancelling) Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error) {
-	ending, err := c.Fake.Stream(ctx, cmd, out)
+func (c cancelling) StreamFile(ctx context.Context, cmd runner.Command, out runner.FileOutput) (runner.Ending, error) {
+	ending, err := c.Fake.StreamFile(ctx, cmd, out)
 	c.cancel()
 	return ending, err
 }
@@ -2383,7 +2392,7 @@ func TestRunWhoseContextEndsIsSignalled(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		fake := runnertest.New()
-		in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir()}
+		in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), LogFile: logFile(t)}
 
 		got, err := terragrunt.Client{Runner: fake}.Plan(ctx, in)
 
@@ -2395,7 +2404,7 @@ func TestRunWhoseContextEndsIsSignalled(t *testing.T) {
 	t.Run("as the runner would start it", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		fake := runnertest.New()
-		in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir()}
+		in := terragrunt.PlanInput{Root: sampleRoot, Units: production(t), Dir: t.TempDir(), LogFile: logFile(t)}
 
 		got, err := terragrunt.Client{Runner: cancelledFirst{fake, cancel}}.Plan(ctx, in)
 
@@ -2470,7 +2479,7 @@ func TestRunWhoseFolderCantBeMadeIsOfKindState(t *testing.T) {
 	fake := runnertest.New()
 
 	_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), terragrunt.PlanInput{
-		Root: sampleRoot, Units: production(t), Dir: filepath.Join(blocked, "run")})
+		Root: sampleRoot, Units: production(t), Dir: filepath.Join(blocked, "run"), LogFile: logFile(t)})
 
 	if _, ok := errors.AsType[*terragrunt.FolderError](err); !ok || len(fake.Ran()) != 0 {
 		t.Errorf("Plan() in a folder under a file = %v, ran %v, want a FolderError, nothing run", err, fake.Ran())
@@ -2485,7 +2494,7 @@ func TestPlanRefusesAFolderThatIsntAnAbsolutePath(t *testing.T) {
 	fake := runnertest.New()
 
 	_, err := terragrunt.Client{Runner: fake}.Plan(t.Context(), terragrunt.PlanInput{
-		Root: sampleRoot, Units: production(t), Dir: "run"})
+		Root: sampleRoot, Units: production(t), Dir: "run", LogFile: logFile(t)})
 
 	if _, ok := errors.AsType[*terragrunt.FolderError](err); !ok || len(fake.Ran()) != 0 {
 		t.Errorf("Plan() in run = %v, ran %v, want a FolderError, nothing run", err, fake.Ran())
@@ -2493,8 +2502,8 @@ func TestPlanRefusesAFolderThatIsntAnAbsolutePath(t *testing.T) {
 	wantKind(t, err, errkind.KindState)
 }
 
-// The runner hands the log over as the pipe gives it, a line in pieces
-// and the last line with no newline. Hand-made lines.
+// The runner hands the log over as it reads it, a line in pieces and the
+// last line with no newline. Hand-made lines.
 func TestRunReadsALineWrittenInPieces(t *testing.T) {
 	a := mustPath(t, "acme-prod/a")
 	line := `{"level":"stdout", "working-dir":"` + sampleRoot + `/acme-prod/a", "tf-command-args":["plan"], "msg":"No changes."}`

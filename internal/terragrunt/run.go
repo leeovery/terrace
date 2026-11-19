@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -38,18 +37,21 @@ type RunInput struct {
 	// user alone: its report, and a plan's saved plans under Dir/plans.
 	Dir string
 	// Events gets each event of the log as Terragrunt writes it; nil
-	// drops them. It's called on the goroutine os/exec copies the run's
-	// output on, and must not block: the run waits on it.
+	// drops them. It's called on the goroutine the run's output is read
+	// on, and must not block: what follows in the log waits on it.
 	Events func(Event)
-	// Log gets the log's bytes as Terragrunt writes them; nil drops them.
-	// It's written on the same goroutine as Events, and as Events must
-	// not block. An error it gives is the Outcome's LogErr.
-	Log io.Writer
+	// LogFile is the run's raw log, a regular file open to append, as a
+	// run's record opens it (spec 10.2.4). A plan and an apply need it:
+	// Terragrunt writes its output there, which is read as the file
+	// grows, so the log holds its bytes as written. The checks before a
+	// run, which change nothing, read Terragrunt through a pipe, and write
+	// nothing here.
+	LogFile *os.File
 	// OnStart, where it's set, gets Terragrunt's process ids as soon as it
 	// starts, before it runs a unit: the group to end should terrace die
 	// before the run does, which Terragrunt outlives. It may be called
-	// alongside Events and Log, and must not block: the run is already
-	// going, and ending ctx doesn't wait on it.
+	// alongside Events, and must not block: the run is already going, and
+	// ending ctx doesn't wait on it.
 	OnStart func(runner.Started)
 }
 
@@ -107,9 +109,6 @@ type Outcome struct {
 	// Left reports whether Terragrunt left processes running once it had
 	// exited, which were ended.
 	Left bool
-	// LogErr is the first error the run's Log gave: the log is short of
-	// what Terragrunt wrote, though the run went on whole.
-	LogErr error
 	// Said is what Terragrunt's own error lines said of the run as a
 	// whole, in its words, whatever the run's error: its failure of the
 	// run, which may say why a unit failed where nothing else does.
@@ -131,6 +130,9 @@ func SavedPlanOf(planDir string, u unit.Path) SavedPlan {
 
 // ErrNothingToRun is returned, wrapped, for a run given no units.
 var ErrNothingToRun = errors.New("a run of no units")
+
+// ErrNoLogFile is returned for a plan or an apply given no LogFile.
+var ErrNoLogFile = errors.New("a plan or an apply with no log file")
 
 // ErrNotAVerbToApply is returned, wrapped, for an apply of a verb other
 // than apply or destroy.
@@ -193,10 +195,10 @@ func (e *PlanArgsError) Kind() errkind.Kind { return errkind.KindConfig }
 // each of a unit whose plan succeeded: any other a unit's run left, such
 // as one whose error was ignored after its plan was saved, is gone, so
 // nothing applies it. A destroy's plan narrowed by its Args is a
-// *NarrowedDestroyError, and a plan whose Args change what terrace reads
-// of it a *PlanArgsError, before anything runs. A unit that fails is in
-// the Outcome's results; the error is for a run that couldn't be read, or
-// that was signalled.
+// *NarrowedDestroyError, a plan whose Args change what terrace reads of it
+// a *PlanArgsError, and one given no LogFile ErrNoLogFile, before anything
+// runs. A unit that fails is in the Outcome's results; the error is for a
+// run that couldn't be read, or that was signalled.
 func (c Client) Plan(ctx context.Context, in PlanInput) (Outcome, error) {
 	if narrowing := Narrowing(in.Args); in.Destroy && len(narrowing) > 0 {
 		return Outcome{}, &NarrowedDestroyError{Args: narrowing}
@@ -206,6 +208,9 @@ func (c Client) Plan(ctx context.Context, in PlanInput) (Outcome, error) {
 	}
 	if len(in.Units) == 0 {
 		return Outcome{}, ErrNothingToRun
+	}
+	if in.LogFile == nil {
+		return Outcome{}, ErrNoLogFile
 	}
 	if !filepath.IsAbs(in.Dir) {
 		return Outcome{}, fmt.Errorf("clear the plan's folder: %w", &FolderError{Err: fmt.Errorf("%q isn't an absolute path", in.Dir)})
@@ -222,6 +227,7 @@ func (c Client) Plan(ctx context.Context, in PlanInput) (Outcome, error) {
 		Flags: []string{"--out-dir", planDir, "--json-out-dir", planDir},
 		Tool:  slices.Concat(tool, in.Args),
 		Down:  in.Destroy,
+		Log:   in.LogFile,
 	})
 	o.PlanDir = planDir
 	o.Plans = savedPlans(planDir, o.Results)
@@ -287,10 +293,10 @@ func flagOf(arg string) (name string, hasValue, ok bool) {
 // folder of them, else in.Verb with no plan phase. A destroy is never
 // from saved plans, since Terragrunt applies those dependencies first,
 // the wrong way round for a destroy; its own destroy runs dependents first
-// (decision 49). A unit with no reviewed plan in in.Plans is an
-// *UnreviewedError, before anything runs. A unit that fails is in the
-// Outcome's results; the error is for a run that couldn't be read, or
-// that was signalled.
+// (decision 49). An apply given no LogFile is ErrNoLogFile, and a unit
+// with no reviewed plan in in.Plans an *UnreviewedError, before anything
+// runs. A unit that fails is in the Outcome's results; the error is for a
+// run that couldn't be read, or that was signalled.
 //
 // Ending ctx interrupts Terragrunt as Ctrl-C at its terminal would, which
 // it passes on to the OpenTofu or Terraform it runs, each unit's call
@@ -299,13 +305,16 @@ func (c Client) Apply(ctx context.Context, in ApplyInput) (Outcome, error) {
 	if in.Verb != config.VerbApply && in.Verb != config.VerbDestroy {
 		return Outcome{}, fmt.Errorf("apply %q: %w", in.Verb, ErrNotAVerbToApply)
 	}
+	if in.LogFile == nil {
+		return Outcome{}, ErrNoLogFile
+	}
 	if err := in.reviewed(); err != nil {
 		return Outcome{}, err
 	}
 	if in.Plans == "" || in.Verb == config.VerbDestroy {
-		return c.stream(ctx, in.RunInput, runArgs{Tool: []string{string(in.Verb)}, Down: in.Verb == config.VerbDestroy})
+		return c.stream(ctx, in.RunInput, runArgs{Tool: []string{string(in.Verb)}, Down: in.Verb == config.VerbDestroy, Log: in.LogFile})
 	}
-	return c.stream(ctx, in.RunInput, runArgs{Flags: []string{"--out-dir", in.Plans}, Tool: []string{"apply"}})
+	return c.stream(ctx, in.RunInput, runArgs{Flags: []string{"--out-dir", in.Plans}, Tool: []string{"apply"}, Log: in.LogFile})
 }
 
 // reviewed refuses in's units where in.Plans names a reviewed plan's
@@ -334,14 +343,23 @@ func (in ApplyInput) reviewed() error {
 	return nil
 }
 
-// runArgs are what a run adds to every run's arguments: its own flags, and
-// the command and arguments it passes to OpenTofu or Terraform.
+// runArgs are what each kind of run adds to every run: its own flags, the
+// command and arguments it passes to OpenTofu or Terraform, the order it
+// takes units in, and the file its output goes through.
 type runArgs struct {
 	Flags []string
 	Tool  []string
 	// Down reports whether Terragrunt runs a unit's dependents before it,
 	// as it does a destroy and a destroy's plan.
 	Down bool
+	// Log is the file Terragrunt writes its output to, read as it grows: a
+	// plan's or an apply's log. A file never loses its reader, as a pipe
+	// does when terrace dies, so Terragrunt and the OpenTofu it runs, whose
+	// output goes through Terragrunt, run on whatever happens to terrace,
+	// where through a pipe each would die at its next line, OpenTofu
+	// mid-apply, its state's lock held. Nil reads the output through a
+	// pipe, as the tools' version check does, which changes nothing.
+	Log *os.File
 }
 
 // command is the OpenTofu or Terraform command the run runs in each unit.
@@ -394,14 +412,14 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 		return Outcome{}, err
 	}
 	env := CleanEnvironment(c.Environ, in.Profile)
-	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events, in.Log)
+	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events)
 	cmd := runner.Command{Dir: in.Root, Env: env.Vars, Name: binary, Args: args}
-	ending, runErr := c.Runner.Stream(ctx, cmd, runner.Output{Stdout: l, Stderr: l, OnStart: in.OnStart})
+	ending, runErr := c.output(ctx, cmd, extra.Log, l, in.OnStart)
 	l.flush()
 	// A context that ends once Terragrunt has exited by itself changes
 	// nothing it did, so the runner's word alone says it was signalled.
 	signalled := ending.Signalled() || errors.Is(runErr, runner.ErrNotStarted) && errors.Is(runErr, ctx.Err())
-	o := Outcome{Removed: env.Removed, Signalled: signalled, Left: len(ending.Left) > 0, LogErr: l.logErr, Said: strings.Join(l.failures, "\n")}
+	o := Outcome{Removed: env.Removed, Signalled: signalled, Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n")}
 	results, readErr := readReportFile(report, in.Root, in.Units)
 	end := Ended{Dir: in.Root, Args: args, Said: l.said(), RunErr: runErr, Crashed: l.crash.Crashed(readErr)}
 	switch {
@@ -421,6 +439,15 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 		runErr = errors.Join(err, runErr)
 	}
 	return o, fmt.Errorf("terragrunt run in %s: %w", in.Root, errors.Join(runErr, readErr))
+}
+
+// output runs cmd, handing Terragrunt's output to l as it's written:
+// through log where there's one, else through a pipe.
+func (c Client) output(ctx context.Context, cmd runner.Command, log *os.File, l *logCollector, onStart func(runner.Started)) (runner.Ending, error) {
+	if log == nil {
+		return c.Runner.Stream(ctx, cmd, runner.Output{Stdout: l, Stderr: l, OnStart: onStart})
+	}
+	return c.Runner.StreamFile(ctx, cmd, runner.FileOutput{File: log, Out: l, OnStart: onStart})
 }
 
 // ErrUnreportedFailure is returned, wrapped, for a run Terragrunt failed
@@ -674,19 +701,15 @@ func paths(units []Unit) []unit.Path {
 	return out
 }
 
-// logCollector takes a run's output as the runner writes it: it hands the
-// bytes to log, each line's events to events, and keeps what the results
-// need of them. Both streams come through it in one pipe, so one goroutine
-// at a time writes to it.
+// logCollector takes a run's output as the runner writes it: it hands each
+// line's events to events, and keeps what the results need of them. Both
+// streams come through it as one, from a pipe or the run's log, so one
+// goroutine at a time writes to it.
 type logCollector struct {
 	reader logReader
 	// command is the OpenTofu or Terraform command the run runs.
 	command string
 	events  func(Event)
-	log     io.Writer
-	// logErr is the first error log gave; the run's output is never held
-	// up for it.
-	logErr  error
 	partial []byte
 	// diag is each unit's diagnostic as written: OpenTofu's stderr, which
 	// Terragrunt logs in pieces that needn't end a line, and Terragrunt's
@@ -751,12 +774,11 @@ func saysInterrupted(said string) bool {
 		slices.ContainsFunc(interruptWords, func(s string) bool { return strings.Contains(said, s) })
 }
 
-func newLogCollector(r logReader, command string, events func(Event), log io.Writer) *logCollector {
+func newLogCollector(r logReader, command string, events func(Event)) *logCollector {
 	return &logCollector{
 		reader:      r,
 		command:     command,
 		events:      events,
-		log:         log,
 		diag:        map[unit.Path]*strings.Builder{},
 		tool:        map[unit.Path]*strings.Builder{},
 		ran:         map[unit.Path]bool{},
@@ -766,13 +788,8 @@ func newLogCollector(r logReader, command string, events func(Event), log io.Wri
 	}
 }
 
-// Write takes p, never refusing it, so the run is never held up.
+// Write takes p, never refusing it, so the run's output is read whole.
 func (l *logCollector) Write(p []byte) (int, error) {
-	if l.log != nil && l.logErr == nil {
-		if _, err := l.log.Write(p); err != nil {
-			l.logErr = fmt.Errorf("write the run's log: %w", err)
-		}
-	}
 	l.partial = append(l.partial, p...)
 	for {
 		i := bytes.IndexByte(l.partial, '\n')

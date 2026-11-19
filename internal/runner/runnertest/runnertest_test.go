@@ -57,6 +57,55 @@ func TestStreamHandsOverTheSeededIDsFirst(t *testing.T) {
 	}
 }
 
+// openLog is a file of the test's own holding held, open to append as a
+// run's log is.
+func openLog(t *testing.T, held string) *os.File {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "log")
+	if err := os.WriteFile(path, []byte(held), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// Streamed through a file, the seeded output goes after what the file
+// held, and to the run's writer as the real runner reads it from there.
+func TestStreamFileAppendsTheSeededOutputToTheFileAndHandsItOver(t *testing.T) {
+	log := openLog(t, "earlier\n")
+	fake := runnertest.New()
+	fake.SeedStream("/srv/infra", "terragrunt run", runnertest.Streamed{Stdout: []byte("out\n"), Stderr: []byte("err\n")})
+	var out bytes.Buffer
+	cmd := runner.Command{Dir: "/srv/infra", Name: "terragrunt", Args: []string{"run"}}
+
+	_, err := fake.StreamFile(t.Context(), cmd, runner.FileOutput{File: log, Out: &out})
+
+	if got, readErr := os.ReadFile(log.Name()); err != nil || readErr != nil || string(got) != "earlier\nout\nerr\n" {
+		t.Errorf("StreamFile(%s) left the file %q, %v, %v, want the seeded stdout then stderr after what it held", cmd, got, err, readErr)
+	}
+	if got := out.String(); got != "out\nerr\n" {
+		t.Errorf("StreamFile(%s) handed over %q, want the seeded stdout then stderr", cmd, got)
+	}
+}
+
+// A run given no file to write to never starts, as the real runner's
+// doesn't.
+func TestStreamFileRefusesARunGivenNoFile(t *testing.T) {
+	fake := runnertest.New()
+	fake.SeedStream("/srv/infra", "terragrunt run", runnertest.Streamed{})
+	cmd := runner.Command{Dir: "/srv/infra", Name: "terragrunt", Args: []string{"run"}}
+
+	_, err := fake.StreamFile(t.Context(), cmd, runner.FileOutput{})
+
+	if !errors.Is(err, runner.ErrNotStarted) || len(fake.Ran()) != 0 {
+		t.Errorf("StreamFile(%s) given no file = %v after running %d, want ErrNotStarted, nothing run", cmd, err, len(fake.Ran()))
+	}
+}
+
 func TestStreamRefusesAnUnseededCommand(t *testing.T) {
 	cmd := runner.Command{Dir: "/srv/infra", Name: "terragrunt", Args: []string{"find"}}
 
@@ -73,12 +122,17 @@ func TestARunOfAnEndedContextReturnsItsError(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	cmd := runner.Command{Name: "terragrunt", Args: []string{"run"}}
+	log := openLog(t, "")
 	tests := []struct {
 		name string
 		run  func(*runnertest.Fake) error
 	}{
 		{"whole", func(f *runnertest.Fake) error { _, err := f.Run(ctx, cmd); return err }},
 		{"streamed", func(f *runnertest.Fake) error { _, err := f.Stream(ctx, cmd, runner.Output{}); return err }},
+		{"streamed through a file", func(f *runnertest.Fake) error {
+			_, err := f.StreamFile(ctx, cmd, runner.FileOutput{File: log})
+			return err
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
