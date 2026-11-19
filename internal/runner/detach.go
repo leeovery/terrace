@@ -41,8 +41,8 @@ func (x Exec) Detach(ctx context.Context, d Detached) (Started, error) {
 	if cmd.Dir == "" || d.Stderr == nil {
 		return Started{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, ErrIncompleteDetach)
 	}
-	if err := ctx.Err(); err != nil {
-		return Started{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, err)
+	if err := startable(ctx, cmd); err != nil {
+		return Started{}, err
 	}
 	c := exec.Command(cmd.Name, cmd.Args...) //nolint:noctx // the process outlives ctx, which only refuses a start
 	c.Dir = cmd.Dir

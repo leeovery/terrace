@@ -37,6 +37,28 @@ func readSample(t *testing.T, name string, runDir ...string) []byte {
 	return b
 }
 
+// logFile is a run's log in a folder of the test's own, open to append as
+// a run's record opens it.
+func logFile(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(t.TempDir(), "log"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// logged is what log, a file of the test's own, holds.
+func logged(t *testing.T, log *os.File) []byte {
+	t.Helper()
+	b, err := os.ReadFile(log.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func mustPath(t *testing.T, s string) unit.Path {
 	t.Helper()
 	p, err := unit.ParsePath(s)

@@ -255,12 +255,14 @@ func TestARunOfAnEndedContextNeverStarts(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	cmd := Command{Name: "terrace-no-such-binary"}
+	log := newFollowed(t, "").child
 	tests := []struct {
 		name string
 		run  func() error
 	}{
 		{"whole", func() error { _, err := Exec{}.Run(ctx, cmd); return err }},
 		{"streamed", func() error { _, err := Exec{}.Stream(ctx, cmd, Output{}); return err }},
+		{"streamed through a file", func() error { _, err := Exec{}.StreamFile(ctx, cmd, FileOutput{File: log}); return err }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

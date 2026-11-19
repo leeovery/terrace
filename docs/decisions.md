@@ -1015,3 +1015,33 @@ Terragrunt's down-run report is parked for Lee to report upstream.
 **Why.** A complete answer would mean re-deriving IAM's policy evaluation. The check only informs and never blocks a run (5.7.5). The delete sign-in, whose credentials only the person can obtain, is what guards deletes.
 
 **Considered.** The bound itself, which met new cases every round without ever closing.
+
+
+---
+
+## 58. Terragrunt writes a run's output to the run's own log, so it outlives terrace
+
+**Date:** 2026-11-19 · **Status:** Claude's call. Spec 4.1.9 leaves the mechanism to the builder.
+
+**Context.** A run's process read Terragrunt's output through a pipe. A review of the engine reproduced, with the real tools, what follows when that process dies, by a crash or a kill:
+1. Terragrunt dies of SIGPIPE at its next line.
+2. Then OpenTofu dies, mid-apply, leaving its state lock held and a resource half made, which decisions 39 and 52 exist to avoid.
+
+Ignoring the signal doesn't help: Go programs die of it on a broken stdout whatever the parent set.
+
+**Decision.**
+- **Plan and apply, destroy included:** Terragrunt writes its stdout and stderr to the run's log file, opened to append. terrace reads that file as it grows, through a kqueue watch with a short timeout, and the reading is the same as before.
+- **Everything else** stays on pipes: discovery, validate, the version calls and render are short, run before a run exists, and change nothing.
+- **If terrace dies,** Terragrunt and OpenTofu run on to their end. The run's crash close holds its units while Terragrunt's group lives (4.6.6), and closes it failed once the group has gone.
+- **A follow that fails** never reads as a clean end: its units read unknown.
+
+**Why.** A file never loses its reader, so nothing terrace does, or fails to do, can stop OpenTofu mid-change.
+
+**Considered.**
+- Ignoring SIGPIPE in the child, which Go's runtime undoes.
+- A relay process between terrace and Terragrunt: one more process to lose.
+
+**Costs.**
+- A line reaches terrace a few milliseconds later than through a pipe.
+- If the log can't be written (a full disk), its lines are lost to the reading as well as to the log.
+- A hook's daemon that leaves Terragrunt's group but keeps the file writes outside what's read.
