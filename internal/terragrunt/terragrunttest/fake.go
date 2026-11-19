@@ -42,6 +42,9 @@ type Run struct {
 	// WindDown is how long a held run takes to exit once its context ends,
 	// as Terragrunt waits before it passes an interrupt on to OpenTofu.
 	WindDown time.Duration
+	// Interrupted are streamed as Events are, as a held run's context ends,
+	// before it winds down: what OpenTofu says as the interrupt reaches it.
+	Interrupted []terragrunt.Event
 	// Results are the units' results the run reports, of any status, as
 	// unknown or cancelled for an interrupted run's, their Diagnostic,
 	// MockFrom, MockOutside and Stale read from Events. A unit of the run
@@ -455,26 +458,22 @@ func (r Run) within(units []terragrunt.Unit) error {
 	return nil
 }
 
-// run hands in's OnStart r's ids, streams r's events into in, each text a
-// line of its log, holds where r says, and ends as r does, or signalled
-// where ctx has ended once its events are streamed or it's held, winding
-// down first as r says, with ctx's error beside r's, as of a log read
-// short. Its results are command's, the units Exclude leaves out of it
-// reported excluded.
+// run hands in's OnStart r's ids, streams r's events into in, holds where
+// r says, and ends as r does, or signalled where ctx has ended once its
+// events are streamed or it's held, streaming what it says as it's
+// interrupted and winding down first as r says, with ctx's error beside
+// r's, as of a log read short. Its results are command's, the units
+// Exclude leaves out of it reported excluded.
 func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, r Run) (terragrunt.Outcome, error) {
 	if in.OnStart != nil {
 		in.OnStart(r.Started)
 	}
-	for _, e := range r.Events {
-		_, _ = io.WriteString(in.LogFile, e.Text+"\n") // Terragrunt's own write, whose failure terrace never hears of
-		if in.Events != nil {
-			in.Events(e)
-		}
-	}
+	stream(in, r.Events)
 	if r.Hold != nil {
 		select {
 		case <-r.Hold:
 		case <-ctx.Done():
+			stream(in, r.Interrupted)
 			time.Sleep(r.WindDown)
 		}
 	}
@@ -502,6 +501,17 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		return o, fmt.Errorf("%s: %w", command, errors.Join(ctx.Err(), r.Err))
 	}
 	return o, ended.Failure(results, unreported)
+}
+
+// stream streams events into in, each text first written as a line of its
+// log.
+func stream(in terragrunt.RunInput, events []terragrunt.Event) {
+	for _, e := range events {
+		_, _ = io.WriteString(in.LogFile, e.Text+"\n") // Terragrunt's own write, whose failure terrace never hears of
+		if in.Events != nil {
+			in.Events(e)
+		}
+	}
 }
 
 // withRunWords gives each failed unit of results with no words of its own

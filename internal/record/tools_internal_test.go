@@ -75,13 +75,8 @@ func group(t *testing.T, attr *syscall.SysProcAttr) int {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	pgid := cmd.Process.Pid
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait() // it was killed; its exit status says so
-		killGroup(t, pgid)
-	})
-	return pgid
+	t.Cleanup(func() { killGroup(t, cmd) })
+	return cmd.Process.Pid
 }
 
 // sessionLeader is a group leading a session of its own, as Terragrunt's
@@ -107,28 +102,34 @@ func leaderGone(t *testing.T) int {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	pgid := cmd.Process.Pid
-	t.Cleanup(func() { killGroup(t, pgid) })
-	return pgid
+	t.Cleanup(func() { killGroup(t, cmd) })
+	return cmd.Process.Pid
 }
 
-// killGroup kills pgid's processes and returns once the group is gone. macOS
-// refuses to signal a group whose processes are all exiting or yet to be
-// reaped, with EPERM, so a refusal is tried again.
-func killGroup(t *testing.T, pgid int) {
+// killGroup kills every process of cmd's group, its leader reaped
+// alongside, and returns once the group is gone. macOS refuses to signal a
+// group whose processes are all exiting, mid-exec, or yet to be reaped,
+// with EPERM, so a refusal is tried again. tools_test.go has its twin, in
+// a package of its own.
+func killGroup(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
+	pgid := cmd.Process.Pid
+	reaped := make(chan struct{})
+	go func() {
+		defer close(reaped)
+		_ = cmd.Wait() // it was killed, or had exited; its exit status says so
+	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		err := syscall.Kill(-pgid, syscall.SIGKILL)
 		switch {
 		case errors.Is(err, syscall.ESRCH):
+			<-reaped
 			return
 		case err != nil && !errors.Is(err, syscall.EPERM):
-			t.Error(err)
-			return
+			t.Fatal(err)
 		case time.Now().After(deadline):
-			t.Errorf("group %d outlived its kill: %v", pgid, err)
-			return
+			t.Fatalf("process group %d outlived its kill: %v", pgid, err)
 		}
 		time.Sleep(time.Millisecond)
 	}

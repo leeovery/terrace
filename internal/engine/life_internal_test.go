@@ -97,10 +97,11 @@ func TestARecordedCloseTakesTheEndAnotherProcessGaveTheRun(t *testing.T) {
 // 4.6.6: a run whose process stops once the run has handed an apply to
 // Terragrunt writes its close on the context that outlives its own,
 // waiting a moment for a record another process holds, failed, and gives
-// its cause beside it. Where the stop cut the run short, the close says
-// what the run was doing; where the run failed by itself and the stop came
-// after, it says nothing of one. Before any apply, it writes none, leaving
-// the run for the record to close.
+// its cause beside it. Where the stop cut the run short, as its cause
+// being the stop's says though nothing marked it, the close says what the
+// run was doing; where the run failed by itself and the stop came after,
+// it says nothing of one. Before any apply, it writes none, leaving the
+// run for the record to close.
 func TestAStoppingRunsCloseOutlivesItsContext(t *testing.T) {
 	failedByItself := errors.New("write the record: no space left on device")
 	tests := []struct {
@@ -113,6 +114,7 @@ func TestAStoppingRunsCloseOutlivesItsContext(t *testing.T) {
 		stoppedWhile seam.State
 	}{
 		{"cut short once an apply has been handed to Terragrunt", true, true, context.Canceled, true, seam.StatePlanning},
+		{"its cause the stop's, though nothing marked it cut short", true, false, fmt.Errorf("check the account guard: %w", context.Canceled), true, seam.StatePlanning},
 		{"failed by itself before a stop that cut nothing short", true, false, failedByItself, true, ""},
 		{"before any apply", false, true, context.Canceled, false, ""},
 	}
@@ -126,7 +128,7 @@ func TestAStoppingRunsCloseOutlivesItsContext(t *testing.T) {
 				}
 				l := &life{run: run, st: st, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}, applyStarted: tt.applyStarted, stopped: tt.stopped}
 				ctx, stop := context.WithCancel(t.Context())
-				out, g := outlive(ctx)
+				out, _, g := outlive(ctx)
 				defer g.release()
 				stop()
 				held, let := holdRecord(t, run), make(chan struct{})
@@ -182,7 +184,7 @@ func TestOutliveOutlivesItsContextByOneGraceFromTheLaterOfItsEndAndTerragruntsEx
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, stop := context.WithCancel(context.WithValue(t.Context(), outliving{}, "kept"))
-				out, g := outlive(ctx)
+				out, _, g := outlive(ctx)
 				defer g.release()
 				tt.before(g)
 
@@ -203,12 +205,12 @@ func TestOutliveOutlivesItsContextByOneGraceFromTheLaterOfItsEndAndTerragruntsEx
 	}
 }
 
-// The context a stopping run writes on ends as its grace is released, and
-// no grace begins after that.
+// The contexts a stopping run writes on end as its grace is released, and
+// nothing of the grace begins after that.
 func TestOutliveEndsAsItsGraceIsReleased(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
-		out, g := outlive(ctx)
+		out, lines, g := outlive(ctx)
 
 		g.release()
 		g.stopped()
@@ -216,11 +218,41 @@ func TestOutliveEndsAsItsGraceIsReleased(t *testing.T) {
 		synctest.Wait()
 
 		g.mu.Lock()
-		begun := g.timer != nil
+		begun := g.timer != nil || g.linesEnd != nil || g.limit != nil
 		g.mu.Unlock()
-		if out.Err() == nil || begun {
-			t.Errorf("out ended %v once released, a grace begun after: %t; want it ended, none begun", out.Err(), begun)
+		if out.Err() == nil || lines.Err() == nil || begun {
+			t.Errorf("out ended %v, lines %v, once released, a grace begun after: %t; want both ended, none begun", out.Err(), lines.Err(), begun)
 		}
+	})
+}
+
+// Terragrunt hands over its every line before it exits, so the context its
+// lines are written on ends 5s after the run's context, Terragrunt running
+// or not, and the one a stopping run writes on ends by its limit, the
+// runner's grace and 10s after the run's context, however long Terragrunt
+// runs.
+func TestOutliveEndsItsLinesAfterOneGraceAndItselfByItsLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		out, lines, g := outlive(ctx)
+		defer g.release()
+		g.terragrunt(true)
+		began := time.Now()
+		stop()
+		endsAt := func(name string, c context.Context, d time.Duration) {
+			t.Helper()
+			time.Sleep(time.Until(began.Add(d)) - time.Nanosecond)
+			synctest.Wait()
+			alive := c.Err() == nil
+			time.Sleep(time.Nanosecond)
+			synctest.Wait()
+			if !alive || c.Err() == nil {
+				t.Errorf("%s alive %t just before %v after the stop, ended %v at it; want alive, then ended", name, alive, d, c.Err())
+			}
+		}
+
+		endsAt("lines", lines, 5*time.Second)
+		endsAt("out", out, runner.Grace+10*time.Second)
 	})
 }
 
@@ -421,26 +453,41 @@ func startedRun(t *testing.T) *record.Run {
 	return run
 }
 
+// interruptedShortError is both an interrupt's error and a log read short,
+// and wraps neither, so neither can be told apart.
+type interruptedShortError struct{}
+
+func (interruptedShortError) Error() string { return "interrupted, its log read short" }
+
+func (interruptedShortError) Is(target error) bool {
+	return target == context.Canceled || target == runner.ErrFollowFailed
+}
+
 // An interrupted Terragrunt's error is Run's only for what it says beyond
 // the interrupt: its log read short, or its report unreadable, those
 // branches alone, however deep the interrupt's own error, its context's
-// end, is joined to them. The interrupt alone says nothing the run's end
-// doesn't.
+// end, is joined to them, led by the words of what wraps them, where those
+// lead what they wrap. The interrupt alone says nothing the run's end
+// doesn't, nor does what can't be told apart from it.
 func TestBeyondInterruptKeepsWhatTheInterruptDoesntSay(t *testing.T) {
 	short := fmt.Errorf("%w: read the output: %w", runner.ErrFollowFailed, io.ErrUnexpectedEOF)
 	unreadable := fmt.Errorf("read terragrunt's report: %w", &terragrunt.FolderError{Err: fs.ErrPermission})
 	ran := func(errs ...error) error { return fmt.Errorf("terragrunt run in /acme: %w", errors.Join(errs...)) }
+	const in = "terragrunt run in /acme: "
 	tests := []struct {
 		name string
 		err  error
-		// kept are what Run must give of it.
+		// kept are what Run must give of it, and said its words.
 		kept []error
+		said string
 	}{
-		{"the interrupt alone", ran(context.Canceled), nil},
-		{"its log read short", ran(context.Canceled, short), []error{short}},
-		{"its report unreadable", ran(context.Canceled, unreadable), []error{unreadable}},
-		{"both, the interrupt joined deeper", ran(errors.Join(context.Canceled, short), unreadable), []error{short, unreadable}},
-		{"its log read short, its context past its deadline", ran(context.DeadlineExceeded, short), []error{short}},
+		{"the interrupt alone", ran(context.Canceled), nil, ""},
+		{"its log read short", ran(context.Canceled, short), []error{short}, in + short.Error()},
+		{"its report unreadable", ran(context.Canceled, unreadable), []error{unreadable}, in + unreadable.Error()},
+		{"both, the interrupt joined deeper", ran(errors.Join(context.Canceled, short), unreadable), []error{short, unreadable}, in + short.Error() + "\n" + unreadable.Error()},
+		{"its log read short, its context past its deadline", ran(context.DeadlineExceeded, short), []error{short}, in + short.Error()},
+		{"wrapped in words that follow it", fmt.Errorf("%w, as terragrunt ran in /acme", errors.Join(context.Canceled, short)), []error{short}, short.Error()},
+		{"the interrupt and its log read short, one error wrapping nothing", interruptedShortError{}, nil, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -448,6 +495,9 @@ func TestBeyondInterruptKeepsWhatTheInterruptDoesntSay(t *testing.T) {
 
 			if (got != nil) != (len(tt.kept) > 0) || errors.Is(got, context.Canceled) || errors.Is(got, context.DeadlineExceeded) {
 				t.Errorf("beyondInterrupt(%v) = %v, want %v alone", tt.err, got, tt.kept)
+			}
+			if got != nil && got.Error() != tt.said {
+				t.Errorf("beyondInterrupt(%v) says %q, want %q", tt.err, got, tt.said)
 			}
 			for _, k := range tt.kept {
 				if !errors.Is(got, k) {

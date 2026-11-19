@@ -51,8 +51,8 @@ type round struct {
 // interrupted for its process group, as the record's error kept says.
 // Where ctx has ended, the run's process is stopping, and the round goes
 // no further: no summary, no question. Its plans are as old as its start,
-// which their expiry runs from.
-func (l *life) planRound(ctx, out context.Context, r *round) (seam.State, error) {
+// which their expiry runs from. Terragrunt's lines are written on lines.
+func (l *life) planRound(ctx, lines context.Context, r *round) (seam.State, error) {
 	dir, err := l.run.RoundDir(r.n)
 	if err != nil {
 		return "", err
@@ -60,7 +60,7 @@ func (l *life) planRound(ctx, out context.Context, r *round) (seam.State, error)
 	r.dir, r.plannedAt = dir, l.e.now()
 	in := terragrunt.PlanInput{Destroy: l.st.Verb == config.VerbDestroy, Args: l.spec.Policy.PlanArgs}
 	c := call{phase: seam.PhasePlan, round: r.n, units: r.units, dir: dir, profile: l.spec.Policy.Profiles[config.PhasePlan]}
-	ran, err := l.terragrunt(ctx, out, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
+	ran, err := l.terragrunt(ctx, lines, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
 		in.RunInput = ri
 		return l.e.Terragrunt.Plan(ctx, in)
 	})

@@ -14,7 +14,7 @@ import (
 // applyFree applies or destroys every unit with no plan phase and no
 // question, in a tier that allows the verb: Terragrunt plans as it applies
 // (4.3.3).
-func (l *life) applyFree(ctx, out context.Context) (seam.State, error) {
+func (l *life) applyFree(ctx, out, lines context.Context) (seam.State, error) {
 	dir, err := l.run.RoundDir(1)
 	if err != nil {
 		return "", err
@@ -23,7 +23,7 @@ func (l *life) applyFree(ctx, out context.Context) (seam.State, error) {
 	if end, err := l.startApply(ctx, r); end != "" || err != nil {
 		return end, err
 	}
-	return l.applyRound(ctx, out, r, toldChanges{})
+	return l.applyRound(ctx, out, lines, r, toldChanges{})
 }
 
 // applyRound applies round r: exactly its saved plans, from the folder its
@@ -32,13 +32,14 @@ func (l *life) applyFree(ctx, out context.Context) (seam.State, error) {
 // with no plan phase. Terragrunt orders the units. The credentials it
 // applies with are recorded before Terragrunt starts (6.1.3, 6.2.1). Once
 // Terragrunt is started, all it writes is on out, however the run's
-// process stops: each unit's result and the round's finish. It is how the
-// run closes after it, or "" where units wait for the next round.
-func (l *life) applyRound(ctx, out context.Context, r *round, planned changes) (seam.State, error) {
+// process stops: each unit's result and the round's finish; its lines are
+// on lines. It is how the run closes after it, or "" where units wait for
+// the next round.
+func (l *life) applyRound(ctx, out, lines context.Context, r *round, planned changes) (seam.State, error) {
 	r.applyBegan = l.e.now()
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
 	c := call{phase: seam.PhaseApply, round: r.n, units: r.applies, dir: r.dir, profile: l.applyProfile()}
-	ran, err := l.terragrunt(ctx, out, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
+	ran, err := l.terragrunt(ctx, lines, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
 		l.keep(l.recordPhase(ri.Profile))
 		in.RunInput = ri
 		l.applyStarted = true

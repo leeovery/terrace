@@ -156,7 +156,8 @@ func TestAStalePlanIsPlannedAgainInTheNextRound(t *testing.T) {
 }
 
 // 4.5.7: a unit OpenTofu refused as stale, in a round that fails, reads not
-// reached in the next round, which the run's rounds count.
+// reached in the next round, which the run's rounds count, with no plan's
+// count, as that round never planned it.
 func TestAStaleUnitInAFailedRoundReadsARoundTheRunCounts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
@@ -174,7 +175,7 @@ func TestAStaleUnitInAFailedRoundReadsARoundTheRunCounts(t *testing.T) {
 
 		close := w.finish(done)
 
-		want := seam.Result{Unit: cache, Outcome: seam.OutcomeNotReached, Round: 2, Planned: 1, Unreached: seam.StateFailed}
+		want := seam.Result{Unit: cache, Outcome: seam.OutcomeNotReached, Round: 2, Unreached: seam.StateFailed}
 		if r := resultFor(t, close, cache); !reflect.DeepEqual(r, want) || close.Round != 1 || close.Rounds != 2 {
 			t.Errorf("the close of round %d of %d holds api/cache %+v, want round 1 of 2 holding %+v", close.Round, close.Rounds, r, want)
 		}
@@ -183,7 +184,9 @@ func TestAStaleUnitInAFailedRoundReadsARoundTheRunCounts(t *testing.T) {
 
 // A round that would plan again with nothing applied since ends the run:
 // data/etl read data/stream's mocks, and data/stream has nothing to apply,
-// so no round can clear them.
+// so no round can clear them. data/etl reads not reached in the round it
+// waited for, with no plan's count: its plan against mocks is none to
+// give.
 func TestARoundWithNothingAppliedEndsTheRunRatherThanLooping(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)})
@@ -197,8 +200,9 @@ func TestARoundWithNothingAppliedEndsTheRunRatherThanLooping(t *testing.T) {
 		if close.End != seam.StateFailed || len(w.tg.Planned()) != 1 || len(w.tg.Applied()) != 0 {
 			t.Errorf("the close = %s after %d plans and %d applies, want failed after one plan", close.End, len(w.tg.Planned()), len(w.tg.Applied()))
 		}
-		if r := resultFor(t, close, etl); r.Outcome != seam.OutcomeNotReached || r.Unreached != seam.StateFailed || r.Round != 2 {
-			t.Errorf("data/etl's result = %+v, want not reached in round 2, as the run failed", r)
+		want := seam.Result{Unit: etl, Outcome: seam.OutcomeNotReached, Round: 2, Unreached: seam.StateFailed}
+		if r := resultFor(t, close, etl); !reflect.DeepEqual(r, want) {
+			t.Errorf("data/etl's result = %+v, want %+v", r, want)
 		}
 		if len(events[seam.ApprovalWaiting](w)) != 0 {
 			t.Error("the run asked to apply nothing, want no question")
