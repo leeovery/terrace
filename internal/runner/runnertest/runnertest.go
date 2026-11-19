@@ -97,20 +97,41 @@ func (f *Fake) Stream(ctx context.Context, cmd runner.Command, out runner.Output
 
 // StreamFile runs cmd as Stream does, but for the seeded stdout and
 // stderr, which it appends to out.File and hands to out.Out, as the real
-// runner reads them from the file. A run given no file never starts
-// (runner.ErrNotStarted), as the real runner's doesn't.
+// runner reads them from the file. As the real runner's: a run given a
+// file it can't stream through never starts (runner.ErrUnfollowable and
+// runner.ErrNotStarted); a write to the file that fails is the child's,
+// which the run never hears of; and an out.Out that fails is handed no
+// more, its error a runner.ErrFollowFailed beside the seeded one, the
+// seeded ending kept.
 func (f *Fake) StreamFile(ctx context.Context, cmd runner.Command, out runner.FileOutput) (runner.Ending, error) {
 	if err := ctx.Err(); err != nil {
 		return runner.Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
 	}
-	if out.File == nil {
-		return runner.Ending{}, fmt.Errorf("%s: %w: no file to write to", cmd.Name, runner.ErrNotStarted)
+	if err := runner.Followable(out.File); err != nil {
+		return runner.Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
 	}
-	logged := io.Writer(out.File)
-	if out.Out != nil {
-		logged = io.MultiWriter(out.File, out.Out)
+	logged := &fileTee{file: out.File, out: out.Out}
+	ending, err := f.stream(cmd, out.OnStart, logged, logged)
+	return ending, errors.Join(err, logged.err)
+}
+
+// fileTee is a run's file and what reads it: each write goes to the file,
+// its failure the child's, and to out, until out fails, its first error
+// kept.
+type fileTee struct {
+	file *os.File
+	out  io.Writer
+	err  error
+}
+
+func (t *fileTee) Write(p []byte) (int, error) {
+	_, _ = t.file.Write(p) // the child's write, whose failure the run never hears of
+	if t.out != nil && t.err == nil {
+		if _, err := t.out.Write(p); err != nil {
+			t.err = fmt.Errorf("%w: hand over the output: %w", runner.ErrFollowFailed, err)
+		}
 	}
-	return f.stream(cmd, out.OnStart, logged, logged)
+	return len(p), nil
 }
 
 // stream records cmd, and runs it as seeded: it hands onStart the seeded

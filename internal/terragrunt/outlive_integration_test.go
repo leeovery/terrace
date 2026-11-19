@@ -87,8 +87,14 @@ func TestApplyRunsToItsEndOnceTerraceHasDied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Terragrunt's group %q: %v", group, err)
 	}
+	var ended bool
+	t.Cleanup(func() {
+		if !ended {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL) // a group the test gave up on, which holds its id while it's there
+		}
+	})
 
-	ended := eventually(2*time.Minute, func() bool { return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) })
+	ended = eventually(2*time.Minute, func() bool { return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) })
 
 	if !ended {
 		t.Fatalf("Terragrunt's group %d still running 2m after its parent died", pgid)

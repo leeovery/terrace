@@ -283,6 +283,55 @@ func TestStreamFileKeepsTheChildsOutputInItsFile(t *testing.T) {
 	}
 }
 
+// What a run leaves behind has its grace once terminated, and what it
+// writes then is the run's output too: the file is read to its end only
+// once what's left of the group has ended. The leftover has set its trap
+// before the run's leader exits, and says bye a while into its grace, so
+// only a read once the group has ended has it.
+func TestStreamFileReadsWhatALeftoverWritesInItsGrace(t *testing.T) {
+	trapped := filepath.Join(t.TempDir(), "trapped")
+	cmd := runner.Command{Name: "sh", Args: []string{"-c",
+		`sh -c 'trap "sleep 0.3; echo bye; exit 0" TERM; : > "$1"; while :; do sleep 0.01; done 2>/dev/null' sh "$1" & while [ ! -e "$1" ]; do sleep 0.01; done`,
+		"sh", trapped}}
+	var out bytes.Buffer
+
+	ending, err := runner.Exec{}.StreamFile(t.Context(), cmd, runner.FileOutput{File: openLog(t, filepath.Join(t.TempDir(), "log")), Out: &out})
+
+	if err != nil || out.String() != "bye\n" {
+		t.Errorf("StreamFile(%s) = %v, handing over %q, want nil and the leftover's bye", cmd, err, out.String())
+	}
+	if !slices.Equal(ending.Left, []syscall.Signal{syscall.SIGTERM}) {
+		t.Errorf("StreamFile(%s) ended what its leader left with %v, want a terminate alone", cmd, ending.Left)
+	}
+}
+
+// refusing refuses every write.
+type refusing struct{ err error }
+
+func (r refusing) Write([]byte) (int, error) { return 0, r.err }
+
+// A caller's writer that fails is handed no more, and the run's error says
+// so beside the child's exit status, never inside it, so a caller never
+// reads the run as one the child ended cleanly: the child runs on to its
+// end, writing the rest to its file.
+func TestStreamFileRunsOnPastAWriterThatFails(t *testing.T) {
+	dir := t.TempDir()
+	path, done := filepath.Join(dir, "log"), filepath.Join(dir, "done")
+	cmd := runner.Command{Name: "sh", Args: []string{"-c", `echo first; sleep 0.2; echo second; : > "$1"; exit 3`, "sh", done}}
+	full := errors.New("full")
+
+	_, err := runner.Exec{}.StreamFile(t.Context(), cmd, runner.FileOutput{File: openLog(t, path), Out: refusing{full}})
+
+	exit, exited := errors.AsType[*runner.ExitError](err)
+	if !errors.Is(err, full) || !errors.Is(err, runner.ErrFollowFailed) || !exited || exit.Code != 3 || errors.Is(exit.Err, full) {
+		t.Errorf("StreamFile(%s) through a writer that fails = %v, want its error, an ErrFollowFailed, beside the child's exit status 3", cmd, err)
+	}
+	_, doneErr := os.Stat(done)
+	if kept, err := os.ReadFile(path); doneErr != nil || err != nil || string(kept) != "first\nsecond\n" {
+		t.Errorf("StreamFile(%s) through a writer that fails: finished %v, its file %q, %v; want it finished, every line in its file", cmd, doneErr, kept, err)
+	}
+}
+
 // streamParent has the test binary play the parent of
 // TestStreamFileRunsOnOnceItsReaderHasDied, in the folder it names.
 var streamParent = flag.String("runner.stream-parent", "", "play the parent whose run streams on past its death, in this folder")
@@ -297,6 +346,8 @@ func TestStreamFileRunsOnOnceItsReaderHasDied(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
+	release := filepath.Join(dir, "release")
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) }) // a run the test gave up on ends by itself
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +372,7 @@ func TestStreamFileRunsOnOnceItsReaderHasDied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the run's group %q: %v", group, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 

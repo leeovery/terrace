@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -1035,6 +1036,60 @@ func TestRunKeepsEachUnitsDiagnosticWhole(t *testing.T) {
 		if !slices.Equal(r.Diagnostic, want[r.Unit]) {
 			t.Errorf("Plan() result of %s has diagnostic %q, want %q", r.Unit, r.Diagnostic, want[r.Unit])
 		}
+	}
+}
+
+// A log the runner can't stream Terragrunt through, as one open to write
+// from its start, is a fault of the run's own files, of kind state: never
+// Terragrunt's, nor the estate's config. Nothing runs.
+func TestRunRefusesALogItCantStreamThrough(t *testing.T) {
+	log, err := os.OpenFile(filepath.Join(t.TempDir(), "log"), os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+
+	got, fake, err := planOfProduction(t).planned(t, terragrunt.PlanInput{LogFile: log})
+
+	if _, ok := errors.AsType[*terragrunt.FolderError](err); !ok || !errors.Is(err, runner.ErrUnfollowable) || len(fake.Ran()) != 0 || len(got.Results) != 0 {
+		t.Errorf("Plan() through a log open to write from its start = %v, %v, running %v, want a *FolderError of ErrUnfollowable, nothing run", got.Results, err, fake.Ran())
+	}
+	wantKind(t, err, errkind.KindState)
+}
+
+// A run whose log couldn't be followed whole, its watch or its read
+// failing, never reads as a clean end, whatever Terragrunt's exit: a unit
+// its report leaves out reads unknown, never not run, as one that may
+// have run (decision 56), and the run is ErrLogReadShort, of kind state.
+func TestRunWhoseLogWasReadShortIsNoCleanEnd(t *testing.T) {
+	a, b := mustPath(t, "acme-prod/a"), mustPath(t, "acme-prod/b")
+	short := fmt.Errorf("%w: read the output: %w", runner.ErrFollowFailed, io.ErrUnexpectedEOF)
+	tests := []struct {
+		name   string
+		report []byte
+		err    error
+		// wantA is how a, the unit the report gives, reads.
+		wantA terragrunt.Status
+	}{
+		{"exiting 0", []byte(`[{"Name": "acme-prod/a", "Result": "succeeded"}]`), short, terragrunt.StatusSucceeded},
+		{"exiting 1, a unit failed", []byte(`[{"Name": "acme-prod/a", "Result": "failed", "Reason": "run error", "Cause": "exit status 1"}]`),
+			errors.Join(runnertest.Exit(1), short), terragrunt.StatusFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := script{units: []terragrunt.Unit{{Path: a}, {Path: b}}, report: tt.report, err: tt.err}
+
+			got, err := s.plan(t, terragrunt.RunInput{})
+
+			byUnit := resultsByUnit(got.Results)
+			if byUnit[a].Status != tt.wantA || byUnit[b].Status != terragrunt.StatusUnknown {
+				t.Errorf("Plan() read %s %s and %s %s, want %s and unknown", a, byUnit[a].Status, b, byUnit[b].Status, tt.wantA)
+			}
+			if !errors.Is(err, terragrunt.ErrLogReadShort) || !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, terragrunt.ErrUnreported) {
+				t.Errorf("Plan() error = %v, want ErrLogReadShort, carrying the read's error, never ErrUnreported", err)
+			}
+			wantKind(t, err, errkind.KindState)
+		})
 	}
 }
 

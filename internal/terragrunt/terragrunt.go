@@ -240,12 +240,17 @@ func (e *Error) Unwrap() []error {
 // it, where Terragrunt refuses the experiment it's run under, where its
 // report gives no unit failed of a run it failed, or where it crashed or
 // a signal terrace didn't send ended it: faults of Terragrunt's, not the
-// estate's. Else it's errkind.KindConfig, since what Terragrunt fails on,
-// as a find or a stack's generation that fails, is the estate's config.
+// estate's. It's errkind.KindState where the run's log couldn't be read
+// whole, a file in terrace's state folder. Else it's errkind.KindConfig,
+// since what Terragrunt fails on, as a find or a stack's generation that
+// fails, is the estate's config.
 func (e *Error) Kind() errkind.Kind {
 	versions := []error{ErrNotInstalled, ErrToolNotFound, ErrRefusedExperiment, ErrVersionConstraint, ErrNoVersion, ErrUnreportedFailure, ErrCrashed, ErrKilled}
-	if slices.ContainsFunc(versions, func(class error) bool { return errors.Is(e.class, class) }) {
+	switch {
+	case slices.ContainsFunc(versions, func(class error) bool { return errors.Is(e.class, class) }):
 		return errkind.KindVersion
+	case errors.Is(e.class, ErrLogReadShort):
+		return errkind.KindState
 	}
 	return errkind.KindConfig
 }

@@ -394,7 +394,8 @@ func (a runArgs) order(units []Unit) order {
 // run's command, else StatusCancelled, as do those that waited on it. A
 // down run's report gives the unit it ran and failed as an early exit,
 // which reads failed. A run Terragrunt fails is an error where no unit's
-// failure accounts for it.
+// failure accounts for it. A log the runner can't stream Terragrunt
+// through is a *FolderError, and nothing ran.
 func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome, error) {
 	if len(in.Units) == 0 {
 		return Outcome{}, ErrNothingToRun
@@ -415,6 +416,9 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events)
 	cmd := runner.Command{Dir: in.Root, Env: env.Vars, Name: binary, Args: args}
 	ending, runErr := c.output(ctx, cmd, extra.Log, l, in.OnStart)
+	if errors.Is(runErr, runner.ErrUnfollowable) {
+		return Outcome{}, fmt.Errorf("stream terragrunt through its log: %w", &FolderError{Err: runErr})
+	}
 	l.flush()
 	// A context that ends once Terragrunt has exited by itself changes
 	// nothing it did, so the runner's word alone says it was signalled.
@@ -463,6 +467,11 @@ var ErrCrashed = errors.New("terragrunt crashed")
 // ended Terragrunt in.
 var ErrKilled = errors.New("terragrunt ended by a signal terrace didn't send")
 
+// ErrLogReadShort is returned, wrapped, for a run whose log, the file
+// Terragrunt writes its output to, couldn't be read whole as it was
+// written: what its units' results read from it may be short.
+var ErrLogReadShort = errors.New("terragrunt's log couldn't be read whole")
+
 // Ended is how Terragrunt ended a run of units it wasn't signalled in,
 // which the run's error is read from.
 type Ended struct {
@@ -480,11 +489,12 @@ type Ended struct {
 }
 
 // ByItself reports whether Terragrunt ended the run itself: with an exit
-// status, not ended by a signal, and not crashed. Terragrunt exits with
-// the status of the child that failed, a hook's or OpenTofu's, so any
-// status is its own.
+// status, not ended by a signal, and not crashed, as its log, read whole,
+// says. Terragrunt exits with the status of the child that failed, a
+// hook's or OpenTofu's, so any status is its own. A log read short can't
+// say it didn't crash, nor how its units ended.
 func (e Ended) ByItself() bool {
-	if e.Crashed {
+	if e.Crashed || errors.Is(e.RunErr, runner.ErrFollowFailed) {
 		return false
 	}
 	if e.RunErr == nil {
@@ -499,8 +509,9 @@ func (e Ended) ByItself() bool {
 // itself and a unit's failure accounts for its own. Else it's an *Error:
 // ErrCrashed where Terragrunt crashed; ErrKilled where a signal ended it;
 // ErrUnreportedFailure where Terragrunt ended the run itself, its report
-// giving units it ran or stopped but none failed; else classed as
-// Terragrunt said, as for a failure before any unit ran.
+// giving units it ran or stopped but none failed; ErrLogReadShort where
+// its log couldn't be read whole; else classed as Terragrunt said, as for
+// a failure before any unit ran.
 func (e Ended) Failure(results []Result, readErr error) error {
 	if e.RunErr == nil || e.ByItself() && unitFailed(results) {
 		return readErr
@@ -514,6 +525,8 @@ func (e Ended) Failure(results []Result, readErr error) error {
 		class = ErrCrashed
 	case exited && exit.Code < 0:
 		class = ErrKilled
+	case errors.Is(e.RunErr, runner.ErrFollowFailed):
+		class = ErrLogReadShort
 	case e.ByItself() && reported:
 		class = ErrUnreportedFailure
 	}

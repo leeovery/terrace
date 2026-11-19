@@ -147,10 +147,7 @@ func (x Exec) run(ctx context.Context, cmd Command, out output, onStart func(Sta
 	ending.Left = endLeft(group, grace)
 	close(gone)
 	following.Wait()
-	if followErr != nil {
-		err = errors.Join(err, followErr)
-	}
-	return ending, ended(ctx, cmd, ending, err)
+	return ending, errors.Join(ended(ctx, cmd, ending, err), followErr)
 }
 
 // startable is nil where a run of cmd may start, else the error of one

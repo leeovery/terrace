@@ -19,40 +19,47 @@ const endPoll = 50 * time.Millisecond
 // child writes both its streams to File, which the run reads as it grows,
 // handing what it reads to Out.
 type FileOutput struct {
-	// File is a regular file, open to append, the child writes both its
-	// streams to, in the order it writes them. A file, unlike a pipe, never
-	// loses its reader, so the child runs on whatever happens to terrace. The
-	// run reads it by its name, which must still name it, from where it ends
-	// as the child starts. The caller closes it once the run has ended.
+	// File is a regular file, open to write and to append, the child
+	// writes both its streams to, in the order it writes them. A file,
+	// unlike a pipe, never loses its reader, so the child runs on whatever
+	// happens to terrace. The run reads it by its name, which must still
+	// name it, from where it ends when StreamFile is called, until the
+	// run's group has ended, then to its end: a process that leaves the
+	// group yet keeps the file, as a hook's daemon in a session of its own,
+	// writes outside what's read once the group has ended. The caller
+	// closes it once the run has ended.
 	File *os.File
 	// Out gets what the child writes to File, in the order written, as it's
 	// written, though up to a few milliseconds behind where a pipe would
 	// hand it over; nil drops it. It's written from a goroutine of the
 	// run's own, which nothing else writes it on, alongside OnStart. A
 	// writer that blocks holds up the run's end, but never the child. Its
-	// first error stops it being written, and is the run's.
+	// first error stops it being written, and is the run's, an
+	// ErrFollowFailed.
 	Out io.Writer
 	// OnStart is as Output's.
 	OnStart func(Started)
 }
 
 // StreamFile runs cmd as Stream does, but for its output, which the child
-// writes to out.File, and which is read as the file grows, from the child's
-// start until what's left of its group has ended, then to the file's end. A
-// File that's missing, isn't a regular file, or isn't the file its name
-// opens is ErrNotStarted, and nothing ran.
+// writes to out.File, and which is read as the file grows, from where it
+// ends as StreamFile is called until what's left of the run's group has
+// ended, then to the file's end.
+// A File it can't stream through (Followable), or can't watch, is
+// ErrUnfollowable and ErrNotStarted: nothing ran. Output it couldn't follow
+// or hand over is ErrFollowFailed, beside the run's own error.
 func (x Exec) StreamFile(ctx context.Context, cmd Command, out FileOutput) (Ending, error) {
 	if err := startable(ctx, cmd); err != nil {
 		return Ending{}, err
 	}
 	from, err := openAtEnd(out.File)
 	if err != nil {
-		return Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, err)
+		return Ending{}, unfollowable(cmd, err)
 	}
 	defer func() { _ = from.Close() }() // only read
 	written, err := watchWrites(from)
 	if err != nil {
-		return Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, ErrNotStarted, err)
+		return Ending{}, unfollowable(cmd, err)
 	}
 	defer func() { _ = written.close() }() // a watch, nothing written
 	to := out.Out
@@ -62,18 +69,29 @@ func (x Exec) StreamFile(ctx context.Context, cmd Command, out FileOutput) (Endi
 	return x.run(ctx, cmd, tail{file: out.File, from: from, to: to, wait: written.wait}, out.OnStart, Grace)
 }
 
-// openAtEnd opens f, the file a child is to write to, to read from where
-// it ends: f must be a regular file, which its name still names.
-func openAtEnd(f *os.File) (*os.File, error) {
-	if f == nil {
-		return nil, errors.New("no file to write to")
+// Followable is nil where a run can stream through f: a regular file, open
+// to write and to append, that its name still opens. Else it's why not, an
+// ErrUnfollowable.
+func Followable(f *os.File) error {
+	r, err := openAtEnd(f)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnfollowable, err)
 	}
-	info, err := f.Stat()
+	return r.Close()
+}
+
+// unfollowable is the error of a run of cmd given a file it can't stream
+// through, as err says.
+func unfollowable(cmd Command, err error) error {
+	return fmt.Errorf("%s: %w: %w: %w", cmd.Name, ErrNotStarted, ErrUnfollowable, err)
+}
+
+// openAtEnd opens f, the file a child is to write to, to read from where
+// it ends: f must be appendable, and its name still name it.
+func openAtEnd(f *os.File) (*os.File, error) {
+	info, err := appendable(f)
 	if err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s isn't a regular file", f.Name())
 	}
 	r, err := os.Open(f.Name())
 	if err != nil {
@@ -91,6 +109,52 @@ func openAtEnd(f *os.File) (*os.File, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// appendable is f's info where f is a regular file open to write and to
+// append, else why it isn't. One open to write from its start would write
+// over what an earlier phase of the run wrote there, never growing past
+// where the run reads from, so the run would read none of it, and never
+// know.
+func appendable(f *os.File) (os.FileInfo, error) {
+	if f == nil {
+		return nil, errors.New("no file to write to")
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s isn't a regular file", f.Name())
+	}
+	flags, err := statusFlags(f)
+	if err != nil {
+		return nil, err
+	}
+	if access := flags & syscall.O_ACCMODE; flags&syscall.O_APPEND == 0 || access != syscall.O_WRONLY && access != syscall.O_RDWR {
+		return nil, fmt.Errorf("%s isn't open to write and to append", f.Name())
+	}
+	return info, nil
+}
+
+// statusFlags are the flags f is open with, as fcntl gives them.
+func statusFlags(f *os.File) (uintptr, error) {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var flags uintptr
+	var errno syscall.Errno
+	err = conn.Control(func(fd uintptr) {
+		flags, _, errno = syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_GETFL, 0)
+	})
+	if err == nil && errno != 0 {
+		err = errno
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read the flags %s is open with: %w", f.Name(), err)
+	}
+	return flags, nil
 }
 
 // writes watches a file for writes, through a kqueue of its own: a regular
@@ -159,20 +223,25 @@ func (t tail) wire(c *exec.Cmd) {
 }
 
 // follow hands t.to what the child writes to its file as it's written,
-// until ended closes, then what's left of it, to the file's end.
+// until ended closes, then what's left of it, to the file's end. A wait
+// that fails costs nothing of the output: the file is read every endPoll
+// from then on, and the wait's error is kept for the run's.
 func (t tail) follow(ended <-chan struct{}) error {
 	buf := make([]byte, 32<<10)
+	wait := t.wait
+	var waitErr error
 	for {
 		select {
 		case <-ended:
-			return t.read(buf)
+			return followFailed(waitErr, t.read(buf))
 		default:
 		}
 		if err := t.read(buf); err != nil {
-			return err
+			return followFailed(waitErr, err)
 		}
-		if err := t.wait(endPoll); err != nil {
-			return fmt.Errorf("follow the output: %w", err)
+		if err := wait(endPoll); err != nil {
+			waitErr = fmt.Errorf("watch the output: %w", err)
+			wait = sleep
 		}
 	}
 }
@@ -191,7 +260,22 @@ func (t tail) read(buf []byte) error {
 		case errors.Is(err, io.EOF):
 			return nil
 		case err != nil:
-			return fmt.Errorf("follow the output: %w", err)
+			return fmt.Errorf("read the output: %w", err)
 		}
 	}
+}
+
+// followFailed is nil where none of errs is set, else an ErrFollowFailed
+// holding those that are.
+func followFailed(errs ...error) error {
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("%w: %w", ErrFollowFailed, err)
+	}
+	return nil
+}
+
+// sleep waits d, whatever's written meanwhile.
+func sleep(d time.Duration) error {
+	time.Sleep(d)
+	return nil
 }

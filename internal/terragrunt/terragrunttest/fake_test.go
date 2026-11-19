@@ -301,16 +301,24 @@ func TestFakeStreamsTheEventsAndLogItWasScriptedWith(t *testing.T) {
 	}
 	fake.QueueApply(terragrunttest.Run{Events: events, Results: []terragrunt.Result{succeeded(a)}})
 	var got []terragrunt.Event
+	var held []string
 	log := logFile(t)
+	streamed := func(e terragrunt.Event) {
+		got = append(got, e)
+		logged, err := os.ReadFile(log.Name())
+		if err != nil {
+			t.Error(err)
+		}
+		held = append(held, string(logged))
+	}
 
-	_, err := fake.Apply(t.Context(), terragrunt.ApplyInput{
-		Units: unitsOf(a), Events: func(e terragrunt.Event) { got = append(got, e) }, LogFile: log,
-		Verb: config.VerbApply,
-	})
+	_, err := fake.Apply(t.Context(), terragrunt.ApplyInput{Units: unitsOf(a), Events: streamed, LogFile: log, Verb: config.VerbApply})
 
-	logged, readErr := os.ReadFile(log.Name())
-	if err != nil || readErr != nil || !slices.Equal(got, events) || string(logged) != "No changes.\nsummary\n" {
-		t.Errorf("Apply() streamed %+v and logged %q, %v, %v, want %+v and their lines", got, logged, err, readErr, events)
+	if err != nil || !slices.Equal(got, events) {
+		t.Errorf("Apply() = %v, streaming %+v, want nil and %+v", err, got, events)
+	}
+	if want := []string{"No changes.\n", "No changes.\nsummary\n"}; !slices.Equal(held, want) {
+		t.Errorf("Apply()'s log held %q as each event was streamed, want %q: each line written before its event", held, want)
 	}
 }
 

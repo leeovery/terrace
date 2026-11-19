@@ -25,8 +25,9 @@ import (
 type Run struct {
 	// Started are the ids handed to the run's OnStart as it starts.
 	Started runner.Started
-	// Events are streamed to the run's Events, each text a line written
-	// to its LogFile, in order. A unit's results read their diagnostic,
+	// Events are streamed to the run's Events, in order, each text first
+	// written as a line to its LogFile, as a real run's events are read
+	// from what its log holds. A unit's results read their diagnostic,
 	// the mock outputs it read, inside the root or outside it, and whether
 	// its saved plan was stale, as OpenTofu's diagnostic in its last
 	// attempt says, from them, as the real run's do.
@@ -459,10 +460,10 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		in.OnStart(r.Started)
 	}
 	for _, e := range r.Events {
+		_, _ = io.WriteString(in.LogFile, e.Text+"\n") // Terragrunt's own write, whose failure terrace never hears of
 		if in.Events != nil {
 			in.Events(e)
 		}
-		_, _ = io.WriteString(in.LogFile, e.Text+"\n") // Terragrunt's own write, whose failure terrace never hears of
 	}
 	if r.Hold != nil {
 		select {

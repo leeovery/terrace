@@ -73,11 +73,11 @@ func (f followed) write(t *testing.T, s string) {
 }
 
 // following follows f into to until ended closes, waiting for each write
-// on the bubble's clock alone, and gives follow's error once it returns.
-func (f followed) following(to io.Writer, ended <-chan struct{}) <-chan error {
+// through wait, and gives follow's error once it returns. A wait that
+// sleeps waits on the bubble's clock alone.
+func (f followed) following(to io.Writer, ended <-chan struct{}, wait func(time.Duration) error) <-chan error {
 	returned := make(chan error, 1)
-	waitOut := func(d time.Duration) error { time.Sleep(d); return nil }
-	go func() { returned <- tail{file: f.child, from: f.from, to: to, wait: waitOut}.follow(ended) }()
+	go func() { returned <- tail{file: f.child, from: f.from, to: to, wait: wait}.follow(ended) }()
 	return returned
 }
 
@@ -89,7 +89,7 @@ func TestFollowHandsOverEachWriteAsTheFileGrows(t *testing.T) {
 		f := newFollowed(t, "")
 		var out recorder
 		ended := make(chan struct{})
-		returned := f.following(&out, ended)
+		returned := f.following(&out, ended, sleep)
 
 		var got []string
 		for _, piece := range []string{"fir", "st\nsec", "ond\n"} {
@@ -117,7 +117,7 @@ func TestFollowReadsTheFileToItsEndOnceTheRunHasEnded(t *testing.T) {
 		want := strings.Repeat("a line the child wrote\n", 5000) + "its last, with no newline"
 		var out recorder
 		ended := make(chan struct{})
-		returned := f.following(&out, ended)
+		returned := f.following(&out, ended, sleep)
 		synctest.Wait()
 		started := time.Now()
 
@@ -141,18 +141,47 @@ func TestFollowStopsAtAWriterThatFails(t *testing.T) {
 		full := errors.New("full")
 		ended := make(chan struct{})
 		defer close(ended)
-		returned := f.following(failing{full}, ended)
+		returned := f.following(failing{full}, ended, sleep)
 
 		f.write(t, "a line\n")
 		synctest.Sleep(endPoll)
 
 		select {
 		case err := <-returned:
-			if !errors.Is(err, full) {
-				t.Errorf("follow() = %v, want the writer's error", err)
+			if !errors.Is(err, full) || !errors.Is(err, ErrFollowFailed) {
+				t.Errorf("follow() = %v, want the writer's error, an ErrFollowFailed", err)
 			}
 		default:
 			t.Error("follow() still running past a writer that failed, want it returned")
+		}
+	})
+}
+
+// A wait that fails, as a kqueue gone bad, loses nothing: the file is read
+// every endPoll from then on, as it grows, to its end, and the wait's
+// error is the follow's, so the run never reads as a clean end.
+func TestFollowReadsOnPastAWaitThatFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFollowed(t, "")
+		gone := errors.New("the watch is gone")
+		var out recorder
+		ended := make(chan struct{})
+		returned := f.following(&out, ended, func(time.Duration) error { return gone })
+
+		f.write(t, "first\n")
+		synctest.Sleep(2 * endPoll)
+		f.write(t, "second\n")
+		synctest.Sleep(2 * endPoll)
+		got := out.String()
+		f.write(t, "last\n")
+		close(ended)
+		err := <-returned
+
+		if got != "first\nsecond\n" || out.String() != "first\nsecond\nlast\n" {
+			t.Errorf("follow() handed over %q as the run went, %q in all, want each line as it was written", got, out.String())
+		}
+		if !errors.Is(err, gone) || !errors.Is(err, ErrFollowFailed) {
+			t.Errorf("follow() = %v, want the wait's error, an ErrFollowFailed", err)
 		}
 	})
 }
@@ -222,10 +251,46 @@ func TestOpenAtEndReadsOnlyWhatsWrittenAfter(t *testing.T) {
 	}
 }
 
-// A run streams only through a regular file that its name still opens: a
-// pipe would die with its reader, and a name since given to another file
-// would be read in place of the one the child writes. Nothing runs: the
-// binary isn't there, so a run that started would fail for that instead.
+// openLog opens the file at path, making it where it isn't there, with
+// flag, closing it once the test ends.
+func openLog(t *testing.T, path string, flag int) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(path, flag|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// A file open to write and to append can be streamed through, whether or
+// not it's open to read too.
+func TestFollowableTakesAFileOpenToWriteAndAppend(t *testing.T) {
+	tests := []struct {
+		name string
+		flag int
+	}{
+		{"to write", os.O_WRONLY | os.O_APPEND},
+		{"to read and write", os.O_RDWR | os.O_APPEND},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := openLog(t, filepath.Join(t.TempDir(), "log"), tt.flag)
+
+			if err := Followable(f); err != nil {
+				t.Errorf("Followable(file open %s and append) = %v, want nil", tt.name, err)
+			}
+		})
+	}
+}
+
+// A run streams only through a regular file, open to write and to append,
+// that its name still opens: a pipe would die with its reader; a file the
+// child can't write would hold nothing; one it writes from its start would
+// write over an earlier phase's output, never growing past where the run
+// reads from; and a name since given to another file would be read in
+// place of the one the child writes. Nothing runs: the binary isn't there,
+// so a run that started would fail for that instead.
 func TestStreamFileRefusesAFileItCantFollow(t *testing.T) {
 	cmd := Command{Name: "terrace-no-such-binary"}
 	tests := []struct {
@@ -250,6 +315,15 @@ func TestStreamFileRefusesAFileItCantFollow(t *testing.T) {
 			t.Cleanup(func() { _ = dir.Close() })
 			return dir
 		}},
+		{name: "one open to write from its start", setup: func(t *testing.T) *os.File {
+			return openLog(t, filepath.Join(t.TempDir(), "log"), os.O_WRONLY)
+		}},
+		{name: "one open to read and write from its start", setup: func(t *testing.T) *os.File {
+			return openLog(t, filepath.Join(t.TempDir(), "log"), os.O_RDWR)
+		}},
+		{name: "one open to append, but only to read", setup: func(t *testing.T) *os.File {
+			return openLog(t, filepath.Join(t.TempDir(), "log"), os.O_RDONLY|os.O_APPEND)
+		}},
 		{name: "one whose name another file has since taken", setup: func(t *testing.T) *os.File {
 			child := newFollowed(t, "").child
 			other := filepath.Join(t.TempDir(), "other")
@@ -266,8 +340,8 @@ func TestStreamFileRefusesAFileItCantFollow(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Exec{}.StreamFile(t.Context(), cmd, FileOutput{File: tt.setup(t), Out: io.Discard})
 
-			if !errors.Is(err, ErrNotStarted) || errors.Is(err, ErrNotFound) {
-				t.Errorf("StreamFile(%s) through %s = %v, want ErrNotStarted, never started", cmd, tt.name, err)
+			if !errors.Is(err, ErrUnfollowable) || !errors.Is(err, ErrNotStarted) || errors.Is(err, ErrNotFound) {
+				t.Errorf("StreamFile(%s) through %s = %v, want ErrUnfollowable and ErrNotStarted, never started", cmd, tt.name, err)
 			}
 		})
 	}
