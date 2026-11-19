@@ -62,6 +62,50 @@ func TestTotalsAreZeroOnlyWithNoChange(t *testing.T) {
 	}
 }
 
+func TestCountCountsAnImportOrAMoveBesideAnotherKind(t *testing.T) {
+	tests := []struct {
+		name   string
+		change seam.Change
+		want   seam.Totals
+	}{
+		{"a clean import", seam.Change{Kind: seam.ChangeKindImport, Imports: true}, seam.Totals{Import: 1}},
+		{"an import that updates", seam.Change{Kind: seam.ChangeKindChange, Imports: true}, seam.Totals{Change: 1, Import: 1}},
+		{"an import replaced", seam.Change{Kind: seam.ChangeKindReplace, Imports: true}, seam.Totals{Replace: 1, Import: 1}},
+		{"a move alone", seam.Change{Kind: seam.ChangeKindMove, From: "a.old"}, seam.Totals{Move: 1}},
+		{"a move that changes", seam.Change{Kind: seam.ChangeKindChange, From: "a.old"}, seam.Totals{Change: 1, Move: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := seam.Count([]seam.Change{tt.change}); got != tt.want {
+				t.Errorf("Count(%+v) = %+v, want %+v", tt.change, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSortFlagsPutsTheMostSeriousFirstAndErrorsLast(t *testing.T) {
+	flags := []seam.Flag{
+		{Level: seam.FlagLevelError, Address: "error"},
+		{Level: seam.FlagLevelNote, Address: "note 1"},
+		{Level: "", Address: "unknown"},
+		{Level: seam.FlagLevelAmber, Address: "amber 1"},
+		{Level: seam.FlagLevelNote, Address: "note 2"},
+		{Level: seam.FlagLevelRed, Address: "red"},
+		{Level: seam.FlagLevelAmber, Address: "amber 2"},
+	}
+
+	seam.SortFlags(flags)
+
+	var got []string
+	for _, f := range flags {
+		got = append(got, f.Address)
+	}
+	want := []string{"red", "amber 1", "amber 2", "note 1", "note 2", "error", "unknown"}
+	if !slices.Equal(got, want) {
+		t.Errorf("SortFlags() = %q, want %q", got, want)
+	}
+}
+
 func TestSummaryTotalsEveryUnitsChanges(t *testing.T) {
 	s := seam.Summary{Units: []seam.UnitChanges{
 		{Unit: path("api/database"), Changes: []seam.Change{change(seam.ChangeKindReplace, "aws_db_instance.main")}},

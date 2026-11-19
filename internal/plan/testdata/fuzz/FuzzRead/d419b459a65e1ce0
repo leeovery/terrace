@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"format_version\":\"1.\",\"resource_changes\":[{\"change\":{\"actions\":[\"update\"],\"before\":{\"input\":{}},\"after\":{\"input\":true},\"before_sensitive\":{\"input\":true},\"after_sensitive\":{\"input\":true}}}]}")

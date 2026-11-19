@@ -1,0 +1,13 @@
+{"format_version":"1.2","terraform_version":"1.12.1",
+"resource_drift":[{"address":"aws_s3_bucket.b","mode":"managed","type":"aws_s3_bucket","name":"b","provider_name":"registry.opentofu.org/hashicorp/aws",
+  "change":{"actions":["update"],
+    "before":{"id":"acme-logs","tags":{"owner":"OLD-OWNER"}},
+    "after":{"id":"acme-logs","tags":{"owner":"DRIFTSECRET-9"}},
+    "after_unknown":{},"before_sensitive":{"tags":{}},"after_sensitive":{"tags":{}}}}],
+"resource_changes":[{"address":"aws_s3_bucket.b","mode":"managed","type":"aws_s3_bucket","name":"b","provider_name":"registry.opentofu.org/hashicorp/aws",
+  "change":{"actions":["update"],
+    "before":{"id":"acme-logs","tags":{"owner":"DRIFTSECRET-9"}},
+    "after":{"id":"acme-logs","tags":{"owner":"DRIFTSECRET-9"}},
+    "after_unknown":{},"before_sensitive":{"tags":{}},"after_sensitive":{"tags":{"owner":true}}}}],
+"relevant_attributes":[{"resource":"aws_s3_bucket.b","attribute":["tags"]}]
+}

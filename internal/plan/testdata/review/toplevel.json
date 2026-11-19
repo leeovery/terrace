@@ -1,0 +1,6 @@
+{"format_version":"1.2",
+"resource_changes":[{"address":"terraform_data.x","mode":"managed","type":"terraform_data","name":"x",
+  "change":{"actions":["update"],
+    "before":{"TOPNAME-1":"same","b":"one"},
+    "after":{"TOPNAME-1":"same","b":"two"},
+    "after_unknown":{},"before_sensitive":true,"after_sensitive":{}}}]}

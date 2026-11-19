@@ -910,3 +910,31 @@ A cost: a resource mid-change when OpenTofu stops can be left half made, as with
 **Considered.** Keeping the walk and the cases: about 300 lines that the OS and git make unnecessary.
 
 A cost: a `core.worktree` clone pointed at the root is accepted, as git places it in the root's work tree.
+
+
+---
+
+## 54. terrace masks exactly what OpenTofu marks sensitive
+
+**Date:** 2026-11-19 · **Status:** Claude's call, under Lee's rule not to reinvent the tools. It narrows spec 7.5.1's "sensitive values" to the values OpenTofu's marks hide.
+
+**Context.** The record keeps each unit's plan JSON masked (spec 7.5.2), and the summary shows each change's attributes. OpenTofu 1.12.1 leaves some copies of sensitive values unmarked. terraform_data's `output` is one, so the first masker also hid any value equal to a marked one: strings, objects and member names. Four review rounds then found leaks, a regression the masker itself caused, and misreads: a replaced database's id and engine hidden, list elements shifted, exceptions in the read-back. Every value the rule hid beyond the marks is one OpenTofu prints in its own plan text, which the record's log keeps verbatim (10.2.4).
+
+**Decision.**
+- **What's hidden:** exactly what OpenTofu's sensitive marks hide, as OpenTofu's own plan display does.
+- **What shows:**
+  - values OpenTofu leaves unmarked, as they do in its plan text;
+  - copies it makes unmarked and never prints, such as terraform_data's `output` and terraform_remote_state's `outputs`.
+- **Every copy of a value counts.** A plan holds a value more than once: the change's two sides, `planned_values`, `prior_state` and drift. A part any copy marks is hidden in every copy. OpenTofu's `planned_values` lack the provider schema's marks on a replacement's create half and on a data source read during apply, and the union closes that.
+- **Union across a change's sides:** both sides are masked along it, on attributes and object members. It doesn't reach inside arrays, which OpenTofu pairs by value.
+- **Marks that don't fit:** a mark whose shape doesn't fit its value hides the whole value.
+- **What's dropped from the masked copy:** variables, configuration, checks, generated config and every output's type.
+- **What reads the masked copy:** `show` and the engine read the stored summary facts. The masked copy is the record's evidence.
+
+**Why.** OpenTofu decides what is sensitive. Hiding beyond its marks protected nothing the record's log doesn't already hold, and it cost misreads and rounds of fixes without end.
+
+**Considered.** Masking every value equal to a marked one: removed after four rounds, along with 151 lines of code.
+
+**Costs:**
+- A drift is masked where its change marks it, so it may hide what OpenTofu's text of a drift shows.
+- A list element made sensitive may show its old public value on the before side.

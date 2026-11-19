@@ -1,0 +1,5 @@
+{"format_version":"1.2",
+"output_changes":{"o":{"actions":["update"],"before":{"l":["a","OLD-O"]},"after":{"l":["a","P4-NEW-SECRET"]},
+  "after_unknown":false,"before_sensitive":false,"after_sensitive":{"l":[false,true]}}},
+"planned_values":{"outputs":{"o":{"sensitive":false,"value":{"l":["a","P4-NEW-SECRET"]}}}},
+"prior_state":{"format_version":"1.0","values":{"outputs":{"o":{"sensitive":false,"value":{"l":["a","P4-NEW-SECRET"]}}}}}}
