@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/regularfile"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -87,9 +89,9 @@ func line(st record.RunState) string {
 }
 
 // message words err for the person and the agent alike, its times in
-// zone. An error no case words gives the words of the first error in its
-// chain that knows its kind, so HCL's and Terragrunt's own reach them
-// verbatim, with nothing a package wrapped them in.
+// zone: from its facts, where the wordings know it, and else whole, as it
+// says itself, so nothing it holds is cut, HCL's and Terragrunt's own
+// words among them.
 func message(err error, zone *time.Location) string {
 	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
 		return notWaiting(e, zone)
@@ -98,9 +100,6 @@ func message(err error, zone *time.Location) string {
 		if words, ok := word(err); ok {
 			return words
 		}
-	}
-	if k, ok := errors.AsType[errkind.Kinded](err); ok {
-		return k.Error()
 	}
 	return err.Error()
 }
@@ -140,6 +139,8 @@ var wordings = []wording{
 	as(badTarget),
 	as(boundary),
 	as(nestedConfig),
+	as(configFile),
+	as(unfilterable),
 	as(planArgs),
 	as(narrowedDestroy),
 	as(changedUnits),
@@ -201,7 +202,7 @@ func badTarget(e *repo.TargetError) string {
 	case errors.Is(e.Err, repo.ErrNotFound):
 		return fmt.Sprintf("%s isn't there", e.Target)
 	}
-	return fmt.Sprintf("%s %v", e.Target, e.Err)
+	return fmt.Sprintf("%s can't be read: %s", e.Target, osCause(e.Err))
 }
 
 // boundary words a target across one of its repo's boundaries (2.1.7).
@@ -210,14 +211,43 @@ func boundary(e *repo.BoundaryError) string {
 	switch {
 	case errors.Is(e.Err, repo.ErrOtherConfig):
 		return fmt.Sprintf("%s: it's under another %s, %s", away, repo.ConfigFile, e.Other)
-	case e.Other != "":
+	case errors.Is(e.Err, repo.ErrOtherWorkTree) && e.Other != "":
 		return fmt.Sprintf("%s: it's in another git work tree, at %s", away, e.Other)
+	case errors.Is(e.Err, repo.ErrOtherWorkTree):
+		return away + ": it's in no git work tree"
 	}
 	return fmt.Sprintf("%s: it's %v", away, e.Err)
 }
 
 func nestedConfig(e *repo.NestedConfigError) string {
 	return fmt.Sprintf("%s sits below %s in one git work tree, so which of the two sets this repo's rules isn't clear", e.Inner, e.Outer)
+}
+
+// configFile words a terrace.hcl that's there but can't be read.
+func configFile(e *repo.ConfigFileError) string {
+	switch {
+	case errors.Is(e.Err, regularfile.ErrNotRegular):
+		return fmt.Sprintf("%s isn't a regular file", e.Path)
+	case errors.Is(e.Err, fs.ErrNotExist):
+		return fmt.Sprintf("%s is a link that leads nowhere", e.Path)
+	}
+	return fmt.Sprintf("%s can't be read: %s", e.Path, osCause(e.Err))
+}
+
+// unfilterable words a folder or branch Terragrunt's filters can't name,
+// and what to change.
+func unfilterable(e *terragrunt.UnfilterableError) string {
+	return fmt.Sprintf("Terragrunt's filters can't name %s: rename it with none of %s, no run of three dots, and no space at either end of a name",
+		e.Name, strings.Join(strings.Split(terragrunt.FilterSyntax, ""), " "))
+}
+
+// osCause is why the OS refused what err says, without the path a
+// *fs.PathError repeats.
+func osCause(err error) string {
+	if e, ok := errors.AsType[*fs.PathError](err); ok {
+		return e.Err.Error()
+	}
+	return err.Error()
 }
 
 // planArgs words plan arguments refused for changing what terrace reads of

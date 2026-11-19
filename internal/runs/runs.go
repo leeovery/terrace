@@ -3,8 +3,9 @@
 // on a run (spec 9.2), cancels one and waits for its close (4.8.2), lists a
 // day's runs (3.1.12), and finds a unit's changes or one resource in full
 // in a run's record (7.6). The record settles what it reads: a run whose
-// process has gone is closed as failed (4.6.6), and a question past its
-// plan's expiry has expired (4.4.4), whoever looks first.
+// process has gone without closing it is closed, as failed where it was
+// live and else as it ended (4.6.6), and a question past its plan's expiry
+// has expired (4.4.4), whoever looks first.
 package runs
 
 import (

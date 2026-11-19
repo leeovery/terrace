@@ -179,9 +179,9 @@ func (l *life) record(ctx context.Context, ev seam.Event) (record.RunState, erro
 	_, st, err := l.run.Append(ctx, ev)
 	st, err = l.kept(st, err)
 	if refused, ok := errors.AsType[*record.RefusedError](err); ok {
-		l.st = refused.Run
+		l.read(refused.Run)
 	} else if err == nil {
-		l.st = st
+		l.read(st)
 	}
 	return st, err
 }
@@ -198,14 +198,31 @@ func (l *life) write(ctx context.Context, ev seam.Event) error {
 func (l *life) state(ctx context.Context) (record.RunState, error) {
 	st, err := l.kept(l.run.State(ctx))
 	if err == nil {
-		l.st = st
+		l.read(st)
 	}
 	return st, err
 }
 
+// read takes st as the run the engine last read, where it was read whole:
+// a record that can't be read in full gives what its readable lines fold
+// to, which may be no start at all, no verb among it.
+func (l *life) read(st record.RunState) {
+	if st.Unreadable == nil && st.State != "" {
+		l.st = st
+	}
+}
+
 // kept is st and err, but where err is an event recorded whose aftermath
 // failed: the event took, so the run carries on, and Run gives the error.
+// A refusal stands, though a failed aftermath came with it, as of an
+// expiry recorded first, which Run gives.
 func (l *life) kept(st record.RunState, err error) (record.RunState, error) {
+	if refused, ok := errors.AsType[*record.RefusedError](err); ok {
+		if recorded, ok := errors.AsType[*record.RecordedError](err); ok {
+			l.keep(recorded)
+		}
+		return st, refused
+	}
 	if recorded, ok := errors.AsType[*record.RecordedError](err); ok {
 		l.keep(recorded)
 		return recorded.Run, nil

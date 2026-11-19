@@ -95,3 +95,7 @@ func PathArg(path string) string {
 	}
 	return path
 }
+
+// ArgPath is the path a command's argument gives, PathArg's inverse: one
+// written from "./" is the path after it.
+func ArgPath(arg string) string { return strings.TrimPrefix(arg, "./") }

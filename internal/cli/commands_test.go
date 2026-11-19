@@ -3,6 +3,7 @@ package cli_test
 import (
 	"encoding/json/v2"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -227,6 +228,34 @@ func TestNoteAttachesTheAgentsRead(t *testing.T) {
 	}
 	if st, err := run.State(t.Context()); err != nil || len(st.Notes) != 1 || st.Notes[0].Text != "the replacement is expected" {
 		t.Errorf("the run's notes = %+v, %v, want the note", st.Notes, err)
+	}
+}
+
+// 9.3: a note that took, though what followed its write failed, is
+// attached: note says so and exits 0, so the agent attaches it once, and
+// says on stderr what failed after.
+func TestANoteThatTookIsAttachedThoughWhatFollowedFailed(t *testing.T) {
+	w := newWorld(t)
+	run := w.start(started(config.VerbPlan))
+	if err := os.Chmod(run.Dir(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(run.Dir(), 0o700) })
+
+	code, stdout, stderr := w.terrace("note", "k7f2", "the replacement is expected")
+
+	if want := "✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
+		t.Errorf("terrace note = %d, %q; want 0 and %q", code, stdout, want)
+	}
+	if !strings.HasPrefix(stderr, "terrace: the note is attached, but what followed its write failed: ") || !strings.Contains(stderr, "permission denied") {
+		t.Errorf("terrace note's stderr = %q, want what failed after the note", stderr)
+	}
+	entries, err := run.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes := slices.DeleteFunc(entries, func(e seam.Entry) bool { return e.Event.Type() != seam.TypeNoteAttached }); len(notes) != 1 {
+		t.Errorf("the record holds %d notes, want the one", len(notes))
 	}
 }
 

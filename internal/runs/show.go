@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/plan"
@@ -82,7 +81,7 @@ func (e *AmbiguousError) Kind() errkind.Kind { return errkind.KindUsage }
 // none has it (7.6.7). A path comes first: where one unit's name is
 // another's path, arg names the unit at that path.
 func FindUnit(st record.RunState, arg string) (seam.Unit, bool) {
-	path := strings.TrimPrefix(arg, "./")
+	path := seam.ArgPath(arg)
 	i := slices.IndexFunc(st.Units, func(u seam.Unit) bool { return u.Path.String() == path })
 	if i < 0 {
 		i = slices.IndexFunc(st.Units, func(u seam.Unit) bool { return u.Name == arg })

@@ -136,7 +136,7 @@ func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, beside ke
 }
 
 // sweep is every kept run as it stands, the runs whose process has gone
-// closed as failed. It deletes the plan files of every ended run, the
+// without closing them closed. It deletes the plan files of every ended run, the
 // records past keeping, never a live one's (10.3.3, 10.3.4), and the folders
 // of starts that died before their run was made. A run it can't tidy, it
 // keeps as it stands, for the next sweep, and one deleted by hand as it's

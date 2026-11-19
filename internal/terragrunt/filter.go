@@ -175,16 +175,16 @@ func (e *UnfilterableError) Unwrap() error { return ErrUnfilterable }
 // Kind is errkind.KindConfig.
 func (e *UnfilterableError) Kind() errkind.Kind { return errkind.KindConfig }
 
-// filterSyntax are the characters Terragrunt's filters read as more than a
+// FilterSyntax are the characters Terragrunt's filters read as more than a
 // path: globs, graph and git expressions, braces, negation, intersection
 // and attributes, and the parentheses and backslash its parser takes for
 // its own, proven on 1.1.6.
-const filterSyntax = "*?[]{}|!^=,()\\"
+const FilterSyntax = "*?[]{}|!^=,()\\"
 
 // filterable refuses a path holding filter syntax, or a name that begins
 // or ends in a space, which a filter trims, so it names another folder.
 func filterable(p string) error {
-	if strings.ContainsAny(p, filterSyntax) || strings.Contains(p, "...") {
+	if strings.ContainsAny(p, FilterSyntax) || strings.Contains(p, "...") {
 		return &UnfilterableError{Name: p}
 	}
 	for name := range strings.SplitSeq(p, "/") {

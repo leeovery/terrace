@@ -2,8 +2,8 @@
 // plan files and facts, in a per-user state folder that every clone and
 // worktree of a repo shares. It gives runs their codes, starts them so two
 // overlapping runs can't both pass, lands answers first come first served,
-// follows a run's events as they're written, and closes as failed a run whose
-// process has gone.
+// follows a run's events as they're written, and closes a run whose process
+// has gone without closing it.
 package record
 
 import (

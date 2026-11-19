@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -20,6 +22,7 @@ import (
 	"github.com/leeovery/terrace/internal/hcldiag"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/regularfile"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
@@ -79,11 +82,18 @@ func TestARefusalExitsByItsKind(t *testing.T) {
 }
 
 // The CLI words each refusal from its facts (3.3.1). One no case words
-// gives the words of the first error in its chain that knows its kind, as
-// HCL's own diagnostics, with nothing wrapped round them; an error that
-// knows none gives all its words.
+// gives all its words, as it says itself, so none is cut: HCL's and
+// Terragrunt's own, a sentinel's detail, and every error joined.
 func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 	prod := cloud.ProfileCredentials("acme-prod")
+	unreadableTarget := unreadableTarget(t)
+	unreported := fmt.Errorf("the units' tools' versions: %w", fmt.Errorf("%w: %s", terragrunt.ErrUnreported, "acme-prod/vpc, acme-prod/db"))
+	versions := fmt.Errorf("the units' tools' versions: %w", errors.Join(
+		&terragrunt.Error{Dir: root + "/acme-prod/vpc", Args: []string{"version"}, Said: "Unsupported OpenTofu Core version", Err: errors.New("unit acme-prod/vpc: failed")},
+		&terragrunt.Error{Dir: root + "/acme-prod/db", Args: []string{"version"}, Said: "Unsupported OpenTofu Core version", Err: errors.New("unit acme-prod/db: failed")},
+	))
+	jsonErr := json.Unmarshal([]byte("[{\"path\": "), &[]struct{}{})
+	find := fmt.Errorf("find units in %s: %w", root, fmt.Errorf("%w: %w", terragrunt.ErrUnreadableFind, jsonErr))
 	diags := hcl.Diagnostics{{
 		Severity: hcl.DiagError,
 		Summary:  "Unsupported argument",
@@ -122,14 +132,13 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			"acme-prod/README.md isn't a folder"},
 		{"a target that isn't there", &repo.TargetError{Target: "acme-prod/nowhere", Root: root, Err: repo.ErrNotFound},
 			"acme-prod/nowhere isn't there"},
-		{"a target that can't be read", &repo.TargetError{Target: "acme-prod/secret", Root: root, Err: fmt.Errorf("%w: %w", repo.ErrUnreadable, fs.ErrPermission)},
-			"acme-prod/secret can't be read: permission denied"},
+		{"a target that can't be read", unreadableTarget, "secret can't be read: permission denied"},
 		{"a target under another terrace.hcl", &repo.BoundaryError{Target: "acme-prod/nested", Root: root, Other: root + "/acme-prod/nested/terrace.hcl", Err: repo.ErrOtherConfig},
 			"acme-prod/nested isn't in the repo at " + root + ": it's under another terrace.hcl, " + root + "/acme-prod/nested/terrace.hcl"},
 		{"a target in another work tree", &repo.BoundaryError{Target: "vendor/modules", Root: root, Other: root + "/vendor/modules", Err: repo.ErrOtherWorkTree},
 			"vendor/modules isn't in the repo at " + root + ": it's in another git work tree, at " + root + "/vendor/modules"},
 		{"a target in no work tree", &repo.BoundaryError{Target: "unpacked", Root: root, Err: repo.ErrOtherWorkTree},
-			"unpacked isn't in the repo at " + root + ": it's in another git work tree"},
+			"unpacked isn't in the repo at " + root + ": it's in no git work tree"},
 		{"a target git can't place", &repo.BoundaryError{Target: ".git/hooks", Root: root,
 			Err: fmt.Errorf("%w: %w", repo.ErrNoWorkTree, errors.New("fatal: this operation must be run in a work tree"))},
 			".git/hooks isn't in the repo at " + root + ": it's in no git work tree git can read: fatal: this operation must be run in a work tree"},
@@ -149,8 +158,22 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			"Terragrunt lists a unit outside the repo's root: ../shared/vpc"},
 		{"a unit named as the root's", &terragrunt.NamedAlikeError{Unit: path("infra")},
 			"the root's own unit and infra have one name in Terragrunt's report, so none of its rows can say which of the two it's about"},
+		{"a terrace.hcl that can't be read", &repo.ConfigFileError{Path: root + "/terrace.hcl",
+			Err: &fs.PathError{Op: "lstat", Path: root + "/terrace.hcl", Err: fs.ErrPermission}},
+			root + "/terrace.hcl can't be read: permission denied"},
+		{"a terrace.hcl that's a folder", &repo.ConfigFileError{Path: root + "/terrace.hcl",
+			Err: fmt.Errorf("%s: %w", root+"/terrace.hcl", regularfile.ErrNotRegular)},
+			root + "/terrace.hcl isn't a regular file"},
+		{"a terrace.hcl leading nowhere", &repo.ConfigFileError{Path: root + "/terrace.hcl",
+			Err: &fs.PathError{Op: "stat", Path: root + "/terrace.hcl", Err: fs.ErrNotExist}},
+			root + "/terrace.hcl is a link that leads nowhere"},
+		{"a name no filter holds", &terragrunt.UnfilterableError{Name: "acme-prod/a,b"},
+			"Terragrunt's filters can't name acme-prod/a,b: rename it with none of * ? [ ] { } | ! ^ = , ( ) \\, no run of three dots, and no space at either end of a name"},
 		{"HCL's own words", fmt.Errorf("read the config: %w", &hcldiag.Error{Diagnostics: diags}),
-			diags.Error()},
+			"read the config: " + diags.Error()},
+		{"units the report misses", unreported, unreported.Error()},
+		{"two units' versions failing", versions, versions.Error()},
+		{"find's output unreadable", find, find.Error()},
 		{"an error that knows no kind", fmt.Errorf("run k7f2: detach its process: %w", errors.New("fork failed")),
 			"run k7f2: detach its process: fork failed"},
 	}
@@ -166,6 +189,26 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// unreadableTarget is the refusal of a target terrace may not open, as a
+// real repo gives it.
+func unreadableTarget(t *testing.T) error {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(base, "secret")
+	if err := os.Mkdir(secret, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(secret, 0o700) })
+	_, err = repo.Finder{}.Target(t.Context(), repo.Repo{Root: base}, repo.TargetInput{Cwd: base, Target: "secret"})
+	if !errors.Is(err, repo.ErrUnreadable) {
+		t.Fatalf("Target(a folder closed to its user) error = %v, want ErrUnreadable", err)
+	}
+	return err
 }
 
 // 4.2.2, 3.S4: an overlap names the run in the way and what it's doing,
@@ -430,6 +473,26 @@ func TestAnErrorDocumentGoesWithoutARunItCantWrite(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(stdout.String()), &got); err != nil || got.Error["kind"] != "not_waiting" || got.Error["run"] != nil {
 		t.Errorf("Shower.JSON() = %q, %q, %v; want the document, kind not_waiting, without the run", stdout.String(), stderr.String(), err)
+	}
+}
+
+// failingWriter refuses every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// 3.4.1: where no error document can be written, the error goes to stderr
+// in its words, and why the document couldn't be written after it.
+func TestAnErrorDocumentThatCantBeWrittenGoesToStderr(t *testing.T) {
+	var stderr strings.Builder
+	shower := cli.Shower{Stderr: &stderr, Zone: zone}
+
+	shower.JSON(failingWriter{}, &terragrunt.NoUnitsError{Target: path("acme-prod/empty")})
+
+	want := "terrace: there's no unit under acme-prod/empty\n" +
+		"terrace: and its error document couldn't be written: broken pipe\n"
+	if stderr.String() != want {
+		t.Errorf("Shower.JSON() to a failing writer gave stderr %q, want %q", stderr.String(), want)
 	}
 }
 

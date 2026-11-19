@@ -306,11 +306,15 @@ func (c commands) noteCommand() *cobra.Command {
 				return err
 			}
 			entry, _, err := run.Append(cmd.Context(), seam.NoteAttached{Text: text})
-			if err != nil {
+			if entry.Event == nil {
 				return within(r, err)
 			}
-			at := entry.Time.In(c.deps.Now().Location()).Format(clockLayout)
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "✓ note attached to %s at %s · it shows in watch and at approval\n", run.Code(), at)
+			zone := c.deps.Now().Location()
+			if err != nil {
+				// A failed write to stderr has nowhere left to go.
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "terrace: the note is attached, but what followed its write failed: %s\n", message(err, zone))
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "✓ note attached to %s at %s · it shows in watch and at approval\n", run.Code(), entry.Time.In(zone).Format(clockLayout))
 			return err
 		},
 	}

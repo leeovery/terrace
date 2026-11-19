@@ -33,10 +33,11 @@ type Followed struct {
 // waits for its newline. Events may follow the run's close, as a note can,
 // so the caller decides when it has seen enough.
 //
-// While the run is live, the follower checks about once a second that its
-// process is still there and its question hasn't lapsed, closing it as
-// failed (4.6.6) or expiring it (4.4.4) where either has, so the follower
-// sees that close or expiry.
+// While the run is live, or ended with no close, the follower checks about
+// once a second that its process is still there and its question hasn't
+// lapsed, closing it where its process has gone, as failed where it was
+// live and else as it ended (4.6.6), or expiring it (4.4.4), so the
+// follower sees that close or expiry.
 func (r *Run) Follow(ctx context.Context) iter.Seq2[Followed, error] {
 	return func(yield func(Followed, error) bool) {
 		if err := r.follow(ctx, yield); err != nil {

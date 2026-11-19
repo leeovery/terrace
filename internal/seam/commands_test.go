@@ -68,12 +68,17 @@ func TestEndKinds(t *testing.T) {
 	}
 }
 
-// A path that reads as a flag is written from "./", and any other as it is.
+// A path that reads as a flag is written from "./", and any other as it is;
+// ArgPath reads each back as the path it was.
 func TestPathArg(t *testing.T) {
-	for path, want := range map[string]string{"-blue": "./-blue", "acme-prod/-blue": "acme-prod/-blue", ".": "."} {
+	for path, want := range map[string]string{"-blue": "./-blue", "acme-prod/-blue": "acme-prod/-blue", "acme-prod": "acme-prod"} {
 		t.Run(path, func(t *testing.T) {
-			if got := seam.PathArg(path); got != want {
+			got := seam.PathArg(path)
+			if got != want {
 				t.Errorf("PathArg(%q) = %q, want %q", path, got, want)
+			}
+			if back := seam.ArgPath(got); back != path {
+				t.Errorf("ArgPath(%q) = %q, want %q", got, back, path)
 			}
 		})
 	}

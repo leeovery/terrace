@@ -168,7 +168,8 @@ func (t *tx) checkpoint() error {
 // start, an answer, a cancel and a sign-in, which Start, the answers and
 // SignIn record, and the close the record writes itself of a run a cancel
 // had landed on whose process has gone. Where e is recorded but what
-// follows its write fails, the error is a *RecordedError.
+// follows its write fails, the error is a *RecordedError. Wherever e is
+// recorded, its entry is given, whatever error comes with it.
 func (r *Run) Append(ctx context.Context, e seam.Event) (seam.Entry, RunState, error) {
 	var entry seam.Entry
 	st, err := r.transact(ctx, func(t *tx) error {
@@ -240,8 +241,9 @@ func (a *aftermath) take(err error) error {
 func (a aftermath) err() error { return errors.Join(a...) }
 
 // settle brings the run up to date at now before anything else is recorded
-// on it, whoever looks first: a run whose process has gone is closed as
-// failed (4.6.6), and a round past its plan's expiry has expired (4.4.4).
+// on it, whoever looks first: a run whose process has gone without closing
+// it is closed, as goneFinish says (4.6.6), and a round past its plan's
+// expiry has expired (4.4.4).
 func (t *tx) settle(after *aftermath, now time.Time) error {
 	if err := after.take(t.closeIfDead(now)); err != nil {
 		return err

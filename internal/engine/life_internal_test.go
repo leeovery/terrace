@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -21,6 +23,102 @@ import (
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
+
+// offered is a plan of api/database whose offer stands, and the life of
+// it as its engine last read it.
+func offered(t *testing.T) (*record.Run, *life) {
+	t.Helper()
+	run := startedOf(t, config.VerbPlan)
+	_, st, err := run.Append(t.Context(), seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != seam.StatePlanned {
+		t.Fatalf("the plan is %s, want its offer standing", st.State)
+	}
+	spec := Spec{Units: []terragrunt.Unit{{Path: st.Units[0].Path}}}
+	return run, &life{run: run, st: st, spec: spec, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
+}
+
+// 4.8.4, 4.9.1: a close the record refuses for a run its engine last read
+// with its offer standing, the offer since taken and the run cancelled,
+// closes as the record holds the run: an apply, each unit in its close,
+// not reached, and running it again as an apply.
+func TestARefusedCloseTakesTheOfferTheRecordHolds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, l := offered(t)
+		if _, err := run.Approve(t.Context(), l.st.Question, seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := l.recordClose(t.Context(), seam.StateDone); err != nil {
+			t.Fatal(err)
+		}
+
+		st, err := run.State(t.Context())
+		if err != nil || st.Finished == nil || st.Finished.End != seam.StateCancelled {
+			t.Fatalf("the run's close = %+v, %v, want cancelled", st.Finished, err)
+		}
+		database := st.Units[0].Path
+		want := []seam.Result{{Unit: database, Outcome: seam.OutcomeNotReached, Round: 1, Unreached: seam.StateCancelled}}
+		if !reflect.DeepEqual(st.Finished.Results, want) {
+			t.Errorf("the close's results = %+v, want %+v", st.Finished.Results, want)
+		}
+		again := seam.Step{Kind: seam.StepKindAgain, Command: "terrace apply " + database.String()}
+		if !slices.Contains(st.Finished.Next, again) {
+			t.Errorf("the close's next steps = %+v, want %+v", st.Finished.Next, again)
+		}
+	})
+}
+
+// The run the engine last read is one read whole: a record that can't be
+// read in full, which gives no error to the run's own process, leaves it
+// as it was, so a plan whose offer stands still reads as a plan, and its
+// steps as one's.
+func TestTheRunTheEngineReadIsOneReadWhole(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, l := offered(t)
+		want := []seam.Step{{Kind: seam.StepKindPlan, Command: "terrace plan " + l.st.Target.String()}}
+		events := filepath.Join(run.Dir(), "events.jsonl")
+		if err := os.Chmod(events, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(events, 0o600) })
+
+		st, err := l.state(t.Context())
+
+		if err != nil || st.Unreadable == nil {
+			t.Fatalf("state() of a record closed to its user = %+v, %v; want it unreadable, with no error", st, err)
+		}
+		if l.st.Verb != config.VerbPlan || l.isApply() {
+			t.Errorf("the run the engine last read is a %q, applying %t; want the plan, as last read whole", l.st.Verb, l.isApply())
+		}
+		if got := l.next(seam.StateExpired); !slices.Equal(got, want) {
+			t.Errorf("next(expired) = %+v, want %+v", got, want)
+		}
+	})
+}
+
+// A refusal that comes with a failed aftermath, as of an expiry recorded
+// as the event was refused, stands as a refusal: nothing it was given took,
+// and the aftermath is the run's to give.
+func TestAKeptRefusalStandsThoughItsAftermathFailed(t *testing.T) {
+	l := &life{}
+	refused := &record.RefusedError{Event: seam.TypeRunFinished, Run: record.RunState{State: seam.StateExpired}}
+	aftermath := &record.RecordedError{Entry: seam.Entry{Event: seam.Answered{Answer: seam.AnswerExpired}}, Err: errors.New("no space left on device")}
+
+	_, err := l.kept(record.RunState{}, errors.Join(refused, aftermath))
+
+	if got, ok := errors.AsType[*record.RefusedError](err); !ok || got != refused {
+		t.Errorf("kept() error = %v, want the refusal", err)
+	}
+	if !errors.Is(l.trouble(), aftermath) {
+		t.Errorf("the run's trouble = %v, want the failed aftermath", l.trouble())
+	}
+}
 
 // A close that finds its run ended by another process, as by a person's
 // no while the engine failed, closes as the record ended it, beside the
@@ -273,6 +371,13 @@ func rejectedRun(t *testing.T) *record.Run {
 // startedRun is an apply of api/database, freshly started.
 func startedRun(t *testing.T) *record.Run {
 	t.Helper()
+	return startedOf(t, config.VerbApply)
+}
+
+// startedOf is a run of verb over api/database, freshly started, its lease
+// held here, as its process holds it.
+func startedOf(t *testing.T, verb config.Verb) *record.Run {
+	t.Helper()
 	store, err := record.Open(record.Config{
 		Dir:               t.TempDir(),
 		Identity:          repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()},
@@ -287,7 +392,7 @@ func startedRun(t *testing.T) *record.Run {
 		t.Fatal(err)
 	}
 	run, lease, err := store.Start(t.Context(), seam.RunStarted{
-		Verb: config.VerbApply, Target: database, By: seam.ByAgent, Tier: "production",
+		Verb: verb, Target: database, By: seam.ByAgent, Tier: "production",
 		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelHuman},
 		Units:  []seam.Unit{{Path: database, Name: database.String()}}, Count: 1,
 	}, record.Facts{Root: t.TempDir()}, nil)
