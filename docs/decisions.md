@@ -1000,3 +1000,18 @@ A cost: a `core.worktree` clone pointed at the root is accepted, as git places i
 - An estate's `extra_arguments` adding `-json` to apply hides OpenTofu's output from the reading.
 
 Terragrunt's down-run report is parked for Lee to report upstream.
+
+
+---
+
+## 57. The write-access check stays a tripwire
+
+**Date:** 2026-11-19 · **Status:** Claude's call. Claude stepping back from its own bound, from the cloud slice's review (2026-11-17).
+
+**Context.** The write-access check (5.7.3) asks AWS whether the everyday credentials can delete. A review round on the cloud slice proposed a bound: the check would answer "no" only once it had found and simulated every principal the credentials can act as. Each round of review then found another way to reach a delete it couldn't see: hubs in other accounts, trust and resource policies, scoped grants, NotResource denies, and escalation through IAM or other services.
+
+**Decision.** The check stays 5.7.3's tripwire. It warns where it sees a delete, and says so where it can't ask. `docs/credentials.md` lists what it can't see (spec 5.7.7).
+
+**Why.** A complete answer would mean re-deriving IAM's policy evaluation. The check only informs and never blocks a run (5.7.5). The delete sign-in, whose credentials only the person can obtain, is what guards deletes.
+
+**Considered.** The bound itself, which met new cases every round without ever closing.

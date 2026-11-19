@@ -182,6 +182,20 @@ func (c *Config) Policy(v Verb, units []Unit) (Policy, error) {
 	return p, nil
 }
 
+// Level is what v needs across units, the strictest of their tiers, as a
+// Policy's Level is, whatever else a policy of them would refuse. Of no
+// units it's the unknown level, the strictest.
+func (c *Config) Level(v Verb, units []Unit) Level {
+	if len(units) == 0 {
+		return ""
+	}
+	indexes := make([]int, len(units))
+	for i, u := range units {
+		indexes[i] = c.tierIndex(u.Path)
+	}
+	return c.strictest(v, units, indexes).Level
+}
+
 func (c *Config) strictest(v Verb, units []Unit, indexes []int) Policy {
 	shown := indexes[0]
 	for _, i := range indexes[1:] {

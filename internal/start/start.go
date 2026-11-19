@@ -1,0 +1,351 @@
+// Package start starts a run: from the command's verb, target and flags to
+// a run with its code and record, ready for its process to be detached,
+// refusing it at the first pre-flight check that fails (spec 4.1, as
+// decision 55 orders it). A refused run gets no code and no record.
+//
+// Every fact is asked of the tool or package that owns it: Terragrunt's
+// version, the units and their dependencies, their config and their tools'
+// versions of Terragrunt; the root and target of repo; the tiers and
+// profiles of config; each unit's account of account; whose credentials
+// a profile holds of the cloud; and overlap, code and record of record.
+package start
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terragrunt"
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+// Terragrunt is what a start asks of Terragrunt, as terragrunt.Client
+// answers it.
+type Terragrunt interface {
+	TerragruntVersion(ctx context.Context, dir string) (terragrunt.Version, error)
+	Discover(ctx context.Context, in terragrunt.DiscoverInput) (terragrunt.Discovery, error)
+	Validate(ctx context.Context, in terragrunt.RunInput) error
+	ToolVersions(ctx context.Context, in terragrunt.RunInput) (map[unit.Path]terragrunt.ToolVersion, error)
+	Rediscover(ctx context.Context, in terragrunt.RediscoverInput) ([]terragrunt.Unit, error)
+}
+
+// Cloud is what a start asks of the cloud: whose credentials the run holds.
+type Cloud interface {
+	Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error)
+}
+
+// Starter starts runs.
+type Starter struct {
+	Finder     repo.Finder
+	Terragrunt Terragrunt
+	Cloud      Cloud
+	// Environ is terrace's own environment, as the Terragrunt client's
+	// Environ is, which each run's is cleaned from.
+	Environ []string
+	// Records says where and how runs are recorded. Start fills in what the
+	// repo gives: its Identity and its config's LongestPlanExpiry.
+	Records record.Config
+}
+
+// Input is a run as its command gives it.
+type Input struct {
+	Verb config.Verb
+	// Target is the target as given: a path read from Cwd, an absolute
+	// path, as any path is.
+	Target string
+	Cwd    string
+	Flags  seam.Flags
+	// By is who starts the run, as the caller tells it (spec 4.1.7).
+	By seam.By
+}
+
+// Started is a run started, and what its process needs to run it.
+type Started struct {
+	Run *record.Run
+	// Lease is the run's, held, for its process to take up.
+	Lease *record.Lease
+	// Root is the repo's root, a physical path.
+	Root string
+	// Units are the run's units in run order, with their dependencies, as
+	// Terragrunt found them under the run's own environment.
+	Units []terragrunt.Unit
+	// Removed are the units --affected found removed on the branch, which
+	// nothing runs (spec 4.1.12).
+	Removed []unit.Path
+	// Policy is what the run of its verb needs: its level, expiry, plan
+	// arguments and a profile per phase.
+	Policy config.Policy
+	// Offer is what a plan's offer needs, the apply's policy over the same
+	// units (spec 4.7.3), zero for an apply or a destroy. A plan runs
+	// whatever the apply's tiers say (spec 2.3.8, 2.5.5); OfferRefused is
+	// why its offer can't be taken where the apply would be refused, and
+	// Offer is then the zero Policy, which reads as refused.
+	Offer        config.Policy
+	OfferRefused error
+	Parallelism  int
+	// SourceMap is the mapping --local takes modules by, nil without it.
+	SourceMap   map[string]string
+	DataHolding []string
+}
+
+// ErrNotARun is returned, wrapped, for a verb that starts no run: output,
+// or one terrace doesn't know.
+var ErrNotARun error = notARunError{}
+
+type notARunError struct{}
+
+func (notARunError) Error() string { return "not a verb that starts a run" }
+
+// Kind is errkind.KindUsage.
+func (notARunError) Kind() errkind.Kind { return errkind.KindUsage }
+
+// Start starts in's run, checking in this order and refusing it at the
+// first check that fails, before anything later runs: Terragrunt's own
+// version; the root, the target and the config; the units under the
+// target; the tiers and the plan arguments they give; the logins of the
+// profiles the run uses and the account guard, which ask the cloud alone;
+// under the plan profile's clean environment, the units' config, their
+// tools' versions and the units found again; and overlapping runs, as the
+// run is given its code and record.
+//
+// A refusal is the error of the package that owns its check, each knowing
+// its kind: a *terragrunt.VersionError; repo's and config's; a
+// *terragrunt.NoUnitsError; a *config.NeverError, *config.NoAccountError or
+// *config.ProfilesError; a *terragrunt.PlanArgsError or
+// *terragrunt.NarrowedDestroyError; a *cloud.SignedOutError or
+// *cloud.AccountMismatchError; a *terragrunt.Error or
+// *terragrunt.ChangedUnitsError; or a *record.OverlapError.
+func (s Starter) Start(ctx context.Context, in Input) (Started, error) {
+	started, err := s.start(ctx, in)
+	if err != nil {
+		return Started{}, fmt.Errorf("start %s %s: %w", in.Verb, in.Target, err)
+	}
+	return started, nil
+}
+
+func (s Starter) start(ctx context.Context, in Input) (Started, error) {
+	if err := ensureRun(in.Verb); err != nil {
+		return Started{}, err
+	}
+	version, err := s.Terragrunt.TerragruntVersion(ctx, in.Cwd)
+	if err != nil {
+		return Started{}, err
+	}
+	w, err := s.locate(ctx, in)
+	if err != nil {
+		return Started{}, err
+	}
+	found, err := s.discover(ctx, w, in.Flags)
+	if err != nil {
+		return Started{}, err
+	}
+	t, err := settle(w.conf, in.Verb, found.policyUnits())
+	if err != nil {
+		return Started{}, err
+	}
+	phases := phasesOf(in.Verb, t.policy)
+	if err := s.ensureLogins(ctx, phases, found.accountsOf(found.units)); err != nil {
+		return Started{}, err
+	}
+	preflight := runInput(w, found.units, t.policy.Profiles[config.PhasePlan], in.Flags)
+	checked, err := s.check(ctx, preflight, w.discoverInput(in.Flags))
+	if err != nil {
+		return Started{}, err
+	}
+	run, lease, err := s.record(ctx, w, startedEvent(w, in, t, checked.units), s.facts(w, version, checked.tools, phases))
+	if err != nil {
+		return Started{}, err
+	}
+	return Started{
+		Run:          run,
+		Lease:        lease,
+		Root:         w.repo.Root,
+		Units:        checked.units,
+		Removed:      found.removed,
+		Policy:       t.policy,
+		Offer:        t.offer,
+		OfferRefused: t.offerRefused,
+		Parallelism:  preflight.Parallelism,
+		SourceMap:    preflight.SourceMap,
+		DataHolding:  w.conf.DataHolding(),
+	}, nil
+}
+
+func ensureRun(v config.Verb) error {
+	if !slices.Contains([]config.Verb{config.VerbPlan, config.VerbApply, config.VerbDestroy}, v) {
+		return fmt.Errorf("%q: %w", v, ErrNotARun)
+	}
+	return nil
+}
+
+// where is the repo a run is in, and what of it a start reads.
+type where struct {
+	repo     repo.Repo
+	identity repo.Identity
+	conf     *config.Config
+	target   unit.Path
+}
+
+func (w where) discoverInput(flags seam.Flags) terragrunt.DiscoverInput {
+	return terragrunt.DiscoverInput{
+		Repo:   w.repo,
+		Target: w.target,
+		Flags:  terragrunt.Flags{WithDeps: flags.WithDeps, Affected: flags.Affected},
+	}
+}
+
+// locate finds in's repo, its identity and config, and in's target in it.
+func (s Starter) locate(ctx context.Context, in Input) (where, error) {
+	r, err := s.Finder.Find(ctx, in.Cwd)
+	if err != nil {
+		return where{}, err
+	}
+	conf, err := loadConfig(r)
+	if err != nil {
+		return where{}, err
+	}
+	target, err := s.Finder.Target(ctx, r, repo.TargetInput{Cwd: in.Cwd, Target: in.Target})
+	if err != nil {
+		return where{}, err
+	}
+	id, err := s.Finder.Identity(ctx, r)
+	if err != nil {
+		return where{}, err
+	}
+	return where{repo: r, identity: id, conf: conf, target: target}, nil
+}
+
+func loadConfig(r repo.Repo) (*config.Config, error) {
+	if r.Config == "" {
+		return config.Zero(), nil
+	}
+	return config.Load(r.Config)
+}
+
+// found are the units a first find gives, each one's account, and those
+// --affected found removed.
+type found struct {
+	units    []terragrunt.Unit
+	accounts map[unit.Path]account.Account
+	removed  []unit.Path
+}
+
+// policyUnits are the units as policy sees them, every one of them, any
+// its exclude block leaves out included (decision 50).
+func (f found) policyUnits() []config.Unit {
+	units := make([]config.Unit, len(f.units))
+	for i, u := range f.units {
+		units[i] = config.Unit{Path: u.Path, Account: f.accounts[u.Path].Name}
+	}
+	return units
+}
+
+// accountsOf are the accounts units reach, each with the first of units in
+// it, in the order units come.
+func (f found) accountsOf(units []terragrunt.Unit) []reached {
+	var out []reached
+	seen := map[unit.Path]bool{}
+	for _, u := range units {
+		a, ok := f.accounts[u.Path]
+		if !ok || seen[a.Dir] {
+			continue
+		}
+		seen[a.Dir] = true
+		out = append(out, reached{account: a, unit: u.Path})
+	}
+	return out
+}
+
+// discover finds the units under w's target, and each one's account.
+func (s Starter) discover(ctx context.Context, w where, flags seam.Flags) (found, error) {
+	d, err := s.Terragrunt.Discover(ctx, w.discoverInput(flags))
+	if err != nil {
+		return found{}, err
+	}
+	root, err := os.OpenRoot(w.repo.Root)
+	if err != nil {
+		return found{}, fmt.Errorf("read the account guard: %w", err)
+	}
+	defer func() { _ = root.Close() }() // read only
+	accounts, err := account.Find(account.Input{
+		Root:     root,
+		RootName: account.Name(w.identity.Name()),
+		Guard:    w.conf.Guard(),
+		Units:    paths(d.Units),
+	})
+	if err != nil {
+		return found{}, err
+	}
+	return found{units: d.Units, accounts: accounts, removed: d.Removed}, nil
+}
+
+// runInput is what the checks before any plan run with: the first find's
+// units under the plan's profile.
+func runInput(w where, units []terragrunt.Unit, profile config.ProfileName, flags seam.Flags) terragrunt.RunInput {
+	in := terragrunt.RunInput{Root: w.repo.Root, Units: units, Profile: profile, Parallelism: w.conf.Parallelism()}
+	if flags.Local {
+		in.SourceMap = w.conf.SourceMap()
+	}
+	return in
+}
+
+// checked are the run's units, as its own environment finds them, and the
+// tool each runs.
+type checked struct {
+	units []terragrunt.Unit
+	tools map[unit.Path]terragrunt.ToolVersion
+}
+
+// check runs, under the plan profile's clean environment and before any
+// plan, Terragrunt's validation of the units' config, their tools' version
+// check, and the units' find again, whose units and dependencies are the
+// run's (decision 55).
+func (s Starter) check(ctx context.Context, in terragrunt.RunInput, discover terragrunt.DiscoverInput) (checked, error) {
+	if err := s.Terragrunt.Validate(ctx, in); err != nil {
+		return checked{}, err
+	}
+	dir, err := os.MkdirTemp("", "terrace-start-")
+	if err != nil {
+		return checked{}, fmt.Errorf("check the units' tools: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }() // the version check's report, read by then
+	in.Dir = dir
+	tools, err := s.Terragrunt.ToolVersions(ctx, in)
+	if err != nil {
+		return checked{}, err
+	}
+	units, err := s.Terragrunt.Rediscover(ctx, terragrunt.RediscoverInput{DiscoverInput: discover, Profile: in.Profile, Found: paths(in.Units)})
+	if err != nil {
+		return checked{}, err
+	}
+	return checked{units: units, tools: tools}, nil
+}
+
+// record opens the repo's run records and starts the run in them, refused
+// where another run is in its way.
+func (s Starter) record(ctx context.Context, w where, started seam.RunStarted, facts record.Facts) (*record.Run, *record.Lease, error) {
+	cfg := s.Records
+	cfg.Identity = w.identity
+	cfg.LongestPlanExpiry = w.conf.LongestPlanExpiry()
+	store, err := record.Open(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return store.Start(ctx, started, facts)
+}
+
+func paths(units []terragrunt.Unit) []unit.Path {
+	out := make([]unit.Path, len(units))
+	for i, u := range units {
+		out[i] = u.Path
+	}
+	return out
+}
