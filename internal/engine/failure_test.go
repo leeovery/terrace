@@ -225,6 +225,48 @@ func TestAFailedUnitWithNoWordsOfItsOwnTakesTheRunsWords(t *testing.T) {
 	}
 }
 
+// 4.8.4, 4.8.10: a unit a cancel stopped, cancelled or unknown, says what
+// of its plan applied, as a failed unit does: none of it where it was
+// cancelled before it started, and where it may have applied, what
+// OpenTofu's own lines say.
+func TestACancelledOrUnknownUnitSaysWhatOfItsPlanApplied(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(vpc)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Plans: plans{
+				database: planJSON(t, []resourceChange{add("aws_db_parameter_group.main"), modify("aws_db_instance.main")}),
+				vpc:      planJSON(t, []resourceChange{add("aws_vpc.main")}),
+			},
+			Results: succeeded(database, vpc),
+		})
+		w.tg.QueueApply(terragrunttest.Run{
+			Events: []terragrunt.Event{tofuSaid(database, "apply", "aws_db_parameter_group.main: Creation complete after 2s [id=acme-prod]")},
+			Hold:   make(chan struct{}),
+			Results: []terragrunt.Result{
+				{Unit: database, Status: terragrunt.StatusUnknown},
+				{Unit: vpc, Status: terragrunt.StatusCancelled},
+			},
+		})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		settle(time.Second)
+
+		cancelRun(t, w)
+		close := w.finish(done)
+
+		want := map[unit.Path]struct {
+			outcome          seam.Outcome
+			applied, planned int
+		}{database: {seam.OutcomeUnknown, 1, 2}, vpc: {seam.OutcomeCancelled, 0, 1}}
+		for u, wanted := range want {
+			if r := resultFor(t, close, u); r.Outcome != wanted.outcome || r.Applied != wanted.applied || r.Planned != wanted.planned {
+				t.Errorf("%s's result = %+v, want %s, %d of %d applied", u, r, wanted.outcome, wanted.applied, wanted.planned)
+			}
+		}
+	})
+}
+
 // 4.S14, 4.8.2, 4.8.4, decision 52: a cancel while the run applies ends
 // the apply's context, so Terragrunt alone is interrupted; the run waits
 // for its report, then closes cancelled with what applied, what was

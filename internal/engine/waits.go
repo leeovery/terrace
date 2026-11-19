@@ -21,9 +21,11 @@ import (
 //   - a unit it depends on waits (4.3.8).
 //
 // A unit mocked, as mockedOf says, never waits; a unit depending on it
-// doesn't wait for it, as it never applies.
-func waitsOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results map[unit.Path]terragrunt.Result, inRun func(unit.Path) bool) (map[unit.Path]seam.Wait, map[unit.Path]seam.Mocks) {
-	waits, mocked := map[unit.Path]seam.Wait{}, mockedOf(units, planned, results, inRun)
+// doesn't wait for it, as it never applies. mayApply says whether a unit
+// is one of the run's that Terragrunt left out of none of its rounds
+// before this one, whose results say what it left out of this one.
+func waitsOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results map[unit.Path]terragrunt.Result, mayApply func(unit.Path) bool) (map[unit.Path]seam.Wait, map[unit.Path]seam.Mocks) {
+	waits, mocked := map[unit.Path]seam.Wait{}, mockedOf(units, planned, results, mayApply)
 	for _, u := range units {
 		_, isPlanned := planned[u.Path]
 		if _, isMocked := mocked[u.Path]; !isPlanned || isMocked {
@@ -55,15 +57,15 @@ func waitsOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results m
 // mockedOf are the planned units whose plans read mock outputs no round of
 // the run can make real, so never apply in it: those of a unit the run
 // doesn't take or a folder outside the root, those of a unit of the run
-// Terragrunt left out of the round, by its exclude block or its errors
-// block, and those of a unit of the run that's mocked itself, each named,
-// until no more join.
-func mockedOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results map[unit.Path]terragrunt.Result, inRun func(unit.Path) bool) map[unit.Path]seam.Mocks {
+// Terragrunt left out of this round or one before, by its exclude block or
+// its errors block, and those of a unit of the run that's mocked itself,
+// each named, until no more join.
+func mockedOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results map[unit.Path]terragrunt.Result, mayApply func(unit.Path) bool) map[unit.Path]seam.Mocks {
 	mocked := map[unit.Path]seam.Mocks{}
 	never := func(p unit.Path) bool {
 		_, isMocked := mocked[p]
 		leftOut := results[p].Status == terragrunt.StatusExcluded || results[p].Status == terragrunt.StatusErrorIgnored
-		return !inRun(p) || leftOut || isMocked
+		return !mayApply(p) || leftOut || isMocked
 	}
 	for joined := true; joined; {
 		joined = false

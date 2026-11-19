@@ -139,9 +139,9 @@ func TestWaitsOfFollowTheRules(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			inRun := func(p unit.Path) bool { return p != x }
+			mayApply := func(p unit.Path) bool { return p != x }
 
-			waits, mocked := waitsOf(tt.units, tt.planned, tt.results, inRun)
+			waits, mocked := waitsOf(tt.units, tt.planned, tt.results, mayApply)
 
 			if !maps.EqualFunc(waits, tt.wantWaits, func(g, w seam.Wait) bool { return reflect.DeepEqual(g, w) }) {
 				t.Errorf("waits = %+v, want %+v", waits, tt.wantWaits)

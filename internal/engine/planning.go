@@ -132,7 +132,7 @@ func (l *life) readPlans(r *round, o terragrunt.Outcome) error {
 // refuse applies nothing.
 func (l *life) weigh(r *round, results map[unit.Path]terragrunt.Result) {
 	if l.st.Verb != config.VerbDestroy {
-		r.waits, r.mocked = waitsOf(r.units, r.facts, results, l.inRun)
+		r.waits, r.mocked = waitsOf(r.units, r.facts, results, l.mayApply)
 	}
 	offerRefused := l.st.Verb == config.VerbPlan && l.spec.Apply.Level == ""
 	for _, u := range r.units {
@@ -188,9 +188,12 @@ func (l *life) need(r *round) seam.Need {
 	return seam.NeedClick
 }
 
-// inRun reports whether p is one of the run's units.
-func (l *life) inRun(p unit.Path) bool {
-	return slices.ContainsFunc(l.spec.Units, func(u terragrunt.Unit) bool { return u.Path == p })
+// mayApply reports whether p is one of the run's units that Terragrunt has
+// left out of none of its rounds so far.
+func (l *life) mayApply(p unit.Path) bool {
+	inRun := slices.ContainsFunc(l.spec.Units, func(u terragrunt.Unit) bool { return u.Path == p })
+	leftOut := slices.ContainsFunc(l.excluded, func(ex seam.UnitExcluded) bool { return ex.Unit == p })
+	return inRun && !leftOut
 }
 
 // writePlans writes each of r's units' plan, in run order, as Terragrunt's

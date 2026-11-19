@@ -316,6 +316,40 @@ func TestAUnitReadingMocksOfAUnitLeftOutIsMocked(t *testing.T) {
 	}
 }
 
+// A unit planned in round 2 against mock outputs of a unit Terragrunt left
+// out of round 1 is mocked, as no round can make them real, rather than
+// waiting for a round 3 that would plan it again: the run closes done.
+func TestAUnitReadingMocksOfAUnitLeftOutOfAnEarlierRoundIsMocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(cache), tgUnit(etl, stream, cache)})
+		w.tg.Exclude("plan", stream)
+		w.tg.QueuePlan(terragrunttest.Run{
+			Plans:   plans{cache: planJSON(t, []resourceChange{add("aws_elasticache_cluster.main")}, "endpoint"), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+			Results: succeeded(cache, etl),
+		})
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(cache)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events:  []terragrunt.Event{mockRead(etl, stream)},
+			Plans:   plans{etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+			Results: succeeded(etl),
+		})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+
+		close := w.finish(done)
+
+		mocks := seam.Mocks{Units: []unit.Path{stream}}
+		if r := resultFor(t, close, etl); r.Outcome != seam.OutcomeNotReached || r.Round != 2 || !reflect.DeepEqual(r.Mocks, &mocks) {
+			t.Errorf("data/etl's result = %+v, want not reached in round 2 for its mocks %+v", r, mocks)
+		}
+		if close.End != seam.StateDone || len(w.tg.Planned()) != 2 {
+			t.Errorf("the close = %s after %d plans, want done after two", close.End, len(w.tg.Planned()))
+		}
+		eachUnitOnce(t, close, stream, cache, etl)
+	})
+}
+
 // A unit planned against mock outputs of a unit of the run that's mocked
 // itself is mocked too, naming that unit, and never waits for it: the run
 // closes done after one plan, neither applied, nor waiting, nor failed.

@@ -168,7 +168,7 @@ func (s RunState) takes(e seam.Event) bool {
 	case seam.NoteAttached:
 		return s.State != ""
 	case seam.RunFinished:
-		return s.closes(ev.End)
+		return s.closes(ev)
 	case seam.Summary:
 		return s.State == seam.StatePlanning && ev.Round == s.Round
 	case seam.ApprovalWaiting:
@@ -203,22 +203,34 @@ func (s RunState) takes(e seam.Event) bool {
 	return false
 }
 
-// closes reports whether a close that says end closes the run, the first
-// close alone: on a live run, done or failed, but never done while it asks,
-// and once a cancel has landed, which outranks every other end, cancelled
-// alone; on an ended run, its own end, whose close follows it.
-func (s RunState) closes(end seam.State) bool {
+// closes reports whether close closes the run, the first close alone: on a
+// live run, done or failed, but never done while it asks, and once a cancel
+// has landed, which outranks every other end, cancelled, or the record's
+// own close of a run whose process has gone, as goneClose says; on an ended
+// run, its own end, whose close follows it.
+func (s RunState) closes(close seam.RunFinished) bool {
+	end := close.End
 	switch {
 	case s.State == "" || s.Finished != nil:
 		return false
 	case s.State.Ended():
 		return end == s.State
 	case s.Cancel != nil:
-		return end == seam.StateCancelled
+		return end == seam.StateCancelled || s.goneClose(close)
 	case end == seam.StateDone:
 		return !s.State.Asking()
 	}
 	return end == seam.StateFailed
+}
+
+// goneClose reports whether e is the record's own close of a run a cancel
+// had landed on whose process has gone: failed, saying what the run was
+// doing, as nobody knows whether the cancel's interrupt reached Terragrunt,
+// which may have run on and applied everything (4.6.6). The record alone
+// writes it: Append refuses it.
+func (s RunState) goneClose(e seam.Event) bool {
+	close, ok := e.(seam.RunFinished)
+	return ok && s.Cancel != nil && close.End == seam.StateFailed && close.StoppedWhile != ""
 }
 
 // runs reports whether a unit may be in phase of round in the run: in the

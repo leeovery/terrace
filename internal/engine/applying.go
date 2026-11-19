@@ -172,7 +172,7 @@ func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran r
 			s.failed = true
 		default:
 			s.failed = s.failed || res.Status != terragrunt.StatusCancelled && res.Status != terragrunt.StatusErrorIgnored
-			l.results = append(l.results, resultOf(res, n))
+			l.results = append(l.results, unfinishedResult(res, n, ran.tofu, planned))
 		}
 		errs = append(errs, err)
 	}
@@ -218,15 +218,22 @@ func (l *life) writeApplied(ctx context.Context, n int, res terragrunt.Result, a
 }
 
 func (l *life) writeApplyFailed(ctx context.Context, n int, res terragrunt.Result, ran ran, planned changes) error {
-	applied, of, failure := planned.failed(res.Unit, ran.tofu)
-	failure.Diagnostic = diagnosticOf(res, ran.outcome)
-	result := resultOf(res, n)
-	result.Applied, result.Planned, result.Failure = applied, of, failure
+	result := unfinishedResult(res, n, ran.tofu, planned)
+	result.Diagnostic = diagnosticOf(res, ran.outcome)
 	l.results = append(l.results, result)
 	return l.write(ctx, seam.UnitFailed{
-		Unit: res.Unit, Phase: seam.PhaseApply, Round: n, Applied: applied, Planned: of,
-		Duration: duration(res), Failure: failure,
+		Unit: res.Unit, Phase: seam.PhaseApply, Round: n, Applied: result.Applied, Planned: result.Planned,
+		Duration: duration(res), Failure: result.Failure,
 	})
+}
+
+// unfinishedResult is the result of round n of a unit whose apply didn't
+// finish, failed, cancelled or unknown, as Terragrunt's report says how it
+// ended: what of its plan OpenTofu's own lines say it applied, and didn't.
+func unfinishedResult(res terragrunt.Result, n int, tofu *tofuLines, planned changes) seam.Result {
+	result := resultOf(res, n)
+	result.Applied, result.Planned, result.Failure = planned.unfinished(res.Unit, tofu)
+	return result
 }
 
 // resultOf is a unit's result of round n as Terragrunt's report says how
@@ -258,15 +265,16 @@ type appliedChanges struct {
 	unchanged bool
 }
 
-// changes says what an apply's units were to change, and what they did.
+// changes says what an apply's units were to change, and what they did: a
+// unit applied, and one whose apply didn't finish.
 type changes interface {
 	applied(u unit.Path, tofu *tofuLines) appliedChanges
-	failed(u unit.Path, tofu *tofuLines) (applied, planned int, f seam.Failure)
+	unfinished(u unit.Path, tofu *tofuLines) (applied, planned int, f seam.Failure)
 }
 
 // savedChanges are a round's saved plans: a unit applied applied its plan
-// whole, and a unit that failed applied what OpenTofu's own lines say of
-// each change, and nothing they don't.
+// whole, and a unit whose apply didn't finish applied what OpenTofu's own
+// lines say of each change, and nothing they don't.
 type savedChanges struct {
 	facts map[unit.Path]plan.Unit
 }
@@ -276,7 +284,7 @@ func (c savedChanges) applied(u unit.Path, _ *tofuLines) appliedChanges {
 	return appliedChanges{changes: f.Changes, totals: f.Totals()}
 }
 
-func (c savedChanges) failed(u unit.Path, tofu *tofuLines) (int, int, seam.Failure) {
+func (c savedChanges) unfinished(u unit.Path, tofu *tofuLines) (int, int, seam.Failure) {
 	var (
 		applied int
 		f       seam.Failure
@@ -314,8 +322,8 @@ func (l *life) planned(r *round) changes {
 
 // destroyedChanges are a destroy's reviewed plans. Terragrunt's destroy
 // plans again (decision 49), so a unit destroyed destroyed what OpenTofu's
-// own lines say, as of an apply with no plan phase; one that failed is told
-// against its reviewed plan.
+// own lines say, as of an apply with no plan phase; one whose destroy
+// didn't finish is told against its reviewed plan.
 type destroyedChanges struct {
 	savedChanges
 }
@@ -338,7 +346,7 @@ func (toldChanges) applied(u unit.Path, tofu *tofuLines) appliedChanges {
 	return appliedChanges{changes: done, totals: totals, unchanged: counted && totals.IsZero() && len(done) == 0}
 }
 
-func (toldChanges) failed(u unit.Path, tofu *tofuLines) (int, int, seam.Failure) {
+func (toldChanges) unfinished(u unit.Path, tofu *tofuLines) (int, int, seam.Failure) {
 	applied := len(tofu.finished[u])
 	return applied, max(tofu.planned[u], applied), seam.Failure{}
 }
