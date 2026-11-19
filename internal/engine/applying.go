@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/plan"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -29,7 +32,9 @@ func (l *life) applyFree(ctx context.Context) (seam.State, error) {
 // the units they hold (decision 49), or where r has no plans, its units
 // with no plan phase. Terragrunt orders the units. It writes each unit's
 // result and the round's finish, and is how the run closes after it, or ""
-// where units wait for the next round.
+// where units wait for the next round. Where ctx ends, the run's process is
+// stopping: once Terragrunt has exited, what it reported is still written,
+// on a context of its own (go-concurrency 5), and the error is ctx's.
 func (l *life) applyRound(ctx context.Context, r *round, planned changes) (seam.State, error) {
 	started := l.e.now()
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
@@ -41,8 +46,26 @@ func (l *life) applyRound(ctx context.Context, r *round, planned changes) (seam.
 	if err != nil {
 		return "", err
 	}
+	if stopped := ctx.Err(); stopped != nil {
+		l.stopping = true
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
+		defer cancel()
+		_, err := l.finishApply(ctx, r, ran, planned, started)
+		return "", errors.Join(stopped, err)
+	}
 	if !ran.cancelled {
 		l.keep(ran.err)
+	}
+	return l.finishApply(ctx, r, ran, planned, started)
+}
+
+// finishApply writes what round r's apply, begun at started, came to, and
+// the round's finish, and is how the run closes after it, or "" where
+// units wait for the next round. The credentials it applied with are
+// recorded once Terragrunt started (6.1.3).
+func (l *life) finishApply(ctx context.Context, r *round, ran ran, planned changes, started time.Time) (seam.State, error) {
+	if ran.started {
+		l.keep(l.recordPhase(ran.outcome.Removed))
 	}
 	s, err := l.settle(ctx, r.n, r.applies, ran, planned)
 	if err != nil {
@@ -97,13 +120,21 @@ type settled struct {
 }
 
 // settle writes each of units' results of round n's apply, in run order,
-// as Terragrunt's results say: never re-derived (decision 56).
+// as Terragrunt's results say: never re-derived (decision 56). A unit
+// Terragrunt didn't run has no result of its own, and fails the round: the
+// close reads it not reached, as the run ends. Where Terragrunt ran none,
+// as where it refused the apply before it started, every unit is held back
+// alike.
 func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran ran, planned changes) (settled, error) {
-	results := byUnit(ran.outcome.Results)
-	stale := staleOnes(units, results)
 	var s settled
+	results := byUnit(ran.outcome.Results)
+	if len(results) == 0 {
+		return s, nil
+	}
+	stale := staleOnes(units, results)
 	for _, u := range units {
 		res := results[u.Path]
+		res.Unit = u.Path
 		var err error
 		switch {
 		case stale[u.Path] != nil:
@@ -121,7 +152,9 @@ func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran r
 		case res.Status == terragrunt.StatusEarlyExit:
 			err = l.writeSkipped(ctx, n, res)
 		case res.Status == terragrunt.StatusExcluded:
-			err = l.write(ctx, excludedOf(res))
+			err = l.writeExcluded(ctx, excludedOf(res))
+		case res.Status == terragrunt.StatusNotRun:
+			s.failed = true
 		default:
 			s.failed = s.failed || res.Status != terragrunt.StatusCancelled && res.Status != terragrunt.StatusErrorIgnored
 			l.results = append(l.results, resultOf(res, n))
@@ -186,7 +219,7 @@ func (l *life) writeApplyFailed(ctx context.Context, n int, res terragrunt.Resul
 // resultOf is a unit's result of round n as Terragrunt's report says how
 // it ended: mapped, never re-derived. A status Terragrunt adds, as a unit
 // whose error its errors block ignored, which applied nothing it can say,
-// reads unknown.
+// reads unknown. A unit not run, or left out, has no result of its own.
 func resultOf(res terragrunt.Result, n int) seam.Result {
 	r := seam.Result{Unit: res.Unit, Round: n, Duration: duration(res), Outcome: seam.OutcomeUnknown}
 	switch res.Status {
@@ -198,9 +231,7 @@ func resultOf(res terragrunt.Result, n int) seam.Result {
 		r.Outcome, r.Needs = seam.OutcomeSkipped, res.Ancestor
 	case terragrunt.StatusCancelled:
 		r.Outcome = seam.OutcomeCancelled
-	case terragrunt.StatusNotRun:
-		r.Outcome, r.Unreached = seam.OutcomeNotReached, seam.StateFailed
-	case terragrunt.StatusUnknown, terragrunt.StatusErrorIgnored, terragrunt.StatusExcluded:
+	case terragrunt.StatusUnknown, terragrunt.StatusErrorIgnored, terragrunt.StatusNotRun, terragrunt.StatusExcluded:
 	}
 	return r
 }
@@ -259,6 +290,27 @@ func (c savedChanges) failed(u unit.Path, tofu *tofuLines) (int, int, seam.Failu
 	return applied, len(planned), f
 }
 
+// planned are what round r's apply was to change: its saved plans.
+func (l *life) planned(r *round) changes {
+	saved := savedChanges{facts: r.facts}
+	if l.st.Verb == config.VerbDestroy {
+		return destroyedChanges{saved}
+	}
+	return saved
+}
+
+// destroyedChanges are a destroy's reviewed plans. Terragrunt's destroy
+// plans again (decision 49), so a unit destroyed destroyed what OpenTofu's
+// own lines say, as of an apply with no plan phase; one that failed is told
+// against its reviewed plan.
+type destroyedChanges struct {
+	savedChanges
+}
+
+func (destroyedChanges) applied(u unit.Path, tofu *tofuLines) appliedChanges {
+	return toldChanges{}.applied(u, tofu)
+}
+
 // toldChanges are an apply's with no plan phase, which only OpenTofu's own
 // lines say: each resource it finished, its plan's count, and its apply's
 // counts, a unit that changed nothing folding into no changes.
@@ -279,8 +331,7 @@ func (toldChanges) failed(u unit.Path, tofu *tofuLines) (int, int, seam.Failure)
 }
 
 // startApply begins round r's apply, which every round's apply records
-// before anything applies (4.4.7), once the account guard lets it (2.5.3),
-// and records the credentials it applies with (6.1.3).
+// before anything applies (4.4.7), once the account guard lets it (2.5.3).
 func (l *life) startApply(ctx context.Context, r *round) (seam.State, error) {
 	if err := l.ensureAccounts(ctx, r); err != nil {
 		return "", err
@@ -288,7 +339,5 @@ func (l *life) startApply(ctx context.Context, r *round) (seam.State, error) {
 	if _, err := l.record(ctx, seam.ApplyStarted{Round: r.n}); err != nil {
 		return interrupted(err)
 	}
-	l.begun = true
-	l.keep(l.recordPhase())
 	return "", nil
 }

@@ -35,10 +35,17 @@ type ProfileName string
 // name: empty, edged with spaces, or holding braces other than {account}.
 var ErrInvalidProfile = errors.New("a profile is a name, which may hold {account} and no other braces")
 
-// ParseProfileTemplate reads a profile's name as a tier writes it.
+// Valid reports whether p is a name an AWS config could give a profile:
+// not empty, not edged with spaces, and holding no braces.
+func (p ProfileName) Valid() bool {
+	s := string(p)
+	return strings.TrimSpace(s) != "" && strings.TrimSpace(s) == s && !strings.ContainsAny(s, "{}")
+}
+
+// ParseProfileTemplate reads a profile's name as a tier writes it: valid
+// where the name it makes for an account is.
 func ParseProfileTemplate(s string) (ProfileTemplate, error) {
-	if strings.TrimSpace(s) == "" || strings.TrimSpace(s) != s ||
-		strings.ContainsAny(strings.ReplaceAll(s, accountPlaceholder, ""), "{}") {
+	if !ProfileTemplate(s).Resolve("account").Valid() {
 		return "", fmt.Errorf("%q: %w", s, ErrInvalidProfile)
 	}
 	return ProfileTemplate(s), nil

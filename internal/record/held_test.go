@@ -177,7 +177,8 @@ func TestAnApplyLetGoPastItsPlansExpiryIsRefused(t *testing.T) {
 
 // 4.4.7: a click is held only once it has landed on the question named and
 // before its apply begins, never once let go or mid-apply, and only for a
-// plain profile name; only a held click's round lets its apply begin.
+// name an AWS config could give a profile, as config's rule says; only a
+// held click's round lets its apply begin.
 func TestAClickIsHeldOnlyBetweenItsLandingAndItsApply(t *testing.T) {
 	asked := []seam.Event{summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick)}
 	tests := []struct {
@@ -220,7 +221,7 @@ func TestAClickIsHeldOnlyBetweenItsLandingAndItsApply(t *testing.T) {
 			appendAll(t, run, holds(q1))
 		}, seam.ApplyStarted{Round: 2}},
 	}
-	for _, bad := range []config.ProfileName{"acme prod", "acme-prod;id", "$(id)", "acme/prod", "acme-prod\n"} {
+	for _, bad := range []config.ProfileName{"", " acme-prod", "acme-prod\n", "acme-{prod}"} {
 		tests = append(tests, struct {
 			name    string
 			arrange func(t *testing.T, run *record.Run)
@@ -245,9 +246,10 @@ func TestAClickIsHeldOnlyBetweenItsLandingAndItsApply(t *testing.T) {
 	}
 }
 
-// A held click names its profile by letters, digits, '-', '_' and '.'.
-func TestAClickIsHeldNamingAPlainProfile(t *testing.T) {
-	for _, p := range []config.ProfileName{"acme-prod", "acme_prod.admin", "AcmeProd2"} {
+// A held click names any profile a tier can: the record takes what config
+// takes, so no profile a run applies with fails its held click.
+func TestAClickIsHeldNamingAnyProfileATierCan(t *testing.T) {
+	for _, p := range []config.ProfileName{"acme-prod", "acme_prod.admin", "AcmeProd2", "admin@acme-prod", "acme prod"} {
 		t.Run(string(p), func(t *testing.T) {
 			run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 			approve(t, run, q1)

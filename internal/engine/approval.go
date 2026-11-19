@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/leeovery/terrace/internal/cloud"
@@ -28,6 +29,7 @@ func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 	if end, err := l.wait(ctx, l.approved(r)); end != "" || err != nil {
 		return end, err
 	}
+	l.taken = l.offers(r)
 	if end, err := l.holdForLogin(ctx, st.Question); end != "" || err != nil {
 		return end, err
 	}
@@ -43,6 +45,8 @@ func (l *life) offers(r *round) bool { return l.st.Verb == config.VerbPlan && r.
 // landed, and where the round needs it, the delete sign-in, which is the
 // one place the sign-in is waited for. Nothing in M1 lands the sign-in
 // (5.5), and where it isn't set up, none can approve the round (5.1.6).
+// M2's sign-in hands its credentials to the account guard and the apply
+// alike (6.1.1).
 func (l *life) approved(r *round) func(context.Context, record.RunState) (bool, error) {
 	return func(_ context.Context, st record.RunState) (bool, error) {
 		signedIn := r.need != seam.NeedClickAndSignin || l.spec.DeleteSignIn
@@ -76,16 +80,25 @@ func (l *life) holdForLogin(ctx context.Context, q seam.Question) (seam.State, e
 	})
 }
 
-// loggedIn reports whether profile's login works. Only a login that the
-// cloud says has expired or been refused doesn't: any other answer, as the
-// cloud out of reach, holds nothing back, and the apply says what it meets.
+// loggedIn reports whether profile's login works. One the cloud says
+// signing in mends, a sign-in expired or no longer accepted, doesn't, and
+// the click holds for it. Credentials signing in can't mend, as a profile
+// the AWS config lacks or static keys refused, are the error, which fails
+// the run naming the profile. Any other answer, as the cloud out of reach,
+// holds nothing back, and the apply says what it meets.
 func (l *life) loggedIn(ctx context.Context, profile config.ProfileName) (bool, error) {
 	_, err := l.e.Logins.Identity(ctx, cloud.ProfileCredentials(profile))
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	_, expired := errors.AsType[*cloud.SignedOutError](err)
-	return !expired, nil
+	signedOut, ok := errors.AsType[*cloud.SignedOutError](err)
+	switch {
+	case !ok:
+		return true, nil
+	case signedOut.Login == "":
+		return false, fmt.Errorf("check the apply profile's login: %w", err)
+	}
+	return false, nil
 }
 
 // wait waits until ready says the run, as its record stands, may go on:

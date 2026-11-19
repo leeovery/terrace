@@ -271,6 +271,10 @@ type RunFinished struct {
 	// Totals count what applied.
 	Totals    Totals      `json:"totals"`
 	Unchanged []unit.Path `json:"unchanged,omitempty"`
+	// Excluded are the units Terragrunt left out of the run, its plan or its
+	// apply, with its reason: each of the run's units is in Results,
+	// Unchanged or Excluded.
+	Excluded []UnitExcluded `json:"excluded,omitempty"`
 	// StoppedWhile is set where the run's process stopped without closing
 	// it: what the run was doing then (4.6.6).
 	StoppedWhile State  `json:"stopped_while,omitzero"`

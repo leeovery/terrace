@@ -24,6 +24,7 @@ func (s Summary) Clone() Summary {
 func (r RunFinished) Clone() RunFinished {
 	r.Results = cloneEach(r.Results, Result.clone)
 	r.Unchanged = slices.Clone(r.Unchanged)
+	r.Excluded = slices.Clone(r.Excluded)
 	r.Next = slices.Clone(r.Next)
 	return r
 }

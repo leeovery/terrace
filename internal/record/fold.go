@@ -2,7 +2,6 @@ package record
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -179,7 +178,7 @@ func (s RunState) takes(e seam.Event) bool {
 	case seam.Answered:
 		return s.answerable(ev)
 	case seam.ClickHeld:
-		return s.approvedUnbegun() && s.approved(ev.Question) && plainProfile(ev.Profile)
+		return s.approvedUnbegun() && s.approved(ev.Question) && ev.Profile.Valid()
 	case seam.CancelRequested:
 		return s.Live() && s.State != seam.StateCancelling
 	case seam.SignInStarted, seam.SignedIn:
@@ -278,15 +277,6 @@ func (s RunState) clickHeld() bool { return s.State == seam.StateWaiting && s.He
 // approvedUnbegun reports whether the round is approved, its click landed,
 // or its sign-in where it needs one, and its apply hasn't begun.
 func (s RunState) approvedUnbegun() bool { return s.applying() && !s.begun }
-
-// profileRunes are the runes of a plain profile name.
-const profileRunes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."
-
-// plainProfile reports whether p is a plain profile name: letters, digits,
-// '-', '_' and '.' alone.
-func plainProfile(p config.ProfileName) bool {
-	return p != "" && strings.Trim(string(p), profileRunes) == ""
-}
 
 // approved reports whether the round's answer is the click on question q.
 func (s RunState) approved(q seam.Question) bool {

@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"testing"
 	"testing/synctest"
@@ -215,39 +216,50 @@ func TestTheAccountGuardAppliesNothingItCantCheck(t *testing.T) {
 	})
 }
 
-// 6.1.3: a plan's offer taken records the credentials its apply runs with,
+// 6.1.3: a plan's offer taken records the credentials its apply ran with,
 // which its start didn't know: the apply profile and the names of what its
-// clean environment removes. An offer not taken records none.
+// clean environment removed, as Terragrunt's run says. An offer not taken
+// records none, nor does one whose apply Terragrunt refused before it ran.
 func TestAPlansOfferTakenRecordsItsApplysCredentials(t *testing.T) {
 	environ := []string{"AWS_PROFILE=acme-staging", "TG_PARALLELISM=8", "HOME=/home/acme"}
+	removed := terragrunt.CleanEnvironment(environ, applyProfile).Removed
+	if len(removed) == 0 {
+		t.Fatal("the clean environment removes nothing from the test's environment: the test checks nothing")
+	}
 	tests := []struct {
-		name  string
-		taken bool
-		want  []record.PhaseFacts
+		name    string
+		taken   bool
+		refused bool
+		want    []record.PhaseFacts
 	}{
-		{"taken", true, []record.PhaseFacts{{Phase: config.PhaseApply, Profile: applyProfile, Unset: terragrunt.CleanEnvironment(environ, applyProfile).Removed}}},
-		{"not taken", false, nil},
+		{"taken", true, false, []record.PhaseFacts{{Phase: config.PhaseApply, Profile: applyProfile, Unset: removed}}},
+		{"not taken", false, false, nil},
+		{"taken, its apply refused before it ran", true, true, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)})
-				w.engine.Environ = environ
+				w.tg.SetEnviron(environ)
 				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
 				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
 				done := w.start()
 				settle(time.Second)
+				if tt.refused {
+					if err := os.Remove(terragrunt.SavedPlanOf(terragrunt.PlanDir(w.tg.Planned()[0].Dir), database).File); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if tt.taken {
 					w.approve()
 				}
-				w.finish(done)
+				if err := <-done; (err != nil) != tt.refused {
+					t.Errorf("Run() error = %v, want one only for the apply refused", err)
+				}
 
 				facts, err := w.run.Facts()
 				if err != nil || !reflect.DeepEqual(facts.Phases, tt.want) {
 					t.Errorf("the run's phases = %+v, %v, want %+v", facts.Phases, err, tt.want)
-				}
-				if tt.taken && len(tt.want[0].Unset) == 0 {
-					t.Error("the clean environment removes nothing from the test's environment: the test checks nothing")
 				}
 			})
 		})

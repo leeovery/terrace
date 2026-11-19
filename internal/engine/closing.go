@@ -10,15 +10,13 @@ import (
 )
 
 // finished is the run's close, ending as end (4.9): each unit's result,
-// the units that waited for a round the run never reached, why, what
-// applied, what's unchanged, and the next steps. What the run was doing
-// when its process stopped is the record's to say (4.6.6).
+// those it never reached and why, what applied, what's unchanged, what
+// Terragrunt left out, and the next steps. What the run was doing when its
+// process stopped is the record's to say (4.6.6).
 func (l *life) finished(end seam.State) seam.RunFinished {
 	results := slices.Clone(l.results)
 	if end != seam.StateDone {
-		for _, w := range l.pending {
-			results = append(results, seam.Result{Unit: w.Unit, Outcome: seam.OutcomeNotReached, Round: l.round + 1, Unreached: end})
-		}
+		results = append(results, l.unreached(end)...)
 	}
 	var unchanged []unit.Path
 	for _, u := range l.spec.Units {
@@ -34,21 +32,50 @@ func (l *life) finished(end seam.State) seam.RunFinished {
 		Results:   results,
 		Totals:    l.totals,
 		Unchanged: unchanged,
+		Excluded:  slices.Clone(l.excluded),
 		Next:      l.next(end),
 	}
 }
 
+// unreached are the results of the run's units it never reached, as it
+// ends as end (4.6.4, 4.8.4): each unit with no result that isn't unchanged
+// or left out. One that waits for the next round reads that round; any
+// other is the round the run is in, whose apply never began or never ran
+// it. A unit the account guard held back carries its mismatch.
+func (l *life) unreached(end seam.State) []seam.Result {
+	settled := map[unit.Path]bool{}
+	for _, r := range l.results {
+		settled[r.Unit] = true
+	}
+	for _, ex := range l.excluded {
+		settled[ex.Unit] = true
+	}
+	var out []seam.Result
+	for _, u := range l.spec.Units {
+		if settled[u.Path] || l.unchanged[u.Path] {
+			continue
+		}
+		r := seam.Result{Unit: u.Path, Outcome: seam.OutcomeNotReached, Round: l.round, Unreached: end, Mismatch: l.refused[u.Path]}
+		if slices.ContainsFunc(l.pending, func(w seam.UnitWait) bool { return w.Unit == u.Path }) {
+			r.Round++
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 // next are the run's next steps as it ends as end (4.4.4, 4.6.5, 4.8.4,
 // 4.9.1), each with its command: a run done, its summary and changes, but
-// a plan that applied nothing, which has none (4.3.9); a failure, its log
-// and the run again; a cancel, what applied and the run again; a reject,
-// the run again; an expiry, the run again, or for a plan's offer
-// withdrawn, the plan again.
+// a plan with no changes, which has none (4.3.9); a failure, its log and
+// the run again; a cancel, what applied and the run again; a reject, the
+// run again; an expiry, the run again, or for a plan's offer withdrawn,
+// the plan again. A plan whose offer was taken runs again as an apply of
+// what's left (4.8.4).
 func (l *life) next(end seam.State) []seam.Step {
 	var kinds []seam.StepKind
 	switch end {
 	case seam.StateDone:
-		if l.st.Verb != config.VerbPlan || l.begun {
+		if l.st.Verb != config.VerbPlan || l.changed {
 			kinds = []seam.StepKind{seam.StepKindShow}
 		}
 	case seam.StateFailed:
@@ -86,6 +113,9 @@ func (l *life) command(k seam.StepKind) string {
 	case seam.StepKindPlan:
 		return l.verbCommand(config.VerbPlan)
 	case seam.StepKindAgain:
+		if l.taken {
+			return l.verbCommand(config.VerbApply)
+		}
 		return l.verbCommand(l.st.Verb)
 	}
 	return ""

@@ -216,3 +216,92 @@ func TestAFailedPlanClosesTheRunFailedWithItsDiagnostic(t *testing.T) {
 		}
 	})
 }
+
+// 4.5.6, 4.8.4: a plan's offer taken applies as an apply does: where its
+// next round plans units that still wait, with nothing applied since, it
+// fails rather than closing done, and a cancelled or failed one runs again
+// as an apply of what's left.
+func TestATakenOfferEndsAsAnApply(t *testing.T) {
+	tests := []struct {
+		name string
+		end  func(*testing.T, *world)
+		want seam.State
+	}{
+		{"its next round still waiting", func(*testing.T, *world) {}, seam.StateFailed},
+		{"cancelled mid-apply", cancelRun, seam.StateCancelled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Events:  []terragrunt.Event{mockRead(etl, stream)},
+					Plans:   plans{stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+					Results: succeeded(stream, etl),
+				})
+				hold := make(chan struct{})
+				w.tg.QueueApply(terragrunttest.Run{Hold: hold, Results: succeeded(stream)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Events:  []terragrunt.Event{mockRead(etl, stream)},
+					Plans:   plans{etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+					Results: succeeded(etl),
+				})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+				settle(time.Second)
+
+				tt.end(t, w)
+				close(hold)
+				finished := w.finish(done)
+
+				again := seam.Step{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"}
+				if finished.End != tt.want || !slices.Contains(finished.Next, again) {
+					t.Errorf("the close = %s, next %+v, want %s, the apply again", finished.End, finished.Next, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// 4.3.9, 4.9.1: a plan whose units wait, none applying, closes done, with
+// its summary next, as does a plan with changes whose offer the apply's
+// tiers refuse: only a plan with no changes has no next.
+func TestAPlanThatAppliesNothingClosesDoneWithItsSummaryNext(t *testing.T) {
+	tests := []struct {
+		name string
+		opts []option
+		plan func(*testing.T) terragrunttest.Run
+	}{
+		{"its units waiting", nil, func(t *testing.T) terragrunttest.Run {
+			t.Helper()
+			return terragrunttest.Run{
+				Events:  []terragrunt.Event{mockRead(etl, stream)},
+				Plans:   plans{stream: unchangedPlan(t), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+				Results: succeeded(stream, etl),
+			}
+		}},
+		{"its offer refused", []option{func(_ *seam.RunStarted, spec *engine.Spec) { spec.Apply = config.Policy{} }}, func(t *testing.T) terragrunttest.Run {
+			t.Helper()
+			return terragrunttest.Run{
+				Plans:   plans{stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}), etl: unchangedPlan(t)},
+				Results: succeeded(stream, etl),
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)}, tt.opts...)
+				w.tg.QueuePlan(tt.plan(t))
+
+				close := w.finish(w.start())
+
+				want := []seam.Step{{Kind: seam.StepKindShow, Command: "terrace show " + string(w.run.Code())}}
+				if close.End != seam.StateDone || !reflect.DeepEqual(close.Next, want) || len(w.tg.Planned()) != 1 {
+					t.Errorf("the close = %s, next %+v, after %d plans, want done after one, its summary next", close.End, close.Next, len(w.tg.Planned()))
+				}
+			})
+		})
+	}
+}

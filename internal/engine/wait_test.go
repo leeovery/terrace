@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/engine"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -23,6 +25,15 @@ import (
 func waitingWorld(t *testing.T, opts ...option) (*world, <-chan error) {
 	t.Helper()
 	return waitingWorldOf(t, []resourceChange{modify("aws_db_instance.main")}, opts...)
+}
+
+// signOut has profile's Identity Center sign-in expire, which signing in
+// again mends.
+func (w *world) signOut(profile config.ProfileName) {
+	w.cloud.SetProfile(cloud.Profile{Name: profile, IdentityCenter: &cloud.IdentityCenter{
+		Profile: profile, StartURL: "https://acme.awsapps.com/start", Region: "eu-west-2", AccountID: "111122223333", RoleName: "AdministratorAccess",
+	}})
+	w.cloud.SignOut(cloud.ProfileCredentials(profile))
 }
 
 func waitingWorldOf(t *testing.T, changes []resourceChange, opts ...option) (*world, <-chan error) {
@@ -125,7 +136,7 @@ func TestAClickIsHeldWhileTheApplyProfilesLoginHasExpired(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, done := waitingWorld(t)
 		creds := cloud.ProfileCredentials(applyProfile)
-		w.cloud.SignOut(creds)
+		w.signOut(applyProfile)
 		q := w.state().Question
 		w.approve()
 		settle(time.Minute)
@@ -150,8 +161,47 @@ func TestAClickIsHeldWhileTheApplyProfilesLoginHasExpired(t *testing.T) {
 	})
 }
 
-// 4.4.7: only a login the cloud says has expired holds the click: a cloud
-// out of reach holds nothing back, and the apply says what it meets.
+// 4.4.7: only a login the cloud says signing in mends holds the click:
+// credentials signing in can't mend fail the run, naming the profile, with
+// nothing applied.
+func TestCredentialsSigningInCantMendFailTheRun(t *testing.T) {
+	const gone config.ProfileName = "acme-prod-gone"
+	tests := []struct {
+		name    string
+		profile config.ProfileName
+		arrange func(*world)
+	}{
+		{"a sign-in no login command mends, as static keys refused", applyProfile, func(w *world) {
+			w.cloud.SignOut(cloud.ProfileCredentials(applyProfile))
+		}},
+		{"a profile the AWS config lacks", gone, func(*world) {}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, done := waitingWorld(t, func(_ *seam.RunStarted, spec *engine.Spec) {
+					spec.Policy.Profiles = map[config.Phase]config.ProfileName{config.PhasePlan: "acme-prod-read", config.PhaseApply: tt.profile}
+				})
+				tt.arrange(w)
+				w.approve()
+
+				err := <-done
+
+				if signedOut, ok := errors.AsType[*cloud.SignedOutError](err); !ok || signedOut.Credentials != cloud.ProfileCredentials(tt.profile) {
+					t.Errorf("Run() error = %v, want the cloud's, naming %s", err, tt.profile)
+				}
+				st := w.state()
+				if st.Finished == nil || st.Finished.End != seam.StateFailed || len(events[seam.ClickHeld](w)) != 0 || len(w.tg.Applied()) != 0 {
+					t.Errorf("the run is %s, its click held %d times, after %d applies, want closed failed, nothing held or applied",
+						st.State, len(events[seam.ClickHeld](w)), len(w.tg.Applied()))
+				}
+			})
+		})
+	}
+}
+
+// 4.4.7: a cloud out of reach holds nothing back, and the apply says what
+// it meets.
 func TestACloudOutOfReachHoldsNoClick(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, done := waitingWorld(t)
@@ -170,13 +220,103 @@ func TestACloudOutOfReachHoldsNoClick(t *testing.T) {
 func TestAHeldClickExpiresWithItsPlan(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, done := waitingWorld(t)
-		w.cloud.SignOut(cloud.ProfileCredentials(applyProfile))
+		w.signOut(applyProfile)
 		w.approve()
 		close := w.finish(done)
 
 		if close.End != seam.StateExpired || len(w.tg.Applied()) != 0 {
 			t.Errorf("the close = %s after %d applies, want expired, nothing applied", close.End, len(w.tg.Applied()))
 		}
+	})
+}
+
+// 4.4.7: a click is held for any profile a tier can name, as config takes
+// it.
+func TestAClickIsHeldForAnyProfileATierCanName(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const profile config.ProfileName = "admin@acme-prod"
+		w, done := waitingWorld(t, func(_ *seam.RunStarted, spec *engine.Spec) {
+			spec.Policy.Profiles = map[config.Phase]config.ProfileName{config.PhasePlan: "acme-prod-read", config.PhaseApply: profile}
+		})
+		w.signOut(profile)
+		w.approve()
+		settle(time.Minute)
+
+		if st := w.state(); st.Held == nil || st.Held.Profile != profile {
+			t.Errorf("the run is %s, holding %+v, want the click held for %s", st.State, st.Held, profile)
+		}
+		cancelRun(t, w)
+		w.finish(done)
+	})
+}
+
+// slowLogins answers as the world's cloud does, but its slow'th answer, from
+// 1, takes two hours, past any test plan's expiry.
+type slowLogins struct {
+	cloud *cloudtest.Fake
+	slow  int
+	calls int
+}
+
+func (s *slowLogins) Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error) {
+	s.calls++
+	if s.calls == s.slow {
+		time.Sleep(2 * time.Hour)
+	}
+	return s.cloud.Identity(ctx, c)
+}
+
+// 4.4.3, 4.4.7: a plan that expires between its click and its apply, as the
+// login's check or the account guard is slow to answer, applies nothing:
+// the run closes expired, its apply never begun.
+func TestAPlanExpiringBeforeItsApplyBeginsAppliesNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		opts []option
+		slow int
+	}{
+		{"the login's check slow", nil, 1},
+		{"the guard slow", []option{guarded}, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, tt.opts...)
+				w.engine.Logins = &slowLogins{cloud: w.cloud, slow: tt.slow}
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
+				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+
+				close := w.finish(done)
+
+				if close.End != seam.StateExpired || len(w.tg.Applied()) != 0 || len(events[seam.ApplyStarted](w)) != 0 {
+					t.Errorf("the close = %s after %d applies, %d begun, want expired with none", close.End, len(w.tg.Applied()), len(events[seam.ApplyStarted](w)))
+				}
+			})
+		})
+	}
+}
+
+// 2.4.3: a plan's expiry runs from its start, so a slow plan doesn't
+// lengthen its own life.
+func TestAPlansExpiryRunsFromItsStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+		hold := make(chan struct{})
+		w.tg.QueuePlan(terragrunttest.Run{Hold: hold, Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
+		done := w.start()
+		settle(10 * time.Minute)
+		close(hold)
+		settle(time.Second)
+
+		st := w.state()
+		if !st.Summary.PlannedAt.Equal(st.StartedAt) || !st.ExpiresAt.Equal(st.StartedAt.Add(time.Hour)) {
+			t.Errorf("planned at %v, expiring at %v, want planned as it started at %v, expiring the tier's hour on", st.Summary.PlannedAt, st.ExpiresAt, st.StartedAt)
+		}
+		cancelRun(t, w)
+		w.finish(done)
 	})
 }
 

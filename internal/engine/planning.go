@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -44,13 +45,14 @@ type round struct {
 // planRound plans r's units with their plans saved in the round's folder
 // (4.3.1), and writes each unit's plan and the round's summary, and is how
 // the run closes after it, or "" where it goes on: cancelled where a cancel
-// landed, failed where a unit's plan failed.
+// landed, failed where a unit's plan failed. Its plans are as old as its
+// start, which their expiry runs from.
 func (l *life) planRound(ctx context.Context, r *round) (seam.State, error) {
 	dir, err := l.run.RoundDir(r.n)
 	if err != nil {
 		return "", err
 	}
-	r.dir = dir
+	r.dir, r.plannedAt = dir, l.e.now()
 	in := terragrunt.PlanInput{Destroy: l.st.Verb == config.VerbDestroy, Args: l.spec.Policy.PlanArgs}
 	c := call{phase: seam.PhasePlan, round: r.n, units: r.units, dir: dir, profile: l.spec.Policy.Profiles[config.PhasePlan]}
 	ran, err := l.terragrunt(ctx, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
@@ -65,12 +67,13 @@ func (l *life) planRound(ctx context.Context, r *round) (seam.State, error) {
 	case ran.err != nil:
 		return "", fmt.Errorf("plan round %d: %w", r.n, ran.err)
 	}
-	r.planDir, r.plannedAt = ran.outcome.PlanDir, l.e.now()
+	r.planDir = ran.outcome.PlanDir
 	results := byUnit(ran.outcome.Results)
 	if err := l.readPlans(r, ran.outcome); err != nil {
 		return "", err
 	}
 	l.weigh(r, results)
+	l.prunePlans(r, ran.outcome)
 	if err := l.writePlans(ctx, r, results, ran.outcome); err != nil {
 		return "", err
 	}
@@ -144,6 +147,26 @@ func (l *life) weigh(r *round, results map[unit.Path]terragrunt.Result) {
 	}
 }
 
+// prunePlans deletes the saved plans of round r's units that don't apply in
+// it, as soon as it knows which: unchanged, waiting or mocked. A plan holds
+// secrets in plain text, and only an apply needs one.
+func (l *life) prunePlans(r *round, o terragrunt.Outcome) {
+	for _, u := range r.units {
+		saved, ok := o.Plans[u.Path]
+		if !ok || slices.ContainsFunc(r.applies, func(a terragrunt.Unit) bool { return a.Path == u.Path }) {
+			continue
+		}
+		for _, file := range []string{saved.File, saved.JSON} {
+			if file == "" {
+				continue
+			}
+			if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				l.keep(err)
+			}
+		}
+	}
+}
+
 // need is the approval round r needs (5.1): none for nothing to apply or a
 // tier that allows the apply; the click and the delete sign-in for a
 // destroy, or a plan that deletes or replaces a resource; else the click.
@@ -165,7 +188,9 @@ func (l *life) inRun(p unit.Path) bool {
 
 // writePlans writes each of r's units' plan, in run order, as Terragrunt's
 // results say how it went. A unit that neither planned nor was left out
-// fails the round.
+// fails the round. A plan applies nothing, so one Terragrunt didn't run,
+// or can't say how it ended, has no result of its own: the close reads it
+// not reached, as the run ends.
 func (l *life) writePlans(ctx context.Context, r *round, results map[unit.Path]terragrunt.Result, o terragrunt.Outcome) error {
 	whole := []terragrunt.Status{terragrunt.StatusSucceeded, terragrunt.StatusExcluded, terragrunt.StatusErrorIgnored}
 	for _, u := range r.units {
@@ -177,15 +202,12 @@ func (l *life) writePlans(ctx context.Context, r *round, results map[unit.Path]t
 		case terragrunt.StatusExcluded, terragrunt.StatusErrorIgnored:
 			ex := excludedOf(res)
 			r.excluded = append(r.excluded, ex)
-			err = l.write(ctx, ex)
+			err = l.writeExcluded(ctx, ex)
 		case terragrunt.StatusFailed:
 			err = l.writePlanFailed(ctx, r, res, o)
 		case terragrunt.StatusEarlyExit:
 			err = l.writeSkipped(ctx, r.n, res)
 		case terragrunt.StatusNotRun, terragrunt.StatusUnknown, terragrunt.StatusCancelled:
-			fallthrough
-		default:
-			l.results = append(l.results, resultOf(res, r.n))
 		}
 		if err != nil {
 			return err
@@ -204,6 +226,7 @@ func (l *life) writePlanned(ctx context.Context, r *round, res terragrunt.Result
 	if !ok {
 		return fmt.Errorf("%s: %w", res.Unit, errNoSavedPlan)
 	}
+	l.changed = l.changed || f.HasChanges()
 	ev := seam.UnitPlanned{Unit: res.Unit, Round: r.n, Changes: f.Changes, Duration: duration(res)}
 	if w, ok := r.waits[res.Unit]; ok {
 		ev.Wait = &w
@@ -257,6 +280,13 @@ func (l *life) summary(r *round) seam.Summary {
 	seam.SortFlags(s.Flags)
 	s.Excluded = slices.Clone(r.excluded)
 	return s
+}
+
+// writeExcluded writes a unit Terragrunt left out of the run, which the
+// close names with its reason.
+func (l *life) writeExcluded(ctx context.Context, ex seam.UnitExcluded) error {
+	l.excluded = append(l.excluded, ex)
+	return l.write(ctx, ex)
 }
 
 func excludedOf(res terragrunt.Result) seam.UnitExcluded {

@@ -228,17 +228,19 @@ func TestAFailedUnitWithNoWordsOfItsOwnTakesTheRunsWords(t *testing.T) {
 // 4.S14, 4.8.2, 4.8.4, decision 52: a cancel while the run applies ends
 // the apply's context, so Terragrunt alone is interrupted; the run waits
 // for its report, then closes cancelled with what applied, what was
-// cancelled before it started, and what wasn't reached.
+// cancelled before it started, and what wasn't reached, as of the apply
+// Terragrunt didn't run it in or a round never planned.
 func TestACancelWhileApplyingInterruptsTerragruntAndSaysWhatApplied(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream), tgUnit(database), tgUnit(cache)})
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream), tgUnit(database), tgUnit(cache), tgUnit(vpc)})
 		w.tg.QueuePlan(terragrunttest.Run{
 			Events: []terragrunt.Event{mockRead(etl, stream)},
 			Plans: plans{
 				stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")}),
 				database: planJSON(t, []resourceChange{modify("aws_db_instance.main")}), cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")}),
+				vpc: planJSON(t, []resourceChange{modify("aws_vpc.main")}),
 			},
-			Results: succeeded(stream, etl, database, cache),
+			Results: succeeded(stream, etl, database, cache, vpc),
 		})
 		hold := make(chan struct{})
 		w.tg.QueueApply(terragrunttest.Run{
@@ -247,6 +249,7 @@ func TestACancelWhileApplyingInterruptsTerragruntAndSaysWhatApplied(t *testing.T
 				{Unit: stream, Status: terragrunt.StatusSucceeded},
 				{Unit: database, Status: terragrunt.StatusUnknown},
 				{Unit: cache, Status: terragrunt.StatusCancelled},
+				{Unit: vpc, Status: terragrunt.StatusNotRun},
 			},
 		})
 		done := w.start()
@@ -266,8 +269,11 @@ func TestACancelWhileApplyingInterruptsTerragruntAndSaysWhatApplied(t *testing.T
 				t.Errorf("%s's result = %+v, want %s", u, r, outcome)
 			}
 		}
-		if r := resultFor(t, close, etl); r.Unreached != seam.StateCancelled {
-			t.Errorf("data/etl's result = %+v, want not reached as the run was cancelled", r)
+		wantUnreached := map[unit.Path]int{etl: 2, vpc: 1}
+		for u, round := range wantUnreached {
+			if r := resultFor(t, close, u); r.Outcome != seam.OutcomeNotReached || r.Unreached != seam.StateCancelled || r.Round != round {
+				t.Errorf("%s's result = %+v, want not reached in round %d, as the run was cancelled", u, r, round)
+			}
 		}
 		if close.End != seam.StateCancelled || len(w.tg.Planned()) != 1 {
 			t.Errorf("the close = %s after %d plans, want cancelled, round 2 never planned", close.End, len(w.tg.Planned()))

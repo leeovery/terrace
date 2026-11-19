@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -59,6 +60,28 @@ func TestToolsAreAliveOnlyWhereTheirLeaderStartedWhenRecorded(t *testing.T) {
 
 			if err != nil || got != tt.want {
 				t.Errorf("toolsAlive() of %+v = %t, %v, want %t", tt.tools, got, err, tt.want)
+			}
+		})
+	}
+}
+
+// A group is alive while any process is in it, as this test's own group
+// is; a pgid no group has, and those kill reads as no one group, aren't.
+func TestAGroupIsAliveWhileAnyProcessIsInIt(t *testing.T) {
+	tests := []struct {
+		name string
+		pgid int
+		want bool
+	}{
+		{"this test's own group", syscall.Getpgrp(), true},
+		{"a pgid no group has", 999999, false},
+		{"0, the caller's own group to kill", 0, false},
+		{"1, every process to kill", 1, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, err := groupAlive(tt.pgid); got != tt.want || err != nil {
+				t.Errorf("groupAlive(%d) = %t, %v, want %t", tt.pgid, got, err, tt.want)
 			}
 		})
 	}

@@ -55,9 +55,12 @@ func (r *Run) ToolsExited() error {
 
 // toolsAlive reports whether the process group the run's tools run in, as
 // recorded, is alive: its leader's pid names a process that started when
-// the leader did. A run whose tools never started, or have exited, has
-// none. Its error is for a record of them that can't be read, or a process
-// that can't be asked about.
+// the leader did, or, where no process has the pid, a process of the group
+// outlives its leader, as OpenTofu can outlive Terragrunt. A pid another
+// process has is never the group's: macOS gives no process a pid a group
+// still has. A run whose tools never started, or have exited, has none.
+// Its error is for a record of them that can't be read, or a process that
+// can't be asked about.
 func (r *Run) toolsAlive() (bool, error) {
 	b, err := os.ReadFile(r.path(toolsFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -71,7 +74,28 @@ func (r *Run) toolsAlive() (bool, error) {
 		return false, fmt.Errorf("read %s: %w", r.path(toolsFile), err)
 	}
 	started, alive, err := processStart(t.Pid)
-	return alive && started.Equal(t.Started), err
+	if err != nil || alive {
+		return alive && started.Equal(t.Started), err
+	}
+	return groupAlive(t.Pid)
+}
+
+// groupAlive reports whether any process is in the process group pgid, as
+// kill(-pgid, 0) says. A process it may not signal is one all the same. No
+// pgid of 1 or less is a group's: kill reads 0 as the caller's own group,
+// and -1 as every process.
+func groupAlive(pgid int) (bool, error) {
+	if pgid <= 1 {
+		return false, nil
+	}
+	switch err := syscall.Kill(-pgid, 0); {
+	case err == nil, errors.Is(err, syscall.EPERM):
+		return true, nil
+	case errors.Is(err, syscall.ESRCH):
+		return false, nil
+	default:
+		return false, fmt.Errorf("kill -0 of process group %d: %w", pgid, err)
+	}
 }
 
 // The MIB of sysctl kern.proc.pid, <sys/sysctl.h>'s CTL_KERN, KERN_PROC and

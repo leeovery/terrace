@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -253,6 +254,81 @@ func TestAUnitMockedFromOutsideTheRunNeverAppliesNorWaits(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A unit planned against mock outputs of a unit of the run that's mocked
+// itself is mocked too, naming that unit, and never waits for it: the run
+// closes done after one plan, neither applied, nor waiting, nor failed.
+func TestAUnitReadingAMockedUnitsMocksIsMockedToo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(etl, stream), tgUnit(stream, outside)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events:  []terragrunt.Event{mockRead(etl, stream), mockRead(stream, outside)},
+			Plans:   plans{stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")})},
+			Results: succeeded(etl, stream),
+		})
+
+		close := w.finish(w.start())
+
+		want := map[unit.Path]seam.Mocks{etl: {Units: []unit.Path{stream}}, stream: {Units: []unit.Path{outside}}}
+		for u, mocks := range want {
+			if r := resultFor(t, close, u); r.Outcome != seam.OutcomeNotReached || r.Unreached != "" || !reflect.DeepEqual(r.Mocks, &mocks) {
+				t.Errorf("%s's result = %+v, want not reached for its mocks %+v", u, r, mocks)
+			}
+		}
+		if close.End != seam.StateDone || len(w.tg.Planned()) != 1 || len(w.tg.Applied()) != 0 {
+			t.Errorf("the close = %s after %d plans and %d applies, want done after one plan, nothing applied", close.End, len(w.tg.Planned()), len(w.tg.Applied()))
+		}
+	})
+}
+
+// 5.1: a round's approval is the level of the units it applies alone: a
+// replacement in a unit that waits for the next round raises nothing.
+func TestARoundsLevelIsThatOfTheUnitsItApplies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events:  []terragrunt.Event{mockRead(etl, stream)},
+			Plans:   plans{stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}), etl: planJSON(t, []resourceChange{replace("aws_glue_job.etl")})},
+			Results: succeeded(stream, etl),
+		})
+		done := w.start()
+		settle(time.Second)
+
+		if st := w.state(); st.State != seam.StateWaiting || st.Needs != seam.NeedClick {
+			t.Errorf("the round is %s needing %s, want it waiting for the click alone", st.State, st.Needs)
+		}
+		cancelRun(t, w)
+		w.finish(done)
+	})
+}
+
+// A round deletes the saved plans of its units that don't apply in it as
+// soon as it knows them, unchanged, waiting or mocked, and keeps those it
+// applies.
+func TestARoundKeepsTheSavedPlansOfTheUnitsItAppliesAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream), tgUnit(cache), tgUnit(vpc, outside)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Events: []terragrunt.Event{mockRead(etl, stream), mockRead(vpc, outside)},
+			Plans: plans{
+				stream: planJSON(t, []resourceChange{add("aws_kinesis_stream.events")}), etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")}),
+				cache: unchangedPlan(t), vpc: planJSON(t, []resourceChange{modify("aws_vpc.main")}),
+			},
+			Results: succeeded(stream, etl, cache, vpc),
+		})
+		done := w.start()
+		settle(time.Second)
+
+		dir := terragrunt.PlanDir(w.tg.Planned()[0].Dir)
+		for u, kept := range map[unit.Path]bool{stream: true, etl: false, cache: false, vpc: false} {
+			if _, err := os.Stat(terragrunt.SavedPlanOf(dir, u).File); (err == nil) != kept {
+				t.Errorf("%s's saved plan at the question: %v, want kept: %t", u, err, kept)
+			}
+		}
+		cancelRun(t, w)
+		w.finish(done)
+	})
 }
 
 // hasFlag reports whether flags hold want.
