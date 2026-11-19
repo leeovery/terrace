@@ -266,6 +266,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.6.8 Every unit under the target counts toward the run's tier policy (2.4.1), whether or not its exclude block leaves it out. Exclusions come from Terragrunt's own report as the run goes, and the summary lists them with their reasons (2.6.4). [decision 50]
 
+2.6.9 Discovery leaves out the units of checkouts nested in the repo: a submodule, an agent's worktree, or a clone git doesn't track. git names them, and Terragrunt's own filter leaves them out. [decision 53; Claude's call]
+
 ### 2.7 Unit names
 
 2.7.1 A unit's name is its path from the run's target, less any segment every unit in the run shares at the same depth. The header names that segment once: `api/database`, with `eu-west-1` on the header's right. [decision 32]
@@ -422,7 +424,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.5.3 Exit 2: a usage error, such as an unknown command or flag, a missing argument, or a code no kept run has. [Claude's proposal]
 
-3.5.4 Exit 3: refused before it started, for a `never` tier, an overlap, profiles that differ, signed-out credentials, the wrong account, a tool below its minimum, an invalid config, or no units under the target. [Claude's proposal]
+3.5.4 Exit 3: refused before it started, for a `never` tier, an overlap, profiles that differ, signed-out credentials, the wrong account, a unit with no guard file where the guard is set (2.5.5), a tool below its minimum, an invalid config, or no units under the target. [Claude's proposal]
 
 3.5.5 Exit 4: the command ended while the run waits for a person, for the click or the sign-in: plain output, `wait`, or the agent's `approve` of a run that needs the sign-in. [Claude's proposal]
 
@@ -658,7 +660,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.S13 Given a plan offer left standing after `q`, when its plan expires, then the offer is withdrawn, the run reads `◷ k7f2 expired 15:02`, and next is `terrace plan acme-prod/production`. (4.7.6, 4.7.7)
 
-4.S14 Given k7f2 applying with four units running, when the person runs `terrace cancel k7f2`, then the four units finish what they started, no more start, and the command prints `■ k7f2 cancelled 14:17 by you` with what applied and what didn't run. (4.8.2, 4.8.4)
+4.S14 Given k7f2 applying with four units running, when the person runs `terrace cancel k7f2`, then no more units start, the four running get Terragrunt's own interrupt and stop gracefully, and the command waits for Terragrunt to exit, then prints `■ k7f2 cancelled 14:17 by you` with what applied, what may have applied, and what didn't run. (4.8.2, 4.8.4, 4.8.9, 4.8.10)
 
 4.S15 Given k7f2 waiting for approval and the person following it with `terrace watch k7f2`, when the agent runs `terrace cancel k7f2`, then the run ends at once as cancelled, and the person's `watch` answers its question `cancelled`, then prints the close. (4.8.3, 4.8.8)
 
