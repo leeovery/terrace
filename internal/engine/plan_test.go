@@ -312,6 +312,50 @@ func TestAnOfferClickedAwaitingTheDeleteSignInIsAnApply(t *testing.T) {
 	}
 }
 
+// 4.2.5, 4.8.4, 4.9.1: a plan's offer whose click lands, a cancel landing
+// before the engine sees either, is an apply as the record holds it: the
+// close the cancel gives has each unit, not reached, and runs it again as
+// an apply, whether the click took the run on to apply or to the delete
+// sign-in. The steps the engine stores are those show gives of the run.
+func TestAnOfferClickedThenCancelledAtOnceIsAnApply(t *testing.T) {
+	tests := []struct {
+		name   string
+		change resourceChange
+	}{
+		{"a click", add("aws_db_instance.main")},
+		{"a click awaiting the delete sign-in", destroy("aws_db_instance.main")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)})
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{tt.change})}, Results: succeeded(database)})
+				done := w.start()
+				settle(time.Second)
+
+				w.approve()
+				cancelRun(t, w)
+				finished := w.finish(done)
+
+				again := seam.Step{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"}
+				if finished.End != seam.StateCancelled || !slices.Contains(finished.Next, again) {
+					t.Errorf("the close = %s, next %+v, want cancelled, the apply again", finished.End, finished.Next)
+				}
+				want := seam.Result{Unit: database, Outcome: seam.OutcomeNotReached, Round: 1, Unreached: seam.StateCancelled}
+				if r := resultFor(t, finished, database); !reflect.DeepEqual(r, want) {
+					t.Errorf("api/database's result = %+v, want %+v", r, want)
+				}
+				st := w.state()
+				for _, step := range finished.Next {
+					if shown := seam.StepCommand(step.Kind, st.Rerun(), st.Target.String()); step.Command != shown {
+						t.Errorf("the stored %s step = %q, want %q, as show gives it", step.Kind, step.Command, shown)
+					}
+				}
+			})
+		})
+	}
+}
+
 // 4.5.6, 4.8.4: a plan's offer taken stays an apply through a later
 // round's question: approved there, a failure runs again as an apply, and
 // a round planning units that still wait, with nothing applied since,

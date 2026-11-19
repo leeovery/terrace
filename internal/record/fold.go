@@ -104,6 +104,10 @@ func (s RunState) Rerun() seam.RunStarted {
 	return run
 }
 
+// Applies reports whether the run applies: an apply, a destroy, or a plan
+// whose offer was taken, which applies as an apply does (4.2.5, 4.8.4).
+func (s RunState) Applies() bool { return s.Rerun().Verb != config.VerbPlan }
+
 // Fold is the state entries leave a run in, read in order.
 func Fold(entries []seam.Entry) RunState {
 	var s RunState
@@ -275,7 +279,7 @@ func (s RunState) Holds() bool {
 	if s.Unreadable != nil {
 		return s.held
 	}
-	return s.Live() && (s.Verb != config.VerbPlan || s.OfferTaken)
+	return s.Live() && s.Applies()
 }
 
 // Changing reports whether the run is changing the units it holds, which
@@ -414,10 +418,7 @@ func (s *RunState) start(ev seam.RunStarted, at time.Time) {
 // destroy its tier allows, a taken offer's later rounds as an apply's, and
 // not known otherwise.
 func (s RunState) tierNeed() seam.Need {
-	verb := s.Verb
-	if verb == config.VerbPlan && s.OfferTaken {
-		verb = config.VerbApply
-	}
+	verb := s.Rerun().Verb
 	if verb != config.VerbPlan && s.Levels.For(verb) == config.LevelAllow {
 		return seam.NeedNone
 	}
@@ -437,7 +438,7 @@ func (s *RunState) ask(ev seam.ApprovalWaiting) {
 	s.ExpiresAt = ev.ExpiresAt
 	s.Answer, s.Held = nil, nil
 	s.State = seam.StateWaiting
-	if s.Verb == config.VerbPlan && !s.OfferTaken {
+	if !s.Applies() {
 		s.State = seam.StatePlanned
 	}
 }

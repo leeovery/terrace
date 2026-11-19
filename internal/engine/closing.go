@@ -73,37 +73,15 @@ func (l *life) unreached(end seam.State) []seam.Result {
 	return out
 }
 
-// next are the run's next steps as it ends as end (4.4.4, 4.6.5, 4.8.4,
-// 4.9.1), each with its command: a run done, its summary and changes, but
-// a plan with no changes, which has none (4.3.9); a failure, its log and
-// the run again; a cancel, what applied and the run again; a reject, the
-// run again; an expiry, the run again, or for a plan's offer withdrawn,
-// the plan again. A plan whose offer was taken runs again as an apply of
-// what's left (4.8.4), its later rounds' questions expired alike.
+// next are the run's next steps as it ends as end (4.9.1), each with its
+// command, of the run as the record last read runs it again (4.8.4): a run
+// done, its summary and changes, but a plan with no changes, which has none
+// (4.3.9); any other end, seam.EndKinds's.
 func (l *life) next(end seam.State) []seam.Step {
-	var kinds []seam.StepKind
-	switch end {
-	case seam.StateDone:
-		if l.st.Verb != config.VerbPlan || l.changed {
-			kinds = []seam.StepKind{seam.StepKindShow}
-		}
-	case seam.StateFailed:
-		kinds = seam.FailedKinds()
-	case seam.StateCancelled:
-		kinds = []seam.StepKind{seam.StepKindShow, seam.StepKindAgain}
-	case seam.StateRejected:
-		kinds = []seam.StepKind{seam.StepKindAgain}
-	case seam.StateExpired:
-		kinds = []seam.StepKind{seam.StepKindAgain}
-		if !l.isApply() {
-			kinds = []seam.StepKind{seam.StepKindPlan}
-		}
-	case seam.StatePlanning, seam.StatePlanned, seam.StateWaiting, seam.StateSigningIn, seam.StateApplying,
-		seam.StateDestroying, seam.StateCancelling:
+	rerun := l.st.Rerun()
+	kinds := seam.EndKinds(end, rerun.Verb)
+	if end == seam.StateDone && (l.st.Verb != config.VerbPlan || l.changed) {
+		kinds = []seam.StepKind{seam.StepKindShow}
 	}
-	run := l.st.RunStarted
-	if l.taken {
-		run.Verb = config.VerbApply
-	}
-	return seam.Steps(run, kinds...)
+	return seam.Steps(rerun, kinds...)
 }

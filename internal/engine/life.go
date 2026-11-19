@@ -17,10 +17,12 @@ import (
 // life is one run's life in its process: what it has done so far, which
 // its close says.
 type life struct {
-	e     Engine
-	run   *record.Run
-	spec  Spec
-	st    record.RunState // the record's start
+	e    Engine
+	run  *record.Run
+	spec Spec
+	// st is the run as the engine last read it from its record: its start,
+	// and whether its offer was taken since.
+	st    record.RunState
 	watch *watch
 	// round is the round the run is in, of the rounds it has so far
 	// (4.5.7).
@@ -35,9 +37,6 @@ type life struct {
 	refused map[unit.Path]*seam.AccountMismatch
 	// changed is whether any of the run's plans changes something.
 	changed bool
-	// taken is whether a plan's offer was taken: its click landed, as the
-	// record says.
-	taken bool
 	// applyStarted is whether an apply's Terragrunt has been started in the
 	// run: from then on, the run's process writes its close however it
 	// stops, so what applied is kept.
@@ -125,9 +124,8 @@ func (l *life) unapplied() seam.State {
 	return seam.StateDone
 }
 
-// isApply reports whether the run applies: an apply, a destroy, or a plan
-// whose offer was taken, which applies as an apply does.
-func (l *life) isApply() bool { return l.st.Verb != config.VerbPlan || l.taken }
+// isApply reports whether the run applies, as the record last read says.
+func (l *life) isApply() bool { return l.st.Applies() }
 
 // close writes the run's close on out, ending as end, or failed where
 // cause is an error, which comes back beside what closing it gave; but a
@@ -175,10 +173,17 @@ func (l *life) recordClose(ctx context.Context, end seam.State) error {
 }
 
 // record appends ev to the run, and is the state it leaves. A refusal is
-// a *record.RefusedError.
+// a *record.RefusedError, and the run as it refused it is the one the
+// engine last read.
 func (l *life) record(ctx context.Context, ev seam.Event) (record.RunState, error) {
 	_, st, err := l.run.Append(ctx, ev)
-	return l.kept(st, err)
+	st, err = l.kept(st, err)
+	if refused, ok := errors.AsType[*record.RefusedError](err); ok {
+		l.st = refused.Run
+	} else if err == nil {
+		l.st = st
+	}
+	return st, err
 }
 
 // write records ev, an event the run's state doesn't fold from, as record
@@ -189,11 +194,12 @@ func (l *life) write(ctx context.Context, ev seam.Event) error {
 	return err
 }
 
-// state is the run as its record stands, which says whether a plan's offer
-// was taken.
+// state is the run as its record stands, which the engine last read.
 func (l *life) state(ctx context.Context) (record.RunState, error) {
 	st, err := l.kept(l.run.State(ctx))
-	l.taken = l.taken || st.OfferTaken
+	if err == nil {
+		l.st = st
+	}
 	return st, err
 }
 

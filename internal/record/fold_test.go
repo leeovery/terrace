@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/unit"
@@ -310,6 +311,30 @@ func TestFoldTakesTheQuestionsNeedOverThePlans(t *testing.T) {
 
 	if st.State != seam.StateApplying {
 		t.Errorf("Fold() of a sign-in plan asking the click alone, approved = %s, want applying", st.State)
+	}
+}
+
+// 4.2.5, 4.8.4: an apply and a destroy apply, and a plan does once its
+// offer is taken, as it runs again: an apply.
+func TestARunAppliesAsItRunsAgain(t *testing.T) {
+	tests := []struct {
+		name   string
+		events []seam.Event
+		want   bool
+	}{
+		{"an apply", []seam.Event{apply(api)}, true},
+		{"a destroy", []seam.Event{destroy(api)}, true},
+		{"a plan", []seam.Event{plan(api)}, false},
+		{"a plan's offer standing", []seam.Event{plan(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick)}, false},
+		{"a plan's offer taken", []seam.Event{plan(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), approved}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := fold(t, tt.events...)
+			if got, again := st.Applies(), st.Rerun().Verb; got != tt.want || got != (again != config.VerbPlan) {
+				t.Errorf("Applies() = %v, running again as %s; want %v, as it runs again", got, again, tt.want)
+			}
+		})
 	}
 }
 
