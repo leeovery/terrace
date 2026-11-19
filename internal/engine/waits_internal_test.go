@@ -25,7 +25,8 @@ func at(t *testing.T, s string) unit.Path {
 // list and its word of each mock read: a unit waits for mocks of a unit of
 // the run, for a dependency planned in the round that changes an output,
 // and for a dependency that waits; a unit mocked from outside the run never
-// waits, and neither does a unit for its sake.
+// waits, and neither does a unit for its sake; a unit reading a mocked
+// unit's mock outputs is mocked too.
 func TestWaitsOfFollowTheRules(t *testing.T) {
 	a, b, c, x := at(t, "acme-prod/production/a"), at(t, "acme-prod/production/b"), at(t, "acme-prod/production/c"), at(t, "acme-shared/shared/x")
 	changes := plan.Unit{Changes: []seam.Change{{Kind: seam.ChangeKindChange, Address: "terraform_data.x"}}}
@@ -103,16 +104,44 @@ func TestWaitsOfFollowTheRules(t *testing.T) {
 			wantMocked: map[unit.Path]seam.Mocks{b: {Units: []unit.Path{x}}},
 		},
 		{
+			name:       "mocks of a mocked unit of the run, whatever the order",
+			units:      []terragrunt.Unit{{Path: c, Dependencies: []unit.Path{b}}, {Path: b, Dependencies: []unit.Path{x}}},
+			planned:    map[unit.Path]plan.Unit{b: outputs, c: changes},
+			results:    map[unit.Path]terragrunt.Result{b: {MockFrom: []unit.Path{x}}, c: {MockFrom: []unit.Path{b}}},
+			wantMocked: map[unit.Path]seam.Mocks{b: {Units: []unit.Path{x}}, c: {Units: []unit.Path{b}}},
+		},
+		{
+			name:       "mocks of a mocked unit and of one that applies",
+			units:      []terragrunt.Unit{{Path: a}, {Path: b, Dependencies: []unit.Path{x}}, {Path: c, Dependencies: []unit.Path{a, b}}},
+			planned:    map[unit.Path]plan.Unit{a: changes, b: changes, c: changes},
+			results:    map[unit.Path]terragrunt.Result{b: {MockFrom: []unit.Path{x}}, c: {MockFrom: []unit.Path{a, b}}},
+			wantMocked: map[unit.Path]seam.Mocks{b: {Units: []unit.Path{x}}, c: {Units: []unit.Path{b}}},
+		},
+		{
 			name:    "a unit the round didn't plan",
 			units:   []terragrunt.Unit{{Path: a}, {Path: b, Dependencies: []unit.Path{a}}},
 			planned: map[unit.Path]plan.Unit{a: outputs},
 		},
+		{
+			name:       "mocks of a unit of the run its exclude block left out",
+			units:      []terragrunt.Unit{{Path: a}, {Path: b, Dependencies: []unit.Path{a}}, {Path: c, Dependencies: []unit.Path{b}}},
+			planned:    map[unit.Path]plan.Unit{b: outputs, c: changes},
+			results:    map[unit.Path]terragrunt.Result{a: {Status: terragrunt.StatusExcluded}, b: {MockFrom: []unit.Path{a}}, c: {MockFrom: []unit.Path{b}}},
+			wantMocked: map[unit.Path]seam.Mocks{b: {Units: []unit.Path{a}}, c: {Units: []unit.Path{b}}},
+		},
+		{
+			name:       "mocks of a unit of the run whose error was ignored",
+			units:      []terragrunt.Unit{{Path: a}, {Path: b, Dependencies: []unit.Path{a}}},
+			planned:    map[unit.Path]plan.Unit{b: changes},
+			results:    map[unit.Path]terragrunt.Result{a: {Status: terragrunt.StatusErrorIgnored}, b: {MockFrom: []unit.Path{a}}},
+			wantMocked: map[unit.Path]seam.Mocks{b: {Units: []unit.Path{a}}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			inRun := func(p unit.Path) bool { return p != x }
+			mayApply := func(p unit.Path) bool { return p != x }
 
-			waits, mocked := waitsOf(tt.units, tt.planned, tt.results, inRun)
+			waits, mocked := waitsOf(tt.units, tt.planned, tt.results, mayApply)
 
 			if !maps.EqualFunc(waits, tt.wantWaits, func(g, w seam.Wait) bool { return reflect.DeepEqual(g, w) }) {
 				t.Errorf("waits = %+v, want %+v", waits, tt.wantWaits)

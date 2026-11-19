@@ -3,9 +3,11 @@
 package terragrunt_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,20 +105,42 @@ func (d demo) discover(t *testing.T, c terragrunt.Client, in terragrunt.Discover
 }
 
 // recording runs as runner.Exec does, keeping each whole run's output by
-// its arguments, for samples, and the error of the last run it streamed.
+// its arguments, and the output of the last run it streamed through a
+// pipe, for samples, and the error of the last run it streamed.
 type recording struct {
 	runner.Exec
 	mu       sync.Mutex
 	outs     map[string]runner.Result
+	piped    []byte
 	streamed error
 }
 
+// Stream streams as runner.Exec does, keeping what it hands out.Stdout,
+// which takes both streams, as Terragrunt's runs give it.
 func (r *recording) Stream(ctx context.Context, cmd runner.Command, out runner.Output) (runner.Ending, error) {
+	var piped bytes.Buffer
+	both := io.MultiWriter(out.Stdout, &piped)
+	out.Stdout, out.Stderr = both, both
 	ending, err := r.Exec.Stream(ctx, cmd, out)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.piped, r.streamed = piped.Bytes(), err
+	return ending, err
+}
+
+func (r *recording) StreamFile(ctx context.Context, cmd runner.Command, out runner.FileOutput) (runner.Ending, error) {
+	ending, err := r.Exec.StreamFile(ctx, cmd, out)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.streamed = err
 	return ending, err
+}
+
+// streamedOutput is what the last run it streamed through a pipe wrote.
+func (r *recording) streamedOutput() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.piped
 }
 
 // exited is the status the last run it streamed exited with: 0 for none,

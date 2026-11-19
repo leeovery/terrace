@@ -10,32 +10,28 @@ import (
 )
 
 // waitsOf are why each of a round's planned units waits for the next round,
-// and the units whose plans read mock outputs from outside the run, which
+// and the units whose plans read mock outputs no round can make real, which
 // never apply in it. Terragrunt's log says which units read mock outputs,
 // and its dependency list which units each depends on; terrace orders
 // nothing. A unit waits where:
-//   - it read mock outputs of a unit of the run (4.3.5);
+//   - it read mock outputs of a unit of the run that isn't mocked or left
+//     out (4.3.5);
 //   - a unit it depends on, planned in the round, changes an output and
 //     applies in it, whichever outputs the unit reads (4.3.6, 4.3.7);
 //   - a unit it depends on waits (4.3.8).
 //
-// A unit that read mock outputs of a unit the run doesn't take, or of a
-// folder outside the root, can never be planned against real ones here,
-// so it's mocked rather than waiting; a unit depending on it doesn't wait
-// for it, as it never applies.
-func waitsOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results map[unit.Path]terragrunt.Result, inRun func(unit.Path) bool) (map[unit.Path]seam.Wait, map[unit.Path]seam.Mocks) {
-	waits, mocked := map[unit.Path]seam.Wait{}, map[unit.Path]seam.Mocks{}
+// A unit mocked, as mockedOf says, never waits; a unit depending on it
+// doesn't wait for it, as it never applies. mayApply says whether a unit
+// is one of the run's that Terragrunt left out of none of its rounds
+// before this one, whose results say what it left out of this one.
+func waitsOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results map[unit.Path]terragrunt.Result, mayApply func(unit.Path) bool) (map[unit.Path]seam.Wait, map[unit.Path]seam.Mocks) {
+	waits, mocked := map[unit.Path]seam.Wait{}, mockedOf(units, planned, results, mayApply)
 	for _, u := range units {
-		if _, ok := planned[u.Path]; !ok {
+		_, isPlanned := planned[u.Path]
+		if _, isMocked := mocked[u.Path]; !isPlanned || isMocked {
 			continue
 		}
-		res := results[u.Path]
-		outside := slices.DeleteFunc(slices.Clone(res.MockFrom), inRun)
-		if len(outside) > 0 || len(res.MockOutside) > 0 {
-			mocked[u.Path] = seam.Mocks{Units: outside, Folders: slices.Clone(res.MockOutside)}
-			continue
-		}
-		if from := slices.DeleteFunc(slices.Clone(res.MockFrom), func(p unit.Path) bool { return !inRun(p) }); len(from) > 0 {
+		if from := slices.Clone(results[u.Path].MockFrom); len(from) > 0 {
 			waits[u.Path] = seam.Wait{Reason: seam.WaitReasonMockOutputs, From: from}
 		}
 	}
@@ -56,6 +52,35 @@ func waitsOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results m
 		waits[u.Path] = seam.Wait{Reason: seam.WaitReasonDependency, From: filter(deps, func(d unit.Path) bool { return waiting[d] })}
 	}
 	return waits, mocked
+}
+
+// mockedOf are the planned units whose plans read mock outputs no round of
+// the run can make real, so never apply in it: those of a unit the run
+// doesn't take or a folder outside the root, those of a unit of the run
+// Terragrunt left out of this round or one before, by its exclude block or
+// its errors block, and those of a unit of the run that's mocked itself,
+// each named, until no more join.
+func mockedOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results map[unit.Path]terragrunt.Result, mayApply func(unit.Path) bool) map[unit.Path]seam.Mocks {
+	mocked := map[unit.Path]seam.Mocks{}
+	never := func(p unit.Path) bool {
+		_, isMocked := mocked[p]
+		leftOut := results[p].Status == terragrunt.StatusExcluded || results[p].Status == terragrunt.StatusErrorIgnored
+		return !mayApply(p) || leftOut || isMocked
+	}
+	for joined := true; joined; {
+		joined = false
+		for _, u := range units {
+			_, isPlanned := planned[u.Path]
+			if _, isMocked := mocked[u.Path]; !isPlanned || isMocked {
+				continue
+			}
+			res := results[u.Path]
+			if from := filter(res.MockFrom, never); len(from) > 0 || len(res.MockOutside) > 0 {
+				mocked[u.Path], joined = seam.Mocks{Units: from, Folders: slices.Clone(res.MockOutside)}, true
+			}
+		}
+	}
+	return mocked
 }
 
 // waitingSet are the planned units that wait: those whose mock reads make

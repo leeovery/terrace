@@ -60,6 +60,30 @@ func TestADestroyThatAsksRunsTerragruntsDestroyFromItsPlan(t *testing.T) {
 	})
 }
 
+// Decision 49, 7.5.2: a destroy keeps the plan JSON of the units it
+// destroys from, for its destroy, and deletes that of the units it doesn't,
+// as soon as it knows them: it holds secrets in plain text.
+func TestADestroyDeletesThePlanJSONOfTheUnitsItDoesntDestroy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbDestroy, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Plans:   plans{database: planJSON(t, []resourceChange{destroy("aws_db_instance.main")}), cache: unchangedPlan(t)},
+			Results: succeeded(database, cache),
+		})
+		done := w.start()
+		settle(time.Second)
+
+		dir := terragrunt.PlanDir(w.tg.Planned()[0].Dir)
+		for u, kept := range map[unit.Path]bool{database: true, cache: false} {
+			if _, err := os.Stat(terragrunt.SavedPlanOf(dir, u).JSON); (err == nil) != kept {
+				t.Errorf("%s's plan JSON at the question: %v, want kept: %t", u, err, kept)
+			}
+		}
+		cancelRun(t, w)
+		w.finish(done)
+	})
+}
+
 // 5.1.3: any destroy needs the click and the sign-in, even one whose plan
 // deletes no resource, as a unit holding only outputs.
 func TestADestroyNeedsTheSignInThoughItDeletesNoResource(t *testing.T) {
@@ -95,6 +119,35 @@ func TestADestroyInATierThatAllowsItRunsWithNoPlan(t *testing.T) {
 		}
 		if close.End != seam.StateDone || close.Totals != (seam.Totals{Destroy: 2}) || len(events[seam.ApprovalWaiting](w)) != 0 {
 			t.Errorf("the close = %s, totals %+v, want done, two destroyed, no question", close.End, close.Totals)
+		}
+	})
+}
+
+// Decision 49: Terragrunt's destroy plans again, so a unit destroyed
+// destroyed what OpenTofu's own lines say, not what its reviewed plan held.
+func TestADestroyCountsWhatOpenTofuSaysItDestroyed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbDestroy, []terragrunt.Unit{tgUnit(database)}, signInSetUp)
+		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{destroy("aws_db_instance.main")})}, Results: succeeded(database)})
+		w.tg.QueueApply(terragrunttest.Run{
+			Events: []terragrunt.Event{
+				tofuSaid(database, "destroy", "aws_db_instance.main: Destruction complete after 3s"),
+				tofuSaid(database, "destroy", "aws_db_subnet_group.main: Destruction complete after 1s"),
+				tofuSaid(database, "destroy", "Destroy complete! Resources: 2 destroyed."),
+			},
+			Results: succeeded(database),
+		})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
+			t.Fatal(err)
+		}
+
+		close := w.finish(done)
+
+		if r := resultFor(t, close, database); close.Totals != (seam.Totals{Destroy: 2}) || r.Applied != 2 || len(events[seam.UnitApplied](w)[0].Changes) != 2 {
+			t.Errorf("the close's totals = %+v, api/database %+v, want both resources OpenTofu destroyed counted", close.Totals, r)
 		}
 	})
 }

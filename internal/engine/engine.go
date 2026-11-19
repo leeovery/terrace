@@ -13,15 +13,17 @@
 // reading it each tick, which expires the round once its plan lapses by
 // the wall clock, as a Mac's sleep doesn't stop it. Just before an
 // approved round applies, it checks the apply profile's login, and holds
-// the click while it has expired. Before any round applies, the account
-// guard checks the apply's credentials reach the account each unit
-// expects, and the record gains the credentials the apply runs with where
-// the start didn't know them, as for a plan's offer. It applies
-// exactly the round's saved plans: those that change something, of the
-// units that don't wait. A unit waits for the next round where it was
-// planned against mock outputs of a unit of the run, a unit it depends on
-// changes an output or waits itself, or OpenTofu refused its saved plan as
-// stale. A unit planned against mock outputs from outside the run never
+// the click while signing in would mend it. Before any round applies, the
+// account guard checks the apply's credentials reach the account each unit
+// expects. It applies exactly the round's saved plans: those that change
+// something, of the units that don't wait, and deletes the others as soon
+// as it knows them. Before the apply's tools start, the record gains the
+// credentials it runs with where the start didn't know them, as for a
+// plan's offer. A unit waits for the next round where it was planned
+// against mock outputs of a unit of the run, a unit it depends on changes
+// an output or waits itself, or OpenTofu refused its saved plan as stale. A
+// unit planned against mock outputs no round can make real, from outside
+// the run, of a unit Terragrunt left out, or of a unit so mocked, never
 // applies in it, and never waits. A round with nothing applied since the
 // last plan ends the run rather than planning again.
 //
@@ -29,11 +31,15 @@
 // Terragrunt's own destroy once approved, in one round. Where the tier
 // allows the verb, an apply or destroy runs with no plan phase and no
 // question. A cancel interrupts Terragrunt alone, through the run's
-// context, and the run closes once it has exited and reported.
+// context, and the run closes once it has exited and reported: a cancel
+// outranks every other end. Every unit of a run that applied is in its
+// close: its result, unchanged, or left out by Terragrunt. A plan that
+// applied nothing has no results: its summary says what each unit planned.
 //
 // The delete sign-in is M2's: a round that needs it records the click,
 // then waits for a sign-in nothing here gives, until the run is cancelled
-// or its plan expires.
+// or its plan expires. M2 hands the sign-in's credentials to the account
+// guard and the apply alike (6.1.1).
 package engine
 
 import (
@@ -60,7 +66,8 @@ type Terragrunt interface {
 }
 
 // Logins says whose credentials a profile holds, as cloud.Cloud does: its
-// error is a *cloud.SignedOutError where the login has expired.
+// error is a *cloud.SignedOutError where they don't work, with the command
+// that signs the profile in where signing in mends them.
 type Logins interface {
 	Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error)
 }
@@ -69,14 +76,14 @@ type Logins interface {
 type Engine struct {
 	Terragrunt Terragrunt
 	Logins     Logins
+	// Environ is terrace's own environment, the one the Terragrunt client's
+	// Environ is: the run's record names what an apply's clean environment
+	// removes from it, where the run's start didn't (6.2.1).
+	Environ []string
 	// Now is the wall clock, which expiries are judged by; time.Now where
 	// nil. It's read in UTC with no monotonic reading, as a Mac's monotonic
 	// clock stops while it sleeps.
 	Now func() time.Time
-	// Environ is the environment Terragrunt's runs start from, as the
-	// Terragrunt client's: the record names the variables a phase's clean
-	// environment removes from it, never their values (6.2.1).
-	Environ []string
 }
 
 // Spec is what a started run's process needs beyond its record's start.
@@ -128,11 +135,16 @@ const (
 // Run takes run from its start to its close, by spec, and returns once the
 // run has closed: done, failed, cancelled, rejected or expired. The caller
 // holds the run's lease. Where ctx ends, Terragrunt is interrupted as a
-// cancel does, and Run returns ctx's error without closing the run, which
-// the record closes as failed once this process has gone (4.6.6). Its
-// error is also for what kept the run from its close, or what followed an
-// event recorded, and for what the tools wrote that couldn't be read,
-// beside the failed close that records it.
+// cancel does, and Run returns ctx's error. Once an apply's Terragrunt has
+// exited, it writes what Terragrunt reported and closes the run, within a
+// few seconds of its own, so what applied is kept: done where Terragrunt
+// finished by itself and the run came to its end, failed otherwise, its
+// close saying it stopped while it applied. Elsewhere it leaves the run to
+// the record, which closes it as failed once this process has gone
+// (4.6.6). Its error is also for what kept the run from its close, or what
+// followed an event recorded, and for what the tools wrote that couldn't
+// be read, or the record couldn't keep of them, beside the close that
+// records it.
 func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 	st, err := run.State(ctx)
 	if err != nil {
@@ -141,15 +153,11 @@ func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 	if err := ensureStartable(st, spec); err != nil {
 		return fmt.Errorf("run %s: %w", run.Code(), err)
 	}
-	log, err := run.LogFile()
-	if err != nil {
-		return fmt.Errorf("run %s: %w", run.Code(), err)
-	}
 	w := watchRun(ctx, run)
-	l := &life{e: e, run: run, spec: spec, st: st, watch: w, log: log, round: 1, rounds: 1}
+	l := &life{e: e, run: run, spec: spec, st: st, watch: w, round: 1, rounds: 1}
 	err = l.live(ctx)
 	w.close()
-	return errors.Join(err, l.trouble(), log.Close())
+	return errors.Join(err, l.trouble())
 }
 
 // now is the wall clock, in UTC with no monotonic reading.

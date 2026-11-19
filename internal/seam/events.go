@@ -263,7 +263,11 @@ type RoundFinished struct {
 	Waiting []UnitWait `json:"waiting,omitempty"`
 }
 
-// RunFinished is a run's close (4.9).
+// RunFinished is a run's close (4.9). The run's process writes it; where
+// the process stopped without closing the run, the record writes it as the
+// next terrace command reads the run (4.6.6), with its end, rounds,
+// duration and StoppedWhile alone: no results, totals, unchanged or
+// excluded units, and no next steps.
 type RunFinished struct {
 	// End is how it ended: done, failed, cancelled, rejected or expired.
 	End State `json:"end"`
@@ -271,12 +275,19 @@ type RunFinished struct {
 	Round    int           `json:"round"`
 	Rounds   int           `json:"rounds"`
 	Duration time.Duration `json:"duration"`
-	Results  []Result      `json:"results,omitempty"`
+	// Results are each unit's outcome once the run has applied (3.4.10):
+	// every unit of a run that applied, an apply, a destroy or a plan whose
+	// offer was taken, is in Results, Unchanged or Excluded. A plan that
+	// applied nothing has none: its summary says what each unit planned.
+	Results []Result `json:"results,omitempty"`
 	// Totals count what applied.
 	Totals    Totals      `json:"totals"`
 	Unchanged []unit.Path `json:"unchanged,omitempty"`
-	// StoppedWhile is set where the run's process stopped without closing
-	// it: what the run was doing then (4.6.6).
+	// Excluded are the units Terragrunt left out of the run, its plan or its
+	// apply, with its reason.
+	Excluded []UnitExcluded `json:"excluded,omitempty"`
+	// StoppedWhile is set where the run's process stopped before the run
+	// came to its end: what the run was doing then (4.6.6).
 	StoppedWhile State  `json:"stopped_while,omitzero"`
 	Next         []Step `json:"next,omitempty"`
 }

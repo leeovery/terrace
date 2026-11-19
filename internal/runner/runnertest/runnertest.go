@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -36,7 +37,9 @@ type Streamed struct {
 	Started runner.Started
 	// Files are written whole, by absolute path, before any output, in
 	// folders made for them, each readable by its user alone.
-	Files          map[string][]byte
+	Files map[string][]byte
+	// Stdout and Stderr are written in that order: each to its own writer,
+	// or, streamed through a file, both to the file.
 	Stdout, Stderr []byte
 	Ending         runner.Ending
 	Err            error
@@ -89,6 +92,52 @@ func (f *Fake) Stream(ctx context.Context, cmd runner.Command, out runner.Output
 	if err := ctx.Err(); err != nil {
 		return runner.Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
 	}
+	return f.stream(cmd, out.OnStart, out.Stdout, out.Stderr)
+}
+
+// StreamFile runs cmd as Stream does, but for the seeded stdout and
+// stderr, which it appends to out.File and hands to out.Out, as the real
+// runner reads them from the file. As the real runner's: a run given a
+// file it can't stream through never starts (runner.ErrUnfollowable and
+// runner.ErrNotStarted); a write to the file that fails is the child's,
+// which the run never hears of; and an out.Out that fails is handed no
+// more, its error a runner.ErrFollowFailed beside the seeded one, the
+// seeded ending kept.
+func (f *Fake) StreamFile(ctx context.Context, cmd runner.Command, out runner.FileOutput) (runner.Ending, error) {
+	if err := ctx.Err(); err != nil {
+		return runner.Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
+	}
+	if err := runner.Followable(out.File); err != nil {
+		return runner.Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
+	}
+	logged := &fileTee{file: out.File, out: out.Out}
+	ending, err := f.stream(cmd, out.OnStart, logged, logged)
+	return ending, errors.Join(err, logged.err)
+}
+
+// fileTee is a run's file and what reads it: each write goes to the file,
+// its failure the child's, and to out, until out fails, its first error
+// kept.
+type fileTee struct {
+	file *os.File
+	out  io.Writer
+	err  error
+}
+
+func (t *fileTee) Write(p []byte) (int, error) {
+	_, _ = t.file.Write(p) // the child's write, whose failure the run never hears of
+	if t.out != nil && t.err == nil {
+		if _, err := t.out.Write(p); err != nil {
+			t.err = fmt.Errorf("%w: hand over the output: %w", runner.ErrFollowFailed, err)
+		}
+	}
+	return len(p), nil
+}
+
+// stream records cmd, and runs it as seeded: it hands onStart the seeded
+// ids, writes the seeded files, then the seeded stdout to stdout and
+// stderr to stderr, and returns the seeded ending and error.
+func (f *Fake) stream(cmd runner.Command, onStart func(runner.Started), stdout, stderr io.Writer) (runner.Ending, error) {
 	f.mu.Lock()
 	f.ran = append(f.ran, cmd)
 	s, ok := f.streamed[key(cmd.Dir, cmd.String())]
@@ -96,13 +145,13 @@ func (f *Fake) Stream(ctx context.Context, cmd runner.Command, out runner.Output
 	if !ok {
 		return runner.Ending{}, fmt.Errorf("runnertest: no stream seeded for %q in %s", cmd.String(), cmd.Dir)
 	}
-	if out.OnStart != nil {
-		out.OnStart(s.Started)
+	if onStart != nil {
+		onStart(s.Started)
 	}
 	if err := writeFiles(s.Files); err != nil {
 		return runner.Ending{}, err
 	}
-	if err := writeOutput(out, s); err != nil {
+	if err := errors.Join(write(stdout, s.Stdout), write(stderr, s.Stderr)); err != nil {
 		return runner.Ending{}, err
 	}
 	return s.Ending, s.Err
@@ -121,18 +170,13 @@ func writeFiles(files map[string][]byte) error {
 	return nil
 }
 
-// writeOutput hands s's output to out, stdout first.
-func writeOutput(out runner.Output, s Streamed) error {
-	var errs []error
-	if out.Stdout != nil {
-		_, err := out.Stdout.Write(s.Stdout)
-		errs = append(errs, err)
+// write hands output to w, where there's one.
+func write(w io.Writer, output []byte) error {
+	if w == nil {
+		return nil
 	}
-	if out.Stderr != nil {
-		_, err := out.Stderr.Write(s.Stderr)
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
+	_, err := w.Write(output)
+	return err
 }
 
 // Ran are the commands run, in order.

@@ -205,6 +205,7 @@ func sampleEntries() []seam.Entry {
 			},
 			Totals:       seam.Totals{Add: 15, Change: 20, Replace: 1, Destroy: 2, Import: 1, Move: 1, Forget: 1},
 			Unchanged:    []unit.Path{path("acme-prod/production/api/cache")},
+			Excluded:     []seam.UnitExcluded{{Unit: path("acme-prod/production/api/service"), Reason: "exclude_block"}},
 			StoppedWhile: seam.StateApplying,
 			Next:         []seam.Step{{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"}},
 		}},

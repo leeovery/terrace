@@ -54,6 +54,17 @@ var ErrNotFound = errors.New("not found on the PATH")
 // ran.
 var ErrNotStarted = errors.New("not started")
 
+// ErrUnfollowable is returned, wrapped, for a file a run can't stream
+// through (Followable), and beside ErrNotStarted for a run given one, or
+// one it can't watch: nothing ran.
+var ErrUnfollowable = errors.New("a file a run can't stream through")
+
+// ErrFollowFailed is returned, wrapped, for a run streamed through a file
+// whose output couldn't be followed as it was written, or handed over:
+// what its caller read of it may be short. It sits beside the run's own
+// error, never inside an *ExitError's.
+var ErrFollowFailed = errors.New("a run whose output couldn't be followed")
+
 // ExitError is a run that ended with a status other than 0, or that a
 // signal ended.
 type ExitError struct {
@@ -87,6 +98,6 @@ const interruptGrace = 5 * time.Second
 // Grace.
 func (x Exec) Run(ctx context.Context, cmd Command) (Result, error) {
 	var stdout, stderr bytes.Buffer
-	_, err := x.run(ctx, cmd, Output{Stdout: &stdout, Stderr: &stderr}, interruptGrace)
+	_, err := x.run(ctx, cmd, pipes{stdout: &stdout, stderr: &stderr}, nil, interruptGrace)
 	return Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, err
 }

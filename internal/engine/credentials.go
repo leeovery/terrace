@@ -34,9 +34,9 @@ func credentialsFor(profile config.ProfileName) cloud.Credentials {
 // and a plan's offer was never checked. A unit with no account isn't
 // checked (2.5.4), and a round with none to check asks the cloud nothing.
 // Where the credentials reach another account, or can't say whose they
-// are, nothing applies: each of the round's units is held back, those the
-// guard refuses naming the mismatch, and the error is the cloud's, the
-// first *cloud.AccountMismatchError where the account is another.
+// are, nothing applies: the round's units are held back, those the guard
+// refuses with the mismatch its close names, and the error is the cloud's,
+// the first *cloud.AccountMismatchError where the account is another.
 func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 	var checked []unit.Path
 	for _, u := range r.applies {
@@ -50,47 +50,27 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 	profile := l.applyProfile()
 	id, err := l.e.Logins.Identity(ctx, credentialsFor(profile))
 	if err != nil {
-		l.holdBack(r, nil)
 		return fmt.Errorf("check the account guard: %w", err)
 	}
-	refused := map[unit.Path]*seam.AccountMismatch{}
 	var first error
 	for _, u := range checked {
 		mismatch, ok := errors.AsType[*cloud.AccountMismatchError](id.CheckAccount(u, l.spec.Accounts[u].ID))
 		if !ok {
 			continue
 		}
-		refused[u] = &seam.AccountMismatch{Expected: mismatch.Expected, Found: mismatch.Found, Profile: profile}
+		l.refused[u] = &seam.AccountMismatch{Expected: mismatch.Expected, Found: mismatch.Found, Profile: profile}
 		if first == nil {
 			first = mismatch
 		}
 	}
-	if first != nil {
-		l.holdBack(r, refused)
-	}
 	return first
 }
 
-// holdBack records each of round r's units as not reached, the run having
-// failed before it applied, with the guard's mismatch where refused names
-// one.
-func (l *life) holdBack(r *round, refused map[unit.Path]*seam.AccountMismatch) {
-	for _, u := range r.applies {
-		l.results = append(l.results, seam.Result{
-			Unit: u.Path, Outcome: seam.OutcomeNotReached, Round: r.n, Unreached: seam.StateFailed, Mismatch: refused[u.Path],
-		})
-	}
-}
-
-// recordPhase records the credentials the run applies with on its record,
-// where its start didn't know them, as for a plan's offer taken (6.1.3):
-// the profile, and the names of the variables the apply's clean
-// environment removes.
-func (l *life) recordPhase() error {
-	profile := l.applyProfile()
-	return l.run.AddPhase(record.PhaseFacts{
-		Phase:   config.PhaseApply,
-		Profile: profile,
-		Unset:   terragrunt.CleanEnvironment(l.e.Environ, profile).Removed,
-	})
+// recordPhase records the credentials the run applies with, profile, on its
+// record, where its start didn't know them, as for a plan's offer taken
+// (6.1.3): the profile, and the names of the variables the apply's clean
+// environment removes, cleaned as the Terragrunt client cleans it (6.2.1).
+func (l *life) recordPhase(profile config.ProfileName) error {
+	removed := terragrunt.CleanEnvironment(l.e.Environ, profile).Removed
+	return l.run.AddPhase(record.PhaseFacts{Phase: config.PhaseApply, Profile: profile, Unset: removed})
 }

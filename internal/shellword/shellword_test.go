@@ -18,6 +18,9 @@ func TestQuoteLeavesAPlainWordAndQuotesAnyOther(t *testing.T) {
 		{"a single quote", "lee's", `'lee'\''s'`},
 		{"nothing", "", "''"},
 		{"a glob", "a*", "'a*'"},
+		{"an equals sign within", "--profile=admin@acme-prod", "--profile=admin@acme-prod"},
+		{"a leading equals sign, zsh's command path", "=ls", "'=ls'"},
+		{"a leading tilde, a home folder", "~acme", "'~acme'"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

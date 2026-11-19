@@ -97,8 +97,9 @@ func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 	startRun(t, s, apply(api))
 }
 
-// A cancelling run whose process stopped says what it was doing when the
-// cancel landed.
+// 4.6.6: a cancelling run whose process stopped closes failed, as nobody
+// knows whether the cancel's interrupt reached Terragrunt, and says what it
+// was doing when the cancel landed.
 func TestADeadCancellingRunSaysWhatItWasDoing(t *testing.T) {
 	s := openStore(t, newClock())
 	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
@@ -116,8 +117,8 @@ func TestADeadCancellingRunSaysWhatItWasDoing(t *testing.T) {
 
 	st := stateOf(t, run)
 
-	if st.Finished == nil || st.Finished.StoppedWhile != seam.StateApplying {
-		t.Errorf("the dead cancelling run's close = %+v, want it stopped while applying", st.Finished)
+	if st.Finished == nil || st.Finished.End != seam.StateFailed || st.Finished.StoppedWhile != seam.StateApplying {
+		t.Errorf("the dead cancelling run's close = %+v, want failed, stopped while applying", st.Finished)
 	}
 }
 

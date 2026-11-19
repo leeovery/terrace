@@ -236,11 +236,11 @@ type UnitWait struct {
 	Wait
 }
 
-// Mocks are the dependencies outside a run whose mock outputs a unit's plan
-// read: units of the repo the run doesn't take, and folders outside the
-// root, as Terragrunt names them. No round of the run can replace them with
-// real outputs, so the plan never applies, and the unit never waits for a
-// round.
+// Mocks are the dependencies whose mock outputs a unit's plan read that no
+// round of the run can replace with real ones: units of the repo the run
+// doesn't take, units of the run mocked themselves, which never apply in
+// it, and folders outside the root, as Terragrunt names them. So the plan
+// never applies, and the unit never waits for a round.
 type Mocks struct {
 	Units   []unit.Path `json:"units,omitempty"`
 	Folders []string    `json:"folders,omitempty"`
@@ -269,10 +269,13 @@ type Result struct {
 	// Needs is the failed unit that kept a skipped unit from running.
 	Needs unit.Path `json:"needs,omitzero"`
 	// Unreached is why a unit wasn't reached: how the run ended before its
-	// round, failed, cancelled, rejected or expired (4.6.4, 4.8.4).
+	// round, or its round's apply, failed, cancelled, rejected or expired
+	// (4.6.4, 4.8.4).
 	Unreached State `json:"unreached,omitzero"`
 	// Mocks are what kept a unit not reached from applying in any round:
-	// the mock outputs from outside the run its plan read.
+	// the mock outputs its plan read that are never real in the run, of a
+	// unit or folder outside it, or of a unit of it mocked itself. A unit
+	// mocked has Mocks set and Unreached empty, however the run ended.
 	Mocks *Mocks `json:"mocks,omitempty"`
 	// Mismatch is the account guard holding a unit not reached back from
 	// its apply (2.5.3).

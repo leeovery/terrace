@@ -5,11 +5,49 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 )
+
+// writes is the tools' work, as a stand-in does it: a line of output every
+// tenth of a second, until it's killed.
+const writes = "while :; do echo applying; /bin/sleep 0.1; done"
+
+// terragrunt is a stand-in for Terragrunt as a run's process starts it: the
+// leader of a session of its own, and so of a process group, that runs
+// script, its output written to a file, with no environment.
+func terragrunt(t *testing.T, script string) *exec.Cmd {
+	t.Helper()
+	out, err := os.Create(filepath.Join(t.TempDir(), "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = out.Close() })
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
+	cmd.Env, cmd.Stdout = []string{}, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd
+}
+
+// killGroup kills every process of cmd's group, and waits until none is
+// left.
+func killGroup(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	pgid := cmd.Process.Pid
+	if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait() // it was killed, or had exited; its exit status says so
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(-pgid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process group %d outlived its kill", pgid)
+		}
+	}
+}
 
 // appliedDeadRun starts an apply of api on s, approved and applying, whose
 // tools run as tool, started; then its process dies, its lease given up.
@@ -25,10 +63,7 @@ func appliedDeadRun(t *testing.T, s *record.Store, tool *exec.Cmd) *record.Run {
 	if err := tool.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = tool.Process.Kill()
-		_ = tool.Wait()
-	})
+	t.Cleanup(func() { killGroup(t, tool) })
 	if err := run.ToolsStarted(tool.Process.Pid); err != nil {
 		t.Fatalf("ToolsStarted(%d) error = %v", tool.Process.Pid, err)
 	}
@@ -43,8 +78,8 @@ func appliedDeadRun(t *testing.T, s *record.Store, tool *exec.Cmd) *record.Run {
 // gone, it reads as failed, and its units are free.
 func TestARunWhoseToolsOutliveItsProcessHoldsItsUnitsUntilTheyGo(t *testing.T) {
 	s := openStore(t, newClock())
-	terragrunt := tool(t.Context())
-	run := appliedDeadRun(t, s, terragrunt)
+	tool := terragrunt(t, writes)
+	run := appliedDeadRun(t, s, tool)
 
 	if st := stateOf(t, run); st.State != seam.StateApplying || !st.Holds() {
 		t.Fatalf("the run with its tools alive is %s, holding its units: %t, want applying and holding them", st.State, st.Holds())
@@ -54,7 +89,7 @@ func TestARunWhoseToolsOutliveItsProcessHoldsItsUnitsUntilTheyGo(t *testing.T) {
 		t.Fatalf("an apply of its units while its tools run: error = %v, want an *OverlapError", err)
 	}
 
-	kill(t, terragrunt)
+	killGroup(t, tool)
 
 	st := stateOf(t, run)
 	if st.State != seam.StateFailed || st.Finished == nil || st.Finished.StoppedWhile != seam.StateApplying {
@@ -63,11 +98,39 @@ func TestARunWhoseToolsOutliveItsProcessHoldsItsUnitsUntilTheyGo(t *testing.T) {
 	startRun(t, s, apply(api))
 }
 
+// 4.6.6: the tools are their whole group, not only its leader: OpenTofu
+// still writing once Terragrunt has gone keeps the run live, holding its
+// units, until it goes too.
+func TestAToolWritingOnceItsLeaderHasGoneKeepsTheRunLive(t *testing.T) {
+	s := openStore(t, newClock())
+	tool := terragrunt(t, "("+writes+") & read _ || :")
+	leave, err := tool.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := appliedDeadRun(t, s, tool)
+
+	if err := leave.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := tool.Wait(); err != nil {
+		t.Fatalf("the stand-in's leader exited: %v, want it gone cleanly", err)
+	}
+
+	if st := stateOf(t, run); st.State != seam.StateApplying || !st.Holds() {
+		t.Fatalf("the run with its leader gone and a tool writing is %s, holding its units: %t, want applying and holding them", st.State, st.Holds())
+	}
+	killGroup(t, tool)
+	if got := stateOf(t, run).State; got != seam.StateFailed {
+		t.Errorf("the run once its whole group has gone is %s, want failed", got)
+	}
+}
+
 // Tools that have exited, their group cleared, keep nothing alive: a tool
 // still running that the record no longer names is no reason to hold.
 func TestToolsExitedKeepADeadRunAliveNoLonger(t *testing.T) {
 	s := openStore(t, newClock())
-	run := appliedDeadRun(t, s, tool(t.Context()))
+	run := appliedDeadRun(t, s, terragrunt(t, writes))
 
 	if err := run.ToolsExited(); err != nil {
 		t.Fatalf("ToolsExited() error = %v", err)

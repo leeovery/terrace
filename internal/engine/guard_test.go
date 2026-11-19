@@ -215,39 +215,54 @@ func TestTheAccountGuardAppliesNothingItCantCheck(t *testing.T) {
 	})
 }
 
-// 6.1.3: a plan's offer taken records the credentials its apply runs with,
-// which its start didn't know: the apply profile and the names of what its
-// clean environment removes. An offer not taken records none.
+// 6.1.3, 6.2.1: a plan's offer taken records the credentials its apply runs
+// with, which its start didn't know, before its tools start, so a process
+// killed mid-apply leaves them recorded: the apply profile and the names of
+// what its clean environment removes, cleaned as the Terragrunt client
+// cleans it. An offer not taken records none, nor does one cancelled before
+// its apply starts.
 func TestAPlansOfferTakenRecordsItsApplysCredentials(t *testing.T) {
 	environ := []string{"AWS_PROFILE=acme-staging", "TG_PARALLELISM=8", "HOME=/home/acme"}
+	removed := terragrunt.CleanEnvironment(environ, applyProfile).Removed
+	if len(removed) == 0 {
+		t.Fatal("the clean environment removes nothing from the test's environment: the test checks nothing")
+	}
 	tests := []struct {
-		name  string
-		taken bool
-		want  []record.PhaseFacts
+		name      string
+		taken     bool
+		cancelled bool
+		want      []record.PhaseFacts
 	}{
-		{"taken", true, []record.PhaseFacts{{Phase: config.PhaseApply, Profile: applyProfile, Unset: terragrunt.CleanEnvironment(environ, applyProfile).Removed}}},
-		{"not taken", false, nil},
+		{"taken", true, false, []record.PhaseFacts{{Phase: config.PhaseApply, Profile: applyProfile, Unset: removed}}},
+		{"not taken", false, false, nil},
+		{"taken, cancelled before its apply starts", true, true, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)})
 				w.engine.Environ = environ
+				if tt.cancelled {
+					w.engine.Logins = cancellingLogins{w}
+				}
 				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
-				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+				hold := make(chan struct{})
+				w.tg.QueueApply(terragrunttest.Run{Hold: hold, Results: succeeded(database)})
 				done := w.start()
 				settle(time.Second)
+
 				if tt.taken {
 					w.approve()
 				}
-				w.finish(done)
+				settle(time.Second)
 
 				facts, err := w.run.Facts()
 				if err != nil || !reflect.DeepEqual(facts.Phases, tt.want) {
-					t.Errorf("the run's phases = %+v, %v, want %+v", facts.Phases, err, tt.want)
+					t.Errorf("the run's phases as it applies = %+v, %v, want %+v", facts.Phases, err, tt.want)
 				}
-				if tt.taken && len(tt.want[0].Unset) == 0 {
-					t.Error("the clean environment removes nothing from the test's environment: the test checks nothing")
+				close(hold)
+				if err := <-done; err != nil {
+					t.Errorf("Run() error = %v", err)
 				}
 			})
 		})
