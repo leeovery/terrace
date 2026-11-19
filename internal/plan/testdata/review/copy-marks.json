@@ -1,0 +1,6 @@
+{"format_version":"1.2",
+"planned_values":{"root_module":{"resources":[{"address":"acme_thing.r","mode":"managed","type":"acme_thing","name":"r",
+  "values":{"a":["x","P5-SECRET"]},"sensitive_values":{"a":[false,true]}}]}},
+"resource_changes":[{"address":"acme_thing.r","mode":"managed","type":"acme_thing","name":"r",
+  "change":{"actions":["update"],"before":{"a":["x","old"]},"after":{"a":["x","P5-SECRET"]},
+  "after_unknown":{},"before_sensitive":{},"after_sensitive":{}}}]}

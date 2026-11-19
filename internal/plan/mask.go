@@ -47,8 +47,8 @@ func anyUnknown(hidden jsontext.Value) jsontext.Token {
 // and the marks themselves; and the paths into them, past a part the marks
 // hide. The copy holds no output's type, which names an object's members,
 // as wireOutput has no field for it.
-func maskPlan(p *wirePlan) error {
-	mvs, err := markedValues(p)
+func maskPlan(p *wirePlan, pm planMarks) error {
+	mvs, err := markedValues(p, pm)
 	if err != nil {
 		return err
 	}
@@ -188,59 +188,35 @@ type markedValue struct {
 	unknown   *jsontext.Value
 }
 
-// objectKey names a resource's object: its address, and its deposed key
-// where it's one.
-type objectKey struct{ address, deposed string }
-
-// sideMarks are a change's effective marks, before and after.
-type sideMarks [2]marks
-
-const (
-	beforeSide = 0
-	afterSide  = 1
-)
-
 // markedValues are every value p holds with sensitive marks beside it: each
 // change's before and after, each resource's values in the prior state and
 // the planned values, and each output there. Every copy of a value is
-// hidden where any other marks it true: the prior state's and the planned
-// values' as the side of the change each duplicates, and a drift's where
-// its change will mark it.
-func markedValues(p *wirePlan) ([]markedValue, error) {
+// hidden where any copy marks it, pm's sides holding every copy's marks: a
+// change's sides, the prior state and the planned values as the side each
+// duplicates, into arrays too, and a drift where its change marks it.
+func markedValues(p *wirePlan, pm planMarks) ([]markedValue, error) {
 	var out []markedValue
-	changes := map[objectKey]sideMarks{}
 	for i := range p.ResourceChanges {
 		rc := &p.ResourceChanges[i]
-		mk, err := changeSides(&rc.Change, objectMarks)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", describe(*rc), err)
-		}
-		changes[objectKey{rc.Address, rc.Deposed}] = mk
+		mk := pm.resources[objectKey{rc.Address, rc.Deposed}]
 		out = append(out, changeValues(describe(*rc), rc.Address, &rc.Change, mk, nil)...)
 	}
 	for i := range p.ResourceDrift {
 		rc := &p.ResourceDrift[i]
-		mk, err := changeSides(&rc.Change, objectMarks)
+		s, err := readChangeSides(&rc.Change)
 		if err != nil {
 			return nil, fmt.Errorf("%s's drift: %w", describe(*rc), err)
 		}
-		put := changes[objectKey{rc.Address, rc.Deposed}][afterSide]
-		out = append(out, changeValues(describe(*rc)+"'s drift", rc.Address, &rc.Change, mk, put)...)
+		put := pm.resources[objectKey{rc.Address, rc.Deposed}][afterSide]
+		out = append(out, changeValues(describe(*rc)+"'s drift", rc.Address, &rc.Change, s.marks(objectMarks), put)...)
 	}
-	outputs := map[string]sideMarks{}
 	for name, c := range p.OutputChanges {
-		if c == nil {
-			continue
+		if c != nil {
+			out = append(out, changeValues("output "+name, "", c, pm.outputs[name], nil)...)
 		}
-		mk, err := changeSides(c, outputMarks)
-		if err != nil {
-			return nil, fmt.Errorf("output %s: %w", name, err)
-		}
-		outputs[name] = mk
-		out = append(out, changeValues("output "+name, "", c, mk, nil)...)
 	}
 	for _, c := range copies(p) {
-		values, err := c.marked(changes, outputs)
+		values, err := c.marked(pm)
 		if err != nil {
 			return nil, err
 		}
@@ -264,34 +240,6 @@ func changeValues(where, address string, c *wireChange, mk sideMarks, also marks
 		},
 	}
 }
-
-// changeSides are c's effective marks before and after, decided by eff
-// against each side's value, the after's unknown marks beside it.
-func changeSides(c *wireChange, eff func(v any, mk, unknown marks) marks) (sideMarks, error) {
-	var out sideMarks
-	unknown, err := readMarks(c.AfterUnknown)
-	if err != nil {
-		return out, err
-	}
-	for i, s := range [2]struct {
-		value, marks jsontext.Value
-		unknown      marks
-	}{{c.Before, c.BeforeSensitive, nil}, {c.After, c.AfterSensitive, unknown}} {
-		v, err := decoded(s.value)
-		if err != nil {
-			return out, err
-		}
-		mk, err := readMarks(s.marks)
-		if err != nil {
-			return out, err
-		}
-		out[i] = eff(v, mk, s.unknown)
-	}
-	return out, nil
-}
-
-// outputMarks are the effective marks of an output's value v.
-func outputMarks(v any, mk, _ marks) marks { return effective(v, mk) }
 
 // either are marks hiding whatever a or b mark true, by attribute and
 // object member: what other marks hide on a side.
@@ -319,51 +267,32 @@ func either(a, b marks) marks {
 	return out
 }
 
-// valuesCopy is a set of values a plan holds, and the side of each change
-// it duplicates: the prior state is the change's before, the planned values
-// its after. A copy can lack marks its side has: OpenTofu writes the
-// planned values' from the value's marks alone, without the provider
-// schema's, which the change's after adds.
-type valuesCopy struct {
-	values *wireValues
-	is     int
-}
-
-func copies(p *wirePlan) []valuesCopy {
-	var out []valuesCopy
-	if p.PlannedValues != nil {
-		out = append(out, valuesCopy{p.PlannedValues, afterSide})
-	}
-	if p.PriorState != nil && p.PriorState.Values != nil {
-		out = append(out, valuesCopy{p.PriorState.Values, beforeSide})
-	}
-	return out
-}
-
-// marked are the resources and outputs c holds, each hidden along its own
-// marks and the side of its change it duplicates, whose marks follow it
-// into arrays too, as the same value; and where the change's other side
-// marks it true.
-func (c valuesCopy) marked(changes map[objectKey]sideMarks, outputs map[string]sideMarks) ([]markedValue, error) {
+// marked are the resources and outputs c holds. A resource is hidden as
+// the side of its change it duplicates, whose marks follow it into arrays
+// too, as the same value, and where the change's other side marks it true.
+// An output's prior copy may hold either side, so an output is hidden along
+// both sides' marks, each where it fits the copy's value.
+func (c valuesCopy) marked(pm planMarks) ([]markedValue, error) {
 	var out []markedValue
 	var err error
 	eachResource(c.values.RootModule, func(r *wireResource) {
 		if err != nil {
 			return
 		}
-		var v any
+		key := objectKey{r.Address, r.DeposedKey}
+		unknown := pm.sides[key][c.is].unknown
 		var mk marks
+		if mk, err = r.marks(unknown); err != nil {
+			return
+		}
+		change := pm.resources[key]
+		var v any
 		if v, err = decoded(r.Values); err != nil {
 			return
 		}
-		if mk, err = readMarks(r.SensitiveValues); err != nil {
-			err = fmt.Errorf("%s: %w", r.Address, err)
-			return
-		}
-		change := changes[objectKey{r.Address, r.DeposedKey}]
 		out = append(out, markedValue{
 			where: r.Address, address: r.Address, value: &r.Values, markField: &r.SensitiveValues,
-			side: side{objectMarks(v, union(mk, change[c.is]), nil), change[1-c.is]},
+			side: side{objectMarks(v, union(mk, change[c.is]), unknown), change[1-c.is]},
 		})
 	})
 	if err != nil {
@@ -377,13 +306,25 @@ func (c valuesCopy) marked(changes map[objectKey]sideMarks, outputs map[string]s
 		if err != nil {
 			return nil, fmt.Errorf("output %s: %w", name, err)
 		}
-		change := outputs[name]
 		out = append(out, markedValue{
 			where: "output " + name, value: &o.Value,
-			side: side{effective(v, union(o.Sensitive, change[c.is])), change[1-c.is]},
+			side: side{own: effective(v, nil, union(o.Sensitive, fitting(v, pm.outputs[name])))},
 		})
 	}
 	return out, nil
+}
+
+// fitting are the marks of those of a change's sides that fit the decoded
+// value v, both where neither does.
+func fitting(v any, mk sideMarks) marks {
+	before, after := fits(v, mk[beforeSide]), fits(v, mk[afterSide])
+	switch {
+	case before && !after:
+		return mk[beforeSide]
+	case after && !before:
+		return mk[afterSide]
+	}
+	return union(mk[beforeSide], mk[afterSide])
 }
 
 // eachResource calls fn with each resource in mod and the modules under it.

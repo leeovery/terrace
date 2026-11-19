@@ -21,15 +21,15 @@ type resource struct {
 }
 
 // readResources reads the resources p changes, in the plan's order, with
-// their attributes masked.
-func readResources(p *wirePlan) ([]resource, error) {
+// their attributes masked along marksOf, each change's marks by side.
+func readResources(p *wirePlan, marksOf map[objectKey]sideMarks) ([]resource, error) {
 	drift, err := readDrift(p.ResourceDrift)
 	if err != nil {
 		return nil, err
 	}
 	var out []resource
 	for _, rc := range p.ResourceChanges {
-		r, ok, err := readResource(rc, drift)
+		r, ok, err := readResource(rc, drift, marksOf[objectKey{rc.Address, rc.Deposed}])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", describe(rc), err)
 		}
@@ -74,7 +74,7 @@ func moved(rc wireResourceChange) bool {
 	return rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address
 }
 
-func readResource(rc wireResourceChange, drift map[string]driftRecord) (resource, bool, error) {
+func readResource(rc wireResourceChange, drift map[string]driftRecord, mk sideMarks) (resource, bool, error) {
 	kind, ok, err := changeKind(rc)
 	if err != nil || !ok {
 		return resource{}, false, err
@@ -88,7 +88,7 @@ func readResource(rc wireResourceChange, drift map[string]driftRecord) (resource
 	}
 	r := resource{typ: rc.Type}
 	if kind != seam.ChangeKindForget {
-		s, err := readSides(rc.Change)
+		s, err := readSides(rc.Change, mk)
 		if err != nil {
 			return resource{}, false, err
 		}
@@ -114,12 +114,9 @@ type sides struct {
 	unknown                   marks
 }
 
-func readSides(c wireChange) (sides, error) {
+func readSides(c wireChange, mk sideMarks) (sides, error) {
 	var s sides
-	mk, err := changeSides(&c, objectMarks)
-	if err != nil {
-		return s, err
-	}
+	var err error
 	s.beforeSensitive, s.afterSensitive = mk[beforeSide], mk[afterSide]
 	if s.unknown, err = readMarks(c.AfterUnknown); err != nil {
 		return s, err

@@ -63,6 +63,10 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
     values leave unmarked within a list
   - `local-replace.json`: a replacement, from the local provider, whose planned values leave its
     content unmarked
+  - `check-data.json`: a local provider data source inside a `check` block, read during apply,
+    whose planned values lack its schema's marks
+  - `helm-deferred.json`: helm provider `helm_template` data sources with `set_sensitive`, one
+    read now and one deferred to apply, whose planned values lack its schema's marks
 
   Their secrets are planted strings.
 
@@ -74,6 +78,11 @@ Plan JSON as `tofu show -json` writes it, from OpenTofu 1.12.1 on macOS.
   - `unkmisfit.json`: unknown marks naming a part under a list its marks don't fit
   - `replace-nested.json`: a replacement whose planned values leave a nested block's secret
     unmarked, as `webhook.json`'s do
+  - `copy-marks.json`: planned values that mark a list's element its change leaves unmarked
+  - `prior-output-after.json`: an output made sensitive in part, whose prior copy holds its after,
+    as OpenTofu writes an output's new value there once it's known
+  - `names-under-absent.json`: marks that mark nothing, naming a part under an attribute the
+    after leaves out
 - `errored/`: real plans that failed, which Read refuses:
   - `precondition.json`: a precondition failed after a delete was planned
   - `import-id.json`: an import whose id is sensitive

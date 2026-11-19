@@ -103,38 +103,71 @@ func asRead(m marks) marks {
 }
 
 // effective are the marks mk, as read, as they hide the decoded value v,
-// decided once against v: a part whose marks don't fit it, an object's for
-// anything but an object, an array's for anything but an array of as many
-// elements, reads true; and so does a null or absent part they mark
-// anything in, so no name of a part under it shows, from what's known after
-// apply or anywhere else. Marks that mark nothing fit anything.
-func effective(v any, mk marks) marks {
-	if !anyMarked(mk) {
-		return mk
-	}
+// whose unknown marks are unknown, decided once against v: a part whose
+// marks don't fit it, an object's for anything but an object, an array's
+// for anything but an array of as many elements, reads true; and so does a
+// null or absent part they mark anything in, so no name of a part under it
+// shows, from what's known after apply or anywhere else. Marks that mark
+// nothing fit anything, but keep no part v doesn't have, known or unknown,
+// so they hold no name of one.
+func effective(v any, unknown, mk marks) marks {
 	switch mk := mk.(type) {
 	case map[string]any:
 		obj, ok := v.(map[string]any)
-		if !ok {
+		if !ok && anyMarked(mk) {
 			return true
 		}
+		unknownObj, _ := unknown.(map[string]any)
 		out := make(map[string]any, len(mk))
 		for name, sub := range mk {
-			out[name] = effective(obj[name], sub)
+			part, has := obj[name]
+			_, unknownHas := unknownObj[name]
+			if has || unknownHas || anyMarked(sub) {
+				out[name] = effective(part, unknownObj[name], sub)
+			}
 		}
 		return out
 	case []any:
 		arr, ok := v.([]any)
-		if !ok || len(arr) != len(mk) {
+		if anyMarked(mk) && (!ok || len(arr) != len(mk)) {
 			return true
 		}
-		out := make([]any, len(mk))
-		for i, sub := range mk {
-			out[i] = effective(arr[i], sub)
+		unknownArr, _ := unknown.([]any)
+		out := make([]any, min(len(mk), len(arr)))
+		for i := range out {
+			out[i] = effective(arr[i], element(unknownArr, i), mk[i])
 		}
 		return out
 	}
 	return mk
+}
+
+// fits reports whether the effective marks mk mark parts the decoded value
+// v has, in its shape: whether they're a value's of its shape.
+func fits(v any, mk marks) bool {
+	switch mk := mk.(type) {
+	case map[string]any:
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return !anyMarked(mk)
+		}
+		for name, sub := range mk {
+			if !fits(obj[name], sub) {
+				return false
+			}
+		}
+	case []any:
+		arr, ok := v.([]any)
+		if !ok || len(arr) != len(mk) {
+			return !anyMarked(mk)
+		}
+		for i, sub := range mk {
+			if !fits(arr[i], sub) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // objectMarks are the effective marks of a resource's object v, whose
@@ -142,7 +175,7 @@ func effective(v any, mk marks) marks {
 // those known only after apply too, as OpenTofu marks an attribute, never
 // the object, which holds every attribute's name.
 func objectMarks(v any, mk, unknown marks) marks {
-	eff := effective(v, mk)
+	eff := effective(v, unknown, mk)
 	obj, isObj := v.(map[string]any)
 	unknownObj, _ := unknown.(map[string]any)
 	if eff != true || !isObj {

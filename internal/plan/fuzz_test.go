@@ -155,9 +155,10 @@ type markedPlan struct {
 // and steps a path into it, forcing the replacement and read by the
 // configuration. It drifted to before from after. Its prior state holds
 // before and its planned values after, each marked as the other side is, so
-// a copy may lack marks its side has. It destroys terraform_data.d,
-// which held before. Its output changes, and its outputs planned and prior,
-// hold values of their own, one marked afterMarks.
+// a copy may lack marks its side has, and mark what it doesn't. It
+// destroys terraform_data.d, which held before. Its output changes, and its
+// outputs planned and prior, hold values of their own, one marked
+// afterMarks.
 func (m markedPlan) doc() string {
 	before, after, beforeMarks, afterMarks, unknown, steps := m.before, m.after, m.beforeMarks, m.afterMarks, m.unknown, m.steps
 	resource := func(name, change string) string {

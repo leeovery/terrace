@@ -19,15 +19,19 @@ import (
 //
 //   - A side's marks are decided once against its own value: a part whose
 //     marks don't fit it, or a null or absent part they mark anything in, is
-//     marked true, and a resource marked true whole has each attribute
+//     marked true; marks that mark nothing keep no part the value lacks,
+//     known or unknown; and a resource marked true whole has each attribute
 //     marked true, those known only after apply too.
-//   - The planned values are the change's after, the prior state its
-//     before: each is marked as its own marks and that side's both say,
-//     into arrays too, as the same value.
+//   - A resource's planned values are its change's after, its prior state
+//     its before: each side's marks are its own and its copy's, into arrays
+//     too, as the same value, and the copy is marked as its side. An
+//     output's planned copy is its after and its prior copy either side: a
+//     sensitive copy marks its side true, which hides the other too, and
+//     each copy is marked along both sides' marks, each where it fits.
 //   - A part is hidden where its marks, or another copy's, mark it true: the
-//     other side of its change, for the planned values and the prior state
-//     too, and the change's after for a drift. Another copy's marks hide by
-//     attribute and object member, never into an array.
+//     other side of its change, for a resource's planned values and prior
+//     state too, and the change's after for a drift. Another copy's marks
+//     hide by attribute and object member, never into an array.
 //   - A path into a resource is masked past a part any copy of it hides.
 
 // asMarks is mk as marks read: anything but a boolean, an object or an
@@ -69,10 +73,11 @@ func marksSomething(mk any) bool {
 	return false
 }
 
-// effectiveMarks are mk, as read, decided against v.
-func effectiveMarks(v, mk any) any {
+// effectiveMarks are mk, as read, decided against v, whose unknown marks
+// are unknown.
+func effectiveMarks(v, unknown, mk any) any {
 	if !marksSomething(mk) {
-		return mk
+		return keepParts(v, unknown, mk)
 	}
 	switch mk := mk.(type) {
 	case map[string]any:
@@ -82,7 +87,10 @@ func effectiveMarks(v, mk any) any {
 		}
 		out := map[string]any{}
 		for name, sub := range mk {
-			out[name] = effectiveMarks(obj[name], sub)
+			_, has := obj[name]
+			if has || marksSomething(sub) || hasMember(unknown, name) {
+				out[name] = effectiveMarks(obj[name], childOf(unknown, name), sub)
+			}
 		}
 		return out
 	case []any:
@@ -92,18 +100,91 @@ func effectiveMarks(v, mk any) any {
 		}
 		out := make([]any, len(mk))
 		for i, sub := range mk {
-			out[i] = effectiveMarks(arr[i], sub)
+			out[i] = effectiveMarks(arr[i], elementOf(unknown, i), sub)
 		}
 		return out
 	}
 	return mk
 }
 
+// hasMember reports whether the object v holds a member name, null or not.
+func hasMember(v any, name string) bool {
+	obj, _ := v.(map[string]any)
+	_, ok := obj[name]
+	return ok
+}
+
+// keepParts are marks that mark nothing less every part v lacks, known or
+// unknown.
+func keepParts(v, unknown, mk any) any {
+	switch mk := mk.(type) {
+	case map[string]any:
+		obj, _ := v.(map[string]any)
+		out := map[string]any{}
+		for name, sub := range mk {
+			part, has := obj[name]
+			if has || hasMember(unknown, name) {
+				out[name] = keepParts(part, childOf(unknown, name), sub)
+			}
+		}
+		return out
+	case []any:
+		arr, _ := v.([]any)
+		out := []any{}
+		for i := 0; i < len(mk) && i < len(arr); i++ {
+			out = append(out, keepParts(arr[i], elementOf(unknown, i), mk[i]))
+		}
+		return out
+	}
+	return mk
+}
+
+// fitsValue reports whether effective marks mk mark only parts v has, in
+// v's shape.
+func fitsValue(v, mk any) bool {
+	return reflect.DeepEqual(roundTripMarks(effectiveMarks(v, nil, mk)), roundTripMarks(mk)) || !marksSomething(mk)
+}
+
+// roundTripMarks is mk with every part that marks nothing dropped, so marks
+// compare by what they mark.
+func roundTripMarks(mk any) any {
+	switch mk := mk.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for name, sub := range mk {
+			if marksSomething(sub) {
+				out[name] = roundTripMarks(sub)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(mk))
+		for i, sub := range mk {
+			out[i] = roundTripMarks(sub)
+		}
+		return out
+	}
+	return marksSomething(mk)
+}
+
+// fittingMarks are the marks of those of a change's sides that fit v, both
+// where neither does or both do.
+func fittingMarks(v any, mk [2]any) any {
+	before, after := fitsValue(v, mk[0]), fitsValue(v, mk[1])
+	switch {
+	case before && !after:
+		return mk[0]
+	case after && !before:
+		return mk[1]
+	}
+	return unionMarks(mk[0], mk[1])
+}
+
 // resourceMarks are a resource's effective marks, its unknown marks
 // unknown: marked true whole, each of its attributes is, those known only
 // after apply too.
 func resourceMarks(v, mk, unknown any) any {
-	eff := effectiveMarks(v, asMarks(mk))
+	eff := effectiveMarks(v, unknown, asMarks(mk))
 	obj, ok := v.(map[string]any)
 	if eff != true || !ok {
 		return eff
@@ -119,7 +200,7 @@ func resourceMarks(v, mk, unknown any) any {
 	return out
 }
 
-func outputMarks(v, mk, _ any) any { return effectiveMarks(v, asMarks(mk)) }
+func outputMarks(v, mk, unknown any) any { return effectiveMarks(v, unknown, asMarks(mk)) }
 
 // unionMarks hide what a or b hide where both mark the same value, into
 // arrays too; whole where their shapes can't both fit it.
@@ -371,10 +452,96 @@ func changeAt(c any, marksOf func(v, mk, unknown any) any) [2]any {
 	}
 }
 
+// valueGroups are where a plan's sets of copies stand, and the side of a
+// change each is: the planned values its after, the prior state its before.
+var valueGroups = []struct {
+	at []any
+	is int
+}{{[]any{"planned_values"}, 1}, {[]any{"prior_state", "values"}, 0}}
+
+// modelPlanMarks are each change's effective marks by side, every copy's
+// marks folded in: a resource's into the side it is; an output's sensitive
+// copy into its after where planned, its before where prior, which hides
+// its after too.
+func modelPlanMarks(p any) (resources map[objectID][2]any, outputs map[string][2]any) {
+	resources, outputs = map[objectID][2]any{}, map[string][2]any{}
+	at := map[objectID][]any{}
+	rcs, _ := walkPath(p, []any{"resource_changes"}).([]any)
+	for i, rc := range rcs {
+		id := idOf(rc, "deposed")
+		at[id] = []any{"resource_changes", i, "change"}
+		resources[id] = changeAt(walkPath(p, at[id]), resourceMarks)
+	}
+	ocs, _ := walkPath(p, []any{"output_changes"}).(map[string]any)
+	for name, c := range ocs {
+		outputs[name] = changeAt(c, outputMarks)
+	}
+	for _, g := range valueGroups {
+		for _, rat := range moduleResources(p, extend(g.at, "root_module")) {
+			r := walkPath(p, rat)
+			id := idOf(r, "deposed_key")
+			mk, ok := resources[id]
+			if !ok {
+				continue
+			}
+			c := walkPath(p, at[id])
+			unknown := unknownOf(p, id, g.is)
+			copyMarks := resourceMarks(walkPath(r, []any{"values"}), walkPath(r, []any{"sensitive_values"}), unknown)
+			mk[g.is] = resourceMarks(walkPath(c, []any{[]string{"before", "after"}[g.is]}), unionMarks(mk[g.is], copyMarks), unknown)
+			resources[id] = mk
+		}
+		outs, _ := walkPath(p, extend(g.at, "outputs")).(map[string]any)
+		for name, o := range outs {
+			mk, ok := outputs[name]
+			if !ok || walkPath(o, []any{"sensitive"}) != true {
+				continue
+			}
+			mk[g.is] = true
+			outputs[name] = mk
+		}
+	}
+	return resources, outputs
+}
+
+// unknownOf are the unknown marks of the side is of the change of the
+// object id: its after's, none for its before.
+func unknownOf(p any, id objectID, is int) any {
+	if is == 0 {
+		return nil
+	}
+	rcs, _ := walkPath(p, []any{"resource_changes"}).([]any)
+	for _, rc := range rcs {
+		if idOf(rc, "deposed") == id {
+			return walkPath(rc, []any{"change", "after_unknown"})
+		}
+	}
+	return nil
+}
+
+func idOf(r any, deposedField string) objectID {
+	address, _ := walkPath(r, []any{"address"}).(string)
+	deposed, _ := walkPath(r, []any{deposedField}).(string)
+	return objectID{address, deposed}
+}
+
+// moduleResources are where each resource in the module at at, and the
+// modules under it, stands.
+func moduleResources(p any, at []any) [][]any {
+	var out [][]any
+	resources, _ := walkPath(p, extend(at, "resources")).([]any)
+	for i := range resources {
+		out = append(out, extend(at, "resources", i))
+	}
+	children, _ := walkPath(p, extend(at, "child_modules")).([]any)
+	for i := range children {
+		out = append(out, moduleResources(p, extend(at, "child_modules", i))...)
+	}
+	return out
+}
+
 // valueCopies are every value a decoded plan holds with marks beside it.
 func valueCopies(p any) []valueCopy {
 	var out []valueCopy
-	str := func(v any) string { s, _ := v.(string); return s }
 	change := func(at []any, address string, mk [2]any, also any) {
 		out = append(out,
 			valueCopy{value: extend(at, "before"), marks: extend(at, "before_sensitive"), address: address,
@@ -382,60 +549,39 @@ func valueCopies(p any) []valueCopy {
 			valueCopy{value: extend(at, "after"), marks: extend(at, "after_sensitive"), unknown: extend(at, "after_unknown"),
 				address: address, own: mk[1], other: eitherMarks(mk[0], also)})
 	}
-	changes := map[objectID][2]any{}
+	resources, outputs := modelPlanMarks(p)
 	rcs, _ := walkPath(p, []any{"resource_changes"}).([]any)
 	for i, rc := range rcs {
-		at := []any{"resource_changes", i, "change"}
-		id := objectID{str(walkPath(rc, []any{"address"})), str(walkPath(rc, []any{"deposed"}))}
-		changes[id] = changeAt(walkPath(p, at), resourceMarks)
-		change(at, id.address, changes[id], nil)
+		id := idOf(rc, "deposed")
+		change([]any{"resource_changes", i, "change"}, id.address, resources[id], nil)
 	}
 	drift, _ := walkPath(p, []any{"resource_drift"}).([]any)
 	for i, rc := range drift {
 		at := []any{"resource_drift", i, "change"}
-		id := objectID{str(walkPath(rc, []any{"address"})), str(walkPath(rc, []any{"deposed"}))}
-		change(at, id.address, changeAt(walkPath(p, at), resourceMarks), changes[id][1])
+		id := idOf(rc, "deposed")
+		change(at, id.address, changeAt(walkPath(p, at), resourceMarks), resources[id][1])
 	}
-	outputs := map[string][2]any{}
 	ocs, _ := walkPath(p, []any{"output_changes"}).(map[string]any)
 	for name := range ocs {
-		at := []any{"output_changes", name}
-		outputs[name] = changeAt(walkPath(p, at), outputMarks)
-		change(at, "", outputs[name], nil)
+		change([]any{"output_changes", name}, "", outputs[name], nil)
 	}
-	// The planned values are the change's after, the prior state its before.
-	for _, vals := range []struct {
-		at []any
-		is int
-	}{{[]any{"planned_values"}, 1}, {[]any{"prior_state", "values"}, 0}} {
-		out = append(out, moduleCopies(p, extend(vals.at, "root_module"), vals.is, changes)...)
-		outs, _ := walkPath(p, extend(vals.at, "outputs")).(map[string]any)
+	for _, g := range valueGroups {
+		for _, rat := range moduleResources(p, extend(g.at, "root_module")) {
+			r := walkPath(p, rat)
+			id := idOf(r, "deposed_key")
+			mk := resources[id]
+			v, unknown := walkPath(r, []any{"values"}), unknownOf(p, id, g.is)
+			out = append(out, valueCopy{value: extend(rat, "values"), marks: extend(rat, "sensitive_values"), address: id.address,
+				own:   resourceMarks(v, unionMarks(resourceMarks(v, walkPath(r, []any{"sensitive_values"}), unknown), mk[g.is]), unknown),
+				other: mk[1-g.is]})
+		}
+		outs, _ := walkPath(p, extend(g.at, "outputs")).(map[string]any)
 		for name := range outs {
-			at := extend(vals.at, "outputs", name)
+			at := extend(g.at, "outputs", name)
 			v := walkPath(p, extend(at, "value"))
 			out = append(out, valueCopy{value: extend(at, "value"),
-				own:   effectiveMarks(v, unionMarks(asMarks(walkPath(p, extend(at, "sensitive"))), outputs[name][vals.is])),
-				other: outputs[name][1-vals.is]})
+				own: effectiveMarks(v, nil, unionMarks(asMarks(walkPath(p, extend(at, "sensitive"))), fittingMarks(v, outputs[name])))})
 		}
-	}
-	return out
-}
-
-func moduleCopies(p any, at []any, is int, changes map[objectID][2]any) []valueCopy {
-	var out []valueCopy
-	resources, _ := walkPath(p, extend(at, "resources")).([]any)
-	for i, r := range resources {
-		rat := extend(at, "resources", i)
-		address, _ := walkPath(r, []any{"address"}).(string)
-		deposed, _ := walkPath(r, []any{"deposed_key"}).(string)
-		change := changes[objectID{address, deposed}]
-		out = append(out, valueCopy{value: extend(rat, "values"), marks: extend(rat, "sensitive_values"), address: address,
-			own:   resourceMarks(walkPath(r, []any{"values"}), unionMarks(asMarks(walkPath(r, []any{"sensitive_values"})), change[is]), nil),
-			other: change[1-is]})
-	}
-	children, _ := walkPath(p, extend(at, "child_modules")).([]any)
-	for i := range children {
-		out = append(out, moduleCopies(p, extend(at, "child_modules", i), is, changes)...)
 	}
 	return out
 }
@@ -497,9 +643,10 @@ func assertMasksExactly(t *testing.T, raw []byte, u plan.Unit) {
 func assertAttributesExact(t *testing.T, raw []byte, u plan.Unit) {
 	t.Helper()
 	p, masked := decodeAny(t, raw), decodeAny(t, u.Masked)
+	resources, _ := modelPlanMarks(p)
 	for _, c := range u.Changes {
 		at := []any{"resource_changes", resourceChangeIndex(p, "resource_changes", c), "change"}
-		mk := changeAt(walkPath(p, at), resourceMarks)
+		mk := resources[objectID{c.Address, c.Deposed}]
 		unknown := asMarks(walkPath(p, extend(at, "after_unknown")))
 		before := walkPath(masked, extend(at, "before"))
 		after := modelFill(walkPath(masked, extend(at, "after")), unknown, mk[1], mk[0])

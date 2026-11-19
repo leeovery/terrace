@@ -173,63 +173,145 @@ func TestMaskedMasksAPathIntoADataSourcePastAPartItsValuesHide(t *testing.T) {
 
 // Every copy of a value is hidden where any copy marks it: a value made
 // sensitive or no longer, unchanged, in the prior state and the planned
-// values alike, and a drift its change marks. A part whose marks don't fit
-// it is hidden whole, with every name under it, in its value, what's known
-// after apply and the paths into it.
+// values alike; a value whose planned copy lacks the marks the provider's
+// schema gives its change, and a change whose copy marks what it doesn't;
+// and a drift its change marks. A part whose marks don't fit it is hidden
+// whole, with every name under it, in its value, what's known after apply
+// and the paths into it, and marks keep no name of a part the value lacks.
 func TestMaskedHidesEveryCopyOfAValueWhereAnyCopyMarksIt(t *testing.T) {
 	tests := []struct {
 		name    string
 		fixture string
-		secret  string
+		secrets []string
 	}{
-		{"a value made sensitive, in the prior state", "tofu/made-sensitive-trigger.json", firstSecret},
-		{"a value no longer sensitive, in the planned values", "tofu/made-plain-trigger.json", firstSecret},
-		{"a data source read during apply, in the planned values", "review/deferred-data.json", "TLSKEYSECRET-1"},
-		{"a replacement's create, in the planned values", "review/local-replace.json", "LOCALPW-TWO"},
-		{"a list's element in a replacement's planned values", "review/webhook.json", "WEBHOOKSECRET-1"},
-		{"a nested block's in a replacement's planned values", "review/replace-nested.json", "NESTEDPW-TWO"},
-		{"a drift its change marks", "review/drift-made-sensitive.json", "DRIFTSECRET-9"},
-		{"a name in a path past a list of another length", "review/pathmisfit.json", "PATHSECRET-3"},
-		{"a name in what's known after apply under a list of another length", "review/unkmisfit.json", "UNKNAME-5"},
+		{"a value made sensitive, in the prior state", "tofu/made-sensitive-trigger.json", []string{firstSecret}},
+		{"a value no longer sensitive, in the planned values", "tofu/made-plain-trigger.json", []string{firstSecret}},
+		{"a data source read during apply, in the planned values", "review/deferred-data.json", []string{"TLSKEYSECRET-1"}},
+		{"a data source read during apply in a check, in the planned values", "review/check-data.json",
+			[]string{"CHECKBASE-ONE"}},
+		{"a deferred data source's sensitive setting, in the planned values", "review/helm-deferred.json",
+			[]string{"HELMLATER-a", "HELMNOW-ONE"}},
+		{"a list's element in a replacement's planned values", "review/webhook.json",
+			[]string{"WEBHOOKSECRET-1", "https://hook.example.com/in"}},
+		{"a nested block's in a replacement's planned values", "review/replace-nested.json", []string{"NESTEDPW-TWO"}},
+		{"a change where only its planned copy marks it", "review/copy-marks.json", []string{"P5-SECRET"}},
+		{"an output's prior copy, which holds its after", "review/prior-output-after.json", []string{"P4-NEW-SECRET"}},
+		{"a name in marks under a part the value lacks", "review/names-under-absent.json",
+			[]string{"P6-NAMELEAK", "OLD-SECRET-KEY"}},
+		{"a drift its change marks", "review/drift-made-sensitive.json", []string{"DRIFTSECRET-9"}},
+		{"a name in a path past a list of another length", "review/pathmisfit.json", []string{"PATHSECRET-3"}},
+		{"a name in what's known after apply under a list of another length", "review/unkmisfit.json",
+			[]string{"UNKNAME-5"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			u := readFile(t, tt.fixture, plan.DataHolding{})
 
-			assertAbsent(t, u, tt.secret)
+			for _, s := range tt.secrets {
+				assertAbsent(t, u, s)
+			}
 		})
 	}
 }
 
-// An output's planned value is its change's after, and its value in the
-// prior state its before: each is hidden as that side's marks hide it,
-// whatever the copy's own say.
-func TestMaskedHidesAnOutputsCopiesAsTheSideTheyDuplicate(t *testing.T) {
+// An output's prior copy holds its after where that's known, its before
+// where it isn't, so every copy of an output is hidden along both sides'
+// marks, each where it fits the copy's value; and shows what neither hides.
+func TestMaskedHidesAnOutputsCopiesAlongBothSidesMarks(t *testing.T) {
 	tests := []struct {
-		name          string
-		before, after string
-		secret, copy  string
+		name                    string
+		before, after           string
+		beforeMarks, afterMarks string
+		unknown, planned, prior string
+		wantPlanned, wantPrior  any
 	}{
-		{"made sensitive, planned", `false`, `{"pw": true}`, "NEW-OUTPUT-SECRET", "planned_values"},
-		{"no longer sensitive, in the prior state", `{"pw": true}`, `false`, "OLD-OUTPUT-SECRET", "prior_state"},
+		{
+			name:   "made sensitive",
+			before: `{"pw": "OLD-OUTPUT-SECRET", "open": "a"}`, after: `{"pw": "NEW-OUTPUT-SECRET", "open": "b"}`,
+			beforeMarks: `false`, afterMarks: `{"pw": true}`, unknown: `false`,
+			planned: `{"pw": "NEW-OUTPUT-SECRET", "open": "b"}`, prior: `{"pw": "NEW-OUTPUT-SECRET", "open": "b"}`,
+			wantPlanned: map[string]any{"pw": plan.Masked, "open": "b"},
+			wantPrior:   map[string]any{"pw": plan.Masked, "open": "b"},
+		},
+		{
+			name:   "no longer sensitive",
+			before: `{"pw": "OLD-OUTPUT-SECRET", "open": "a"}`, after: `{"pw": "NEW-OUTPUT-SECRET", "open": "b"}`,
+			beforeMarks: `{"pw": true}`, afterMarks: `false`, unknown: `false`,
+			planned: `{"pw": "NEW-OUTPUT-SECRET", "open": "b"}`, prior: `{"pw": "NEW-OUTPUT-SECRET", "open": "b"}`,
+			wantPlanned: map[string]any{"pw": plan.Masked, "open": "b"},
+			wantPrior:   map[string]any{"pw": plan.Masked, "open": "b"},
+		},
+		{
+			name:   "a list grown, its before's marks fitting no copy",
+			before: `["a", "OLD-OUTPUT-SECRET"]`, after: `["a", "NEW-OUTPUT-SECRET", "b"]`,
+			beforeMarks: `[false, true]`, afterMarks: `[false, true, false]`, unknown: `false`,
+			planned: `["a", "NEW-OUTPUT-SECRET", "b"]`, prior: `["a", "NEW-OUTPUT-SECRET", "b"]`,
+			wantPlanned: []any{"a", plan.Masked, "b"},
+			wantPrior:   []any{"a", plan.Masked, "b"},
+		},
+		{
+			name:   "its after unknown, the prior copy holding its before",
+			before: `{"pw": "OLD-OUTPUT-SECRET", "open": "a"}`, after: `null`,
+			beforeMarks: `{"pw": true}`, afterMarks: `false`, unknown: `true`,
+			planned: `null`, prior: `{"pw": "OLD-OUTPUT-SECRET", "open": "a"}`,
+			wantPlanned: nil,
+			wantPrior:   map[string]any{"pw": plan.Masked, "open": "a"},
+		},
+		{
+			name:   "a list grown, its after in part unknown, its after's marks fitting no prior copy",
+			before: `["a", "OLD-OUTPUT-SECRET"]`, after: `["b", null, "c"]`,
+			beforeMarks: `[false, true]`, afterMarks: `[false, true, false]`, unknown: `[false, true, false]`,
+			planned: `["b", null, "c"]`, prior: `["a", "OLD-OUTPUT-SECRET"]`,
+			wantPlanned: []any{"b", nil, "c"},
+			wantPrior:   []any{"a", plan.Masked},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := `{"format_version": "1.2",
-				"output_changes": {"o": {"actions": ["update"],
-					"before": {"pw": "OLD-OUTPUT-SECRET", "open": "a"}, "after": {"pw": "NEW-OUTPUT-SECRET", "open": "b"},
-					"after_unknown": false, "before_sensitive": ` + tt.before + `, "after_sensitive": ` + tt.after + `}},
-				"planned_values": {"outputs": {"o": {"sensitive": false, "value": {"pw": "NEW-OUTPUT-SECRET", "open": "b"}}}},
+				"output_changes": {"o": {"actions": ["update"], "before": ` + tt.before + `, "after": ` + tt.after + `,
+					"after_unknown": ` + tt.unknown + `, "before_sensitive": ` + tt.beforeMarks + `,
+					"after_sensitive": ` + tt.afterMarks + `}},
+				"planned_values": {"outputs": {"o": {"sensitive": false, "value": ` + tt.planned + `}}},
 				"prior_state": {"format_version": "1.0", "values": {"outputs": {"o": {"sensitive": false,
-					"value": {"pw": "OLD-OUTPUT-SECRET", "open": "a"}}}}}}`
+					"value": ` + tt.prior + `}}}}}`
 
 			u := read(t, []byte(doc), plan.DataHolding{})
 
-			assertAbsent(t, u, tt.secret)
-			if got := at(t, u.Masked, "planned_values", "outputs", "o", "value", "open"); got != "b" {
-				t.Errorf("masked planned output o's open = %v, want b", got)
+			assertAbsent(t, u, "OUTPUT-SECRET")
+			if got := at(t, u.Masked, "planned_values", "outputs", "o", "value"); !reflect.DeepEqual(got, tt.wantPlanned) {
+				t.Errorf("masked planned o = %v, want %v", got, tt.wantPlanned)
+			}
+			if got := at(t, u.Masked, "prior_state", "values", "outputs", "o", "value"); !reflect.DeepEqual(got, tt.wantPrior) {
+				t.Errorf("masked prior o = %v, want %v", got, tt.wantPrior)
 			}
 		})
+	}
+}
+
+// An output's change is hidden both sides where its prior copy, which may
+// hold either, is sensitive.
+func TestMaskedHidesAnOutputChangeWhereItsPriorCopyIsSensitive(t *testing.T) {
+	doc := `{"format_version": "1.2",
+		"output_changes": {"o": {"actions": ["update"], "before": "OLD-OUTPUT-SECRET", "after": "NEW-OUTPUT-SECRET",
+			"after_unknown": false, "before_sensitive": false, "after_sensitive": false}},
+		"prior_state": {"format_version": "1.0", "values": {"outputs": {"o": {"sensitive": true,
+			"value": "NEW-OUTPUT-SECRET"}}}}}`
+
+	u := read(t, []byte(doc), plan.DataHolding{})
+
+	assertAbsent(t, u, "OUTPUT-SECRET")
+}
+
+// A change is hidden where a copy of it marks it, though the change
+// doesn't, in its attributes too.
+func TestReadHidesAChangeWhereACopyOfItMarksIt(t *testing.T) {
+	u := readFile(t, "review/copy-marks.json", plan.DataHolding{})
+
+	a := attribute(t, change(t, u, "acme_thing.r"), "a")
+
+	if want := `["x","(sensitive)"]`; string(a.After) != want {
+		t.Errorf("a After = %s, want %s", a.After, want)
 	}
 }
 

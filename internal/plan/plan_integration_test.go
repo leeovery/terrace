@@ -131,7 +131,9 @@ func (tf tofu) plan(t *testing.T, s scenario) ([]byte, string) {
 
 // assertHidesWhatOpenTofuHides fails where a secret OpenTofu's text of the
 // plan doesn't print shows in what u says: its masked copy, or an
-// attribute.
+// attribute. It can't see a copy that lacks the marks of the side it
+// duplicates: built-in providers have no schema marks to lose. The real
+// plans in testdata/review guard that.
 func assertHidesWhatOpenTofuHides(t *testing.T, text string, u plan.Unit, secrets []string) {
 	t.Helper()
 	for _, s := range secrets {
