@@ -938,3 +938,65 @@ A cost: a `core.worktree` clone pointed at the root is accepted, as git places i
 **Costs:**
 - A drift is masked where its change marks it, so it may hide what OpenTofu's text of a drift shows.
 - A list element made sensitive may show its old public value on the before side.
+
+
+---
+
+## 55. terrace reads the estate's config only under the run's profile, and removes every `TF_VAR_`
+
+**Date:** 2026-11-19 · **Status:** Claude's call, from spec 6.2.2 (Lee's decision 46: nothing in the environment may change which account a run reaches). It amends spec 4.1.1's order.
+
+**Context.** `hcl validate`, the per-unit tool versions and `find --dependencies` all evaluate an estate's config: `get_aws_account_id()`, `run_cmd` and a `config_path` built from locals. Run with the shell's own credentials, they read the wrong account, or fail, before terrace has chosen a profile. Separately, Terragrunt never overrides a `TF_VAR_` already set in the environment. A stray one in the agent's shell beat the estate's `inputs`, account ID included.
+
+**Decision.**
+- **Order:**
+  1. Terragrunt's own version is checked first.
+  2. A first `find` gives the paths, and tiers are settled from them.
+  3. Then, under the plan profile's cleaned environment, `hcl validate`, the per-unit tool versions and a second `find` run before any plan. The second find's units and dependencies are the run's.
+  4. If its unit set differs from the first find's, the run is refused, naming the difference.
+- **`TF_VAR_`:** every one is removed from a run's environment and logged as removed. An estate reads its own variables with `get_env`. `TF_ENCRYPTION` stays: it's OpenTofu's way to supply state keys, and it can't change the account.
+
+**Why.** Config read under the wrong credentials can name the wrong account, and an input the agent's shell can override can move the run. Both break 6.2.2.
+
+**Considered.** Removing only the `TF_VAR_` names a unit's inputs set: that needs a render of every unit, which comes close to re-deriving Terragrunt.
+
+---
+
+## 56. How terrace reads a run's units from Terragrunt 1.1.6
+
+**Date:** 2026-11-19 · **Status:** Claude's call, under Lee's rule not to reinvent the tools. It adds `unknown` to spec 3.4.10's outcomes, beside `cancelled`.
+
+**Context.** terrace reads each unit's outcome from Terragrunt's report and log. Review against real runs found three things:
+- **Down runs:** in a `destroy` or a `plan -destroy`, Terragrunt 1.1.6 reports the unit it ran as `early exit`, naming one of that unit's own dependencies, so a destroyed unit read as not run.
+- **Exit status:** Terragrunt exits with the failing child's own status.
+- **Interrupts:** an interrupted run's report can't say what a unit got through.
+
+**Decision.**
+- **Down runs:** an early exit none of whose in-run dependents stopped is the unit Terragrunt ran. Terragrunt runs a unit only once every in-run dependent has succeeded.
+- **Exit status:** any exit that isn't a signal is Terragrunt's own. A crash is a run with no report and Go's crash words, or Terragrunt's crash banner.
+- **Interrupted runs:** a unit the interrupt stopped reads:
+  - **failed** where its own words give a reason before any of them says the interrupt;
+  - **unknown** ("may have applied") where its OpenTofu ran the run's command;
+  - **cancelled** otherwise.
+- **Unclean ends:** a run that didn't end cleanly reads its unreported units as unknown.
+- **Only reviewed units run:**
+  - an apply refuses a unit with no reviewed plan file;
+  - a destroy refuses one with no reviewed plan JSON, or whose folder still holds plan files;
+  - a plan clears its folder first;
+  - plan arguments that change what terrace reads (`-destroy`, `-json`, `-out`, `-detailed-exitcode`) are refused, as is narrowing on a destroy.
+
+**Why.**
+- terrace never claims a unit didn't run when it may have.
+- It never applies or destroys what wasn't reviewed.
+- It reads Terragrunt's own report, log and dependency order, rather than rebuilding them.
+
+**Considered.**
+- Reading the log alone for down runs: it missed failures before OpenTofu ran.
+- Patching each interrupt case as reviews found it: three rounds of new cases before the rule above bounded them.
+
+**Costs.**
+- A real failure Terragrunt logged nothing about, caught by an interrupt, reads cancelled.
+- A hook that traps the forwarded interrupt reads failed.
+- An estate's `extra_arguments` adding `-json` to apply hides OpenTofu's output from the reading.
+
+Terragrunt's down-run report is parked for Lee to report upstream.
