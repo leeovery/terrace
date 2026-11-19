@@ -194,6 +194,7 @@ func sampleEntries() []seam.Entry {
 					Unit: path("acme-prod/production/api/database"), Outcome: seam.OutcomeFailed, Round: 1,
 					Duration: 65 * time.Second, Applied: 3, Planned: 4, Needs: path("acme-prod/production/platform/vpc"),
 					Unreached: seam.StateCancelled, Mocks: mocks(), Failure: failure,
+					Mismatch: &seam.AccountMismatch{Expected: "111122223333", Found: "444455556666", Profile: "acme-prod"},
 				},
 			},
 			Totals:       seam.Totals{Add: 15, Change: 20, Replace: 1, Destroy: 2, Import: 1, Move: 1, Forget: 1},

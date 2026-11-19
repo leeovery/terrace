@@ -71,6 +71,10 @@ func (a Attribute) clone() Attribute {
 
 func (r Result) clone() Result {
 	r.Mocks = r.Mocks.clone()
+	if r.Mismatch != nil {
+		m := *r.Mismatch
+		r.Mismatch = &m
+	}
 	r.Failure = r.Failure.clone()
 	return r
 }

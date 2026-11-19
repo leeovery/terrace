@@ -92,16 +92,18 @@ func TestALogShortOfTheToolsWordsIsRunsError(t *testing.T) {
 func TestRunRefusesASpecThatDoesntFitTheRecord(t *testing.T) {
 	tests := []struct {
 		name  string
+		verb  config.Verb
 		shape func(*engine.Spec)
 	}{
-		{"other units", func(s *engine.Spec) { s.Units = []terragrunt.Unit{tgUnit(cache)} }},
-		{"another level", func(s *engine.Spec) { s.Policy.Level = config.LevelAllow }},
-		{"plans that never last", func(s *engine.Spec) { s.Policy.Expiry = 0 }},
+		{"other units", config.VerbApply, func(s *engine.Spec) { s.Units = []terragrunt.Unit{tgUnit(cache)} }},
+		{"another level", config.VerbApply, func(s *engine.Spec) { s.Policy.Level = config.LevelAllow }},
+		{"plans that never last", config.VerbApply, func(s *engine.Spec) { s.Policy.Expiry = 0 }},
+		{"another level for a plan's offer", config.VerbPlan, func(s *engine.Spec) { s.Apply.Level = config.LevelAllow }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+				w := newWorld(t, tt.verb, []terragrunt.Unit{tgUnit(database)})
 				tt.shape(&w.spec)
 
 				err := <-w.start()

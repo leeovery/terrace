@@ -118,16 +118,18 @@ func (l *life) readPlans(r *round, o terragrunt.Outcome) error {
 // weigh settles what round r does with its plans: which units wait, which
 // apply, the approval that needs (5.1), when its plan expires (2.4.3), and
 // how many rounds the run now has (4.5.7). A destroy is one round, which
-// Terragrunt orders (decision 49).
+// Terragrunt orders (decision 49). A plan whose offer the apply's tiers
+// refuse applies nothing.
 func (l *life) weigh(r *round, results map[unit.Path]terragrunt.Result) {
 	if l.st.Verb != config.VerbDestroy {
 		r.waits, r.mocked = waitsOf(r.units, r.facts, results, l.inRun)
 	}
+	offerRefused := l.st.Verb == config.VerbPlan && l.spec.Apply.Level == ""
 	for _, u := range r.units {
 		f, planned := r.facts[u.Path]
 		_, waits := r.waits[u.Path]
 		_, mocked := r.mocked[u.Path]
-		if planned && f.HasChanges() && !waits && !mocked {
+		if planned && f.HasChanges() && !waits && !mocked && !offerRefused {
 			r.applies = append(r.applies, u)
 		}
 	}

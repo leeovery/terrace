@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -272,7 +273,21 @@ type Result struct {
 	// Mocks are what kept a unit not reached from applying in any round:
 	// the mock outputs from outside the run its plan read.
 	Mocks *Mocks `json:"mocks,omitempty"`
+	// Mismatch is the account guard holding a unit not reached back from
+	// its apply (2.5.3).
+	Mismatch *AccountMismatch `json:"account_mismatch,omitempty"`
 	Failure
+}
+
+// AccountMismatch is the account guard refusing a unit's apply: the
+// credentials the apply runs with reach another account than the unit's
+// guard file names (2.5.3).
+type AccountMismatch struct {
+	Expected account.ID `json:"expected"`
+	Found    account.ID `json:"found"`
+	// Profile is the profile the apply runs with, empty where it runs with
+	// the environment's own credentials (6.1.3).
+	Profile config.ProfileName `json:"profile,omitempty"`
 }
 
 // Question is one of a run's questions: the round it asks in, and its place

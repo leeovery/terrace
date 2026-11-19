@@ -19,7 +19,7 @@ import (
 // login to work (4.4.7).
 func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 	if r.need == seam.NeedNone && !l.offers(r) {
-		return l.startApply(ctx, r.n)
+		return l.startApply(ctx, r)
 	}
 	st, err := l.record(ctx, seam.ApprovalWaiting{Round: r.n, Needs: r.need, ExpiresAt: r.expiresAt})
 	if err != nil {
@@ -31,7 +31,7 @@ func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 	if end, err := l.holdForLogin(ctx, st.Question); end != "" || err != nil {
 		return end, err
 	}
-	return l.startApply(ctx, r.n)
+	return l.startApply(ctx, r)
 }
 
 // offers reports whether round r is a plan's offer: its first round, whose
@@ -56,7 +56,7 @@ func (l *life) approved(r *round) func(context.Context, record.RunState) (bool, 
 // or its plan expires. Credentials the environment has, where the tier
 // names no profile, have no login to check or command to give.
 func (l *life) holdForLogin(ctx context.Context, q seam.Question) (seam.State, error) {
-	profile := l.applyPolicy().Profiles[config.PhaseApply]
+	profile := l.applyProfile()
 	if profile == "" {
 		return "", nil
 	}

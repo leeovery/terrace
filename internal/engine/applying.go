@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 
-	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/plan"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -14,14 +13,15 @@ import (
 // question, in a tier that allows the verb: Terragrunt plans as it applies
 // (4.3.3).
 func (l *life) applyFree(ctx context.Context) (seam.State, error) {
-	if end, err := l.startApply(ctx, 1); end != "" || err != nil {
-		return end, err
-	}
 	dir, err := l.run.RoundDir(1)
 	if err != nil {
 		return "", err
 	}
-	return l.applyRound(ctx, &round{n: 1, units: l.spec.Units, dir: dir, applies: l.spec.Units}, toldChanges{})
+	r := &round{n: 1, units: l.spec.Units, dir: dir, applies: l.spec.Units}
+	if end, err := l.startApply(ctx, r); end != "" || err != nil {
+		return end, err
+	}
+	return l.applyRound(ctx, r, toldChanges{})
 }
 
 // applyRound applies round r: exactly its saved plans, from the folder its
@@ -33,7 +33,7 @@ func (l *life) applyFree(ctx context.Context) (seam.State, error) {
 func (l *life) applyRound(ctx context.Context, r *round, planned changes) (seam.State, error) {
 	started := l.e.now()
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
-	c := call{phase: seam.PhaseApply, round: r.n, units: r.applies, dir: r.dir, profile: l.applyPolicy().Profiles[config.PhaseApply]}
+	c := call{phase: seam.PhaseApply, round: r.n, units: r.applies, dir: r.dir, profile: l.applyProfile()}
 	ran, err := l.terragrunt(ctx, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
 		in.RunInput = ri
 		return l.e.Terragrunt.Apply(ctx, in)
@@ -278,12 +278,17 @@ func (toldChanges) failed(u unit.Path, tofu *tofuLines) (int, int, seam.Failure)
 	return applied, max(tofu.planned[u], applied), seam.Failure{}
 }
 
-// startApply begins round n's apply (4.4.7): an asked round applies
-// nothing before it.
-func (l *life) startApply(ctx context.Context, n int) (seam.State, error) {
-	if _, err := l.record(ctx, seam.ApplyStarted{Round: n}); err != nil {
+// startApply begins round r's apply, which every round's apply records
+// before anything applies (4.4.7), once the account guard lets it (2.5.3),
+// and records the credentials it applies with (6.1.3).
+func (l *life) startApply(ctx context.Context, r *round) (seam.State, error) {
+	if err := l.ensureAccounts(ctx, r); err != nil {
+		return "", err
+	}
+	if _, err := l.record(ctx, seam.ApplyStarted{Round: r.n}); err != nil {
 		return interrupted(err)
 	}
 	l.begun = true
+	l.keep(l.recordPhase())
 	return "", nil
 }

@@ -123,6 +123,32 @@ func TestFactsKeepEachPhasesCredentialsInTheirStoredForm(t *testing.T) {
 	}
 }
 
+// 6.1.3: a phase the start didn't know, as a plan's apply once its offer is
+// taken, joins the run's facts after those it knew, once: a phase they hold
+// already stays as they say.
+func TestAddPhaseAddsAPhaseTheStartDidntKnowOnce(t *testing.T) {
+	s := openStore(t, newClock())
+	plan := record.PhaseFacts{Phase: config.PhasePlan, Profile: "acme-prod-read", Unset: []string{"AWS_PROFILE"}}
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{Phases: []record.PhaseFacts{plan}, Root: "/home/acme/infra"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lease.Close() }()
+	applying := record.PhaseFacts{Phase: config.PhaseApply, Profile: "acme-prod", Unset: []string{"AWS_PROFILE"}}
+
+	if err := run.AddPhase(applying); err != nil {
+		t.Fatalf("AddPhase() error = %v", err)
+	}
+	if err := run.AddPhase(record.PhaseFacts{Phase: config.PhaseApply, Profile: "acme-staging"}); err != nil {
+		t.Fatalf("AddPhase() again error = %v", err)
+	}
+
+	got, err := run.Facts()
+	if want := []record.PhaseFacts{plan, applying}; err != nil || !reflect.DeepEqual(got.Phases, want) || got.Root != "/home/acme/infra" {
+		t.Errorf("Facts() = %+v, %v, want the phases %+v and the root kept", got, err, want)
+	}
+}
+
 // 4.1.2: a refused run gets no code and no record.
 func TestARefusedStartGetsNoCodeAndNoRecord(t *testing.T) {
 	s := openDrawing(t, newClock(), "k7f2")

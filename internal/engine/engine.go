@@ -12,8 +12,11 @@
 // It waits on the record for an answer or a cancel from another process,
 // reading it each tick, which expires the round once its plan lapses by
 // the wall clock, as a Mac's sleep doesn't stop it. Just before an
-// approved round applies, it checks the apply
-// profile's login, and holds the click while it has expired. It applies
+// approved round applies, it checks the apply profile's login, and holds
+// the click while it has expired. Before any round applies, the account
+// guard checks the apply's credentials reach the account each unit
+// expects, and the record gains the credentials the apply runs with where
+// the start didn't know them, as for a plan's offer. It applies
 // exactly the round's saved plans: those that change something, of the
 // units that don't wait. A unit waits for the next round where it was
 // planned against mock outputs of a unit of the run, a unit it depends on
@@ -40,6 +43,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/plan"
@@ -69,6 +73,10 @@ type Engine struct {
 	// nil. It's read in UTC with no monotonic reading, as a Mac's monotonic
 	// clock stops while it sleeps.
 	Now func() time.Time
+	// Environ is the environment Terragrunt's runs start from, as the
+	// Terragrunt client's: the record names the variables a phase's clean
+	// environment removes from it, never their values (6.2.1).
+	Environ []string
 }
 
 // Spec is what a started run's process needs beyond its record's start.
@@ -83,8 +91,15 @@ type Spec struct {
 	Policy config.Policy
 	// Apply is what an apply of the units needs, for a plan: its offer is
 	// approved at the apply's level, and applies with the apply's profile
-	// (4.7.3). Other verbs leave it unset.
+	// (4.7.3). It's the zero Policy where the apply's tiers refuse the
+	// offer: the plan then asks nothing and applies nothing. Other verbs
+	// leave it unset.
 	Apply config.Policy
+	// Accounts are the accounts the units expect, as account.Find gives
+	// them: a unit with no guard file above it has none, nor does any unit
+	// with no account guard (2.5.4). Each round's apply is checked against
+	// them (2.5.3).
+	Accounts map[unit.Path]account.Account
 	// SourceMap maps module sources to local checkouts, for --local.
 	SourceMap map[string]string
 	// Parallelism caps how many units Terragrunt runs at once; 0 leaves its
@@ -159,7 +174,7 @@ func ensureStartable(st record.RunState, spec Spec) error {
 		return fmt.Errorf("a run of %q", st.Verb)
 	case spec.Policy.Level != st.Levels.For(st.Verb):
 		return fmt.Errorf("the spec's level %q for %s isn't the record's", spec.Policy.Level, st.Verb)
-	case st.Verb == config.VerbPlan && spec.Apply.Level != st.Levels.Apply:
+	case st.Verb == config.VerbPlan && spec.Apply.Level != "" && spec.Apply.Level != st.Levels.Apply:
 		return fmt.Errorf("the spec's apply level %q isn't the record's", spec.Apply.Level)
 	case spec.Policy.Expiry <= 0:
 		return errors.New("the spec's plans never last")
