@@ -207,11 +207,12 @@ func (s RunState) takes(e seam.Event) bool {
 // live run, done or failed, but never done while it asks, and once a cancel
 // has landed, which outranks every other end, cancelled, or the record's
 // own close of a run whose process has gone, as goneClose says; on an ended
-// run, its own end, whose close follows it.
+// run, its own end, whose close follows it. Only a failed close says what
+// the run was doing as its process stopped (4.6.6).
 func (s RunState) closes(close seam.RunFinished) bool {
 	end := close.End
 	switch {
-	case s.State == "" || s.Finished != nil:
+	case s.State == "" || s.Finished != nil, close.StoppedWhile != "" && end != seam.StateFailed:
 		return false
 	case s.State.Ended():
 		return end == s.State

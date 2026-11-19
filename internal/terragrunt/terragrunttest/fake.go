@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/runner"
@@ -38,6 +39,9 @@ type Run struct {
 	// Hold, where it's set, keeps the run going once its events are
 	// streamed, until Hold closes or the run's context ends.
 	Hold <-chan struct{}
+	// WindDown is how long a held run takes to exit once its context ends,
+	// as Terragrunt waits before it passes an interrupt on to OpenTofu.
+	WindDown time.Duration
 	// Results are the units' results the run reports, of any status, as
 	// unknown or cancelled for an interrupted run's, their Diagnostic,
 	// MockFrom, MockOutside and Stale read from Events. A unit of the run
@@ -453,9 +457,10 @@ func (r Run) within(units []terragrunt.Unit) error {
 
 // run hands in's OnStart r's ids, streams r's events into in, each text a
 // line of its log, holds where r says, and ends as r does, or signalled
-// where ctx has ended once its events are streamed or it's held, with
-// ctx's error beside r's, as of a log read short. Its results are
-// command's, the units Exclude leaves out of it reported excluded.
+// where ctx has ended once its events are streamed or it's held, winding
+// down first as r says, with ctx's error beside r's, as of a log read
+// short. Its results are command's, the units Exclude leaves out of it
+// reported excluded.
 func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, r Run) (terragrunt.Outcome, error) {
 	if in.OnStart != nil {
 		in.OnStart(r.Started)
@@ -470,6 +475,7 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		select {
 		case <-r.Hold:
 		case <-ctx.Done():
+			time.Sleep(r.WindDown)
 		}
 	}
 	signalled := ctx.Err() != nil

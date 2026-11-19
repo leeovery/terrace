@@ -71,7 +71,7 @@ func (l *life) planRound(ctx, out context.Context, r *round) (seam.State, error)
 		l.keep(ran.err)
 		return seam.StateCancelled, nil
 	case ctx.Err() != nil:
-		return "", errors.Join(ctx.Err(), ran.err)
+		return "", errors.Join(l.stop(ctx), ran.err)
 	case ran.err != nil:
 		return "", fmt.Errorf("plan round %d: %w", r.n, ran.err)
 	case ran.outcome.Signalled:
@@ -238,7 +238,7 @@ func (l *life) writePlanned(ctx context.Context, r *round, res terragrunt.Result
 	if !ok {
 		return fmt.Errorf("%s: %w", res.Unit, errNoSavedPlan)
 	}
-	l.changed = l.changed || f.HasChanges()
+	l.changed, l.plannedChanges[res.Unit] = l.changed || f.HasChanges(), len(f.Changes)
 	ev := seam.UnitPlanned{Unit: res.Unit, Round: r.n, Changes: f.Changes, Duration: duration(res)}
 	if w, ok := r.waits[res.Unit]; ok {
 		ev.Wait = &w
@@ -247,7 +247,7 @@ func (l *life) writePlanned(ctx context.Context, r *round, res terragrunt.Result
 	if m, ok := r.mocked[res.Unit]; ok {
 		ev.Mocks = &m
 		r.flags = append(r.flags, seam.Flag{Level: seam.FlagLevelNote, Kind: seam.FlagKindMocked, Unit: res.Unit, Mocks: &m})
-		l.results = append(l.results, seam.Result{Unit: res.Unit, Outcome: seam.OutcomeNotReached, Round: r.n, Mocks: &m})
+		l.results = append(l.results, seam.Result{Unit: res.Unit, Outcome: seam.OutcomeNotReached, Round: r.n, Planned: len(f.Changes), Mocks: &m})
 	}
 	if !f.HasChanges() && ev.Wait == nil && ev.Mocks == nil {
 		l.unchanged[res.Unit] = true

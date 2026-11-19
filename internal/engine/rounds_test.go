@@ -174,7 +174,7 @@ func TestAStaleUnitInAFailedRoundReadsARoundTheRunCounts(t *testing.T) {
 
 		close := w.finish(done)
 
-		want := seam.Result{Unit: cache, Outcome: seam.OutcomeNotReached, Round: 2, Unreached: seam.StateFailed}
+		want := seam.Result{Unit: cache, Outcome: seam.OutcomeNotReached, Round: 2, Planned: 1, Unreached: seam.StateFailed}
 		if r := resultFor(t, close, cache); !reflect.DeepEqual(r, want) || close.Round != 1 || close.Rounds != 2 {
 			t.Errorf("the close of round %d of %d holds api/cache %+v, want round 1 of 2 holding %+v", close.Round, close.Rounds, r, want)
 		}
@@ -403,7 +403,8 @@ func streamCacheAndETL(t *testing.T) terragrunttest.Run {
 
 // A unit planned against mock outputs of a unit of the run that's mocked
 // itself is mocked too, naming that unit, and never waits for it: the run
-// closes done after one plan, neither applied, nor waiting, nor failed.
+// closes done after one plan, neither applied, nor waiting, nor failed,
+// each counting the change its plan holds.
 func TestAUnitReadingAMockedUnitsMocksIsMockedToo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(etl, stream), tgUnit(stream, outside)})
@@ -417,8 +418,8 @@ func TestAUnitReadingAMockedUnitsMocksIsMockedToo(t *testing.T) {
 
 		want := map[unit.Path]seam.Mocks{etl: {Units: []unit.Path{stream}}, stream: {Units: []unit.Path{outside}}}
 		for u, mocks := range want {
-			if r := resultFor(t, close, u); r.Outcome != seam.OutcomeNotReached || r.Unreached != "" || !reflect.DeepEqual(r.Mocks, &mocks) {
-				t.Errorf("%s's result = %+v, want not reached for its mocks %+v", u, r, mocks)
+			if r := resultFor(t, close, u); r.Outcome != seam.OutcomeNotReached || r.Unreached != "" || r.Planned != 1 || !reflect.DeepEqual(r.Mocks, &mocks) {
+				t.Errorf("%s's result = %+v, want not reached for its mocks %+v, its plan's change counted", u, r, mocks)
 			}
 		}
 		if close.End != seam.StateDone || len(w.tg.Planned()) != 1 || len(w.tg.Applied()) != 0 {

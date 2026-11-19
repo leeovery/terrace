@@ -234,7 +234,8 @@ func TestAFailedUnitWithNoWordsOfItsOwnTakesTheRunsWords(t *testing.T) {
 // apply, and what it changes stands as it was. One unknown may have
 // applied what no line says, its log whole or read short: it counts what
 // OpenTofu's own lines say applied, and never claims a change didn't, or
-// a resource stands. A log read short is Run's error beside the close.
+// a resource stands. A log read short is Run's error beside the close, and
+// the cancel's interrupt never is.
 func TestACancelledOrUnknownUnitSaysWhatOfItsPlanApplied(t *testing.T) {
 	short := fmt.Errorf("read the log: %w", runner.ErrFollowFailed)
 	created := tofuSaid(database, "apply", "aws_db_parameter_group.main: Creation complete after 2s [id=acme-prod]")
@@ -276,8 +277,8 @@ func TestACancelledOrUnknownUnitSaysWhatOfItsPlanApplied(t *testing.T) {
 				cancelRun(t, w)
 				err := <-done
 
-				if errors.Is(err, runner.ErrFollowFailed) != (tt.err != nil) {
-					t.Errorf("Run() error = %v, want the log read short only where it was", err)
+				if errors.Is(err, runner.ErrFollowFailed) != (tt.err != nil) || errors.Is(err, context.Canceled) {
+					t.Errorf("Run() error = %v, want the log read short only where it was, never the context's", err)
 				}
 				st := w.state()
 				if st.Finished == nil || st.Finished.End != seam.StateCancelled {
@@ -298,6 +299,59 @@ func TestACancelledOrUnknownUnitSaysWhatOfItsPlanApplied(t *testing.T) {
 						t.Errorf("%s's result = %+v, want %s, %d of %d applied, not applied %v, standing %v",
 							u, r, wanted.outcome, wanted.applied, wanted.planned, wanted.notApplied, wanted.standing)
 					}
+				}
+			})
+		})
+	}
+}
+
+// 4.6.4, decision 56: a failed unit says what of its plan applied, as
+// OpenTofu's own lines say: with its log whole, what didn't apply and what
+// stands as it was; with its log read short, the lines that would say so
+// may be the ones missing, so it counts what applied and claims nothing
+// didn't, or stands.
+func TestAFailedUnitOfALogReadShortClaimsNothingStands(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		// notApplied and standing are what api/database's failure claims.
+		notApplied, standing []string
+	}{
+		{"its log whole", errExit, []string{"change aws_db_instance.main"}, []string{"aws_db_instance.main"}},
+		{"its log read short", errors.Join(errExit, fmt.Errorf("read the log: %w", runner.ErrFollowFailed)), nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Plans:   plans{database: planJSON(t, []resourceChange{add("aws_db_parameter_group.main"), modify("aws_db_instance.main")})},
+					Results: succeeded(database),
+				})
+				w.tg.QueueApply(terragrunttest.Run{
+					Events:  []terragrunt.Event{tofuSaid(database, "apply", "aws_db_parameter_group.main: Creation complete after 2s [id=acme-prod]")},
+					Results: []terragrunt.Result{{Unit: database, Status: terragrunt.StatusFailed}},
+					Err:     tt.err,
+				})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+				err := <-done
+
+				if short := errors.Is(tt.err, runner.ErrFollowFailed); errors.Is(err, terragrunt.ErrLogReadShort) != short {
+					t.Errorf("Run() error = %v, want the log read short only where it was", err)
+				}
+				st := w.state()
+				if st.Finished == nil || st.Finished.End != seam.StateFailed {
+					t.Fatalf("the run is %s, closed %+v, want closed failed", st.State, st.Finished)
+				}
+				r := resultFor(t, *st.Finished, database)
+				if r.Outcome != seam.OutcomeFailed || r.Applied != 1 || r.Planned != 2 ||
+					!slices.Equal(changeKeys(r.NotApplied), tt.notApplied) || !slices.Equal(r.Standing, tt.standing) {
+					t.Errorf("api/database's result = %+v, want failed, 1 of 2 applied, not applied %v, standing %v", r, tt.notApplied, tt.standing)
+				}
+				if f := events[seam.UnitFailed](w); len(f) != 1 || !slices.Equal(changeKeys(f[0].NotApplied), tt.notApplied) || !slices.Equal(f[0].Standing, tt.standing) {
+					t.Errorf("the units failed = %+v, want api/database's, claiming as its result does", f)
 				}
 			})
 		})

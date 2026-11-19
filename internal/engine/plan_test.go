@@ -303,7 +303,7 @@ func TestAnOfferClickedAwaitingTheDeleteSignInIsAnApply(t *testing.T) {
 				if finished.End != tt.want || !slices.Equal(kinds, tt.next) || !slices.Contains(finished.Next, again) {
 					t.Errorf("the close = %s, next %+v, want %s, next %v, the apply again", finished.End, finished.Next, tt.want, tt.next)
 				}
-				want := seam.Result{Unit: database, Outcome: seam.OutcomeNotReached, Round: 1, Unreached: tt.want}
+				want := seam.Result{Unit: database, Outcome: seam.OutcomeNotReached, Round: 1, Planned: 1, Unreached: tt.want}
 				if r := resultFor(t, finished, database); !reflect.DeepEqual(r, want) {
 					t.Errorf("api/database's result = %+v, want %+v", r, want)
 				}
