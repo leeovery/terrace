@@ -1088,20 +1088,29 @@ func TestApplyWhoseHookPanicsReadsTheUnitFailed(t *testing.T) {
 
 // A hook that fails by itself as the run is interrupted, its after hook
 // run on the error stopped by the interrupt, failed: Terragrunt logs the
-// failure first, and the cancel of the after hook follows from it.
+// failure first, and the cancel of the after hook follows from it. The
+// hook says it's running before the interrupt, and fails only once
+// Terragrunt has the interrupt, so the interrupt always lands while it
+// runs.
 func TestApplyInterruptedAsAHookFailsReadsTheUnitFailed(t *testing.T) {
 	d := newDemo(t, "fresh")
-	hooks := "terraform {\n  before_hook \"pre\" {\n    commands = [\"apply\"]\n    execute  = [\"sh\", \"-c\", \"sleep 3; echo 'policy check failed' >&2; exit 1\"]\n  }\n" +
+	release := filepath.Join(d.world, "release")
+	pre := "echo 'the pre hook is running'; while [ ! -e '" + release + "' ]; do sleep 0.01; done; echo 'policy check failed' >&2; exit 1"
+	hooks := "terraform {\n  before_hook \"pre\" {\n    commands = [\"apply\"]\n    execute  = [\"sh\", \"-c\", \"" + pre + "\"]\n  }\n" +
 		"  after_hook \"post\" {\n    commands     = [\"apply\"]\n    execute      = [\"sh\", \"-c\", \"true\"]\n    run_on_error = true\n  }\n}\n"
 	writeScratch(t, d, map[string]string{"app": hooks, "after": dependencyOn("app")})
 	c := d.client()
 	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	app := mustPath(t, "scratch/app")
 	interrupt := func(e terragrunt.Event) {
-		if e.Unit == app && strings.Contains(e.Text, "Executing hook: pre") {
+		switch {
+		case strings.Contains(e.Text, "the pre hook is running"):
 			cancel()
+		case strings.Contains(e.Text, "Interrupt signal received"):
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Error(err)
+			}
 		}
 	}
 
