@@ -155,6 +155,32 @@ func TestAStalePlanIsPlannedAgainInTheNextRound(t *testing.T) {
 	})
 }
 
+// 4.5.7: a unit OpenTofu refused as stale, in a round that fails, reads not
+// reached in the next round, which the run's rounds count.
+func TestAStaleUnitInAFailedRoundReadsARoundTheRunCounts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")}), cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")})},
+			Results: succeeded(database, cache),
+		})
+		w.tg.QueueApply(terragrunttest.Run{
+			Events:  []terragrunt.Event{tofuErr(cache, "apply", "Error: Saved plan is stale")},
+			Results: []terragrunt.Result{{Unit: database, Status: terragrunt.StatusFailed}, {Unit: cache, Status: terragrunt.StatusFailed}},
+		})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+
+		close := w.finish(done)
+
+		want := seam.Result{Unit: cache, Outcome: seam.OutcomeNotReached, Round: 2, Unreached: seam.StateFailed}
+		if r := resultFor(t, close, cache); !reflect.DeepEqual(r, want) || close.Round != 1 || close.Rounds != 2 {
+			t.Errorf("the close of round %d of %d holds api/cache %+v, want round 1 of 2 holding %+v", close.Round, close.Rounds, r, want)
+		}
+	})
+}
+
 // A round that would plan again with nothing applied since ends the run:
 // data/etl read data/stream's mocks, and data/stream has nothing to apply,
 // so no round can clear them.
@@ -251,6 +277,40 @@ func TestAUnitMockedFromOutsideTheRunNeverAppliesNorWaits(t *testing.T) {
 				if close.End != seam.StateDone || len(w.tg.Planned()) != 1 || events[seam.RoundFinished](w)[0].Waiting != nil {
 					t.Errorf("the close = %s after %d plans, want done after one, with nothing waiting", close.End, len(w.tg.Planned()))
 				}
+			})
+		})
+	}
+}
+
+// A unit planned against mock outputs of a unit of the run that Terragrunt
+// left out, by its exclude block or its errors block, is mocked, as no
+// round can make them real, and never waits for it: the run closes done
+// after one plan, the rest applied.
+func TestAUnitReadingMocksOfAUnitLeftOutIsMocked(t *testing.T) {
+	for _, status := range []terragrunt.Status{terragrunt.StatusExcluded, terragrunt.StatusErrorIgnored} {
+		t.Run(string(status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream), tgUnit(cache)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Events:  []terragrunt.Event{mockRead(etl, stream)},
+					Plans:   plans{etl: planJSON(t, []resourceChange{add("aws_glue_job.etl")}), cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")})},
+					Results: []terragrunt.Result{{Unit: stream, Status: status}, {Unit: etl, Status: terragrunt.StatusSucceeded}, {Unit: cache, Status: terragrunt.StatusSucceeded}},
+				})
+				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(cache)})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+
+				close := w.finish(done)
+
+				mocks := seam.Mocks{Units: []unit.Path{stream}}
+				if r := resultFor(t, close, etl); r.Outcome != seam.OutcomeNotReached || !reflect.DeepEqual(r.Mocks, &mocks) {
+					t.Errorf("data/etl's result = %+v, want not reached for its mocks %+v", r, mocks)
+				}
+				if close.End != seam.StateDone || len(w.tg.Planned()) != 1 || events[seam.RoundFinished](w)[0].Waiting != nil {
+					t.Errorf("the close = %s after %d plans, want done after one, with nothing waiting", close.End, len(w.tg.Planned()))
+				}
+				eachUnitOnce(t, close, stream, etl, cache)
 			})
 		})
 	}

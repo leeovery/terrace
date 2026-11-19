@@ -7,8 +7,8 @@ import (
 )
 
 // A profile's name is valid where an AWS config could name it, whatever
-// else it holds; only the empty, the edged with spaces and the braced
-// aren't.
+// else it holds; only the empty, the edged with spaces, the braced and
+// those holding a control character aren't.
 func TestAProfileNameIsValidWhereAnAWSConfigCouldNameIt(t *testing.T) {
 	tests := []struct {
 		name config.ProfileName
@@ -24,6 +24,10 @@ func TestAProfileNameIsValidWhereAnAWSConfigCouldNameIt(t *testing.T) {
 		{"acme-prod\n", false},
 		{"acme-{prod}", false},
 		{"{account}", false},
+		{"acme\nprod", false},
+		{"acme\tprod", false},
+		{"acme\x1b[31mprod", false},
+		{"acme\u0085prod", false},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.name), func(t *testing.T) {

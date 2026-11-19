@@ -227,7 +227,8 @@ func (a aftermath) err() error { return errors.Join(a...) }
 
 // settle brings the run up to date at now before anything else is recorded
 // on it, whoever looks first: a run whose process has gone is closed as
-// failed (4.6.6), and a round past its plan's expiry has expired (4.4.4).
+// failed (4.6.6), or cancelled where a cancel had landed, and a round past
+// its plan's expiry has expired (4.4.4).
 func (t *tx) settle(after *aftermath, now time.Time) error {
 	if err := after.take(t.closeIfDead(now)); err != nil {
 		return err
@@ -245,8 +246,9 @@ func (t *tx) expire(after *aftermath, now time.Time) error {
 	return after.take(err)
 }
 
-// closeIfDead closes the live run as failed where its process has gone. A
-// lease that can't be probed is taken as held, so nothing is closed.
+// closeIfDead closes the live run as failed where its process has gone, or
+// as cancelled where a cancel had landed, which outranks it. A lease that
+// can't be probed is taken as held, so nothing is closed.
 func (t *tx) closeIfDead(now time.Time) error {
 	st := t.v.st
 	if !st.Live() {
@@ -255,8 +257,12 @@ func (t *tx) closeIfDead(now time.Time) error {
 	if gone, _ := t.run.gone(st); !gone {
 		return nil
 	}
+	end := seam.StateFailed
+	if st.Cancel != nil {
+		end = seam.StateCancelled
+	}
 	_, err := t.record(seam.RunFinished{
-		End:          seam.StateFailed,
+		End:          end,
 		Round:        st.Round,
 		Rounds:       st.Rounds,
 		Duration:     min(max(now.Sub(st.StartedAt), 0), seam.MaxDuration),

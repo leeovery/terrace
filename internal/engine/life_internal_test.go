@@ -42,32 +42,48 @@ func TestCloseTakesTheEndTheRecordGaveTheRun(t *testing.T) {
 	})
 }
 
-// A close recorded as the run ends elsewhere, as by a person's no landing
-// after the close read the record, takes the end the record came to; one
-// another process wrote already stands, and gives no error.
+// A close recorded as the run ends elsewhere, as by a person's no or
+// cancel landing after the close read the record, takes the end the record
+// came to, a cancel outranking the close's own; one another process wrote
+// already stands, and gives no error.
 func TestARecordedCloseTakesTheEndAnotherProcessGaveTheRun(t *testing.T) {
+	closed := func(t *testing.T) *record.Run {
+		t.Helper()
+		run := rejectedRun(t)
+		if _, _, err := run.Append(t.Context(), seam.RunFinished{End: seam.StateRejected}); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	cancelled := func(t *testing.T) *record.Run {
+		t.Helper()
+		run := startedRun(t)
+		if _, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
 	tests := []struct {
-		name   string
-		closed bool
+		name  string
+		run   func(*testing.T) *record.Run
+		close seam.State
+		want  seam.State
 	}{
-		{"ended by a person's no", false},
-		{"closed already", true},
+		{"ended by a person's no", rejectedRun, seam.StateFailed, seam.StateRejected},
+		{"closed already", closed, seam.StateFailed, seam.StateRejected},
+		{"cancelled, closing done", cancelled, seam.StateDone, seam.StateCancelled},
+		{"cancelled, closing failed", cancelled, seam.StateFailed, seam.StateCancelled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				run := rejectedRun(t)
-				if tt.closed {
-					if _, _, err := run.Append(t.Context(), seam.RunFinished{End: seam.StateRejected}); err != nil {
-						t.Fatal(err)
-					}
-				}
+				run := tt.run(t)
 				l := &life{run: run, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
 
-				err := l.recordClose(t.Context(), seam.StateFailed)
+				err := l.recordClose(t.Context(), tt.close)
 
-				if st, _ := run.State(t.Context()); err != nil || st.Finished == nil || st.Finished.End != seam.StateRejected {
-					t.Errorf("recordClose() = %v, the run's close %+v, want it closed rejected, no error", err, st.Finished)
+				if st, _ := run.State(t.Context()); err != nil || st.Finished == nil || st.Finished.End != tt.want {
+					t.Errorf("recordClose(%s) = %v, the run's close %+v, want it closed %s, no error", tt.close, err, st.Finished, tt.want)
 				}
 			})
 		})
@@ -84,16 +100,10 @@ func TestAStoppingRunsCloseOutlivesItsContext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l := &life{run: run, st: st, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}, stopping: true}
+		l := &life{run: run, st: st, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}, stopBy: time.Now().Add(stopGrace)}
 		ctx, stop := context.WithCancel(t.Context())
 		stop()
-		held, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_RDWR, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
-			t.Fatal(err)
-		}
+		held := holdRecord(t, run)
 		go func() {
 			time.Sleep(time.Second)
 			_ = held.Close() // closing the file lets the lock go
@@ -108,6 +118,55 @@ func TestAStoppingRunsCloseOutlivesItsContext(t *testing.T) {
 			t.Errorf("the run's close = %+v, want failed", st.Finished)
 		}
 	})
+}
+
+// Decision 56: every result Terragrunt reported is the run's whether or not
+// its event could be written, so the close never reads a unit that applied
+// as not reached, and a unit sent on to the next round waits for it, which
+// the run's rounds count; the writes' errors come back joined.
+func TestAnApplysEveryResultIsTheRunsThoughItsEventCantBeWritten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startedRun(t)
+		holdRecord(t, run)
+		ctx, stop := context.WithCancel(t.Context())
+		stop()
+		database, cache, stream := at(t, "acme-prod/production/api/database"), at(t, "acme-prod/production/api/cache"), at(t, "acme-prod/production/data/stream")
+		l := &life{run: run, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
+		reported := ran{tofu: newTofuLines(), outcome: terragrunt.Outcome{Results: []terragrunt.Result{
+			{Unit: database, Status: terragrunt.StatusSucceeded},
+			{Unit: cache, Status: terragrunt.StatusFailed},
+			{Unit: stream, Status: terragrunt.StatusFailed, Stale: true},
+		}}}
+		r := &round{n: 1, applies: []terragrunt.Unit{{Path: database}, {Path: cache}, {Path: stream}}}
+
+		_, err := l.finishApply(ctx, r, reported, savedChanges{}, time.Now())
+
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("finishApply() error = %v, want the writes' errors", err)
+		}
+		if len(l.results) != 2 || l.results[0].Outcome != seam.OutcomeApplied || l.results[1].Outcome != seam.OutcomeFailed {
+			t.Errorf("the run's results = %+v, want api/database applied and api/cache failed", l.results)
+		}
+		if len(l.pending) != 1 || l.pending[0].Unit != stream || l.rounds != 2 {
+			t.Errorf("the run waits on %+v in %d rounds, want data/stream waiting for round 2", l.pending, l.rounds)
+		}
+	})
+}
+
+// holdRecord takes run's record's lock, as another terrace process does
+// while it writes, and is the file holding it: closing it lets the lock go,
+// as the test's end does.
+func holdRecord(t *testing.T, run *record.Run) *os.File {
+	t.Helper()
+	held, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	return held
 }
 
 // 4.8.2: a cancel that has landed by the time Terragrunt is to start, which

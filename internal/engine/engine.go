@@ -17,23 +17,24 @@
 // account guard checks the apply's credentials reach the account each unit
 // expects. It applies exactly the round's saved plans: those that change
 // something, of the units that don't wait, and deletes the others as soon
-// as it knows them. Once the apply has run, the record gains the
-// credentials it ran with where the start didn't know them, as for a
+// as it knows them. Before the apply's tools start, the record gains the
+// credentials it runs with where the start didn't know them, as for a
 // plan's offer. A unit waits for the next round where it was planned
 // against mock outputs of a unit of the run, a unit it depends on changes
 // an output or waits itself, or OpenTofu refused its saved plan as stale. A
 // unit planned against mock outputs no round can make real, from outside
-// the run or of a unit so mocked, never applies in it, and never waits. A
-// round with nothing applied since the last plan ends the run rather than
-// planning again.
+// the run, of a unit Terragrunt left out, or of a unit so mocked, never
+// applies in it, and never waits. A round with nothing applied since the
+// last plan ends the run rather than planning again.
 //
 // A destroy that asks plans with -destroy for its summary, then runs
 // Terragrunt's own destroy once approved, in one round. Where the tier
 // allows the verb, an apply or destroy runs with no plan phase and no
 // question. A cancel interrupts Terragrunt alone, through the run's
 // context, and the run closes once it has exited and reported: a cancel
-// outranks every other end. Every unit of the run is in its close: its
-// result, unchanged, or left out by Terragrunt.
+// outranks every other end. Every unit of a run that applied is in its
+// close: its result, unchanged, or left out by Terragrunt. A plan that
+// applied nothing has no results: its summary says what each unit planned.
 //
 // The delete sign-in is M2's: a round that needs it records the click,
 // then waits for a sign-in nothing here gives, until the run is cancelled
@@ -75,6 +76,10 @@ type Logins interface {
 type Engine struct {
 	Terragrunt Terragrunt
 	Logins     Logins
+	// Environ is terrace's own environment, the one the Terragrunt client's
+	// Environ is: the run's record names what an apply's clean environment
+	// removes from it, where the run's start didn't (6.2.1).
+	Environ []string
 	// Now is the wall clock, which expiries are judged by; time.Now where
 	// nil. It's read in UTC with no monotonic reading, as a Mac's monotonic
 	// clock stops while it sleeps.
@@ -131,12 +136,15 @@ const (
 // run has closed: done, failed, cancelled, rejected or expired. The caller
 // holds the run's lease. Where ctx ends, Terragrunt is interrupted as a
 // cancel does, and Run returns ctx's error. Once an apply's Terragrunt has
-// exited, it writes what Terragrunt reported and closes the run failed, on
-// a few seconds of its own, so what applied is kept; elsewhere it leaves
-// the run to the record, which closes it as failed once this process has
-// gone (4.6.6). Its error is also for what kept the run from its close, or
-// what followed an event recorded, and for what the tools wrote that
-// couldn't be read, beside the failed close that records it.
+// exited, it writes what Terragrunt reported and closes the run, within a
+// few seconds of its own, so what applied is kept: done where Terragrunt
+// finished by itself and the run came to its end, failed otherwise, its
+// close saying it stopped while it applied. Elsewhere it leaves the run to
+// the record, which closes it as failed once this process has gone
+// (4.6.6). Its error is also for what kept the run from its close, or what
+// followed an event recorded, and for what the tools wrote that couldn't
+// be read, or the record couldn't keep of them, beside the close that
+// records it.
 func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 	st, err := run.State(ctx)
 	if err != nil {

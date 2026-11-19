@@ -9,6 +9,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -65,10 +66,11 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 	return first
 }
 
-// recordPhase records the credentials the run applied with on its record,
-// where its start didn't know them, as for a plan's offer taken (6.1.3):
-// the profile, and the names of the variables the apply's clean
-// environment removed, as Terragrunt's run says.
-func (l *life) recordPhase(removed []string) error {
-	return l.run.AddPhase(record.PhaseFacts{Phase: config.PhaseApply, Profile: l.applyProfile(), Unset: removed})
+// recordPhase records the credentials the run applies with, profile, on its
+// record, where its start didn't know them, as for a plan's offer taken
+// (6.1.3): the profile, and the names of the variables the apply's clean
+// environment removes, cleaned as the Terragrunt client cleans it (6.2.1).
+func (l *life) recordPhase(profile config.ProfileName) error {
+	removed := terragrunt.CleanEnvironment(l.e.Environ, profile).Removed
+	return l.run.AddPhase(record.PhaseFacts{Phase: config.PhaseApply, Profile: profile, Unset: removed})
 }

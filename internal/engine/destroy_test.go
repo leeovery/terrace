@@ -60,6 +60,30 @@ func TestADestroyThatAsksRunsTerragruntsDestroyFromItsPlan(t *testing.T) {
 	})
 }
 
+// Decision 49, 7.5.2: a destroy keeps the plan JSON of the units it
+// destroys from, for its destroy, and deletes that of the units it doesn't,
+// as soon as it knows them: it holds secrets in plain text.
+func TestADestroyDeletesThePlanJSONOfTheUnitsItDoesntDestroy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbDestroy, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Plans:   plans{database: planJSON(t, []resourceChange{destroy("aws_db_instance.main")}), cache: unchangedPlan(t)},
+			Results: succeeded(database, cache),
+		})
+		done := w.start()
+		settle(time.Second)
+
+		dir := terragrunt.PlanDir(w.tg.Planned()[0].Dir)
+		for u, kept := range map[unit.Path]bool{database: true, cache: false} {
+			if _, err := os.Stat(terragrunt.SavedPlanOf(dir, u).JSON); (err == nil) != kept {
+				t.Errorf("%s's plan JSON at the question: %v, want kept: %t", u, err, kept)
+			}
+		}
+		cancelRun(t, w)
+		w.finish(done)
+	})
+}
+
 // 5.1.3: any destroy needs the click and the sign-in, even one whose plan
 // deletes no resource, as a unit holding only outputs.
 func TestADestroyNeedsTheSignInThoughItDeletesNoResource(t *testing.T) {

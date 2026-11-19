@@ -204,17 +204,17 @@ func (s RunState) takes(e seam.Event) bool {
 }
 
 // closes reports whether a close that says end closes the run, the first
-// close alone: on a live run, done or failed, and cancelled once a cancel
-// has landed, but never done while it asks; on an ended run, its own end,
-// whose close follows it.
+// close alone: on a live run, done or failed, but never done while it asks,
+// and once a cancel has landed, which outranks every other end, cancelled
+// alone; on an ended run, its own end, whose close follows it.
 func (s RunState) closes(end seam.State) bool {
 	switch {
 	case s.State == "" || s.Finished != nil:
 		return false
 	case s.State.Ended():
 		return end == s.State
-	case end == seam.StateCancelled:
-		return s.Cancel != nil
+	case s.Cancel != nil:
+		return end == seam.StateCancelled
 	case end == seam.StateDone:
 		return !s.State.Asking()
 	}

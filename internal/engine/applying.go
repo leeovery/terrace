@@ -30,48 +30,55 @@ func (l *life) applyFree(ctx context.Context) (seam.State, error) {
 // applyRound applies round r: exactly its saved plans, from the folder its
 // summary came from (4.5.1), or for a destroy Terragrunt's own destroy of
 // the units they hold (decision 49), or where r has no plans, its units
-// with no plan phase. Terragrunt orders the units. It writes each unit's
-// result and the round's finish, and is how the run closes after it, or ""
-// where units wait for the next round. Where ctx ends, the run's process is
-// stopping: once Terragrunt has exited, what it reported is still written,
-// on a context of its own (go-concurrency 5), and the error is ctx's.
+// with no plan phase. Terragrunt orders the units. The credentials it
+// applies with are recorded before Terragrunt starts (6.1.3, 6.2.1). It
+// writes each unit's result and the round's finish, and is how the run
+// closes after it, or "" where units wait for the next round. Where ctx
+// ends, the run's process is stopping, as stopApply says.
 func (l *life) applyRound(ctx context.Context, r *round, planned changes) (seam.State, error) {
 	started := l.e.now()
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
 	c := call{phase: seam.PhaseApply, round: r.n, units: r.applies, dir: r.dir, profile: l.applyProfile()}
 	ran, err := l.terragrunt(ctx, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
+		l.keep(l.recordPhase(ri.Profile))
 		in.RunInput = ri
 		return l.e.Terragrunt.Apply(ctx, in)
 	})
 	if err != nil {
 		return "", err
 	}
-	if stopped := ctx.Err(); stopped != nil {
-		l.stopping = true
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
-		defer cancel()
-		_, err := l.finishApply(ctx, r, ran, planned, started)
-		return "", errors.Join(stopped, err)
-	}
-	if !ran.cancelled {
-		l.keep(ran.err)
+	l.keep(ran.err)
+	if ctx.Err() != nil {
+		return l.stopApply(ctx, r, ran, planned, started)
 	}
 	return l.finishApply(ctx, r, ran, planned, started)
 }
 
+// stopApply writes what round r's apply came to as the run's process stops,
+// once Terragrunt has exited, within the grace the stop begins, and is how
+// the run closes: done where the run came to its end, as only a Terragrunt
+// that finished by itself lets it; otherwise failed, its close saying the
+// process stopped as the run applied (4.6.6). Run gives ctx's error.
+func (l *life) stopApply(ctx context.Context, r *round, ran ran, planned changes, started time.Time) (seam.State, error) {
+	l.keep(ctx.Err())
+	ctx, cancel := l.stopContext(ctx)
+	defer cancel()
+	end, err := l.finishApply(ctx, r, ran, planned, started)
+	if err != nil || end != seam.StateDone {
+		end, l.stoppedWhile = seam.StateFailed, l.applyState()
+	}
+	return end, err
+}
+
 // finishApply writes what round r's apply, begun at started, came to, and
 // the round's finish, and is how the run closes after it, or "" where
-// units wait for the next round. The credentials it applied with are
-// recorded once Terragrunt started (6.1.3).
+// units wait for the next round.
 func (l *life) finishApply(ctx context.Context, r *round, ran ran, planned changes, started time.Time) (seam.State, error) {
-	if ran.started {
-		l.keep(l.recordPhase(ran.outcome.Removed))
-	}
 	s, err := l.settle(ctx, r.n, r.applies, ran, planned)
+	end := l.afterApply(r.n, ran, s)
 	if err != nil {
 		return "", err
 	}
-	end := l.afterApply(ran, s)
 	finish := seam.RoundFinished{Round: r.n, Applied: s.applied, Totals: s.totals, Duration: min(l.e.now().Sub(started), seam.MaxDuration)}
 	if end == "" {
 		finish.Waiting = l.pending
@@ -86,16 +93,21 @@ func (l *life) finishApply(ctx context.Context, r *round, ran ran, planned chang
 	return end, nil
 }
 
-// afterApply is how the run closes once a round's apply has settled as s,
+// afterApply is how the run closes once round n's apply has settled as s,
 // or "" where it goes on: failed where a unit failed, which keeps the run
-// from its next round (4.6.3), or where units wait though nothing applied
+// from its next round (4.6.3), where Terragrunt failed or was interrupted,
+// which is never a success, or where units wait though nothing applied
 // since they were planned, which would only plan them again; done where
 // none waits. A cancel that landed outranks them all, as the record says
-// once the round has finished.
-func (l *life) afterApply(ran ran, s settled) seam.State {
+// once the round has finished. The units the apply sends on wait for the
+// next round, which the run's rounds count.
+func (l *life) afterApply(n int, ran ran, s settled) seam.State {
 	l.pending = append(l.pending, s.waits...)
+	if len(s.waits) > 0 {
+		l.rounds = max(l.rounds, n+1)
+	}
 	switch {
-	case s.failed || ran.err != nil:
+	case s.failed || ran.err != nil || ran.outcome.Signalled:
 		return seam.StateFailed
 	case len(l.pending) == 0:
 		return seam.StateDone
@@ -120,18 +132,21 @@ type settled struct {
 }
 
 // settle writes each of units' results of round n's apply, in run order,
-// as Terragrunt's results say: never re-derived (decision 56). A unit
-// Terragrunt didn't run has no result of its own, and fails the round: the
-// close reads it not reached, as the run ends. Where Terragrunt ran none,
-// as where it refused the apply before it started, every unit is held back
-// alike.
+// as Terragrunt's results say: never re-derived (decision 56). Each is the
+// run's whether or not its event could be written, which the error says.
+// A unit Terragrunt didn't run has no result of its own, and fails the
+// round: the close reads it not reached, as the run ends. Where Terragrunt
+// reported none, as where it refused the apply before it started, every
+// unit is held back alike.
 func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran ran, planned changes) (settled, error) {
 	var s settled
 	results := byUnit(ran.outcome.Results)
 	if len(results) == 0 {
+		s.failed = true
 		return s, nil
 	}
 	stale := staleOnes(units, results)
+	var errs []error
 	for _, u := range units {
 		res := results[u.Path]
 		res.Unit = u.Path
@@ -159,11 +174,9 @@ func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran r
 			s.failed = s.failed || res.Status != terragrunt.StatusCancelled && res.Status != terragrunt.StatusErrorIgnored
 			l.results = append(l.results, resultOf(res, n))
 		}
-		if err != nil {
-			return settled{}, err
-		}
+		errs = append(errs, err)
 	}
-	return s, nil
+	return s, errors.Join(errs...)
 }
 
 // staleOnes are why units whose plan can't hold wait: OpenTofu refused

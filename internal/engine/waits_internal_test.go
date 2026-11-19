@@ -122,6 +122,20 @@ func TestWaitsOfFollowTheRules(t *testing.T) {
 			units:   []terragrunt.Unit{{Path: a}, {Path: b, Dependencies: []unit.Path{a}}},
 			planned: map[unit.Path]plan.Unit{a: outputs},
 		},
+		{
+			name:       "mocks of a unit of the run its exclude block left out",
+			units:      []terragrunt.Unit{{Path: a}, {Path: b, Dependencies: []unit.Path{a}}, {Path: c, Dependencies: []unit.Path{b}}},
+			planned:    map[unit.Path]plan.Unit{b: outputs, c: changes},
+			results:    map[unit.Path]terragrunt.Result{a: {Status: terragrunt.StatusExcluded}, b: {MockFrom: []unit.Path{a}}, c: {MockFrom: []unit.Path{b}}},
+			wantMocked: map[unit.Path]seam.Mocks{b: {Units: []unit.Path{a}}, c: {Units: []unit.Path{b}}},
+		},
+		{
+			name:       "mocks of a unit of the run whose error was ignored",
+			units:      []terragrunt.Unit{{Path: a}, {Path: b, Dependencies: []unit.Path{a}}},
+			planned:    map[unit.Path]plan.Unit{b: changes},
+			results:    map[unit.Path]terragrunt.Result{a: {Status: terragrunt.StatusErrorIgnored}, b: {MockFrom: []unit.Path{a}}},
+			wantMocked: map[unit.Path]seam.Mocks{b: {Units: []unit.Path{a}}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

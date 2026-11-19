@@ -14,7 +14,8 @@ import (
 // never apply in it. Terragrunt's log says which units read mock outputs,
 // and its dependency list which units each depends on; terrace orders
 // nothing. A unit waits where:
-//   - it read mock outputs of a unit of the run that isn't mocked (4.3.5);
+//   - it read mock outputs of a unit of the run that isn't mocked or left
+//     out (4.3.5);
 //   - a unit it depends on, planned in the round, changes an output and
 //     applies in it, whichever outputs the unit reads (4.3.6, 4.3.7);
 //   - a unit it depends on waits (4.3.8).
@@ -53,13 +54,16 @@ func waitsOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results m
 
 // mockedOf are the planned units whose plans read mock outputs no round of
 // the run can make real, so never apply in it: those of a unit the run
-// doesn't take or a folder outside the root, and those of a unit of the run
-// that's mocked itself, each named, until no more join.
+// doesn't take or a folder outside the root, those of a unit of the run
+// Terragrunt left out of the round, by its exclude block or its errors
+// block, and those of a unit of the run that's mocked itself, each named,
+// until no more join.
 func mockedOf(units []terragrunt.Unit, planned map[unit.Path]plan.Unit, results map[unit.Path]terragrunt.Result, inRun func(unit.Path) bool) map[unit.Path]seam.Mocks {
 	mocked := map[unit.Path]seam.Mocks{}
 	never := func(p unit.Path) bool {
 		_, isMocked := mocked[p]
-		return !inRun(p) || isMocked
+		leftOut := results[p].Status == terragrunt.StatusExcluded || results[p].Status == terragrunt.StatusErrorIgnored
+		return !inRun(p) || leftOut || isMocked
 	}
 	for joined := true; joined; {
 		joined = false

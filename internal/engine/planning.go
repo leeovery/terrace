@@ -45,8 +45,11 @@ type round struct {
 // planRound plans r's units with their plans saved in the round's folder
 // (4.3.1), and writes each unit's plan and the round's summary, and is how
 // the run closes after it, or "" where it goes on: cancelled where a cancel
-// landed, failed where a unit's plan failed. Its plans are as old as its
-// start, which their expiry runs from.
+// landed, failed where a unit's plan failed, or where Terragrunt was
+// interrupted for its process group, as the record's error kept says.
+// Where ctx has ended, the run's process is stopping, and the round goes
+// no further: no summary, no question. Its plans are as old as its start,
+// which their expiry runs from.
 func (l *life) planRound(ctx context.Context, r *round) (seam.State, error) {
 	dir, err := l.run.RoundDir(r.n)
 	if err != nil {
@@ -64,8 +67,12 @@ func (l *life) planRound(ctx context.Context, r *round) (seam.State, error) {
 		return "", err
 	case ran.cancelled:
 		return seam.StateCancelled, nil
+	case ctx.Err() != nil:
+		return "", ctx.Err()
 	case ran.err != nil:
 		return "", fmt.Errorf("plan round %d: %w", r.n, ran.err)
+	case ran.outcome.Signalled:
+		return seam.StateFailed, nil
 	}
 	r.planDir = ran.outcome.PlanDir
 	results := byUnit(ran.outcome.Results)
