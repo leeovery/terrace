@@ -1173,3 +1173,65 @@ Ignoring the signal doesn't help: Go programs die of it on a broken stdout whate
 - Terragrunt's log cuts a tool's stdout into 32 KiB messages and writes a character split at a cut as U+FFFD. So a unit whose outputs carry a non-ASCII character at a cut reads as unreadable, never as a wrong value. Re-reading such a unit alone, with its stdout forwarded raw, would be lossless, and waits for a need.
 - Where one account's needs interleave by glob, the profiles refusal of `output` can give a step that is refused again, as a start's refusal can (2.4.5). It fails safe, as a refusal.
 - The plan files go before an event that ends the run is written, so a run never reads closed while they're still on disk. Where that write fails (a full disk, an I/O error), the run reads as before with its plans gone. A later approve then fails, refused as unreviewed, and nothing applies unreviewed.
+
+
+---
+
+## 62. What the hook guards, and how the agent's approve is pinned
+
+**Date:** 2026-11-20 · **Status:** Claude's calls, under Lee's handover of the build. Each follows decisions 20 and 21: the hook stops the agent's mistakes and accidents, and fails closed on what it can't read. The spec lines that hold them are marked "[decision 62; Claude's call]".
+
+**Context.** M3 builds the agent's side: `terrace hook`, `terrace setup`, the guide, and `approve` run by the agent. Two reviewers tried to get past the hook, and found gaps in the spec's own lists as well as in the code.
+
+**Decision.**
+1. **The pin.** Only Claude Code's prompt can lead to an approval.
+   - For `terrace approve <code>` alone, the hook answers "ask" with the run's one-line summary. Its `updatedInput` rewrites the command to name the question the person was shown, as a hidden `--question` flag.
+   - With no terminal, `approve` refuses without that flag.
+   - The hook refuses any line where the agent writes the flag itself, or names `approve` anywhere but alone.
+   - If Claude Code ever dropped `updatedInput`, approve would refuse, approving nothing.
+   - The approval is recorded `by` the user, `via` Claude Code's prompt.
+2. **What the hook refuses** gains, beyond 5.6.3's first list:
+   - `refresh` and `test`;
+   - `init` with `-migrate-state` or `-force-copy`;
+   - `workspace delete`;
+   - Terragrunt's `backend delete`, `migrate` and `bootstrap`, and its older `apply-all` and `destroy-all`.
+
+   Each writes state or real infrastructure.
+3. **How the hook reads a line.**
+   - **The parser:** it reads the line with a real shell parser (`mvdan.cc/sh`), as bash.
+   - **Command position:** a tool's name counts only in command position, or after a wrapper (`env`, `sudo`, `mise exec`, `xargs`, `find -exec` and the like). So a line that only mentions a tool, such as `grep terraform`, passes.
+   - **Fails closed:** a line it can't read is refused. That includes zsh-only syntax and glob qualifiers, a computed command, and a glob in a command's name.
+   - **Writes:** only a write to a guarded file asks, never a mention of it.
+4. **What `setup` guards** adds `.claude/settings.local.json`, since it can switch hooks off. The settings check refuses settings where either file sets `disableAllHooks`, or gives terrace's hook a timeout.
+5. **The hook's reach.**
+   - **Tools:** it guards Claude Code's Monitor tool as well as Bash, since both run shell commands.
+   - **Its command:** `terrace hook || exit 2`, so a hook that can't run blocks rather than lets a command through.
+
+**Why.** Each closes a way past the gate that a reviewer reproduced, or one the agent could fall into by mistake. Each over-refusal cut was costing the agent a retry in ordinary work.
+
+**Accepted.**
+- **Indirect routes.** The hook can't see into scripts, make targets, interpreters such as `python -c`, git's command-running config, or the person's shell aliases and functions. The guide tells the agent never to apply through them. 5.4.2 already names the hostile agent as out of the gate's reach.
+- **The fail-closed cost.** A repo's committed settings name `terrace hook || exit 2`, so a teammate without terrace on the PATH has every shell command in a Claude Code session blocked until they install it.
+- **Zsh syntax.** A line written in zsh-only syntax is refused as unreadable. The agent rewrites it in plain shell.
+
+
+---
+
+## 63. Setup 2 stays out of v1
+
+**Date:** 2026-11-20 · **Status:** agreed with Lee. Follows decision 47's fallback.
+
+**Context.** Decision 47 brought Setup 2 into v1 on one condition: a spike had to prove that Claude Code's sandbox, with terrace excluded from it, closes the delete sign-in's two gaps (5.5.12):
+- the agent's commands reading the delete credentials from the apply's environment;
+- the agent's commands writing terrace's state folder.
+
+The spike (`spikes/setup2/`) ran real Claude Code sessions.
+- **What the sandbox closes:** the direct routes. The agent's commands couldn't read `~/.aws`, read another process's environment, or write the state folder.
+- **What it can't close:** the indirect route. An excluded `terrace` runs Terragrunt and OpenTofu outside the sandbox, and they run code the agent can write, such as a `run_cmd` in a `terragrunt.hcl`. In the spike, that code read `~/.aws`, wrote the state folder, and took the stand-in delete credentials. So against a deliberately hostile agent both gaps stay open.
+- **What it costs:** Setup 2 also means sandboxing the person's Claude Code sessions, rules that stop the agent editing a project's skills, and `terrace` breaking whenever it isn't alone on its line.
+
+**Decision.** v1 leaves Setup 2 out. terrace never sets up or recommends a sandbox. `docs/credentials.md` states the two gaps plainly as known limits: while a delete applies, a deliberately hostile agent running as the same user could in principle read that apply's credentials or write terrace's run records. terrace guards against mistakes, not a hostile agent (5.4.2).
+
+**Why.** The spike didn't prove the condition decision 47 set. Lee doesn't want his Claude Code sessions sandboxed for a gate that would still leave both gaps open.
+
+**Considered.** Offering Setup 2 in the docs as optional hardening of the direct routes. Left out unless Lee asks for it.

@@ -812,6 +812,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment, which signing out doesn't revoke (5.5.9, 5.5.10); and the agent writing terrace's records, so that a record can't be trusted to say who approved what (5.5.8 already keeps the sign-in's link and code out of them). If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
 
+5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
+
 ### 5.6 The hook
 
 5.6.1 A PreToolUse hook reads, in full, each command the agent runs. [decision 20; docs/design.md §6]
