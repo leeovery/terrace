@@ -1,0 +1,7 @@
+scratch/a
+scratch/broken
+scratch/command
+scratch/planned
+scratch/secret
+scratch/b
+acme-prod/production/api/eu-west-1/database

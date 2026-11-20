@@ -2,8 +2,24 @@
 // line, its environment and its output are known. It checks the tools'
 // versions, discovers a run's units, validates their config, plans them
 // with each unit's plan saved to a file, applies those plans or applies
-// with no plan phase, and reads what Terragrunt reports: its JSON log as
-// events naming their units, and its report as a result per unit.
+// with no plan phase, reads the units' outputs, and reads what Terragrunt
+// reports: its JSON log as events naming their units, and its report as a
+// result per unit.
+//
+// Outputs are one run of output over the units, which Terragrunt orders
+// and leaves units out of as it does any run. -json reaches the tool
+// through TF_CLI_ARGS_output, set by terrace for its own call alone, which
+// the clean environment takes out of the user's: so given, the tool's JSON
+// comes through the log in lines naming its unit, where given among the
+// arguments, Terragrunt passes it through raw, naming none. Terragrunt
+// logs a tool's output in messages of at most 32 KiB, cut anywhere, so a
+// unit's JSON is joined from them as written; a character cut between two
+// comes through as U+FFFD at each side, its bytes gone, so a unit whose
+// output holds one at a cut reads none (ErrCutOutputs). It holds secrets
+// in clear, so it reaches no event, and streams through a file as a plan's
+// output does, where a pipe would splice the log's lines with a hook's
+// writes. Raw output that ends without a newline, as a hook's printf, has
+// the log's next line glued on, which is parted from it where it begins.
 //
 // Terragrunt's version is checked before it runs anything else. find, as
 // it reads the units' dependencies, evaluates their config, which may read
@@ -21,15 +37,16 @@
 // Discovery is Terragrunt's own: its find lists the units, with the
 // checkouts git knows of within the target's reach left out by a negated
 // filter each: linked work trees, the repos git's index records, and the
-// folders git lists untracked or ignored that hold a .git, as a clone of
-// the estate inside itself, each spelled as the disk holds it. git lists
-// a repo untracked however deep in untracked folders, but a folder wholly
-// ignored as one, without looking inside it, so a repo inside such a
-// folder goes unseen. --affected is read from git by --filter-affected's
-// own filter, the changes between the repo's default branch and HEAD, the
-// branch found as Terragrunt finds it. A second find, of the units
-// --affected found, in the work tree, tells those there from those
-// removed on the branch.
+// folders git lists untracked that hold a .git, as a clone of the estate
+// inside itself, each spelled as the disk holds it. git lists a repo
+// untracked however deep in untracked folders, but a folder wholly
+// ignored as one, without looking inside it, so git places each unit find
+// lists inside such a folder, and one in another work tree is left out:
+// no filter names an ignored folder. --affected is read from git by
+// --filter-affected's own filter, the changes between the repo's default
+// branch and HEAD, the branch found as Terragrunt finds it. A second
+// find, of the units --affected found, in the work tree, tells those
+// there from those removed on the branch.
 //
 // Every run starts in the repo's root and names its units with a --filter
 // each, so it runs exactly the units discovery found, and Terragrunt lays
@@ -48,12 +65,13 @@
 // would run one an exclude block leaves out of plans alone, or one whose
 // plan failed.
 //
-// A plan or an apply has Terragrunt write its output to the run's log, a
-// file read as it grows, never a pipe: should terrace die, a pipe would
+// A plan, an apply or a read of outputs has Terragrunt write its output to
+// a log, a file read as it grows, never a pipe: should terrace die, a pipe would
 // end Terragrunt at its next line, and OpenTofu, whose output goes through
 // Terragrunt, at its own, mid-apply, its state's lock held. A file never
 // loses its reader, so both run on whatever happens to terrace. The checks
-// before a run, which change nothing, read Terragrunt through pipes.
+// before a run, which print no unit's output, read Terragrunt through
+// pipes.
 //
 // A run's reading of its units follows how it ended. One that ended
 // cleanly, Terragrunt exiting by itself with a report and nothing left
@@ -110,7 +128,7 @@
 //
 // A run's environment is terrace's own, cleaned (spec 6.2):
 //   - where the tier names a profile, the stray credential variables
-//     (cloud.IsStrayCredentialVariable) go and AWS_PROFILE names it; where
+//     (childenv.IsStrayCredentialVariable) go and AWS_PROFILE names it; where
 //     it names none, the AWS ones are the run's credentials and stay
 //   - Terragrunt's variables, TG_ and TERRAGRUNT_, pass only where
 //     passedTerragrunt names them, whether or not the tier names a profile
@@ -184,14 +202,15 @@ type Runner interface {
 	StreamFile(ctx context.Context, cmd runner.Command, out runner.FileOutput) (runner.Ending, error)
 }
 
-// Git asks git about a repo, as git.Client does: the checkouts it holds,
-// its work trees, the other repos its index records and the folders it
-// doesn't track, by their absolute paths, and its default branch.
+// Git asks git about a repo, as git.Client does: its work trees, the other
+// repos its index records, and the folders it doesn't track or ignores,
+// by their absolute paths, and the top of the work tree a folder is in.
 type Git interface {
 	WorkTrees(ctx context.Context, dir string) ([]string, error)
 	Gitlinks(ctx context.Context, dir string) ([]string, error)
 	UntrackedFolders(ctx context.Context, dir string) ([]string, error)
-	DefaultBranch(ctx context.Context, dir string) (string, error)
+	IgnoredFolders(ctx context.Context, dir string) ([]string, error)
+	TopLevel(ctx context.Context, dir string) (string, error)
 }
 
 // Client runs Terragrunt through Runner.
@@ -200,8 +219,8 @@ type Client struct {
 	// Environ is terrace's own environment, as os.Environ gives it, which
 	// each run's environment is cleaned from.
 	Environ []string
-	// Git names the checkouts below a repo's root that discovery leaves
-	// out, and the branch --affected compares the current one with.
+	// Git names the checkouts nested in a repo, whose units discovery
+	// leaves out.
 	Git Git
 }
 

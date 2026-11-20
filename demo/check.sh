@@ -40,7 +40,7 @@
 #   determinism    worlds built at two paths make the commits and stage the
 #                  tree whose hashes this file holds
 #   lint           shellcheck passes the scripts, and OpenTofu and Terragrunt
-#                  find the estate and the change formatted
+#                  find the estate, the change and the catalog formatted
 #
 # The checks build worlds without terrace, at DEMO_WORLD where it's set, and
 # otherwise in folders of their own under /tmp, removed after. They read plan
@@ -55,8 +55,8 @@ set -euo pipefail
 
 # The applied world's HEAD, and the tree its index stages. A change to
 # demo/estate/ or demo/change/ changes them: check them again.
-expected_head=96709b0e0c4d52da0f15ac7030ce5b1a3e12fd29
-expected_tree=b777720a60546f3f350057ff070590566d1db8fa
+expected_head=d100b7040c12fc6e3c0faad883774b5b28336be5
+expected_tree=68f1f91e51e88cfdfb5a1b793b521e814416f279
 
 all_checks="fresh applied output-change hold cancel slow failure guard env copy determinism lint"
 
@@ -514,8 +514,8 @@ check_determinism() {
 }
 
 # The gates the demo's files pass before a merge: shellcheck on the
-# scripts, and the estate and the change as OpenTofu and Terragrunt format
-# them. The tools are mise.toml's.
+# scripts, and the estate, the change and the catalog as OpenTofu and
+# Terragrunt format them. The tools are mise.toml's.
 check_lint() {
 	local root tool path shellcheck tofu terragrunt part
 	root="$(dirname -- "$here")"
@@ -524,8 +524,8 @@ check_lint() {
 		printf -v "$tool" '%s' "$path"
 	done
 	(cd -- "$root" && "$shellcheck" -x demo/*.sh demo/world-exec demo/estate/.demo/hold) || fail "lint: shellcheck failed"
-	"$tofu" fmt -check -recursive "$here/estate" "$here/change" || fail "lint: tofu fmt would change the files above"
-	for part in estate change; do
+	"$tofu" fmt -check -recursive "$here/estate" "$here/change" "$here/catalog" || fail "lint: tofu fmt would change the files above"
+	for part in estate change catalog; do
 		"$terragrunt" hcl fmt --check --working-dir "$here/$part" || fail "lint: terragrunt hcl fmt would change $part"
 	done
 }

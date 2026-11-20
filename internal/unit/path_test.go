@@ -5,8 +5,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/testguard"
 	"github.com/leeovery/terrace/internal/unit"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 func TestParsePathCleans(t *testing.T) {
 	tests := []struct {
@@ -87,5 +90,28 @@ func TestPathNamesAndParent(t *testing.T) {
 func TestJoinRefusesClimbingOut(t *testing.T) {
 	if got, err := unit.Root().Join("../x"); !errors.Is(err, unit.ErrInvalidPath) {
 		t.Errorf("Root().Join(%q) = %q, %v, want ErrInvalidPath", "../x", got, err)
+	}
+}
+
+func TestUnderTakesAFolderAndWhatsBelowIt(t *testing.T) {
+	tests := []struct {
+		p, base string
+		want    bool
+	}{
+		{"acme-prod/app", "acme-prod", true},
+		{"acme-prod", "acme-prod", true},
+		{"acme-prod/app", ".", true},
+		{".", ".", true},
+		{"acme-prod-old/app", "acme-prod", false},
+		{"acme-prod", "acme-prod/app", false},
+		{".", "acme-prod", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.p+" under "+tt.base, func(t *testing.T) {
+			ps := paths(t, tt.p, tt.base)
+			if got := ps[0].Under(ps[1]); got != tt.want {
+				t.Errorf("%s.Under(%s) = %t, want %t", tt.p, tt.base, got, tt.want)
+			}
+		})
 	}
 }

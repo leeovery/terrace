@@ -1179,8 +1179,9 @@ func TestRunThatDidntEndCleanlyReadsTheUnitsItDidntReportAsUnknown(t *testing.T)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := script{units: []terragrunt.Unit{{Path: a}, {Path: b}}, report: tt.report, ending: tt.ending, err: tt.err, stderr: tt.said}
+			var interrupts int
 
-			got, err := s.plan(t, terragrunt.RunInput{})
+			got, err := s.plan(t, terragrunt.RunInput{OnInterrupt: func() { interrupts++ }})
 
 			byUnit := resultsByUnit(got.Results)
 			if byUnit[a].Status != tt.wantA || byUnit[b].Status != terragrunt.StatusUnknown {
@@ -1194,6 +1195,12 @@ func TestRunThatDidntEndCleanlyReadsTheUnitsItDidntReportAsUnknown(t *testing.T)
 					t.Errorf("Plan(signalled) = signalled %v, %v, want signalled, without ErrNoReport or ErrUnreadableReport", got.Signalled, err)
 				}
 				wantKind(t, err, "")
+			}
+			if got.Killed != tt.ending.Killed() {
+				t.Errorf("Plan() = killed %v, want %v, as the runner's ending says (4.8.11)", got.Killed, tt.ending.Killed())
+			}
+			if want := len(tt.ending.Signals) > 0; (interrupts == 1) != want || interrupts > 1 {
+				t.Errorf("Plan() called OnInterrupt %d times, want it once only where Terragrunt was interrupted (4.8.9)", interrupts)
 			}
 		})
 	}

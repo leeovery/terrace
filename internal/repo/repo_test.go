@@ -10,8 +10,12 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/git"
+	"github.com/leeovery/terrace/internal/git/gittest"
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 // fakeGit answers as git would for the folders a test seeded, each by its
 // exact path; any other folder is in no work tree.
@@ -58,17 +62,6 @@ func (f *fakeGit) workTree(top, common string, dirs ...string) {
 	f.common[top] = common
 }
 
-// tempDir is a fresh folder's physical path, since the system's temporary
-// folder can sit behind a symlink, as on macOS.
-func tempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
 func mkdirs(t *testing.T, paths ...string) {
 	t.Helper()
 	for _, p := range paths {
@@ -107,7 +100,7 @@ func find(t *testing.T, f repo.Finder, dir string) repo.Repo {
 }
 
 func TestFindTakesTheFolderHoldingTheConfigFile(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	root := filepath.Join(top, "estate")
 	cwd := filepath.Join(root, "acme-prod", "production")
 	mkdirs(t, cwd)
@@ -123,7 +116,7 @@ func TestFindTakesTheFolderHoldingTheConfigFile(t *testing.T) {
 }
 
 func TestFindTakesTheConfigFileOutsideGit(t *testing.T) {
-	stop := tempDir(t)
+	stop := gittest.TempDir(t)
 	root := filepath.Join(stop, "infra")
 	cwd := filepath.Join(root, "acme-prod")
 	mkdirs(t, cwd)
@@ -137,7 +130,7 @@ func TestFindTakesTheConfigFileOutsideGit(t *testing.T) {
 }
 
 func TestFindTakesTheGitTopWithoutAConfigFile(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	cwd := filepath.Join(top, "acme-prod", "production")
 	mkdirs(t, cwd)
 	g := newFakeGit()
@@ -153,7 +146,7 @@ func TestFindTakesTheGitTopWithoutAConfigFile(t *testing.T) {
 // D1: a worktree nested in another checkout never reads the checkout's
 // config.
 func TestFindReadsNoConfigFileAboveTheGitTop(t *testing.T) {
-	checkout := tempDir(t)
+	checkout := gittest.TempDir(t)
 	touch(t, filepath.Join(checkout, repo.ConfigFile))
 	worktree := filepath.Join(checkout, ".claude", "worktrees", "feature")
 	cwd := filepath.Join(worktree, "acme-prod")
@@ -171,7 +164,7 @@ func TestFindReadsNoConfigFileAboveTheGitTop(t *testing.T) {
 
 // D2: a config file below another in one work tree is refused, naming both.
 func TestFindRefusesANestedConfigFile(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	inner := filepath.Join(top, "estates", "east")
 	cwd := filepath.Join(inner, "acme-prod")
 	mkdirs(t, cwd)
@@ -196,7 +189,7 @@ func TestFindRefusesANestedConfigFile(t *testing.T) {
 }
 
 func TestFindTakesSiblingEstatesApart(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	east, west := filepath.Join(top, "estates", "east"), filepath.Join(top, "estates", "west")
 	touch(t, filepath.Join(east, repo.ConfigFile))
 	touch(t, filepath.Join(west, repo.ConfigFile))
@@ -213,7 +206,7 @@ func TestFindTakesSiblingEstatesApart(t *testing.T) {
 }
 
 func TestFindResolvesSymlinks(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	root := filepath.Join(base, "infra")
 	touch(t, filepath.Join(root, repo.ConfigFile))
 	link := filepath.Join(base, "link")
@@ -230,7 +223,7 @@ func TestFindResolvesSymlinks(t *testing.T) {
 
 // 2.1.2: with neither, terrace says so, for the folder it searched from.
 func TestFindWithNeitherNamesTheConfigFile(t *testing.T) {
-	stop := tempDir(t)
+	stop := gittest.TempDir(t)
 	dir := filepath.Join(stop, "loose")
 	mkdirs(t, dir)
 
@@ -252,7 +245,7 @@ func TestFindWithNeitherNamesTheConfigFile(t *testing.T) {
 // be placed, below a readable one at stop that the search must not reach.
 func unreadableConfig(t *testing.T) (stop, root, path string) {
 	t.Helper()
-	stop = tempDir(t)
+	stop = gittest.TempDir(t)
 	root = filepath.Join(stop, "infra")
 	mkdirs(t, root)
 	touch(t, filepath.Join(stop, repo.ConfigFile))
@@ -291,7 +284,7 @@ func TestFindRefusesAConfigFolder(t *testing.T) {
 }
 
 func TestFindReturnsGitsFailures(t *testing.T) {
-	dir := tempDir(t)
+	dir := gittest.TempDir(t)
 	broken := errors.New("gitfile does not point to a valid repository")
 	g := newFakeGit()
 	g.err = broken
@@ -304,7 +297,7 @@ func TestFindReturnsGitsFailures(t *testing.T) {
 }
 
 func TestFindRefusesARelativeFolder(t *testing.T) {
-	_, err := repo.Finder{Git: newFakeGit(), Stop: tempDir(t)}.Find(t.Context(), "acme-prod")
+	_, err := repo.Finder{Git: newFakeGit(), Stop: gittest.TempDir(t)}.Find(t.Context(), "acme-prod")
 
 	if !errors.Is(err, repo.ErrRelative) {
 		t.Errorf("Find(acme-prod) = %v, want ErrRelative", err)
@@ -322,7 +315,7 @@ func caseInsensitive(t *testing.T, dir string) bool {
 }
 
 func TestFindSpellsPathsAsTheDiskDoes(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	if !caseInsensitive(t, base) {
 		t.Skip("the disk under the temporary folder heeds case")
 	}
@@ -348,7 +341,7 @@ func TestFindSpellsPathsAsTheDiskDoes(t *testing.T) {
 // disk lists it decomposed. The search still stops at the top, and never
 // reads the config above it.
 func TestFindStopsAtTheGitTopSpelledInAnotherNormalForm(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	decomposed, composed := "café", "café"
 	top := filepath.Join(base, decomposed)
 	cwd := filepath.Join(top, "acme-prod")
@@ -369,7 +362,7 @@ func TestFindStopsAtTheGitTopSpelledInAnotherNormalForm(t *testing.T) {
 
 // A folder git places in a work tree whose top isn't above it fails closed.
 func TestFindRefusesAGitTopNotAboveTheFolder(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	cwd := filepath.Join(base, "infra", "acme-prod")
 	elsewhere := filepath.Join(base, "elsewhere")
 	mkdirs(t, cwd, elsewhere)
@@ -389,7 +382,7 @@ func TestFindRefusesAGitTopNotAboveTheFolder(t *testing.T) {
 // folder; F_GETPATH always gives the plain one. A folder given through the
 // firmlink, or a top git gives through it, is the plain folder.
 func TestFindSpellsAFirmlinkedFolderPlainly(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	firm := filepath.Join("/System/Volumes/Data", top)
 	if a, b := statOf(t, top), statOf(t, firm); b == nil || !os.SameFile(a, b) {
 		t.Skip("the temporary folder has no firmlinked spelling")
@@ -420,7 +413,7 @@ func TestFindSpellsAFirmlinkedFolderPlainly(t *testing.T) {
 // A folder terrace may only search, not list, is still a folder to start
 // from.
 func TestFindFromAFolderItMayOnlySearch(t *testing.T) {
-	stop := tempDir(t)
+	stop := gittest.TempDir(t)
 	root := filepath.Join(stop, "infra")
 	cwd := filepath.Join(root, "acme-prod")
 	touch(t, filepath.Join(root, repo.ConfigFile))

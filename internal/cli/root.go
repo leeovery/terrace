@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
@@ -30,12 +31,27 @@ type Deps struct {
 	Records Records
 	// Process runs a run in the process launched for it.
 	Process Process
+	// Lists gathers what output, ls and accounts print.
+	Lists Lists
 	// Getwd is the folder the command runs in.
 	Getwd func() (string, error)
 	// Now is the wall clock; its zone is the one times are given in.
 	Now func() time.Time
 	// Terminals are which of stdin and stdout are terminals.
 	Terminals Terminals
+	// Profiles reads the AWS config, for the login command a held click
+	// gives; nil gives none.
+	Profiles Profiles
+	// Terminated is ctx, ended too as the process is sent SIGTERM or
+	// SIGHUP, which the lists take as an interrupt; nil ends it no more.
+	// A start and a run's process don't: a run outlives what started it.
+	Terminated func(ctx context.Context) (context.Context, context.CancelFunc)
+}
+
+// Profiles reads what the AWS config says of a profile, as the cloud
+// does.
+type Profiles interface {
+	Profile(ctx context.Context, name config.ProfileName) (cloud.Profile, bool, error)
 }
 
 // Terminals are which of the command's stdin and stdout are terminals.
@@ -92,7 +108,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		c.startCommand(config.VerbPlan, "Plan a target's units"),
 		c.startCommand(config.VerbApply, "Plan a target's units, then apply them once approved"),
 		c.startCommand(config.VerbDestroy, "Plan a destroy of a target's units, then destroy them once approved"),
+		c.outputCommand(),
 		c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
+		c.accountsCommand(), c.lsCommand(),
 		c.processCommand(),
 	)
 	return root
@@ -232,7 +250,7 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 	}
 	if _, shown := errors.AsType[*statusError](err); !shown {
 		if asksJSON(cmd, args) {
-			show.JSON(cmd.OutOrStdout(), err)
+			show.JSON(ctx, cmd.OutOrStdout(), err)
 		} else {
 			show.Text(err)
 		}

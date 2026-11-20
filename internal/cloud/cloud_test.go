@@ -166,40 +166,6 @@ func TestConfigCheckRefusesWhatADriverCantUse(t *testing.T) {
 	}
 }
 
-func TestStrayVariablesAreTheOnesThatRedirectCredentials(t *testing.T) {
-	tests := []struct {
-		name string
-		want bool
-	}{
-		{"AWS_PROFILE", true},
-		{"AWS_ACCESS_KEY", true},
-		{"AWS_SECRET_KEY", true},
-		{"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", true},
-		{"AWS_ENDPOINT_URL_S3", true},
-		{"AWS_METADATA_URL", true},
-		{"AWS_LOGIN_CACHE_DIRECTORY", true},
-		{"AWS_STS_ENDPOINT", true},
-		{"AWS_IAM_ENDPOINT", true},
-		{"AWS_S3_ENDPOINT", true},
-		{"AWS_DYNAMODB_ENDPOINT", true},
-		{"TG_IAM_ASSUME_ROLE_WEB_IDENTITY_TOKEN", true},
-		{"TERRAGRUNT_IAM_ROLE", true},
-		{"TERRAGRUNT_IAM_WEB_IDENTITY_TOKEN", true},
-		{"TERRAGRUNT_IAM_ASSUME_ROLE_WEB_IDENTITY_TOKEN", true},
-		{"AWS_REGION", false},
-		{"AWS_CA_BUNDLE", false},
-		{"HTTPS_PROXY", false},
-		{"HOME", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := cloud.IsStrayCredentialVariable(tt.name); got != tt.want {
-				t.Errorf("IsStrayCredentialVariable(%q) = %t, want %t", tt.name, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestOnlyTheReasonsAreKnown(t *testing.T) {
 	for _, r := range []cloud.UncheckedReason{
 		"", cloud.UncheckedDenied, cloud.UncheckedMissingContext, cloud.UncheckedNoRole, cloud.UncheckedPrincipal, cloud.UncheckedSignIn,

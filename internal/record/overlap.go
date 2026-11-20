@@ -31,6 +31,14 @@ func (s RunState) refuses(verb config.Verb) bool {
 	return s.Holds()
 }
 
+// HoldsUnit reports whether the run holds u against other applies and
+// destroys, as Holds says it holds its units, and as Overlap takes it: u
+// is among them as far as its record can be read, and an unreadable run
+// whose start can't be read may hold any unit there is.
+func (s RunState) HoldsUnit(u unit.Path) bool {
+	return s.Holds() && s.holdsAny(map[unit.Path]bool{u: true})
+}
+
 // holdsAny reports whether the run holds any of units: an unreadable run
 // whose start can't be read may hold any unit there is.
 func (s RunState) holdsAny(units map[unit.Path]bool) bool {

@@ -71,9 +71,6 @@ func States() []State {
 	}
 }
 
-// ParseState reads a state from its stored form.
-func ParseState(s string) (State, error) { return parse(s, States()) }
-
 // UnmarshalText decodes a state, refusing a string that names none.
 func (s *State) UnmarshalText(b []byte) error { return unmarshal(s, b, States()) }
 
@@ -132,9 +129,6 @@ const (
 // Phases are the phases, in a run's order.
 func Phases() []Phase { return []Phase{PhasePlan, PhaseApply} }
 
-// ParsePhase reads a phase from its stored form.
-func ParsePhase(s string) (Phase, error) { return parse(s, Phases()) }
-
 // UnmarshalText decodes a phase, refusing a string that names none.
 func (p *Phase) UnmarshalText(b []byte) error { return unmarshal(p, b, Phases()) }
 
@@ -153,9 +147,6 @@ const (
 
 // Needs are the approvals, least first.
 func Needs() []Need { return []Need{NeedNone, NeedClick, NeedClickAndSignin} }
-
-// ParseNeed reads a need from its stored form.
-func ParseNeed(s string) (Need, error) { return parse(s, Needs()) }
 
 // UnmarshalText decodes a need, refusing a string that names none.
 func (n *Need) UnmarshalText(b []byte) error { return unmarshal(n, b, Needs()) }
@@ -223,9 +214,6 @@ const (
 // Answers are the answers a question takes.
 func Answers() []Answer { return []Answer{AnswerApproved, AnswerRejected, AnswerExpired} }
 
-// ParseAnswer reads an answer from its stored form.
-func ParseAnswer(s string) (Answer, error) { return parse(s, Answers()) }
-
 // UnmarshalText decodes an answer, refusing a string that names none.
 func (a *Answer) UnmarshalText(b []byte) error { return unmarshal(a, b, Answers()) }
 
@@ -254,9 +242,6 @@ func ChangeKinds() []ChangeKind {
 		ChangeKindMove, ChangeKindForget,
 	}
 }
-
-// ParseChangeKind reads a kind of change from its stored form.
-func ParseChangeKind(s string) (ChangeKind, error) { return parse(s, ChangeKinds()) }
 
 // UnmarshalText decodes a kind of change, refusing a string that names none.
 func (k *ChangeKind) UnmarshalText(b []byte) error { return unmarshal(k, b, ChangeKinds()) }
@@ -291,9 +276,6 @@ func AttributeWhys() []AttributeWhy {
 	return []AttributeWhy{AttributeWhyForcesReplacement, AttributeWhyDrift}
 }
 
-// ParseAttributeWhy reads a reason from its stored form.
-func ParseAttributeWhy(s string) (AttributeWhy, error) { return parse(s, AttributeWhys()) }
-
 // UnmarshalText decodes a reason, refusing a string that names none.
 func (w *AttributeWhy) UnmarshalText(b []byte) error { return unmarshal(w, b, AttributeWhys()) }
 
@@ -320,9 +302,6 @@ const (
 func FlagLevels() []FlagLevel {
 	return []FlagLevel{FlagLevelRed, FlagLevelAmber, FlagLevelNote, FlagLevelError}
 }
-
-// ParseFlagLevel reads a flag's level from its stored form.
-func ParseFlagLevel(s string) (FlagLevel, error) { return parse(s, FlagLevels()) }
 
 // UnmarshalText decodes a flag's level, refusing a string that names none.
 func (l *FlagLevel) UnmarshalText(b []byte) error { return unmarshal(l, b, FlagLevels()) }
@@ -356,9 +335,6 @@ func FlagKinds() []FlagKind {
 	}
 }
 
-// ParseFlagKind reads a flag's kind from its stored form.
-func ParseFlagKind(s string) (FlagKind, error) { return parse(s, FlagKinds()) }
-
 // UnmarshalText decodes a flag's kind, refusing a string that names none.
 func (k *FlagKind) UnmarshalText(b []byte) error { return unmarshal(k, b, FlagKinds()) }
 
@@ -382,9 +358,6 @@ const (
 func WaitReasons() []WaitReason {
 	return []WaitReason{WaitReasonMockOutputs, WaitReasonOutputChange, WaitReasonDependency, WaitReasonStale}
 }
-
-// ParseWaitReason reads a reason from its stored form.
-func ParseWaitReason(s string) (WaitReason, error) { return parse(s, WaitReasons()) }
 
 // UnmarshalText decodes a reason, refusing a string that names none.
 func (r *WaitReason) UnmarshalText(b []byte) error { return unmarshal(r, b, WaitReasons()) }
@@ -413,14 +386,29 @@ func Outcomes() []Outcome {
 	return []Outcome{OutcomeApplied, OutcomeFailed, OutcomeSkipped, OutcomeNotReached, OutcomeCancelled, OutcomeUnknown}
 }
 
-// ParseOutcome reads an outcome from its stored form.
-func ParseOutcome(s string) (Outcome, error) { return parse(s, Outcomes()) }
-
 // UnmarshalText decodes an outcome, refusing a string that names none.
 func (o *Outcome) UnmarshalText(b []byte) error { return unmarshal(o, b, Outcomes()) }
 
 // MarshalText encodes an outcome, refusing a value that names none.
 func (o Outcome) MarshalText() ([]byte, error) { return marshal(o, Outcomes()) }
+
+// UnknownWhy is why a unit's outcome is unknown, where terrace knows.
+type UnknownWhy string
+
+// The reasons a unit reads unknown: its run's Terragrunt was killed once
+// terrace's grace was over, with no chance to say how it ended (4.8.11).
+const (
+	UnknownWhyKilled UnknownWhy = "killed"
+)
+
+// UnknownWhys are the reasons a unit reads unknown.
+func UnknownWhys() []UnknownWhy { return []UnknownWhy{UnknownWhyKilled} }
+
+// UnmarshalText decodes a reason, refusing a string that names none.
+func (w *UnknownWhy) UnmarshalText(b []byte) error { return unmarshal(w, b, UnknownWhys()) }
+
+// MarshalText encodes a reason, refusing a value that names none.
+func (w UnknownWhy) MarshalText() ([]byte, error) { return marshal(w, UnknownWhys()) }
 
 // StepKind is what a next step is for; the renderer words its lead from it
 // and how the run ended.
@@ -441,9 +429,6 @@ const (
 func StepKinds() []StepKind {
 	return []StepKind{StepKindShow, StepKindLog, StepKindWatch, StepKindAgain, StepKindPlan}
 }
-
-// ParseStepKind reads a kind of step from its stored form.
-func ParseStepKind(s string) (StepKind, error) { return parse(s, StepKinds()) }
 
 // UnmarshalText decodes a kind of step, refusing a string that names none.
 func (k *StepKind) UnmarshalText(b []byte) error { return unmarshal(k, b, StepKinds()) }

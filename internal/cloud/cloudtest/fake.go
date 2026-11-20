@@ -15,13 +15,15 @@ import (
 
 // Fake answers from what its test set, failing as a driver does:
 // credentials it holds no identity for are cloud.ErrNoProfile, signed-out
-// credentials are a *cloud.SignedOutError, and the write-access check of an
+// credentials and an environment emptied of them are a
+// *cloud.SignedOutError, and the write-access check of an
 // account the credentials aren't in is a *cloud.AccountMismatchError. An
 // account it holds no write-access answer for is unknown, as a driver
 // answers what it couldn't read whole. Its methods are safe to call from
 // several goroutines.
 type Fake struct {
 	mu          sync.Mutex
+	empty       bool
 	identities  map[cloud.Credentials]cloud.Identity
 	signedOut   map[cloud.Credentials]bool
 	unreachable map[cloud.Credentials]bool
@@ -66,6 +68,14 @@ func (f *Fake) SignOut(c cloud.Credentials) {
 	f.signedOut[c] = true
 }
 
+// EmptyEnvironment makes the environment hold no credentials at all, as
+// one does where the AWS SDK's chain finds none.
+func (f *Fake) EmptyEnvironment() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.empty = true
+}
+
 // OutOfReach makes every question asked with c fail with
 // cloud.ErrOutOfReach, wrapped.
 func (f *Fake) OutOfReach(c cloud.Credentials) {
@@ -104,6 +114,8 @@ func (f *Fake) identity(c cloud.Credentials) (cloud.Identity, error) {
 		return cloud.Identity{}, cloud.ErrNoCredentialsNamed
 	case f.unreachable[c]:
 		return cloud.Identity{}, fmt.Errorf("%s: %w", c, cloud.ErrOutOfReach)
+	case c.IsEnvironment() && f.empty:
+		return cloud.Identity{}, &cloud.SignedOutError{Credentials: c, Err: fmt.Errorf("%w: %w", cloud.ErrNoCredentials, cloud.ErrNoneInEnvironment)}
 	case f.signedOut[c]:
 		return cloud.Identity{}, &cloud.SignedOutError{Credentials: c, Login: f.profiles[name].LoginCommand(), Err: cloud.ErrExpired}
 	}

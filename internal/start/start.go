@@ -8,6 +8,11 @@
 // versions of Terragrunt; the root and target of repo; the tiers and
 // profiles of config; each unit's account of account; whose credentials
 // a profile holds of the cloud; and overlap, code and record of record.
+//
+// For the commands that read the estate without starting a run, Survey
+// makes a start's first checks, for ls and accounts, and Read every check a
+// plan makes before it plans, for output: each through the code Start runs
+// them by, so a check Start gains reaches them.
 package start
 
 import (
@@ -64,12 +69,15 @@ type Starter struct {
 type Input struct {
 	Verb config.Verb
 	// Target is the target as given: a path read from Cwd, an absolute
-	// path, as any path is.
+	// path, as any path is. Empty, it's ErrNoTarget.
 	Target string
 	Cwd    string
 	Flags  seam.Flags
 	// By is who starts the run, as the caller tells it (spec 4.1.7).
 	By seam.By
+	// whole is a survey of the whole repo, from its root, whatever Target
+	// says (SurveyInput.Whole).
+	whole bool
 }
 
 // Started is a run started, and what its process needs to run it.
@@ -119,6 +127,17 @@ func (notARunError) Error() string { return "not a verb that starts a run" }
 // Kind is errkind.KindUsage.
 func (notARunError) Kind() errkind.Kind { return errkind.KindUsage }
 
+// ErrNoTarget is returned for a run or a read given an empty target: the
+// repo's root is named by a path, as any folder is, never by nothing.
+var ErrNoTarget error = noTargetError{}
+
+type noTargetError struct{}
+
+func (noTargetError) Error() string { return "an empty target" }
+
+// Kind is errkind.KindUsage.
+func (noTargetError) Kind() errkind.Kind { return errkind.KindUsage }
+
 // Start starts in's run, checking in this order and refusing it at the
 // first check that fails, before anything later runs: Terragrunt's own
 // version; the root, the target and the config; the units under the
@@ -140,53 +159,109 @@ func (s Starter) Start(ctx context.Context, in Input) (Started, error) {
 	if err := ensureRun(in.Verb); err != nil {
 		return Started{}, err
 	}
-	version, err := s.Terragrunt.TerragruntVersion(ctx, in.Cwd)
+	p, err := s.preflight(ctx, in)
 	if err != nil {
 		return Started{}, err
 	}
-	w, err := s.locate(ctx, in)
-	if err != nil {
-		return Started{}, err
-	}
-	found, err := s.discover(ctx, w, in.Flags)
-	if err != nil {
-		return Started{}, err
-	}
-	t, err := settle(w.conf, in.Verb, found.policyUnits())
-	if err != nil {
-		return Started{}, err
-	}
-	phases := phasesOf(in.Verb, t.policy)
-	if err := s.ensureLogins(ctx, phases, found.accountsOf(found.units)); err != nil {
-		return Started{}, err
-	}
-	preflight := runInput(w, found.units, t.policy.Profiles[config.PhasePlan], in.Flags)
-	checked, err := s.check(ctx, preflight, w.discoverInput(in.Flags))
-	if err != nil {
-		return Started{}, err
-	}
+	w := p.where
 	started := Started{
 		Root:         w.repo.Root,
 		Records:      s.records(w),
-		Units:        checked.units,
-		Removed:      found.removed,
-		Accounts:     found.accounts,
-		Policy:       t.policy,
-		Offer:        t.offer,
-		OfferRefused: t.offerRefused,
-		Parallelism:  preflight.Parallelism,
-		SourceMap:    preflight.SourceMap,
+		Units:        p.input.Units,
+		Removed:      p.found.removed,
+		Accounts:     p.found.accounts,
+		Policy:       p.tiers.policy,
+		Offer:        p.tiers.offer,
+		OfferRefused: p.tiers.offerRefused,
+		Parallelism:  p.input.Parallelism,
+		SourceMap:    p.input.SourceMap,
 		DataHolding:  w.conf.DataHolding(),
 	}
 	input, err := s.input(ctx, started)
 	if err != nil {
 		return Started{}, err
 	}
-	started.Run, started.Lease, err = recordRun(ctx, started.Records, startedEvent(w, in, t, checked.units), s.facts(w, version, checked.tools, phases), input)
+	started.Run, started.Lease, err = recordRun(ctx, started.Records, startedEvent(w, in, p.tiers, p.input.Units),
+		s.facts(w, p.version, p.tools, p.phases, p.logins), input)
 	if err != nil {
 		return Started{}, err
 	}
 	return started, nil
+}
+
+// surveyed is what a start's first checks found: Terragrunt's own version,
+// where the run is, and the units its first find gives.
+type surveyed struct {
+	version terragrunt.Version
+	where   where
+	found   found
+}
+
+// survey makes a start's first checks of in, in order, refusing it at the
+// first that fails: a target given; Terragrunt's own version; the root,
+// the target and the config; and the units under the target, with their
+// accounts.
+func (s Starter) survey(ctx context.Context, in Input) (surveyed, error) {
+	if in.Target == "" && !in.whole {
+		return surveyed{}, ErrNoTarget
+	}
+	version, err := s.Terragrunt.TerragruntVersion(ctx, in.Cwd)
+	if err != nil {
+		return surveyed{}, err
+	}
+	w, err := s.locate(ctx, in)
+	if err != nil {
+		return surveyed{}, err
+	}
+	found, err := s.discover(ctx, w, in.Flags)
+	if err != nil {
+		return surveyed{}, err
+	}
+	return surveyed{version: version, where: w, found: found}, nil
+}
+
+// preflighted is a run of in's verb whose checks before any plan passed:
+// its tiers settled, its phases, what its login check found, and what the
+// run runs with, the units its own environment found among it, each with
+// the tool it runs.
+type preflighted struct {
+	surveyed
+	tiers  tiers
+	phases []phase
+	logins loginCheck
+	input  terragrunt.RunInput
+	tools  map[unit.Path]terragrunt.ToolVersion
+}
+
+// preflight makes every check before a run of in's verb plans, as Start
+// orders them, refusing it at the first that fails: the survey; the tiers
+// and the plan arguments they give; the logins of the profiles the run
+// uses and the account guard; and under the plan profile's clean
+// environment, the units' config, their tools' versions and the units
+// found again (4.1.10). Refused once the survey passed, it's what the
+// survey found beside the refusal.
+func (s Starter) preflight(ctx context.Context, in Input) (preflighted, error) {
+	sv, err := s.survey(ctx, in)
+	if err != nil {
+		return preflighted{}, err
+	}
+	w, found := sv.where, sv.found
+	t, err := settle(w.conf, in.Verb, found.policyUnits())
+	if err != nil {
+		return preflighted{surveyed: sv}, err
+	}
+	phases := phasesOf(in.Verb, t.policy)
+	logins, err := s.ensureLogins(ctx, phases, w.conf.Guard(), found.accountsOf(found.units))
+	if err != nil {
+		return preflighted{surveyed: sv}, err
+	}
+	input := runInput(w, found.units, t.policy.Profiles[config.PhasePlan], in.Flags)
+	checked, err := s.check(ctx, input, w.discoverInput(in.Flags))
+	if err != nil {
+		return preflighted{surveyed: sv}, err
+	}
+	input.Units = checked.units
+	return preflighted{surveyed: sv, tiers: t, phases: phases, logins: logins, input: input, tools: checked.tools}, nil
 }
 
 // input is what the run's process runs with, encoded, nil where the
@@ -235,9 +310,11 @@ func (s Starter) locate(ctx context.Context, in Input) (where, error) {
 	if err != nil {
 		return where{}, err
 	}
-	target, err := s.Finder.Target(ctx, r, repo.TargetInput{Cwd: in.Cwd, Target: in.Target})
-	if err != nil {
-		return where{}, err
+	target := unit.Root()
+	if !in.whole {
+		if target, err = s.Finder.Target(ctx, r, repo.TargetInput{Cwd: in.Cwd, Target: in.Target}); err != nil {
+			return where{}, err
+		}
 	}
 	id, err := s.Finder.Identity(ctx, r)
 	if err != nil {

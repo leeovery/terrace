@@ -64,7 +64,7 @@ func TestParseCodeRefusesAnyOtherForm(t *testing.T) {
 // A start's code of another form is refused as it's read, as it is as it's
 // written.
 func TestAStartsCodeIsReadOnlyInACodesForm(t *testing.T) {
-	b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.RunStarted{
+	b, _, err := seam.EncodeEntry(seam.Entry{Time: planned, Event: seam.RunStarted{
 		Code: "k7f2", Verb: config.VerbApply, Target: path("acme-prod"), By: seam.ByYou,
 		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
 	}})

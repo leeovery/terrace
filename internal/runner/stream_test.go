@@ -55,18 +55,39 @@ func (p *fakeProcess) signals() []syscall.Signal {
 	return slices.Clone(p.got)
 }
 
-// run is a streamed run's leader and its group, as stop sees them.
+// run is a streamed run's leader and its group, as stop sees them, and
+// its onInterrupt.
 type run struct {
 	leader, group *fakeProcess
+	hook          *interruptHook
 }
 
-func newRun() run { return run{leader: &fakeProcess{}, group: &fakeProcess{}} }
+func newRun() run { return run{leader: &fakeProcess{}, group: &fakeProcess{}, hook: &interruptHook{}} }
+
+// interruptHook is a run's onInterrupt: it records, each time it's
+// called, the signals its leader had been sent by then.
+type interruptHook struct {
+	mu     sync.Mutex
+	before [][]syscall.Signal
+}
+
+func (h *interruptHook) call(leader *fakeProcess) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.before = append(h.before, leader.signals())
+}
+
+func (h *interruptHook) calls() [][]syscall.Signal {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.before)
+}
 
 // stopping runs stop on r in the bubble, and gives what it returns once
 // done closes.
 func (r run) stopping(ctx context.Context, done <-chan struct{}) <-chan []syscall.Signal {
 	sent := make(chan []syscall.Signal)
-	go func() { sent <- stop(ctx, r.leader, r.group, done, Grace) }()
+	go func() { sent <- stop(ctx, heralded{r.leader, func() { r.hook.call(r.leader) }}, r.group, done, Grace) }()
 	return sent
 }
 
@@ -78,9 +99,30 @@ func TestStopSendsNothingToARunThatEndsByItself(t *testing.T) {
 
 		close(done)
 
-		if got := <-sent; got != nil || r.leader.signals() != nil || r.group.signals() != nil {
-			t.Errorf("stop sent %v, the leader %v, the group %v, to a run that ended by itself; want nothing",
-				got, r.leader.signals(), r.group.signals())
+		if got := <-sent; got != nil || r.leader.signals() != nil || r.group.signals() != nil || r.hook.calls() != nil {
+			t.Errorf("stop sent %v, the leader %v, the group %v, calling onInterrupt %v, to a run that ended by itself; want nothing",
+				got, r.leader.signals(), r.group.signals(), r.hook.calls())
+		}
+	})
+}
+
+// Decision 52: a heralded leader's onInterrupt is called once, before its
+// interrupt is sent, so what it records is on record before the leader
+// hears it.
+func TestStopHeraldsTheInterruptBeforeItsSent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRun()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		sent := r.stopping(ctx, done)
+
+		cancel()
+		synctest.Wait()
+		close(done)
+		<-sent
+
+		if calls := r.hook.calls(); len(calls) != 1 || calls[0] != nil {
+			t.Errorf("onInterrupt was called with the leader sent %v, want once, before any signal", calls)
 		}
 	})
 }
@@ -173,7 +215,7 @@ func TestStopKillsTheGroupOnceTheGraceIsOver(t *testing.T) {
 // a group by, so the grace's kill goes to no group.
 func TestStopKillsNoGroupOnceTheLeaderIsReaped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := run{leader: &fakeProcess{endsOn: syscall.SIGINT}, group: &fakeProcess{}}
+		r := run{leader: &fakeProcess{endsOn: syscall.SIGINT}, group: &fakeProcess{}, hook: &interruptHook{}}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		sent := r.stopping(ctx, done)
@@ -193,7 +235,7 @@ func TestStopKillsNoGroupOnceTheLeaderIsReaped(t *testing.T) {
 // was sent nothing, so it can still read as the success it was.
 func TestStopCountsNoSignalAGoneLeaderRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := run{leader: &fakeProcess{gone: true}, group: &fakeProcess{gone: true}}
+		r := run{leader: &fakeProcess{gone: true}, group: &fakeProcess{gone: true}, hook: &interruptHook{}}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		sent := r.stopping(ctx, done)

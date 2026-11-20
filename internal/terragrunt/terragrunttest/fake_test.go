@@ -558,15 +558,55 @@ func TestFakeRunEndsSignalledWhereItsContextEnded(t *testing.T) {
 			})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			var interrupts int
 
 			got, err := fake.Apply(ctx, terragrunt.ApplyInput{
-				Units: unitsOf(a, b), Events: func(terragrunt.Event) { cancel() }, Verb: config.VerbApply, LogFile: logFile(t)})
+				Units: unitsOf(a, b), Events: func(terragrunt.Event) { cancel() }, OnInterrupt: func() { interrupts++ },
+				Verb: config.VerbApply, LogFile: logFile(t)})
 
-			if !got.Signalled || !errors.Is(err, context.Canceled) || errors.Is(err, terragrunt.ErrUnreported) {
-				t.Errorf("Apply(cancelled as it streams) = signalled %v, %v, want signalled and context.Canceled alone", got.Signalled, err)
+			if !got.Signalled || !errors.Is(err, context.Canceled) || errors.Is(err, terragrunt.ErrUnreported) || interrupts != 1 {
+				t.Errorf("Apply(cancelled as it streams) = signalled %v, %v, calling OnInterrupt %d times; want signalled and context.Canceled alone, calling it once",
+					got.Signalled, err, interrupts)
 			}
 			if len(got.Results) != 2 || got.Results[1].Status != terragrunt.StatusUnknown {
 				t.Errorf("Apply(cancelled as it streams) = %+v, want %s unknown", got.Results, b)
+			}
+		})
+	}
+}
+
+// A run whose context ends as it's held is interrupted, as the real one
+// is, its OnInterrupt called once, before what it says as it's
+// interrupted; one that runs to its end isn't.
+func TestFakeRunCallsOnInterruptWhereItsContextEndsAsItsHeld(t *testing.T) {
+	for _, interrupted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("interrupted %v", interrupted), func(t *testing.T) {
+			fake := terragrunttest.New()
+			a := mustPath(t, "acme-prod/a")
+			hold := make(chan struct{})
+			applying, stopping := terragrunt.Event{Kind: terragrunt.EventLog, Text: "applying"}, terragrunt.Event{Kind: terragrunt.EventLog, Text: "stopping"}
+			fake.QueueApply(terragrunttest.Run{
+				Events: []terragrunt.Event{applying}, Hold: hold, Interrupted: []terragrunt.Event{stopping},
+				Results: []terragrunt.Result{succeeded(a)},
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			end := map[bool]func(){true: cancel, false: func() { close(hold) }}[interrupted]
+			var calls int
+			var saidFirst bool
+			events := func(e terragrunt.Event) {
+				saidFirst = saidFirst || e == stopping && calls == 0
+				if e == applying {
+					end()
+				}
+			}
+
+			_, _ = fake.Apply(ctx, terragrunt.ApplyInput{
+				Units: unitsOf(a), Events: events, OnInterrupt: func() { calls++ },
+				Verb: config.VerbApply, LogFile: logFile(t)})
+
+			if want := map[bool]int{true: 1, false: 0}[interrupted]; calls != want || saidFirst {
+				t.Errorf("Apply() called OnInterrupt %d times, after what it says as it's interrupted %v; want %d, before it", calls, saidFirst, want)
 			}
 		})
 	}

@@ -165,7 +165,7 @@ func configSources(cfg aws.Config) (awsconfig.EnvConfig, *awsconfig.SharedConfig
 // sign-in's own state says whether it has ended.
 func (a *AWS) environmentRefused(ctx context.Context, s *signIn, err error) error {
 	if fromInstanceMetadata(err) {
-		return &cloud.SignedOutError{Credentials: s.creds, Err: fmt.Errorf("%w: no credentials found in the environment", cloud.ErrNoCredentials)}
+		return &cloud.SignedOutError{Credentials: s.creds, Err: fmt.Errorf("%w: %w", cloud.ErrNoCredentials, cloud.ErrNoneInEnvironment)}
 	}
 	if out := failed(ctx, err); out != nil {
 		return fmt.Errorf("%s: %w", s.creds, out)

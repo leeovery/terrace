@@ -16,7 +16,8 @@
   "rounds": 1,
   "expires_at": "2026-11-17T15:00:00+01:00",
   "held": {
-    "profile": "acme-prod-apply"
+    "profile": "acme-prod-apply",
+    "login": "aws sso login --profile acme-prod-apply"
   },
   "watch": "terrace watch k7f2",
   "next": [],
@@ -215,6 +216,7 @@
     ],
     "unchanged": [],
     "excluded": [],
+    "not_planned": [],
     "notes": []
   }
 }

@@ -49,13 +49,12 @@ const (
 // report. A reason Terragrunt adds is kept as written.
 type Reason string
 
-// The reasons of Terragrunt 1.1.6's report.
+// The reasons of Terragrunt 1.1.6's report that terrace reads.
 const (
-	ReasonRetrySucceeded Reason = "retry succeeded"
-	ReasonErrorIgnored   Reason = "error ignored"
-	ReasonRunError       Reason = "run error"
-	ReasonExcludeBlock   Reason = "exclude block"
-	ReasonAncestorError  Reason = "ancestor error"
+	ReasonErrorIgnored  Reason = "error ignored"
+	ReasonRunError      Reason = "run error"
+	ReasonExcludeBlock  Reason = "exclude block"
+	ReasonAncestorError Reason = "ancestor error"
 )
 
 // Result is how one unit's run ended (spec 4.3.4).

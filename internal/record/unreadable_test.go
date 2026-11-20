@@ -506,3 +506,40 @@ func TestAnUnreadableRunWhoseLeaseIsFreeIsPrunedByItsFoldersAge(t *testing.T) {
 		})
 	}
 }
+
+// HoldsUnit takes an unreadable run as Overlap does: it holds the units its
+// start names while its lease is held, and where even its start can't be
+// read, every unit; once its lease is free, none.
+func TestHoldsUnitTakesAnUnreadableRunAsOverlapDoes(t *testing.T) {
+	tests := []struct {
+		name  string
+		lease func(*testing.T, *record.Store) *record.Run
+		spoil func(*testing.T, *record.Run) *record.Run
+		unit  unit.Path
+		holds bool
+	}{
+		{"its own unit, its lease held", held, unreadable, api, true},
+		{"another unit, its lease held", held, unreadable, etl, false},
+		{"any unit, its start unreadable, its lease held", held, unreadableStart, etl, true},
+		{"any unit, its events unopenable, its lease held", held, sealed, etl, true},
+		{"any unit, its start unreadable, its lease free", deadRun, unreadableStart, etl, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openStore(t, newClock())
+			run := tt.spoil(t, tt.lease(t, s))
+			runs, err := s.List(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(runs, func(r record.RunState) bool { return r.Code == run.Code() })
+			if i < 0 {
+				t.Fatalf("List() = %+v, want %s among them", runs, run.Code())
+			}
+
+			if got := runs[i].HoldsUnit(tt.unit); got != tt.holds {
+				t.Errorf("HoldsUnit(%s) = %t, want %t", tt.unit, got, tt.holds)
+			}
+		})
+	}
+}

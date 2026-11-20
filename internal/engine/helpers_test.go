@@ -91,6 +91,12 @@ func signInSetUp(_ *seam.RunStarted, spec *engine.Spec) { spec.DeleteSignIn = tr
 // store and the engine read alike.
 func newWorld(t *testing.T, verb config.Verb, units []terragrunt.Unit, opts ...option) *world {
 	t.Helper()
+	return newWorldOf(t, verb, units, record.Facts{}, opts...)
+}
+
+// newWorldOf is newWorld, its run started with facts, at the world's root.
+func newWorldOf(t *testing.T, verb config.Verb, units []terragrunt.Unit, facts record.Facts, opts ...option) *world {
+	t.Helper()
 	store, err := record.Open(record.Config{
 		Dir:               t.TempDir(),
 		Identity:          repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()},
@@ -126,7 +132,8 @@ func newWorld(t *testing.T, verb config.Verb, units []terragrunt.Unit, opts ...o
 	for _, u := range units {
 		ev.Units = append(ev.Units, seam.Unit{Path: u.Path, Name: u.Path.String()})
 	}
-	run, lease, err := store.Start(t.Context(), ev, record.Facts{Root: spec.Root}, nil)
+	facts.Root = spec.Root
+	run, lease, err := store.Start(t.Context(), ev, facts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

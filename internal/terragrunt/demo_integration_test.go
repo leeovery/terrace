@@ -16,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/git"
+	"github.com/leeovery/terrace/internal/git/gittest"
+	"github.com/leeovery/terrace/internal/misetest"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -39,7 +41,7 @@ func newDemo(t *testing.T, mode string) demo {
 	t.Helper()
 	module := moduleRoot(t)
 	data := miseData(t)
-	world := physicalTempDir(t)
+	world := gittest.TempDir(t)
 	home := t.TempDir()
 	build := exec.CommandContext(t.Context(), filepath.Join(module, "demo", "world.sh"), mode)
 	build.Dir = module
@@ -62,15 +64,15 @@ func newDemo(t *testing.T, mode string) demo {
 }
 
 // miseData is mise's own folder, which the terragrunt on the PATH is a
-// shim in. A PATH whose terragrunt isn't mise's skips the test: the world
-// takes its tools from mise.
+// shim in, failing the test where it isn't: the world takes its tools from
+// mise.
 func miseData(t *testing.T) string {
 	t.Helper()
-	shim, err := exec.LookPath("terragrunt")
-	if err != nil || filepath.Base(filepath.Dir(shim)) != "shims" {
-		t.Skipf("no mise shim for terragrunt on the PATH (%s, %v): the demo world takes its tools from mise", shim, err)
+	data, err := misetest.Data(exec.LookPath("terragrunt"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return filepath.Dir(filepath.Dir(shim))
+	return data
 }
 
 // client is a Client running real Terragrunt in d, with switches set.
@@ -179,6 +181,27 @@ func (r *recording) output(t *testing.T, args ...string) runner.Result {
 		t.Fatalf("no run of terragrunt %s recorded", strings.Join(args, " "))
 	}
 	return res
+}
+
+// outputBefore is the output of the one run whose arguments are args, then
+// --filter arguments alone, as a find that leaves the folders git ignores
+// out has.
+func (r *recording) outputBefore(t *testing.T, args ...string) runner.Result {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prefix := strings.Join(args, " ")
+	var found []runner.Result
+	for line, res := range r.outs {
+		rest, ok := strings.CutPrefix(line, prefix)
+		if ok && (rest == "" || strings.HasPrefix(rest, " --filter ")) {
+			found = append(found, res)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d runs of terragrunt %s, then filters alone, recorded, want one", len(found), prefix)
+	}
+	return found[0]
 }
 
 // sample writes data to testdata/name under -update, naming the world by

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/git"
+	"github.com/leeovery/terrace/internal/git/gittest"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -52,7 +53,7 @@ func TestIdentityNormalisesTheRemote(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			top := tempDir(t)
+			top := gittest.TempDir(t)
 			g := newFakeGit()
 			g.workTree(top, filepath.Join(top, ".git"))
 			g.remotes[top] = []git.Remote{{Name: "origin", URL: tt.remote}}
@@ -67,7 +68,7 @@ func TestIdentityNormalisesTheRemote(t *testing.T) {
 }
 
 func TestIdentityReadsARelativeRemoteFromTheMainWorktree(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	top := filepath.Join(base, "infra")
 	mkdirs(t, top, filepath.Join(base, "upstream"))
 	g := newFakeGit()
@@ -85,7 +86,7 @@ func TestIdentityReadsARelativeRemoteFromTheMainWorktree(t *testing.T) {
 // terrace can open it, and as written past that, so clones of an original
 // that's gone, spelled through a link or not, still agree.
 func TestIdentityReadsALocalRemote(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	top := filepath.Join(base, "infra")
 	touch(t, filepath.Join(base, "real", "infra.bundle"))
 	mkdirs(t, top)
@@ -129,7 +130,7 @@ func TestIdentityRefusesARemotePathThatClimbs(t *testing.T) {
 		"https://github.com/acme/infra%2F..%2F..%2Fother",
 	} {
 		t.Run(remote, func(t *testing.T) {
-			top := tempDir(t)
+			top := gittest.TempDir(t)
 			g := newFakeGit()
 			g.workTree(top, filepath.Join(top, ".git"))
 			g.remotes[top] = []git.Remote{{Name: "origin", URL: remote}}
@@ -147,7 +148,7 @@ func TestIdentityRefusesARemotePathThatClimbs(t *testing.T) {
 func TestIdentityRefusesARemoteHostThatIsntAName(t *testing.T) {
 	for _, remote := range []string{"#:acme/infra.git", ".:acme/infra.git", "ssh://[::1]/acme/infra"} {
 		t.Run(remote, func(t *testing.T) {
-			top := tempDir(t)
+			top := gittest.TempDir(t)
 			g := newFakeGit()
 			g.workTree(top, filepath.Join(top, ".git"))
 			g.remotes[top] = []git.Remote{{Name: "origin", URL: remote}}
@@ -165,7 +166,7 @@ func TestIdentityRefusesARemoteHostThatIsntAName(t *testing.T) {
 // Two checkouts below one git top whose folders differ only in case share
 // an identity: it's lower case throughout.
 func TestIdentityFoldsTheRootsPathBelowTheGitTop(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	root := filepath.Join(top, "Estates", "East")
 	mkdirs(t, root)
 	touch(t, filepath.Join(root, repo.ConfigFile))
@@ -182,7 +183,7 @@ func TestIdentityFoldsTheRootsPathBelowTheGitTop(t *testing.T) {
 
 // A root the disk lists decomposed has the identity of one written composed.
 func TestIdentityComposesTheRootsPathBelowTheGitTop(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	root := filepath.Join(top, "estates", "café")
 	touch(t, filepath.Join(root, repo.ConfigFile))
 	g := newFakeGit()
@@ -197,7 +198,7 @@ func TestIdentityComposesTheRootsPathBelowTheGitTop(t *testing.T) {
 }
 
 func TestIdentityPrefersOrigin(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	g := newFakeGit()
 	g.workTree(top, filepath.Join(top, ".git"))
 	g.remotes[top] = []git.Remote{
@@ -211,7 +212,7 @@ func TestIdentityPrefersOrigin(t *testing.T) {
 }
 
 func TestIdentityTakesTheFirstRemoteWithoutOrigin(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	g := newFakeGit()
 	g.workTree(top, filepath.Join(top, ".git"))
 	g.remotes[top] = []git.Remote{
@@ -225,7 +226,7 @@ func TestIdentityTakesTheFirstRemoteWithoutOrigin(t *testing.T) {
 }
 
 func TestIdentityWithoutARemoteIsSharedByWorktrees(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	main := filepath.Join(base, "infra")
 	worktree := filepath.Join(base, "infra-feature")
 	mkdirs(t, filepath.Join(main, ".git"), worktree)
@@ -245,7 +246,7 @@ func TestIdentityWithoutARemoteIsSharedByWorktrees(t *testing.T) {
 }
 
 func TestIdentityOfARootBelowTheGitTopInAWorktree(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	main := filepath.Join(base, "infra")
 	worktree := filepath.Join(base, "infra-feature")
 	mkdirs(t, filepath.Join(main, ".git"))
@@ -262,7 +263,7 @@ func TestIdentityOfARootBelowTheGitTopInAWorktree(t *testing.T) {
 }
 
 func TestIdentityKeepsTwoRootsInOneWorkTreeApart(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	east, west := filepath.Join(top, "estates", "east"), filepath.Join(top, "estates", "west")
 	touch(t, filepath.Join(east, repo.ConfigFile))
 	touch(t, filepath.Join(west, repo.ConfigFile))
@@ -289,7 +290,7 @@ func TestIdentityKeepsTwoRootsInOneWorkTreeApart(t *testing.T) {
 }
 
 func TestIdentityOutsideGitIsTheRootsPath(t *testing.T) {
-	root := tempDir(t)
+	root := gittest.TempDir(t)
 	touch(t, filepath.Join(root, repo.ConfigFile))
 
 	got := identity(t, repo.Finder{Git: newFakeGit(), Stop: root}, root)
@@ -300,7 +301,7 @@ func TestIdentityOutsideGitIsTheRootsPath(t *testing.T) {
 }
 
 func TestIdentityRefusesARootOutsideItsGitTop(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	r := repo.Repo{Root: filepath.Join(base, "infra"), GitTop: filepath.Join(base, "other")}
 
 	if got, err := (repo.Finder{Git: newFakeGit()}).Identity(t.Context(), r); err == nil {

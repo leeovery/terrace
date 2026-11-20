@@ -392,3 +392,22 @@ func TestReadersPassOverWhatLeavesTheStateAndRefuseWhatChangesIt(t *testing.T) {
 		t.Errorf("Entries() over a cancel by someone unknown error = %v, kind %q, want it unreadable for ErrUnknownValue, kind version", err, kind)
 	}
 }
+
+// A reader that needs none of a type's events passes over them by the type
+// that leads each line, undecoded: a line it would refuse, decoded, stops
+// it no more than one it could read.
+func TestEntriesPassOverTheTypesSkipped(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	appendAll(t, run, outputLine("api", 0))
+	appendAll(t, run, seam.NoteAttached{Text: "read"})
+	writeRaw(t, eventsFile(run), `{"type":"CancelRequested","time":"2026-11-17T14:01:00Z","payload":{"by":"someone","via":"terminal"}}`+"\n")
+
+	entries, err := run.Entries(seam.TypeUnitOutput, seam.TypeCancelRequested)
+
+	if err != nil || len(entries) != 2 || entries[1].Event.Type() != seam.TypeNoteAttached {
+		t.Errorf("Entries(UnitOutput, CancelRequested) = %v, %v; want the start and the note", entries, err)
+	}
+	if _, err := run.Entries(seam.TypeUnitOutput); !errors.Is(err, seam.ErrUnknownValue) {
+		t.Errorf("Entries(UnitOutput) = %v, want the cancel by someone unknown refused", err)
+	}
+}

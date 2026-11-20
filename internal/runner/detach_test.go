@@ -15,21 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leeovery/terrace/internal/config"
-	"github.com/leeovery/terrace/internal/record"
-	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
-	"github.com/leeovery/terrace/internal/seam"
-	"github.com/leeovery/terrace/internal/unit"
 )
 
 // The test binary runs again as the parts TestDetachedProcessOutlivesItsParent
-// needs: the parent that starts a run and detaches its process, and that
+// needs: the parent that detaches a process, handing it a file, and that
 // process.
 var (
 	detachPart = flag.String("runner.detach", "", "the part to play: parent or child")
 	detachDir  = flag.String("runner.dir", "", "the folder the parts share")
-	detachCode = flag.String("runner.code", "", "the run whose lease the child takes up")
 )
 
 // Variables of the parent's environment, which the child must not get, and
@@ -46,24 +40,26 @@ type detachedReport struct {
 	Folder     string `json:"folder"`
 	Named      bool   `json:"named"`
 	Inherited  bool   `json:"inherited"`
+	// Handed is whether its fd 3 is the file its parent handed it.
+	Handed bool `json:"handed"`
 }
 
-// 4.1.5, 4.8.7: a run's process, detached, outlives the command that
-// started it, in a session of its own and the folder named for it, with no
-// stream of its parent's, its stderr on the file named for it, and exactly
-// the environment named for it, holding the run's lease.
+// 4.1.5, 4.8.7: a process detached outlives the command that started it,
+// in a session of its own and the folder named for it, with no stream of
+// its parent's, its stderr on the file named for it, exactly the
+// environment named for it, and the file it was handed as its fd 3.
 func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 	switch *detachPart {
 	case "parent":
-		detachARun(t)
+		detachAChild(t)
 		return
 	case "child":
-		holdTheLease(t)
+		reportAndHold(t)
 		return
 	}
 	// Physical, as the child's working folder reads: a Mac's temporary
 	// folder sits behind the /var link.
-	dir, err := repo.Physical(t.TempDir())
+	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +73,7 @@ func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the parent: %v\n%s", err, out)
 	}
-	pid, code := parentSaid(t, out)
+	pid := parentSaid(t, out)
 	release := filepath.Join(dir, "release")
 	t.Cleanup(func() {
 		_ = os.WriteFile(release, nil, 0o600) // the child ends, where it's still there
@@ -87,7 +83,7 @@ func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 	})
 	report := readReport(t, filepath.Join(dir, "report"))
 
-	want := detachedReport{OwnSession: true, NullInOut: true, Folder: filepath.Join(dir, "work"), Named: true}
+	want := detachedReport{OwnSession: true, NullInOut: true, Folder: filepath.Join(dir, "work"), Named: true, Handed: true}
 	if report != want {
 		t.Errorf("the detached child said %+v, want %+v", report, want)
 	}
@@ -97,17 +93,11 @@ func TestDetachedProcessOutlivesItsParent(t *testing.T) {
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Errorf("the detached child %d, once its parent exited: %v, want it running", pid, err)
 	}
-	if st := runState(t, dir, code); st.State != seam.StatePlanning {
-		t.Errorf("run %s while its detached process holds its lease is %s, want planning", code, st.State)
-	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if !gone(pid) {
-		t.Fatalf("the detached child %d, released, is still running", pid)
-	}
-	if st := runState(t, dir, code); st.State != seam.StateFailed {
-		t.Errorf("run %s once its detached process ended is %s, want failed, its lease free", code, st.State)
+		t.Errorf("the detached child %d, released, is still running", pid)
 	}
 }
 
@@ -206,59 +196,39 @@ func partEnv(dir string) []string {
 	return []string{"HOME=" + dir, "TMPDIR=" + dir}
 }
 
-// detachARun plays the parent: it starts a run, detaches the child with
-// the run's lease, gives the lease up, and says the child's pid and the
-// run's code.
-func detachARun(t *testing.T) {
+// detachAChild plays the parent: it detaches the child, handing it a file
+// of the parts' folder, and says the child's pid.
+func detachAChild(t *testing.T) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := unit.ParsePath("acme-prod/production/api")
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, lease, err := detachStore(t, *detachDir).Start(t.Context(), seam.RunStarted{
-		Verb:   config.VerbApply,
-		Target: api,
-		By:     seam.ByAgent,
-		Tier:   "production",
-		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
-		Units:  []seam.Unit{{Path: api, Name: "api"}},
-		Count:  1,
-	}, record.Facts{Root: "/home/acme/infra"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	handed := create(t, filepath.Join(*detachDir, "handed"))
 	stderr := create(t, filepath.Join(*detachDir, "stderr"))
 	started, err := runner.Exec{}.Detach(t.Context(), runner.Detached{
 		Command: runner.Command{
 			Dir:  filepath.Join(*detachDir, "work"),
 			Name: exe,
-			Args: partArgs("child", *detachDir, "-runner.code="+string(run.Code())),
+			Args: partArgs("child", *detachDir),
 			Env:  append(partEnv(*detachDir), named+"=1"),
 		},
 		Stderr: stderr,
-		Files:  []*os.File{lease.File()},
+		Files:  []*os.File{handed},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(lease.Close(), stderr.Close()); err != nil {
+	if err := errors.Join(handed.Close(), stderr.Close()); err != nil {
 		t.Fatal(err)
 	}
-	fmt.Println(started.Pid, run.Code())
+	fmt.Println(started.Pid)
 }
 
-// holdTheLease plays the run's detached process: it takes up the lease
-// handed to it as fd 3, says a word on its stderr, reports on itself, and
-// holds the lease until it's released.
-func holdTheLease(t *testing.T) {
+// reportAndHold plays the detached process: it says a word on its stderr,
+// reports on itself, and holds on until it's released.
+func reportAndHold(t *testing.T) {
 	t.Helper()
-	if _, err := detachStore(t, *detachDir).Adopt(seam.Code(*detachCode), 3); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := syscall.Write(2, []byte("held\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -276,6 +246,7 @@ func holdTheLease(t *testing.T) {
 		Folder:     folder,
 		Named:      hasVariable(named),
 		Inherited:  hasVariable(inherited),
+		Handed:     sameFile(t, 3, filepath.Join(*detachDir, "handed")),
 	}
 	b, err := json.Marshal(report)
 	if err != nil {
@@ -294,34 +265,14 @@ func holdTheLease(t *testing.T) {
 	}, time.Minute)
 }
 
-// detachStore is the run records the parts share, in their folder dir.
-func detachStore(t *testing.T, dir string) *record.Store {
+// sameFile reports whether fd is open on the file at path.
+func sameFile(t *testing.T, fd int, path string) bool {
 	t.Helper()
-	s, err := record.Open(record.Config{
-		Dir:               filepath.Join(dir, "state"),
-		Identity:          repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()},
-		Host:              seam.Host{Name: "build-01", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"},
-		LongestPlanExpiry: config.DefaultPlanExpiry,
-	})
-	if err != nil {
+	var open, named syscall.Stat_t
+	if err := syscall.Stat(path, &named); err != nil {
 		t.Fatal(err)
 	}
-	return s
-}
-
-// runState is the run with code as it stands, read from the parts' records
-// in dir.
-func runState(t *testing.T, dir, code string) record.RunState {
-	t.Helper()
-	run, err := detachStore(t, dir).Run(seam.Code(code))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := run.State(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return st
+	return syscall.Fstat(fd, &open) == nil && open.Dev == named.Dev && open.Ino == named.Ino
 }
 
 // nullInOut reports whether stdin and stdout are each the null device.
@@ -345,15 +296,14 @@ func hasVariable(name string) bool {
 	return ok
 }
 
-func parentSaid(t *testing.T, out []byte) (int, string) {
+func parentSaid(t *testing.T, out []byte) int {
 	t.Helper()
 	line, _, _ := strings.Cut(string(out), "\n")
-	pidText, code, ok := strings.Cut(strings.TrimSpace(line), " ")
-	pid, err := strconv.Atoi(pidText)
-	if !ok || err != nil {
-		t.Fatalf("the parent said %q, want the child's pid and the run's code", line)
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatalf("the parent said %q, want the child's pid", line)
 	}
-	return pid, code
+	return pid
 }
 
 func readReport(t *testing.T, path string) detachedReport {

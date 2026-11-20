@@ -150,7 +150,8 @@ func (e *UnreadableError) Kind() errkind.Kind {
 
 // StateError is terrace's own state folder failing: a file or folder the
 // system won't let it make, open, read, write, rename or sync, as where
-// it's closed to this user or the disk is full.
+// it's closed to this user or the disk is full; or the system refusing
+// what terrace asks of a run's tools, as their interrupt.
 type StateError struct {
 	Err error
 }

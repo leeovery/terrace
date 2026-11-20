@@ -110,41 +110,56 @@ func (r *Run) readOn(j *journal, v view) (view, error) {
 }
 
 // record writes ev, stamped now, and folds in the entry its line reads back
-// as, which every reader folds alike. An event the state folds from is put
-// on disk, then the checkpoint is written with it; one it doesn't moves the
-// checkpoint on, once on disk, where the tail past it has grown long. The
-// plan files ev makes needless go last (4.5.9, 4.5.10, 4.6.6). Where any of
-// that fails once ev is written, ev is recorded all the same, and the error
-// is a *RecordedError.
+// as, which every reader folds alike. The plan files ev makes needless go
+// first, so a run that reads ended holds none, and a crash before its close
+// is written leaves the record's own close nothing to delete (4.5.9, 4.5.10,
+// 4.6.6). An event the state folds from is put on disk, then the checkpoint
+// is written with it; one it doesn't moves the checkpoint on, once on disk,
+// where the tail past it has grown long. Where the plan files can't be
+// deleted, ev is written all the same; where that or the checkpoint fails
+// once ev is written, ev is recorded, and the error is a *RecordedError.
+// Where the write of an ending event fails, the run reads as before with
+// its plans gone, so a later approval is refused and nothing applies
+// unreviewed (decision 61).
 func (t *tx) record(ev seam.Event, at time.Time) (seam.Entry, error) {
 	b, e, err := seam.EncodeEntry(seam.Entry{Time: at, Event: ev})
 	if err != nil {
 		return seam.Entry{}, err
 	}
+	tidied := t.tidyPlans(e)
 	line := append(b, '\n')
 	if err := t.j.write(line, t.v.read); err != nil {
-		return seam.Entry{}, err
+		return seam.Entry{}, errors.Join(err, tidied)
 	}
 	if folds(ev.Type()) {
 		t.v.keep(line, t.v.read, stateLineFolds, e)
 	}
 	t.v.read += int64(len(line))
-	if err := t.afterWrite(ev); err != nil {
+	if err := errors.Join(tidied, t.afterWrite(ev)); err != nil {
 		return e, &RecordedError{Entry: e, Run: t.v.st.Clone(), Err: err}
 	}
 	return e, nil
 }
 
-// afterWrite does what follows ev's write: checkpoints an event the state
-// folds from, or a long tail, and deletes the plan files ev makes needless.
+// tidyPlans deletes the plan files e makes needless, judged by the state e
+// leaves the run in.
+func (t *tx) tidyPlans(e seam.Entry) error {
+	next := t.v.st
+	if folds(e.Event.Type()) {
+		next = next.Clone()
+		next.Apply(e)
+	}
+	if err := t.run.tidyPlans(e.Event, next); err != nil {
+		return fmt.Errorf("tidy the plan files of run %s: %w", t.run.code, err)
+	}
+	return nil
+}
+
+// afterWrite checkpoints what follows ev's write: an event the state folds
+// from, or a long tail.
 func (t *tx) afterWrite(ev seam.Event) error {
 	if folds(ev.Type()) || t.v.read-t.v.saved >= checkpointEvery {
-		if err := t.checkpoint(); err != nil {
-			return err
-		}
-	}
-	if err := t.run.tidyPlans(ev, t.v.st); err != nil {
-		return fmt.Errorf("tidy the plan files of run %s: %w", t.run.code, err)
+		return t.checkpoint()
 	}
 	return nil
 }
@@ -262,8 +277,8 @@ func (t *tx) expire(after *aftermath, now time.Time) error {
 }
 
 // closeIfDead closes the run where its process has gone without closing
-// it, as goneFinish says. A lease that can't be probed is taken as held, so
-// nothing is closed.
+// it, as goneFinish says, from what its events tell of its units. A lease
+// that can't be probed is taken as held, so nothing is closed.
 func (t *tx) closeIfDead(now time.Time) error {
 	st := t.v.st
 	if !st.Live() && !st.unclosed() {
@@ -272,20 +287,50 @@ func (t *tx) closeIfDead(now time.Time) error {
 	if gone, _ := t.run.gone(st); !gone {
 		return nil
 	}
-	_, err := t.record(st.goneFinish(now), now)
+	tally := NewTally()
+	if st.Live() {
+		var err error
+		if tally, err = t.tally(); err != nil {
+			return err
+		}
+	}
+	_, err := t.record(st.goneFinish(now, tally), now)
 	return err
 }
 
+// tally is what the run's unit events say of its units, read from its
+// events file as far as t has read it.
+func (t *tx) tally() (*Tally, error) {
+	b, err := readFrom(t.j.f, 0)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", t.j.f.Name(), err)
+	}
+	return tallyOf(b[:min(int64(len(b)), t.v.read)]), nil
+}
+
 // goneFinish is the record's close at now of the run in s, whose process
-// has gone without closing it (4.6.6): a live run failed, saying what it
-// was doing, though a cancel had landed, as goneClose says; a run that
-// ended as it asked, by an answer, an expiry or a cancel, as it ended then.
-// Either way its next steps are its end's, of the run as it runs again.
-func (s RunState) goneFinish(now time.Time) seam.RunFinished {
+// has gone without closing it (4.6.6), its unit events taken in tally. A
+// live run fails, saying what it was doing, though a cancel had landed, as
+// goneClose says, and its close says of its units what tally does: every
+// unit of a round whose apply began that nothing settled may have applied,
+// so reads unknown (4.8.11), and a plan whose offer wasn't taken has no
+// results (3.4.26). A run that ended as it asked, by an answer, an expiry
+// or a cancel, closes as it ended then, saying nothing of its units
+// (decision 60). Either way its next steps are its end's, of the run as it
+// runs again.
+func (s RunState) goneFinish(now time.Time, tally *Tally) seam.RunFinished {
 	close := seam.RunFinished{End: seam.StateFailed, Round: s.Round, Rounds: s.Rounds, StoppedWhile: s.doing()}
 	until := now
 	if s.State.Ended() {
 		close.End, close.StoppedWhile, until = s.State, "", s.EndedAt
+	} else {
+		units := s.UnitPaths()
+		tally.unheard(units)
+		settled := tally.Settle(units, s.Round, close.End)
+		close.Totals, close.Unchanged, close.Excluded = settled.Totals, settled.Unchanged, settled.Excluded
+		if s.Applies() {
+			close.Results = settled.Results
+		}
 	}
 	close.Duration = min(max(until.Sub(s.StartedAt), 0), seam.MaxDuration)
 	rerun := s.Rerun()

@@ -79,16 +79,18 @@ func appendNew(units []unit.Path, more ...unit.Path) []unit.Path {
 }
 
 // facts are the run's facts (spec 10.2.3): the tools it runs with (spec
-// 4.1.8), the credentials each of its phases runs with and the names of
-// the variables each one's clean environment removes, never their values
-// (spec 6.1.3, 6.2.1), and the root.
-func (s Starter) facts(w where, version terragrunt.Version, tools map[unit.Path]terragrunt.ToolVersion, phases []phase) record.Facts {
+// 4.1.8), the credentials each of its phases runs with, and where they're
+// the environment's, whether the login check found it held none, and the
+// names of the variables each one's clean environment removes, never their
+// values (spec 6.1.3, 6.2.1), and the root.
+func (s Starter) facts(w where, version terragrunt.Version, tools map[unit.Path]terragrunt.ToolVersion, phases []phase, l loginCheck) record.Facts {
 	facts := record.Facts{Tools: toolsOf(version, tools), Root: w.repo.Root}
 	for _, p := range phases {
 		facts.Phases = append(facts.Phases, record.PhaseFacts{
-			Phase:   p.name,
-			Profile: p.profile,
-			Unset:   terragrunt.CleanEnvironment(s.Environ, p.profile).Removed,
+			Phase:            p.name,
+			Profile:          p.profile,
+			EnvironmentEmpty: p.profile == "" && l.environmentEmpty,
+			Unset:            terragrunt.CleanEnvironment(s.Environ, p.profile).Removed,
 		})
 	}
 	return facts

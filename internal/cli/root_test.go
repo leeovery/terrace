@@ -20,7 +20,7 @@ func executeOn(ctx context.Context, t *testing.T, root *cobra.Command, args ...s
 	var out, errOut bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&errOut)
-	code = cli.Execute(ctx, root, args, cli.ShowError(&errOut))
+	code = cli.Execute(ctx, root, args, cli.ShowError(&errOut, nil))
 	return code, out.String(), errOut.String()
 }
 
@@ -42,12 +42,15 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  terrace [command]\n" +
 		"\n" +
 		"Available Commands:\n" +
+		"  accounts    List each account's login, delete sign-in and write-access warning\n" +
 		"  apply       Plan a target's units, then apply them once approved\n" +
 		"  approve     Approve a run that waits for approval\n" +
 		"  cancel      Cancel a run, wait while its running units finish, then print its close\n" +
 		"  destroy     Plan a destroy of a target's units, then destroy them once approved\n" +
 		"  help        Help about any command\n" +
+		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +
 		"  note        Attach the agent's read to a run\n" +
+		"  output      Print each unit's outputs\n" +
 		"  plan        Plan a target's units\n" +
 		"  runs        List today's runs, newest first\n" +
 		"  show        Show a run, a unit's changes, one resource in full, or the log\n" +

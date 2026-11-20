@@ -3,5 +3,5 @@ terrace: run k7f2 holds units this run needs: it's waiting for approval
 next
   follow it
     terrace watch k7f2
-  cancel it, once its running units finish
+  cancel it, which ends it at once, since nothing is running
     terrace cancel k7f2

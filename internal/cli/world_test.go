@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/cli"
+	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/plan"
@@ -49,8 +50,13 @@ type world struct {
 	store     *record.Store
 	launcher  *launcher
 	process   *process
+	lists     *fakeLists
 	terminals cli.Terminals
 	cwd       string
+	// cloud holds the AWS config's profiles.
+	cloud *cloudtest.Fake
+	// terminated is Deps.Terminated; nil, none.
+	terminated func(context.Context) (context.Context, context.CancelFunc)
 }
 
 func newWorld(t *testing.T) *world {
@@ -64,7 +70,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, clock: clk, store: s, process: &process{}, cwd: root}
+	w := &world{t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, cloud: cloudtest.New()}
 	w.launcher = &launcher{w: w}
 	return w
 }
@@ -83,13 +89,16 @@ func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
 
 func (w *world) deps() cli.Deps {
 	return cli.Deps{
-		Version:   "1.2.3",
-		Launcher:  w.launcher,
-		Records:   w,
-		Process:   w.process,
-		Getwd:     func() (string, error) { return w.cwd, nil },
-		Now:       func() time.Time { return w.clock.Now().In(zone) },
-		Terminals: w.terminals,
+		Version:    "1.2.3",
+		Launcher:   w.launcher,
+		Records:    w,
+		Process:    w.process,
+		Lists:      w.lists,
+		Getwd:      func() (string, error) { return w.cwd, nil },
+		Now:        func() time.Time { return w.clock.Now().In(zone) },
+		Terminals:  w.terminals,
+		Profiles:   w.cloud,
+		Terminated: w.terminated,
 	}
 }
 
@@ -100,7 +109,7 @@ func (w *world) terrace(args ...string) (code int, stdout, stderr string) {
 	root := cli.NewRootCommand(w.deps())
 	root.SetOut(&out)
 	root.SetErr(&errOut)
-	code = cli.Execute(w.t.Context(), root, args, cli.Shower{Stderr: &errOut, Zone: zone})
+	code = cli.Execute(w.t.Context(), root, args, cli.Shower{Stderr: &errOut, Zone: zone, Profiles: w.cloud})
 	return code, out.String(), errOut.String()
 }
 

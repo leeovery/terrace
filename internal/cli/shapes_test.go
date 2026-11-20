@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
@@ -36,6 +37,26 @@ func everyShape(verb config.Verb) seam.RunStarted {
 // for a unit planned against mock outputs, and an error flag with its
 // diagnostic; a deletion of each kind, an unchanged unit and an excluded
 // one.
+// identityCenter is a profile of the AWS config called name, whose
+// credentials come from the Identity Center profile signIn.
+func identityCenter(name, signIn config.ProfileName) cloud.Profile {
+	return cloud.Profile{Name: name, IdentityCenter: &cloud.IdentityCenter{
+		Profile: signIn, Session: "acme", StartURL: "https://acme.awsapps.com/start", Region: "eu-west-1",
+		AccountID: "111122223333", RoleName: "Apply",
+	}}
+}
+
+// heldFor is a run whose approved click is held for profile's login.
+func heldFor(t *testing.T, w *world, profile config.ProfileName) *record.Run {
+	t.Helper()
+	run := w.waiting(seam.NeedClick)
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+		t.Fatal(err)
+	}
+	w.append(run, seam.ClickHeld{Question: q1, Profile: profile})
+	return run
+}
+
 func fullSummary() seam.Summary {
 	sum := seam.Summary{
 		Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClickAndSignin,
@@ -94,12 +115,17 @@ func TestTheShapesOfARun(t *testing.T) {
 		}},
 		{"a click held for its login", "show-held.json", func(t *testing.T, w *world) *record.Run {
 			t.Helper()
-			run := w.waiting(seam.NeedClick)
-			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
-				t.Fatal(err)
-			}
-			w.append(run, seam.ClickHeld{Question: q1, Profile: "acme-prod-apply"})
-			return run
+			w.cloud.SetProfile(identityCenter("acme-prod-apply", "acme-prod-apply"))
+			return heldFor(t, w, "acme-prod-apply")
+		}},
+		{"a click held for a chained profile's login, its sign-in the chain's root", "show-held-chained.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			w.cloud.SetProfile(identityCenter("acme-prod-apply", "acme-prod"))
+			return heldFor(t, w, "acme-prod-apply")
+		}},
+		{"a click held for a profile the AWS config doesn't have, no login", "show-held-unknown.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			return heldFor(t, w, "acme-prod-apply")
 		}},
 		{"a close with units unchanged and left out", "show-closed.json", func(t *testing.T, w *world) *record.Run {
 			t.Helper()
@@ -131,13 +157,31 @@ func TestTheShapesOfARun(t *testing.T) {
 			}
 			w.append(run, seam.ApplyStarted{Round: 1}, seam.RunFinished{
 				End: seam.StateFailed, Round: 1, Rounds: 1, StoppedWhile: seam.StateApplying,
-				Results: []seam.Result{{Unit: vpc, Outcome: seam.OutcomeUnknown, Round: 1, Planned: 2}},
+				Results: []seam.Result{{Unit: vpc, Outcome: seam.OutcomeUnknown, Round: 1, Planned: 2, Why: seam.UnknownWhyKilled}},
 				Next: []seam.Step{
 					{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"},
 					{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"},
 				},
 			})
 			return run
+		}},
+		{"a failed plan, saying what it has no plan of", "show-plan-failed.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			sum := seam.Summary{
+				Round: 1, Rounds: 1, PlannedAt: epoch, Needs: seam.NeedNone,
+				Units: []seam.UnitChanges{{Unit: vpc, Changes: []seam.Change{{Kind: seam.ChangeKindAdd, Address: "aws_vpc_endpoint.dynamodb"}}}},
+				Flags: []seam.Flag{{Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: database,
+					Diagnostic: []string{"Error: Unsupported argument"}}},
+				Unchanged:  []unit.Path{alarms},
+				NotPlanned: []seam.UnitNotPlanned{{Unit: database}, {Unit: service, Needs: database}},
+			}
+			return w.start(everyShape(config.VerbPlan), sum, seam.RunFinished{
+				End: seam.StateFailed, Round: 1, Rounds: 1, Unchanged: []unit.Path{alarms},
+				Next: []seam.Step{
+					{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"},
+					{Kind: seam.StepKindAgain, Command: "terrace plan acme-prod/production"},
+				},
+			})
 		}},
 		{"a run whose process stopped, saying why", "show-crashed.json", func(t *testing.T, w *world) *record.Run {
 			t.Helper()

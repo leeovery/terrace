@@ -141,6 +141,16 @@ func EnvironmentCredentials() Credentials {
 	return Credentials{environment: true}
 }
 
+// CredentialsFor are the named profile's credentials, or the
+// environment's own where name is empty: a tier that names no profile runs
+// with them (spec 6.1.3).
+func CredentialsFor(name config.ProfileName) Credentials {
+	if name == "" {
+		return EnvironmentCredentials()
+	}
+	return ProfileCredentials(name)
+}
+
 // Profile is the profile named, and false where c names none.
 func (c Credentials) Profile() (config.ProfileName, bool) {
 	return c.profile, c.profile != ""
@@ -250,6 +260,10 @@ type WriteAccessQuery struct {
 	// permission set a cached Identity Center sign-in reaches in Account
 	// counts too (spec 5.7.4).
 	Credentials Credentials
+	// Identity is whose Credentials are, where the asker has just asked,
+	// so Daily keeps its answer by it rather than ask again (spec 6.3.4);
+	// nil, or another credentials', Daily asks.
+	Identity *Identity
 }
 
 // CanDelete is the write-access check's answer. It's stored, so each value

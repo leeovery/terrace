@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -51,12 +52,16 @@ import (
 //     applied); round; optional duration; applied and planned (the changes
 //     it applied, of how many); and, each optional: needs (the failed unit
 //     a skipped unit needed), unreached (how the run ended before its
-//     round), mocks (the mock outputs from outside the run that kept it
-//     from applying), account_mismatch (expected, found and profile: the
+//     round), why (why a unit reads unknown, where terrace knows it:
+//     "killed", its Terragrunt killed at the end of terrace's grace),
+//     mocks (the mock outputs from outside the run that kept it from
+//     applying), account_mismatch (expected, found and profile: the
 //     account guard holding it back), not_applied (the changes that didn't
 //     apply), standing (the resources that stand as they were) and
 //     diagnostic (OpenTofu's lines, verbatim, where it failed).
 //   - An excluded unit: unit, and reason.
+//   - A unit not planned: unit, and optional needs (the unit whose failure
+//     kept it from planning).
 
 // runJSON is a run (3.4.3).
 type runJSON struct {
@@ -94,8 +99,10 @@ type runJSON struct {
 	// EndedAt is when the run ended. Optional: present once it has.
 	EndedAt time.Time `json:"ended_at,omitzero"`
 	// Held is the click held for the apply profile's login (4.4.7, 4.4.9):
-	// profile, the profile to sign in to. Optional: present while it's held,
-	// when the run waits on a login, not an approval.
+	// profile, the profile to sign in to, and login, the command that signs
+	// it in as the AWS config says, absent where the config can't say.
+	// Optional: present while it's held, when the run waits on a login, not
+	// an approval.
 	Held *heldJSON `json:"held,omitzero"`
 	// Watch is the command that follows the run.
 	Watch string `json:"watch"`
@@ -145,12 +152,24 @@ type runJSON struct {
 // heldJSON is a click held for a login.
 type heldJSON struct {
 	Profile config.ProfileName `json:"profile"`
+	Login   string             `json:"login,omitzero"`
 }
 
 // unreadableJSON is why a run's record can't be read in full.
 type unreadableJSON struct {
 	Kind   errkind.Kind `json:"kind"`
 	Folder string       `json:"folder"`
+}
+
+// unreadableOf is err, why a run's record can't be read in full, as JSON's;
+// nil where it can.
+func unreadableOf(err error) *unreadableJSON {
+	e, ok := errors.AsType[*record.UnreadableError](err)
+	if !ok {
+		return nil
+	}
+	kind, _ := errkind.Of(e)
+	return &unreadableJSON{Kind: kind, Folder: e.Dir}
 }
 
 // stepJSON is a next step: what it's for, and the command that takes it,
@@ -186,6 +205,12 @@ type summaryJSON struct {
 	Unchanged []unit.Path `json:"unchanged"`
 	// Excluded are the units left out of the run, each with why.
 	Excluded []seam.UnitExcluded `json:"excluded"`
+	// NotPlanned are the units the round has no plan of (4.6.4): those that
+	// failed to plan, whose error flags say why, and those Terragrunt didn't
+	// run, each with the unit whose failure stopped it where it names one.
+	// Each unit of the round is in units, unchanged, excluded or
+	// not_planned.
+	NotPlanned []seam.UnitNotPlanned `json:"not_planned"`
 	// Notes are the agent's notes on the run, oldest first (9.3).
 	Notes []noteJSON `json:"notes"`
 }
@@ -300,6 +325,35 @@ type errorBody struct {
 type shapes struct {
 	zone *time.Location
 	repo runs.Repo
+	// login is the command that signs a profile in; nil gives none.
+	login func(config.ProfileName) string
+}
+
+// loginsFrom gives the command that signs in the profile named, as the
+// AWS config profiles reads says: the Identity Center profile at the root
+// of its source_profile chain, as the cloud's own refusal names it
+// (6.3.5). Where the config can't be read, or signing in can't help, it's
+// none: a run is shown whatever the config says. Without profiles, it's
+// nil.
+func loginsFrom(ctx context.Context, profiles Profiles) func(config.ProfileName) string {
+	if profiles == nil {
+		return nil
+	}
+	return func(name config.ProfileName) string {
+		p, ok, err := profiles.Profile(ctx, name)
+		if err != nil || !ok {
+			return ""
+		}
+		return p.LoginCommand()
+	}
+}
+
+// loginOf is the command that signs name in, none where it can't say.
+func (sh shapes) loginOf(name config.ProfileName) string {
+	if sh.login == nil {
+		return ""
+	}
+	return sh.login(name)
 }
 
 // stoppedSaid is how many of its last lines a run's process wrote to its
@@ -324,10 +378,7 @@ func (sh shapes) run(st record.RunState) runJSON {
 		Next:  []stepJSON{},
 		Notes: sh.notes(st),
 	}
-	if e, ok := errors.AsType[*record.UnreadableError](st.Unreadable); ok {
-		kind, _ := errkind.Of(e)
-		j.Unreadable = &unreadableJSON{Kind: kind, Folder: e.Dir}
-	}
+	j.Unreadable = unreadableOf(st.Unreadable)
 	if st.State == "" {
 		return j
 	}
@@ -337,7 +388,7 @@ func (sh shapes) run(st record.RunState) runJSON {
 	j.Round, j.Rounds = st.Round, st.Rounds
 	j.OfferRefused = st.OfferRefused
 	if st.Held != nil {
-		j.Held = &heldJSON{Profile: st.Held.Profile}
+		j.Held = &heldJSON{Profile: st.Held.Profile, Login: sh.loginOf(st.Held.Profile)}
 	}
 	if st.Live() {
 		j.ExpiresAt = sh.at(st.ExpiresAt)
@@ -401,7 +452,7 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 	names := namesOf(st)
 	j := summaryJSON{
 		Round: s.Round, PlannedAt: sh.at(s.PlannedAt), ExpiresAt: sh.at(s.ExpiresAt), Needs: s.Needs,
-		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded,
+		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded, NotPlanned: s.NotPlanned,
 		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: sh.notes(st),
 	}
 	for _, d := range s.Deletions() {
@@ -462,8 +513,10 @@ func (sh shapes) at(t time.Time) time.Time {
 }
 
 // codec writes the shapes' times as RFC 3339 with their offset, durations
-// as seconds, and unit paths as their slash paths.
+// as seconds, unit paths as their slash paths, and an object's names, as
+// output's by name, sorted.
 var codec = json.JoinOptions(
+	json.Deterministic(true),
 	json.WithMarshalers(json.JoinMarshalers(
 		json.MarshalToFunc(func(enc *jsontext.Encoder, t time.Time) error {
 			return enc.WriteToken(jsontext.String(t.Format(timeLayout)))

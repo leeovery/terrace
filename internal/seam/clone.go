@@ -23,6 +23,7 @@ func (s Summary) Clone() Summary {
 	s.Units = cloneEach(s.Units, UnitChanges.clone)
 	s.Unchanged = slices.Clone(s.Unchanged)
 	s.Excluded = slices.Clone(s.Excluded)
+	s.NotPlanned = slices.Clone(s.NotPlanned)
 	return s
 }
 

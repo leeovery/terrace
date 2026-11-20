@@ -55,8 +55,8 @@ type Run struct {
 	// itself (terragrunt.Ended); and one Exclude leaves out of the run's
 	// command as excluded.
 	Results []terragrunt.Result
-	// Left is the Outcome's.
-	Left bool
+	// Left and Killed are the Outcome's.
+	Left, Killed bool
 	// Err is the run's error as the runner gives it: nil for an exit 0,
 	// a *runner.ExitError for another status, of -1 where a signal ended
 	// it. It's read into the run's own error as the real run's is
@@ -461,24 +461,32 @@ func (r Run) within(units []terragrunt.Unit) error {
 
 // run hands in's OnStart r's ids, streams r's events into in, holds where
 // r says, and ends as r does, or signalled where ctx has ended once its
-// events are streamed or it's held, winding down first as r says, then
-// streaming what it says as it's interrupted, with ctx's error beside r's,
-// as of a log read short. Its results are command's, the units Exclude
-// leaves out of it reported excluded.
+// events are streamed or it's held, calling in's OnInterrupt once, then,
+// where it was held, winding down as r says and streaming what it says as
+// it's interrupted, with ctx's error beside r's, as of a log read short.
+// Its results are command's, the units Exclude leaves out of it reported
+// excluded.
 func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, r Run) (terragrunt.Outcome, error) {
 	if in.OnStart != nil {
 		in.OnStart(r.Started)
 	}
 	stream(in, r.Events)
+	interruptedHeld := false
 	if r.Hold != nil {
 		select {
 		case <-r.Hold:
 		case <-ctx.Done():
-			time.Sleep(r.WindDown)
-			stream(in, r.Interrupted)
+			interruptedHeld = true
 		}
 	}
 	signalled := ctx.Err() != nil
+	if signalled && in.OnInterrupt != nil {
+		in.OnInterrupt()
+	}
+	if interruptedHeld {
+		time.Sleep(r.WindDown)
+		stream(in, r.Interrupted)
+	}
 	failures, text := saidOf(r.Events)
 	var crash terragrunt.CrashSigns
 	for _, e := range r.Events {
@@ -497,7 +505,7 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		unreported = fmt.Errorf("%s: %w", in.Dir, terragrunt.ErrNoReport)
 	}
 	results = withRunWords(results, terragrunt.ReadRunFailure(in.Root, in.Units, []string{failures}))
-	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, Said: failures}
+	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Killed: r.Killed, Left: r.Left, Said: failures}
 	if signalled {
 		return o, fmt.Errorf("%s: %w", command, errors.Join(ctx.Err(), r.Err))
 	}

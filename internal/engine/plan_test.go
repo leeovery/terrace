@@ -217,6 +217,56 @@ func TestAFailedPlanClosesTheRunFailedWithItsDiagnostic(t *testing.T) {
 	})
 }
 
+// 4.6.4: a failed plan's summary accounts for every unit of its round,
+// each once, in units, unchanged, excluded or not_planned: a unit that
+// failed to plan has no plan, its error flag saying why, and one
+// Terragrunt skipped needs the unit whose failure stopped it. A plan of an
+// apply or a destroy says so as a plan does.
+func TestAFailedPlansSummaryAccountsForEveryUnit(t *testing.T) {
+	for _, verb := range []config.Verb{config.VerbPlan, config.VerbApply, config.VerbDestroy} {
+		t.Run(string(verb), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, verb, []terragrunt.Unit{tgUnit(database), tgUnit(service, database), tgUnit(cache), tgUnit(stream), tgUnit(vpc)})
+				w.tg.Exclude("plan", vpc)
+				w.tg.QueuePlan(terragrunttest.Run{
+					Events: []terragrunt.Event{tofuErr(database, "plan", "│ Error: Unsupported argument")},
+					Plans:  plans{cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")}), stream: unchangedPlan(t)},
+					Results: []terragrunt.Result{
+						{Unit: database, Status: terragrunt.StatusFailed},
+						{Unit: service, Status: terragrunt.StatusEarlyExit, Reason: terragrunt.ReasonAncestorError, Ancestor: database},
+						{Unit: cache, Status: terragrunt.StatusSucceeded},
+						{Unit: stream, Status: terragrunt.StatusSucceeded},
+					},
+				})
+
+				if close := w.finish(w.start()); close.End != seam.StateFailed {
+					t.Fatalf("the run closed %s, want failed", close.End)
+				}
+
+				summary := w.state().Summary
+				want := []seam.UnitNotPlanned{{Unit: database}, {Unit: service, Needs: database}}
+				if !reflect.DeepEqual(summary.NotPlanned, want) {
+					t.Errorf("the summary's not_planned = %+v, want %+v", summary.NotPlanned, want)
+				}
+				var got []unit.Path
+				for _, u := range summary.Units {
+					got = append(got, u.Unit)
+				}
+				got = append(got, summary.Unchanged...)
+				for _, ex := range summary.Excluded {
+					got = append(got, ex.Unit)
+				}
+				for _, np := range summary.NotPlanned {
+					got = append(got, np.Unit)
+				}
+				if want := []unit.Path{cache, stream, vpc, database, service}; !slices.Equal(got, want) {
+					t.Errorf("the summary holds %v, want each of the round's units once: %v", got, want)
+				}
+			})
+		})
+	}
+}
+
 // 4.5.6, 4.8.4: a plan's offer taken applies as an apply does: where its
 // next round plans units that still wait, with nothing applied since, it
 // fails rather than closing done, and a cancelled or failed one runs again

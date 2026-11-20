@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/leeovery/terrace/internal/app"
 	"github.com/leeovery/terrace/internal/cli"
+	"github.com/leeovery/terrace/internal/launch"
 )
 
 // version is set at build time with -ldflags "-X main.version=…".
@@ -36,23 +38,55 @@ type process struct {
 	terminals      cli.Terminals
 }
 
+// terminated is ctx, ended too as the process is sent SIGTERM or SIGHUP,
+// each where the process didn't start with it ignored: notifying a signal
+// stops ignoring it, so under nohup a closed terminal would end the list.
+func terminated(ctx context.Context) (context.Context, context.CancelFunc) {
+	var sigs []os.Signal
+	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			sigs = append(sigs, sig)
+		}
+	}
+	if len(sigs) == 0 {
+		return context.WithCancel(ctx)
+	}
+	return signal.NotifyContext(ctx, sigs...)
+}
+
 // run builds terrace from p, runs its arguments, and returns the exit
 // status. Nothing below it reads the process itself.
 func run(ctx context.Context, p process) int {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	ctx, stop := signal.NotifyContext(ctx, stopSignals(p.args)...)
 	defer stop()
 
 	a := app.New(p.app)
 	root := cli.NewRootCommand(cli.Deps{ //nolint:contextcheck // each command's context is cmd.Context(), which Execute sets from ctx
-		Version:   version,
-		Launcher:  a,
-		Records:   a,
-		Process:   a,
-		Getwd:     os.Getwd,
-		Now:       time.Now,
-		Terminals: p.terminals,
+		Version:    version,
+		Launcher:   a,
+		Records:    a,
+		Process:    a,
+		Lists:      a,
+		Getwd:      os.Getwd,
+		Now:        time.Now,
+		Terminals:  p.terminals,
+		Profiles:   a,
+		Terminated: terminated,
 	})
 	root.SetOut(p.stdout)
 	root.SetErr(p.stderr)
-	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr))
+	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr, a))
+}
+
+// stopSignals are the signals that stop the command args runs: an
+// interrupt for every command, and for a run's own process a terminate
+// too, as plain kill and launchd at logout send it, which then takes the
+// stop path an interrupt does (4.6.8). Elsewhere a terminate stays the
+// system's: the command that starts a run only views it, and a terminate
+// detaches it (4.8.7).
+func stopSignals(args []string) []os.Signal {
+	if len(args) > 0 && args[0] == launch.ProcessCommand {
+		return []os.Signal{os.Interrupt, syscall.SIGTERM}
+	}
+	return []os.Signal{os.Interrupt}
 }

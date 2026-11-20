@@ -37,7 +37,7 @@ func offered(t *testing.T) (*record.Run, *life) {
 		t.Fatalf("the plan is %s, want its offer standing", st.State)
 	}
 	spec := Spec{Units: []terragrunt.Unit{{Path: st.Units[0].Path}}}
-	return run, &life{run: run, st: st, spec: spec, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
+	return run, &life{run: run, st: st, spec: spec, round: 1, rounds: 1, tally: record.NewTally()}
 }
 
 // 4.8.4, 4.9.1: a close the record refuses for a run its engine last read
@@ -190,7 +190,7 @@ func TestCloseTakesTheEndTheRecordGaveTheRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l := &life{run: run, st: st, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
+		l := &life{run: run, st: st, round: 1, rounds: 1, tally: record.NewTally()}
 		lost := errors.New("the record went unreadable")
 
 		err = l.close(t.Context(), t.Context(), seam.StateFailed, lost)
@@ -240,7 +240,7 @@ func TestARecordedCloseTakesTheEndAnotherProcessGaveTheRun(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				run := tt.run(t)
-				l := &life{run: run, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
+				l := &life{run: run, round: 1, rounds: 1, tally: record.NewTally()}
 
 				err := l.recordClose(t.Context(), tt.close)
 
@@ -284,7 +284,7 @@ func TestAStoppingRunsCloseOutlivesItsContext(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				l := &life{run: run, st: st, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}, applyStarted: tt.applyStarted, stopped: tt.stopped}
+				l := &life{run: run, st: st, round: 1, rounds: 1, tally: record.NewTally(), applyStarted: tt.applyStarted, stopped: tt.stopped}
 				ctx, stop := context.WithCancel(t.Context())
 				out, _, g := outlive(ctx)
 				defer g.release()
@@ -425,7 +425,7 @@ func TestAnApplysEveryResultIsTheRunsThoughItsEventCantBeWritten(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
 		stop()
 		database, cache, stream := at(t, "acme-prod/production/api/database"), at(t, "acme-prod/production/api/cache"), at(t, "acme-prod/production/data/stream")
-		l := &life{run: run, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
+		l := &life{run: run, round: 1, rounds: 1, tally: record.NewTally()}
 		reported := ran{tofu: newTofuLines(), outcome: terragrunt.Outcome{Results: []terragrunt.Result{
 			{Unit: database, Status: terragrunt.StatusSucceeded},
 			{Unit: cache, Status: terragrunt.StatusFailed},
@@ -438,8 +438,9 @@ func TestAnApplysEveryResultIsTheRunsThoughItsEventCantBeWritten(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("finishApply() error = %v, want the writes' errors", err)
 		}
-		if len(l.results) != 2 || l.results[0].Outcome != seam.OutcomeApplied || l.results[1].Outcome != seam.OutcomeFailed {
-			t.Errorf("the run's results = %+v, want api/database applied and api/cache failed", l.results)
+		results := l.tally.Settle([]unit.Path{database, cache, stream}, 1, seam.StateDone).Results
+		if len(results) != 2 || results[0].Outcome != seam.OutcomeApplied || results[1].Outcome != seam.OutcomeFailed {
+			t.Errorf("the run's results = %+v, want api/database applied and api/cache failed", results)
 		}
 		if len(l.pending) != 1 || l.pending[0].Unit != stream || l.rounds != 2 {
 			t.Errorf("the run waits on %+v in %d rounds, want data/stream waiting for round 2", l.pending, l.rounds)
@@ -516,7 +517,7 @@ func TestAStoppedApplysErrorIsRunsWhereItsWritesFail(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				run, ctx := tt.run(t)
 				database := at(t, "acme-prod/production/api/database")
-				l := &life{run: run, round: 1, rounds: 1, unchanged: map[unit.Path]bool{}}
+				l := &life{run: run, round: 1, rounds: 1, tally: record.NewTally()}
 				stopped := ran{tofu: newTofuLines(), stopped: errStopped, outcome: terragrunt.Outcome{
 					Signalled: true, Results: []terragrunt.Result{{Unit: database, Status: tt.status}},
 				}}

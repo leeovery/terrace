@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "config",
+    "message": "<world>/home/infra/terrace.hcl:2,13-19: Invalid apply; apply must be \"allow\", \"human\" or \"never\", not \"alow\".",
+    "next": []
+  }
+}

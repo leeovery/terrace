@@ -58,6 +58,38 @@ func TestStreamHandsOverTheSeededIDsFirst(t *testing.T) {
 	}
 }
 
+// A run seeded as signalled calls its OnInterrupt once, before its output,
+// as the real one calls it before it signals; one seeded as ending by
+// itself doesn't.
+func TestStreamCallsOnInterruptForARunSeededSignalled(t *testing.T) {
+	tests := []struct {
+		name   string
+		ending runner.Ending
+		want   int
+	}{
+		{"interrupted", runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}}, 1},
+		{"interrupted, then killed", runner.Ending{Signals: []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}}, 1},
+		{"ending by itself", runner.Ending{}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := runnertest.New()
+			fake.SeedStream("/srv/infra", "terragrunt run", runnertest.Streamed{Stdout: []byte("out\n"), Ending: tt.ending})
+			var out bytes.Buffer
+			var calls int
+			var wroteFirst bool
+			onInterrupt := func() { calls, wroteFirst = calls+1, out.Len() > 0 }
+
+			_, err := fake.Stream(t.Context(), runner.Command{Dir: "/srv/infra", Name: "terragrunt", Args: []string{"run"}},
+				runner.Output{Stdout: &out, OnInterrupt: onInterrupt})
+
+			if err != nil || calls != tt.want || wroteFirst {
+				t.Errorf("Stream() called OnInterrupt %d times, output first %v, %v; want %d, before any output", calls, wroteFirst, err, tt.want)
+			}
+		})
+	}
+}
+
 // openLog is a file of the test's own holding held, open to append as a
 // run's log is.
 func openLog(t *testing.T, held string) *os.File {

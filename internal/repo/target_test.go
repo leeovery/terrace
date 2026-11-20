@@ -9,6 +9,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/git"
+	"github.com/leeovery/terrace/internal/git/gittest"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/runner/runnertest"
@@ -16,7 +17,7 @@ import (
 )
 
 func TestTarget(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	root := filepath.Join(base, "infra")
 	prod := filepath.Join(root, "acme-prod", "production")
 	outside := filepath.Join(base, "elsewhere")
@@ -54,7 +55,7 @@ func TestTarget(t *testing.T) {
 }
 
 func TestTargetRefuses(t *testing.T) {
-	base := tempDir(t)
+	base := gittest.TempDir(t)
 	root := filepath.Join(base, "infra")
 	mkdirs(t, root, filepath.Join(base, "elsewhere"), filepath.Join(base, "infra-other"))
 	file := filepath.Join(root, "acme-prod", "app", "terragrunt.hcl")
@@ -152,7 +153,7 @@ func TestBoundaryErrorNamesTheOtherOnlyWhereThereIsOne(t *testing.T) {
 // A nested worktree, clone or submodule, targeted from the checkout around
 // it, is another work tree: its own rules, never the outer config's.
 func TestTargetRefusesAnotherWorkTree(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	touch(t, filepath.Join(top, repo.ConfigFile))
 	nested := filepath.Join(top, ".claude", "worktrees", "feature")
 	app := filepath.Join(nested, "acme-prod", "app")
@@ -199,7 +200,7 @@ func TestTargetRefusesAnotherConfig(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			top := tempDir(t)
+			top := gittest.TempDir(t)
 			east := filepath.Join(top, "estates", "east")
 			app := filepath.Join(east, "acme-prod", "app")
 			mkdirs(t, app)
@@ -224,7 +225,7 @@ func TestTargetRefusesAnotherConfig(t *testing.T) {
 
 // Outside git, the terrace.hcl rule stands alone: git isn't asked.
 func TestTargetOutsideGitAsksOnlyForConfigs(t *testing.T) {
-	root := tempDir(t)
+	root := gittest.TempDir(t)
 	touch(t, filepath.Join(root, repo.ConfigFile))
 	east := filepath.Join(root, "estates", "east")
 	touch(t, filepath.Join(east, repo.ConfigFile))
@@ -245,7 +246,7 @@ func TestTargetOutsideGitAsksOnlyForConfigs(t *testing.T) {
 // holds a ConfigFile; the root's own, and one beside the unit's path, are
 // no boundary.
 func TestUnderOwnConfigRefusesAUnitUnderAnotherConfig(t *testing.T) {
-	root := tempDir(t)
+	root := gittest.TempDir(t)
 	touch(t, filepath.Join(root, repo.ConfigFile))
 	east := filepath.Join(root, "estates", "east")
 	touch(t, filepath.Join(east, repo.ConfigFile))
@@ -283,7 +284,7 @@ func TestUnderOwnConfigRefusesAUnitUnderAnotherConfig(t *testing.T) {
 
 // The root's own config, and the root's own work tree, are no boundary.
 func TestTargetTakesTheRootsOwnWorkTreeAndConfig(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	root := filepath.Join(top, "estate")
 	app := filepath.Join(root, "acme-prod", "app")
 	mkdirs(t, app)
@@ -305,7 +306,7 @@ func TestTargetTakesTheRootsOwnWorkTreeAndConfig(t *testing.T) {
 // git exiting with a failure for a target, as inside a git folder or below
 // a broken .git, is a boundary of the root's work tree, wrapping git's error.
 func TestTargetRefusesAFolderGitCantPlace(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	dotGit := filepath.Join(top, ".git")
 	mkdirs(t, dotGit)
 	fake := runnertest.New()
@@ -322,7 +323,7 @@ func TestTargetRefusesAFolderGitCantPlace(t *testing.T) {
 // git that never ran is no answer about the target: its error is returned,
 // never a boundary.
 func TestTargetReturnsAFailureToRunGit(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	fake := runnertest.New()
 	fake.Seed(top, "git rev-parse --show-toplevel", runner.Result{}, runner.ErrNotFound)
 
@@ -335,7 +336,7 @@ func TestTargetReturnsAFailureToRunGit(t *testing.T) {
 
 // A run that has ended isn't a boundary: its error is returned as it is.
 func TestTargetReturnsAnEndedRunsError(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	g := newFakeGit()
@@ -350,7 +351,7 @@ func TestTargetReturnsAnEndedRunsError(t *testing.T) {
 
 // git's answer, given though the run has since ended, still holds.
 func TestTargetHoldsGitsAnswerWhenTheRunEnds(t *testing.T) {
-	top := tempDir(t)
+	top := gittest.TempDir(t)
 	nested := filepath.Join(top, "feature")
 	mkdirs(t, nested)
 	g := newFakeGit()

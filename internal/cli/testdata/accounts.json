@@ -1,0 +1,110 @@
+{
+  "accounts": [
+    {
+      "name": "acme-prod",
+      "id": "111122223333",
+      "tiers": [
+        "production"
+      ],
+      "signed_in": false,
+      "can_delete": true,
+      "profiles": [
+        {
+          "profile": "acme-prod",
+          "phases": [
+            "plan"
+          ],
+          "signed_in": true,
+          "sign_in_renews": true,
+          "login": "aws sso login --profile acme-prod",
+          "can_delete": true,
+          "deleters": [
+            "ApplyAccess"
+          ],
+          "checked_at": "2026-11-17T14:00:00+01:00"
+        },
+        {
+          "profile": "acme-prod-apply",
+          "phases": [
+            "apply"
+          ],
+          "signed_in": false,
+          "sign_in_renews": false,
+          "expired_at": "2026-11-17T13:00:00+01:00",
+          "login": "aws sso login --profile acme-prod-apply",
+          "can_delete": null,
+          "unchecked": {
+            "reason": "signed_out"
+          }
+        }
+      ],
+      "delete_sign_ins": [
+        {
+          "profile": "acme-prod-delete",
+          "set_up": true
+        }
+      ]
+    },
+    {
+      "name": "acme-shared",
+      "id": "777788889999",
+      "tiers": [
+        "shared"
+      ],
+      "signed_in": true,
+      "can_delete": null,
+      "profiles": [
+        {
+          "phases": [
+            "plan",
+            "apply"
+          ],
+          "signed_in": true,
+          "sign_in_renews": false,
+          "reaches": "444455556666",
+          "can_delete": null,
+          "unchecked": {
+            "reason": "account_mismatch",
+            "detail": "444455556666"
+          }
+        }
+      ],
+      "delete_sign_ins": [
+        {
+          "profile": "acme-shared-delete",
+          "set_up": false
+        }
+      ]
+    },
+    {
+      "name": "acme-staging",
+      "id": "444455556666",
+      "tiers": [
+        "staging"
+      ],
+      "signed_in": false,
+      "can_delete": null,
+      "profiles": [
+        {
+          "profile": "acme-staging",
+          "phases": [
+            "plan",
+            "apply"
+          ],
+          "signed_in": false,
+          "sign_in_renews": false,
+          "login_unchecked": {
+            "reason": "out_of_reach",
+            "detail": "profile acme-staging: the cloud is out of reach"
+          },
+          "can_delete": null,
+          "unchecked": {
+            "reason": "out_of_reach",
+            "detail": "profile acme-staging: the cloud is out of reach"
+          }
+        }
+      ],
+      "delete_sign_ins": []
+    }
+  ]
+}

@@ -167,6 +167,7 @@
         "reason": "exclude block in its terragrunt.hcl"
       }
     ],
+    "not_planned": [],
     "notes": [
       {
         "text": "the database replacement is the upgrade",

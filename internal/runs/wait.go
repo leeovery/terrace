@@ -3,9 +3,11 @@ package runs
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 )
 
@@ -30,22 +32,72 @@ func Wait(ctx context.Context, run *record.Run) (record.RunState, error) {
 	})
 }
 
+// interruptEvery is how often a cancel that follows a running run to its
+// close tries to send its Terragrunt the interrupt itself, until it has:
+// the run's process may die after the cancel lands, before it passes the
+// interrupt on.
+const interruptEvery = time.Second
+
 // Cancel lands a cancel on run, by by, and follows it until it closes: at
-// once for a run that waits on a person, and once its running units finish
-// for one that runs (4.8.2, 4.8.3). A run already cancelling is followed
-// to its close as well. On a run that has ended, its error is the
-// *record.NotWaitingError the record refuses it with, and on one whose
-// record this terrace can't read in full, the *record.UnreadableError.
+// once for a run that waits on a person, and once its Terragrunt, its
+// interrupt passed on, has exited for one that runs (4.8.3, 4.8.9). A run
+// already cancelling is followed to its close as well. On a run that has
+// ended, its error is the *record.NotWaitingError the record refuses it
+// with, and on one whose record this terrace can't read in full, the
+// *record.UnreadableError.
 func Cancel(ctx context.Context, run *record.Run, by seam.By) (record.RunState, error) {
-	_, err := standing(run.Cancel(ctx, by, seam.ViaCancel))
+	st, err := standing(run.Cancel(ctx, by, seam.ViaCancel))
 	if notWaiting, ok := errors.AsType[*record.NotWaitingError](err); ok && notWaiting.Run.State == seam.StateCancelling {
-		err = nil
+		st, err = notWaiting.Run, nil
 	}
 	if err != nil {
 		return record.RunState{}, err
 	}
-	return until(ctx, run, func(st record.RunState) bool { return st.State.Ended() })
+	if st.State != seam.StateCancelling {
+		return until(ctx, run, ended)
+	}
+	return followCancelling(ctx, run)
 }
+
+// followCancelling follows run, cancelling, to its close, trying from the
+// first and every interruptEvery to send its Terragrunt the interrupt
+// itself, until it has: where the run's process has gone and Terragrunt
+// runs on, nothing else would (decisions 52, 58), whether it died before
+// the cancel landed or after. The record sends it once at most, whoever
+// tries, and never where the run's process sent it. A try that fails ends
+// the follow with its error.
+func followCancelling(ctx context.Context, run *record.Run) (record.RunState, error) {
+	follow, stop := context.WithCancelCause(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer stop(nil)
+	wg.Go(func() {
+		tick := time.NewTicker(interruptEvery)
+		defer tick.Stop()
+		for {
+			sent, err := run.InterruptOrphaned(follow, runner.Interrupt)
+			if err != nil {
+				stop(err)
+			}
+			if sent || err != nil {
+				return
+			}
+			select {
+			case <-follow.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	})
+	st, err := until(follow, run, ended)
+	if cause := context.Cause(follow); err != nil && ctx.Err() == nil && cause != nil {
+		return st, cause
+	}
+	return st, err
+}
+
+// ended reports whether the run in st has ended.
+func ended(st record.RunState) bool { return st.State.Ended() }
 
 // closeGrace is how long a follower waits, once a run has ended, for the
 // close its process writes after it, with the run's results and next

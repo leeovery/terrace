@@ -18,6 +18,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // handOff starts cmd holding the run's lease, as the engine hands it to the
@@ -77,6 +78,30 @@ func TestADeadTakenOfferRunsAgainAsAnApply(t *testing.T) {
 
 	if st.Finished == nil || len(st.Finished.Next) != 2 || st.Finished.Next[1].Command != "terrace apply acme-prod/production" {
 		t.Errorf("the dead taken offer's close = %+v, want the apply again", st.Finished)
+	}
+}
+
+// 3.4.3: a run whose process died once its first round applied, before its
+// second planned, closes keeping the need the first round asked at.
+func TestADeadRunBetweenRoundsKeepsTheNeedItsLastRoundAskedAt(t *testing.T) {
+	run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api, etl), record.Facts{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, run, summary(1, 2, seam.NeedClick, api), asks(1, seam.NeedClick))
+	approve(t, run, q1)
+	appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: api, Round: 1},
+		seam.RoundFinished{Round: 1, Applied: []unit.Path{api}, Waiting: []seam.UnitWait{waits(etl)}})
+	if st := stateOf(t, run); st.State != seam.StatePlanning || st.Round != 2 {
+		t.Fatalf("the run is %s in round %d, want planning round 2", st.State, st.Round)
+	}
+
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if st := stateOf(t, run); st.State != seam.StateFailed || st.Needs != seam.NeedClick {
+		t.Errorf("the run once its process died is %s, needing %q, want failed, needing the click", st.State, st.Needs)
 	}
 }
 
@@ -390,6 +415,31 @@ func TestAWaitForARunsLockEndsWithItsContext(t *testing.T) {
 
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("Append() while another holds the run's lock error = %v, want the context's deadline", err)
+		}
+	})
+}
+
+// A cancel's try to interrupt the tools of a run whose process holds its
+// lease, as it tries every second, never waits on the run's lock: it
+// probes the lease first.
+func TestAnInterruptsTryWhileTheRunsProcessLivesNeverWaitsOnItsLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, newClock()), apply(api))
+		holder, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = holder.Close() }()
+		if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+		defer stop()
+
+		sent, err := run.InterruptOrphaned(ctx, func(int) error { return nil })
+
+		if sent || err != nil {
+			t.Errorf("InterruptOrphaned() while another holds the run's lock = %t, %v, want nothing sent, at once", sent, err)
 		}
 	})
 }

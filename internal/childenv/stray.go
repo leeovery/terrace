@@ -1,4 +1,4 @@
-package cloud
+package childenv
 
 import (
 	"slices"
@@ -12,7 +12,8 @@ const serviceEndpointPrefix = "AWS_ENDPOINT_URL_"
 // StrayCredentialVariables are spec 6.2.5's stray credential variables, by
 // name: every AWS variable that selects or supplies credentials, a profile,
 // a role, a config file or an endpoint, the endpoint names OpenTofu's AWS
-// backend reads, and Terragrunt's IAM-role variables, deprecated names too. Every AWS_ENDPOINT_URL_<SERVICE> is one too, which no list can
+// backend reads, and Terragrunt's IAM-role variables, deprecated names
+// too. Every AWS_ENDPOINT_URL_<SERVICE> is one too, which no list can
 // hold: IsStrayCredentialVariable matches them.
 func StrayCredentialVariables() []string {
 	return []string{

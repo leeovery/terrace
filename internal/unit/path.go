@@ -68,3 +68,9 @@ func (p Path) Parent() (Path, bool) {
 func (p Path) Join(name string) (Path, error) {
 	return ParsePath(path.Join(p.p, name))
 }
+
+// Under reports whether p is base or a folder below it.
+func (p Path) Under(base Path) bool {
+	_, ok := below(base, p)
+	return ok
+}
