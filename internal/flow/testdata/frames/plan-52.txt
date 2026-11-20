@@ -1,0 +1,53 @@
+ terrace ─ apply acme-prod/production          k7f2
+
+ started 14:00 by the agent · tier production
+ 40 units · eu-west-1
+
+ ● ops/sns            +1                       4.1s
+     + sns_topic.oncall
+ ● platform/ecr       +1                       5.3s
+     + ecr_repository.worker
+ ● auth/pool          ~1                       6.1s
+     ~ cognito_user_pool.main password_policy
+ ● data/bucket        ~1 ←1                    7.2s
+     ~ s3_bucket_policy.raw policy  +1
+ ● ops/iam            ~2                       8.8s
+     ~ iam_role.deploy max_session_duration  +1
+ ● platform/cluster   ~1                      12.4s
+     ~ eks_cluster.main enabled_cluster_log_types
+ ● platform/endpoints +2                       9.7s
+     + vpc_endpoint.ssm  + vpc_endpoint.ssmmessages
+ ● web/bucket         ~1                       5.5s
+     ~ s3_bucket_lifecycle_configuration.assets
+ ● api/queue          +2                       6.3s
+     + sqs_queue.jobs  + sqs_queue.jobs_dlq
+ ● auth/lambda        ~1                       7.9s
+     ~ lambda_function.pre_signup runtime, …
+ ● api/cache          ~1                       9.1s
+     ~ elasticache_replication_group.main
+ ● data/stream        +3                      10.6s
+     + kinesis_stream.events  +2
+ ● platform/nodes     ~2                      14.8s
+     ~ eks_node_group.general scaling_config  +1
+ ● api/database       +1 ~2 ±1                18.2s
+     ± db_instance.main engine_version, …  +3
+ ● api/alb            ~1 -1                    8.4s
+     - lb_listener_rule.legacy_redirect  +1
+ ↻ data/etl           +2                       9.8s
+     waits for round 2
+     planned against mock outputs from data/stream
+
+ 31 of 40 planned  ━━━━━──  1m 22s · about 25s left
+ 3 planning · 6 queued · 15 no changes
+ ⠋ api/service                                 7.4s
+   ┃ data.aws_iam_policy_document.task_execution: …
+ ⠋ data/warehouse   ◆                          9.1s
+   ┃ aws_redshift_cluster.main: Refreshing state..…
+ ⠋ web/cdn          ◇                     quiet 38s
+   ┃ aws_cloudfront_distribution.main: Refreshing …
+ = 15 no changes
+     platform/vpc · platform/kms · +13 more
+ ○ 6 queued
+     api/dns · web/service · web/dns · +3 more
+
+ ctrl-c detach or cancel   l log   s show

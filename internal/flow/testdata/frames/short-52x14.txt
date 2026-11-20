@@ -1,0 +1,14 @@
+     + sqs_queue.jobs  + sqs_queue.jobs_dlq
+
+ 10 of 24 applied  ━━━─────  6m 41s · about 5m left
+ 4 running · 9 queued · 1 for round 2
+ ⠋ api/database                              4m 50s
+ ⠋ web/cdn                                   3m 02s
+ ⠋ data/warehouse   ◆                        2m 14s
+ ⠋ ops/iam          ◇                  quiet 1m 40s
+ ○ 9 queued
+ ↻ data/etl
+     waits for round 2
+     planned against mock outputs from data/stream
+ ctrl-c detach or cancel   l log   s show
+

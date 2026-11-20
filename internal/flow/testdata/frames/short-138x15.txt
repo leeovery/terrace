@@ -1,0 +1,15 @@
+ ✓ data/stream        +3        + aws_kinesis_stream.events  + aws_iam_role.firehose  +1 more                     48.3s
+ ✓ platform/nodes     ~2        ~ aws_eks_node_group.general scaling_config  +1 more                              34.6s
+ ✓ platform/endpoints +2        + aws_vpc_endpoint.ssm  + aws_vpc_endpoint.ssmmessages                           1m 38s
+ ✓ api/queue          +2        + aws_sqs_queue.jobs  + aws_sqs_queue.jobs_dlq                                     2.7s
+
+ 10 of 24 applied  ━━━━━━━━────────────  4 running · 9 queued · 1 for round 2                    6m 41s · about 5m left
+ ⠋ api/database       ┃ aws_db_instance.main: Still creating... [4m30s elapsed]                                  4m 50s
+ ⠋ web/cdn            ┃ aws_cloudfront_distribution.main: Still modifying... [id=E2Q4M8ZK1XW7PL, 2m50s elapsed]  3m 02s
+ ⠋ data/warehouse   ◆ ┃ aws_redshift_cluster.main: Modifications complete after 2m3s [id=acme-prod-warehouse]    2m 14s
+ ⠋ ops/iam          ◇ ┃ Acquiring state lock. This may take a few moments...                               quiet 1m 40s
+ ○ 9 queued             api/cache · auth/lambda · api/service · api/alb · api/dns · web/service · web/dns · +2 more
+ ↻ data/etl             waits for round 2 · planned against mock outputs from data/stream
+
+ ctrl-c detach or cancel   l log   s show
+

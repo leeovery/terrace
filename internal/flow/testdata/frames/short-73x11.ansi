@@ -1,0 +1,10 @@
+ [0;1m10 of 24[0m applied  [0;38;2;98;163;251m━━━━━━━━[0;2m────────────[0m           6m 41s[0;2m · about 5m left[0m
+ 4 running[0;2m · [0m9 queued[0;2m · [0m1 for round 2
+ [0;38;2;98;163;251m⠋[0m [0;1mapi/database[0m       [0;2m┃[0m [0;2maws_db_instance.main: Still creating...…[0m  [0;2m4m 50s[0m
+ [0;38;2;98;163;251m⠋[0m [0;1mweb/cdn[0m            [0;2m┃[0m [0;2maws_cloudfront_distribution.main: Still…[0m  [0;2m3m 02s[0m
+ [0;38;2;98;163;251m⠋[0m [0;1mdata/warehouse[0m   [0;38;2;98;163;251m◆[0m [0;2m┃[0m aws_redshift_cluster.main: Modification…  [0;2m2m 14s[0m
+ [0;38;2;98;163;251m⠋[0m [0;1mops/iam[0m          [0;33m◇[0m [0;2m┃[0m [0;2mAcquiring state lock. This may ta…[0m  [0;33mquiet 1m 40s[0m
+ [0;2m○[0m [0;2m9 queued[0m             [0;2mapi/cache · auth/lambda · api/service · +6 more[0m
+ [0;36m↻[0m [0;1mdata/etl[0m             waits for round 2
+                        [0;2mplanned against mock outputs from data/stream[0m
+ [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m   [0;1;38;2;98;163;251ml[0m [0;2mlog[0m   [0;1;38;2;98;163;251ms[0m [0;2mshow[0m

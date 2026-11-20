@@ -1,0 +1,56 @@
+package frametest_test
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/leeovery/terrace/internal/frametest"
+)
+
+func grid(t *testing.T, rows ...string) frametest.Grid {
+	t.Helper()
+	g, err := frametest.Parse(strings.Join(rows, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// Each of the width sweep's four checks, and a view in the flow judged at
+// its most width (design/terminal-ui.md, "The width sweep").
+func TestTheSweepsChecks(t *testing.T) {
+	t.Parallel()
+	full := strings.Repeat("x", 30)
+	tests := []struct {
+		name  string
+		sweep frametest.Sweep
+		rows  []string
+		width int
+		want  []string
+	}{
+		{"a name cut with room", frametest.Sweep{Names: []string{"data/warehouse"}}, []string{full, " data/ware…"}, 40, []string{frametest.CutWithRoom}},
+		{"a name cut with no room", frametest.Sweep{Names: []string{"data/warehouse"}}, []string{full, strings.Repeat("y", 31) + " data/ware…"}, 42, nil},
+		{"a fold with rows spare", frametest.Sweep{Fold: regexp.MustCompile(`▼ \d+ more`)}, []string{full, " ▼ 3 more", "", "", ""}, 40, []string{frametest.FoldWithRoom}},
+		{"a fold at the foot", frametest.Sweep{Fold: regexp.MustCompile(`▼ \d+ more`)}, []string{full, "", "", " ▼ 3 more"}, 40, nil},
+		{"nothing drawn", frametest.Sweep{Draws: func(rows []string) bool {
+			return slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, "database") })
+		}},
+			[]string{full, "", "", "", "", ""}, 40, []string{frametest.NothingDrawn}},
+		{"a wasted third", frametest.Sweep{}, []string{strings.Repeat("x", 20) + strings.Repeat("─", 20)}, 40, []string{frametest.WastedThird}},
+		{"judged at the flow's most width", frametest.Sweep{Most: 30}, []string{full}, 138, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, b := range tt.sweep.Check(grid(t, tt.rows...), tt.width) {
+				got = append(got, b.Rule)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Check() broke %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
