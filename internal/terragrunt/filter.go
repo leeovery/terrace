@@ -46,14 +46,14 @@ func scopeOf(r repo.Repo) scope {
 }
 
 // filters are the --filter arguments of the units under target, as f
-// narrows or widens them, less those under the folders apart: the
+// narrows or widens them, less those under the folders nested: the
 // target's folder, and with --with-deps its dependencies (spec 3.2.1).
 //
 // A path filter ending in ** takes no unit at its own folder, so a target
 // takes two, and --with-deps takes each with its dependencies, as
 // '{./unit}...' does. Each filter names the root by its path from s's
 // folder, so a root no filter can hold is refused whatever the target.
-func (s scope) filters(target unit.Path, f Flags, apart []string) ([]string, error) {
+func (s scope) filters(target unit.Path, f Flags, nested []string) ([]string, error) {
 	if err := s.rootFilterable(); err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s scope) filters(target unit.Path, f Flags, apart []string) ([]string, err
 	if err := s.filterable(at); err != nil {
 		return nil, err
 	}
-	exclusions, err := s.exclusions(at, f, apart)
+	exclusions, err := s.exclusions(at, f, nested)
 	if err != nil {
 		return nil, err
 	}
@@ -69,13 +69,13 @@ func (s scope) filters(target unit.Path, f Flags, apart []string) ([]string, err
 }
 
 // exclusions are the --filter arguments that leave out the units under
-// the folders apart, slash paths from s's folder, within the reach of a
+// the folders nested, slash paths from s's folder, within the reach of a
 // run of the folder at, as f widens it: at's folder, or with --with-deps
 // the whole of s's. A folder outside it is no matter, though no filter
 // could name it.
-func (s scope) exclusions(at string, f Flags, apart []string) ([]string, error) {
+func (s scope) exclusions(at string, f Flags, nested []string) ([]string, error) {
 	var exprs []string
-	for _, n := range apart {
+	for _, n := range nested {
 		if !f.reachesOut() && at != "." && n != at && !strings.HasPrefix(n, at+"/") {
 			continue
 		}
@@ -265,16 +265,5 @@ func holds(p string) bool {
 // runFilters are the --filter arguments that name exactly units, from the
 // repo's root, the folder runs start in.
 func runFilters(units []unit.Path) ([]string, error) {
-	args := make([]string, 0, 2*len(units))
-	for _, u := range units {
-		if !holds(u.String()) {
-			return nil, &UnfilterableError{Name: u.String()}
-		}
-		f := "./" + u.String()
-		if u.IsRoot() {
-			f = "."
-		}
-		args = append(args, "--filter", f)
-	}
-	return args, nil
+	return scope{}.unitFilters(units, Flags{})
 }

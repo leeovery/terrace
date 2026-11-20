@@ -249,13 +249,7 @@ func (p Profile) LoginCommand() string {
 	if p.IdentityCenter == nil || !p.IdentityCenter.Complete() {
 		return ""
 	}
-	return LoginCommand(p.IdentityCenter.Profile)
-}
-
-// LoginCommand is the command that signs in the Identity Center profile
-// named (spec 6.3.5).
-func LoginCommand(name config.ProfileName) string {
-	return shellword.Join("aws", "sso", "login", "--profile", string(name))
+	return shellword.Join("aws", "sso", "login", "--profile", string(p.IdentityCenter.Profile))
 }
 
 // WriteAccessQuery asks whether the everyday credentials can delete in an

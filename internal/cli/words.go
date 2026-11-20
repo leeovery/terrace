@@ -417,9 +417,10 @@ func profiles(e *config.ProfilesError) string {
 	return "this run can't start: " + strings.Join(profileParts(e), "; ")
 }
 
-// crossingProfiles words profiles that differ in a run whose --with-deps
-// takes dependencies in other accounts, as its command line says: a run's
-// start refused, err, is worded from its refusal otherwise.
+// crossingProfiles words profiles that differ in a run under --with-deps,
+// whose units, with their dependencies, cross accounts, as its command
+// line says: a run's start refused, err, is worded from its refusal
+// otherwise.
 func crossingProfiles(err error) (string, bool) {
 	s, ok := itself[*startError](err)
 	if !ok || !s.in.Flags.WithDeps {
@@ -429,7 +430,7 @@ func crossingProfiles(err error) (string, bool) {
 	if !ok || len(e.Conflicts) == 0 {
 		return "", false
 	}
-	return "this run can't start: its dependencies cross accounts, and " + strings.Join(profileParts(e), "; "), true
+	return "this run can't start: its units, with their dependencies, cross accounts, and " + strings.Join(profileParts(e), "; "), true
 }
 
 // profileParts are what refuses a run's profiles, each worded.

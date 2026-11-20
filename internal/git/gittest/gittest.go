@@ -14,8 +14,9 @@ import (
 )
 
 // Env is the environment of a test's real git runs: a home and a global
-// config of the test's own, no system config, and git's words in the C
-// locale, as terrace's own git client reads them.
+// config of the test's own, no system config or attributes, as the demo
+// world's git has, and git's words in the C locale, as terrace's own git
+// client reads them.
 func Env(t *testing.T) []string {
 	t.Helper()
 	home := t.TempDir()
@@ -23,7 +24,7 @@ func Env(t *testing.T) []string {
 	if err := os.WriteFile(global, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C"}
+	return []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "LC_ALL=C"}
 }
 
 // Client is a git.Client running real git under env.

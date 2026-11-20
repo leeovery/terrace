@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/cli"
+	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/plan"
@@ -51,6 +52,8 @@ type world struct {
 	process   *process
 	terminals cli.Terminals
 	cwd       string
+	// cloud holds the AWS config's profiles.
+	cloud *cloudtest.Fake
 }
 
 func newWorld(t *testing.T) *world {
@@ -64,7 +67,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, clock: clk, store: s, process: &process{}, cwd: root}
+	w := &world{t: t, clock: clk, store: s, process: &process{}, cwd: root, cloud: cloudtest.New()}
 	w.launcher = &launcher{w: w}
 	return w
 }
@@ -90,6 +93,7 @@ func (w *world) deps() cli.Deps {
 		Getwd:     func() (string, error) { return w.cwd, nil },
 		Now:       func() time.Time { return w.clock.Now().In(zone) },
 		Terminals: w.terminals,
+		Profiles:  w.cloud,
 	}
 }
 

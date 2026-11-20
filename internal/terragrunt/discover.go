@@ -96,7 +96,8 @@ func (e *NamedAlikeError) Error() string {
 func (e *NamedAlikeError) Kind() errkind.Kind { return errkind.KindConfig }
 
 // GitError is git failing to say what discovery asks of the repo: the
-// checkouts it holds, or the folders it doesn't track or ignores.
+// checkouts it holds, the folders it doesn't track or ignores, or the work
+// tree a unit is in.
 type GitError struct {
 	Err error
 }
@@ -129,12 +130,11 @@ var ErrUnreadableFind error = unexpected("terragrunt find's output unreadable")
 //
 // find runs at the top of the root's git work tree: beside a git filter,
 // Terragrunt 1.1.6 reads paths and lists units from there, wherever it
-// runs. The checkouts within the target's reach are left out, as their
-// units are another checkout's, and so are the folders git wholly
-// ignores, whose units no other clone holds (spec 2.1.4, 2.6.9). find
-// evaluates the units' config, as their dependencies need, here under no
-// profile of the run's: what it finds is what the run's tiers are settled
-// from, and Rediscover finds it again under the run's own.
+// runs. The units of the checkouts nested in the repo are left out, as
+// they're another checkout's (spec 2.6.9). find evaluates the units'
+// config, as their dependencies need, here under no profile of the run's:
+// what it finds is what the run's tiers are settled from, and Rediscover
+// finds it again under the run's own.
 func (c Client) Discover(ctx context.Context, in DiscoverInput) (Discovery, error) {
 	if _, err := os.Stat(in.targetDir()); errors.Is(err, fs.ErrNotExist) {
 		return Discovery{}, &NoUnitsError{Target: in.Target, Affected: in.Flags.Affected}
@@ -209,31 +209,43 @@ func ChangedUnits(settled, found []unit.Path) error {
 }
 
 // listed are the units find lists under in's target, its stacks
-// generated, under env.
+// generated, under env, less those of the checkouts nested in the repo.
 func (c Client) listed(ctx context.Context, in DiscoverInput, env []string) (Discovery, error) {
 	s := scopeOf(in.Repo)
-	apart, err := c.leftOut(ctx, in.Repo, s)
+	nested, err := c.nestedCheckouts(ctx, in.Repo, s)
 	if err != nil {
 		return Discovery{}, err
 	}
+	var d Discovery
 	if in.Flags.Affected {
-		return c.affected(ctx, in, env, s, apart)
+		d, err = c.affected(ctx, in, env, s, nested)
+	} else {
+		d.Units, err = c.targets(ctx, in, env, s, nested)
 	}
-	filters, err := s.filters(in.Target, in.Flags, apart)
 	if err != nil {
 		return Discovery{}, err
 	}
-	units, err := c.find(ctx, s.dir, env, filters, s.units)
+	d.Units, err = c.own(ctx, in.Repo, d.Units)
 	if err != nil {
 		return Discovery{}, err
 	}
-	return Discovery{Units: units}, nil
+	return d, nil
+}
+
+// targets are the units under in's target, as its flags widen them, less
+// those under the folders nested.
+func (c Client) targets(ctx context.Context, in DiscoverInput, env []string, s scope, nested []string) ([]Unit, error) {
+	filters, err := s.filters(in.Target, in.Flags, nested)
+	if err != nil {
+		return nil, err
+	}
+	return c.find(ctx, s.dir, env, filters, s.units)
 }
 
 // affected are the units under in's target that Terragrunt's
 // --filter-affected finds changed since the repo's default branch, which
 // Terragrunt names, and with --with-deps their dependencies (spec 3.2.1,
-// 3.2.3), less the units under the folders apart.
+// 3.2.3), less the units under the folders nested.
 //
 // Terragrunt 1.1.6 takes the union of --filter-affected and a path filter
 // beside it, so its find runs alone, and the units under the target are
@@ -242,11 +254,11 @@ func (c Client) listed(ctx context.Context, in DiscoverInput, env []string) (Dis
 // removed on the branch too: a second find, of the units it kept, names
 // those the repo's work tree holds, with their dependencies in it. The
 // rest were removed on the branch, and nothing runs them.
-func (c Client) affected(ctx context.Context, in DiscoverInput, env []string, s scope, apart []string) (Discovery, error) {
+func (c Client) affected(ctx context.Context, in DiscoverInput, env []string, s scope, nested []string) (Discovery, error) {
 	if err := s.rootFilterable(); err != nil {
 		return Discovery{}, err
 	}
-	exclusions, err := s.exclusions(path.Join(s.prefix, in.Target.String()), in.Flags, apart)
+	exclusions, err := s.exclusions(path.Join(s.prefix, in.Target.String()), in.Flags, nested)
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -331,16 +343,13 @@ func (c Client) generateStacks(ctx context.Context, in DiscoverInput, env []stri
 	return nil
 }
 
-// leftOut are the folders below s's folder whose units discovery leaves
-// out, by their paths from s's folder: the checkouts other than the one
-// holding r's root, which are another checkout's, and the folders git
-// wholly ignores, whose units no other clone holds (spec 2.1.4, 2.6.9).
-// The checkouts are the git work trees, the repos git's index records,
-// and the untracked repos git stops at; a repo in an ignored folder goes
-// with it. A stack's generated folder is kept, though git ignores it: its
-// stack generates it in every clone. Each is spelled as the disk holds
-// it, as find spells what it lists, not as git keeps it typed.
-func (c Client) leftOut(ctx context.Context, r repo.Repo, s scope) ([]string, error) {
+// nestedCheckouts are the checkouts below s's folder other than the one
+// holding r's root, by their paths from s's folder: the git work trees,
+// the repos git's index records, and the untracked repos git stops at.
+// Each is spelled as the disk holds it, as find spells what it lists, not
+// as git keeps it typed. A checkout in a folder git ignores, which git
+// lists as the folder alone, is found apart, unit by unit (own).
+func (c Client) nestedCheckouts(ctx context.Context, r repo.Repo, s scope) ([]string, error) {
 	if r.GitTop == "" {
 		return nil, nil
 	}
@@ -356,22 +365,18 @@ func (c Client) leftOut(ctx context.Context, r repo.Repo, s scope) ([]string, er
 	if err != nil {
 		return nil, fmt.Errorf("list the folders git doesn't track: %w", &GitError{Err: err})
 	}
-	ignored, err := c.Git.IgnoredFolders(ctx, r.GitTop)
-	if err != nil {
-		return nil, fmt.Errorf("list the folders git ignores: %w", &GitError{Err: err})
-	}
-	var apart []string
-	for _, dir := range slices.Concat(trees, links, slices.DeleteFunc(untracked, notARepo), slices.DeleteFunc(ignored, generated)) {
+	var nested []string
+	for _, dir := range slices.Concat(trees, links, slices.DeleteFunc(untracked, notARepo)) {
 		p, err := repo.Physical(dir)
 		if err != nil {
-			continue // a folder that isn't there, or can't be read, holds nothing find lists
+			continue // a checkout that isn't there, or can't be read, holds nothing find lists
 		}
 		rel, err := filepath.Rel(s.dir, p)
-		if err == nil && rel != "." && filepath.IsLocal(rel) && !slices.Contains(apart, filepath.ToSlash(rel)) {
-			apart = append(apart, filepath.ToSlash(rel))
+		if err == nil && rel != "." && filepath.IsLocal(rel) && !slices.Contains(nested, filepath.ToSlash(rel)) {
+			nested = append(nested, filepath.ToSlash(rel))
 		}
 	}
-	return apart, nil
+	return nested, nil
 }
 
 // notARepo reports whether dir holds no .git, a repo's folder or the file
@@ -381,9 +386,45 @@ func notARepo(dir string) bool {
 	return err != nil
 }
 
-// generated reports whether dir is a stack's generated folder.
-func generated(dir string) bool {
-	return filepath.Base(dir) == stackDir
+// own are units less those of a checkout nested in a folder git ignores,
+// which git lists as the folder alone, so no filter left them out: git
+// places each unit inside such a folder, and one in another work tree is
+// that checkout's (spec 2.6.9). Every other unit there is the repo's, as a
+// stack's generated units, a local unit, or a root in an outer repo's
+// ignored folder are.
+func (c Client) own(ctx context.Context, r repo.Repo, units []Unit) ([]Unit, error) {
+	if r.GitTop == "" || len(units) == 0 {
+		return units, nil
+	}
+	ignored, err := c.Git.IgnoredFolders(ctx, r.GitTop)
+	if err != nil {
+		return nil, fmt.Errorf("list the folders git ignores: %w", &GitError{Err: err})
+	}
+	var kept []Unit
+	for _, u := range units {
+		dir := filepath.Join(r.Root, filepath.FromSlash(u.Path.String()))
+		if !slices.ContainsFunc(ignored, func(folder string) bool { return inside(folder, dir) }) {
+			kept = append(kept, u)
+			continue
+		}
+		top, err := c.Git.TopLevel(ctx, dir)
+		if err != nil {
+			return nil, fmt.Errorf("find the git work tree of %s: %w", u.Path, &GitError{Err: err})
+		}
+		if p, err := repo.Physical(top); err == nil {
+			top = p
+		}
+		if top == r.GitTop {
+			kept = append(kept, u)
+		}
+	}
+	return kept, nil
+}
+
+// inside reports whether dir is folder or below it.
+func inside(folder, dir string) bool {
+	rel, err := filepath.Rel(folder, dir)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // find lists the units filters take, run in dir, read by fromFind.

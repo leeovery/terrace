@@ -415,12 +415,25 @@ func terragruntsOwnAffected(t *testing.T, d demo, target string) []unit.Path {
 	return units
 }
 
-// A folder git wholly ignores holds no unit any other clone has: discovery
-// leaves its units out, a clone in it as much as a unit's config, and a
-// plan of the root's units runs the estate's alone. A stack's generated
-// folder, which its stack makes in every clone, is kept though git ignores
-// it, and so is a new unit not yet added.
-func TestDiscoverLeavesOutTheFoldersGitIgnores(t *testing.T) {
+// ignoring adds pattern to d's .gitignore, committed.
+func (d demo) ignoring(t *testing.T, pattern string) {
+	t.Helper()
+	gitignore := filepath.Join(d.root, ".gitignore")
+	ignored, err := os.ReadFile(gitignore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, gitignore, string(ignored)+pattern)
+	d.git(t, "commit", "-qam", "Ignore "+pattern)
+}
+
+// 2.6.9: a unit inside a folder git ignores is left out where git places
+// it in another work tree, as a clone's there, and kept otherwise: a
+// stack's generated units, however the ignore names them, a unit of the
+// repo's own, and a new one not yet added. An ignored folder no filter
+// can name refuses nothing. A plan of the units found runs them all.
+func TestDiscoverPlacesTheUnitsInFoldersGitIgnores(t *testing.T) {
+	stack := []string{"acme-staging/staging/stack/first", "acme-staging/staging/stack/.terragrunt-stack/second"}
 	tests := []struct {
 		name string
 		// ignore is what the estate's .gitignore gains.
@@ -434,46 +447,107 @@ func TestDiscoverLeavesOutTheFoldersGitIgnores(t *testing.T) {
 			t.Helper()
 			d.git(t, "clone", "-q", d.root, filepath.Join(d.root, "tmp", "clone"))
 		}, nil},
+		{"a stack's generated folder ignored whole", ".terragrunt-stack/\n", func(t *testing.T, d demo) {
+			t.Helper()
+			addStack(t, d, "acme-staging/staging/stack")
+		}, stack},
+		{"a stack's generated units ignored one by one", "**/.terragrunt-stack/*\n", func(t *testing.T, d demo) {
+			t.Helper()
+			addStack(t, d, "acme-staging/staging/stack")
+		}, stack},
+		{"a stack's unit generated without its folder, ignored", "acme-staging/staging/stack/first/\n", func(t *testing.T, d demo) {
+			t.Helper()
+			addStack(t, d, "acme-staging/staging/stack")
+		}, stack},
 		{"an ignored folder holding a unit's config", "scratch/\n", func(t *testing.T, d demo) {
 			t.Helper()
 			writeScratch(t, d, map[string]string{"local": ""})
-		}, nil},
-		{"a stack's generated folder", ".terragrunt-stack/\n", func(t *testing.T, d demo) {
-			t.Helper()
-			addStack(t, d, "acme-staging/staging/stack")
-		}, []string{"acme-staging/staging/stack/first", "acme-staging/staging/stack/.terragrunt-stack/second"}},
+		}, []string{"scratch/local"}},
 		{"a new unit not yet added, its cache ignored", ".terragrunt-cache/\n", func(t *testing.T, d demo) {
 			t.Helper()
 			writeScratch(t, d, map[string]string{"new": ""})
 			writeFile(t, filepath.Join(d.root, "scratch", "new", ".terragrunt-cache", "x", "terragrunt.hcl"), "")
 		}, []string{"scratch/new"}},
+		{"an ignored folder no filter can name", ".terragrunt-cache/\n", func(t *testing.T, d demo) {
+			t.Helper()
+			writeFile(t, filepath.Join(d.root, "notes (old)", ".terragrunt-cache", "f"), "")
+		}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := newDemo(t, "fresh")
 			c := d.client()
 			before := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
-			gitignore := filepath.Join(d.root, ".gitignore")
-			ignored, err := os.ReadFile(gitignore)
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, gitignore, string(ignored)+tt.ignore)
-			d.git(t, "commit", "-qam", "Ignore more")
+			d.ignoring(t, tt.ignore)
 			tt.add(t, d)
 
-			got := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
+			for _, flags := range []terragrunt.Flags{{}, {WithDeps: true}} {
+				got := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root(), Flags: flags})
 
-			want := append(unitPaths(before), mustPaths(t, tt.found...)...)
-			slices.SortFunc(want, func(a, b unit.Path) int { return strings.Compare(a.String(), b.String()) })
-			units := unitPaths(got)
-			slices.SortFunc(units, func(a, b unit.Path) int { return strings.Compare(a.String(), b.String()) })
-			if !slices.Equal(units, want) {
-				t.Fatalf("Discover(.) with %s = %v, want %v", tt.name, units, want)
+				want := append(unitPaths(before), mustPaths(t, tt.found...)...)
+				if units := sortedPaths(unitPaths(got)); !slices.Equal(units, sortedPaths(want)) {
+					t.Fatalf("Discover(., %+v) with %s = %v, want %v", flags, tt.name, units, sortedPaths(want))
+				}
 			}
+			got := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
 			plan, err := c.Plan(t.Context(), terragrunt.PlanInput{Root: d.root, Units: got, Dir: gittest.TempDir(t), LogFile: logFile(t)})
 			if err != nil || len(plan.Results) != len(got) {
 				t.Errorf("Plan(.) with %s = %d results, %v, want the %d found", tt.name, len(plan.Results), err, len(got))
+			}
+		})
+	}
+}
+
+// sortedPaths are ps sorted.
+func sortedPaths(ps []unit.Path) []unit.Path {
+	ps = slices.Clone(ps)
+	slices.SortFunc(ps, func(a, b unit.Path) int { return strings.Compare(a.String(), b.String()) })
+	return ps
+}
+
+// A target inside a folder git ignores holds the repo's units, which a
+// discovery of it finds, the target a unit or the folder above.
+func TestDiscoverFindsATargetInsideAFolderGitIgnores(t *testing.T) {
+	d := newDemo(t, "fresh")
+	d.ignoring(t, "scratch/\n")
+	writeScratch(t, d, map[string]string{"u": ""})
+	for _, target := range []string{"scratch", "scratch/u"} {
+		t.Run(target, func(t *testing.T) {
+			got := d.discover(t, d.client(), terragrunt.DiscoverInput{Target: mustPath(t, target)})
+
+			if want := mustPaths(t, "scratch/u"); !slices.Equal(unitPaths(got), want) {
+				t.Errorf("Discover(%s) = %v, want %v", target, unitPaths(got), want)
+			}
+		})
+	}
+}
+
+// 4.1.12: a unit removed on the branch whose ignored cache git rm left on
+// disk is named removed, whether the target holds other changed units or
+// only it.
+func TestDiscoverNamesAUnitRemovedWithItsCacheLeftBehind(t *testing.T) {
+	tests := []struct {
+		target string
+		units  []string
+	}{
+		{"acme-prod/production", []string{"acme-prod/production/api/eu-west-1/service"}},
+		{"acme-prod/production/ops", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			d := newDemo(t, "fresh")
+			alarms := filepath.Join("acme-prod", "production", "ops", "eu-west-1", "alarms")
+			writeFile(t, filepath.Join(d.root, alarms, ".terragrunt-cache", "x", "f"), "")
+			d.changeOnABranch(t, filepath.Join("acme-prod", "production", "api", "eu-west-1", "service", "terragrunt.hcl"))
+			d.git(t, "rm", "-rq", alarms)
+			d.git(t, "commit", "-qm", "Remove alarms")
+			in := terragrunt.DiscoverInput{Repo: d.repo(t), Target: mustPath(t, tt.target), Flags: terragrunt.Flags{Affected: true}}
+
+			got, err := d.client().Discover(t.Context(), in)
+
+			removed := mustPaths(t, "acme-prod/production/ops/eu-west-1/alarms")
+			if !slices.Equal(got.Removed, removed) || !slices.Equal(unitPaths(got.Units), mustPaths(t, tt.units...)) {
+				t.Errorf("Discover(%s, --affected) = %v removed %v, %v, want %v removed %v", tt.target, unitPaths(got.Units), got.Removed, err, tt.units, removed)
 			}
 		})
 	}

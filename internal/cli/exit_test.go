@@ -379,8 +379,8 @@ func TestARefusalsNextSteps(t *testing.T) {
 	}
 }
 
-// 3.4.16: under --with-deps, profiles that differ say the run's
-// dependencies cross accounts, and each account's step runs its units of
+// 3.4.16: under --with-deps, profiles that differ say the run's units,
+// with their dependencies, cross accounts, and each account's step runs its units of
 // the run alone, without --with-deps, which would bring the other account
 // back, in the order the run's units came from Terragrunt's find.
 func TestAProfilesRefusalUnderWithDepsRunsEachAccountsUnitsAlone(t *testing.T) {

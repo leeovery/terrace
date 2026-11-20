@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
@@ -63,9 +64,21 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 
 // recordPhase records the credentials the run applies with, profile, on its
 // record, where its start didn't know them, as for a plan's offer taken
-// (6.1.3): the profile, and the names of the variables the apply's clean
-// environment removes, cleaned as the Terragrunt client cleans it (6.2.1).
+// (6.1.3): the profile, the names of the variables the apply's clean
+// environment removes, cleaned as the Terragrunt client cleans it (6.2.1),
+// and, where it applies with the environment's own credentials, what the
+// start's login check found of them, as a phase of the start's with them
+// records it.
 func (l *life) recordPhase(profile config.ProfileName) error {
-	removed := terragrunt.CleanEnvironment(l.e.Environ, profile).Removed
-	return l.run.AddPhase(record.PhaseFacts{Phase: config.PhaseApply, Profile: profile, Unset: removed})
+	p := record.PhaseFacts{Phase: config.PhaseApply, Profile: profile, Unset: terragrunt.CleanEnvironment(l.e.Environ, profile).Removed}
+	if profile == "" {
+		facts, err := l.run.Facts()
+		if err != nil {
+			return err
+		}
+		p.EnvironmentEmpty = slices.ContainsFunc(facts.Phases, func(have record.PhaseFacts) bool {
+			return have.Profile == "" && have.EnvironmentEmpty
+		})
+	}
+	return l.run.AddPhase(p)
 }
