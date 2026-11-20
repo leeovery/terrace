@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/runner"
@@ -38,6 +39,13 @@ type Run struct {
 	// Hold, where it's set, keeps the run going once its events are
 	// streamed, until Hold closes or the run's context ends.
 	Hold <-chan struct{}
+	// WindDown is how long a held run takes to exit once its context ends,
+	// as Terragrunt waits before it passes an interrupt on to OpenTofu.
+	WindDown time.Duration
+	// Interrupted are streamed as Events are once a held run whose context
+	// has ended has wound down: what OpenTofu says as Terragrunt passes the
+	// interrupt on.
+	Interrupted []terragrunt.Event
 	// Results are the units' results the run reports, of any status, as
 	// unknown or cancelled for an interrupted run's, their Diagnostic,
 	// MockFrom, MockOutside and Stale read from Events. A unit of the run
@@ -57,7 +65,8 @@ type Run struct {
 	// said, kept as the Outcome's Said, whose entries naming a failed unit
 	// with no words of its own are its diagnostic. A run writes its report
 	// but one that never started, so Go's words of a crash in Events are
-	// a hook's.
+	// a hook's. A signalled run's error carries it beside its context's,
+	// as the real run's carries a log read short.
 	Err error
 }
 
@@ -450,25 +459,23 @@ func (r Run) within(units []terragrunt.Unit) error {
 	return nil
 }
 
-// run hands in's OnStart r's ids, streams r's events into in, each text a
-// line of its log, holds where r says, and ends as r does, or signalled
-// where ctx has ended once its events are streamed or it's held, with
-// ctx's error. Its results are command's, the units Exclude leaves out of
-// it reported excluded.
+// run hands in's OnStart r's ids, streams r's events into in, holds where
+// r says, and ends as r does, or signalled where ctx has ended once its
+// events are streamed or it's held, winding down first as r says, then
+// streaming what it says as it's interrupted, with ctx's error beside r's,
+// as of a log read short. Its results are command's, the units Exclude
+// leaves out of it reported excluded.
 func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, r Run) (terragrunt.Outcome, error) {
 	if in.OnStart != nil {
 		in.OnStart(r.Started)
 	}
-	for _, e := range r.Events {
-		_, _ = io.WriteString(in.LogFile, e.Text+"\n") // Terragrunt's own write, whose failure terrace never hears of
-		if in.Events != nil {
-			in.Events(e)
-		}
-	}
+	stream(in, r.Events)
 	if r.Hold != nil {
 		select {
 		case <-r.Hold:
 		case <-ctx.Done():
+			time.Sleep(r.WindDown)
+			stream(in, r.Interrupted)
 		}
 	}
 	signalled := ctx.Err() != nil
@@ -492,9 +499,20 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 	results = withRunWords(results, terragrunt.ReadRunFailure(in.Root, in.Units, []string{failures}))
 	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, Said: failures}
 	if signalled {
-		return o, fmt.Errorf("%s: %w", command, ctx.Err())
+		return o, fmt.Errorf("%s: %w", command, errors.Join(ctx.Err(), r.Err))
 	}
 	return o, ended.Failure(results, unreported)
+}
+
+// stream streams events into in, each text first written as a line of its
+// log.
+func stream(in terragrunt.RunInput, events []terragrunt.Event) {
+	for _, e := range events {
+		_, _ = io.WriteString(in.LogFile, e.Text+"\n") // Terragrunt's own write, whose failure terrace never hears of
+		if in.Events != nil {
+			in.Events(e)
+		}
+	}
 }
 
 // withRunWords gives each failed unit of results with no words of its own

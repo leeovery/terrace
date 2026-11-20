@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -194,6 +195,9 @@ type Flag struct {
 	From string `json:"from,omitempty"`
 	// Wait is why a unit waits for the next round.
 	Wait *Wait `json:"wait,omitempty"`
+	// Mocks are the mock outputs from outside the run a mocked unit's plan
+	// read.
+	Mocks *Mocks `json:"mocks,omitempty"`
 	// Count is how many changes a folded flag stands for, 0 for a flag of
 	// one (7.3.6).
 	Count int `json:"count,omitzero"`
@@ -231,9 +235,22 @@ type UnitWait struct {
 	Wait
 }
 
+// Mocks are the dependencies whose mock outputs a unit's plan read that no
+// round of the run can replace with real ones: units of the repo the run
+// doesn't take, units of the run mocked themselves, which never apply in
+// it, and folders outside the root, as Terragrunt names them. So the plan
+// never applies, and the unit never waits for a round.
+type Mocks struct {
+	Units   []unit.Path `json:"units,omitempty"`
+	Folders []string    `json:"folders,omitempty"`
+}
+
 // Failure is what a unit's failed apply left (4.6.4): the changes that didn't
 // apply, the resources that stand as they were, and the tools' diagnostic,
-// verbatim, a line to an entry.
+// verbatim, a line to an entry. A unit whose outcome is unknown may have
+// applied what no line says, as may a failed unit whose apply's log was
+// read short, so has neither changes not applied nor resources standing
+// (decision 56).
 type Failure struct {
 	NotApplied []Change `json:"not_applied,omitempty"`
 	Standing   []string `json:"standing,omitempty"`
@@ -247,15 +264,36 @@ type Result struct {
 	// Round is the round the unit's part was in, or would have been.
 	Round    int           `json:"round"`
 	Duration time.Duration `json:"duration,omitzero"`
-	// Applied is how many changes applied, of the Planned.
+	// Applied is how many changes applied, of the Planned, as UnitFailed
+	// counts them.
 	Applied int `json:"applied"`
 	Planned int `json:"planned"`
 	// Needs is the failed unit that kept a skipped unit from running.
 	Needs unit.Path `json:"needs,omitzero"`
 	// Unreached is why a unit wasn't reached: how the run ended before its
-	// round, failed, cancelled, rejected or expired (4.6.4, 4.8.4).
+	// round, or its round's apply, failed, cancelled, rejected or expired
+	// (4.6.4, 4.8.4).
 	Unreached State `json:"unreached,omitzero"`
+	// Mocks are what kept a unit not reached from applying in any round:
+	// the mock outputs its plan read that are never real in the run, of a
+	// unit or folder outside it, or of a unit of it mocked itself. A unit
+	// mocked has Mocks set and Unreached empty, however the run ended.
+	Mocks *Mocks `json:"mocks,omitempty"`
+	// Mismatch is the account guard holding a unit not reached back from
+	// its apply (2.5.3).
+	Mismatch *AccountMismatch `json:"account_mismatch,omitempty"`
 	Failure
+}
+
+// AccountMismatch is the account guard refusing a unit's apply: the
+// credentials the apply runs with reach another account than the unit's
+// guard file names (2.5.3).
+type AccountMismatch struct {
+	Expected account.ID `json:"expected"`
+	Found    account.ID `json:"found"`
+	// Profile is the profile the apply runs with, empty where it runs with
+	// the environment's own credentials (6.1.3).
+	Profile config.ProfileName `json:"profile,omitempty"`
 }
 
 // Question is one of a run's questions: the round it asks in, and its place

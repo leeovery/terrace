@@ -85,6 +85,31 @@ func TestAppendRefusesAnEventTheRunsStateDoesntTake(t *testing.T) {
 	}
 }
 
+// Once a cancel has landed, the run's process closes it cancelled alone:
+// done, failed, and the failed close saying what the run was doing, which
+// the record writes itself once the process has gone, are refused.
+func TestAppendRefusesAnyCloseButCancelledOnceACancelHasLanded(t *testing.T) {
+	for _, close := range []seam.RunFinished{
+		finished(seam.StateDone),
+		finished(seam.StateFailed),
+		{End: seam.StateFailed, Round: 1, Rounds: 1, StoppedWhile: seam.StateApplying},
+	} {
+		t.Run(string(close.End)+" "+string(close.StoppedWhile), func(t *testing.T) {
+			run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
+			approve(t, run, q1)
+			if _, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+
+			_, _, err := run.Append(t.Context(), close)
+
+			if got := refused(t, err); got.Run.State != seam.StateCancelling || got.Run.Finished != nil {
+				t.Errorf("Append(%+v) refused on a run %s, closed %+v, want it refused on the cancelling run", close, got.Run.State, got.Run.Finished)
+			}
+		})
+	}
+}
+
 func TestAppendIsTheEntryAndTheStateItLeaves(t *testing.T) {
 	clk := newClock()
 	run := startRun(t, openStore(t, clk), allowed(apply(api)))

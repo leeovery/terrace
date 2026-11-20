@@ -1045,3 +1045,36 @@ Ignoring the signal doesn't help: Go programs die of it on a broken stdout whate
 - A line reaches terrace a few milliseconds later than through a pipe.
 - If the log can't be written (a full disk), its lines are lost to the reading as well as to the log.
 - A hook's daemon that leaves Terragrunt's group but keeps the file writes outside what's read.
+
+
+---
+
+## 59. How the engine closes a run
+
+**Date:** 2026-11-20 · **Status:** Claude's calls, each following from the spec or from decisions 52, 56 and 58. None changes what Lee approved.
+
+**Context.** The engine takes a started run from its plan to its close. Eight review rounds settled what its close says, and what happens when its own process is stopped. Neither the spec nor the decisions said these to the line.
+
+**Decision.**
+1. **Every unit appears once.** Once a run has applied, each of its units appears exactly once in its close: in its results, unchanged, or left out (`excluded`, with Terragrunt's reason). A plan whose offer wasn't taken has no results whatever its end (3.4.10: results come once a run has applied); its summary carries its units.
+2. **What a unit claims.** No unit claims more than the tools reported (decision 56):
+   - a unit whose outcome is unknown carries its plan's count and what OpenTofu's lines say applied, but never which changes didn't apply or which resources stand;
+   - nor does a failed unit where the run's log was read short;
+   - an interrupted unit read from a short log reads unknown, never cancelled.
+3. **Units never reached.** A unit the run never reached carries the count of its plan in the round the run was in, and none where it had no plan there. An earlier round's plan may be against mocks, or refused as stale.
+4. **Cancels win.** A cancel outranks every end the engine writes: the record takes only `cancelled` once a cancel has landed. The one exception is the record's own close of a run whose process died. That close is `failed`, with what the run was doing (4.6.6), since nobody knows whether the interrupt reached Terragrunt. A run ended by an answer (rejected or expired) whose process died before its close is closed with its own end.
+5. **Holding a dead run's units.** The record holds them while Terragrunt's group lives. Terragrunt outlives terrace by design (decision 58). The group counts as alive only while one of its members is this user's and sits in the group's own session, in the same boot.
+6. **When the run's process is stopped.**
+   - Before an apply starts, the run is left to the record.
+   - Once an apply's Terragrunt has started, everything after it (settle, the round's finish, the close) is written however the stop lands. The writing gets 5 seconds from the later of the stop and Terragrunt's exit.
+   - Terragrunt's lines reach the record for 5 seconds after the stop, then wherever the record is free; the run's log keeps every line.
+   - The process ends at the latest the runner's grace plus 10 seconds after the stop, however long another process holds the record.
+   - A process stopped just as Terragrunt finished cleanly keeps done. Otherwise the run closes failed, saying what it was doing.
+7. **Mocks that can never become real.** Mocks of a unit Terragrunt left out of the run (its exclude block, or its errors block), in any round, are never real, so a unit reading them is mocked rather than waiting.
+
+**Why.** Each follows a rule already set: decision 56's "never claim a unit didn't run when it may have", decision 52's interrupt, decision 58's outliving tools, and 4.6.6's crash close. Where a review found a new case on the stop path three rounds running, the fix went to the cause: no write after Terragrunt depends on when the stop lands.
+
+**Considered.**
+- Closing a dead cancelling run `cancelled`: rejected, because it claims the interrupt landed.
+- A grace that starts at the stop: rejected, because Terragrunt winds down for up to a minute and the grace ran out first.
+- Retrying failed writes of a unit's result: rejected, because those events aren't de-duplicated.

@@ -57,6 +57,9 @@ type UnitPlanned struct {
 	// Wait is why the unit waits for the next round, nil where it doesn't:
 	// planned against mock outputs, and from which units.
 	Wait *Wait `json:"wait,omitempty"`
+	// Mocks are the mock outputs from outside the run the plan read, nil
+	// where it read none: such a plan never applies.
+	Mocks *Mocks `json:"mocks,omitempty"`
 }
 
 // Totals count the plan's changes by kind.
@@ -75,7 +78,10 @@ type UnitFailed struct {
 	Unit  unit.Path `json:"unit"`
 	Phase Phase     `json:"phase"`
 	Round int       `json:"round"`
-	// Applied is how many changes applied, of the Planned.
+	// Applied is how many changes applied, of the Planned, as OpenTofu's own
+	// lines of each resource it finished say, and NotApplied the changes
+	// they say didn't. Those the lines can't say either way, as a move's,
+	// are neither: Applied and NotApplied may count fewer than Planned.
 	Applied  int           `json:"applied"`
 	Planned  int           `json:"planned"`
 	Duration time.Duration `json:"duration"`
@@ -253,7 +259,11 @@ type RoundFinished struct {
 	Waiting []UnitWait `json:"waiting,omitempty"`
 }
 
-// RunFinished is a run's close (4.9).
+// RunFinished is a run's close (4.9). The run's process writes it; where
+// the process stopped without closing the run, the record writes it as the
+// next terrace command reads the run (4.6.6), with its end, rounds,
+// duration and StoppedWhile alone: no results, totals, unchanged or
+// excluded units, and no next steps.
 type RunFinished struct {
 	// End is how it ended: done, failed, cancelled, rejected or expired.
 	End State `json:"end"`
@@ -261,12 +271,21 @@ type RunFinished struct {
 	Round    int           `json:"round"`
 	Rounds   int           `json:"rounds"`
 	Duration time.Duration `json:"duration"`
-	Results  []Result      `json:"results,omitempty"`
+	// Results are each unit's outcome once the run has applied (3.4.10):
+	// every unit of a run that applied, an apply, a destroy or a plan whose
+	// offer was taken, is in Results, Unchanged or Excluded. A plan that
+	// applied nothing has none: its summary says what each unit planned.
+	Results []Result `json:"results,omitempty"`
 	// Totals count what applied.
 	Totals    Totals      `json:"totals"`
 	Unchanged []unit.Path `json:"unchanged,omitempty"`
-	// StoppedWhile is set where the run's process stopped without closing
-	// it: what the run was doing then (4.6.6).
+	// Excluded are the units Terragrunt left out of the run, its plan or its
+	// apply, with its reason.
+	Excluded []UnitExcluded `json:"excluded,omitempty"`
+	// StoppedWhile is set on a failed close where the run's process stopped
+	// before the run came to its end: what the run was doing then (4.6.6).
+	// The record takes no other close that carries it, as a cancelled one,
+	// the cancel having won.
 	StoppedWhile State  `json:"stopped_while,omitzero"`
 	Next         []Step `json:"next,omitempty"`
 }

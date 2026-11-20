@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/leeovery/terrace/internal/config"
 )
@@ -49,6 +50,31 @@ func (r *Run) Facts() (Facts, error) {
 		return Facts{}, fmt.Errorf("read %s: %w", r.path(factsFile), err)
 	}
 	return f, nil
+}
+
+// AddPhase adds p, the credentials a phase of the run runs with, to its
+// facts where its start didn't know them, as a plan's apply once its offer
+// is taken (6.1.3). A phase the facts hold already stays as they say. The
+// run's process alone calls it. Where the state folder fails, its error is
+// a *StateError.
+func (r *Run) AddPhase(p PhaseFacts) error {
+	f, err := r.Facts()
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(f.Phases, func(have PhaseFacts) bool { return have.Phase == p.Phase }) {
+		return nil
+	}
+	p.Unset = slices.Clone(p.Unset)
+	f.Phases = append(f.Phases, p)
+	b, err := json.Marshal(f)
+	if err == nil {
+		err = writeFile(r.path(factsFile), b)
+	}
+	if err != nil {
+		return stateFailed(fmt.Errorf("add the %s phase to run %s: %w", p.Phase, r.code, err))
+	}
+	return nil
 }
 
 // LogFile opens the run's raw log to append to, to hand to the tools as their

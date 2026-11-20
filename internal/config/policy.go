@@ -96,10 +96,12 @@ func (e *NoAccountError) Error() string {
 func (e *NoAccountError) Kind() errkind.Kind { return errkind.KindNoAccount }
 
 // ProfilesError refuses a run whose units name different profiles for one
-// phase, or a profile made from the account of a unit with none.
+// phase, a profile made from the account of a unit with none, or one made
+// from an account's name that no AWS config could name.
 type ProfilesError struct {
 	Conflicts   []ProfileConflict
 	Accountless []AccountlessProfile
+	Invalid     []InvalidProfile
 }
 
 // ProfileConflict is a phase whose units name more than one profile.
@@ -126,6 +128,15 @@ type AccountlessProfile struct {
 	Profile ProfileTemplate
 }
 
+// InvalidProfile is a unit whose tier names a profile made from its
+// account's name, the name of its guard file's folder, which makes one no
+// AWS config could name.
+type InvalidProfile struct {
+	Unit    unit.Path
+	Phase   Phase
+	Profile ProfileName
+}
+
 // Error is the error on one line, for a log; the CLI words it for people.
 func (e *ProfilesError) Error() string {
 	var parts []string
@@ -139,6 +150,9 @@ func (e *ProfilesError) Error() string {
 	for _, a := range e.Accountless {
 		parts = append(parts, fmt.Sprintf("%s has no account for its %s profile %q", a.Unit, a.Phase, a.Profile))
 	}
+	for _, i := range e.Invalid {
+		parts = append(parts, fmt.Sprintf("%s's %s profile %q is no profile's name", i.Unit, i.Phase, i.Profile))
+	}
 	return strings.Join(parts, "; ")
 }
 
@@ -148,8 +162,9 @@ func (e *ProfilesError) Kind() errkind.Kind { return errkind.KindProfiles }
 // Policy is what a run of v over units needs. It refuses, in this order, a
 // run that a tier never allows with a *NeverError; an apply or destroy over
 // units with no account, with the account guard set, with a
-// *NoAccountError; and one whose units can't share a profile for a phase
-// with a *ProfilesError. A unit with a zero path is unit.ErrInvalidPath:
+// *NoAccountError; and one whose units can't share a profile for a phase,
+// or whose account's name makes a profile no AWS config could name, with a
+// *ProfilesError. A unit with a zero path is unit.ErrInvalidPath:
 // the root is unit.Root().
 func (c *Config) Policy(v Verb, units []Unit) (Policy, error) {
 	if len(units) == 0 {
@@ -272,12 +287,15 @@ func (c *Config) profiles(v Verb, units []Unit, indexes []int) (map[Phase]Profil
 		var needs []ProfileNeed
 		for n, u := range units {
 			template := c.tier(indexes[n]).Profiles[phase]
+			profile := template.Resolve(u.Account)
 			switch {
 			case template == "":
 			case template.NeedsAccount() && u.Account == "":
 				refusal.Accountless = append(refusal.Accountless, AccountlessProfile{Unit: u.Path, Phase: phase, Profile: template})
+			case !profile.Valid():
+				refusal.Invalid = append(refusal.Invalid, InvalidProfile{Unit: u.Path, Phase: phase, Profile: profile})
 			default:
-				needs = addNeed(needs, u, template.Resolve(u.Account))
+				needs = addNeed(needs, u, profile)
 			}
 		}
 		if distinctProfiles(needs) > 1 {
@@ -286,7 +304,7 @@ func (c *Config) profiles(v Verb, units []Unit, indexes []int) (map[Phase]Profil
 			profiles[phase] = needs[0].Profile
 		}
 	}
-	if len(refusal.Conflicts) > 0 || len(refusal.Accountless) > 0 {
+	if len(refusal.Conflicts) > 0 || len(refusal.Accountless) > 0 || len(refusal.Invalid) > 0 {
 		return nil, refusal
 	}
 	return profiles, nil

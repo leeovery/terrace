@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/unit"
@@ -468,6 +469,28 @@ func TestPolicyRefusesAnAccountProfileWithoutAnAccount(t *testing.T) {
 	want := []config.AccountlessProfile{{Unit: path(t, "loose/production/api"), Phase: config.PhasePlan, Profile: "{account}"}}
 	if !slices.Equal(refusal.Accountless, want) || len(refusal.Conflicts) != 0 {
 		t.Errorf("refusal = %+v, want accountless %+v alone", refusal, want)
+	}
+}
+
+// A profile made from an account's name, its guard file's folder, that no
+// AWS config could name is refused as the run starts, never met once it's
+// approved.
+func TestPolicyRefusesAProfileAnAccountsNameMakesInvalid(t *testing.T) {
+	for _, account := range []account.Name{"acme-prod ", "acme\x1bprod", "acme{prod}"} {
+		t.Run(string(account), func(t *testing.T) {
+			u := config.Unit{Path: path(t, "acme-prod/production/api"), Account: account}
+
+			_, err := example(t).Policy(config.VerbPlan, []config.Unit{u})
+
+			refusal, ok := errors.AsType[*config.ProfilesError](err)
+			if !ok {
+				t.Fatalf("Policy error = %v, want a ProfilesError", err)
+			}
+			want := []config.InvalidProfile{{Unit: u.Path, Phase: config.PhasePlan, Profile: config.ProfileName(account)}}
+			if !slices.Equal(refusal.Invalid, want) || len(refusal.Conflicts) != 0 || len(refusal.Accountless) != 0 {
+				t.Errorf("refusal = %+v, want invalid %+v alone", refusal, want)
+			}
+		})
 	}
 }
 

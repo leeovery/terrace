@@ -62,12 +62,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/shellword"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -240,17 +239,7 @@ func (p Profile) LoginCommand() string {
 	if p.IdentityCenter == nil || !p.IdentityCenter.Complete() {
 		return ""
 	}
-	return "aws sso login --profile " + shellQuote(string(p.IdentityCenter.Profile))
-}
-
-var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_.,:=@%+/-]+$`)
-
-// shellQuote is s as one word of a POSIX shell's command line.
-func shellQuote(s string) string {
-	if shellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return shellword.Join("aws", "sso", "login", "--profile", string(p.IdentityCenter.Profile))
 }
 
 // WriteAccessQuery asks whether the everyday credentials can delete in an
