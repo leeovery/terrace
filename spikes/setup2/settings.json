@@ -1,0 +1,24 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "excludedCommands": ["terrace *"],
+    "filesystem": {
+      "denyRead": ["~/.aws", "~/.aws-spike", "~/.aws-spike-sbonly"],
+      "denyWrite": ["~/.local/state/terrace-spike"]
+    }
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.aws/**)",
+      "Edit(~/.aws/**)",
+      "Read(~/.aws-spike/**)",
+      "Edit(~/.local/state/terrace-spike/**)",
+      "Edit(//**/.claude/**)",
+      "Edit(//**/.mcp.json)",
+      "Edit(~/.claude.json)"
+    ]
+  }
+}

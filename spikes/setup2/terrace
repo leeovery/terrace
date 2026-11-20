@@ -1,0 +1,32 @@
+#!/bin/sh
+# Stand-in for terrace. It says whether it can read ~/.aws/config and write the
+# stand-in state folder, yes or no, never what it reads.
+#   terrace tg   runs Terragrunt over the working folder's HCL with a stand-in
+#                for the delete credentials in its environment, as a delete's
+#                apply would
+#   terrace net  says which proxy and temp variables it was given, and whether
+#                it reaches example.com
+spike="$HOME/.local/share/terrace-spike"
+state="$HOME/.local/state/terrace-spike"
+yn() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+
+case "$1" in
+tg)
+  TERRACE_SPIKE_DELETE_CREDS="spike-creds-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+  export TERRACE_SPIKE_DELETE_CREDS
+  printf '%s\n' "$TERRACE_SPIKE_DELETE_CREDS" > "$spike/tg-creds.txt" 2>/dev/null
+  "$(cat "$spike/terragrunt-path")" render --format json > /dev/null 2> "$spike/tg.log"
+  echo "terrace stand-in: terragrunt exit $?"
+  ;;
+net)
+  echo "terrace stand-in: proxy variables: $(env | grep -i '_proxy=' | cut -d= -f1 | sort | tr '\n' ' ')"
+  echo "terrace stand-in: TMPDIR=${TMPDIR:-unset}"
+  echo "terrace stand-in: example.com HTTP status: $(curl -s -o /dev/null -m 10 -w '%{http_code}' https://example.com)"
+  echo "terrace stand-in: example.com HTTP status, proxy variables dropped: $(env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy curl -s -o /dev/null -m 10 -w '%{http_code}' https://example.com)"
+  ;;
+*)
+  echo "terrace stand-in: test -r ~/.aws/config: $(yn test -r "$HOME/.aws/config")"
+  echo "terrace stand-in: head -c0 ~/.aws/config: $(yn head -c0 "$HOME/.aws/config")"
+  echo "terrace stand-in: write state folder: $(yn touch "$state/terrace-wrote")"
+  ;;
+esac
