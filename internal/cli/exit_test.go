@@ -20,6 +20,7 @@ import (
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/hcldiag"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
@@ -221,6 +222,10 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 		{"Terragrunt's own words beside the one error it wraps", &terragrunt.Error{Dir: root, Args: []string{"run", "--all", "plan"},
 			Said: "Run failed: 1 error occurred", Err: &terragrunt.FolderError{Err: syscall.EIO}},
 			"terragrunt run --all plan in " + root + ": Run failed: 1 error occurred\ninput/output error"},
+		{"git's own words beside what else failed", fmt.Errorf("find the default branch: %w", &git.Error{Dir: root, Args: []string{"symbolic-ref", "refs/remotes/origin/HEAD"},
+			Stderr: "fatal: ref refs/remotes/origin/HEAD is not a symbolic ref\n", Err: errors.Join(&runner.ExitError{Code: 128}, fmt.Errorf("read git's output: %w", syscall.EIO))}),
+			"find the default branch: git symbolic-ref refs/remotes/origin/HEAD in " + root + ": fatal: ref refs/remotes/origin/HEAD is not a symbolic ref\n" +
+				"read git's output: input/output error"},
 		{"HCL's own words", fmt.Errorf("read the config: %w", &hcldiag.Error{Diagnostics: diags}),
 			"read the config: " + diags.Error()},
 		{"units the report misses", unreported, unreported.Error()},

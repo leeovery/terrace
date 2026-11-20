@@ -149,7 +149,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
 )
@@ -225,46 +224,15 @@ func (e *Error) Error() string {
 }
 
 // Says is what Terragrunt said of its failure, then each error joined in
-// the run's error, a line apiece, but the runner's exit, which its words
-// explain. Where it said nothing, the run's error is given whole.
+// the run's error, a line apiece, but the runner's exit where Terragrunt
+// exited by itself, which its words explain: a signal terrace didn't send
+// is kept. Where it said nothing, the run's error is given whole.
 func (e *Error) Says() string {
 	said := strings.TrimSpace(e.Said)
 	if said == "" {
 		return e.Err.Error()
 	}
-	return strings.Join(append([]string{said}, besideExit(e.Err)...), "\n")
-}
-
-// besideExit are the errors joined in err, each in its own words, but the
-// runner's exit where Terragrunt ended the run itself.
-func besideExit(err error) []string {
-	if joined, ok := errjoin.Split(err); ok {
-		var lines []string
-		for _, b := range joined {
-			lines = append(lines, besideExit(b)...)
-		}
-		return lines
-	}
-	switch e := err.(type) { //nolint:errorlint // the runner's exit itself: an error wrapping one says more than it
-	case nil:
-		return nil
-	case *runner.ExitError:
-		return killed(e)
-	}
-	return []string{err.Error()}
-}
-
-// killed is the words of exit where a signal ended the run, which
-// Terragrunt's words don't explain, as a signal terrace didn't send does,
-// and none where it exited by itself.
-func killed(exit *runner.ExitError) []string {
-	switch {
-	case exit.Code >= 0:
-		return nil
-	case exit.Err != nil:
-		return []string{exit.Err.Error()}
-	}
-	return []string{exit.Error()}
+	return strings.Join(append([]string{said}, runner.BesideExit(e.Err)...), "\n")
 }
 
 // Unwrap gives the class what Terragrunt said was read as, where there is
