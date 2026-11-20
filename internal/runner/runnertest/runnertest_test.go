@@ -58,10 +58,10 @@ func TestStreamHandsOverTheSeededIDsFirst(t *testing.T) {
 	}
 }
 
-// A run seeded as interrupted calls its OnInterrupt, as the real one does
-// as it interrupts; one seeded as ending by itself, or killed with no
-// interrupt, doesn't.
-func TestStreamCallsOnInterruptForARunSeededInterrupted(t *testing.T) {
+// A run seeded as signalled calls its OnInterrupt once, before its output,
+// as the real one calls it before it signals; one seeded as ending by
+// itself doesn't.
+func TestStreamCallsOnInterruptForARunSeededSignalled(t *testing.T) {
 	tests := []struct {
 		name   string
 		ending runner.Ending
@@ -74,14 +74,17 @@ func TestStreamCallsOnInterruptForARunSeededInterrupted(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := runnertest.New()
-			fake.SeedStream("/srv/infra", "terragrunt run", runnertest.Streamed{Ending: tt.ending})
+			fake.SeedStream("/srv/infra", "terragrunt run", runnertest.Streamed{Stdout: []byte("out\n"), Ending: tt.ending})
+			var out bytes.Buffer
 			var calls int
+			var wroteFirst bool
+			onInterrupt := func() { calls, wroteFirst = calls+1, out.Len() > 0 }
 
 			_, err := fake.Stream(t.Context(), runner.Command{Dir: "/srv/infra", Name: "terragrunt", Args: []string{"run"}},
-				runner.Output{OnInterrupt: func() { calls++ }})
+				runner.Output{Stdout: &out, OnInterrupt: onInterrupt})
 
-			if err != nil || calls != tt.want {
-				t.Errorf("Stream() called OnInterrupt %d times, %v, want %d", calls, err, tt.want)
+			if err != nil || calls != tt.want || wroteFirst {
+				t.Errorf("Stream() called OnInterrupt %d times, output first %v, %v; want %d, before any output", calls, wroteFirst, err, tt.want)
 			}
 		})
 	}

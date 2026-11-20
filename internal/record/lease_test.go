@@ -419,6 +419,31 @@ func TestAWaitForARunsLockEndsWithItsContext(t *testing.T) {
 	})
 }
 
+// A cancel's try to interrupt the tools of a run whose process holds its
+// lease, as it tries every second, never waits on the run's lock: it
+// probes the lease first.
+func TestAnInterruptsTryWhileTheRunsProcessLivesNeverWaitsOnItsLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := startRun(t, openStore(t, newClock()), apply(api))
+		holder, err := os.OpenFile(filepath.Join(run.Dir(), "events.jsonl"), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = holder.Close() }()
+		if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+		defer stop()
+
+		sent, err := run.InterruptOrphaned(ctx, func(int) error { return nil })
+
+		if sent || err != nil {
+			t.Errorf("InterruptOrphaned() while another holds the run's lock = %t, %v, want nothing sent, at once", sent, err)
+		}
+	})
+}
+
 // A run's own process never probes its lease: where flock is emulated by
 // fcntl's locks, closing the probe's file would drop the lease. Its lease
 // unreadable, a probe would fail.

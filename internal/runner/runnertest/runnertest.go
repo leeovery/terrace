@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 
 	"github.com/leeovery/terrace/internal/runner"
 )
@@ -142,9 +141,10 @@ func (t *fileTee) Write(p []byte) (int, error) {
 }
 
 // stream records cmd, and runs it as seeded: it hands h's onStart the
-// seeded ids, writes the seeded files, then the seeded stdout to stdout
-// and stderr to stderr, calls h's onInterrupt where the seeded ending was
-// interrupted, and returns the seeded ending and error.
+// seeded ids, calls h's onInterrupt where the seeded ending was signalled,
+// as the real run calls it before it signals, writes the seeded files,
+// then the seeded stdout to stdout and stderr to stderr, and returns the
+// seeded ending and error.
 func (f *Fake) stream(cmd runner.Command, h hooks, stdout, stderr io.Writer) (runner.Ending, error) {
 	f.mu.Lock()
 	f.ran = append(f.ran, cmd)
@@ -156,14 +156,14 @@ func (f *Fake) stream(cmd runner.Command, h hooks, stdout, stderr io.Writer) (ru
 	if h.onStart != nil {
 		h.onStart(s.Started)
 	}
+	if h.onInterrupt != nil && s.Ending.Signalled() {
+		h.onInterrupt()
+	}
 	if err := writeFiles(s.Files); err != nil {
 		return runner.Ending{}, err
 	}
 	if err := errors.Join(write(stdout, s.Stdout), write(stderr, s.Stderr)); err != nil {
 		return runner.Ending{}, err
-	}
-	if h.onInterrupt != nil && slices.Contains(s.Ending.Signals, syscall.SIGINT) {
-		h.onInterrupt()
 	}
 	return s.Ending, s.Err
 }
