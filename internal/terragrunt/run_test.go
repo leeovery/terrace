@@ -2142,6 +2142,44 @@ func TestRunThatFailsExcludingEveryUnitIsTerragruntsOwnFailure(t *testing.T) {
 	wantKind(t, err, errkind.KindConfig)
 }
 
+// Terragrunt's error carries every fact in its own words: what it said,
+// then each error that came beside them a line apiece, those fmt wraps
+// together in their own words, but the runner's exit, which its words
+// explain; where it said nothing, the run's error whole.
+func TestTerragruntsErrorSaysEveryFactBesideItsWords(t *testing.T) {
+	exit := errors.Join(&runner.ExitError{Code: 1}, nil)
+	followed := fmt.Errorf("%w: %w", runner.ErrFollowFailed, errors.New("watch the log: too many open files"))
+	folder := fmt.Errorf("read terragrunt's report: %w", &terragrunt.FolderError{Err: syscall.EIO})
+	call := "terragrunt run --all plan in /srv/infra: "
+	tests := []struct {
+		name    string
+		said    string
+		runErr  error
+		readErr error
+		want    string
+	}{
+		{"its words beside the runner's exit", "Run failed: 1 error occurred", exit, nil,
+			call + "Run failed: 1 error occurred"},
+		{"its words beside a report's folder failing", "Run failed: 1 error occurred", exit, folder,
+			call + "Run failed: 1 error occurred\nread terragrunt's report: input/output error"},
+		{"its words beside a log followed short", "Run failed: 1 error occurred", errors.Join(&runner.ExitError{Code: 1}, followed), folder,
+			call + "Run failed: 1 error occurred\n" + runner.ErrFollowFailed.Error() + ": watch the log: too many open files\nread terragrunt's report: input/output error"},
+		{"no words", "", exit, folder,
+			call + "exit status 1\nread terragrunt's report: input/output error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ended := terragrunt.Ended{Dir: "/srv/infra", Args: []string{"run", "--all", "plan"}, Said: tt.said, RunErr: tt.runErr}
+
+			err := ended.Failure(nil, tt.readErr)
+
+			if _, ok := errors.AsType[*terragrunt.Error](err); !ok || err.Error() != tt.want {
+				t.Errorf("Failure() = %q, want a *terragrunt.Error saying %q", err, tt.want)
+			}
+		})
+	}
+}
+
 // Terragrunt runs a unit's command again where its errors block retries
 // it: what OpenTofu said in an attempt that's over says nothing of how the
 // unit ended. A plan stale before a retry isn't, and an interrupted unit

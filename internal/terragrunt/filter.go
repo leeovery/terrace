@@ -63,8 +63,13 @@ func scopeOf(r repo.Repo) scope {
 // takes two. --with-deps takes each with its dependencies, as
 // '{./unit}...' does; --affected intersects each with changed, the filter
 // of the units changed since the default branch, '...' taking their
-// dependencies (spec 3.2.1, 3.2.3).
+// dependencies (spec 3.2.1, 3.2.3). Each filter names the root by its path
+// from s's folder, so a root no filter can hold is refused whatever the
+// target.
 func (s scope) filters(target unit.Path, f Flags, changed string, nested []string) ([]string, error) {
+	if !holds(s.prefix) {
+		return nil, &UnfilterableError{Name: s.prefix, Root: true}
+	}
 	at := path.Join(s.prefix, target.String())
 	if err := s.filterable(at); err != nil {
 		return nil, err
@@ -180,11 +185,14 @@ func (s scope) fromRoot(listed string) (unit.Path, bool) {
 var ErrUnfilterable = errors.New("a name --filter can't hold")
 
 // UnfilterableError refuses a name no --filter can hold: a folder's path
-// from the repo's root, as the person gives paths (2.1.3), or, where
-// Branch is set, the default branch --affected compares the current one
-// with, which no filter holds where it holds ].
+// from the repo's root, as the person gives paths (2.1.3); where Root is
+// set, the root's own path from the top of its git work tree, where
+// Terragrunt finds units; or, where Branch is set, the default branch
+// --affected compares the current one with, which no filter holds where
+// it holds ].
 type UnfilterableError struct {
 	Name   string
+	Root   bool
 	Branch bool
 }
 

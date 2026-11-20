@@ -103,25 +103,34 @@ func TestTheRunTheEngineReadIsOneReadWhole(t *testing.T) {
 }
 
 // An event took only where the record gives its entry, as note takes it:
-// then an error beside it is the run's to give, and the event stands. A
-// refusal stands with whatever came beside it, as an expiry's failed
-// aftermath, and so does a write that failed outright beside one: no
-// failed aftermath of another event makes either taken.
+// then any error beside it is the run's to give, and the event stands.
+// Where it gives none, the events it recorded first whose aftermath
+// failed, as an expiry's, are the run's to give, and the refusal or
+// failure beside them is what the event met, once each: the state
+// folder's failing, where the record held the whole as one, stays on
+// each. A failed aftermath with nothing beside it makes no event taken.
 func TestAnEventTookOnlyWhereTheRecordGivesItsEntry(t *testing.T) {
 	note := seam.Entry{Event: seam.NoteAttached{Text: "checked"}}
 	refused := &record.RefusedError{Event: seam.TypeRunFinished, Run: record.RunState{State: seam.StateExpired}}
 	expiry := &record.RecordedError{Entry: seam.Entry{Event: seam.Answered{Answer: seam.AnswerExpired}}, Err: errors.New("no space left on device")}
 	lost := errors.New("write events.jsonl: input/output error")
+	closed := &record.StateError{Err: fmt.Errorf("close events.jsonl: %w", syscall.EIO)}
 	tests := []struct {
 		name    string
 		entry   seam.Entry
 		err     error
-		want    []error
+		want    error
 		trouble error
+		state   bool
 	}{
-		{"recorded, its aftermath failing", note, &record.RecordedError{Entry: note, Err: lost}, nil, lost},
-		{"refused beside an expiry's failed aftermath", seam.Entry{}, errors.Join(refused, expiry), []error{refused, expiry}, nil},
-		{"failing outright beside an expiry's failed aftermath", seam.Entry{}, errors.Join(lost, expiry), []error{lost, expiry}, nil},
+		{"recorded, its aftermath failing", note, &record.RecordedError{Entry: note, Err: lost}, nil, lost, false},
+		{"recorded, its journal failing to close", note, closed, nil, closed, true},
+		{"refused", seam.Entry{}, errors.Join(refused), refused, nil, false},
+		{"refused beside an expiry's failed aftermath", seam.Entry{}, errors.Join(refused, errors.Join(expiry)), refused, expiry, false},
+		{"refused beside an expiry's failed aftermath, the state folder failing", seam.Entry{},
+			&record.StateError{Err: errors.Join(errors.Join(refused, errors.Join(expiry)))}, refused, expiry, true},
+		{"failing outright beside an expiry's failed aftermath", seam.Entry{}, errors.Join(lost, errors.Join(expiry)), lost, expiry, false},
+		{"an expiry's failed aftermath alone", seam.Entry{}, errors.Join(expiry), expiry, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,19 +138,54 @@ func TestAnEventTookOnlyWhereTheRecordGivesItsEntry(t *testing.T) {
 
 			err := l.taken(tt.entry, tt.err)
 
-			if (err == nil) != (tt.want == nil) {
-				t.Fatalf("taken() = %v, want it taken %t", err, tt.want == nil)
+			if !errors.Is(err, tt.want) || tt.want == nil && err != nil {
+				t.Errorf("taken() = %v, want %v", err, tt.want)
 			}
-			for _, w := range tt.want {
-				if !errors.Is(err, w) {
-					t.Errorf("taken() = %v, want %v in it", err, w)
-				}
+			if tt.trouble != nil && errors.Is(err, tt.trouble) {
+				t.Errorf("taken() = %v, want %v left to the run's trouble alone", err, tt.trouble)
 			}
-			if !errors.Is(l.trouble(), tt.trouble) {
-				t.Errorf("the run's trouble = %v, want %v", l.trouble(), tt.trouble)
+			if trouble := l.trouble(); !errors.Is(trouble, tt.trouble) || tt.trouble == nil && trouble != nil {
+				t.Errorf("the run's trouble = %v, want %v", trouble, tt.trouble)
+			}
+			_, failed := errors.AsType[*record.StateError](l.trouble())
+			if tt.trouble != nil && failed != tt.state {
+				t.Errorf("the run's trouble = %v, the state folder failing %t, want %t", l.trouble(), failed, tt.state)
 			}
 		})
 	}
+}
+
+// 4.4.4: an apply's start the record refuses, the plan it was to apply
+// having lapsed, which the record records expired first, its checkpoint
+// failing: the run closes expired, and the expiry's failed aftermath is
+// the run's to give, never lost to the refusal.
+func TestAnExpirysFailedAftermathBesideARefusalIsTheRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, l := offered(t)
+		if _, err := run.Approve(t.Context(), l.st.Question, seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.state(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Hour)
+		if err := os.Chmod(run.Dir(), 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(run.Dir(), 0o700) })
+
+		_, err := l.record(t.Context(), seam.ApplyStarted{Round: 1})
+
+		if end, err := interrupted(err); end != seam.StateExpired || err != nil {
+			t.Errorf("interrupted(record(ApplyStarted)) = %q, %v, want the run expired", end, err)
+		}
+		if _, recorded := errors.AsType[*record.RecordedError](err); recorded {
+			t.Errorf("record(ApplyStarted) = %v, want the expiry's aftermath left to the run's trouble alone", err)
+		}
+		if recorded, ok := errors.AsType[*record.RecordedError](l.trouble()); !ok || recorded.Entry.Event.Type() != seam.TypeAnswered {
+			t.Errorf("the run's trouble = %v, want the expiry's failed aftermath", l.trouble())
+		}
+	})
 }
 
 // A close that finds its run ended by another process, as by a person's

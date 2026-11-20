@@ -83,9 +83,10 @@ func TestARefusalExitsByItsKind(t *testing.T) {
 }
 
 // The CLI words each refusal from its facts (3.3.1), following its
-// wrappers one at a time, and errors joined a line apiece. One no case
-// words gives all its words, as it says itself, so none is cut: HCL's and
-// Terragrunt's own, a sentinel's detail, and every error joined.
+// wrappers while each wraps one error, errors joined of which one alone is
+// left among them. Any other gives all its words, as it says itself, so
+// none is cut: HCL's and Terragrunt's own, a sentinel's detail, and
+// errors joined, each in its producer's words, what it was doing first.
 func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 	prod := cloud.ProfileCredentials("acme-prod")
 	unreadableTarget := unreadableTarget(t)
@@ -100,10 +101,14 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 		&record.StateError{Err: fmt.Errorf("record run k7f2's tools exited: %w", &fs.PathError{Op: "write", Path: "/state/k7f2/state.json", Err: syscall.ENOSPC})},
 		fmt.Errorf("read terragrunt's report: %w", &terragrunt.FolderError{Err: &fs.PathError{Op: "open", Path: "/state/k7f2/report.json", Err: syscall.EACCES}}),
 	))
-	terragruntSaid := fmt.Errorf("check the units' tools: %w", fmt.Errorf("the units' tools' versions: %w", &terragrunt.Error{
-		Dir: root, Args: []string{"run", "--all", "version"}, Said: "Error: Unsupported OpenTofu Core version",
-		Err: errors.Join(errors.New("exit status 1"), fmt.Errorf("read terragrunt's report: %w", &terragrunt.FolderError{Err: syscall.EIO})),
-	}))
+	terragruntSaid := fmt.Errorf("check the units' tools: %w", fmt.Errorf("the units' tools' versions: %w",
+		terragrunt.Ended{Dir: root, Args: []string{"run", "--all", "version"}, Said: "Error: Unsupported OpenTofu Core version",
+			RunErr: errors.Join(&runner.ExitError{Code: 1}, nil)}.Failure(nil, fmt.Errorf("read terragrunt's report: %w", &terragrunt.FolderError{Err: syscall.EIO}))))
+	findStopped := fmt.Errorf("find units: %w", fmt.Errorf("terragrunt find --json in %s: %w", root, errors.Join(context.Canceled,
+		fmt.Errorf("terragrunt: %w", errors.Join(context.Canceled, errors.New("signal: interrupt"))))))
+	startFailed := fmt.Errorf("start run k7f2: %w", errors.Join(
+		&fs.PathError{Op: "write", Path: "/state/runs/.making-k7f2/events.jsonl", Err: syscall.ENOSPC},
+		&fs.PathError{Op: "unlinkat", Path: "/state/runs/.making-k7f2", Err: syscall.EACCES}))
 	diags := hcl.Diagnostics{{
 		Severity: hcl.DiagError,
 		Summary:  "Unsupported argument",
@@ -179,20 +184,34 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			root + "/terrace.hcl is a link that leads nowhere"},
 		{"a name no filter holds", &terragrunt.UnfilterableError{Name: "acme-prod/vpc "},
 			`Terragrunt's filters can't name "acme-prod/vpc ": rename it with none of * ? [ ] { } | ! ^ = , ( ) \, no run of three dots, and no space or other blank at either end of a name`},
+		{"a root no filter holds from the top of its work tree", &terragrunt.UnfilterableError{Name: "deploy/infra (v2)", Root: true},
+			`Terragrunt finds units from the top of the git work tree, and its filters can't name the repo's root from there, "deploy/infra (v2)": rename it with none of * ? [ ] { } | ! ^ = , ( ) \, no run of three dots, and no space or other blank at either end of a name`},
 		{"a default branch no filter holds", &terragrunt.UnfilterableError{Name: "main]", Branch: true},
 			`--affected can't compare with the default branch "main]", because Terragrunt's filters can't hold ]`},
 		{"a target the OS won't open", &repo.TargetError{Target: "acme-prod", Root: root, Err: fmt.Errorf("%w: %w", repo.ErrUnreadable, syscall.EMFILE)},
 			"acme-prod can't be read: too many open files"},
 		{"a stop beside what the run kept", stopped, "context canceled\n" +
 			"record run k7f2's tools exited: write /state/k7f2/state.json: no space left on device\n" +
-			"the run's folder in terrace's state folder, or a file in it, failed: open /state/k7f2/report.json: permission denied"},
-		{"Terragrunt's own words beside a folder failing", terragruntSaid, terragruntSaid.Error()},
+			"read terragrunt's report: open /state/k7f2/report.json: permission denied"},
+		{"a find cut short", findStopped, "find units: terragrunt find --json in " + root + ": context canceled\n" +
+			"terragrunt: context canceled\nsignal: interrupt"},
+		{"a start failing twice", startFailed, "start run k7f2: write /state/runs/.making-k7f2/events.jsonl: no space left on device\n" +
+			"unlinkat /state/runs/.making-k7f2: permission denied"},
+		{"one error joined", fmt.Errorf("find units: %w", errors.Join(&terragrunt.NoUnitsError{Target: path("acme-prod/empty")})),
+			"there's no unit under acme-prod/empty"},
+		{"errors joined, none left", fmt.Errorf("record run k7f2: %w", nilsError{}), "record run k7f2: both failures gone"},
+		{"Terragrunt's own words beside a folder failing", terragruntSaid, "check the units' tools: the units' tools' versions: " +
+			"terragrunt run --all version in " + root + ": Error: Unsupported OpenTofu Core version\n" +
+			"read terragrunt's report: input/output error"},
+		{"Terragrunt's own words beside the one error it wraps", &terragrunt.Error{Dir: root, Args: []string{"run", "--all", "plan"},
+			Said: "Run failed: 1 error occurred", Err: &terragrunt.FolderError{Err: syscall.EIO}},
+			"terragrunt run --all plan in " + root + ": Run failed: 1 error occurred\ninput/output error"},
 		{"HCL's own words", fmt.Errorf("read the config: %w", &hcldiag.Error{Diagnostics: diags}),
 			"read the config: " + diags.Error()},
 		{"units the report misses", unreported, unreported.Error()},
-		{"two units' versions failing", versions,
-			"terragrunt version in " + root + "/acme-prod/vpc: Unsupported OpenTofu Core version\n" +
-				"terragrunt version in " + root + "/acme-prod/db: Unsupported OpenTofu Core version"},
+		{"two units' versions failing", versions, "the units' tools' versions: " +
+			"terragrunt version in " + root + "/acme-prod/vpc: Unsupported OpenTofu Core version\nunit acme-prod/vpc: failed\n" +
+			"terragrunt version in " + root + "/acme-prod/db: Unsupported OpenTofu Core version\nunit acme-prod/db: failed"},
 		{"find's output unreadable", find, find.Error()},
 		{"an error that knows no kind", fmt.Errorf("run k7f2: detach its process: %w", errors.New("fork failed")),
 			"run k7f2: detach its process: fork failed"},
@@ -210,6 +229,12 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 		})
 	}
 }
+
+// nilsError is an error that wraps several, each of them nil.
+type nilsError struct{}
+
+func (nilsError) Error() string   { return "both failures gone" }
+func (nilsError) Unwrap() []error { return []error{nil, nil} }
 
 // unreadableTarget is the refusal of a target terrace may not open, as a
 // real repo gives it.

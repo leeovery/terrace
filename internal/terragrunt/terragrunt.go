@@ -146,6 +146,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -217,13 +218,39 @@ type Error struct {
 	class error
 }
 
-// Error names the call, the folder it ran in, and what Terragrunt said.
+// Error names the call, the folder it ran in, and what Terragrunt said,
+// then each error joined in the run's error, a line apiece, but the
+// runner's exit, which Terragrunt's words explain. Where it said nothing,
+// the run's error is given whole.
 func (e *Error) Error() string {
+	call := fmt.Sprintf("terragrunt %s in %s: ", strings.Join(e.Args, " "), e.Dir)
 	said := strings.TrimSpace(e.Said)
 	if said == "" {
-		said = e.Err.Error()
+		return call + e.Err.Error()
 	}
-	return fmt.Sprintf("terragrunt %s in %s: %s", strings.Join(e.Args, " "), e.Dir, said)
+	return strings.Join(append([]string{call + said}, besideExit(e.Err)...), "\n")
+}
+
+// joinType is errors.Join's own type: errors it joins are a line apiece,
+// where those fmt.Errorf wraps together are in words of its own.
+var joinType = reflect.TypeOf(errors.Join(errors.New("")))
+
+// besideExit are the errors joined in err, each in its own words, but the
+// runner's exit.
+func besideExit(err error) []string {
+	switch e := err.(type) { //nolint:errorlint // besideExit takes err's joins apart itself; an error wrapping an exit says more than it
+	case nil, *runner.ExitError:
+		return nil
+	case interface{ Unwrap() []error }:
+		if reflect.TypeOf(err) == joinType {
+			var lines []string
+			for _, b := range e.Unwrap() {
+				lines = append(lines, besideExit(b)...)
+			}
+			return lines
+		}
+	}
+	return []string{err.Error()}
 }
 
 // Unwrap gives the class what Terragrunt said was read as, where there is

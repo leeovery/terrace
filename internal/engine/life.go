@@ -317,14 +317,53 @@ func (l *life) read(st record.RunState) {
 
 // taken is err, what the record gave of an event beside its entry: nil
 // where the event was recorded, its entry given, though an error came with
-// it, which Run gives, as note takes it; err whole otherwise, a refusal
-// with whatever came beside it, as an expiry's failed aftermath.
+// it, which Run gives, as note takes it. Where it wasn't, it's the refusal
+// or failure, with whatever else came beside it, and Run gives the events
+// the record recorded first whose aftermath failed, as an expiry's.
 func (l *life) taken(entry seam.Entry, err error) error {
 	if entry.Event != nil {
 		l.keep(err)
 		return nil
 	}
-	return err
+	rest, recorded := apart(err)
+	if rest == nil {
+		return err
+	}
+	l.keep(recorded)
+	return rest
+}
+
+// apart takes err, which the record gave beside no entry, apart: the
+// events it recorded before it refused or failed, whose aftermath failed,
+// and the rest. The record joins those beside the rest, and may hold the
+// whole as a *record.StateError, which each part keeps.
+func apart(err error) (rest, recorded error) {
+	switch e := err.(type) { //nolint:errorlint // apart takes err apart itself, a wrapper at a time
+	case *record.RecordedError:
+		return nil, e
+	case *record.StateError:
+		if rest, recorded := apart(e.Err); recorded != nil {
+			return stateError(rest), stateError(recorded)
+		}
+	case interface{ Unwrap() []error }:
+		var rests, recs []error
+		for _, b := range e.Unwrap() {
+			r, rec := apart(b)
+			rests, recs = append(rests, r), append(recs, rec)
+		}
+		if recorded := errors.Join(recs...); recorded != nil {
+			return errors.Join(rests...), recorded
+		}
+	}
+	return err, nil
+}
+
+// stateError is err as the state folder failing, and nil where it's nil.
+func stateError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &record.StateError{Err: err}
 }
 
 // keep keeps err, where there's one, for Run to give.

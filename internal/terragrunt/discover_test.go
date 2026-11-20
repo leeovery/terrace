@@ -398,26 +398,32 @@ func TestDiscoverTakesTheUnitsChangedSinceTheReposDefaultBranch(t *testing.T) {
 // 2.1.3: a folder no filter can hold is named by its path from the root,
 // as the person gives paths, though find runs from the top of the root's
 // work tree: the target, and a checkout within reach, outside the root
-// too. A default branch no filter holds is named as the branch.
+// too. A root whose own path from that top no filter holds is named by
+// that path, whatever the target, and a default branch no filter holds
+// as the branch.
 func TestAnUnfilterableNameIsGivenFromTheRoot(t *testing.T) {
 	tests := []struct {
 		name   string
 		d      discovery
 		want   string
+		root   bool
 		branch bool
 	}{
-		{"the target", discovery{below: "infra", target: "a/b*"}, "a/b*", false},
-		{"a checkout under the root", discovery{below: "infra", target: ".", trees: []string{"infra/wt/fix[1]"}}, "wt/fix[1]", false},
+		{"the target", discovery{below: "infra", target: "a/b*"}, "a/b*", false, false},
+		{"a checkout under the root", discovery{below: "infra", target: ".", trees: []string{"infra/wt/fix[1]"}}, "wt/fix[1]", false, false},
 		{"a checkout outside the root, within reach", discovery{below: "infra", target: "acme-prod", flags: terragrunt.Flags{WithDeps: true},
-			trees: []string{"wt/fix[1]"}}, "../wt/fix[1]", false},
-		{"the default branch", discovery{target: "acme-prod", flags: terragrunt.Flags{Affected: true}, branch: "main]"}, "main]", true},
+			trees: []string{"wt/fix[1]"}}, "../wt/fix[1]", false, false},
+		{"the root, its path holding filter syntax", discovery{below: "infra(1)", target: "."}, "infra(1)", true, false},
+		{"a target below a root whose path holds filter syntax", discovery{below: "infra (v2)", target: "acme-prod"}, "infra (v2)", true, false},
+		{"a target below a root whose name ends in a blank", discovery{below: "deploy/infra ", target: "acme-prod"}, "deploy/infra ", true, false},
+		{"the default branch", discovery{target: "acme-prod", flags: terragrunt.Flags{Affected: true}, branch: "main]"}, "main]", false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, _, err := tt.d.discover(t)
 
-			if e, ok := errors.AsType[*terragrunt.UnfilterableError](err); !ok || e.Name != tt.want || e.Branch != tt.branch {
-				t.Errorf("Discover() error = %#v, want an *UnfilterableError naming %q, a branch %t", err, tt.want, tt.branch)
+			if e, ok := errors.AsType[*terragrunt.UnfilterableError](err); !ok || e.Name != tt.want || e.Root != tt.root || e.Branch != tt.branch {
+				t.Errorf("Discover() error = %#v, want an *UnfilterableError naming %q, the root %t, a branch %t", err, tt.want, tt.root, tt.branch)
 			}
 		})
 	}
