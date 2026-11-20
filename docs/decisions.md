@@ -1170,3 +1170,5 @@ Ignoring the signal doesn't help: Go programs die of it on a broken stdout whate
 - A run's process that dies in the instant between Terragrunt starting and its tools being recorded reads gone.
 - `output` reads each unit with its dependencies' outputs mocked (`--no-dependency-outputs`). So a unit whose backend config uses a dependency's output reads state where the mocks point. The alternative read every dependency under one plan profile, which fails across accounts.
 - A `terraform_data` whose sensitive `input` OpenTofu copies, unmarked, into its `output` shows that copy (decision 54).
+- Terragrunt's log cuts a tool's stdout into 32 KiB messages and writes a character split at a cut as U+FFFD. So a unit whose outputs carry a non-ASCII character at a cut reads as unreadable, never as a wrong value. Re-reading such a unit alone, with its stdout forwarded raw, would be lossless, and waits for a need.
+- Where one account's needs interleave by glob, the profiles refusal of `output` can give a step that is refused again, as a start's refusal can (2.4.5). It fails safe, as a refusal.
