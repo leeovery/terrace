@@ -1144,11 +1144,14 @@ func TestE2EARunsProcessStoppedMidApplyClosesWithWhatApplied(t *testing.T) {
 	w.approve(r.Code)
 	w.holding()
 
-	w.signal(r.Code, syscall.SIGTERM)
+	pid := w.signal(r.Code, syscall.SIGTERM)
 	w.logged(r.Code, "Interrupt signal received")
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
+	// The process frees the run's lease a moment before it writes its last
+	// words to stderr, which stopped_said reads.
+	w.gone(pid)
 
 	stopped := w.wait(r.Code, 1)
 	want := []string{prodVPC + " applied", prodDatabase + " cancelled"}
