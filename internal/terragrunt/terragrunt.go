@@ -110,7 +110,7 @@
 //
 // A run's environment is terrace's own, cleaned (spec 6.2):
 //   - where the tier names a profile, the stray credential variables
-//     (cloud.IsStrayCredentialVariable) go and AWS_PROFILE names it; where
+//     (childenv.IsStrayCredentialVariable) go and AWS_PROFILE names it; where
 //     it names none, the AWS ones are the run's credentials and stay
 //   - Terragrunt's variables, TG_ and TERRAGRUNT_, pass only where
 //     passedTerragrunt names them, whether or not the tier names a profile
@@ -184,14 +184,14 @@ type Runner interface {
 	StreamFile(ctx context.Context, cmd runner.Command, out runner.FileOutput) (runner.Ending, error)
 }
 
-// Git asks git about a repo, as git.Client does: the checkouts it holds,
-// its work trees, the other repos its index records and the folders it
-// doesn't track, by their absolute paths, and its default branch.
+// Git asks git about a repo, as git.Client does: its work trees, the other
+// repos its index records, and the folders it doesn't track or ignores,
+// by their absolute paths.
 type Git interface {
 	WorkTrees(ctx context.Context, dir string) ([]string, error)
 	Gitlinks(ctx context.Context, dir string) ([]string, error)
 	UntrackedFolders(ctx context.Context, dir string) ([]string, error)
-	DefaultBranch(ctx context.Context, dir string) (string, error)
+	IgnoredFolders(ctx context.Context, dir string) ([]string, error)
 }
 
 // Client runs Terragrunt through Runner.
@@ -200,8 +200,8 @@ type Client struct {
 	// Environ is terrace's own environment, as os.Environ gives it, which
 	// each run's environment is cleaned from.
 	Environ []string
-	// Git names the checkouts below a repo's root that discovery leaves
-	// out, and the branch --affected compares the current one with.
+	// Git names the checkouts and ignored folders below a repo's root that
+	// discovery leaves out.
 	Git Git
 }
 

@@ -174,6 +174,7 @@ var wordings = []wording{
 	logReadShort,
 	as(folderFailed),
 	as(noAccount),
+	crossingProfiles,
 	as(profiles),
 	as(noRepo),
 	as(signedOut),
@@ -275,15 +276,12 @@ func configFile(e *repo.ConfigFileError) string {
 	return fmt.Sprintf("%s can't be read: %s", e.Path, osCause(e.Err))
 }
 
-// unfilterable words a folder or branch Terragrunt's filters can't name,
-// and what to change.
+// unfilterable words a folder Terragrunt's filters can't name, and what to
+// change.
 func unfilterable(e *terragrunt.UnfilterableError) string {
 	rename := fmt.Sprintf("rename it with none of %s, no run of three dots, and no space or other blank at either end of a name",
 		strings.Join(strings.Split(terragrunt.FilterSyntax, ""), " "))
-	switch {
-	case e.Branch:
-		return fmt.Sprintf("--affected can't compare with the default branch %q, because Terragrunt's filters can't hold ]", e.Name)
-	case e.Root:
+	if e.Root {
 		return fmt.Sprintf("Terragrunt finds units from the top of the git work tree, and its filters can't name the repo's root from there, %q: %s", e.Name, rename)
 	}
 	return fmt.Sprintf("Terragrunt's filters can't name %q: %s", e.Name, rename)
@@ -385,10 +383,10 @@ func never(e *config.NeverError) string {
 func noUnits(e *terragrunt.NoUnitsError) string {
 	switch {
 	case len(e.Removed) > 0:
-		return fmt.Sprintf("the units under %s that changed between main and this branch were all removed, and nothing runs them: %s",
+		return fmt.Sprintf("the units under %s that changed between the default branch and this branch were all removed, and nothing runs them: %s",
 			e.Target, paths(e.Removed))
 	case e.Affected:
-		return fmt.Sprintf("no unit under %s changed between main and this branch", e.Target)
+		return fmt.Sprintf("no unit under %s changed between the default branch and this branch", e.Target)
 	}
 	return fmt.Sprintf("there's no unit under %s", e.Target)
 }
@@ -416,6 +414,26 @@ func toolVersion(e *terragrunt.VersionError) string {
 }
 
 func profiles(e *config.ProfilesError) string {
+	return "this run can't start: " + strings.Join(profileParts(e), "; ")
+}
+
+// crossingProfiles words profiles that differ in a run whose --with-deps
+// takes dependencies in other accounts, as its command line says: a run's
+// start refused, err, is worded from its refusal otherwise.
+func crossingProfiles(err error) (string, bool) {
+	s, ok := itself[*startError](err)
+	if !ok || !s.in.Flags.WithDeps {
+		return "", false
+	}
+	e, ok := errors.AsType[*config.ProfilesError](s.err)
+	if !ok || len(e.Conflicts) == 0 {
+		return "", false
+	}
+	return "this run can't start: its dependencies cross accounts, and " + strings.Join(profileParts(e), "; "), true
+}
+
+// profileParts are what refuses a run's profiles, each worded.
+func profileParts(e *config.ProfilesError) []string {
 	var parts []string
 	for _, c := range e.Conflicts {
 		needs := make([]string, len(c.Needs))
@@ -430,11 +448,15 @@ func profiles(e *config.ProfilesError) string {
 	for _, i := range e.Invalid {
 		parts = append(parts, fmt.Sprintf("%s's %s profile %q, made from its account's name, can't name an AWS profile", i.Unit, i.Phase, i.Profile))
 	}
-	return "this run can't start: " + strings.Join(parts, "; ")
+	return parts
 }
 
 func signedOut(e *cloud.SignedOutError) string {
-	if e.Login == "" {
+	switch {
+	case errors.Is(e.Err, cloud.ErrNoneInEnvironment):
+		return "the environment holds no credentials, and the account guard needs some to check each account: " +
+			"name a profile for the tier in " + repo.ConfigFile + ", or sign in"
+	case e.Login == "":
 		return fmt.Sprintf("%s can't be used: %v", e.Credentials, e.Err)
 	}
 	return fmt.Sprintf("%s isn't signed in: %v", e.Credentials, e.Err)
@@ -449,7 +471,7 @@ func next(err error, r runs.Repo) []stepJSON {
 		}
 		return []stepJSON{
 			{Lead: "follow it", Command: seam.StepCommand(seam.StepKindWatch, e.Run.RunStarted, "")},
-			{Lead: "cancel it, once its running units finish", Command: shellword.Join("terrace", "cancel", string(e.Run.Code))},
+			{Lead: cancelLead(e.Run.State), Command: shellword.Join("terrace", "cancel", string(e.Run.Code))},
 		}
 	}
 	if e, ok := errors.AsType[*launch.RunError](err); ok {
@@ -458,8 +480,8 @@ func next(err error, r runs.Repo) []stepJSON {
 		}
 		return []stepJSON{{Lead: "the run, and what its process said", Command: seam.StepCommand(seam.StepKindShow, e.Run.RunStarted, "")}}
 	}
-	if e, ok := errors.AsType[*cloud.SignedOutError](err); ok && e.Login != "" {
-		return []stepJSON{{Lead: "sign in, then run it again", Command: e.Login}}
+	if e, ok := errors.AsType[*cloud.SignedOutError](err); ok {
+		return signIn(e, err)
 	}
 	if e, ok := errors.AsType[*config.ProfilesError](err); ok {
 		if s, ok := errors.AsType[*startError](err); ok {
@@ -482,9 +504,40 @@ func next(err error, r runs.Repo) []stepJSON {
 	return []stepJSON{}
 }
 
+// signIn are the steps past e, credentials that don't work, which err
+// wraps: the login command, where signing in helps; where the environment
+// holds none, the run again, once a profile is named or it holds some.
+func signIn(e *cloud.SignedOutError, err error) []stepJSON {
+	if e.Login != "" {
+		return []stepJSON{{Lead: "sign in, then run it again", Command: e.Login}}
+	}
+	s, ok := errors.AsType[*startError](err)
+	if !ok || !errors.Is(e.Err, cloud.ErrNoneInEnvironment) {
+		return []stepJSON{}
+	}
+	return []stepJSON{{
+		Lead:    "once the tier names a profile in " + repo.ConfigFile + ", or the environment holds credentials, run it again",
+		Command: seam.RunCommand(s.in.Verb, s.in.Target, s.in.Flags),
+	}}
+}
+
+// cancelLead is what cancelling a run in state does: one that waits on a
+// person ends at once, since nothing is running (4.8.3); a running one
+// once its running units finish (4.8.2).
+func cancelLead(state seam.State) string {
+	if state.Asking() {
+		return "cancel it, which ends it at once, since nothing is running"
+	}
+	return "cancel it, once its running units finish"
+}
+
 // apart are the runs that start each account's units of a run refused for
-// profiles that differ on their own.
+// profiles that differ on their own, in the order the run's units came
+// from Terragrunt's find. Under --with-deps, each runs its account's units
+// alone, without it: the dependency would bring the other account back.
 func apart(e *config.ProfilesError, s *startError, r runs.Repo) []stepJSON {
+	flags := s.in.Flags
+	flags.WithDeps = false
 	var out []stepJSON
 	seen := map[unit.Path]bool{}
 	for _, c := range e.Conflicts {
@@ -496,7 +549,7 @@ func apart(e *config.ProfilesError, s *startError, r runs.Repo) []stepJSON {
 			seen[target] = true
 			out = append(out, stepJSON{
 				Lead:    fmt.Sprintf("%s's units on their own", accountName(n.Account)),
-				Command: seam.RunCommand(s.in.Verb, r.Target(target), s.in.Flags),
+				Command: seam.RunCommand(s.in.Verb, r.Target(target), flags),
 			})
 		}
 	}

@@ -152,6 +152,8 @@ linters:
               desc: "a fake Terragrunt for tests; keep it out of every binary"
             - pkg: github.com/leeovery/terrace/internal/runner/runnertest
               desc: "a fake runner for tests; keep it out of every binary"
+            - pkg: github.com/leeovery/terrace/internal/git/gittest
+              desc: "real git for tests; keep it out of every binary"
             - pkg: github.com/leeovery/terrace/internal/testguard
               desc: "it changes and exits the process for tests; keep it out of every binary"
         cloud-drivers:

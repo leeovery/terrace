@@ -190,9 +190,9 @@ func fold(t *testing.T, events ...seam.Event) record.RunState {
 	}
 	stored := entries(events...)
 	for i, e := range stored {
-		b, err := seam.MarshalEntry(e)
+		b, _, err := seam.EncodeEntry(e)
 		if err != nil {
-			t.Fatalf("MarshalEntry(%s) error = %v", e.Event.Type(), err)
+			t.Fatalf("EncodeEntry(%s) error = %v", e.Event.Type(), err)
 		}
 		if stored[i], err = seam.UnmarshalEntry(b); err != nil {
 			t.Fatalf("UnmarshalEntry(%s) error = %v", b, err)

@@ -125,9 +125,9 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 		{"no units", &terragrunt.NoUnitsError{Target: path("acme-prod/empty")},
 			"there's no unit under acme-prod/empty"},
 		{"none affected", &terragrunt.NoUnitsError{Target: path("acme-prod"), Affected: true},
-			"no unit under acme-prod changed between main and this branch"},
+			"no unit under acme-prod changed between the default branch and this branch"},
 		{"only removed", &terragrunt.NoUnitsError{Target: path("acme-prod"), Affected: true, Removed: []unit.Path{vpc}},
-			"the units under acme-prod that changed between main and this branch were all removed, and nothing runs them: " + vpc.String()},
+			"the units under acme-prod that changed between the default branch and this branch were all removed, and nothing runs them: " + vpc.String()},
 		{"the wrong account", &cloud.AccountMismatchError{Unit: vpc, Credentials: prod, Expected: "777788889999", Found: "111122223333"},
 			vpc.String() + " expects account 777788889999, but profile acme-prod reaches account 111122223333"},
 		{"the wrong account for no unit", &cloud.AccountMismatchError{Credentials: prod, Expected: "777788889999", Found: "111122223333"},
@@ -195,8 +195,6 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			`Terragrunt's filters can't name "acme-prod/vpc ": rename it with none of * ? [ ] { } | ! ^ = , ( ) \, no run of three dots, and no space or other blank at either end of a name`},
 		{"a root no filter holds from the top of its work tree", &terragrunt.UnfilterableError{Name: "deploy/infra (v2)", Root: true},
 			`Terragrunt finds units from the top of the git work tree, and its filters can't name the repo's root from there, "deploy/infra (v2)": rename it with none of * ? [ ] { } | ! ^ = , ( ) \, no run of three dots, and no space or other blank at either end of a name`},
-		{"a default branch no filter holds", &terragrunt.UnfilterableError{Name: "main]", Branch: true},
-			`--affected can't compare with the default branch "main]", because Terragrunt's filters can't hold ]`},
 		{"a target the OS won't open", &repo.TargetError{Target: "acme-prod", Root: root, Err: fmt.Errorf("%w: %w", repo.ErrUnreadable, syscall.EMFILE)},
 			"acme-prod can't be read: too many open files"},
 		{"a target the OS won't open, in words of their own", &repo.TargetError{Target: "acme-prod", Root: root,
@@ -297,8 +295,55 @@ func TestAnOverlapNamesTheRunInTheWay(t *testing.T) {
 	golden(t, "error-overlap.txt", stderr)
 }
 
+// 4.8.2, 4.8.3: the overlap's cancel step says when cancelling the run in
+// the way ends it: at once for one that waits on a person, as nothing is
+// running, else once its running units finish.
+func TestAnOverlapsCancelStepSaysWhenTheRunEnds(t *testing.T) {
+	tests := []struct {
+		state seam.State
+		want  string
+	}{
+		{seam.StateWaiting, "cancel it, which ends it at once, since nothing is running"},
+		{seam.StateSigningIn, "cancel it, which ends it at once, since nothing is running"},
+		{seam.StatePlanned, "cancel it, which ends it at once, since nothing is running"},
+		{seam.StatePlanning, "cancel it, once its running units finish"},
+		{seam.StateApplying, "cancel it, once its running units finish"},
+		{seam.StateDestroying, "cancel it, once its running units finish"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.state), func(t *testing.T) {
+			w := newWorld(t)
+			st, err := w.waiting(seam.NeedClick).State(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.State = tt.state
+			w.launcher.err = &record.OverlapError{Run: st}
+
+			_, stdout, _ := w.terrace("apply", "acme-prod/production", "--json")
+
+			var got struct {
+				Error struct {
+					Next []struct {
+						Lead    string `json:"lead"`
+						Command string `json:"command"`
+					} `json:"next"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("terrace apply --json printed %q: %v", stdout, err)
+			}
+			if n := got.Error.Next; len(n) != 2 || n[1].Lead != tt.want || n[1].Command != "terrace cancel k7f2" {
+				t.Errorf("terrace apply --json beside a run %s gave next %+v, want its cancel led %q", tt.state, n, tt.want)
+			}
+		})
+	}
+}
+
 // 3.4.16: profiles that differ give a run of each account's units on their
-// own as next steps, with the command's flags; a sign-in, its login.
+// own as next steps, with the command's flags; a sign-in, its login; an
+// environment with no credentials under the account guard, the run again
+// (6.3.3).
 func TestARefusalsNextSteps(t *testing.T) {
 	tests := []struct {
 		name, golden string
@@ -315,6 +360,9 @@ func TestARefusalsNextSteps(t *testing.T) {
 			Credentials: cloud.ProfileCredentials("acme-prod"), Login: "aws sso login --profile acme-prod",
 			ExpiredAt: epoch.Add(-time.Hour), Err: cloud.ErrExpired,
 		}},
+		{"an empty environment under the account guard", "error-empty-environment.json", &cloud.SignedOutError{
+			Credentials: cloud.EnvironmentCredentials(), Err: fmt.Errorf("%w: %w", cloud.ErrNoCredentials, cloud.ErrNoneInEnvironment),
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -329,6 +377,28 @@ func TestARefusalsNextSteps(t *testing.T) {
 			golden(t, tt.golden, stdout)
 		})
 	}
+}
+
+// 3.4.16: under --with-deps, profiles that differ say the run's
+// dependencies cross accounts, and each account's step runs its units of
+// the run alone, without --with-deps, which would bring the other account
+// back, in the order the run's units came from Terragrunt's find.
+func TestAProfilesRefusalUnderWithDepsRunsEachAccountsUnitsAlone(t *testing.T) {
+	w := newWorld(t)
+	w.launcher.err = &config.ProfilesError{Conflicts: []config.ProfileConflict{{
+		Phase: config.PhaseApply,
+		Needs: []config.ProfileNeed{
+			{Account: "acme-shared", Profile: "acme-shared-apply", Units: []unit.Path{path("acme-shared/shared/network/transit")}},
+			{Account: "acme-prod", Profile: "acme-prod-apply", Units: []unit.Path{vpc, database}},
+		},
+	}}}
+
+	code, stdout, _ := w.terrace("apply", "acme-prod/production", "--with-deps", "--local", "--json")
+
+	if code != 3 {
+		t.Errorf("terrace apply --with-deps --json = %d, want 3", code)
+	}
+	golden(t, "error-profiles-with-deps.json", stdout)
 }
 
 // 3.5.1, 3.5.2, 3.5.5, 3.5.6, 3.S5: wait exits by how the run stands when

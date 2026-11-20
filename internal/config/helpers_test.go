@@ -7,8 +7,11 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/testguard"
 	"github.com/leeovery/terrace/internal/unit"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 func parse(t *testing.T, src string) *config.Config {
 	t.Helper()

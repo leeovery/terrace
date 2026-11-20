@@ -162,7 +162,7 @@ func TestFactsKeepEachPhasesCredentialsInTheirStoredForm(t *testing.T) {
 	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{
 		Phases: []record.PhaseFacts{
 			{Phase: config.PhasePlan, Profile: "acme-prod", Unset: []string{"AWS_PROFILE"}},
-			{Phase: config.PhaseApply},
+			{Phase: config.PhaseApply, EnvironmentEmpty: true},
 		},
 		Root: "/home/acme/infra",
 	}, nil)
@@ -174,7 +174,7 @@ func TestFactsKeepEachPhasesCredentialsInTheirStoredForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"tools":[],"phases":[{"phase":"plan","profile":"acme-prod","unset":["AWS_PROFILE"]},{"phase":"apply"}],"root":"/home/acme/infra"}`
+	want := `{"tools":[],"phases":[{"phase":"plan","profile":"acme-prod","unset":["AWS_PROFILE"]},{"phase":"apply","environment_empty":true}],"root":"/home/acme/infra"}`
 	if string(b) != want {
 		t.Errorf("facts.json = %s, want %s", b, want)
 	}

@@ -225,22 +225,30 @@ type member interface {
 	MarshalText() ([]byte, error)
 }
 
-// vocabulary checks that every member of a vocabulary reads back through its
-// parser and encodes as itself, and that the parser and the encoder refuse
-// the empty string and one they don't know.
-func vocabulary[E member](t *testing.T, members []E, parse func(string) (E, error)) {
+// decoder decodes a member of E.
+type decoder[E member] interface {
+	*E
+	UnmarshalText(b []byte) error
+}
+
+// vocabulary checks that every member of a vocabulary decodes as itself and
+// encodes as itself, and that the decoder and the encoder refuse the empty
+// string and one they don't know.
+func vocabulary[E member, P decoder[E]](t *testing.T, members []E) {
 	t.Helper()
 	for _, m := range members {
-		if got, err := parse(string(m)); err != nil || got != m {
-			t.Errorf("parse(%q) = %q, %v, want %q", m, got, err, m)
+		var got E
+		if err := P(&got).UnmarshalText([]byte(m)); err != nil || got != m {
+			t.Errorf("UnmarshalText(%q) = %q, %v, want %q", m, got, err, m)
 		}
 		if got, err := m.MarshalText(); err != nil || string(got) != string(m) {
 			t.Errorf("%q.MarshalText() = %q, %v, want %q", m, got, err, m)
 		}
 	}
 	for _, s := range []string{"", "bogus"} {
-		if _, err := parse(s); !errors.Is(err, seam.ErrUnknownValue) {
-			t.Errorf("parse(%q) error = %v, want ErrUnknownValue", s, err)
+		var got E
+		if err := P(&got).UnmarshalText([]byte(s)); !errors.Is(err, seam.ErrUnknownValue) {
+			t.Errorf("UnmarshalText(%q) error = %v, want ErrUnknownValue", s, err)
 		}
 		if _, err := E(s).MarshalText(); !errors.Is(err, seam.ErrUnknownValue) {
 			t.Errorf("%q.MarshalText() error = %v, want ErrUnknownValue", s, err)
@@ -249,18 +257,18 @@ func vocabulary[E member](t *testing.T, members []E, parse func(string) (E, erro
 }
 
 func TestVocabulariesReadEveryMemberAndRefuseTheRest(t *testing.T) {
-	t.Run("Type", func(t *testing.T) { vocabulary(t, seam.Types(), seam.ParseType) })
-	t.Run("State", func(t *testing.T) { vocabulary(t, seam.States(), seam.ParseState) })
-	t.Run("Phase", func(t *testing.T) { vocabulary(t, seam.Phases(), seam.ParsePhase) })
-	t.Run("Need", func(t *testing.T) { vocabulary(t, seam.Needs(), seam.ParseNeed) })
-	t.Run("By", func(t *testing.T) { vocabulary(t, seam.Bys(), seam.ParseBy) })
-	t.Run("Via", func(t *testing.T) { vocabulary(t, seam.Vias(), seam.ParseVia) })
-	t.Run("Answer", func(t *testing.T) { vocabulary(t, seam.Answers(), seam.ParseAnswer) })
-	t.Run("ChangeKind", func(t *testing.T) { vocabulary(t, seam.ChangeKinds(), seam.ParseChangeKind) })
-	t.Run("AttributeWhy", func(t *testing.T) { vocabulary(t, seam.AttributeWhys(), seam.ParseAttributeWhy) })
-	t.Run("FlagLevel", func(t *testing.T) { vocabulary(t, seam.FlagLevels(), seam.ParseFlagLevel) })
-	t.Run("FlagKind", func(t *testing.T) { vocabulary(t, seam.FlagKinds(), seam.ParseFlagKind) })
-	t.Run("WaitReason", func(t *testing.T) { vocabulary(t, seam.WaitReasons(), seam.ParseWaitReason) })
-	t.Run("Outcome", func(t *testing.T) { vocabulary(t, seam.Outcomes(), seam.ParseOutcome) })
-	t.Run("StepKind", func(t *testing.T) { vocabulary(t, seam.StepKinds(), seam.ParseStepKind) })
+	t.Run("Type", func(t *testing.T) { vocabulary(t, seam.Types()) })
+	t.Run("State", func(t *testing.T) { vocabulary(t, seam.States()) })
+	t.Run("Phase", func(t *testing.T) { vocabulary(t, seam.Phases()) })
+	t.Run("Need", func(t *testing.T) { vocabulary(t, seam.Needs()) })
+	t.Run("By", func(t *testing.T) { vocabulary(t, seam.Bys()) })
+	t.Run("Via", func(t *testing.T) { vocabulary(t, seam.Vias()) })
+	t.Run("Answer", func(t *testing.T) { vocabulary(t, seam.Answers()) })
+	t.Run("ChangeKind", func(t *testing.T) { vocabulary(t, seam.ChangeKinds()) })
+	t.Run("AttributeWhy", func(t *testing.T) { vocabulary(t, seam.AttributeWhys()) })
+	t.Run("FlagLevel", func(t *testing.T) { vocabulary(t, seam.FlagLevels()) })
+	t.Run("FlagKind", func(t *testing.T) { vocabulary(t, seam.FlagKinds()) })
+	t.Run("WaitReason", func(t *testing.T) { vocabulary(t, seam.WaitReasons()) })
+	t.Run("Outcome", func(t *testing.T) { vocabulary(t, seam.Outcomes()) })
+	t.Run("StepKind", func(t *testing.T) { vocabulary(t, seam.StepKinds()) })
 }

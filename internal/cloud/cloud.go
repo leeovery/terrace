@@ -141,6 +141,16 @@ func EnvironmentCredentials() Credentials {
 	return Credentials{environment: true}
 }
 
+// CredentialsFor are the named profile's credentials, or the
+// environment's own where name is empty: a tier that names no profile runs
+// with them (spec 6.1.3).
+func CredentialsFor(name config.ProfileName) Credentials {
+	if name == "" {
+		return EnvironmentCredentials()
+	}
+	return ProfileCredentials(name)
+}
+
 // Profile is the profile named, and false where c names none.
 func (c Credentials) Profile() (config.ProfileName, bool) {
 	return c.profile, c.profile != ""
@@ -239,7 +249,13 @@ func (p Profile) LoginCommand() string {
 	if p.IdentityCenter == nil || !p.IdentityCenter.Complete() {
 		return ""
 	}
-	return shellword.Join("aws", "sso", "login", "--profile", string(p.IdentityCenter.Profile))
+	return LoginCommand(p.IdentityCenter.Profile)
+}
+
+// LoginCommand is the command that signs in the Identity Center profile
+// named (spec 6.3.5).
+func LoginCommand(name config.ProfileName) string {
+	return shellword.Join("aws", "sso", "login", "--profile", string(name))
 }
 
 // WriteAccessQuery asks whether the everyday credentials can delete in an

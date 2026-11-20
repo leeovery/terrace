@@ -4,7 +4,8 @@
 // It answers from the world's HOME/.aws/config: a profile's account is its
 // sso_account_id, every profile is signed in, and no account's everyday
 // credentials can delete. The environment's own credentials are the
-// config's default profile.
+// config's default profile; where it has none, the environment holds no
+// credentials.
 //
 // An optional HOME/.aws/terrace-demo.json changes that. Every field is
 // optional:
@@ -131,7 +132,10 @@ func (d *Demo) signedIn(w world, c cloud.Credentials) (cloud.Identity, *cloud.Id
 		return cloud.Identity{}, nil, cloud.ErrNoCredentialsNamed
 	}
 	p, ok := w.config.profile(name)
-	if !ok {
+	switch {
+	case !ok && c.IsEnvironment():
+		return cloud.Identity{}, nil, &cloud.SignedOutError{Credentials: c, Err: fmt.Errorf("%w: %w", cloud.ErrNoCredentials, cloud.ErrNoneInEnvironment)}
+	case !ok:
 		return cloud.Identity{}, nil, &cloud.SignedOutError{Credentials: c, Err: cloud.ErrNoProfile}
 	}
 	ic := p.IdentityCenter

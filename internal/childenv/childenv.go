@@ -15,13 +15,6 @@ func Only(environ []string, names ...string) []string {
 	})
 }
 
-// Without is environ less the entries whose names are among names.
-func Without(environ []string, names ...string) []string {
-	return slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
-		return slices.Contains(names, name(kv))
-	})
-}
-
 // With is environ with each of pairs, NAME=value, set: replacing an entry of
 // that name, else added at the end.
 func With(environ []string, pairs ...string) []string {

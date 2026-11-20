@@ -8,7 +8,10 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/regularfile"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 func TestExistsFindsAFileOrALinkToOne(t *testing.T) {
 	dir := t.TempDir()

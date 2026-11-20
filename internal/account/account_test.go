@@ -10,8 +10,11 @@ import (
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/hcldiag"
+	"github.com/leeovery/terrace/internal/testguard"
 	"github.com/leeovery/terrace/internal/unit"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 func localsGuard(t *testing.T) *account.Guard {
 	t.Helper()

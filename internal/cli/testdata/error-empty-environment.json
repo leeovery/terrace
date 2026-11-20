@@ -1,0 +1,12 @@
+{
+  "error": {
+    "kind": "signed_out",
+    "message": "the environment holds no credentials, and the account guard needs some to check each account: name a profile for the tier in terrace.hcl, or sign in",
+    "next": [
+      {
+        "lead": "once the tier names a profile in terrace.hcl, or the environment holds credentials, run it again",
+        "command": "terrace apply . --affected"
+      }
+    ]
+  }
+}

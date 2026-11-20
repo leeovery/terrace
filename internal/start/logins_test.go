@@ -1,10 +1,14 @@
 package start_test
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -77,5 +81,74 @@ func TestStartDestroysWithItsApplyProfileSignedOutWhereAPersonApproves(t *testin
 
 	if _, err := w.start(t, config.VerbDestroy, sharedDNS.String()); err != nil {
 		t.Errorf("Start(destroy %s) with its apply profile signed out error = %v, want it started", sharedDNS, err)
+	}
+}
+
+// 6.3.3, 6.1.3: with no account guard, a phase whose tiers name no profile
+// passes the login check in an environment that holds no credentials at
+// all, since the estate's own config chooses them, and a phase naming one
+// is checked as ever. The record says which phases run with the
+// environment's credentials, and that it held none.
+func TestStartPassesAnEmptyEnvironmentWithNoAccountGuard(t *testing.T) {
+	tests := []struct {
+		name   string
+		config string
+		want   []record.PhaseFacts
+	}{
+		{"no profile named", "", []record.PhaseFacts{
+			{Phase: config.PhasePlan, EnvironmentEmpty: true}, {Phase: config.PhaseApply, EnvironmentEmpty: true},
+		}},
+		{"a plan profile named alone", "default {\n  apply        = \"allow\"\n  plan_profile = \"acme-prod\"\n}\n", []record.PhaseFacts{
+			{Phase: config.PhasePlan, Profile: "acme-prod"}, {Phase: config.PhaseApply, EnvironmentEmpty: true},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, tt.config)
+			w.discover(prodAPI)
+			w.cloud.EmptyEnvironment()
+
+			started := w.started(t, config.VerbApply, prodAPI.String())
+
+			facts, err := started.Run.Facts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(facts.Phases, tt.want) {
+				t.Errorf("the recorded phases = %+v, want %+v", facts.Phases, tt.want)
+			}
+		})
+	}
+}
+
+// 6.3.3: credentials the environment holds that don't work still refuse
+// the run, where nothing names a profile, as an empty environment doesn't.
+func TestStartRefusesTheEnvironmentsCredentialsThatDontWork(t *testing.T) {
+	w := newWorld(t, "")
+	w.discover(prodAPI)
+	w.cloud.SignOut(cloud.EnvironmentCredentials())
+
+	_, err := w.start(t, config.VerbPlan, prodAPI.String())
+
+	if kind, _ := errkind.Of(err); kind != errkind.KindSignedOut || !errors.Is(err, cloud.ErrExpired) {
+		t.Errorf("Start() error = %v, kind %q, want the environment's expired sign-in, %q", err, kind, errkind.KindSignedOut)
+	}
+}
+
+// 6.3.3, 2.5.3: with the account guard set, an environment that holds no
+// credentials refuses a phase naming no profile, since the guard needs an
+// identity to check each account against.
+func TestStartRefusesAnEmptyEnvironmentUnderTheAccountGuard(t *testing.T) {
+	w := newWorld(t, estate)
+	w.discover(opsApp)
+	w.cloud.EmptyEnvironment()
+
+	_, err := w.start(t, config.VerbPlan, opsApp.String())
+
+	if e, ok := errors.AsType[*cloud.SignedOutError](err); !ok || !e.Credentials.IsEnvironment() || !errors.Is(err, cloud.ErrNoneInEnvironment) {
+		t.Errorf("Start() error = %v, want a *cloud.SignedOutError of the environment, which holds no credentials", err)
+	}
+	if runs := w.runs(t); len(runs) != 0 {
+		t.Errorf("Start() refused recorded %d runs, want none", len(runs))
 	}
 }

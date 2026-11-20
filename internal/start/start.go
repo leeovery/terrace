@@ -160,7 +160,8 @@ func (s Starter) Start(ctx context.Context, in Input) (Started, error) {
 		return Started{}, err
 	}
 	phases := phasesOf(in.Verb, t.policy)
-	if err := s.ensureLogins(ctx, phases, found.accountsOf(found.units)); err != nil {
+	logins, err := s.ensureLogins(ctx, phases, w.conf.Guard(), found.accountsOf(found.units))
+	if err != nil {
 		return Started{}, err
 	}
 	preflight := runInput(w, found.units, t.policy.Profiles[config.PhasePlan], in.Flags)
@@ -185,7 +186,7 @@ func (s Starter) Start(ctx context.Context, in Input) (Started, error) {
 	if err != nil {
 		return Started{}, err
 	}
-	started.Run, started.Lease, err = recordRun(ctx, started.Records, startedEvent(w, in, t, checked.units), s.facts(w, version, checked.tools, phases), input)
+	started.Run, started.Lease, err = recordRun(ctx, started.Records, startedEvent(w, in, t, checked.units), s.facts(w, version, checked.tools, phases, logins), input)
 	if err != nil {
 		return Started{}, err
 	}

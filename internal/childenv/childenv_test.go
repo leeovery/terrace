@@ -23,16 +23,6 @@ func TestOnlyKeepsTheNamedEntries(t *testing.T) {
 	}
 }
 
-func TestWithoutDropsTheNamedEntries(t *testing.T) {
-	environ := []string{"AWS_PROFILE=acme-prod", "PATH=/usr/bin", "AWS_PROFILE_X=1"}
-
-	got := childenv.Without(environ, "AWS_PROFILE")
-
-	if want := []string{"PATH=/usr/bin", "AWS_PROFILE_X=1"}; !slices.Equal(got, want) {
-		t.Errorf("Without(%q) = %q, want %q", environ, got, want)
-	}
-}
-
 func TestWithSetsEachPairOnce(t *testing.T) {
 	environ := []string{"LC_ALL=fr_FR.UTF-8", "PATH=/usr/bin", "LC_ALL=de_DE.UTF-8"}
 
@@ -40,5 +30,39 @@ func TestWithSetsEachPairOnce(t *testing.T) {
 
 	if want := []string{"PATH=/usr/bin", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}; !slices.Equal(got, want) {
 		t.Errorf("With(%q) = %q, want %q", environ, got, want)
+	}
+}
+
+func TestStrayVariablesAreTheOnesThatRedirectCredentials(t *testing.T) {
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"AWS_PROFILE", true},
+		{"AWS_ACCESS_KEY", true},
+		{"AWS_SECRET_KEY", true},
+		{"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", true},
+		{"AWS_ENDPOINT_URL_S3", true},
+		{"AWS_METADATA_URL", true},
+		{"AWS_LOGIN_CACHE_DIRECTORY", true},
+		{"AWS_STS_ENDPOINT", true},
+		{"AWS_IAM_ENDPOINT", true},
+		{"AWS_S3_ENDPOINT", true},
+		{"AWS_DYNAMODB_ENDPOINT", true},
+		{"TG_IAM_ASSUME_ROLE_WEB_IDENTITY_TOKEN", true},
+		{"TERRAGRUNT_IAM_ROLE", true},
+		{"TERRAGRUNT_IAM_WEB_IDENTITY_TOKEN", true},
+		{"TERRAGRUNT_IAM_ASSUME_ROLE_WEB_IDENTITY_TOKEN", true},
+		{"AWS_REGION", false},
+		{"AWS_CA_BUNDLE", false},
+		{"HTTPS_PROXY", false},
+		{"HOME", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := childenv.IsStrayCredentialVariable(tt.name); got != tt.want {
+				t.Errorf("IsStrayCredentialVariable(%q) = %t, want %t", tt.name, got, tt.want)
+			}
+		})
 	}
 }
