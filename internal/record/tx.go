@@ -110,41 +110,56 @@ func (r *Run) readOn(j *journal, v view) (view, error) {
 }
 
 // record writes ev, stamped now, and folds in the entry its line reads back
-// as, which every reader folds alike. An event the state folds from is put
-// on disk, then the checkpoint is written with it; one it doesn't moves the
-// checkpoint on, once on disk, where the tail past it has grown long. The
-// plan files ev makes needless go last (4.5.9, 4.5.10, 4.6.6). Where any of
-// that fails once ev is written, ev is recorded all the same, and the error
-// is a *RecordedError.
+// as, which every reader folds alike. The plan files ev makes needless go
+// first, so a run that reads ended holds none, and a crash before its close
+// is written leaves the record's own close nothing to delete (4.5.9, 4.5.10,
+// 4.6.6). An event the state folds from is put on disk, then the checkpoint
+// is written with it; one it doesn't moves the checkpoint on, once on disk,
+// where the tail past it has grown long. Where the plan files can't be
+// deleted, ev is written all the same; where that or the checkpoint fails
+// once ev is written, ev is recorded, and the error is a *RecordedError.
+// Where the write of an ending event fails, the run reads as before with
+// its plans gone, so a later approval is refused and nothing applies
+// unreviewed (decision 61).
 func (t *tx) record(ev seam.Event, at time.Time) (seam.Entry, error) {
 	b, e, err := seam.EncodeEntry(seam.Entry{Time: at, Event: ev})
 	if err != nil {
 		return seam.Entry{}, err
 	}
+	tidied := t.tidyPlans(e)
 	line := append(b, '\n')
 	if err := t.j.write(line, t.v.read); err != nil {
-		return seam.Entry{}, err
+		return seam.Entry{}, errors.Join(err, tidied)
 	}
 	if folds(ev.Type()) {
 		t.v.keep(line, t.v.read, stateLineFolds, e)
 	}
 	t.v.read += int64(len(line))
-	if err := t.afterWrite(ev); err != nil {
+	if err := errors.Join(tidied, t.afterWrite(ev)); err != nil {
 		return e, &RecordedError{Entry: e, Run: t.v.st.Clone(), Err: err}
 	}
 	return e, nil
 }
 
-// afterWrite does what follows ev's write: checkpoints an event the state
-// folds from, or a long tail, and deletes the plan files ev makes needless.
+// tidyPlans deletes the plan files e makes needless, judged by the state e
+// leaves the run in.
+func (t *tx) tidyPlans(e seam.Entry) error {
+	next := t.v.st
+	if folds(e.Event.Type()) {
+		next = next.Clone()
+		next.Apply(e)
+	}
+	if err := t.run.tidyPlans(e.Event, next); err != nil {
+		return fmt.Errorf("tidy the plan files of run %s: %w", t.run.code, err)
+	}
+	return nil
+}
+
+// afterWrite checkpoints what follows ev's write: an event the state folds
+// from, or a long tail.
 func (t *tx) afterWrite(ev seam.Event) error {
 	if folds(ev.Type()) || t.v.read-t.v.saved >= checkpointEvery {
-		if err := t.checkpoint(); err != nil {
-			return err
-		}
-	}
-	if err := t.run.tidyPlans(ev, t.v.st); err != nil {
-		return fmt.Errorf("tidy the plan files of run %s: %w", t.run.code, err)
+		return t.checkpoint()
 	}
 	return nil
 }

@@ -1,0 +1,35 @@
+{
+  "error": {
+    "kind": "overlap",
+    "message": "run <code 1> holds units this run needs: it's planning",
+    "run": {
+      "code": "<code 1>",
+      "verb": "apply",
+      "target": "acme-prod/production/platform/eu-west-1/vpc",
+      "flags": {
+        "with_deps": false,
+        "local": false,
+        "affected": false
+      },
+      "tier": "production",
+      "by": "agent",
+      "started_at": "<time>",
+      "state": "planning",
+      "round": 1,
+      "rounds": 1,
+      "watch": "terrace watch <code 1>",
+      "next": [],
+      "notes": []
+    },
+    "next": [
+      {
+        "lead": "follow it",
+        "command": "terrace watch <code 1>"
+      },
+      {
+        "lead": "cancel it, once its running units finish",
+        "command": "terrace cancel <code 1>"
+      }
+    ]
+  }
+}

@@ -87,7 +87,7 @@ func TestE2ELsListsAStacksUnits(t *testing.T) {
 func TestE2ELsSaysWhatTheNewestRunLeftOut(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("plan", "acme-shared/shared")
-	w.wait(r.Code, 0)
+	w.asked(r.Code, 1)
 
 	code, out := w.terrace("ls", "acme-shared/shared", "--json")
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -95,6 +96,60 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 	}
 	if got[0].CanDelete() != cloud.CanDeleteYes || got[1].CanDelete() != cloud.CanDeleteUnknown {
 		t.Errorf("can delete = %q and %q, want yes for acme-prod, unknown for acme-staging", got[0].CanDelete(), got[1].CanDelete())
+	}
+}
+
+// 2.4.2, 3.4.13, 5.1.3, 6.1.1: accounts lists the credentials a tier's
+// units run under, as config.Tier.Phases says: the apply profile where an
+// apply may run or a destroy runs with no person, and the delete sign-in
+// where a person approves an apply or a destroy; a tier that allows
+// neither lists its plan profile alone.
+func TestAccountsListsTheCredentialsATiersLevelsUse(t *testing.T) {
+	tests := []struct {
+		apply, destroy string
+		profiles       []config.ProfileName
+		deletes        []config.ProfileName
+	}{
+		{"never", "human", []config.ProfileName{"acme-prod"}, []config.ProfileName{"acme-prod-delete"}},
+		{"human", "never", []config.ProfileName{"acme-prod", "acme-prod-apply"}, []config.ProfileName{"acme-prod-delete"}},
+		{"never", "allow", []config.ProfileName{"acme-prod", "acme-prod-apply"}, nil},
+		{"never", "never", []config.ProfileName{"acme-prod"}, nil},
+	}
+	u := path("acme-prod/legacy/eu-west-1/ftp")
+	for _, tt := range tests {
+		t.Run(tt.apply+"/"+tt.destroy, func(t *testing.T) {
+			conf := `
+tier "legacy" {
+  match         = ["*/legacy/**"]
+  apply         = "` + tt.apply + `"
+  destroy       = "` + tt.destroy + `"
+  plan_profile  = "{account}"
+  apply_profile = "{account}-apply"
+  delete_signin = "{account}-delete"
+}
+
+account_guard {
+  file      = "account.hcl"
+  attribute = "locals.account_id"
+}
+`
+
+			got := accounts(t, &surveyor{survey: surveyOf(t, conf, map[unit.Path]account.Account{u: prod}, u)}, everyday())
+
+			if len(got) != 1 {
+				t.Fatalf("Accounts() = %+v, want acme-prod alone", got)
+			}
+			var profiles, deletes []config.ProfileName
+			for _, p := range got[0].Profiles {
+				profiles = append(profiles, p.Profile)
+			}
+			for _, d := range got[0].DeleteSignins {
+				deletes = append(deletes, d.Profile)
+			}
+			if !slices.Equal(profiles, tt.profiles) || !slices.Equal(deletes, tt.deletes) {
+				t.Errorf("Accounts() lists profiles %q and delete sign-ins %q, want %q and %q", profiles, deletes, tt.profiles, tt.deletes)
+			}
+		})
 	}
 }
 

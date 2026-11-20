@@ -17,6 +17,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/git/gittest"
+	"github.com/leeovery/terrace/internal/misetest"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -63,15 +64,15 @@ func newDemo(t *testing.T, mode string) demo {
 }
 
 // miseData is mise's own folder, which the terragrunt on the PATH is a
-// shim in. A PATH whose terragrunt isn't mise's skips the test: the world
-// takes its tools from mise.
+// shim in, failing the test where it isn't: the world takes its tools from
+// mise.
 func miseData(t *testing.T) string {
 	t.Helper()
-	shim, err := exec.LookPath("terragrunt")
-	if err != nil || filepath.Base(filepath.Dir(shim)) != "shims" {
-		t.Skipf("no mise shim for terragrunt on the PATH (%s, %v): the demo world takes its tools from mise", shim, err)
+	data, err := misetest.Data(exec.LookPath("terragrunt"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return filepath.Dir(filepath.Dir(shim))
+	return data
 }
 
 // client is a Client running real Terragrunt in d, with switches set.

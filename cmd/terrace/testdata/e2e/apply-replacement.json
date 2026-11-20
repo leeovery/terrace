@@ -1,0 +1,194 @@
+{
+  "code": "<code 1>",
+  "verb": "apply",
+  "target": "acme-prod/production/api/eu-west-1/database",
+  "flags": {
+    "with_deps": false,
+    "local": false,
+    "affected": false
+  },
+  "tier": "production",
+  "by": "agent",
+  "started_at": "<time>",
+  "state": "waiting",
+  "needs": "click_and_signin",
+  "round": 1,
+  "rounds": 1,
+  "expires_at": "<time>",
+  "watch": "terrace watch <code 1>",
+  "next": [],
+  "notes": [],
+  "summary": {
+    "round": 1,
+    "planned_at": "<time>",
+    "expires_at": "<time>",
+    "needs": "click_and_signin",
+    "flags": [
+      {
+        "level": "red",
+        "kind": "replace",
+        "address": "terraform_data.main",
+        "unit": "acme-prod/production/api/eu-west-1/database",
+        "forced_by": [
+          "triggers_replace"
+        ],
+        "holds_data": true
+      }
+    ],
+    "totals": {
+      "add": 1,
+      "change": 1,
+      "replace": 1,
+      "destroy": 0,
+      "import": 0,
+      "move": 0,
+      "forget": 0
+    },
+    "destroyed_or_replaced": [
+      {
+        "unit": "acme-prod/production/api/eu-west-1/database",
+        "kind": "replace",
+        "address": "terraform_data.main",
+        "why": "replace_because_cannot_update"
+      }
+    ],
+    "units": [
+      {
+        "unit": "acme-prod/production/api/eu-west-1/database",
+        "name": "database",
+        "totals": {
+          "add": 1,
+          "change": 1,
+          "replace": 1,
+          "destroy": 0,
+          "import": 0,
+          "move": 0,
+          "forget": 0
+        },
+        "changes": [
+          {
+            "kind": "replace",
+            "address": "terraform_data.main",
+            "why": "replace_because_cannot_update",
+            "attributes": [
+              {
+                "name": "id",
+                "before": "<id>",
+                "sensitive": false,
+                "known_after_apply": true
+              },
+              {
+                "name": "input",
+                "before": {
+                  "engine": "postgres",
+                  "engine_version": "15.4",
+                  "identifier": "acme-prod-api",
+                  "parameter_group_name": "acme-prod-api-pg15",
+                  "vpc_id": "vpc-0a1b2c3d4e5f60718"
+                },
+                "after": {
+                  "engine": "postgres",
+                  "engine_version": "16.1",
+                  "identifier": "acme-prod-api",
+                  "parameter_group_name": "acme-prod-api-pg16",
+                  "vpc_id": "vpc-0a1b2c3d4e5f60718"
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "before": {
+                  "engine": "postgres",
+                  "engine_version": "15.4",
+                  "identifier": "acme-prod-api",
+                  "parameter_group_name": "acme-prod-api-pg15",
+                  "vpc_id": "vpc-0a1b2c3d4e5f60718"
+                },
+                "sensitive": false,
+                "known_after_apply": true
+              },
+              {
+                "name": "triggers_replace",
+                "before": "15.4",
+                "after": "16.1",
+                "why": "forces_replacement",
+                "sensitive": false,
+                "known_after_apply": false
+              }
+            ]
+          },
+          {
+            "kind": "add",
+            "address": "terraform_data.parameter_group_pg16",
+            "attributes": [
+              {
+                "name": "id",
+                "sensitive": false,
+                "known_after_apply": true
+              },
+              {
+                "name": "input",
+                "after": {
+                  "family": "postgres16",
+                  "name": "acme-prod-api-pg16"
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          },
+          {
+            "kind": "change",
+            "address": "terraform_data.security_group",
+            "attributes": [
+              {
+                "name": "input",
+                "before": {
+                  "ingress": [
+                    "10.10.0.0/16:5432",
+                    "0.0.0.0/0:5432"
+                  ],
+                  "name": "acme-prod-api-db",
+                  "vpc_id": "vpc-0a1b2c3d4e5f60718"
+                },
+                "after": {
+                  "ingress": [
+                    "10.10.0.0/16:5432"
+                  ],
+                  "name": "acme-prod-api-db",
+                  "vpc_id": "vpc-0a1b2c3d4e5f60718"
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "before": {
+                  "ingress": [
+                    "10.10.0.0/16:5432",
+                    "0.0.0.0/0:5432"
+                  ],
+                  "name": "acme-prod-api-db",
+                  "vpc_id": "vpc-0a1b2c3d4e5f60718"
+                },
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          }
+        ],
+        "outputs": []
+      }
+    ],
+    "unchanged": [],
+    "excluded": [],
+    "not_planned": [],
+    "notes": []
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "code": "<code 1>",
+  "unit": "acme-staging/staging/api/eu-west-1/database",
+  "name": "database",
+  "round": 1,
+  "flags": [],
+  "resources": [
+    {
+      "kind": "replace",
+      "address": "terraform_data.master_password",
+      "why": "replace_because_cannot_update",
+      "flags": [
+        {
+          "level": "red",
+          "kind": "replace",
+          "address": "terraform_data.master_password",
+          "unit": "acme-staging/staging/api/eu-west-1/database",
+          "forced_by": [
+            "triggers_replace"
+          ],
+          "holds_data": true
+        }
+      ],
+      "attributes": [
+        {
+          "name": "id",
+          "before": "<id>",
+          "sensitive": false,
+          "known_after_apply": true
+        },
+        {
+          "name": "triggers_replace",
+          "why": "forces_replacement",
+          "sensitive": true,
+          "known_after_apply": false
+        }
+      ]
+    }
+  ],
+  "outputs": []
+}

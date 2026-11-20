@@ -49,6 +49,7 @@
       "name": "acme-shared",
       "id": "777788889999",
       "tiers": [
+        "legacy",
         "shared"
       ],
       "signed_in": false,
