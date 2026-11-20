@@ -31,9 +31,6 @@ func ParseLevel(s string) (Level, error) {
 	return "", fmt.Errorf("%q: %w", s, ErrUnknownLevel)
 }
 
-// Levels are the levels, least strict first.
-func Levels() []Level { return []Level{LevelAllow, LevelHuman, LevelNever} }
-
 // StricterThan reports whether l needs more than other: never over human
 // over allow, and a level it doesn't know over every one it does, so a
 // policy can only err strict.

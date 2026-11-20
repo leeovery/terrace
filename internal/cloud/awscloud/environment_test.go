@@ -145,8 +145,9 @@ func TestIdentityOfAnEnvironmentWithNoCredentials(t *testing.T) {
 
 	_, err := f.client(t.TempDir()).Identity(t.Context(), environment)
 
-	if _, ok := errors.AsType[*cloud.SignedOutError](err); !ok || !errors.Is(err, cloud.ErrNoCredentials) {
-		t.Errorf("Identity(environment) error = %v, want signed out with %v", err, cloud.ErrNoCredentials)
+	out, ok := errors.AsType[*cloud.SignedOutError](err)
+	if !ok || out.Login != "" || !errors.Is(err, cloud.ErrNoCredentials) || !errors.Is(err, cloud.ErrNoneInEnvironment) {
+		t.Errorf("Identity(environment) error = %+v, want signed out with %v and %v, no login command", err, cloud.ErrNoCredentials, cloud.ErrNoneInEnvironment)
 	}
 }
 

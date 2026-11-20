@@ -66,9 +66,6 @@ type UnitPlanned struct {
 	Mocks *Mocks `json:"mocks,omitempty"`
 }
 
-// Totals count the plan's changes by kind.
-func (u UnitPlanned) Totals() Totals { return Count(u.Changes) }
-
 // UnitApplied is a unit's apply, done.
 type UnitApplied struct {
 	Unit     unit.Path     `json:"unit"`

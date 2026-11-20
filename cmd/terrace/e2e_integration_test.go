@@ -23,6 +23,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/git"
+	"github.com/leeovery/terrace/internal/git/gittest"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/machine"
 	"github.com/leeovery/terrace/internal/record"
@@ -97,7 +98,7 @@ func newWorld(t *testing.T, mode string) *world {
 	data := miseData(t)
 	bin := once(t, "terrace", buildTerrace)
 	master := once(t, "world "+mode, func(ctx context.Context) (string, error) { return buildWorld(ctx, data, mode, bin) })
-	dir := filepath.Join(physicalTempDir(t), "world")
+	dir := filepath.Join(gittest.TempDir(t), "world")
 	if out, err := exec.CommandContext(t.Context(), "cp", "-R", master, dir).CombinedOutput(); err != nil {
 		t.Fatalf("copy the %s world: %v\n%s", mode, err, out)
 	}
@@ -182,15 +183,6 @@ func miseData(t *testing.T) string {
 		t.Skipf("no mise shim for terragrunt on the PATH (%s, %v): the demo world takes its tools from mise", shim, err)
 	}
 	return filepath.Dir(filepath.Dir(shim))
-}
-
-func physicalTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := repo.Physical(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 // terrace runs terrace's command line args in the world's estate, in cwd,

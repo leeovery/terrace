@@ -16,6 +16,7 @@ import (
 
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 
+	"github.com/leeovery/terrace/internal/childenv"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 )
@@ -82,7 +83,7 @@ func strayEnvironment(t *testing.T) *atomic.Int64 {
 		"TG_IAM_ASSUME_ROLE":                     "arn:aws:iam::777788889999:role/Env",
 		"TERRAGRUNT_IAM_ROLE":                    "arn:aws:iam::777788889999:role/Env",
 	}
-	for _, v := range cloud.StrayCredentialVariables() {
+	for _, v := range childenv.StrayCredentialVariables() {
 		value, ok := values[v]
 		switch {
 		case ok:

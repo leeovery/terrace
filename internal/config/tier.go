@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -99,13 +98,4 @@ func (t Tier) LevelFor(v Verb) Level {
 		return t.Destroy
 	}
 	return ""
-}
-
-// clone is t with slices and maps of its own.
-func (t Tier) clone() Tier {
-	t.Match = slices.Clone(t.Match)
-	t.PlanArgs = slices.Clone(t.PlanArgs)
-	t.OutputArgs = slices.Clone(t.OutputArgs)
-	t.Profiles = maps.Clone(t.Profiles)
-	return t
 }

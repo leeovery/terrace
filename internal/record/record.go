@@ -190,9 +190,6 @@ func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store
 	return s, nil
 }
 
-// Dir is the repo's folder.
-func (s *Store) Dir() string { return s.dir }
-
 // identityKey is id written whole, the form its folder's name and identity
 // file are made from: the origin and the root's path below the git top,
 // parted by a NUL, which neither can hold.

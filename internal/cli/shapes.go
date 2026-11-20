@@ -94,8 +94,10 @@ type runJSON struct {
 	// EndedAt is when the run ended. Optional: present once it has.
 	EndedAt time.Time `json:"ended_at,omitzero"`
 	// Held is the click held for the apply profile's login (4.4.7, 4.4.9):
-	// profile, the profile to sign in to. Optional: present while it's held,
-	// when the run waits on a login, not an approval.
+	// profile, the profile to sign in to, and login, the command that signs
+	// it in as the AWS config says, absent where the config can't say.
+	// Optional: present while it's held, when the run waits on a login, not
+	// an approval.
 	Held *heldJSON `json:"held,omitzero"`
 	// Watch is the command that follows the run.
 	Watch string `json:"watch"`
@@ -145,6 +147,7 @@ type runJSON struct {
 // heldJSON is a click held for a login.
 type heldJSON struct {
 	Profile config.ProfileName `json:"profile"`
+	Login   string             `json:"login,omitzero"`
 }
 
 // unreadableJSON is why a run's record can't be read in full.
@@ -300,6 +303,16 @@ type errorBody struct {
 type shapes struct {
 	zone *time.Location
 	repo runs.Repo
+	// login is the command that signs a profile in; nil gives none.
+	login func(config.ProfileName) string
+}
+
+// loginOf is the command that signs name in, none where it can't say.
+func (sh shapes) loginOf(name config.ProfileName) string {
+	if sh.login == nil {
+		return ""
+	}
+	return sh.login(name)
 }
 
 // stoppedSaid is how many of its last lines a run's process wrote to its
@@ -337,7 +350,7 @@ func (sh shapes) run(st record.RunState) runJSON {
 	j.Round, j.Rounds = st.Round, st.Rounds
 	j.OfferRefused = st.OfferRefused
 	if st.Held != nil {
-		j.Held = &heldJSON{Profile: st.Held.Profile}
+		j.Held = &heldJSON{Profile: st.Held.Profile, Login: sh.loginOf(st.Held.Profile)}
 	}
 	if st.Live() {
 		j.ExpiresAt = sh.at(st.ExpiresAt)

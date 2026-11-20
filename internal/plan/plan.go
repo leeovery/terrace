@@ -192,12 +192,6 @@ func (u Unit) UnitChanges() seam.UnitChanges {
 // Totals count the plan's changes by kind (7.2.2).
 func (u Unit) Totals() seam.Totals { return seam.Count(u.Changes) }
 
-// Deletions are the plan's changes that delete a resource, replacements
-// first (7.2.3).
-func (u Unit) Deletions() []seam.Deletion {
-	return seam.Summary{Units: []seam.UnitChanges{u.UnitChanges()}}.Deletions()
-}
-
 // Summarize sums up a round's plans, units in run order (7.2): the units
 // with changes, to resources or to outputs alone, and those with none, and
 // every flag, most serious first, a destroy run's amber destroys folded into

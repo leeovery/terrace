@@ -27,7 +27,27 @@ type commands struct {
 }
 
 // shapes builds the shapes for a command run in r.
-func (c commands) shapes(r runs.Repo) shapes { return shapes{zone: c.deps.Now().Location(), repo: r} }
+func (c commands) shapes(ctx context.Context, r runs.Repo) shapes {
+	return shapes{zone: c.deps.Now().Location(), repo: r, login: c.login(ctx)}
+}
+
+// login is the command that signs in the profile named, as the AWS config
+// says: the Identity Center profile at the root of its source_profile
+// chain, as the cloud's own refusal names it (6.3.5). Where the config
+// can't be read, or signing in can't help, it's none: a run is shown
+// whatever the config says.
+func (c commands) login(ctx context.Context) func(config.ProfileName) string {
+	return func(name config.ProfileName) string {
+		if c.deps.Profiles == nil {
+			return ""
+		}
+		p, ok, err := c.deps.Profiles.Profile(ctx, name)
+		if err != nil || !ok {
+			return ""
+		}
+		return p.LoginCommand()
+	}
+}
 
 // format is how a command writes its result: as one JSON document where
 // --json is set, and else as its plain line.
@@ -65,12 +85,12 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return out.emit(cmd, c.shapes(r).full(st), line(st))
+			return out.emit(cmd, c.shapes(cmd.Context(), r).full(st), line(st))
 		},
 	}
 	cmd.Flags().BoolVar(&flags.WithDeps, "with-deps", false, "take the units the target depends on too")
 	cmd.Flags().BoolVar(&flags.Local, "local", false, "take modules from the local checkouts terrace.hcl maps")
-	cmd.Flags().BoolVar(&flags.Affected, "affected", false, "take only the units changed between main and this branch")
+	cmd.Flags().BoolVar(&flags.Affected, "affected", false, "take only the units changed between the default branch and this branch")
 	out.bind(cmd)
 	return cmd
 }
@@ -119,7 +139,7 @@ func (c commands) waitCommand() *cobra.Command {
 			if err != nil {
 				return within(r, err)
 			}
-			if err := out.emit(cmd, c.shapes(r).full(st), line(st)); err != nil {
+			if err := out.emit(cmd, c.shapes(cmd.Context(), r).full(st), line(st)); err != nil {
 				return err
 			}
 			return exit(endStatus(st))
@@ -146,7 +166,7 @@ func (c commands) cancelCommand() *cobra.Command {
 			if err != nil {
 				return within(r, err)
 			}
-			if err := out.emit(cmd, c.shapes(r).full(st), line(st)); err != nil {
+			if err := out.emit(cmd, c.shapes(cmd.Context(), r).full(st), line(st)); err != nil {
 				return err
 			}
 			if st.State == seam.StateCancelled {
@@ -190,7 +210,7 @@ func (c commands) showCommand() *cobra.Command {
 			if err != nil {
 				return within(r, err)
 			}
-			v, err := c.shown(r, st, run, args[1:])
+			v, err := c.shown(cmd.Context(), r, st, run, args[1:])
 			if err != nil {
 				return within(r, err)
 			}
@@ -215,8 +235,8 @@ func (c commands) showCommand() *cobra.Command {
 // it, or one resource, in the unit args names first where they name two
 // (7.6.7). Of a run whose record it can't read in full, it gives the run
 // alone.
-func (c commands) shown(r runs.Repo, st record.RunState, run *record.Run, args []string) (any, error) {
-	sh := c.shapes(r)
+func (c commands) shown(ctx context.Context, r runs.Repo, st record.RunState, run *record.Run, args []string) (any, error) {
+	sh := c.shapes(ctx, r)
 	switch {
 	case len(args) == 0:
 		return sh.full(st), nil
@@ -274,7 +294,7 @@ func (c commands) runsCommand() *cobra.Command {
 			if err != nil {
 				return within(r, err)
 			}
-			sh := c.shapes(r)
+			sh := c.shapes(cmd.Context(), r)
 			doc := runsJSON{Runs: make([]runJSON, len(today))}
 			lines := make([]string, len(today))
 			for i, st := range today {

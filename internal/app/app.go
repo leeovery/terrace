@@ -12,6 +12,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/cloud/cloudbuild"
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/engine"
 	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/launch"
@@ -122,6 +123,16 @@ func (a App) records() (record.Config, error) {
 		return record.Config{}, err
 	}
 	return record.Config{Dir: dir, Host: host}, nil
+}
+
+// Profile is what the AWS config says of the profile named, read as the
+// cloud the build picks reads it.
+func (a App) Profile(ctx context.Context, name config.ProfileName) (cloud.Profile, bool, error) {
+	c, err := a.cloud()
+	if err != nil {
+		return cloud.Profile{}, false, err
+	}
+	return c.Profile(ctx, name)
 }
 
 // cloud is the cloud the build picks, reading the AWS config under HOME.

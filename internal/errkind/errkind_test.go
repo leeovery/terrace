@@ -6,7 +6,10 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 type kindedError struct{ kind errkind.Kind }
 

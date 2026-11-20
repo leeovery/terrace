@@ -12,7 +12,10 @@ import (
 	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/runner/runnertest"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 func stderr(t *testing.T, name string) []byte {
 	t.Helper()
@@ -243,91 +246,31 @@ func TestGitlinksReadsEachGitlinkTheIndexRecords(t *testing.T) {
 	}
 }
 
-// git lists the untracked folders and the ignored ones apart, a folder
-// each once, and files not at all.
-func TestUntrackedFoldersReadsTheFoldersGitListsUntrackedOrIgnored(t *testing.T) {
+// git lists the untracked folders, a repo it stops at among them, and
+// files not at all.
+func TestUntrackedFoldersReadsTheFoldersGitListsUntracked(t *testing.T) {
 	fake := runnertest.New()
 	fake.Seed("/srv/infra", "git ls-files -z --others --exclude-standard",
 		runner.Result{Stdout: []byte("clone/\x00scratch/notes.txt\x00scratch/clone/\x00odd\nname/\x00")}, nil)
-	fake.Seed("/srv/infra", "git ls-files -z --others --ignored --exclude-standard --directory",
-		runner.Result{Stdout: []byte(".terragrunt-cache/\x00tmp/ignored/\x00clone/\x00")}, nil)
 
 	got, err := git.Client{Runner: fake}.UntrackedFolders(t.Context(), "/srv/infra")
 
-	want := []string{"/srv/infra/clone", "/srv/infra/scratch/clone", "/srv/infra/odd\nname", "/srv/infra/.terragrunt-cache", "/srv/infra/tmp/ignored"}
+	want := []string{"/srv/infra/clone", "/srv/infra/scratch/clone", "/srv/infra/odd\nname"}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("UntrackedFolders(/srv/infra) = %q, %v, want %q", got, err, want)
 	}
 }
 
-// answer is what one git call answers: what it printed, and how it ended.
-type answer struct {
-	res runner.Result
-	err error
-}
-
-func printed(s string) answer { return answer{res: runner.Result{Stdout: []byte(s)}} }
-
-// unset is git's answer for a ref that isn't symbolic, or config that
-// isn't set: nothing printed, and exit 1.
-var unset = answer{err: runnertest.Exit(1)}
-
-// seedDefaultBranch answers DefaultBranch's calls in /srv/infra: origin's
-// HEAD, then init.defaultBranch.
-func seedDefaultBranch(originHEAD, init answer) *runnertest.Fake {
+// git lists a folder wholly ignored as one, and an ignored file not at all.
+func TestIgnoredFoldersReadsTheFoldersGitListsIgnored(t *testing.T) {
 	fake := runnertest.New()
-	fake.Seed("/srv/infra", "git symbolic-ref -q refs/remotes/origin/HEAD", originHEAD.res, originHEAD.err)
-	fake.Seed("/srv/infra", "git config --get init.defaultBranch", init.res, init.err)
-	return fake
-}
+	fake.Seed("/srv/infra", "git ls-files -z --others --ignored --exclude-standard --directory",
+		runner.Result{Stdout: []byte(".terragrunt-cache/\x00tmp/\x00acme-prod/app/.terraform.lock.hcl\x00")}, nil)
 
-// The default branch is found in Terragrunt's order: origin's HEAD, then
-// the person's init.defaultBranch, then main.
-func TestDefaultBranchReadsWhatGitSaysInTerragruntsOrder(t *testing.T) {
-	tests := []struct {
-		name             string
-		originHEAD, init answer
-		want             string
-	}{
-		{"takes the branch origin's HEAD names", printed("refs/remotes/origin/master\n"), printed("trunk\n"), "master"},
-		{"keeps a branch's slashes", printed("refs/remotes/origin/release/v2\n"), unset, "release/v2"},
-		{"takes init.defaultBranch where origin has no HEAD", unset, printed("trunk\n"), "trunk"},
-		{"takes main where git names neither", unset, unset, "main"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := git.Client{Runner: seedDefaultBranch(tt.originHEAD, tt.init)}.DefaultBranch(t.Context(), "/srv/infra")
+	got, err := git.Client{Runner: fake}.IgnoredFolders(t.Context(), "/srv/infra")
 
-			if err != nil || got != tt.want {
-				t.Errorf("DefaultBranch(/srv/infra) = %q, %v, want %q", got, err, tt.want)
-			}
-		})
-	}
-}
-
-// Only git's exit 1 for a value that isn't set falls through: any other
-// failure is the call's error.
-func TestDefaultBranchReturnsGitsFailure(t *testing.T) {
-	tests := []struct {
-		name             string
-		originHEAD, init answer
-	}{
-		{
-			"of a folder in no repo",
-			answer{res: runner.Result{Stderr: stderr(t, "not-a-repository.stderr")}, err: runnertest.Exit(128)}, unset,
-		},
-		{
-			"of config it can't read",
-			unset, answer{res: runner.Result{Stderr: []byte("fatal: bad config line 1 in file /home/acme/gitconfig\n")}, err: runnertest.Exit(3)},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := git.Client{Runner: seedDefaultBranch(tt.originHEAD, tt.init)}.DefaultBranch(t.Context(), "/srv/infra")
-
-			if _, ok := errors.AsType[*git.Error](err); !ok || got != "" {
-				t.Errorf("DefaultBranch(/srv/infra) = %q, %v, want git's failure", got, err)
-			}
-		})
+	want := []string{"/srv/infra/.terragrunt-cache", "/srv/infra/tmp"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("IgnoredFolders(/srv/infra) = %q, %v, want %q", got, err, want)
 	}
 }

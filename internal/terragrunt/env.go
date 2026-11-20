@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/childenv"
 	"github.com/leeovery/terrace/internal/config"
 )
 
@@ -92,7 +92,7 @@ func removed(name string, profile config.ProfileName) bool {
 	switch {
 	case strings.HasPrefix(name, "TG_"), strings.HasPrefix(name, "TERRAGRUNT_"):
 		return !slices.Contains(passedTerragrunt(), name)
-	case cloud.IsStrayCredentialVariable(name):
+	case childenv.IsStrayCredentialVariable(name):
 		return profile != ""
 	}
 	return slices.Contains(removedTools(), name) || slices.Contains(removedGit(), name) ||

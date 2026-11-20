@@ -51,6 +51,7 @@ func run(ctx context.Context, p process) int {
 		Getwd:     os.Getwd,
 		Now:       time.Now,
 		Terminals: p.terminals,
+		Profiles:  a,
 	})
 	root.SetOut(p.stdout)
 	root.SetErr(p.stderr)

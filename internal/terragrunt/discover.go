@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -94,8 +95,9 @@ func (e *NamedAlikeError) Error() string {
 // Kind is errkind.KindConfig.
 func (e *NamedAlikeError) Kind() errkind.Kind { return errkind.KindConfig }
 
-// GitError is git failing to say what discovery asks of the repo: its
-// checkouts, or its default branch.
+// GitError is git failing to say what discovery asks of the repo: the
+// checkouts it holds, the folders it doesn't track or ignores, or the work
+// tree a unit is in.
 type GitError struct {
 	Err error
 }
@@ -128,11 +130,11 @@ var ErrUnreadableFind error = unexpected("terragrunt find's output unreadable")
 //
 // find runs at the top of the root's git work tree: beside a git filter,
 // Terragrunt 1.1.6 reads paths and lists units from there, wherever it
-// runs. The checkouts within the target's reach are left out, as their
-// units are another checkout's. find evaluates the units' config, as
-// their dependencies need, here under no profile of the run's: what it
-// finds is what the run's tiers are settled from, and Rediscover finds
-// it again under the run's own.
+// runs. The units of the checkouts nested in the repo are left out, as
+// they're another checkout's (spec 2.6.9). find evaluates the units'
+// config, as their dependencies need, here under no profile of the run's:
+// what it finds is what the run's tiers are settled from, and Rediscover
+// finds it again under the run's own.
 func (c Client) Discover(ctx context.Context, in DiscoverInput) (Discovery, error) {
 	if _, err := os.Stat(in.targetDir()); errors.Is(err, fs.ErrNotExist) {
 		return Discovery{}, &NoUnitsError{Target: in.Target, Affected: in.Flags.Affected}
@@ -207,71 +209,73 @@ func ChangedUnits(settled, found []unit.Path) error {
 }
 
 // listed are the units find lists under in's target, its stacks
-// generated, under env.
+// generated, under env, less those of the checkouts nested in the repo.
 func (c Client) listed(ctx context.Context, in DiscoverInput, env []string) (Discovery, error) {
-	units, err := c.list(ctx, in, env)
-	if err != nil {
-		return Discovery{}, err
-	}
-	return c.inWorkTree(ctx, in, env, units)
-}
-
-// list lists the units under in's target, under env.
-func (c Client) list(ctx context.Context, in DiscoverInput, env []string) ([]Unit, error) {
 	s := scopeOf(in.Repo)
 	nested, err := c.nestedCheckouts(ctx, in.Repo, s)
 	if err != nil {
-		return nil, err
+		return Discovery{}, err
 	}
-	changed, err := c.changed(ctx, in)
+	var d Discovery
+	if in.Flags.Affected {
+		d, err = c.affected(ctx, in, env, s, nested)
+	} else {
+		d.Units, err = c.targets(ctx, in, env, s, nested)
+	}
 	if err != nil {
-		return nil, err
+		return Discovery{}, err
 	}
-	filters, err := s.filters(in.Target, in.Flags, changed, nested)
+	d.Units, err = c.own(ctx, in.Repo, d.Units)
+	if err != nil {
+		return Discovery{}, err
+	}
+	return d, nil
+}
+
+// targets are the units under in's target, as its flags widen them, less
+// those under the folders nested.
+func (c Client) targets(ctx context.Context, in DiscoverInput, env []string, s scope, nested []string) ([]Unit, error) {
+	filters, err := s.filters(in.Target, in.Flags, nested)
 	if err != nil {
 		return nil, err
 	}
 	return c.find(ctx, s.dir, env, filters, s.units)
 }
 
-// changed is the filter of the units changed since the repo's default
-// branch, for --affected, and none without it. Outside a git work tree
-// there's no repo to ask: the branch is main, git's last answer, and
-// Terragrunt says why it can't read changes there.
-func (c Client) changed(ctx context.Context, in DiscoverInput) (string, error) {
-	if !in.Flags.Affected {
-		return "", nil
+// affected are the units under in's target that Terragrunt's
+// --filter-affected finds changed since the repo's default branch, which
+// Terragrunt names, and with --with-deps their dependencies (spec 3.2.1,
+// 3.2.3), less the units under the folders nested.
+//
+// Terragrunt 1.1.6 takes the union of --filter-affected and a path filter
+// beside it, so its find runs alone, and the units under the target are
+// kept by their paths. It names a unit's dependencies in its own work tree
+// of the default branch, no unit of the repo's, and lists the units
+// removed on the branch too: a second find, of the units it kept, names
+// those the repo's work tree holds, with their dependencies in it. The
+// rest were removed on the branch, and nothing runs them.
+func (c Client) affected(ctx context.Context, in DiscoverInput, env []string, s scope, nested []string) (Discovery, error) {
+	if err := s.rootFilterable(); err != nil {
+		return Discovery{}, err
 	}
-	branch := "main"
-	if in.Repo.GitTop != "" {
-		var err error
-		if branch, err = c.Git.DefaultBranch(ctx, in.Repo.GitTop); err != nil {
-			return "", fmt.Errorf("find the default branch: %w", &GitError{Err: err})
-		}
-	}
-	return changedSince(branch)
-}
-
-// inWorkTree splits units, as --affected found them, into those the
-// repo's work tree holds, as a find of them in the root lists them, and
-// those removed on the branch, which it doesn't. --affected names a
-// unit's dependencies in Terragrunt's own work tree of the default
-// branch, no unit of the repo's: the find in the root names them in the
-// repo's.
-func (c Client) inWorkTree(ctx context.Context, in DiscoverInput, env []string, units []Unit) (Discovery, error) {
-	if !in.Flags.Affected || len(units) == 0 {
-		return Discovery{Units: units}, nil
-	}
-	filters, err := runFilters(paths(units))
+	exclusions, err := s.exclusions(path.Join(s.prefix, in.Target.String()), in.Flags, nested)
 	if err != nil {
 		return Discovery{}, err
 	}
-	there, err := c.find(ctx, in.Repo.Root, env, filters, rootUnits)
+	changed, err := c.find(ctx, s.dir, env, append([]string{"--filter-affected"}, exclusions...), s.changedUnder(in.Target))
+	if err != nil || len(changed) == 0 {
+		return Discovery{}, err
+	}
+	filters, err := s.unitFilters(paths(changed), in.Flags)
+	if err != nil {
+		return Discovery{}, err
+	}
+	there, err := c.find(ctx, s.dir, env, append(filters, exclusions...), s.units)
 	if err != nil {
 		return Discovery{}, err
 	}
 	d := Discovery{Units: there}
-	for _, u := range units {
+	for _, u := range changed {
 		if !slices.Contains(paths(there), u.Path) {
 			d.Removed = append(d.Removed, u.Path)
 		}
@@ -311,7 +315,10 @@ func (in DiscoverInput) targetDir() string {
 }
 
 // stackDir is the folder Terragrunt generates stacks into, under a stack's
-// own folder.
+// own folder. Terragrunt's output names no stack's generated folder: find
+// lists a stack by its own folder and each unit by its path, and stack
+// generate writes no listing at all. So the name is written here, as
+// Terragrunt 1.1.6 writes it.
 const stackDir = ".terragrunt-stack"
 
 // generateStacks generates the stacks under in's target, or under the
@@ -338,9 +345,10 @@ func (c Client) generateStacks(ctx context.Context, in DiscoverInput, env []stri
 
 // nestedCheckouts are the checkouts below s's folder other than the one
 // holding r's root, by their paths from s's folder: the git work trees,
-// the repos git's index records, and those git lists untracked or ignored.
+// the repos git's index records, and the untracked repos git stops at.
 // Each is spelled as the disk holds it, as find spells what it lists, not
-// as git keeps it typed.
+// as git keeps it typed. A checkout in a folder git ignores, which git
+// lists as the folder alone, is found apart, unit by unit (own).
 func (c Client) nestedCheckouts(ctx context.Context, r repo.Repo, s scope) ([]string, error) {
 	if r.GitTop == "" {
 		return nil, nil
@@ -378,6 +386,47 @@ func notARepo(dir string) bool {
 	return err != nil
 }
 
+// own are units less those of a checkout nested in a folder git ignores,
+// which git lists as the folder alone, so no filter left them out: git
+// places each unit inside such a folder, and one in another work tree is
+// that checkout's (spec 2.6.9). Every other unit there is the repo's, as a
+// stack's generated units, a local unit, or a root in an outer repo's
+// ignored folder are.
+func (c Client) own(ctx context.Context, r repo.Repo, units []Unit) ([]Unit, error) {
+	if r.GitTop == "" || len(units) == 0 {
+		return units, nil
+	}
+	ignored, err := c.Git.IgnoredFolders(ctx, r.GitTop)
+	if err != nil {
+		return nil, fmt.Errorf("list the folders git ignores: %w", &GitError{Err: err})
+	}
+	var kept []Unit
+	for _, u := range units {
+		dir := filepath.Join(r.Root, filepath.FromSlash(u.Path.String()))
+		if !slices.ContainsFunc(ignored, func(folder string) bool { return inside(folder, dir) }) {
+			kept = append(kept, u)
+			continue
+		}
+		top, err := c.Git.TopLevel(ctx, dir)
+		if err != nil {
+			return nil, fmt.Errorf("find the git work tree of %s: %w", u.Path, &GitError{Err: err})
+		}
+		if p, err := repo.Physical(top); err == nil {
+			top = p
+		}
+		if top == r.GitTop {
+			kept = append(kept, u)
+		}
+	}
+	return kept, nil
+}
+
+// inside reports whether dir is folder or below it.
+func inside(folder, dir string) bool {
+	rel, err := filepath.Rel(folder, dir)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 // find lists the units filters take, run in dir, read by fromFind.
 func (c Client) find(ctx context.Context, dir string, env, filters []string, fromFind func([]found) ([]Unit, error)) ([]Unit, error) {
 	// No --log-format json: on Terragrunt 1.1.6, given before --json, it
@@ -394,11 +443,6 @@ func (c Client) find(ctx context.Context, dir string, env, filters []string, fro
 		return nil, fmt.Errorf("find units in %s: %w", dir, err)
 	}
 	return fromFind(found)
-}
-
-// rootUnits are found's units, listed by a find run in the root.
-func rootUnits(found []found) ([]Unit, error) {
-	return scope{}.units(found)
 }
 
 // found is a unit as find lists it: its path and its dependencies' from

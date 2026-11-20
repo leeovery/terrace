@@ -29,7 +29,7 @@
         "command": "terrace watch <code 1>"
       },
       {
-        "lead": "cancel it, once its running units finish",
+        "lead": "cancel it, which ends it at once, since nothing is running",
         "command": "terrace cancel <code 1>"
       }
     ]

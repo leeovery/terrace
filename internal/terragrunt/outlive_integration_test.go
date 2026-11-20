@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/git/gittest"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/terragrunt"
 )
@@ -55,7 +56,7 @@ func TestApplyRunsToItsEndOnceTerraceHasDied(t *testing.T) {
 		"resource \"terraform_data\" \"x\" {\n  input = \"x\"\n  provisioner \"local-exec\" {\n"+
 			"    command = \"for i in 1 2 3 4 5; do echo tick $i; sleep 1; done\"\n  }\n}\n")
 	units := d.discover(t, d.client(), terragrunt.DiscoverInput{Target: mustPath(t, "scratch/slow")})
-	dir := physicalTempDir(t)
+	dir := gittest.TempDir(t)
 	brief, err := json.Marshal(parentBrief{Root: d.root, Unit: units[0].Path.String(), Environ: d.env})
 	if err != nil {
 		t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
@@ -36,6 +37,15 @@ type Deps struct {
 	Now func() time.Time
 	// Terminals are which of stdin and stdout are terminals.
 	Terminals Terminals
+	// Profiles reads the AWS config, for the login command a held click
+	// gives; nil gives none.
+	Profiles Profiles
+}
+
+// Profiles reads what the AWS config says of a profile, as the cloud
+// does.
+type Profiles interface {
+	Profile(ctx context.Context, name config.ProfileName) (cloud.Profile, bool, error)
 }
 
 // Terminals are which of the command's stdin and stdout are terminals.

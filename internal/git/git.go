@@ -1,6 +1,6 @@
 // Package git asks git about the work tree a folder is in: its top, its
 // common git folder, its remotes, the work trees and other repos it holds,
-// and its default branch.
+// and the folders it doesn't track or ignores.
 package git
 
 import (
@@ -187,25 +187,33 @@ func parseGitlinks(out []byte) []string {
 	return paths
 }
 
-// UntrackedFolders are the folders of dir's work tree git lists untracked
-// or ignored, by their absolute paths, each a folder git doesn't look
-// inside. Untracked, git lists each file but stops at a repo of its own,
-// which it lists as a folder, however deep in untracked folders it lies.
-// Ignored, it lists a folder wholly ignored as one, without looking
-// inside, so a repo inside it isn't listed apart. dir is the top of the
-// work tree, which git names them from.
+// UntrackedFolders are the folders of dir's work tree git lists untracked,
+// by their absolute paths: git lists each untracked file, but stops at a
+// repo of its own, which it lists as a folder, however deep in untracked
+// folders it lies. dir is the top of the work tree, which git names them
+// from.
 func (c Client) UntrackedFolders(ctx context.Context, dir string) ([]string, error) {
-	var folders []string
-	for _, which := range [][]string{{"--exclude-standard"}, {"--ignored", "--exclude-standard", "--directory"}} {
-		out, err := c.run(ctx, dir, slices.Concat([]string{"ls-files", "-z", "--others"}, which)...)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range parseFolders(out) {
-			if p := filepath.Join(dir, filepath.FromSlash(f)); !slices.Contains(folders, p) {
-				folders = append(folders, p)
-			}
-		}
+	return c.folders(ctx, dir, "--exclude-standard")
+}
+
+// IgnoredFolders are the folders of dir's work tree git lists ignored, by
+// their absolute paths: a folder wholly ignored, or holding only what's
+// ignored, is one, which git doesn't look inside, so a repo inside it isn't
+// listed apart. dir is the top of the work tree, which git names them from.
+func (c Client) IgnoredFolders(ctx context.Context, dir string) ([]string, error) {
+	return c.folders(ctx, dir, "--ignored", "--exclude-standard", "--directory")
+}
+
+// folders are the folders ls-files --others lists in dir with which, by
+// their absolute paths.
+func (c Client) folders(ctx context.Context, dir string, which ...string) ([]string, error) {
+	out, err := c.run(ctx, dir, slices.Concat([]string{"ls-files", "-z", "--others"}, which)...)
+	if err != nil {
+		return nil, err
+	}
+	folders := parseFolders(out)
+	for i, f := range folders {
+		folders[i] = filepath.Join(dir, filepath.FromSlash(f))
 	}
 	return folders, nil
 }
@@ -220,37 +228,6 @@ func parseFolders(out []byte) []string {
 		}
 	}
 	return folders
-}
-
-// DefaultBranch is the default branch of dir's repo, found as Terragrunt's
-// --filter-affected finds it: the branch origin's HEAD names, else the
-// person's init.defaultBranch, else main.
-func (c Client) DefaultBranch(ctx context.Context, dir string) (string, error) {
-	// The ref whole, not --short, which gives remotes/origin/<branch> where
-	// a local branch is named origin/<branch>.
-	ref, err := c.optional(ctx, dir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
-	if err != nil {
-		return "", err
-	}
-	if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok && branch != "" {
-		return branch, nil
-	}
-	branch, err := c.optional(ctx, dir, "config", "--get", "init.defaultBranch")
-	if err != nil || branch != "" {
-		return branch, err
-	}
-	return "main", nil
-}
-
-// optional is the one line a call prints, or none where git exits 1 for
-// what it's asked having no value: a ref that isn't symbolic, or config
-// that isn't set.
-func (c Client) optional(ctx context.Context, dir string, args ...string) (string, error) {
-	line, err := c.line(ctx, dir, args...)
-	if exit, ok := errors.AsType[*runner.ExitError](err); ok && exit.Code == 1 {
-		return "", nil
-	}
-	return line, err
 }
 
 // line is the one line a call prints, as printed: a path may end in a space.
