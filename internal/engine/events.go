@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
@@ -17,7 +16,7 @@ import (
 // finished. It keeps what OpenTofu's lines say of each unit for the
 // unit's result.
 type stream struct {
-	run       *record.Run
+	run       writer
 	phase     seam.Phase
 	round     int
 	total     int
@@ -25,14 +24,21 @@ type stream struct {
 	finished  map[unit.Path]bool
 	noChanges int
 	tofu      *tofuLines
-	// err is the first error writing an event gave, and stopped whether the
-	// record stopped taking them: an event recorded whose aftermath failed
-	// doesn't stop them, nor does a write its context's end gave up on.
+	// err is the first error writing an event gave, and why the stream
+	// stopped beside it, and stopped whether the record stopped taking
+	// them: an event it took, though an error came with it, doesn't stop
+	// them, nor does a write its context's end gave up on.
 	err     error
 	stopped bool
 }
 
-func newStream(run *record.Run, phase seam.Phase, round int, total int) *stream {
+// writer records an event the run's state doesn't fold from, as the run's
+// record does.
+type writer interface {
+	Write(ctx context.Context, e seam.Event) (seam.Entry, error)
+}
+
+func newStream(run writer, phase seam.Phase, round int, total int) *stream {
 	return &stream{
 		run: run, phase: phase, round: round, total: total,
 		started: map[unit.Path]bool{}, finished: map[unit.Path]bool{}, tofu: newTofuLines(),
@@ -86,20 +92,22 @@ func (s *stream) progress(ctx context.Context) {
 }
 
 // write records ev, keeping the first error: the run's output is never held
-// up for the record. A write ctx's end gave up on, as the record was busy,
-// is dropped, its line kept by the run's log alone, and keeps no error: a
-// later write may find the record free.
+// up for the record. An event the record didn't take stops the stream, as
+// taken says, and why is kept beside it; but where ctx's end gave up on it
+// as the record was busy, it's dropped, its line kept by the run's log
+// alone, and keeps no error, since a later write may find the record free.
 func (s *stream) write(ctx context.Context, ev seam.Event) {
 	if s.stopped {
 		return
 	}
-	_, err := s.run.Write(ctx, ev)
-	if err == nil || ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-		return
+	kept, met := taken(s.run.Write(ctx, ev))
+	if ctx.Err() != nil && errors.Is(met, ctx.Err()) {
+		met = nil
 	}
-	if s.err == nil {
-		s.err = err
+	if met != nil {
+		s.err = errors.Join(s.err, kept, met)
+	} else if s.err == nil {
+		s.err = kept
 	}
-	_, recorded := errors.AsType[*record.RecordedError](err)
-	s.stopped = !recorded
+	s.stopped = met != nil
 }

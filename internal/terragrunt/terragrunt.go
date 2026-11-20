@@ -217,13 +217,22 @@ type Error struct {
 	class error
 }
 
-// Error names the call, the folder it ran in, and what Terragrunt said.
+// Error names the call, the folder it ran in, and what Terragrunt says
+// of its failure.
 func (e *Error) Error() string {
+	return fmt.Sprintf("terragrunt %s in %s: %s", strings.Join(e.Args, " "), e.Dir, e.Says())
+}
+
+// Says is what Terragrunt said of its failure, then each error joined in
+// the run's error, a line apiece, but the runner's exit where Terragrunt
+// exited by itself, which its words explain: a signal terrace didn't send
+// is kept. Where it said nothing, the run's error is given whole.
+func (e *Error) Says() string {
 	said := strings.TrimSpace(e.Said)
 	if said == "" {
-		said = e.Err.Error()
+		return e.Err.Error()
 	}
-	return fmt.Sprintf("terragrunt %s in %s: %s", strings.Join(e.Args, " "), e.Dir, said)
+	return strings.Join(append([]string{said}, runner.BesideExit(e.Err)...), "\n")
 }
 
 // Unwrap gives the class what Terragrunt said was read as, where there is

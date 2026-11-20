@@ -53,6 +53,11 @@ type Starter struct {
 	// Records says where and how runs are recorded. Start fills in what the
 	// repo gives: its Identity and its config's LongestPlanExpiry.
 	Records record.Config
+	// Input encodes what the run's process runs with, from the run as its
+	// checks leave it, its Run and Lease yet to come: the record keeps it
+	// from the run's first event, so no reader sees the run without it
+	// (spec 4.1.9). Nil keeps none.
+	Input func(ctx context.Context, s Started) ([]byte, error)
 }
 
 // Input is a run as its command gives it.
@@ -74,12 +79,19 @@ type Started struct {
 	Lease *record.Lease
 	// Root is the repo's root, a physical path.
 	Root string
+	// Records are the run's records as Start opened them, the repo's
+	// Identity and LongestPlanExpiry filled in: what opens them again.
+	Records record.Config
 	// Units are the run's units in run order, with their dependencies, as
 	// Terragrunt found them under the run's own environment.
 	Units []terragrunt.Unit
 	// Removed are the units --affected found removed on the branch, which
 	// nothing runs (spec 4.1.12).
 	Removed []unit.Path
+	// Accounts are the accounts the units expect, as account.Find gives
+	// them: a unit with no guard file above it has none, nor has any unit
+	// without the account guard (spec 2.5.4).
+	Accounts map[unit.Path]account.Account
 	// Policy is what the run of its verb needs: its level, expiry, plan
 	// arguments and a profile per phase.
 	Policy config.Policy
@@ -122,16 +134,9 @@ func (notARunError) Kind() errkind.Kind { return errkind.KindUsage }
 // *config.ProfilesError; a *terragrunt.PlanArgsError or
 // *terragrunt.NarrowedDestroyError; a *cloud.SignedOutError or
 // *cloud.AccountMismatchError; a *terragrunt.Error or
-// *terragrunt.ChangedUnitsError; or a *record.OverlapError.
+// *terragrunt.ChangedUnitsError; or a *record.OverlapError. Where Input
+// fails, its error is the run's, and the run gets no code.
 func (s Starter) Start(ctx context.Context, in Input) (Started, error) {
-	started, err := s.start(ctx, in)
-	if err != nil {
-		return Started{}, fmt.Errorf("start %s %s: %w", in.Verb, in.Target, err)
-	}
-	return started, nil
-}
-
-func (s Starter) start(ctx context.Context, in Input) (Started, error) {
 	if err := ensureRun(in.Verb); err != nil {
 		return Started{}, err
 	}
@@ -160,23 +165,41 @@ func (s Starter) start(ctx context.Context, in Input) (Started, error) {
 	if err != nil {
 		return Started{}, err
 	}
-	run, lease, err := s.record(ctx, w, startedEvent(w, in, t, checked.units), s.facts(w, version, checked.tools, phases))
-	if err != nil {
-		return Started{}, err
-	}
-	return Started{
-		Run:          run,
-		Lease:        lease,
+	started := Started{
 		Root:         w.repo.Root,
+		Records:      s.records(w),
 		Units:        checked.units,
 		Removed:      found.removed,
+		Accounts:     found.accounts,
 		Policy:       t.policy,
 		Offer:        t.offer,
 		OfferRefused: t.offerRefused,
 		Parallelism:  preflight.Parallelism,
 		SourceMap:    preflight.SourceMap,
 		DataHolding:  w.conf.DataHolding(),
-	}, nil
+	}
+	input, err := s.input(ctx, started)
+	if err != nil {
+		return Started{}, err
+	}
+	started.Run, started.Lease, err = recordRun(ctx, started.Records, startedEvent(w, in, t, checked.units), s.facts(w, version, checked.tools, phases), input)
+	if err != nil {
+		return Started{}, err
+	}
+	return started, nil
+}
+
+// input is what the run's process runs with, encoded, nil where the
+// Starter encodes none.
+func (s Starter) input(ctx context.Context, started Started) ([]byte, error) {
+	if s.Input == nil {
+		return nil, nil
+	}
+	input, err := s.Input(ctx, started)
+	if err != nil {
+		return nil, fmt.Errorf("encode the run's input: %w", err)
+	}
+	return input, nil
 }
 
 func ensureRun(v config.Verb) error {
@@ -208,7 +231,7 @@ func (s Starter) locate(ctx context.Context, in Input) (where, error) {
 	if err != nil {
 		return where{}, err
 	}
-	conf, err := loadConfig(r)
+	conf, err := config.LoadOrZero(r.Config)
 	if err != nil {
 		return where{}, err
 	}
@@ -221,13 +244,6 @@ func (s Starter) locate(ctx context.Context, in Input) (where, error) {
 		return where{}, err
 	}
 	return where{repo: r, identity: id, conf: conf, target: target}, nil
-}
-
-func loadConfig(r repo.Repo) (*config.Config, error) {
-	if r.Config == "" {
-		return config.Zero(), nil
-	}
-	return config.Load(r.Config)
 }
 
 // found are the units a first find gives, each one's account, and those
@@ -329,17 +345,19 @@ func (s Starter) check(ctx context.Context, in terragrunt.RunInput, discover ter
 	return checked{units: units, tools: tools}, nil
 }
 
-// record opens the repo's run records and starts the run in them, refused
-// where another run is in its way.
-func (s Starter) record(ctx context.Context, w where, started seam.RunStarted, facts record.Facts) (*record.Run, *record.Lease, error) {
-	cfg := s.Records
-	cfg.Identity = w.identity
-	cfg.LongestPlanExpiry = w.conf.LongestPlanExpiry()
+// records are the repo's run records: the Starter's, with what w gives.
+func (s Starter) records(w where) record.Config {
+	return s.Records.For(w.identity, w.conf)
+}
+
+// recordRun opens the run records cfg says and starts the run in them,
+// refused where another run is in its way.
+func recordRun(ctx context.Context, cfg record.Config, started seam.RunStarted, facts record.Facts, input []byte) (*record.Run, *record.Lease, error) {
 	store, err := record.Open(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-	return store.Start(ctx, started, facts)
+	return store.Start(ctx, started, facts, input)
 }
 
 func paths(units []terragrunt.Unit) []unit.Path {

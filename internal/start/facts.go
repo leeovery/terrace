@@ -2,9 +2,12 @@ package start
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -12,25 +15,67 @@ import (
 )
 
 // startedEvent is the run's start as its record holds it: its units in run
-// order, each named as views name it, and the region every unit shares
-// (spec 2.7.1).
+// order, each named as views name it, the region every unit shares (spec
+// 2.7.1), and why a plan's offer can't be taken, where it can't.
 func startedEvent(w where, in Input, t tiers, units []terragrunt.Unit) seam.RunStarted {
 	naming := unit.Names(w.identity.Name(), w.target, paths(units))
 	started := seam.RunStarted{
-		Verb:   in.Verb,
-		Target: w.target,
-		Flags:  in.Flags,
-		By:     in.By,
-		Tier:   t.policy.Tier,
-		Levels: t.levels,
-		Units:  make([]seam.Unit, len(units)),
-		Region: strings.Join(naming.Header, "/"),
-		Count:  len(units),
+		Verb:         in.Verb,
+		Target:       w.target,
+		Flags:        in.Flags,
+		By:           in.By,
+		Tier:         t.policy.Tier,
+		Levels:       t.levels,
+		Units:        make([]seam.Unit, len(units)),
+		Region:       strings.Join(naming.Header, "/"),
+		Count:        len(units),
+		OfferRefused: offerRefusedOf(t.offerRefused),
 	}
 	for i, u := range units {
 		started.Units[i] = seam.Unit{Path: u.Path, Name: naming.Names[i]}
 	}
 	return started
+}
+
+// offerRefusedOf is the record's form of err, the refusal an apply of a
+// plan's units meets, nil for none: its kind, and the tiers and units it
+// names, each once, in the order it names them.
+func offerRefusedOf(err error) *seam.OfferRefused {
+	if err == nil {
+		return nil
+	}
+	kind, _ := errkind.Of(err)
+	refused := &seam.OfferRefused{Kind: kind}
+	if never, ok := errors.AsType[*config.NeverError](err); ok {
+		for _, tu := range never.Tiers {
+			refused.Tiers = append(refused.Tiers, tu.Tier)
+			refused.Units = appendNew(refused.Units, tu.Units...)
+		}
+	}
+	if accountless, ok := errors.AsType[*config.NoAccountError](err); ok {
+		refused.Units = appendNew(refused.Units, accountless.Units...)
+	}
+	if profiles, ok := errors.AsType[*config.ProfilesError](err); ok {
+		for _, c := range profiles.Conflicts {
+			for _, n := range c.Needs {
+				refused.Units = appendNew(refused.Units, n.Units...)
+			}
+		}
+		for _, a := range profiles.Accountless {
+			refused.Units = appendNew(refused.Units, a.Unit)
+		}
+	}
+	return refused
+}
+
+// appendNew is units with each of more it doesn't hold yet added, in order.
+func appendNew(units []unit.Path, more ...unit.Path) []unit.Path {
+	for _, u := range more {
+		if !slices.Contains(units, u) {
+			units = append(units, u)
+		}
+	}
+	return units
 }
 
 // facts are the run's facts (spec 10.2.3): the tools it runs with (spec

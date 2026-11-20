@@ -61,7 +61,7 @@ func TestAHeldClickIsInTheWayOfItsUnits(t *testing.T) {
 			s := openStore(t, newClock())
 			run := heldRun(t, s)
 
-			_, _, err := s.Start(t.Context(), started(verb, api), record.Facts{})
+			_, _, err := s.Start(t.Context(), started(verb, api), record.Facts{}, nil)
 
 			if !overlaps(err, run) {
 				t.Errorf("Start(%s %s) error = %v, want an overlap naming %s", verb, api, err, run.Code())

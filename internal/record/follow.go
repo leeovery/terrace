@@ -33,10 +33,11 @@ type Followed struct {
 // waits for its newline. Events may follow the run's close, as a note can,
 // so the caller decides when it has seen enough.
 //
-// While the run is live, the follower checks about once a second that its
-// process is still there and its question hasn't lapsed, closing it as
-// failed (4.6.6) or expiring it (4.4.4) where either has, so the follower
-// sees that close or expiry.
+// While the run is live, or ended with no close, the follower checks about
+// once a second that its process is still there and its question hasn't
+// lapsed, closing it where its process has gone, as failed where it was
+// live and else as it ended (4.6.6), or expiring it (4.4.4), so the
+// follower sees that close or expiry.
 func (r *Run) Follow(ctx context.Context) iter.Seq2[Followed, error] {
 	return func(yield func(Followed, error) bool) {
 		if err := r.follow(ctx, yield); err != nil {
@@ -83,7 +84,7 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 				return nil
 			}
 		}
-		if st.Live() && polls%livenessPolls == 0 {
+		if (st.Live() || st.unclosed()) && polls%livenessPolls == 0 {
 			if err := r.settleIfStale(ctx, st); err != nil {
 				return err
 			}
@@ -96,11 +97,11 @@ func (r *Run) follow(ctx context.Context, yield func(Followed, error) bool) erro
 	}
 }
 
-// settleIfStale brings the live run in st up to date where its question has
-// lapsed or its process has gone, so the follower sees the expiry or the
-// close. A lease that can't be probed is taken as held, and what can't be
-// settled now, the next tick tries again; the run gone is a *NotFoundError,
-// which ends the follower.
+// settleIfStale brings the run in st, live or unclosed, up to date where its
+// question has lapsed or its process has gone, so the follower sees the
+// expiry or the close. A lease that can't be probed is taken as held, and
+// what can't be settled now, the next tick tries again; the run gone is a
+// *NotFoundError, which ends the follower.
 func (r *Run) settleIfStale(ctx context.Context, st RunState) error {
 	if gone, _ := r.gone(st); gone || st.lapsed(r.store.now()) {
 		if _, err := r.settle(ctx); isNotFound(err) {

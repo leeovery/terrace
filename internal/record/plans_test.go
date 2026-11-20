@@ -104,7 +104,7 @@ func TestEachUnitsPlanJSONIsKeptApart(t *testing.T) {
 // click, a plan file saved for each.
 func planned(t *testing.T, s *record.Store) (*record.Run, *record.Lease) {
 	t.Helper()
-	run, lease, err := s.Start(t.Context(), apply(api, database), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api, database), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

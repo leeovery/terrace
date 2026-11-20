@@ -514,7 +514,8 @@ func (e Ended) ByItself() bool {
 // ErrUnreportedFailure where Terragrunt ended the run itself, its report
 // giving units it ran or stopped but none failed; ErrLogReadShort where
 // its log couldn't be read whole; else classed as Terragrunt said, as for
-// a failure before any unit ran.
+// a failure before any unit ran, whose report gives no row for the units
+// it never ran, which is no error of the report's.
 func (e Ended) Failure(results []Result, readErr error) error {
 	if e.RunErr == nil || e.ByItself() && unitFailed(results) {
 		return readErr
@@ -522,6 +523,9 @@ func (e Ended) Failure(results []Result, readErr error) error {
 	reported := slices.ContainsFunc(results, func(r Result) bool {
 		return !slices.Contains([]Status{StatusNotRun, StatusUnknown, StatusExcluded}, r.Status)
 	})
+	if e.ByItself() && !reported && errors.Is(readErr, ErrUnreported) {
+		readErr = nil
+	}
 	class := classOf(e.RunErr)
 	switch exit, exited := errors.AsType[*runner.ExitError](e.RunErr); {
 	case e.Crashed:

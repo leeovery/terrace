@@ -13,22 +13,12 @@ func TestMain(m *testing.M) { testguard.Main(m) }
 
 const cloudbuild = "github.com/leeovery/terrace/internal/cloud/cloudbuild"
 
-// buildsCloud reports whether the binary builds its cloud yet. The change
-// that wires cloudbuild into the commands sets it, and the test below then
-// holds the binary to cloudbuild, the one place a build picks its cloud.
-const buildsCloud = false
-
+// The binary builds its cloud through cloudbuild, the one place a build
+// picks its cloud, under every build's tags.
 func TestTheBinaryBuildsItsCloudThroughCloudbuild(t *testing.T) {
 	for _, tags := range []string{"", "demo"} {
 		t.Run("tags "+tags, func(t *testing.T) {
-			reaches := slices.Contains(linked(t, tags), cloudbuild)
-			if !buildsCloud {
-				if reaches {
-					t.Fatal("cmd/terrace links cloudbuild now: set buildsCloud")
-				}
-				t.Skip("cmd/terrace builds no cloud until the commands that ask the cloud wire cloudbuild in")
-			}
-			if !reaches {
+			if !slices.Contains(linked(t, tags), cloudbuild) {
 				t.Errorf("cmd/terrace built with tags %q doesn't link %s", tags, cloudbuild)
 			}
 		})

@@ -121,6 +121,16 @@ func Load(path string) (*Config, error) {
 	return Parse(src, path)
 }
 
+// LoadOrZero is the config of a repo whose terrace.hcl is at path, as the
+// repo was found with it: Zero where path is empty, as for a repo with
+// none, and else what Load reads.
+func LoadOrZero(path string) (*Config, error) {
+	if path == "" {
+		return Zero(), nil
+	}
+	return Load(path)
+}
+
 // Parse reads src, the terrace.hcl named filename. A config it can't make
 // sense of is a *hcldiag.Error.
 func Parse(src []byte, filename string) (*Config, error) {

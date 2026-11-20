@@ -126,7 +126,7 @@ func newWorld(t *testing.T, verb config.Verb, units []terragrunt.Unit, opts ...o
 	for _, u := range units {
 		ev.Units = append(ev.Units, seam.Unit{Path: u.Path, Name: u.Path.String()})
 	}
-	run, lease, err := store.Start(t.Context(), ev, record.Facts{Root: spec.Root})
+	run, lease, err := store.Start(t.Context(), ev, record.Facts{Root: spec.Root}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

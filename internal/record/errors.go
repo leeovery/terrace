@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"syscall"
 
+	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/seam"
 )
@@ -211,4 +212,38 @@ func isNotFound(err error) bool {
 func recorded(err error) bool {
 	_, ok := errors.AsType[*RecordedError](err)
 	return ok
+}
+
+// Apart takes err, what Append or Write gave beside no entry, apart: met,
+// the refusal or failure the event met, and recorded, the events recorded
+// before it, as an expiry, whose aftermath failed, which the record joins
+// beside it. Each is a *StateError only where it holds the state folder's
+// failing, so a refusal alone keeps its own kind. Where err holds no event
+// recorded it's met whole, and where it holds nothing else met is nil.
+func Apart(err error) (met, recorded error) {
+	met, recorded = apart(err)
+	if recorded == nil {
+		return err, nil
+	}
+	return stateFailed(met), stateFailed(recorded)
+}
+
+// apart is err's events recorded, and the rest, through the joins and the
+// *StateErrors the record holds them in.
+func apart(err error) (rest, recorded error) {
+	if joined, ok := errjoin.Split(err); ok {
+		var rests, recs []error
+		for _, b := range joined {
+			r, rec := apart(b)
+			rests, recs = append(rests, r), append(recs, rec)
+		}
+		return errors.Join(rests...), errors.Join(recs...)
+	}
+	switch e := err.(type) { //nolint:errorlint // apart takes the record's own wrappers off, a wrapper at a time
+	case *RecordedError:
+		return nil, e
+	case *StateError:
+		return apart(e.Err)
+	}
+	return err, nil
 }

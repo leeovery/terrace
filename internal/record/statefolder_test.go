@@ -38,7 +38,7 @@ func TestTheStateFoldersFailuresCarryTheirKind(t *testing.T) {
 		{"Start, the runs folder unwritable", func(t *testing.T, s *record.Store) error {
 			t.Helper()
 			closed(t, filepath.Join(s.Dir(), "runs"), 0o500)
-			_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+			_, _, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 			return err
 		}},
 		{"List, the runs folder unreadable", func(t *testing.T, s *record.Store) error {

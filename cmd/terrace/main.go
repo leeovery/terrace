@@ -7,23 +7,52 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"time"
 
+	"github.com/leeovery/terrace/internal/app"
 	"github.com/leeovery/terrace/internal/cli"
 )
 
 // version is set at build time with -ldflags "-X main.version=…".
 var version = "dev"
 
-func main() { os.Exit(run(context.Background(), os.Args[1:], os.Getenv, os.Stdout, os.Stderr)) }
+func main() {
+	os.Exit(run(context.Background(), process{
+		args: os.Args[1:],
+		app: app.Process{
+			Getenv: os.Getenv, Environ: os.Environ(), Executable: os.Executable,
+		},
+		stdout:    os.Stdout,
+		stderr:    os.Stderr,
+		terminals: cli.Terminals{Stdin: cli.IsTerminal(os.Stdin), Stdout: cli.IsTerminal(os.Stdout)},
+	}))
+}
 
-// run builds terrace from the process it's given, runs args, and returns the
-// exit status. Nothing below it reads the process itself.
-func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+// process is what run takes from the process terrace runs in.
+type process struct {
+	args           []string
+	app            app.Process
+	stdout, stderr io.Writer
+	terminals      cli.Terminals
+}
+
+// run builds terrace from p, runs its arguments, and returns the exit
+// status. Nothing below it reads the process itself.
+func run(ctx context.Context, p process) int {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 
-	root := cli.NewRootCommand(cli.Deps{Version: version})
-	root.SetOut(stdout)
-	root.SetErr(stderr)
-	return cli.Execute(ctx, root, args, cli.ShowError(stderr))
+	a := app.New(p.app)
+	root := cli.NewRootCommand(cli.Deps{ //nolint:contextcheck // each command's context is cmd.Context(), which Execute sets from ctx
+		Version:   version,
+		Launcher:  a,
+		Records:   a,
+		Process:   a,
+		Getwd:     os.Getwd,
+		Now:       time.Now,
+		Terminals: p.terminals,
+	})
+	root.SetOut(p.stdout)
+	root.SetErr(p.stderr)
+	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr))
 }

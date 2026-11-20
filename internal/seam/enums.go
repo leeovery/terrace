@@ -188,15 +188,17 @@ func (b By) MarshalText() ([]byte, error) { return marshal(b, Bys()) }
 type Via string
 
 // Where an answer comes from: a run's view or watch in a terminal, the
-// approve command, or Claude Code's prompt.
+// approve command, Claude Code's prompt, or, for a cancel, the cancel
+// command.
 const (
 	ViaTerminal Via = "terminal"
 	ViaApprove  Via = "approve"
 	ViaPrompt   Via = "claude_code_prompt"
+	ViaCancel   Via = "cancel"
 )
 
 // Vias are where an answer can come from.
-func Vias() []Via { return []Via{ViaTerminal, ViaApprove, ViaPrompt} }
+func Vias() []Via { return []Via{ViaTerminal, ViaApprove, ViaPrompt, ViaCancel} }
 
 // ParseVia reads where an answer came from, from its stored form.
 func ParseVia(s string) (Via, error) { return parse(s, Vias()) }

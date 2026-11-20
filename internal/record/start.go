@@ -18,18 +18,26 @@ import (
 // start at once can't both pass, it closes the runs whose process has gone,
 // prunes the records past keeping, refuses the run where another is in its
 // way, gives it a code no kept run has, and writes its record with started
-// as its first event, its Code and Host filled in. The run's lease comes
-// back held, for the caller to hand to the run's process.
+// as its first event, its Code and Host filled in, beside its facts and
+// input: what the run's process runs with, as its starter encodes it, which
+// Input gives back, nil for none. The run's lease comes back held, for the
+// caller to hand to the run's process.
 //
 // A refused run gets no code and no record (4.1.2): its error is an
 // *OverlapError naming the run in its way. Where the state folder fails, its
 // error is a *StateError.
-func (s *Store) Start(ctx context.Context, started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
-	run, lease, err := s.start(ctx, started, facts)
+func (s *Store) Start(ctx context.Context, started seam.RunStarted, facts Facts, input []byte) (*Run, *Lease, error) {
+	run, lease, err := s.start(ctx, started, kept{facts: facts, input: input})
 	return run, lease, stateFailed(err)
 }
 
-func (s *Store) start(ctx context.Context, started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
+// kept is what a run's record keeps beside its events from its start.
+type kept struct {
+	facts Facts
+	input []byte
+}
+
+func (s *Store) start(ctx context.Context, started seam.RunStarted, beside kept) (*Run, *Lease, error) {
 	release, err := s.lockRepo(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -51,16 +59,16 @@ func (s *Store) start(ctx context.Context, started seam.RunStarted, facts Facts)
 		return nil, nil, err
 	}
 	started.Code, started.Host = code, s.host
-	return s.create(ctx, started, facts)
+	return s.create(ctx, started, beside)
 }
 
 // create writes a new run's record in a dot folder no reader reads, then
 // puts it in place whole, its lease held and its start on disk, so no
 // reader ever sees a run half made. The caller holds the repo's lock, so
 // nothing else is put in place meanwhile.
-func (s *Store) create(ctx context.Context, started seam.RunStarted, facts Facts) (*Run, *Lease, error) {
+func (s *Store) create(ctx context.Context, started seam.RunStarted, beside kept) (*Run, *Lease, error) {
 	r := &Run{store: s, code: started.Code, folder: makingPrefix + string(started.Code)}
-	lease, err := r.make(ctx, started, facts)
+	lease, err := r.make(ctx, started, beside)
 	if err == nil {
 		if err = r.place(); err != nil {
 			err = errors.Join(err, lease.Close())
@@ -73,8 +81,8 @@ func (s *Store) create(ctx context.Context, started seam.RunStarted, facts Facts
 }
 
 // make writes the run's record in its folder: its lease taken first, then
-// its facts and its start, on disk.
-func (r *Run) make(ctx context.Context, started seam.RunStarted, facts Facts) (*Lease, error) {
+// its facts, its input and its start, on disk.
+func (r *Run) make(ctx context.Context, started seam.RunStarted, beside kept) (*Lease, error) {
 	if err := os.Mkdir(r.path(), dirMode); err != nil {
 		return nil, err
 	}
@@ -85,7 +93,7 @@ func (r *Run) make(ctx context.Context, started seam.RunStarted, facts Facts) (*
 	if err != nil {
 		return nil, err
 	}
-	if err := r.writeStart(ctx, started, facts); err != nil {
+	if err := r.writeStart(ctx, started, beside); err != nil {
 		return nil, errors.Join(err, lease.Close())
 	}
 	return lease, nil
@@ -107,15 +115,20 @@ func (r *Run) place() error {
 	return nil
 }
 
-func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, facts Facts) error {
-	b, err := json.Marshal(facts)
+func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, beside kept) error {
+	b, err := json.Marshal(beside.facts)
 	if err != nil {
 		return err
 	}
 	if err := writeFile(r.path(factsFile), b); err != nil {
 		return err
 	}
-	_, err = r.locked(ctx, os.O_CREATE, func(t *tx) error {
+	if beside.input != nil {
+		if err := writeFile(r.path(inputFile), beside.input); err != nil {
+			return err
+		}
+	}
+	_, err = r.lockedWith(ctx, os.O_CREATE, func(t *tx) error {
 		_, err := t.record(started, r.store.now())
 		return err
 	})
@@ -123,7 +136,7 @@ func (r *Run) writeStart(ctx context.Context, started seam.RunStarted, facts Fac
 }
 
 // sweep is every kept run as it stands, the runs whose process has gone
-// closed as failed. It deletes the plan files of every ended run, the
+// without closing them closed. It deletes the plan files of every ended run, the
 // records past keeping, never a live one's (10.3.3, 10.3.4), and the folders
 // of starts that died before their run was made. A run it can't tidy, it
 // keeps as it stands, for the next sweep, and one deleted by hand as it's

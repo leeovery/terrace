@@ -22,7 +22,6 @@ func TestMain(m *testing.M) { testguard.Main(m) }
 // has the guard, or no tests, fails the test until it's deleted.
 var unguarded = []string{
 	"internal/account",
-	"internal/cli",
 	"internal/config",
 	"internal/errkind",
 	"internal/git",

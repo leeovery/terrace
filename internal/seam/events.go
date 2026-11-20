@@ -28,6 +28,10 @@ type RunStarted struct {
 	Region string `json:"region,omitempty"`
 	// Count is how many units the run plans or applies.
 	Count int `json:"count"`
+	// OfferRefused is why a plan's offer can't be taken, nil where it can,
+	// and for an apply or a destroy: the apply of the same units that its
+	// tiers would refuse (4.7.3).
+	OfferRefused *OfferRefused `json:"offer_refused,omitempty"`
 	// Host is the machine the run's process runs on, which the record fills
 	// in: only there can its liveness be told (4.6.6).
 	Host Host `json:"host"`
@@ -262,8 +266,10 @@ type RoundFinished struct {
 // RunFinished is a run's close (4.9). The run's process writes it; where
 // the process stopped without closing the run, the record writes it as the
 // next terrace command reads the run (4.6.6), with its end, rounds,
-// duration and StoppedWhile alone: no results, totals, unchanged or
-// excluded units, and no next steps.
+// duration, StoppedWhile and its end's next steps alone: no results,
+// totals, unchanged or excluded units. A run that was live then ends
+// failed; one an answer, an expiry or a cancel had ended as it asked ends
+// as it did, its duration to then.
 type RunFinished struct {
 	// End is how it ended: done, failed, cancelled, rejected or expired.
 	End State `json:"end"`

@@ -60,13 +60,17 @@ type Error struct {
 	class  error
 }
 
-// Error names the call, the folder it ran in, and what git said.
+// Error names the call, the folder it ran in, and what git said, then
+// each error joined in the run's error, a line apiece, but the runner's
+// exit where git exited by itself, which its words explain: a signal's
+// end is kept. Where git said nothing, the run's error is given whole.
 func (e *Error) Error() string {
+	call := fmt.Sprintf("git %s in %s: ", strings.Join(e.Args, " "), e.Dir)
 	said := strings.TrimSpace(e.Stderr)
 	if said == "" {
-		said = e.Err.Error()
+		return call + e.Err.Error()
 	}
-	return fmt.Sprintf("git %s in %s: %s", strings.Join(e.Args, " "), e.Dir, said)
+	return call + strings.Join(append([]string{said}, runner.BesideExit(e.Err)...), "\n")
 }
 
 // Unwrap gives the class git's stderr was read as, where there is one, and

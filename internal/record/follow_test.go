@@ -153,7 +153,7 @@ func TestFollowPassesOverATornLineAndReadsOn(t *testing.T) {
 // sees the run closed as failed once it's gone.
 func TestAFollowerSeesARunClosedOnceItsProcessGoes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,11 +172,39 @@ func TestAFollowerSeesARunClosedOnceItsProcessGoes(t *testing.T) {
 	})
 }
 
+// 4.6.6: a follower of a run an answer ended checks its process is still
+// there, and sees the run closed as it ended once it's gone without closing
+// it.
+func TestAFollowerSeesARunEndedByAnAnswerClosedOnceItsProcessGoes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		appendAll(t, run, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
+		if _, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+		f := follow(t, run)
+		defer f.stop()
+		synctest.Wait()
+
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Sleep(2 * time.Second)
+
+		if got := f.seen(); !slices.Equal(got[max(len(got)-2, 0):], []seam.Type{caughtUp, seam.TypeRunFinished}) {
+			t.Errorf("Follow() of a rejected run whose process went gave %v, want its close after it caught up", got)
+		}
+	})
+}
+
 // A follower that closes a dead run goes on where the close took but what
 // followed it failed: the close is the run's, and the follower sees it.
 func TestAFollowerGoesOnPastADeadRunsCloseWhoseAftermathFailed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,7 +247,7 @@ func TestFollowPassesOverALaterTerracesProgress(t *testing.T) {
 // as alive, and goes on following.
 func TestAFollowerGoesOnPastALeaseItCantProbe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -244,7 +272,7 @@ func TestAFollowerGoesOnPastALeaseItCantProbe(t *testing.T) {
 // A follower of a run deleted by hand ends, saying the run has gone.
 func TestAFollowerEndsWhenItsRunIsDeleted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{})
+		run, lease, err := openStore(t, newClock()).Start(t.Context(), apply(api), record.Facts{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

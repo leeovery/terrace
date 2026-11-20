@@ -120,7 +120,7 @@ func TestRealGitWorktreeSeesTheRunsOfAnother(t *testing.T) {
 	if err != nil || len(runs) != 1 || runs[0].Code != waiting.Code() {
 		t.Errorf("List() from the second worktree = %v, %v, want %s", runs, err, waiting.Code())
 	}
-	_, _, err = second.Start(t.Context(), apply(database), record.Facts{})
+	_, _, err = second.Start(t.Context(), apply(database), record.Facts{}, nil)
 
 	overlap, ok := errors.AsType[*record.OverlapError](err)
 	if !ok || overlap.Run.Code != waiting.Code() {

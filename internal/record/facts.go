@@ -77,6 +77,25 @@ func (r *Run) AddPhase(p PhaseFacts) error {
 	return nil
 }
 
+// Input is what the run's process runs with, as Start was given it. Where
+// none is kept, its error wraps ErrNotKept, and where the state folder
+// fails, it's a *StateError.
+func (r *Run) Input() ([]byte, error) {
+	b, err := os.ReadFile(r.path(inputFile))
+	if err != nil {
+		return nil, stateFailed(fmt.Errorf("input of run %s: %w", r.code, notKept(err)))
+	}
+	return b, nil
+}
+
+// StderrFile opens the file the run's process writes its stderr to, to
+// append to, so a process that dies leaves its words in the run's folder.
+// Where the state folder fails, its error is a *StateError.
+func (r *Run) StderrFile() (*os.File, error) {
+	f, err := openFile(r.path(stderrFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE)
+	return f, stateFailed(err)
+}
+
 // LogFile opens the run's raw log to append to, to hand to the tools as their
 // output: it keeps their bytes as written (10.2.4). Where the state folder
 // fails, its error is a *StateError.
