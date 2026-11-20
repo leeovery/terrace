@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/leeovery/terrace/internal/errkind"
 )
 
 // Setup is what terrace setup writes into the repo at Root (9.4): the
@@ -42,10 +44,11 @@ type Changes struct {
 	settings, skill file
 }
 
-// file is a file setup writes: its path, and what it writes there.
+// file is a file setup writes: its path, what it writes there, and what
+// the file held when setup read it, nil where there was none.
 type file struct {
-	path string
-	data []byte
+	path       string
+	data, read []byte
 }
 
 // None reports whether the setup changes nothing, as a second run doesn't
@@ -65,69 +68,110 @@ func (s Setup) Changes() (Changes, error) {
 	if err != nil {
 		return Changes{}, err
 	}
-	c := Changes{Missing: missing, settings: file{path: settingsPath}, skill: file{path: filepath.Join(s.Root, filepath.FromSlash(SkillFile)), data: s.Skill}}
+	c := Changes{Missing: missing, settings: file{path: settingsPath, read: doc}}
 	if len(missing) > 0 {
 		if c.settings.data, err = merged(doc, missing); err != nil {
 			return Changes{}, &SettingsError{Path: settingsPath, Err: err}
 		}
 	}
-	c.Skill, err = skillChange(c.skill)
-	if err != nil {
+	c.skill = file{path: filepath.Join(s.Root, filepath.FromSlash(SkillFile)), data: s.Skill}
+	if c.skill.read, err = readFile(c.skill.path); err != nil {
 		return Changes{}, err
 	}
+	c.Skill = skillChange(c.skill)
 	return c, nil
 }
 
-// skillChange is what writing f does to the file there.
-func skillChange(f file) (SkillChange, error) {
-	b, err := os.ReadFile(f.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return SkillNew, nil
-	case err != nil:
-		return "", fmt.Errorf("read %w", err)
-	case bytes.Equal(b, f.data):
-		return SkillKept, nil
+// readFile is the file at path, nil where there's none.
+func readFile(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	return SkillUpdated, nil
+	if err != nil {
+		return nil, fmt.Errorf("read %w", err)
+	}
+	return b, nil
 }
 
-// Write makes the changes: each file whole, through a file beside it
-// renamed over it, so a write cut short leaves the file as it was.
+// skillChange is what writing f does to the file there.
+func skillChange(f file) SkillChange {
+	switch {
+	case f.read == nil:
+		return SkillNew
+	case bytes.Equal(f.read, f.data):
+		return SkillKept
+	}
+	return SkillUpdated
+}
+
+// ChangedError refuses a setup's write where a file it would write changed
+// after setup read it, as while the person was asked: nothing is written.
+// Path is the file.
+type ChangedError struct {
+	Path string
+}
+
+func (e *ChangedError) Error() string { return e.Path + " changed after terrace setup read it" }
+
+// Kind is errkind.KindConfig.
+func (e *ChangedError) Kind() errkind.Kind { return errkind.KindConfig }
+
+// Write makes the changes: each file whole, through a file beside the one
+// it replaces, a link's target where it's a link, renamed over it, so a
+// write cut short leaves the file as it was. A file that changed since
+// Changes read it is a *ChangedError, and nothing is written.
 func (c Changes) Write() error {
+	var files []file
 	if len(c.Missing) > 0 {
-		if err := c.settings.write(); err != nil {
-			return err
-		}
+		files = append(files, c.settings)
 	}
 	if c.Skill != SkillKept {
-		return c.skill.write()
+		files = append(files, c.skill)
+	}
+	for _, f := range files {
+		now, err := readFile(f.path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(now, f.read) || (now == nil) != (f.read == nil) {
+			return &ChangedError{Path: f.path}
+		}
+	}
+	for _, f := range files {
+		if err := f.write(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 // write writes f whole, keeping the mode of a file it replaces.
 func (f file) write() error {
-	dir := filepath.Dir(f.path)
+	path := f.path
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("make %w", err)
 	}
 	mode := fs.FileMode(0o644)
-	if info, err := os.Stat(f.path); err == nil {
+	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(f.path)+".*")
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
 	if err != nil {
-		return fmt.Errorf("write %s: %w", f.path, err)
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }() // gone once renamed; else a leftover
 	_, err = tmp.Write(f.data)
-	err = errors.Join(err, tmp.Chmod(mode), tmp.Close())
+	err = errors.Join(err, tmp.Chmod(mode), tmp.Sync(), tmp.Close())
 	if err == nil {
-		err = os.Rename(tmp.Name(), f.path)
+		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
-		return fmt.Errorf("write %s: %w", f.path, err)
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }

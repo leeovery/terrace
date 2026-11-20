@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -140,13 +142,47 @@ func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 
 	want := "terrace: " + w.root + "/.claude/settings.json lacks what stops the agent approving its own runs, " +
 		"the ask rule Bash(terrace approve *); the ask rule Edit(/terrace.hcl); the ask rule Edit(/.claude/settings.json); " +
-		"the hook PreToolUse on Bash: terrace hook || exit 2, so approve with no terminal is refused: terrace setup adds them\n" +
+		"the ask rule Edit(/.claude/settings.local.json); " +
+		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, so approve with no terminal is refused: terrace setup adds them\n" +
 		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace setup\n"
 	if code != 3 || stdout != "" || stderr != want {
 		t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
 	}
 	if st := stateOf(t, run); st.State != seam.StateWaiting {
 		t.Errorf("the run after approve = %s, want still waiting", st.State)
+	}
+}
+
+// 5.4.5: with no terminal, approve refuses in a repo whose settings, or
+// the person's own, undo the hook, and approves nothing.
+func TestApproveRefusesARepoWhoseSettingsUndoTheHook(t *testing.T) {
+	tests := []struct {
+		name, local, want string
+	}{
+		{"every hook off", `{"disableAllHooks": true}`,
+			"settings.local.json sets disableAllHooks, which turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+		{"a timeout on terrace's hook", `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`,
+			"settings.local.json gives terrace's hook a timeout at /hooks/PreToolUse/0/hooks/0/timeout, past which Claude Code runs the command unchecked, so approve with no terminal is refused: remove it\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.setUp()
+			if err := os.WriteFile(filepath.Join(w.root, ".claude", "settings.local.json"), []byte(tt.local), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			run := w.waiting(seam.NeedClick)
+
+			code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+			want := "terrace: " + filepath.Join(w.root, ".claude") + "/" + tt.want
+			if code != 3 || stdout != "" || stderr != want {
+				t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
+			}
+			if st := stateOf(t, run); st.State != seam.StateWaiting {
+				t.Errorf("the run after approve = %s, want still waiting", st.State)
+			}
+		})
 	}
 }
 

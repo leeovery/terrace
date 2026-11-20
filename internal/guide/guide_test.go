@@ -31,6 +31,22 @@ func TestTheGuideSaysHowToRunTerrace(t *testing.T) {
 		{"housekeeping goes to Terragrunt (9.1.9)", "Housekeeping (`init`, `fmt`, caches) goes to Terragrunt directly"},
 		{"imports, moves and removals go through blocks (9.1.9)", "Imports, moves and removals go through OpenTofu's `import`, `moved` and `removed` blocks"},
 		{"the state reads stay allowed (9.1.9)", "`state list`, `state show` and `state pull`"},
+		{"refresh and test are refused (5.6.3)", "`refresh`, `test`"},
+		{"init moving state is refused (5.6.3)", "`init -migrate-state` and `init -force-copy`"},
+		{"workspace delete is refused (5.6.3)", "`workspace delete`"},
+		{"Terragrunt's backend writes are refused (5.6.3)", "Terragrunt's `backend delete`, `backend migrate` and `backend bootstrap`"},
+		{"help reads (5.6.3)", "any command's `-help`"},
+		{"no apply through an alias, script or make target", "Never apply, destroy or write state through an alias, a script or a make target"},
+		{"tool commands with literal words", "write tool commands with literal words"},
+		{"a Yes leaves the run applying or destroying, by verb", "says the run is `applying`, or `destroying` for a destroy, and exits 0"},
+		{"a Yes on a deletion waits for the sign-in", "waits for the delete sign-in, and `approve` exits 4"},
+		{"a late Yes plans again", "terrace plans again as a new run, `approve` names its code and exits 5"},
+		{"a question gone is approved again", "`approve` exits 1 and says what the run is doing; where it asks again, approve again"},
+		{"an approve with no question, or no setup", "`approve` exits 2 where it names no question"},
+		{"setup gets past a repo not set up", "and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or undo it: hand the user `terrace setup`"},
+		{"the error shape is --json's", "With `--json`, every refusal and error is one object, `error`"},
+		{"approve and note print plain stderr", "`approve` and `note` take no `--json`, and print a refusal on stderr as plain words"},
+		{"an unknown result's why", "`killed` where terrace killed Terragrunt at the end of its grace"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

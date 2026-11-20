@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,8 +58,13 @@ type world struct {
 	// root is the repo's root as the commands find it, the world's own
 	// root unless a test gives it a folder on disk.
 	root string
-	// stdin is what the commands read from stdin.
+	// gitTop is the top of the git work tree the repo is in, empty for
+	// none.
+	gitTop string
+	// stdin is what the commands read from stdin, and in, where set, what
+	// they read in its place.
 	stdin string
+	in    io.Reader
 	// cloud holds the AWS config's profiles.
 	cloud *cloudtest.Fake
 	// terminated is Deps.Terminated; nil, none.
@@ -90,7 +96,7 @@ func (w *world) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 
 // Locate is the world's repo, from cwd.
 func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
-	return runs.Repo{Root: w.root, Cwd: cwd}, nil
+	return runs.Repo{Root: w.root, Cwd: cwd, GitTop: w.gitTop}, nil
 }
 
 func (w *world) deps() cli.Deps {
@@ -113,7 +119,11 @@ func (w *world) terrace(args ...string) (code int, stdout, stderr string) {
 	w.t.Helper()
 	var out, errOut bytes.Buffer
 	root := cli.NewRootCommand(w.deps())
-	root.SetIn(strings.NewReader(w.stdin))
+	var in io.Reader = strings.NewReader(w.stdin)
+	if w.in != nil {
+		in = w.in
+	}
+	root.SetIn(in)
 	root.SetOut(&out)
 	root.SetErr(&errOut)
 	code = cli.Execute(w.t.Context(), root, args, cli.Shower{Stderr: &errOut, Zone: zone, Profiles: w.cloud})

@@ -780,7 +780,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.4.4 terrace knows no names: what it tells the agent calls the person "the user", the agent's own word for them. [decision 39]
 
-5.4.5 With no terminal, `approve` refuses in a repo whose `.claude/settings.json` lacks terrace's ask rule and hook, naming `terrace setup`, since without them nothing stops the agent approving. [Claude's proposal]
+5.4.5 With no terminal, `approve` refuses in a repo whose `.claude/settings.json` lacks terrace's ask rules and hook, naming `terrace setup`, since without them nothing stops the agent approving. It refuses too where that file or `.claude/settings.local.json` sets `disableAllHooks`, or gives terrace's hook entry a `timeout`, past which Claude Code runs the command unchecked. The hook entry it takes is matched on `Bash|Monitor`. [decision 62; Claude's call]
 
 5.4.6 `approve` on a run that's neither waiting for the click nor holding a plan's offer approves nothing. On an expired run it starts a new run that plans and asks again (4.4.6). On any other run it starts nothing, and says what the run is doing, or how and when it ended. [decision 20; Claude's proposal]
 
@@ -818,7 +818,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.6.2 It refuses raw `terragrunt`, `tofu` and `terraform` applies, destroys and state commands. [decision 20]
 
-5.6.3 The commands it refuses, under `terragrunt` in any form (`run --all` included), `tofu` or `terraform`: `apply`, `destroy`, `apply -destroy`, `import`, `taint`, `untaint`, `force-unlock`, and `state rm`, `state mv`, `state push` and `state replace-provider`. Reads stay allowed: `plan`, `show`, `output`, `validate`, `state list`, `state show` and `state pull`, as do `init` and `fmt`. [Claude's proposal]
+5.6.3 The commands it refuses, under `terragrunt` in any form (`run --all` included), `tofu` or `terraform`: `apply`, `destroy`, `apply -destroy`, `import`, `taint`, `untaint`, `force-unlock`, `refresh`, `test`, `init` with `-migrate-state` or `-force-copy`, `workspace delete`, and `state rm`, `state mv`, `state push` and `state replace-provider`; and Terragrunt's `backend delete`, `backend migrate` and `backend bootstrap`, and its older `apply-all` and `destroy-all`. Reads stay allowed: `plan`, `show`, `output`, `validate`, `state list`, `state show` and `state pull`, as do `init` and `fmt`, and any command with `-help` or `--help`. The refusals say what to run instead, as 5.6.9 does. [decision 62; Claude's call]
 
 5.6.4 It refuses `terrace approve` in forms the ask rule doesn't match, such as `sh -c`, `mise exec` and full paths. [decision 20]
 
@@ -828,7 +828,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.6.7 For `terrace approve` on a code whose run is neither waiting for the click nor holding a plan's offer, the hook refuses, saying what the run is doing or how it ended, as 5.4.6 does, so the person isn't asked about nothing. [Claude's proposal]
 
-5.6.8 For a shell command that writes `terrace.hcl` or the repo's `.claude/settings.json` (a redirect into it, `sed -i`, `tee`, `cp`, `mv`, `rm`, or git restoring it), the hook answers "ask", naming the file. [decision 21; Claude's proposal]
+5.6.8 For a shell command that writes `terrace.hcl`, the repo's `.claude/settings.json` or its `.claude/settings.local.json` (a redirect into it, `sed -i`, `tee`, `cp` or `mv` onto it, `rm`, or git restoring it), or that removes or moves `.claude/` itself, the hook answers "ask", naming the file. A command that only names one asks nothing. [decision 21; decision 62; Claude's call]
 
 5.6.9 A refusal tells the agent what to run instead: the terrace command for an apply or destroy, or `terrace approve <code>` alone. [Claude's proposal]
 
@@ -1206,9 +1206,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 9.4 Setting up a repo
 
-9.4.1 A setup command writes into the repo's `.claude/settings.json` the ask rule on `terrace approve`, the PreToolUse hook, and an ask rule on edits to `terrace.hcl`, so the agent can't loosen a tier without the person's click. [decision 21]
+9.4.1 A setup command writes into the repo's `.claude/settings.json` the ask rule on `terrace approve`, the PreToolUse hook, matched on `Bash|Monitor` since Claude Code's Monitor runs shell commands too, and an ask rule on edits to `terrace.hcl`, so the agent can't loosen a tier without the person's click. [decision 21; decision 62; Claude's call]
 
-9.4.2 It also writes an ask rule on edits to `.claude/settings.json` itself, so the agent can't remove the others without the click. [Claude's proposal]
+9.4.2 It also writes ask rules on edits to `.claude/settings.json` itself and to `.claude/settings.local.json`, so the agent can't remove the others, or undo the hook, without the click. [decision 62; Claude's call]
 
 9.4.3 It merges into the file: it adds what's missing and changes nothing else, and running it again changes nothing. In a terminal, it shows what it'll add and asks first. [Claude's proposal]
 

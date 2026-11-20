@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json/v2"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,12 +21,19 @@ type hookOutput struct {
 }
 
 // toolCall is the tool call Claude Code sends the hook for the shell's
-// command line, from the world's repo, with every field it sends.
+// command line, from the world's folder, with every field it sends.
 func (w *world) toolCall(command string) string {
 	w.t.Helper()
+	return w.callOf("Bash", command)
+}
+
+// callOf is the tool call Claude Code sends the hook for the command
+// line of tool, a tool that runs one.
+func (w *world) callOf(tool, command string) string {
+	w.t.Helper()
 	b, err := json.Marshal(map[string]any{
-		"session_id": "4f1c2a9e", "transcript_path": "/tmp/transcript.jsonl", "cwd": w.root,
-		"permission_mode": "auto", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_01",
+		"session_id": "4f1c2a9e", "transcript_path": "/tmp/transcript.jsonl", "cwd": w.cwd,
+		"permission_mode": "auto", "hook_event_name": "PreToolUse", "tool_name": tool, "tool_use_id": "toolu_01",
 		"tool_input": map[string]any{"command": command, "description": "Ask the user to approve the run"},
 	})
 	if err != nil {
@@ -93,6 +101,22 @@ func TestHookAsksAboutAnApproveWithTheRunsOneLineSummary(t *testing.T) {
 				t.Errorf("the hook's decision = %+v; want an ask, %q, on %v", got, tt.wantReason, wantInput)
 			}
 		})
+	}
+}
+
+// 2.1.3: the one-line summary names the run's target from the repo's
+// root, wherever the session runs.
+func TestHookNamesTheTargetFromTheRoot(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	w.waiting(seam.NeedClick)
+	w.cwd = filepath.Join(w.root, "acme-prod")
+
+	got := w.hook(w.toolCall("terrace approve k7f2"))
+
+	const want = "terrace k7f2: apply acme-prod/production (tier production) · ~4 · then the apply"
+	if got == nil || got.Decision.Reason != want {
+		t.Errorf("the hook's decision = %+v; want an ask, %q", got, want)
 	}
 }
 
@@ -200,9 +224,17 @@ func TestHookRefusesSayingWhatToRunInstead(t *testing.T) {
 			"terrace refuses raw `tofu apply`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies. " +
 				"terrace refuses raw `tofu taint`, which writes state: ask the user to run it in their own terminal."},
 		{"a script piped to a shell", "echo 'tofu apply' | sh",
-			"terrace's hook can't read this command line, so it refuses it: sh reads its script from a pipe. Write it as plain commands."},
+			"terrace's hook can't read this command line, so it refuses it: sh reads its script from a pipe. Write it as plain commands, with the tool's words literal."},
 		{"a line that doesn't parse", "echo 'unterminated",
-			"terrace's hook can't read this command line, so it refuses it: it doesn't parse as a shell's: 1:6: reached EOF without closing quote `'`. Write it as plain commands."},
+			"terrace's hook can't read this command line, so it refuses it: it doesn't parse as a shell's: 1:6: reached EOF without closing quote `'`. Write it as plain commands, with the tool's words literal."},
+		{"a refresh", "tofu refresh",
+			"terrace refuses raw `tofu refresh`, which writes state: `terrace plan <target> --json` shows the drift, and `terrace apply <target> --json` takes it in."},
+		{"a test", "tofu test",
+			"terrace refuses raw `tofu test`, which applies real resources: ask the user to run it in their own terminal."},
+		{"a workspace delete", "tofu workspace delete acme-staging",
+			"terrace refuses raw `tofu workspace delete`, which writes state: ask the user to run it in their own terminal."},
+		{"a glob qualifier", "ls *(e:'tofu apply':)",
+			"terrace's hook can't read this command line, so it refuses it: the word *(e:'tofu apply':) holds an extended glob, which zsh reads as a glob qualifier that may run a command. Write it as plain commands, with the tool's words literal."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -214,6 +246,19 @@ func TestHookRefusesSayingWhatToRunInstead(t *testing.T) {
 				t.Errorf("the hook's decision on %q = %+v; want a deny, %q", tt.command, got, tt.wantReason)
 			}
 		})
+	}
+}
+
+// Claude Code's Monitor runs shell commands too: the hook reads them as
+// the shell's.
+func TestHookReadsMonitorsCommands(t *testing.T) {
+	w := newWorld(t)
+
+	got := w.hook(w.callOf("Monitor", "tail -f plan.log; tofu apply"))
+
+	const want = "terrace refuses raw `tofu apply`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."
+	if got == nil || got.Decision.Permission != "deny" || got.Decision.Reason != want {
+		t.Errorf("the hook's decision = %+v; want a deny, %q", got, want)
 	}
 }
 
@@ -258,6 +303,7 @@ func TestHookDeniesAToolCallItCantRead(t *testing.T) {
 		{"not JSON", "terrace approve k7f2"},
 		{"no command", `{"tool_name": "Bash", "tool_input": {}}`},
 		{"a command that isn't text", `{"tool_name": "Bash", "tool_input": {"command": ["tofu", "apply"]}}`},
+		{"Monitor's with no command", `{"tool_name": "Monitor", "tool_input": {"description": "watch the plan"}}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/claudecode"
@@ -26,7 +27,8 @@ const addsEverything = ".claude/settings.json\n" +
 	"  ask rule  Bash(terrace approve *)\n" +
 	"  ask rule  Edit(/terrace.hcl)\n" +
 	"  ask rule  Edit(/.claude/settings.json)\n" +
-	"  hook      PreToolUse on Bash: terrace hook || exit 2\n" +
+	"  ask rule  Edit(/.claude/settings.local.json)\n" +
+	"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2\n" +
 	".claude/skills/terrace/SKILL.md\n" +
 	"  the agent's guide, as a skill\n"
 
@@ -100,9 +102,65 @@ func TestSetupNamesItsFilesFromTheFolderItRunsIn(t *testing.T) {
 		"  ask rule  Bash(terrace approve *)\n" +
 		"  ask rule  Edit(/terrace.hcl)\n" +
 		"  ask rule  Edit(/.claude/settings.json)\n" +
-		"  hook      PreToolUse on Bash: terrace hook || exit 2\n" +
+		"  ask rule  Edit(/.claude/settings.local.json)\n" +
+		"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2\n" +
 		"../.claude/skills/terrace/SKILL.md\n" +
 		"  the agent's guide, as a skill\n"
+	if stdout != want {
+		t.Errorf("terrace setup = %q, want %q", stdout, want)
+	}
+}
+
+// 9.4.3: in a terminal, a file that changed while setup asked is
+// refused, and nothing is written.
+func TestSetupRefusesSettingsChangedWhileItAsked(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	w.terminals = cli.Terminals{Stdin: true, Stdout: true}
+	settings := filepath.Join(w.root, ".claude", "settings.json")
+	w.in = answering{answer: "y\n", before: func() {
+		if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settings, []byte(`{"permissions": {"allow": ["Bash(ls)"]}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}}
+
+	code, _, stderr := w.terrace("setup")
+
+	want := "terrace: " + settings + " changed while terrace setup asked, so nothing is written: run terrace setup again\n"
+	if code != 3 || stderr != want {
+		t.Errorf("terrace setup = %d, %q; want 3 and %q", code, stderr, want)
+	}
+	if got, err := os.ReadFile(settings); err != nil || string(got) != `{"permissions": {"allow": ["Bash(ls)"]}}` {
+		t.Errorf("the settings after setup = %q, %v; want them as changed", got, err)
+	}
+}
+
+// answering is a person's answer on stdin, given once before has run, as
+// while they're asked.
+type answering struct {
+	answer string
+	before func()
+}
+
+func (a answering) Read(p []byte) (int, error) {
+	a.before()
+	return strings.NewReader(a.answer).Read(p)
+}
+
+// Claude Code reads the settings of the folder its session starts in, so
+// setup says where the repo's root isn't the top of its git work tree.
+func TestSetupSaysWhereTheRootIsntTheGitTop(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	w.gitTop = filepath.Dir(w.root)
+
+	_, stdout, _ := w.terrace("setup")
+
+	want := "terrace's root, " + w.root + ", isn't the top of its git work tree, " + w.gitTop + ": a Claude Code session started at " + w.gitTop +
+		" won't read the settings setup writes here, so start Claude Code at " + w.root + "\nterrace setup wrote:\n" + addsEverything
 	if stdout != want {
 		t.Errorf("terrace setup = %q, want %q", stdout, want)
 	}

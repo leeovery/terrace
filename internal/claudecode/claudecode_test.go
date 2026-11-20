@@ -2,10 +2,12 @@ package claudecode_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/claudecode"
@@ -18,7 +20,9 @@ var (
 	askApprove  = claudecode.Item{Kind: claudecode.KindAsk, Value: "Bash(terrace approve *)"}
 	askConfig   = claudecode.Item{Kind: claudecode.KindAsk, Value: "Edit(/terrace.hcl)"}
 	askSettings = claudecode.Item{Kind: claudecode.KindAsk, Value: "Edit(/.claude/settings.json)"}
+	askLocal    = claudecode.Item{Kind: claudecode.KindAsk, Value: "Edit(/.claude/settings.local.json)"}
 	theHook     = claudecode.Item{Kind: claudecode.KindHook, Value: "terrace hook || exit 2"}
+	everything  = []claudecode.Item{askApprove, askConfig, askSettings, askLocal, theHook}
 )
 
 // setUp is settings holding every item, beside rules and hooks of the
@@ -26,15 +30,18 @@ var (
 const setUp = `{
   "permissions": {
     "allow": ["Bash(git status)"],
-    "ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)"]
+    "ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)", "Edit(/.claude/settings.local.json)"]
   },
   "hooks": {
     "PreToolUse": [
-      {"matcher": "Bash", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}
+      {"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}
     ]
   }
 }
 `
+
+// asks holds every ask rule, as settings JSON's permissions.
+const asks = `"permissions": {"ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)", "Edit(/.claude/settings.local.json)"]}`
 
 // repoWith is a repo whose settings file holds settings, none where it's
 // empty.
@@ -73,13 +80,15 @@ func TestCheckNamesWhatTheSettingsLack(t *testing.T) {
 		settings string
 		want     []claudecode.Item
 	}{
-		{"lacks everything with no settings file", "", []claudecode.Item{askApprove, askConfig, askSettings, theHook}},
-		{"lacks everything in an empty file", "\n", []claudecode.Item{askApprove, askConfig, askSettings, theHook}},
-		{"lacks everything in settings of other rules", `{"permissions": {"allow": ["Bash(ls)"]}}`, []claudecode.Item{askApprove, askConfig, askSettings, theHook}},
-		{"lacks the hook alone", `{"permissions": {"ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)"]}}`, []claudecode.Item{theHook}},
-		{"lacks the hook matched on another tool", `{"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}]}}`, []claudecode.Item{askApprove, askConfig, askSettings, theHook}},
-		{"lacks the hook that would run unblocked", `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "terrace hook"}]}]}}`, []claudecode.Item{askApprove, askConfig, askSettings, theHook}},
-		{"lacks an ask rule written otherwise", `{"permissions": {"ask": ["Bash(terrace approve:*)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}]}}`, []claudecode.Item{askApprove}},
+		{"lacks everything with no settings file", "", everything},
+		{"lacks everything in an empty file", "\n", everything},
+		{"lacks everything in settings of other rules", `{"permissions": {"allow": ["Bash(ls)"]}}`, everything},
+		{"lacks the hook alone", "{" + asks + "}", []claudecode.Item{theHook}},
+		{"lacks the ask rule on the person's own settings", `{"permissions": {"ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}]}}`, []claudecode.Item{askLocal}},
+		{"lacks the hook matched on another tool", "{" + asks + `, "hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}]}}`, []claudecode.Item{theHook}},
+		{"lacks the hook matched on Bash alone, which leaves Monitor unread", "{" + asks + `, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}]}}`, []claudecode.Item{theHook}},
+		{"lacks the hook that would run unblocked", "{" + asks + `, "hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook"}]}]}}`, []claudecode.Item{theHook}},
+		{"lacks an ask rule written otherwise", `{"permissions": {"ask": ["Bash(terrace approve:*)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)", "Edit(/.claude/settings.local.json)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}]}}`, []claudecode.Item{askApprove}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,6 +106,47 @@ func TestCheckNamesWhatTheSettingsLack(t *testing.T) {
 
 func TestCheckPassesSettingsThatHoldEverything(t *testing.T) {
 	if err := claudecode.Check(repoWith(t, setUp)); err != nil {
+		t.Errorf("Check() = %v, want nil", err)
+	}
+}
+
+// 5.4.5: the check refuses settings, the repo's or the person's own, that
+// undo the hook: every hook off, or a timeout on terrace's.
+func TestCheckRefusesSettingsThatUndoTheHook(t *testing.T) {
+	timed := `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`
+	tests := []struct {
+		name, settings, local string
+		wantFile, wantAt      string
+		wantBy                claudecode.Undoing
+	}{
+		{"refuses every hook off", `{"disableAllHooks": true, ` + setUp[1:], "", "settings.json", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
+		{"refuses every hook off in the person's own settings", setUp, `{"disableAllHooks": true}`, "settings.local.json", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
+		{"refuses a timeout on terrace's hook", timed, "", "settings.json", "/hooks/PreToolUse/0/hooks/0/timeout", claudecode.UndoingTimeout},
+		{"refuses a timeout on terrace's hook in the person's own settings", setUp, timed, "settings.local.json", "/hooks/PreToolUse/0/hooks/0/timeout", claudecode.UndoingTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := repoWith(t, tt.settings)
+			if tt.local != "" {
+				writeFile(t, filepath.Join(root, ".claude", "settings.local.json"), tt.local)
+			}
+
+			err := claudecode.Check(root)
+
+			e, ok := errors.AsType[*claudecode.UndoneError](err)
+			want := claudecode.UndoneError{Path: filepath.Join(root, ".claude", tt.wantFile), At: tt.wantAt, By: tt.wantBy}
+			if !ok || *e != want {
+				t.Errorf("Check() = %v, want %+v", err, want)
+			}
+		})
+	}
+}
+
+func TestCheckPassesSettingsThatLeaveTheHookOn(t *testing.T) {
+	root := repoWith(t, setUp)
+	writeFile(t, filepath.Join(root, ".claude", "settings.local.json"), `{"disableAllHooks": false, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint", "timeout": 5}]}]}}`)
+
+	if err := claudecode.Check(root); err != nil {
 		t.Errorf("Check() = %v, want nil", err)
 	}
 }
@@ -150,7 +200,8 @@ func TestSetupMergesThenChangesNothing(t *testing.T) {
       "Bash(rm *)",
       "Bash(terrace approve *)",
       "Edit(/terrace.hcl)",
-      "Edit(/.claude/settings.json)"
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)"
     ],
     "deny": []
   },
@@ -166,7 +217,7 @@ func TestSetupMergesThenChangesNothing(t *testing.T) {
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
@@ -184,7 +235,7 @@ func TestSetupMergesThenChangesNothing(t *testing.T) {
 	if got := readFile(t, filepath.Join(root, ".claude", "settings.json")); got != want {
 		t.Errorf("the settings once set up =\n%s\nwant\n%s", got, want)
 	}
-	if want := []claudecode.Item{askApprove, askConfig, askSettings, theHook}; !reflect.DeepEqual(first.Missing, want) || first.Skill != claudecode.SkillNew {
+	if want := everything; !reflect.DeepEqual(first.Missing, want) || first.Skill != claudecode.SkillNew {
 		t.Errorf("the first setup's changes = %v, skill %s; want %v and the skill new", first.Missing, first.Skill, want)
 	}
 	if err != nil || !second.None() {
@@ -220,8 +271,102 @@ func TestSetupAddsOnlyWhatsMissing(t *testing.T) {
 
 	c, err := claudecode.Setup{Root: root}.Changes()
 
-	if want := []claudecode.Item{askApprove, askSettings, theHook}; err != nil || !reflect.DeepEqual(c.Missing, want) {
+	if want := []claudecode.Item{askApprove, askSettings, askLocal, theHook}; err != nil || !reflect.DeepEqual(c.Missing, want) {
 		t.Errorf("Changes() = %v, %v; want %v", c.Missing, err, want)
+	}
+}
+
+// Setup keeps each name and string as written, escapes included.
+func TestSetupKeepsEscapesAsWritten(t *testing.T) {
+	root := repoWith(t, `{"env": {"A\u0041": "caf\u00e9 \/srv"}}`)
+	c, err := claudecode.Setup{Root: root}.Changes()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.Write(); err != nil {
+		t.Fatal(err)
+	}
+
+	const want = `"A\u0041": "caf\u00e9 \/srv"`
+	if got := readFile(t, filepath.Join(root, ".claude", "settings.json")); !strings.Contains(got, want) {
+		t.Errorf("the settings once set up =\n%s\nwant them to hold %s", got, want)
+	}
+}
+
+// Setup writes a settings file that's a link through it, to its target,
+// and leaves the link a link.
+func TestSetupWritesThroughALink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "shared-settings.json")
+	writeFile(t, target, `{"env": {"A": "1"}}`)
+	link := filepath.Join(root, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	c, err := claudecode.Setup{Root: root}.Changes()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.Write(); err != nil {
+		t.Fatal(err)
+	}
+
+	if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("the settings file once set up = %v, %v; want it still a link", info, err)
+	}
+	if err := claudecode.Check(root); err != nil {
+		t.Errorf("Check() once set up = %v, want nil", err)
+	}
+	if got := readFile(t, target); !strings.Contains(got, `"A": "1"`) {
+		t.Errorf("the link's target once set up =\n%s\nwant what it held kept", got)
+	}
+}
+
+// 9.4.3: a file that changed after setup read it, as while the person was
+// asked, is refused, and nothing is written.
+func TestSetupRefusesAFileChangedSinceItRead(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(t *testing.T, root string)
+		file   string
+	}{
+		{"refuses settings changed", func(t *testing.T, root string) {
+			t.Helper()
+			writeFile(t, filepath.Join(root, ".claude", "settings.json"), `{"permissions": {"allow": ["Bash(ls)"]}}`)
+		}, ".claude/settings.json"},
+		{"refuses settings made", func(t *testing.T, root string) {
+			t.Helper()
+			writeFile(t, filepath.Join(root, ".claude", "settings.json"), "{}")
+		}, ".claude/settings.json"},
+		{"refuses the skill made", func(t *testing.T, root string) {
+			t.Helper()
+			writeFile(t, filepath.Join(root, ".claude", "skills", "terrace", "SKILL.md"), "another guide\n")
+		}, ".claude/skills/terrace/SKILL.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			c, err := claudecode.Setup{Root: root, Skill: []byte("guide\n")}.Changes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.change(t, root)
+
+			err = c.Write()
+
+			e, ok := errors.AsType[*claudecode.ChangedError](err)
+			if !ok || e.Path != filepath.Join(root, filepath.FromSlash(tt.file)) {
+				t.Errorf("Write() = %v, want a *ChangedError of %s", err, tt.file)
+			}
+			if err := claudecode.Check(root); err == nil {
+				t.Error("Check() once refused = nil, want the repo still not set up")
+			}
+		})
 	}
 }
 

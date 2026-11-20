@@ -10,8 +10,8 @@ import (
 // merged is doc, a settings file, with missing added: each ask rule at the
 // end of permissions.ask, and the hook as an entry of its own at the end
 // of hooks.PreToolUse, each made where it's absent. Every other member
-// keeps its place and its value as written; the document is indented
-// afresh.
+// keeps its place, and its name and value as written, escapes included;
+// the document is indented afresh.
 func merged(doc []byte, missing []Item) ([]byte, error) {
 	var asks, hooks []jsontext.Value
 	for _, it := range missing {
@@ -42,7 +42,7 @@ func merged(doc []byte, missing []Item) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if err := out.Indent(jsontext.WithIndent("  ")); err != nil {
+	if err := out.Indent(asWritten, jsontext.WithIndent("  ")); err != nil {
 		return nil, err
 	}
 	return append(out, '\n'), nil
@@ -72,11 +72,17 @@ func within(v jsontext.Value, at string, path []string, items []jsontext.Value) 
 	}
 	if i >= 0 {
 		o[i].value = inner
-	} else {
-		o = append(o, member{name: path[0], value: inner})
+		return o.encode()
 	}
-	return o.encode()
+	name, err := json.Marshal(path[0])
+	if err != nil {
+		return nil, err
+	}
+	return append(o, member{name: path[0], raw: name, value: inner}).encode()
 }
+
+// asWritten has the encoder keep each string's escapes as written.
+var asWritten = jsontext.PreserveRawStrings(true)
 
 // errShape is a value that isn't the object or array its place needs.
 var errShape = errors.New("not the kind of value its place takes")
@@ -89,12 +95,15 @@ func shaped(err error, at string) error {
 	return err
 }
 
-// object is a JSON object's members in order, each value as written.
+// object is a JSON object's members in order, each name and value as
+// written.
 type object []member
 
+// member is a member of an object: its name, and the name and value as
+// written.
 type member struct {
-	name  string
-	value jsontext.Value
+	name       string
+	raw, value jsontext.Value
 }
 
 // readObject reads v as an object, nothing or null as an empty one.
@@ -111,16 +120,20 @@ func readObject(v jsontext.Value) (object, error) {
 	}
 	var o object
 	for dec.PeekKind() != '}' {
-		token, err := dec.ReadToken()
+		raw, err := dec.ReadValue()
 		if err != nil {
 			return nil, err
 		}
-		name := token.String() // the token lasts only until the next read
+		raw = raw.Clone() // a value read lasts only until the next read
+		name, err := jsontext.AppendUnquote(nil, raw)
+		if err != nil {
+			return nil, err
+		}
 		value, err := dec.ReadValue()
 		if err != nil {
 			return nil, err
 		}
-		o = append(o, member{name: name, value: value.Clone()})
+		o = append(o, member{name: string(name), raw: raw, value: value.Clone()})
 	}
 	return o, nil
 }
@@ -137,12 +150,12 @@ func (o object) index(name string) int {
 
 func (o object) encode() (jsontext.Value, error) {
 	var b bytes.Buffer
-	enc := jsontext.NewEncoder(&b)
+	enc := jsontext.NewEncoder(&b, asWritten)
 	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 		return nil, err
 	}
 	for _, m := range o {
-		if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
+		if err := enc.WriteValue(m.raw); err != nil {
 			return nil, err
 		}
 		if err := enc.WriteValue(m.value); err != nil {
@@ -162,7 +175,7 @@ func absent(v jsontext.Value) bool { return len(v) == 0 || string(v) == "null" }
 // appended is v, an array, nothing or null, with items at its end.
 func appended(v jsontext.Value, items []jsontext.Value) (jsontext.Value, error) {
 	var b bytes.Buffer
-	enc := jsontext.NewEncoder(&b)
+	enc := jsontext.NewEncoder(&b, asWritten)
 	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
 		return nil, err
 	}

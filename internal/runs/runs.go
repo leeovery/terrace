@@ -34,6 +34,9 @@ type Repo struct {
 	// Root is the repo's root, and Cwd the folder the command runs in, both
 	// physical.
 	Root, Cwd string
+	// GitTop is the top of the git work tree holding Root, empty where it
+	// isn't in one.
+	GitTop string
 }
 
 // Open opens the run records of the repo cwd is in, refusing a folder in
@@ -73,7 +76,7 @@ func (o Opener) locate(ctx context.Context, cwd string) (Repo, repo.Repo, error)
 	if err != nil {
 		return Repo{}, repo.Repo{}, err
 	}
-	return Repo{Root: r.Root, Cwd: physical}, r, nil
+	return Repo{Root: r.Root, Cwd: physical, GitTop: r.GitTop}, r, nil
 }
 
 // Target is p, a folder from the repo's root, as written from the folder

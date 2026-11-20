@@ -1,14 +1,10 @@
 package hook
 
 import (
-	"path"
-	"slices"
 	"strings"
 
+	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
-
-	"github.com/leeovery/terrace/internal/claudecode"
-	"github.com/leeovery/terrace/internal/repo"
 )
 
 // word is a shell word as the hook reads it.
@@ -17,20 +13,59 @@ type word struct {
 	lit string
 	// ok is whether the word expands to nothing but itself.
 	ok bool
-	// pattern is whether it holds an unquoted glob or brace, which the
-	// shell may expand to other words.
-	pattern bool
+	// glob is whether it holds an unquoted glob, which the shell matches
+	// against the folder's files.
+	glob bool
+	// brace is whether it's one of the words a brace expansion gives.
+	brace bool
 	// subst is whether it holds a command or process substitution.
 	subst bool
+	// split is whether it holds an unquoted expansion, which the shell may
+	// split into several words, or glob.
+	split bool
+	// found is whether it's the {} find puts each path it finds in for,
+	// which may be any file.
+	found bool
+	// head is its literal text before its first expansion: what its value
+	// begins with for certain.
+	head string
 	// text is its literal parts alone, every expansion left out: what it
 	// names for certain, as a path ending in terrace.hcl.
 	text string
 }
 
+// named reports whether w is a literal word, no glob, that's lit.
+func (w word) named(lit string) bool { return w.ok && !w.glob && w.lit == lit }
+
+// option reports whether w is a literal option, a word led by -.
+func (w word) option() bool { return w.ok && strings.HasPrefix(w.lit, "-") }
+
+// readWords reads ws as the shell passes them on, each brace expansion
+// expanded, as the shell does first.
 func readWords(ws []*syntax.Word) []word {
-	out := make([]word, len(ws))
-	for i, w := range ws {
-		out[i] = readWord(w)
+	out := make([]word, 0, len(ws))
+	for _, w := range ws {
+		out = append(out, braced(w)...)
+	}
+	return out
+}
+
+// braced is w as the words its brace expansions give, each marked as such;
+// w alone where it holds none. A { with no , or .. within it expands to
+// nothing but itself, as in a shell.
+func braced(w *syntax.Word) []word {
+	split := *w
+	if !syntax.SplitBraces(&split) {
+		return []word{readWord(w)}
+	}
+	var out []word
+	for alt, err := range expand.BracesSeq(nil, &split) {
+		if err != nil {
+			return []word{{brace: true}}
+		}
+		r := readWord(alt)
+		r.brace = true
+		out = append(out, r)
 	}
 	return out
 }
@@ -38,52 +73,63 @@ func readWords(ws []*syntax.Word) []word {
 // readWord reads w, its quotes removed.
 func readWord(w *syntax.Word) word {
 	out := word{ok: true}
-	var b strings.Builder
+	var text, head strings.Builder
+	expanded := false
+	lit := func(s string) {
+		text.WriteString(s)
+		if !expanded {
+			head.WriteString(s)
+		}
+	}
 	for _, part := range w.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			v, meta := unquoted(p.Value)
-			b.WriteString(v)
-			out.pattern = out.pattern || meta
+			v, glob := unquoted(p.Value)
+			lit(v)
+			out.glob = out.glob || glob
 		case *syntax.SglQuoted:
-			b.WriteString(p.Value)
 			// $'…' reads its backslashes as escapes, which aren't read here.
-			out.ok = out.ok && (!p.Dollar || !strings.Contains(p.Value, `\`))
+			if p.Dollar && strings.Contains(p.Value, `\`) {
+				out.ok, expanded = false, true
+			}
+			lit(p.Value)
 		case *syntax.DblQuoted:
-			out.readQuoted(p, &b)
-		case *syntax.CmdSubst, *syntax.ProcSubst:
-			out.ok, out.subst = false, true
+			for _, q := range p.Parts {
+				if l, ok := q.(*syntax.Lit); ok {
+					lit(doubleQuoted(l.Value))
+					continue
+				}
+				out.expansion(q)
+				expanded = true
+			}
 		default:
-			out.ok = false
+			out.expansion(p)
+			out.split = true
+			expanded = true
 		}
 	}
-	out.text = b.String()
+	out.text, out.head = text.String(), head.String()
 	if out.ok {
 		out.lit = out.text
 	}
 	return out
 }
 
-// readQuoted reads the parts of a double-quoted string into b.
-func (w *word) readQuoted(q *syntax.DblQuoted, b *strings.Builder) {
-	for _, part := range q.Parts {
-		switch p := part.(type) {
-		case *syntax.Lit:
-			b.WriteString(doubleQuoted(p.Value))
-		case *syntax.CmdSubst:
-			w.ok, w.subst = false, true
-		default:
-			w.ok = false
-		}
+// expansion notes p, a part of the word that expands.
+func (w *word) expansion(p syntax.WordPart) {
+	w.ok = false
+	switch p.(type) {
+	case *syntax.CmdSubst, *syntax.ProcSubst:
+		w.subst = true
 	}
 }
 
 // unquoted is an unquoted literal as the shell reads it, each backslash
-// escaping the character after it, and whether it holds a glob or brace
-// character no backslash escapes.
+// escaping the character after it, and whether it holds a glob no
+// backslash escapes: *, ?, or a [ closed by a ].
 func unquoted(s string) (string, bool) {
 	var b strings.Builder
-	meta := false
+	glob, bracket := false, false
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
 		case c == '\\' && i+1 < len(s):
@@ -91,14 +137,17 @@ func unquoted(s string) (string, bool) {
 			if s[i] != '\n' {
 				b.WriteByte(s[i])
 			}
-		case strings.IndexByte("*?[{", c) >= 0:
-			meta = true
-			b.WriteByte(c)
-		default:
-			b.WriteByte(c)
+			continue
+		case c == '*' || c == '?':
+			glob = true
+		case c == '[':
+			bracket = true
+		case c == ']' && bracket:
+			glob = true
 		}
+		b.WriteByte(s[i])
 	}
-	return b.String(), meta
+	return b.String(), glob
 }
 
 // doubleQuoted is a literal within double quotes as the shell reads it: a
@@ -115,92 +164,4 @@ func doubleQuoted(s string) string {
 		b.WriteByte(s[i])
 	}
 	return b.String()
-}
-
-// redirect notes a redirect that writes a guarded file. A duplication of
-// a descriptor, as 2>&1, writes no file.
-func (r *reader) redirect(rd *syntax.Redirect) {
-	switch rd.Op {
-	case syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.RdrClob, syntax.AppClob,
-		syntax.RdrAll, syntax.RdrAllClob, syntax.AppAll, syntax.AppAllClob:
-	case syntax.DplOut:
-		if t := readWord(rd.Word).text; t == "-" || strings.Trim(t, "0123456789") == "" {
-			return
-		}
-	case syntax.RdrIn, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
-		return
-	}
-	if name, ok := guarded(readWord(rd.Word).text); ok {
-		r.write(name)
-	}
-}
-
-// guarded is the guarded file text names, terrace.hcl or Claude Code's
-// settings (5.6.8): as it names it where it's the file's path, and else by
-// the file's own name, as within a script's words; false where it names
-// neither.
-func guarded(text string) (string, bool) {
-	clean := path.Clean(text)
-	switch {
-	case path.Base(clean) == repo.ConfigFile, clean == claudecode.SettingsFile, strings.HasSuffix(clean, "/"+claudecode.SettingsFile):
-		return text, true
-	case strings.Contains(text, repo.ConfigFile):
-		return repo.ConfigFile, true
-	case strings.Contains(text, claudecode.SettingsFile):
-		return claudecode.SettingsFile, true
-	}
-	return "", false
-}
-
-// readers are the commands that read the files their words name and
-// never write them: naming a guarded file, they ask nothing.
-var readers = map[string]bool{
-	"cat": true, "head": true, "tail": true, "less": true, "more": true, "bat": true,
-	"grep": true, "egrep": true, "fgrep": true, "rg": true, "ag": true,
-	"wc": true, "diff": true, "cmp": true, "stat": true, "file": true, "ls": true, "jq": true,
-	"echo": true, "printf": true, "test": true, "[": true, "terrace": true,
-}
-
-// gitReaders are git's commands that never write the work tree.
-var gitReaders = []string{"diff", "log", "show", "status", "blame", "ls-files", "grep", "add", "commit"}
-
-// reads reports whether the command words run only reads the files its
-// words name: a reader, git reading, or sed or awk without editing in
-// place.
-func reads(words []word) bool {
-	name, args := commandName(words[0].lit), words[1:]
-	switch {
-	case readers[name]:
-		return true
-	case name == "sed":
-		return !slices.ContainsFunc(args, inPlace)
-	case name == "awk" || name == "gawk":
-		return !slices.ContainsFunc(args, func(a word) bool { return strings.Contains(a.text, "inplace") })
-	case name == "git":
-		return slices.Contains(gitReaders, gitCommand(args))
-	}
-	return false
-}
-
-// inPlace reports whether a is sed's option to edit in place: -i in a
-// cluster of short options, or --in-place.
-func inPlace(a word) bool {
-	if strings.HasPrefix(a.text, "--") {
-		return strings.HasPrefix(a.text, "--in-place")
-	}
-	return strings.HasPrefix(a.text, "-") && strings.Contains(a.text, "i")
-}
-
-// gitCommand is the git command args run, past git's own options; the
-// options -C and -c take the word after them.
-func gitCommand(args []word) string {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i].text; {
-		case a == "-C" || a == "-c":
-			i++
-		case !strings.HasPrefix(a, "-"):
-			return a
-		}
-	}
-	return ""
 }

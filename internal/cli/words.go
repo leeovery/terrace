@@ -198,7 +198,9 @@ var wordings = []wording{
 	as(namedAlike),
 	as(unpinned),
 	as(notSetUp),
+	as(undone),
 	as(settingsUnread),
+	as(changedMeanwhile),
 }
 
 // emptyTarget words a target given empty, which names no folder.

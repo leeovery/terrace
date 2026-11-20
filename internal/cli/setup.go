@@ -38,6 +38,9 @@ func (c commands) setupCommand() *cobra.Command {
 				return within(r, err)
 			}
 			w := cmd.OutOrStdout()
+			if err := apartFromGitTop(w, r); err != nil {
+				return err
+			}
 			if changes.None() {
 				_, err := fmt.Fprintf(w, "nothing to add: %s holds terrace's ask rules and hook, and %s this terrace's guide\n",
 					fromCwd(r, claudecode.SettingsFile), fromCwd(r, claudecode.SkillFile))
@@ -53,6 +56,18 @@ func (c commands) setupCommand() *cobra.Command {
 			return err
 		},
 	}
+}
+
+// apartFromGitTop says where r's root isn't the top of its git work tree,
+// that Claude Code reads the settings of the folder its session starts in,
+// so a session started at the top won't read these.
+func apartFromGitTop(w io.Writer, r runs.Repo) error {
+	if r.GitTop == "" || r.GitTop == r.Root {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "terrace's root, %s, isn't the top of its git work tree, %s: a Claude Code session started at %s won't read the settings setup writes here, so start Claude Code at %s\n",
+		r.Root, r.GitTop, r.GitTop, r.Root)
+	return err
 }
 
 // setupAsked shows the person what setup adds, and writes it once they
@@ -100,7 +115,7 @@ func item(it claudecode.Item) (what, holds string) {
 	case claudecode.KindAsk:
 		return "ask rule", it.Value
 	case claudecode.KindHook:
-		return "hook", fmt.Sprintf("PreToolUse on %s: %s", claudecode.HookMatcher, it.Value)
+		return "hook", fmt.Sprintf("PreToolUse on %s: %s", strings.ReplaceAll(claudecode.HookMatcher, "|", " and "), it.Value)
 	}
 	return string(it.Kind), it.Value
 }
@@ -123,6 +138,18 @@ func notSetUp(e *claudecode.NotSetUpError) string {
 	}
 	return fmt.Sprintf("%s lacks what stops the agent approving its own runs, %s, so approve with no terminal is refused: terrace setup adds them",
 		e.Path, strings.Join(items, "; "))
+}
+
+func undone(e *claudecode.UndoneError) string {
+	what := "sets disableAllHooks, which turns off every hook, terrace's included"
+	if e.By == claudecode.UndoingTimeout {
+		what = fmt.Sprintf("gives terrace's hook a timeout at %s, past which Claude Code runs the command unchecked", e.At)
+	}
+	return fmt.Sprintf("%s %s, so approve with no terminal is refused: remove it", e.Path, what)
+}
+
+func changedMeanwhile(e *claudecode.ChangedError) string {
+	return fmt.Sprintf("%s changed while terrace setup asked, so nothing is written: run terrace setup again", e.Path)
 }
 
 func settingsUnread(e *claudecode.SettingsError) string {
