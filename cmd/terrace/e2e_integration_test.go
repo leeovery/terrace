@@ -26,6 +26,7 @@ import (
 	"github.com/leeovery/terrace/internal/git/gittest"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/machine"
+	"github.com/leeovery/terrace/internal/misetest"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
@@ -174,15 +175,15 @@ func stopRuns(t *testing.T, dir string) {
 }
 
 // miseData is mise's own folder, which the terragrunt on the PATH is a
-// shim in. A PATH whose terragrunt isn't mise's skips the test: the world
-// takes its tools from mise.
+// shim in, failing the test where it isn't: the world takes its tools from
+// mise.
 func miseData(t *testing.T) string {
 	t.Helper()
-	shim, err := exec.LookPath("terragrunt")
-	if err != nil || filepath.Base(filepath.Dir(shim)) != "shims" {
-		t.Skipf("no mise shim for terragrunt on the PATH (%s, %v): the demo world takes its tools from mise", shim, err)
+	data, err := misetest.Data(exec.LookPath("terragrunt"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return filepath.Dir(filepath.Dir(shim))
+	return data
 }
 
 // terrace runs terrace's command line args in the world's estate, in cwd,
@@ -641,18 +642,44 @@ func TestE2EFromAFolderBelowTheRoot(t *testing.T) {
 	}
 }
 
-// 4.4.4: a question left past its plan's expiry expires, and wait exits 5.
+// 4.4.4, 4.5.9, 4.S8: a question left past its plan's expiry expires, wait
+// exits 5, and the plan files it waited on are gone.
 func TestE2EExpiry(t *testing.T) {
 	w := newWorld(t, "fresh")
 	w.edit("terrace.hcl", `plan_expiry   = "1h"`, `plan_expiry   = "3s"`)
 	r := w.start("apply", prodVPC)
 	w.wait(r.Code, 4)
+	plans := planFiles(t, w.record(r.Code).Dir())
+	if len(plans) == 0 {
+		t.Fatal("the run waiting for the click holds no plan file")
+	}
 
 	expired := w.wait(r.Code, 5)
 	if expired.State != seam.StateExpired {
 		t.Errorf("the run past its expiry = %s, want expired", expired.State)
 	}
 	w.golden("expiry", expired.doc, r.Code)
+	for _, p := range plans {
+		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the expired run's plan file %s is kept: %v", p, err)
+		}
+	}
+}
+
+// planFiles are the plan files OpenTofu saved in the run's folder at dir.
+func planFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var plans []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && filepath.Ext(p) == ".tfplan" {
+			plans = append(plans, p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plans
 }
 
 // 4.8.2, 4.8.9, 3.1.15: a cancel while applying waits while the running

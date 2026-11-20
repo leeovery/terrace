@@ -217,7 +217,7 @@ func groupsOf(sv start.Survey) ([]group, error) {
 	}
 	for i, u := range units {
 		tier := sv.Config.TierFor(u.Path)
-		for _, phase := range []config.Phase{config.PhasePlan, config.PhaseApply} {
+		for _, phase := range phasesOf(tier) {
 			a := sv.Accounts[u.Path]
 			key := rowKey{account: a.Dir}
 			if !guarded {
@@ -231,6 +231,16 @@ func groupsOf(sv start.Survey) ([]group, error) {
 		out[i] = *g
 	}
 	return out, nil
+}
+
+// phasesOf are the phases tier's units run in: a plan, and an apply where
+// tier allows an apply or a destroy, whose credentials a tier that never
+// allows either never uses.
+func phasesOf(tier config.Tier) []config.Phase {
+	if tier.Apply == config.LevelNever && tier.Destroy == config.LevelNever {
+		return []config.Phase{config.PhasePlan}
+	}
+	return []config.Phase{config.PhasePlan, config.PhaseApply}
 }
 
 // add adds to g tier's naming of profiles[phase] for phase, and its delete

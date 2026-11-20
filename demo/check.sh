@@ -55,8 +55,8 @@ set -euo pipefail
 
 # The applied world's HEAD, and the tree its index stages. A change to
 # demo/estate/ or demo/change/ changes them: check them again.
-expected_head=f4759320eeb8ddcacfcb22598dfd61ac1f57ce44
-expected_tree=33d967a02086fb517382956f7446550342a9f9c2
+expected_head=d100b7040c12fc6e3c0faad883774b5b28336be5
+expected_tree=68f1f91e51e88cfdfb5a1b793b521e814416f279
 
 all_checks="fresh applied output-change hold cancel slow failure guard env copy determinism lint"
 

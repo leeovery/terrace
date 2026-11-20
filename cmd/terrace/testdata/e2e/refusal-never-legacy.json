@@ -1,0 +1,7 @@
+{
+  "error": {
+    "kind": "never",
+    "message": "apply refused: tier legacy never allows it, for acme-shared/legacy/ftp/eu-west-1/server",
+    "next": []
+  }
+}

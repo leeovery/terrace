@@ -155,19 +155,21 @@ infra/
 │   ├── account.hcl
 │   └── staging/
 │       ├── platform/eu-west-1/vpc
-│       ├── api/eu-west-1/database    ← vpc
+│       ├── api/eu-west-1/database    ← vpc       its master password marked sensitive
 │       ├── api/eu-west-1/service     ← database  an apply that needs no approval
 │       ├── data/eu-west-1/bucket                 with etl, a destroy
 │       ├── data/eu-west-1/etl        ← bucket
 │       └── queue/eu-west-1           a stack, generating .terragrunt-stack/worker
 └── acme-shared/          777788889999
     ├── account.hcl
-    └── shared/
-        ├── dns/eu-west-1/zones                   no changes
-        ├── ecr/eu-west-1/repos       ← sso       an add and a change
-        ├── iam/eu-west-1/sso                     the move
-        ├── logs/eu-west-1/archive                the removal from state
-        └── network/eu-west-1/transit ← zones     left out by its exclude block
+    ├── shared/
+    │   ├── dns/eu-west-1/zones                   no changes
+    │   ├── ecr/eu-west-1/repos       ← sso       an add and a change
+    │   ├── iam/eu-west-1/sso                     the move
+    │   ├── logs/eu-west-1/archive                the removal from state
+    │   └── network/eu-west-1/transit ← zones     left out by its exclude block
+    └── legacy/
+        └── ftp/eu-west-1/server                  planned with -lock=false, never applied
 ```
 
 Each unit's `main.tf` holds its `terraform_data` resources, named for what they stand in for. A
@@ -187,6 +189,11 @@ estate breaks in every copy of it, such as the worktree Terragrunt checks a bran
 | production | `*/production/**` | human | never | `{account}`, `{account}-apply`, `{account}-delete` |
 | staging | `*/staging/**` | allow | human | the same |
 | shared | `*/shared/**` | human | human | the same |
+| legacy | `*/legacy/**` | never | never | `{account}` for plans, with `plan_args = ["-lock=false"]` |
+
+acme-staging's api/database keeps its master password in a `terraform_data`'s `triggers_replace`,
+marked `sensitive()`, so OpenTofu hides it in every copy of its plan JSON: `input` would be copied,
+unmarked, into the resource's `output`.
 
 **`applied`** applies everything (network/transit, excluded, never runs), then copies
 `demo/change/` over the estate and stages it:

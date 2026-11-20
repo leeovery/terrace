@@ -98,6 +98,33 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 	}
 }
 
+// 2.4.7, 3.4.13: a tier that never allows an apply or a destroy has no
+// apply phase, so accounts lists no apply credentials for its units, not
+// even the environment's own.
+func TestAccountsListsNoApplyCredentialsForATierThatNeverApplies(t *testing.T) {
+	legacy := path("acme-prod/legacy/eu-west-1/ftp")
+	conf := `
+tier "legacy" {
+  match        = ["*/legacy/**"]
+  apply        = "never"
+  destroy      = "never"
+  plan_profile = "{account}"
+}
+
+account_guard {
+  file      = "account.hcl"
+  attribute = "locals.account_id"
+}
+`
+
+	got := accounts(t, &surveyor{survey: surveyOf(t, conf, map[unit.Path]account.Account{legacy: prod}, legacy)}, everyday())
+
+	if len(got) != 1 || len(got[0].Profiles) != 1 || got[0].Profiles[0].Profile != "acme-prod" ||
+		!reflect.DeepEqual(got[0].Profiles[0].Phases, []config.Phase{config.PhasePlan}) {
+		t.Errorf("Accounts() = %+v, want acme-prod with its plan profile alone", got)
+	}
+}
+
 // 5.7.4, 5.S17: the write-access check is asked with each distinct
 // everyday profile a tier where a human approves names, plan and apply,
 // and never one no such tier names.

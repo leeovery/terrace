@@ -31,6 +31,14 @@ tier "shared" {
   delete_signin = "{account}-delete"
 }
 
+tier "legacy" {
+  match        = ["*/legacy/**"]
+  apply        = "never"
+  destroy      = "never"
+  plan_args    = ["-lock=false"]
+  plan_profile = "{account}"
+}
+
 account_guard {
   file      = "account.hcl"
   attribute = "locals.account_id"
