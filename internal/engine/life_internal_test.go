@@ -106,47 +106,42 @@ func TestTheRunTheEngineReadIsOneReadWhole(t *testing.T) {
 // then any error beside it is the run's to give, and the event stands.
 // Where it gives none, the events it recorded first whose aftermath
 // failed, as an expiry's, are the run's to give, and the refusal or
-// failure beside them is what the event met, once each: the state
-// folder's failing, where the record held the whole as one, stays on
-// each. A failed aftermath with nothing beside it makes no event taken.
+// failure beside them is what the event met, once each. A failed
+// aftermath with nothing beside it makes no event taken.
 func TestAnEventTookOnlyWhereTheRecordGivesItsEntry(t *testing.T) {
 	note := seam.Entry{Event: seam.NoteAttached{Text: "checked"}}
 	refused := &record.RefusedError{Event: seam.TypeRunFinished, Run: record.RunState{State: seam.StateExpired}}
-	expiry := &record.RecordedError{Entry: seam.Entry{Event: seam.Answered{Answer: seam.AnswerExpired}}, Err: errors.New("no space left on device")}
-	lost := errors.New("write events.jsonl: input/output error")
+	expiry := &record.RecordedError{Entry: seam.Entry{Event: seam.Answered{Answer: seam.AnswerExpired}}, Err: fmt.Errorf("write state.jsonl: %w", syscall.ENOSPC)}
+	lost := fmt.Errorf("write events.jsonl: %w", syscall.EIO)
 	closed := &record.StateError{Err: fmt.Errorf("close events.jsonl: %w", syscall.EIO)}
 	tests := []struct {
-		name    string
-		entry   seam.Entry
-		err     error
-		want    error
-		trouble error
-		state   bool
+		name  string
+		entry seam.Entry
+		err   error
+		met   error
+		kept  error
 	}{
-		{"recorded, its aftermath failing", note, &record.RecordedError{Entry: note, Err: lost}, nil, lost, false},
-		{"recorded, its journal failing to close", note, closed, nil, closed, true},
-		{"refused", seam.Entry{}, errors.Join(refused), refused, nil, false},
-		{"refused beside an expiry's failed aftermath", seam.Entry{}, errors.Join(refused, errors.Join(expiry)), refused, expiry, false},
-		{"refused beside an expiry's failed aftermath, the state folder failing", seam.Entry{},
-			&record.StateError{Err: errors.Join(errors.Join(refused, errors.Join(expiry)))}, refused, expiry, true},
-		{"failing outright beside an expiry's failed aftermath", seam.Entry{}, errors.Join(lost, errors.Join(expiry)), lost, expiry, false},
-		{"an expiry's failed aftermath alone", seam.Entry{}, errors.Join(expiry), expiry, nil, false},
+		{"recorded, its aftermath failing", note, &record.RecordedError{Entry: note, Err: lost}, nil, lost},
+		{"recorded, its journal failing to close", note, closed, nil, closed},
+		{"refused", seam.Entry{}, errors.Join(refused), refused, nil},
+		{"refused beside an expiry's failed aftermath", seam.Entry{},
+			&record.StateError{Err: errors.Join(errors.Join(refused, errors.Join(expiry)))}, refused, expiry},
+		{"failing outright beside an expiry's failed aftermath", seam.Entry{},
+			&record.StateError{Err: errors.Join(errors.Join(lost, errors.Join(expiry)))}, lost, expiry},
+		{"an expiry's failed aftermath alone", seam.Entry{}, errors.Join(expiry), expiry, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			kept, met := taken(tt.entry, tt.err)
 
-			if !errors.Is(met, tt.want) || tt.want == nil && met != nil {
-				t.Errorf("taken() met %v, want %v", met, tt.want)
+			if !errors.Is(met, tt.met) || tt.met == nil && met != nil {
+				t.Errorf("taken() met %v, want %v", met, tt.met)
 			}
-			if tt.trouble != nil && errors.Is(met, tt.trouble) {
-				t.Errorf("taken() met %v, want %v kept alone", met, tt.trouble)
+			if tt.kept != nil && errors.Is(met, tt.kept) {
+				t.Errorf("taken() met %v, want %v kept alone", met, tt.kept)
 			}
-			if !errors.Is(kept, tt.trouble) || tt.trouble == nil && kept != nil {
-				t.Errorf("taken() kept %v, want %v", kept, tt.trouble)
-			}
-			if _, failed := errors.AsType[*record.StateError](kept); tt.trouble != nil && failed != tt.state {
-				t.Errorf("taken() kept %v, the state folder failing %t, want %t", kept, failed, tt.state)
+			if !errors.Is(kept, tt.kept) || tt.kept == nil && kept != nil {
+				t.Errorf("taken() kept %v, want %v", kept, tt.kept)
 			}
 		})
 	}

@@ -321,51 +321,19 @@ func (l *life) read(st record.RunState) {
 // taken sorts err, what the record gave of an event beside its entry, into
 // what the run gives, kept, and what the event met, met. Where the event
 // was recorded, its entry given, any error that came with it is kept, as
-// note takes it, and it met none. Where it wasn't, it met the refusal or
-// failure, with whatever else came beside it, and the events the record
-// recorded first whose aftermath failed, as an expiry's, are kept.
+// note takes it, and it met none. Where it wasn't, it met what
+// record.Apart says it met, and the events the record recorded first
+// whose aftermath failed, as an expiry's, are kept; a failed aftermath
+// alone is what it met.
 func taken(entry seam.Entry, err error) (kept, met error) {
 	if entry.Event != nil {
 		return err, nil
 	}
-	rest, recorded := apart(err)
-	if rest == nil {
+	met, recorded := record.Apart(err)
+	if met == nil {
 		return nil, err
 	}
-	return recorded, rest
-}
-
-// apart takes err, which the record gave beside no entry, apart: the
-// events it recorded before it refused or failed, whose aftermath failed,
-// and the rest. The record joins those beside the rest, and may hold the
-// whole as a *record.StateError, which each part keeps.
-func apart(err error) (rest, recorded error) {
-	switch e := err.(type) { //nolint:errorlint // apart takes err apart itself, a wrapper at a time
-	case *record.RecordedError:
-		return nil, e
-	case *record.StateError:
-		if rest, recorded := apart(e.Err); recorded != nil {
-			return stateError(rest), stateError(recorded)
-		}
-	case interface{ Unwrap() []error }:
-		var rests, recs []error
-		for _, b := range e.Unwrap() {
-			r, rec := apart(b)
-			rests, recs = append(rests, r), append(recs, rec)
-		}
-		if recorded := errors.Join(recs...); recorded != nil {
-			return errors.Join(rests...), recorded
-		}
-	}
-	return err, nil
-}
-
-// stateError is err as the state folder failing, and nil where it's nil.
-func stateError(err error) error {
-	if err == nil {
-		return nil
-	}
-	return &record.StateError{Err: err}
+	return recorded, met
 }
 
 // keep keeps err, where there's one, for Run to give.

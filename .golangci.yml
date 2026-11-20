@@ -171,6 +171,7 @@ linters:
           files:
             - "**/internal/account/**"
             - "**/internal/config/**"
+            - "**/internal/errjoin/**"
             - "**/internal/errkind/**"
             - "**/internal/hcldiag/**"
             - "**/internal/regularfile/**"

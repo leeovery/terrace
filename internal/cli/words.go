@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
@@ -93,32 +93,29 @@ func line(st record.RunState) string {
 // zone. It follows err's wrappers while each wraps one error, and the
 // first the wordings know is worded from its facts. Else err is given
 // whole, as it says itself, its producers' words carrying every fact:
-// where the walk meets an error that wraps none or several, or
-// Terragrunt's own, which wraps the run's error in words of its own.
+// where the walk meets an error that wraps none, or several, or wraps any
+// in words of its own, as Terragrunt's and git's do.
 func message(err error, zone *time.Location) string {
 	for e := err; e != nil; e = wrapped(e) {
 		if words, ok := worded(e, zone); ok {
 			return words
-		}
-		if _, ok := itself[*terragrunt.Error](e); ok {
-			break
 		}
 	}
 	return err.Error()
 }
 
 // wrapped is the one error err wraps, and nil where it wraps none, or
-// several: errors joined of which one alone isn't nil wrap that one.
+// several: a join of one error wraps that one, where any other error that
+// wraps several, though one, says more than it.
 func wrapped(err error) error {
-	multi, ok := itself[several](err)
+	joined, ok := errjoin.Split(err)
 	if !ok {
 		return errors.Unwrap(err)
 	}
-	left := slices.DeleteFunc(slices.Clone(multi.Unwrap()), func(b error) bool { return b == nil })
-	if len(left) != 1 {
+	if len(joined) != 1 {
 		return nil
 	}
-	return left[0]
+	return joined[0]
 }
 
 // several is an error that wraps several, as errors joined do.
@@ -219,8 +216,8 @@ func logReadShort(err error) (string, bool) {
 	if !ok || !errors.Is(e, terragrunt.ErrLogReadShort) {
 		return "", false
 	}
-	return fmt.Sprintf("the run's log couldn't be read whole as Terragrunt wrote it, running %s in %s, so what it says of its units may be short: %v",
-		strings.Join(e.Args, " "), e.Dir, e.Err), true
+	return fmt.Sprintf("the run's log couldn't be read whole as Terragrunt wrote it, running %s in %s, so what it says of its units may be short: %s",
+		strings.Join(e.Args, " "), e.Dir, e.Says()), true
 }
 
 func folderFailed(e *terragrunt.FolderError) string {

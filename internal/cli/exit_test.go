@@ -83,10 +83,11 @@ func TestARefusalExitsByItsKind(t *testing.T) {
 }
 
 // The CLI words each refusal from its facts (3.3.1), following its
-// wrappers while each wraps one error, errors joined of which one alone is
-// left among them. Any other gives all its words, as it says itself, so
-// none is cut: HCL's and Terragrunt's own, a sentinel's detail, and
-// errors joined, each in its producer's words, what it was doing first.
+// wrappers while each wraps one error, a join of one counting as one. Any
+// other gives all its words, as it says itself, so none is cut: HCL's and
+// Terragrunt's own, a sentinel's detail, an error that wraps one or more
+// in words of its own, and errors joined, each in its producer's words,
+// what it was doing first.
 func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 	prod := cloud.ProfileCredentials("acme-prod")
 	unreadableTarget := unreadableTarget(t)
@@ -139,6 +140,13 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 		}}, "this run can't start: " + vpc.String() + "'s apply profile \"acme prod-apply\", made from its account's name, can't name an AWS profile"},
 		{"a log read short", terragrunt.Ended{Dir: root, Args: []string{"run", "--all", "apply"}, RunErr: fmt.Errorf("follow: %w", runner.ErrFollowFailed)}.Failure(nil, nil),
 			"the run's log couldn't be read whole as Terragrunt wrote it, running run --all apply in " + root + ", so what it says of its units may be short: follow: " + runner.ErrFollowFailed.Error()},
+		{"a log read short beside Terragrunt's words", terragrunt.Ended{Dir: root, Args: []string{"run", "--all", "apply"}, Said: "Error: creating EC2 VPC: UnauthorizedOperation",
+			RunErr: errors.Join(&runner.ExitError{Code: 1}, fmt.Errorf("follow: %w", runner.ErrFollowFailed))}.Failure(nil, nil),
+			"the run's log couldn't be read whole as Terragrunt wrote it, running run --all apply in " + root + ", so what it says of its units may be short: " +
+				"Error: creating EC2 VPC: UnauthorizedOperation\nfollow: " + runner.ErrFollowFailed.Error()},
+		{"a signal terrace didn't send", terragrunt.Ended{Dir: root, Args: []string{"run", "--all", "apply"}, Said: "Error: unit acme-prod/vpc failed",
+			RunErr: errors.Join(&runner.ExitError{Code: -1, Err: errors.New("signal: killed")}, nil)}.Failure(nil, nil),
+			"terragrunt run --all apply in " + root + ": Error: unit acme-prod/vpc failed\nsignal: killed"},
 		{"a run's folder failing", &terragrunt.FolderError{Err: errors.New("open /state/k7f2/log: permission denied")},
 			"the run's folder in terrace's state folder, or a file in it, failed: open /state/k7f2/log: permission denied"},
 		{"a target outside the repo", &repo.TargetError{Target: "../elsewhere", Root: root, Err: repo.ErrOutsideRoot},
@@ -190,6 +198,9 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			`--affected can't compare with the default branch "main]", because Terragrunt's filters can't hold ]`},
 		{"a target the OS won't open", &repo.TargetError{Target: "acme-prod", Root: root, Err: fmt.Errorf("%w: %w", repo.ErrUnreadable, syscall.EMFILE)},
 			"acme-prod can't be read: too many open files"},
+		{"a target the OS won't open, in words of their own", &repo.TargetError{Target: "acme-prod", Root: root,
+			Err: fmt.Errorf("%w: %w", repo.ErrUnreadable, fmt.Errorf("read its entries: %w", syscall.EMFILE))},
+			"acme-prod can't be read: read its entries: too many open files"},
 		{"a stop beside what the run kept", stopped, "context canceled\n" +
 			"record run k7f2's tools exited: write /state/k7f2/state.json: no space left on device\n" +
 			"read terragrunt's report: open /state/k7f2/report.json: permission denied"},
@@ -199,7 +210,11 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			"unlinkat /state/runs/.making-k7f2: permission denied"},
 		{"one error joined", fmt.Errorf("find units: %w", errors.Join(&terragrunt.NoUnitsError{Target: path("acme-prod/empty")})),
 			"there's no unit under acme-prod/empty"},
-		{"errors joined, none left", fmt.Errorf("record run k7f2: %w", nilsError{}), "record run k7f2: both failures gone"},
+		{"an error that wraps several, each nil", fmt.Errorf("record run k7f2: %w", wrapsSeveralError{errs: []error{nil, nil}}),
+			"record run k7f2: the record's lines failed"},
+		{"an error that wraps one among several, in words of its own", fmt.Errorf("record run k7f2: %w",
+			wrapsSeveralError{errs: []error{nil, &terragrunt.NoUnitsError{Target: path("acme-prod/empty")}}}),
+			"record run k7f2: the record's lines failed"},
 		{"Terragrunt's own words beside a folder failing", terragruntSaid, "check the units' tools: the units' tools' versions: " +
 			"terragrunt run --all version in " + root + ": Error: Unsupported OpenTofu Core version\n" +
 			"read terragrunt's report: input/output error"},
@@ -230,11 +245,11 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 	}
 }
 
-// nilsError is an error that wraps several, each of them nil.
-type nilsError struct{}
+// wrapsSeveralError wraps several errors in words of its own.
+type wrapsSeveralError struct{ errs []error }
 
-func (nilsError) Error() string   { return "both failures gone" }
-func (nilsError) Unwrap() []error { return []error{nil, nil} }
+func (wrapsSeveralError) Error() string     { return "the record's lines failed" }
+func (e wrapsSeveralError) Unwrap() []error { return e.errs }
 
 // unreadableTarget is the refusal of a target terrace may not open, as a
 // real repo gives it.

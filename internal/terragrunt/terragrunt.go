@@ -146,10 +146,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
 )
@@ -218,39 +218,53 @@ type Error struct {
 	class error
 }
 
-// Error names the call, the folder it ran in, and what Terragrunt said,
-// then each error joined in the run's error, a line apiece, but the
-// runner's exit, which Terragrunt's words explain. Where it said nothing,
-// the run's error is given whole.
+// Error names the call, the folder it ran in, and what Terragrunt says
+// of its failure.
 func (e *Error) Error() string {
-	call := fmt.Sprintf("terragrunt %s in %s: ", strings.Join(e.Args, " "), e.Dir)
-	said := strings.TrimSpace(e.Said)
-	if said == "" {
-		return call + e.Err.Error()
-	}
-	return strings.Join(append([]string{call + said}, besideExit(e.Err)...), "\n")
+	return fmt.Sprintf("terragrunt %s in %s: %s", strings.Join(e.Args, " "), e.Dir, e.Says())
 }
 
-// joinType is errors.Join's own type: errors it joins are a line apiece,
-// where those fmt.Errorf wraps together are in words of its own.
-var joinType = reflect.TypeOf(errors.Join(errors.New("")))
+// Says is what Terragrunt said of its failure, then each error joined in
+// the run's error, a line apiece, but the runner's exit, which its words
+// explain. Where it said nothing, the run's error is given whole.
+func (e *Error) Says() string {
+	said := strings.TrimSpace(e.Said)
+	if said == "" {
+		return e.Err.Error()
+	}
+	return strings.Join(append([]string{said}, besideExit(e.Err)...), "\n")
+}
 
 // besideExit are the errors joined in err, each in its own words, but the
-// runner's exit.
+// runner's exit where Terragrunt ended the run itself.
 func besideExit(err error) []string {
-	switch e := err.(type) { //nolint:errorlint // besideExit takes err's joins apart itself; an error wrapping an exit says more than it
-	case nil, *runner.ExitError:
-		return nil
-	case interface{ Unwrap() []error }:
-		if reflect.TypeOf(err) == joinType {
-			var lines []string
-			for _, b := range e.Unwrap() {
-				lines = append(lines, besideExit(b)...)
-			}
-			return lines
+	if joined, ok := errjoin.Split(err); ok {
+		var lines []string
+		for _, b := range joined {
+			lines = append(lines, besideExit(b)...)
 		}
+		return lines
+	}
+	switch e := err.(type) { //nolint:errorlint // the runner's exit itself: an error wrapping one says more than it
+	case nil:
+		return nil
+	case *runner.ExitError:
+		return killed(e)
 	}
 	return []string{err.Error()}
+}
+
+// killed is the words of exit where a signal ended the run, which
+// Terragrunt's words don't explain, as a signal terrace didn't send does,
+// and none where it exited by itself.
+func killed(exit *runner.ExitError) []string {
+	switch {
+	case exit.Code >= 0:
+		return nil
+	case exit.Err != nil:
+		return []string{exit.Err.Error()}
+	}
+	return []string{exit.Error()}
 }
 
 // Unwrap gives the class what Terragrunt said was read as, where there is

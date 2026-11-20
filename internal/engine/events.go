@@ -24,10 +24,10 @@ type stream struct {
 	finished  map[unit.Path]bool
 	noChanges int
 	tofu      *tofuLines
-	// err is the first error writing an event gave, and stopped whether the
-	// record stopped taking them: an event it took, though an error came
-	// with it, doesn't stop them, nor does a write its context's end gave
-	// up on.
+	// err is the first error writing an event gave, and why the stream
+	// stopped beside it, and stopped whether the record stopped taking
+	// them: an event it took, though an error came with it, doesn't stop
+	// them, nor does a write its context's end gave up on.
 	err     error
 	stopped bool
 }
@@ -93,9 +93,9 @@ func (s *stream) progress(ctx context.Context) {
 
 // write records ev, keeping the first error: the run's output is never held
 // up for the record. An event the record didn't take stops the stream, as
-// taken says, but where ctx's end gave up on it as the record was busy:
-// it's dropped, its line kept by the run's log alone, and keeps no error,
-// since a later write may find the record free.
+// taken says, and why is kept beside it; but where ctx's end gave up on it
+// as the record was busy, it's dropped, its line kept by the run's log
+// alone, and keeps no error, since a later write may find the record free.
 func (s *stream) write(ctx context.Context, ev seam.Event) {
 	if s.stopped {
 		return
@@ -104,8 +104,10 @@ func (s *stream) write(ctx context.Context, ev seam.Event) {
 	if ctx.Err() != nil && errors.Is(met, ctx.Err()) {
 		met = nil
 	}
-	if s.err == nil {
-		s.err = errors.Join(kept, met)
+	if met != nil {
+		s.err = errors.Join(s.err, kept, met)
+	} else if s.err == nil {
+		s.err = kept
 	}
 	s.stopped = met != nil
 }

@@ -2145,7 +2145,8 @@ func TestRunThatFailsExcludingEveryUnitIsTerragruntsOwnFailure(t *testing.T) {
 // Terragrunt's error carries every fact in its own words: what it said,
 // then each error that came beside them a line apiece, those fmt wraps
 // together in their own words, but the runner's exit, which its words
-// explain; where it said nothing, the run's error whole.
+// explain, where it ended the run itself: a signal it didn't send is told
+// in its own words. Where it said nothing, the run's error is given whole.
 func TestTerragruntsErrorSaysEveryFactBesideItsWords(t *testing.T) {
 	exit := errors.Join(&runner.ExitError{Code: 1}, nil)
 	followed := fmt.Errorf("%w: %w", runner.ErrFollowFailed, errors.New("watch the log: too many open files"))
@@ -2164,6 +2165,9 @@ func TestTerragruntsErrorSaysEveryFactBesideItsWords(t *testing.T) {
 			call + "Run failed: 1 error occurred\nread terragrunt's report: input/output error"},
 		{"its words beside a log followed short", "Run failed: 1 error occurred", errors.Join(&runner.ExitError{Code: 1}, followed), folder,
 			call + "Run failed: 1 error occurred\n" + runner.ErrFollowFailed.Error() + ": watch the log: too many open files\nread terragrunt's report: input/output error"},
+		{"its words beside a signal that ended it", "Run failed: 1 error occurred",
+			errors.Join(&runner.ExitError{Code: -1, Err: errors.New("signal: killed")}, nil), nil,
+			call + "Run failed: 1 error occurred\nsignal: killed"},
 		{"no words", "", exit, folder,
 			call + "exit status 1\nread terragrunt's report: input/output error"},
 	}
@@ -2178,6 +2182,26 @@ func TestTerragruntsErrorSaysEveryFactBesideItsWords(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Terragrunt failing a run before any unit runs, as on a config it can't
+// evaluate, reports none of them: its error is in its own words alone, the
+// rows its report lacks for the units it never ran no error of the
+// report's.
+func TestRunThatFailsBeforeAnyUnitRunsIsInTerragruntsWordsAlone(t *testing.T) {
+	units := []terragrunt.Unit{{Path: mustPath(t, "scratch/broken")}}
+	s := script{units: units, log: readSample(t, "plan/broken.log"), report: readSample(t, "plan/broken.report.json"), err: runnertest.Exit(1)}
+
+	got, err := s.plan(t, terragrunt.RunInput{})
+
+	e, ok := errors.AsType[*terragrunt.Error](err)
+	if !ok || errors.Is(err, terragrunt.ErrUnreported) || !strings.HasPrefix(e.Says(), "Error: Can't evaluate expression") || e.Says() != strings.TrimSpace(e.Said) {
+		t.Errorf("Plan() error = %q, want a *terragrunt.Error in Terragrunt's words alone", err)
+	}
+	if !allRead(got.Results, units, terragrunt.StatusNotRun) {
+		t.Errorf("Plan() results = %+v, want each unit not run", got.Results)
+	}
+	wantKind(t, err, errkind.KindConfig)
 }
 
 // Terragrunt runs a unit's command again where its errors block retries
