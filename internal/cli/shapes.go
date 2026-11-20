@@ -180,8 +180,7 @@ type stepJSON struct {
 	Command string `json:"command"`
 }
 
-// summaryJSON is a round's plan summed up (3.4.7), without compact until
-// the terminal views come (13.2.4).
+// summaryJSON is a round's plan summed up (3.4.7).
 type summaryJSON struct {
 	// Round is the round it plans.
 	Round int `json:"round"`
@@ -214,6 +213,9 @@ type summaryJSON struct {
 	NotPlanned []seam.UnitNotPlanned `json:"not_planned"`
 	// Notes are the agent's notes on the run, oldest first (9.3).
 	Notes []noteJSON `json:"notes"`
+	// Compact is the compact summary, as plain text, a line per item, which
+	// the agent pastes into chat unchanged (3.4.6, 7.7.1).
+	Compact string `json:"compact"`
 }
 
 // deletionJSON is a change that deletes a resource.
@@ -455,6 +457,7 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 		Round: s.Round, PlannedAt: sh.at(s.PlannedAt), ExpiresAt: sh.at(s.ExpiresAt), Needs: s.Needs,
 		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded, NotPlanned: s.NotPlanned,
 		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: sh.notes(st),
+		Compact: flow.Compact(flow.Brief{Run: st.RunStarted, Summary: *s, Target: sh.repo.Target(st.Target), Zone: sh.zone}),
 	}
 	for _, d := range s.Deletions() {
 		j.DestroyedOrReplaced = append(j.DestroyedOrReplaced, deletionJSON{

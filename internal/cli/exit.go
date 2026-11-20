@@ -147,13 +147,13 @@ type stepsError struct {
 func (e *stepsError) Error() string { return e.err.Error() }
 func (e *stepsError) Unwrap() error { return e.err }
 
-// notBuiltError refuses approve, which this terrace doesn't have yet: the
-// terminal's question comes in M2, and the agent's approve in M3 (13.2.4).
-// It's a version refusal, as a later terrace approves.
+// notBuiltError refuses approve with no terminal, the agent's, which this
+// terrace doesn't have yet: it comes in M3 (13.2.4). It's a version
+// refusal, as a later terrace approves.
 type notBuiltError struct{}
 
 func (notBuiltError) Error() string {
-	return "approve isn't built yet, in a terminal or for the agent: nothing is approved"
+	return "approve with no terminal isn't built yet: nothing is approved; run it in a terminal to answer the run's question there"
 }
 
 // Kind is errkind.KindVersion.

@@ -1,0 +1,7 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mplan[0m acme-prod/production           [0;1mb6m3[0m
+
+ started 14:45 by you[0;2m · [0mtier production[0;2m · [0m40 units
+ [0;2meu-west-1[0m
+
+ [0;32m✓[0m [0;1mb6m3 planned[0;2m · [0mno changes                 [0;2m1m 47s[0m
+   [0;2munchanged[0m    [0;2m40 units[0m

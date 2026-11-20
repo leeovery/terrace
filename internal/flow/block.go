@@ -57,8 +57,8 @@ var runKeys = []key{{"ctrl-c", "detach or cancel"}, {"l", "log"}, {"s", "show"}}
 var detachKeys = []key{{"d", "detach"}, {"c", "cancel"}, {"esc", "back"}}
 
 // Live reports whether the run has a live block now: a round planning or
-// applying.
-func (v *View) Live() bool { return v.phase.live }
+// applying, its question up, or the wait for the sign-in after the click.
+func (v *View) Live() bool { return v.phase.live || v.asking() || v.signingIn && !v.opt.KeysUnread }
 
 // Finished reports whether the run's close has settled: nothing more
 // draws.
@@ -82,9 +82,34 @@ func (v *View) Asked() bool { return v.askedAsRows }
 // design gives, with a blank row above it where there's room and the row
 // settled last isn't one. It's empty where the run has no live block.
 func (v *View) Block(screen Screen, t Tick) []ink.Row {
-	if !v.phase.live {
+	var rows []ink.Row
+	switch {
+	case v.phase.live:
+		rows = v.phaseBlock(screen, t)
+	case v.asking():
+		s := newSheet(v.form(screen.Width))
+		v.questionBlock(s)
+		rows = s.done()
+	case v.Live():
+		s := newSheet(v.form(screen.Width))
+		v.signInBlock(s, t)
+		rows = s.done()
+	default:
 		return nil
 	}
+	limit := screen.cap()
+	if len(rows) > limit {
+		rows = append(slices.Clone(rows[:max(limit-1, 0)]), rows[len(rows)-1])
+	}
+	if !v.blankAbove && len(rows)+1 <= limit {
+		rows = append([]ink.Row{{}}, rows...)
+	}
+	return rows
+}
+
+// phaseBlock is a round's live block, giving way short of rows in the
+// order the design gives.
+func (v *View) phaseBlock(screen Screen, t Tick) []ink.Row {
 	f := v.form(screen.Width)
 	limit := screen.cap()
 	var gave giving
@@ -111,12 +136,6 @@ func (v *View) Block(screen Screen, t Tick) []ink.Row {
 			break
 		}
 		keep, rows = keep+1, more
-	}
-	if len(rows) > limit {
-		rows = append(slices.Clone(rows[:max(limit-1, 0)]), rows[len(rows)-1])
-	}
-	if !v.blankAbove && len(rows)+1 <= limit {
-		rows = append([]ink.Row{{}}, rows...)
 	}
 	return rows
 }
@@ -305,7 +324,7 @@ func (v *View) foot(s *sheet) {
 // ask is Ctrl-C's question: whether to detach or cancel, what each does,
 // and the keys that answer.
 func (v *View) ask(s *sheet) {
-	s.line().Put(1, "Detach from "+string(v.run.Code)+", or cancel it?", ink.Bold)
+	s.line().Put(1, v.detachQuestion(), ink.Bold)
 	s.next()
 	for _, line := range ink.Wrap(v.detachWhy(), s.f.end()-1) {
 		s.line().Put(1, line, ink.Faint)
@@ -328,9 +347,24 @@ func (v *View) Ask(width int) []ink.Row {
 	return v.settled(s)
 }
 
+// detachQuestion is Ctrl-C's question.
+func (v *View) detachQuestion() string {
+	return "Detach from " + string(v.run.Code) + ", or cancel it?"
+}
+
+// CancelAsked takes Ctrl-C's question down as the person cancels at it:
+// its answer settles as the cancel lands.
+func (v *View) CancelAsked() {
+	v.cancelAsked = true
+	v.TakeQuestionDown()
+}
+
 // detachWhy is what detaching and cancelling each do, with the units
-// running now.
+// running now, or where the run waits on a person, nothing running.
 func (v *View) detachWhy() string {
+	if v.waitsOnPerson() && !v.phase.live {
+		return "detach leaves it waiting; cancel ends it now"
+	}
 	switch n := len(v.phase.running); n {
 	case 0:
 		return "detach leaves it running; cancel starts no more units"

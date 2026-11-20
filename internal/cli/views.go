@@ -159,8 +159,14 @@ func (c commands) onDisplay(ctx context.Context, w io.Writer, show func(ctx cont
 // view draws run in a display of its own, as the command that started it
 // or watch with its code does, and is the command's exit.
 func (c commands) view(cmd *cobra.Command, r runs.Repo, run *record.Run) error {
+	return c.viewAs(cmd, r, run, viewing{via: seam.ViaTerminal})
+}
+
+// viewAs draws run in a display of its own, as v says, and is the
+// command's exit.
+func (c commands) viewAs(cmd *cobra.Command, r runs.Repo, run *record.Run, v viewing) error {
 	return c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
-		end, err := c.follow(ctx, r, run, d, false)
+		end, err := c.follow(ctx, r, run, d, v)
 		if err != nil {
 			return err
 		}
@@ -168,9 +174,19 @@ func (c commands) view(cmd *cobra.Command, r runs.Repo, run *record.Run) error {
 	})
 }
 
-// follow draws run on d from its first event until its view ends, below
-// another run's view where below is set.
-func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d display, below bool) (flow.Ending, error) {
+// viewing is how a run's view draws it: below another run's view, as
+// watch has it once that run ends; from the summary of round from, ending
+// once the run is approved, as approve has it; and where the person's
+// answers come from.
+type viewing struct {
+	below     bool
+	from      int
+	approving bool
+	via       seam.Via
+}
+
+// follow draws run on d from its first event until its view ends.
+func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d display, v viewing) (flow.Ending, error) {
 	st, err := runs.State(ctx, run)
 	if err != nil {
 		return flow.EndGone, within(r, err)
@@ -181,12 +197,13 @@ func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d di
 	defer stop()
 	f := flow.Follower{
 		View: flow.NewView(flow.Options{Zone: c.deps.Now().Location(), Target: r.Target, Run: st.RunStarted,
-			Below: below, KeysUnread: d.keys == nil}),
+			Below: v.below, KeysUnread: d.keys == nil, Now: c.deps.Now, From: v.from, Approving: v.approving}),
 		Out:      d.out,
 		Screen:   d.screen,
 		Now:      c.deps.Now,
 		Keyboard: d.keyboard(),
 		Cancel:   c.cancelling(run),
+		Answer:   c.answering(run, v.via),
 	}
 	end, err := f.Run(ctx, events)
 	if err != nil {
@@ -196,21 +213,43 @@ func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d di
 }
 
 // ended is the command's exit once its view of run ends as end: as the
-// run's state says where it closed, 4 where it waits on a person the view
-// can't ask, and 0 where the person detached (3.5).
+// run's state says where it closed, or waits on a person the view can't
+// ask, 4 for the click or the sign-in and 0 for a plan's offer; and 0
+// where the person detached, or left the offer standing (3.5).
 func (c commands) ended(ctx context.Context, r runs.Repo, run *record.Run, end flow.Ending) error {
 	switch end {
-	case flow.EndWaits:
-		return exit(statusWaiting)
-	case flow.EndClosed:
+	case flow.EndWaits, flow.EndClosed:
 		st, err := runs.State(ctx, run)
 		if err != nil {
 			return within(r, err)
 		}
 		return exit(endStatus(st))
-	case flow.EndDetached, flow.EndGone:
+	case flow.EndDetached, flow.EndLeft, flow.EndGone:
 	}
 	return nil
+}
+
+// answering is how a view lands the person's answer on run: from via, as
+// whoever runs the command. An answer that lost to another, or a question
+// gone, lands nothing, and the run's own events say what did; one that
+// took, whatever failed beside it, is the record's to say too.
+func (c commands) answering(run *record.Run, via seam.Via) func(context.Context, seam.Question, flow.Answer) error {
+	return func(ctx context.Context, q seam.Question, a flow.Answer) error {
+		var err error
+		switch a {
+		case flow.AnswerApprove:
+			_, err = run.Approve(ctx, q, c.deps.Terminals.by(), via)
+		case flow.AnswerReject:
+			_, err = run.Reject(ctx, q, c.deps.Terminals.by(), via)
+		case flow.AnswerNone, flow.AnswerLeave:
+		}
+		_, notWaiting := errors.AsType[*record.NotWaitingError](err)
+		_, recorded := errors.AsType[*record.RecordedError](err)
+		if notWaiting || recorded {
+			return nil
+		}
+		return err
+	}
 }
 
 // cancelling is how a view cancels run: as whoever runs the command, from
@@ -307,7 +346,7 @@ func (c commands) watchRepo(cmd *cobra.Command, r runs.Repo) error {
 			if err != nil {
 				return within(r, err)
 			}
-			end, err := c.follow(ctx, r, run, d, below)
+			end, err := c.follow(ctx, r, run, d, viewing{below: below, via: seam.ViaTerminal})
 			if err != nil {
 				return err
 			}

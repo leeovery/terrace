@@ -1,0 +1,17 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mapply[0m acme-prod/production                                                      [0;2meu-west-1 · [0;1mu3k9[0m
+ planned 12:08[0;2m · [0mexpires 13:08, in 56m[0;2m · [0mtier production[0;2m · [0;1;33mneeds your click[0m
+
+ [0;2m+0[0m [0;2madd[0m   ~2 [0;2mchange[0m   [0;2m±0[0m [0;2mreplace[0m   [0;2m-0[0m [0;2mdestroy[0m   [0;2m←0[0m [0;2mimport[0m                     2 units change[0;2m · 38 unchanged[0m
+
+ [0;1mdestroyed or replaced[0m  [0;2mnone[0m
+
+ [0;1munits[0m  [0;2m2 change[0m
+ data/bucket  ~1        ~ [0;2maws_s3_bucket_lifecycle_configuration.raw[0m rule
+ web/service  ~1        ~ [0;2maws_ecs_service.web[0m desired_count
+ [0;2m38 units unchanged[0m
+
+ [0;1mApply u3k9 to acme-prod/production?[0m  [0;2mapproved 12:12[0m
+
+ [0;1mnext[0m
+   follow the apply
+     [0;36mterrace watch u3k9[0m

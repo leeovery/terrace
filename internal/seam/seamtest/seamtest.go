@@ -19,6 +19,30 @@ import (
 // Run is a run's events, in the order its record holds them.
 type Run struct {
 	Entries []seam.Entry
+	// Shown is when each round's summary is drawn in the run's frames, by
+	// round, which its expiry counts down from.
+	Shown map[int]time.Time
+}
+
+// ShownAt is when e is drawn in the run's frames: a summary as Shown has
+// it, anything else at its own time.
+func (r Run) ShownAt(e seam.Entry) time.Time {
+	if sum, ok := e.Event.(seam.Summary); ok {
+		if t, ok := r.Shown[sum.Round]; ok {
+			return t
+		}
+	}
+	return e.Time
+}
+
+// After is the run's events recorded after t.
+func (r Run) After(t time.Time) []seam.Entry {
+	for i, e := range r.Entries {
+		if e.Time.After(t) {
+			return r.Entries[i:]
+		}
+	}
+	return nil
 }
 
 // Until is the run's events recorded at or before t: the run as a view
@@ -76,10 +100,10 @@ func (s *script) at(t time.Time, ev seam.Event) {
 	s.entries = append(s.entries, seam.Entry{Time: t, Event: ev})
 }
 
-func (s *script) run() Run {
+func (s *script) run(shown map[int]time.Time) Run {
 	out := slices.Clone(s.entries)
 	slices.SortStableFunc(out, func(a, b seam.Entry) int { return a.Time.Compare(b.Time) })
-	return Run{Entries: out}
+	return Run{Entries: out, Shown: shown}
 }
 
 // path is the unit path p names, which must be one.

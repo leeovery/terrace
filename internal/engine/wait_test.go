@@ -382,3 +382,30 @@ func TestARoundWithNoSignInSetUpIsNeverApproved(t *testing.T) {
 		}
 	})
 }
+
+// 5.1.6: a question that needs the delete sign-in where none is set up
+// says so, so every view can say nothing approves it; one whose sign-in
+// is set up, or that needs the click alone, doesn't.
+func TestAQuestionSaysWhereItsSignInIsntSetUp(t *testing.T) {
+	tests := []struct {
+		name    string
+		changes []resourceChange
+		opts    []option
+		want    bool
+	}{
+		{"a delete with no sign-in set up", []resourceChange{destroy("aws_db_instance.main")}, nil, true},
+		{"a delete with its sign-in set up", []resourceChange{destroy("aws_db_instance.main")}, []option{signInSetUp}, false},
+		{"a change alone", []resourceChange{modify("aws_db_instance.main")}, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, done := waitingWorldOf(t, tt.changes, tt.opts...)
+				if got := w.state().SignInMissing; got != tt.want {
+					t.Errorf("the question's sign-in missing = %t, want %t", got, tt.want)
+				}
+				w.finish(done)
+			})
+		})
+	}
+}

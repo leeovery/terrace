@@ -1,0 +1,55 @@
+ terrace ─ destroy acme-staging/staging/data            eu-west-1 · r6d9
+ planned 15:06 · expires 16:06, in 59m · tier staging
+ needs your click and sign-in
+
+ ✖ destroys aws_s3_bucket.raw                                     bucket
+     it holds data
+ ✖ destroys aws_db_instance.main                                database
+     it holds data
+ ✖ destroys aws_kms_key.db                                      database
+     it holds data
+ ✖ destroys aws_secretsmanager_secret.db_password               database
+     it holds data
+ ▲ 24 resources destroyed
+
+ +0 add   ~0 change   ±0 replace   -28 destroy   ←0 import
+
+ destroyed or replaced  28
+ - aws_s3_bucket.raw                                        bucket
+ - aws_s3_bucket_policy.raw                                 bucket
+ - aws_s3_bucket_versioning.raw                             bucket
+ - aws_s3_bucket_server_side_encryption_configuration.raw   bucket
+ - aws_s3_bucket_public_access_block.raw                    bucket
+ - aws_s3_bucket_lifecycle_configuration.raw                bucket
+ - aws_s3_bucket_notification.raw                           bucket
+ - aws_db_instance.main                                     database
+ - aws_kms_key.db                                           database
+ - aws_secretsmanager_secret.db_password                    database
+ - aws_db_subnet_group.main                                 database
+ - aws_db_parameter_group.pg16                              database
+ - aws_security_group.db                                    database
+ - aws_vpc_security_group_ingress_rule.db_from_app          database
+ - aws_kms_alias.db                                         database
+ - aws_secretsmanager_secret_version.db_password            database
+ - aws_iam_role.rds_monitoring                              database
+ - aws_iam_role_policy_attachment.rds_monitoring            database
+ - aws_glue_job.events                                      etl
+ - aws_glue_trigger.hourly                                  etl
+ - aws_iam_role.glue                                        etl
+ - aws_iam_role_policy.glue                                 etl
+ - aws_s3_object.etl_script                                 etl
+ - aws_kinesis_stream.events                                stream
+ - aws_kinesis_firehose_delivery_stream.events              stream
+ - aws_iam_role.firehose                                    stream
+ - aws_iam_role_policy.firehose                             stream
+ - aws_cloudwatch_log_group.firehose                        stream
+
+ units  4 change
+ bucket   -7       - s3_bucket.raw  - s3_bucket_policy.raw  +5
+ database -11      - db_instance.main  - kms_key.db  +9
+ etl      -5       - glue_job.events  - glue_trigger.hourly  +3
+ stream   -5       - kinesis_stream.events  +4
+
+ Destroy acme-staging/staging/data with r6d9?
+ a approve, then sign in   r reject   d details
+

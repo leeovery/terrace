@@ -23,13 +23,15 @@ type Event struct {
 // Ending is how a view of a run ended.
 type Ending uint8
 
-// The endings: the run's close settled; the run waits on a person this view
-// can't ask; the person detached, or a hangup or terminate signal did; or
-// the record's events stopped coming.
+// The endings: the run's close settled, or approve's view ended on the
+// approval; the run waits on a person this view can't ask; the person
+// detached, or a hangup or terminate signal did; the person left a plan's
+// offer standing; or the record's events stopped coming.
 const (
 	EndClosed Ending = iota
 	EndWaits
 	EndDetached
+	EndLeft
 	EndGone
 )
 
@@ -57,10 +59,17 @@ type Follower struct {
 	Keyboard Keyboard
 	// Cancel lands a cancel on the run.
 	Cancel func(ctx context.Context) error
+	// Answer lands the person's answer to question q on the run. Its own
+	// event, as one from anywhere else, settles it in the view.
+	Answer func(ctx context.Context, q seam.Question, a Answer) error
 
 	// caughtUp is whether the view has replayed every entry the record
 	// held when it began: until then rows settle with no block between.
 	caughtUp bool
+	// asked is the question last drawn, by how many the run had put, and
+	// askedAt when: a key read before then answers nothing.
+	asked   int
+	askedAt time.Time
 }
 
 // Run follows events until the view ends, and is how it ended. A hangup, a
@@ -163,6 +172,8 @@ func (f *Follower) key(ctx context.Context, k terminal.Key) (bool, Ending, error
 		return false, 0, nil
 	case k.Kind == terminal.KeyCtrlC:
 		v.PutQuestion()
+	case !v.Detaching() && v.Asking():
+		return f.answer(ctx, k)
 	case !v.Detaching():
 		return false, 0, nil
 	case k.Kind == terminal.KeyEsc:
@@ -171,7 +182,7 @@ func (f *Follower) key(ctx context.Context, k terminal.Key) (bool, Ending, error
 		end, err := f.detach()
 		return true, end, err
 	case k.Kind == terminal.KeyRune && k.Rune == 'c':
-		v.TakeQuestionDown()
+		v.CancelAsked()
 		if err := f.Cancel(ctx); err != nil {
 			return true, EndGone, err
 		}
@@ -179,6 +190,28 @@ func (f *Follower) key(ctx context.Context, k terminal.Key) (bool, Ending, error
 		return false, 0, nil
 	}
 	return false, 0, f.draw(nil)
+}
+
+// answer takes a key at the run's question: one keypress answers, a key
+// read before the question was drawn is thrown away, and a key that
+// answers nothing, Enter among them, does nothing (decision 38). q leaves
+// a plan's offer standing as the command ends.
+func (f *Follower) answer(ctx context.Context, k terminal.Key) (bool, Ending, error) {
+	v := f.View
+	if k.Kind != terminal.KeyRune || f.asked != v.Asks() || k.At.Before(f.askedAt) {
+		return false, 0, nil
+	}
+	switch a := v.AnswerOf(k.Rune); a {
+	case AnswerNone:
+	case AnswerLeave:
+		return true, EndLeft, f.Out.Draw(v.Leave(f.Screen().Width), nil)
+	case AnswerApprove, AnswerReject:
+		q, _ := v.Question()
+		if err := f.Answer(ctx, q, a); err != nil {
+			return true, EndGone, err
+		}
+	}
+	return false, 0, nil
 }
 
 // detach clears the block to a line saying the run goes on, then where to
@@ -204,6 +237,9 @@ func (f *Follower) draw(rows []ink.Row) error {
 	screen := f.Screen()
 	blocks := f.Out.Live() && screen.Roomy()
 	v := f.View
+	if f.caughtUp && v.Asking() && !v.QuestionAsked() && !blocks {
+		rows = append(rows, v.AskQuestion(screen.Width)...)
+	}
 	if v.Detaching() && !v.Asked() && !blocks {
 		rows = append(rows, v.Ask(screen.Width)...)
 	}
@@ -212,5 +248,11 @@ func (f *Follower) draw(rows []ink.Row) error {
 		now := f.Now()
 		block = v.Block(screen, Tick{Now: now, Frame: frameAt(now)})
 	}
-	return f.Out.Draw(rows, block)
+	if err := f.Out.Draw(rows, block); err != nil {
+		return err
+	}
+	if f.caughtUp && v.Asking() && f.asked != v.Asks() {
+		f.asked, f.askedAt = v.Asks(), f.Now()
+	}
+	return nil
 }

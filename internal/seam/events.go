@@ -191,6 +191,11 @@ type ApprovalWaiting struct {
 	// click alone (4.5.8).
 	Needs     Need      `json:"needs"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// SignInMissing is whether the question asks for the delete sign-in and
+	// it isn't set up: the run's tier names none, or the AWS config lacks
+	// its profile. Nothing can approve such a question; it waits until it's
+	// rejected, cancelled or expired (5.1.6).
+	SignInMissing bool `json:"signin_missing,omitzero"`
 }
 
 // ApplyStarted is a round's apply begun. The run's process records it as

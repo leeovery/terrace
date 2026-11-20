@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"bytes"
+	"time"
 	"unicode/utf8"
 )
 
@@ -10,6 +11,9 @@ type Key struct {
 	// Rune is the character typed, zero for a key that's none.
 	Rune rune
 	Kind KeyKind
+	// At is when the key was read: a view throws away a key read before
+	// the question it would answer was drawn (decision 38).
+	At time.Time
 }
 
 // KeyKind is what a key is.

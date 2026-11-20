@@ -56,10 +56,13 @@ func P2G7() Run {
 	s.at(P2G7Applying.Add(-time.Millisecond), seam.Progress{
 		Phase: seam.PhaseApply, Round: 1, Done: 6, Total: 7, Running: 1, NoChanges: 5, Estimate: 20 * time.Second,
 	})
-	return s.run()
+	return s.run(nil)
 }
 
-func h3w8Path(name string) unit.Path { return path("acme-shared/shared/" + name) }
+// H3W8Asking is while h3w8's question waits (summary-click-*).
+var H3W8Asking = At(11, 23, 0)
+
+func h3w8Path(name string) unit.Path { return path("acme-shared/shared/" + region + "/" + name) }
 
 // H3W8 is h3w8, the agent's apply of acme-shared/shared this morning: it
 // needs only the click, moves a resource, removes one from state and
@@ -76,7 +79,7 @@ func H3W8() Run {
 	run := seam.RunStarted{
 		Code: "h3w8", Verb: config.VerbApply, Target: path("acme-shared/shared"), By: seam.ByAgent,
 		Tier: "shared", Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelHuman},
-		Units: units, Count: len(units), Host: seam.Host{Name: "acme-mac", Boot: "boot-1"},
+		Units: units, Region: region, Count: len(units), Host: seam.Host{Name: "acme-mac", Boot: "boot-1"},
 	}
 	s.at(started, run)
 	move := change(seam.ChangeKindMove, "aws_ssoadmin_permission_set.read_only")
@@ -118,7 +121,7 @@ func H3W8() Run {
 		End: seam.StateExpired, Round: 1, Rounds: 1, Duration: time.Hour + time.Minute,
 		Next: seam.Steps(run, seam.EndKinds(seam.StateExpired, config.VerbApply)...),
 	})
-	return s.run()
+	return s.run(map[int]time.Time{1: H3W8Asking})
 }
 
 // LongNamesRunning is 40s into l9n2, its long-named unit still applying.
@@ -166,7 +169,7 @@ func longNamesApplying() (s *script, long unit.Path) {
 // one applying, its output the latest line.
 func LongNames() Run {
 	s, _ := longNamesApplying()
-	return s.run()
+	return s.run(nil)
 }
 
 // LongNamesApplied is l9n2 run on: the long unit applied with a change,
@@ -177,7 +180,7 @@ func LongNamesApplied() Run {
 		Unit: long, Round: 1, Changes: []seam.Change{update("aws_api_gateway_rest_api.main", "body")}, Duration: 49 * time.Second,
 	})
 	s.at(At(15, 0, 50), seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 50 * time.Second})
-	return s.run()
+	return s.run(nil)
 }
 
 // LongNamesPlanned is l9n2 as a plan: api/db planned with a change, and
@@ -195,7 +198,7 @@ func LongNamesPlanned() Run {
 		Unit: long, Round: 1, Changes: []seam.Change{update("aws_api_gateway_rest_api.main", "body")}, Duration: 6 * time.Second,
 		Wait: &seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{db}},
 	})
-	return s.run()
+	return s.run(nil)
 }
 
 // ShortNamesRunning is 40s into s4n8, vpc quiet and db just written.
@@ -222,5 +225,5 @@ func ShortNames() Run {
 	}
 	s.at(ShortNamesRunning.Add(-time.Second), seam.UnitOutput{Unit: units[1].Path, Line: "aws_db_instance.main: Modifying..."})
 	s.at(ShortNamesRunning.Add(-time.Millisecond), seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 0, Total: 4, Running: 2})
-	return s.run()
+	return s.run(nil)
 }

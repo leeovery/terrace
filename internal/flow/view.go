@@ -35,8 +35,19 @@ type Options struct {
 	// once the run it followed ends: a blank row comes between.
 	Below bool
 	// KeysUnread is whether no key is read from the terminal, its stdin
-	// being none: Ctrl-C is never asked about, so the key line leaves it out.
+	// being none: Ctrl-C is never asked about, so the key line leaves it out,
+	// and no question is put.
 	KeysUnread bool
+	// Now is the clock rows settle by, which a summary's expiry counts down
+	// from; nil reads the time of the event that settles them.
+	Now func() time.Time
+	// From is the round whose summary the view opens at, under the run's
+	// header, as approve does: nothing before it settles. 0 opens at the
+	// run's start.
+	From int
+	// Approving is whether the view is approve's: it ends once the run is
+	// approved and needs no more of the person, on how to follow it.
+	Approving bool
 }
 
 // Tick is the moment a block is drawn at: the clock, and the spinner's
@@ -60,10 +71,27 @@ type View struct {
 	summary *seam.Summary
 	planned map[unit.Path]seam.UnitPlanned
 	// question is the question put and not yet answered, nil where none
-	// is; answered is the last answer, and cancel the cancel that landed.
+	// is; answer is the last answer, and cancel the cancel that landed.
 	question *seam.ApprovalWaiting
-	answered *seam.Entry
+	answer   *seam.Entry
 	cancel   *seam.Entry
+	// asks is how many questions the run has put, and questionAsRows the
+	// one that settled as rows, where no block could hold it.
+	asks, questionAsRows int
+	// need and expiresAt are what the last question asked for, and when
+	// its plan expires.
+	need      seam.Need
+	expiresAt time.Time
+	// signingIn is whether the run waits for the delete sign-in, its click
+	// given; cancelAsked whether the person cancelled at Ctrl-C's question,
+	// whose answer settles as the cancel lands.
+	signingIn, cancelAsked bool
+	// nextRound are the units that wait for the round after the one that
+	// finished last, with why.
+	nextRound []seam.UnitWait
+	// opened is whether the view has come to the summary it opens at,
+	// where it opens at one.
+	opened bool
 	// applied is whether an apply began, which for a plan is its offer
 	// taken.
 	applied bool
@@ -116,11 +144,30 @@ func NewView(opt Options) *View {
 }
 
 // Settle takes the run's next event, and is the rows it settles above the
-// live block, laid out for a terminal width columns wide.
+// live block, laid out for a terminal width columns wide. Once the view has
+// finished, nothing more settles.
 func (v *View) Settle(e seam.Entry, width int) []ink.Row {
+	if v.finished {
+		return nil
+	}
 	s := newSheet(v.form(width))
+	if sum, ok := e.Event.(seam.Summary); ok && v.opt.From == sum.Round {
+		v.opened = true
+	}
 	v.take(s, e)
+	if v.opt.From > 0 && !v.opened {
+		return nil
+	}
 	return v.settled(s)
+}
+
+// now is the time rows settle at: the view's clock, or else at, the time
+// of the event that settles them.
+func (v *View) now(at time.Time) time.Time {
+	if v.opt.Now != nil {
+		return v.opt.Now()
+	}
+	return at
 }
 
 func (v *View) form(width int) form { return formAt(width, v.nameWidth) }
@@ -151,20 +198,28 @@ func (v *View) take(s *sheet, e seam.Entry) {
 	case seam.Summary:
 		v.summary = &ev
 		v.phase.live = false
+		v.summarise(s, ev, v.now(e.Time))
+	case seam.NoteAttached:
+		v.note(s, ev.Text, e.Time)
 	case seam.ApprovalWaiting:
-		v.question = &ev
+		v.question, v.need, v.expiresAt = &ev, ev.Needs, ev.ExpiresAt
+		v.asks++
 	case seam.Answered:
-		v.asked = v.asked || ev.Answer == seam.AnswerApproved
-		v.question, v.answered = nil, &e
+		v.answer = &e
+		v.takeAnswer(s, ev, e.Time)
+	case seam.SignedIn:
+		v.signedIn(s, ev.User, e.Time)
 	case seam.ApplyStarted:
 		v.applied = true
 		v.applyStarted(s, ev, e.Time)
 	case seam.CancelRequested:
 		v.cancel = &e
+		v.cancelled(s, e.Time)
 	case seam.RoundFinished:
 		v.roundFinished(s, ev)
 	case seam.RunFinished:
 		v.phase.live = false
+		v.question, v.signingIn = nil, false
 		v.finished = true
 		v.close(s, ev, e.Time)
 	}
@@ -444,6 +499,7 @@ func (v *View) applying(round int) []unit.Path {
 // plan begins.
 func (v *View) roundFinished(s *sheet, ev seam.RoundFinished) {
 	v.phase.live = false
+	v.nextRound = ev.Waiting
 	if len(ev.Waiting) == 0 {
 		return
 	}
@@ -465,5 +521,6 @@ func (v *View) roundFinished(s *sheet, ev seam.RoundFinished) {
 		countSpans(ev.Totals)...)
 	s.groups(3, []group{{ink.S("round "+strconv.Itoa(ev.Round)+" of "+strconv.Itoa(rounds)+" done", ink.Bold)}, applied},
 		firstEnd(s.f.end()-ink.Width(took)-2))
+	s.gap(1)
 	v.begin(seam.PhasePlan, ev.Round+1, v.phase.began, waiting)
 }

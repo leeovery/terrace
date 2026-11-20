@@ -116,7 +116,7 @@ func (k *Keys) halt() {
 // within one, and a read that gets nothing is a pause. Once drain is
 // closed, keys are dropped rather than given.
 func (k *Keys) reading(fd int, stop, drain <-chan struct{}, read []byte) {
-	keys := k.decode(read)
+	keys := stamped(k.decode(read))
 	buf := make([]byte, 256)
 	for {
 		for _, key := range keys {
@@ -137,11 +137,20 @@ func (k *Keys) reading(fd int, stop, drain <-chan struct{}, read []byte) {
 		case err != nil && !errors.Is(err, unix.EINTR) && !errors.Is(err, unix.EAGAIN):
 			return
 		case n > 0:
-			keys = k.decode(buf[:n])
+			keys = stamped(k.decode(buf[:n]))
 		default:
-			keys = k.dec.Idle()
+			keys = stamped(k.dec.Idle())
 		}
 	}
+}
+
+// stamped is keys, each marked as read now.
+func stamped(keys []Key) []Key {
+	now := time.Now()
+	for i := range keys {
+		keys[i].At = now
+	}
+	return keys
 }
 
 // decode is the keys in b, the terminal's answer to DA1 marked as read

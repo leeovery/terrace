@@ -1,0 +1,82 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mplan[0m acme-prod/production           [0;1mk7f2[0m
+ planned 14:02[0;2m · [0mexpires 15:02, in 52m
+ tier production[0;2m · eu-west-1[0m
+ [0;1;33mneeds your click and sign-in[0m
+
+ [0;31m✖[0m [0;1mreplaces aws_db_instance.main[0m
+     [0;2mapi/database · engine_version 15.4 → 16.1[0m
+     [0;2mforces replacement · it holds data[0m
+ [0;33m▲[0m destroys aws_lb_listener_rule.legacy_redirect
+     [0;2mapi/alb[0m
+ [0;33m▲[0m destroys aws_route53_record.old_api
+     [0;2mapi/dns[0m
+ [0;33m▲[0m drift: aws_security_group.db changed outside
+   terrace
+     [0;2mapi/database · this apply puts it back[0m
+ [0;36m·[0m imports aws_s3_bucket.logs cleanly
+     [0;2mdata/bucket[0m
+ [0;36m·[0m waits for round 2
+     [0;2mdata/etl · planned against mock outputs from[0m
+     [0;2mdata/stream[0m
+
+ [0;32m+17[0m [0;2madd[0m   ~20 [0;2mchange[0m   [0;31m±1[0m [0;2mreplace[0m   [0;31m-2[0m [0;2mdestroy[0m
+ [0;36m←1[0m [0;2mimport[0m
+
+ [0;1mdestroyed or replaced[0m  [0;2m3[0m
+ [0;31m±[0m aws_db_instance.main                [0;2mapi/database[0m
+ [0;31m-[0m aws_lb_listener_rule.legacy_redirect     [0;2mapi/alb[0m
+ [0;31m-[0m aws_route53_record.old_api               [0;2mapi/dns[0m
+
+ [0;1munits[0m  [0;2m24 change[0m
+ api/alb            ~1 [0;31m-1[0m
+   [0;31m-[0m [0;2mlb_listener_rule.legacy_redirect[0m  [0;2m+1[0m
+ api/cache          ~1
+   ~ [0;2melasticache_replication_group.main[0m
+ api/database       [0;32m+1[0m ~2 [0;31m±1[0m
+   [0;31m±[0m [0;2mdb_instance.main[0m engine_version, …  [0;2m+3[0m
+ api/dns            [0;32m+1[0m [0;31m-1[0m
+   [0;31m-[0m [0;2mroute53_record.old_api[0m  [0;2m+1[0m
+ api/queue          [0;32m+2[0m
+   [0;32m+[0m [0;2msqs_queue.jobs[0m  [0;32m+[0m [0;2msqs_queue.jobs_dlq[0m
+ api/service        ~2
+   ~ [0;2mecs_service.api[0m desired_count  [0;2m+1[0m
+ auth/lambda        ~1
+   ~ [0;2mlambda_function.pre_signup[0m runtime, …
+ auth/pool          ~1
+   ~ [0;2mcognito_user_pool.main[0m password_policy
+ data/alarms        [0;32m+4[0m
+   [0;32m+[0m [0;2mcloudwatch_metric_alarm.stream_lag[0m  [0;2m+3[0m
+ data/bucket        ~1 [0;36m←1[0m
+   ~ [0;2ms3_bucket_policy.raw[0m policy  [0;36m←[0m [0;2ms3_bucket.logs[0m
+ data/etl           [0;32m+2[0m
+   [0;32m+[0m [0;2mglue_job.events[0m  [0;32m+[0m [0;2mglue_trigger.hourly[0m
+ data/stream        [0;32m+3[0m
+   [0;32m+[0m [0;2mkinesis_stream.events[0m  [0;32m+[0m [0;2miam_role.firehose[0m  [0;2m+1[0m
+ data/warehouse     ~1
+   ~ [0;2mredshift_cluster.main[0m number_of_nodes
+ ops/alarms         ~1
+   ~ [0;2mcloudwatch_metric_alarm.api_5xx[0m threshold
+ ops/iam            ~2
+   ~ [0;2miam_role.deploy[0m max_session_duration  [0;2m+1[0m
+ ops/sns            [0;32m+1[0m
+   [0;32m+[0m [0;2msns_topic.oncall[0m
+ platform/cluster   ~1
+   ~ [0;2meks_cluster.main[0m enabled_cluster_log_types
+ platform/ecr       [0;32m+1[0m
+   [0;32m+[0m [0;2mecr_repository.worker[0m
+ platform/endpoints [0;32m+2[0m
+   [0;32m+[0m [0;2mvpc_endpoint.ssm[0m  [0;32m+[0m [0;2mvpc_endpoint.ssmmessages[0m
+ platform/nodes     ~2
+   ~ [0;2meks_node_group.general[0m scaling_config  [0;2m+1[0m
+ web/bucket         ~1
+   ~ [0;2ms3_bucket_lifecycle_configuration.assets[0m rule
+ web/cdn            ~1
+   ~ [0;2mcloudfront_distribution.main[0m
+ web/dns            ~1
+   ~ [0;2mroute53_record.www[0m alias
+ web/service        ~1
+   ~ [0;2mecs_service.web[0m task_definition
+ [0;2m16 units unchanged[0m
+
+ [0;1mApply k7f2's plan to acme-prod/production?[0m
+ [0;1;38;2;98;163;251ma[0m [0;2mapply, then sign in[0m   [0;1;38;2;98;163;251mq[0m [0;2mdone[0m

@@ -14,24 +14,38 @@ import (
 
 // TestPlainOutputOfEachFramesRun holds each frame's run, printed as plain
 // output, to its text golden: the lines a terminal settles, once each, at
-// 120 columns, with no escape anywhere (design/terminal-ui.md, "Plain
-// output"; 8.4.3).
+// 120 columns, with no escape anywhere, and no question: a run that waits
+// on a person ends on what it waits for and how to follow it
+// (design/terminal-ui.md, "Plain output"; 8.4.3, 3.3.2).
 func TestPlainOutputOfEachFramesRun(t *testing.T) {
 	t.Parallel()
 	tests := map[string]seamtest.Run{
-		"k7f2":         seamtest.K7F2(),
-		"k7f2-failure": seamtest.K7F2Failure(),
-		"p2g7":         seamtest.P2G7(),
-		"h3w8":         seamtest.H3W8(),
+		"k7f2":           seamtest.K7F2(),
+		"k7f2-failure":   seamtest.K7F2Failure(),
+		"k7f2-waiting":   {Entries: seamtest.K7F2().Until(seamtest.K7F2Asking)},
+		"k7f2-rejected":  seamtest.K7F2Rejected(),
+		"k7f2-cancelled": seamtest.K7F2Cancelled(),
+		"k7f2-offer":     seamtest.K7F2Offer(),
+		"k7f2-withdrawn": seamtest.K7F2Withdrawn(),
+		"p2g7":           seamtest.P2G7(),
+		"h3w8":           seamtest.H3W8(),
+		"u3k9":           seamtest.U3K9(),
+		"r6d9":           seamtest.R6D9(),
+		"b6m3":           seamtest.B6M3(),
 	}
 	for name, run := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			lines := flow.NewLines(&out, ink.None)
-			view := flow.NewView(flow.Options{Zone: seamtest.Zone})
+			view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
 			for _, e := range run.Entries {
 				if err := lines.Draw(view.Settle(e, flow.MostWidth), view.Block(flow.Screen{Width: flow.MostWidth}, flow.Tick{Now: e.Time})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if view.Waiting() {
+				if err := lines.Draw(view.Waits(flow.MostWidth), nil); err != nil {
 					t.Fatal(err)
 				}
 			}

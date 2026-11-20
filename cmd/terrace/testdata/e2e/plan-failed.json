@@ -175,6 +175,7 @@
         "needs": "acme-prod/production/api/eu-west-1/database"
       }
     ],
-    "notes": []
+    "notes": [],
+    "compact": "terrace <code 1> · plan acme-prod/production/api · tier production\nplanned <clock>\n\n· alb read mock outputs no round makes real: from acme-prod/production/platform/eu-west-1/vpc\n✗ database failed to plan\n\n+3 add · ~0 change · ±0 replace · -0 destroy · ←0 import\n1 unit change\n\nto see it in full, and apply it there:\nterrace watch <code 1>\n"
   }
 }

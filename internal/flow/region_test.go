@@ -20,9 +20,11 @@ func rows(texts ...string) []ink.Row {
 // The live region's writes, by their exact bytes (design/terminal-ui.md,
 // "The redraw"): the cursor hidden before the first block; each redraw up
 // the block's height, erased below, and drawn again under the rows that
-// settle; a terminal narrowed between redraws counted as it wrapped the
-// block; and the cursor shown again once no block is drawn, as a terminal
-// too narrow for one has none, leaving Close nothing to put back.
+// settle; the same block, nothing settled, not written at all, but on a
+// terminal resized; a terminal narrowed between redraws counted as it
+// wrapped the block; and the cursor shown again once no block is drawn, as
+// a terminal too narrow for one has none, leaving Close nothing to put
+// back.
 func TestTheLiveRegionWritesItsRedrawsByTheirBytes(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -37,6 +39,8 @@ func TestTheLiveRegionWritesItsRedrawsByTheirBytes(t *testing.T) {
 		{"rows that settle before any block, the cursor left shown", rows(" header"), nil, 20, " header\n"},
 		{"the first block, the cursor hidden first", nil, rows(" 1 of 2", " keys"), 20, "\x1b[?25l 1 of 2\n keys\n"},
 		{"a row settled, the block drawn again below it", rows(" ✓ vpc"), rows(" 2 of 2", " keys"), 20, "\r\x1b[2A\x1b[J ✓ vpc\n 2 of 2\n keys\n"},
+		{"the same block again, nothing settled: nothing written", nil, rows(" 2 of 2", " keys"), 20, ""},
+		{"the same block on a terminal resized, drawn again", nil, rows(" 2 of 2", " keys"), 30, "\r\x1b[2A\x1b[J 2 of 2\n keys\n"},
 		{"a wide block", nil, rows(" "+strings.Repeat("x", 18), " keys"), 20, "\r\x1b[2A\x1b[J " + strings.Repeat("x", 18) + "\n keys\n"},
 		{"the terminal narrowed, its wide row wrapped onto two", nil, rows(" keys"), 10, "\r\x1b[3A\x1b[J keys\n"},
 		{"the block cleared to the rows that settle, the cursor shown", rows(" detached"), nil, 10, "\r\x1b[1A\x1b[J\x1b[?25h detached\n"},

@@ -137,7 +137,8 @@ func TestATerminalThatAnswersNothingIsWaitedOnNoLonger(t *testing.T) {
 
 // The reader takes keys as they're typed: what came in while the
 // background was asked first, a late answer split across reads dropped
-// whole, and a lone Esc a key once nothing follows it.
+// whole, and a lone Esc a key once nothing follows it. Each key is stamped
+// with when it was read.
 func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 	t.Parallel()
 	tty, other := pty(t)
@@ -148,10 +149,15 @@ func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 	k := &Keys{in: tty, c: make(chan Key), restore: restore, set: true, read: []byte("a\x1b]11;rgb:"), answered: make(chan struct{})}
 	k.start()
 	defer func() { _ = k.Close() }() // the test's own pty
+	began := time.Now()
 	next := func() Key {
 		t.Helper()
 		select {
 		case key := <-k.C():
+			if key.At.Before(began) || key.At.After(time.Now()) {
+				t.Errorf("%v was stamped read at %v, want the moment it was read", key, key.At)
+			}
+			key.At = time.Time{}
 			return key
 		case <-time.After(2 * time.Second):
 			t.Fatal("no key came")

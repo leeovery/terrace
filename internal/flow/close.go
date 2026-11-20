@@ -96,9 +96,9 @@ func (v *View) closing(ev seam.RunFinished, at time.Time, f form) (closeHead, []
 		head := []group{{ink.S(code+" rejected "+v.byAt(v.answeredAt(at)), ink.Bold)}}
 		return closeHead{mark: ink.S("■", ink.Faint), groups: head}, v.notApplied(ev, f)
 	case seam.StateExpired:
-		head := []group{{ink.S(code+" expired "+Clock(at, v.opt.Zone), ink.Faint)}}
+		head := []group{{ink.S(code+" expired "+Clock(at, v.opt.Zone), ink.Bold)}}
 		if v.run.Verb != config.VerbPlan {
-			head = append(head, group{ink.S("not approved", ink.Faint)})
+			head = append(head, group{ink.S("not approved", ink.Plain)})
 		}
 		return closeHead{mark: ink.S("◷", ink.Faint), groups: head}, v.notApplied(ev, f)
 	case seam.StatePlanning, seam.StatePlanned, seam.StateWaiting, seam.StateSigningIn, seam.StateApplying,
@@ -136,11 +136,11 @@ func (v *View) byAt(when time.Time, by seam.By) string {
 // answeredAt is when the run's last question was answered and by whom,
 // at where none was.
 func (v *View) answeredAt(at time.Time) (time.Time, seam.By) {
-	if v.answered == nil {
+	if v.answer == nil {
 		return at, ""
 	}
-	a, _ := v.answered.Event.(seam.Answered)
-	return v.answered.Time, a.By
+	a, _ := v.answer.Event.(seam.Answered)
+	return v.answer.Time, a.By
 }
 
 // offerTaken reports whether the run is a plan whose offer was taken,
@@ -370,7 +370,9 @@ func writeSteps(s *sheet, steps []step) {
 	if len(steps) == 0 {
 		return
 	}
-	s.gap(1)
+	if s.y == 0 || s.at(s.y-1).Width() > 0 {
+		s.gap(1)
+	}
 	s.line().Put(1, "next", ink.Bold)
 	s.next()
 	for _, st := range steps {
@@ -384,9 +386,16 @@ func writeSteps(s *sheet, steps []step) {
 }
 
 // Detach is the rows that settle as the person detaches at at: the live
-// block cleared to a line saying the run goes on, then where to follow it.
+// block cleared to a line saying the run goes on, then where to follow it;
+// or where the run waits on the person, what it waits for, and where to
+// approve it.
 func (v *View) Detach(at time.Time, width int) []ink.Row {
 	s := newSheet(v.form(width))
+	defer func() { v.detaching = false }()
+	if v.waitsOnPerson() {
+		v.detachWaiting(s, &at)
+		return v.settled(s)
+	}
 	if !v.blankAbove {
 		s.gap(1)
 	}
@@ -402,9 +411,13 @@ func (v *View) Detach(at time.Time, width int) []ink.Row {
 	return v.settled(s)
 }
 
-// Waiting reports whether the run waits on a person's answer to its
-// question now, and none has landed.
-func (v *View) Waiting() bool { return v.question != nil && !v.finished }
+// waitsOnPerson reports whether the run waits on a person now: for the
+// answer to its question, or for the sign-in after the click.
+func (v *View) waitsOnPerson() bool { return (v.question != nil || v.signingIn) && !v.finished }
+
+// Waiting reports whether the run waits on a person this view can't ask,
+// as where it reads no keys.
+func (v *View) Waiting() bool { return v.waitsOnPerson() && v.opt.KeysUnread }
 
 // Waits is the rows that settle where the run waits on a person and this
 // view can't ask: what it waits for and until when, then where to see it
@@ -414,12 +427,7 @@ func (v *View) Waits(width int) []ink.Row {
 	if !v.blankAbove {
 		s.gap(1)
 	}
-	q := v.question
-	s.groups(1, []group{
-		{ink.S(string(v.run.Code)+" waits for "+needWords(q.Needs), ink.Faint)},
-		{ink.S("expires "+Clock(q.ExpiresAt, v.opt.Zone), ink.Faint)},
-	})
-	writeSteps(s, []step{{"to see it in full, and approve it there", seam.StepCommand(seam.StepKindWatch, v.run, "")}})
+	v.waitsLine(s, nil)
 	return v.settled(s)
 }
 
