@@ -18,22 +18,35 @@ type tx struct {
 	v   view
 }
 
-// transact runs fn on the run's state under its lock, and is the state fn
-// leaves, with fn's error.
+// transact runs fn on the run's state under its lock, as locked does, and
+// is the state fn leaves, with fn's error.
 func (r *Run) transact(ctx context.Context, fn func(*tx) error) (RunState, error) {
-	t, err := r.locked(ctx, 0, fn)
+	t, err := r.locked(ctx, fn)
 	if t == nil {
 		return RunState{}, err
 	}
 	return t.v.st.Clone(), err
 }
 
-// locked runs fn on the run's state under its lock, opening the events file
-// with flag's further modes, and is the change fn made, nil where fn never
-// ran. The run's lock serialises its changes, in this process as across
-// processes; the handle's mutex guards only its copy of what it last read.
-// Where the state folder fails, its error is a *StateError.
-func (r *Run) locked(ctx context.Context, flag int, fn func(*tx) error) (t *tx, err error) {
+// locked runs fn on the state of the run under its lock, as lockedWith
+// does, every change to a run that has started going through it. A record
+// with no start this terrace knows takes no change: its error is an
+// *UnreadableError, as reading it gives.
+func (r *Run) locked(ctx context.Context, fn func(*tx) error) (*tx, error) {
+	return r.lockedWith(ctx, 0, func(t *tx) error {
+		if t.v.st.State == "" {
+			return r.unreadable(ErrNoStart)
+		}
+		return fn(t)
+	})
+}
+
+// lockedWith runs fn on the run's state under its lock, opening the events
+// file with flag's further modes, and is the change fn made, nil where fn
+// never ran. The run's lock serialises its changes, in this process as
+// across processes; the handle's mutex guards only its copy of what it last
+// read. Where the state folder fails, its error is a *StateError.
+func (r *Run) lockedWith(ctx context.Context, flag int, fn func(*tx) error) (t *tx, err error) {
 	j, err := openJournal(ctx, r.path(eventsFile), flag)
 	if err != nil {
 		return nil, r.failed(err)
@@ -155,7 +168,8 @@ func (t *tx) checkpoint() error {
 // start, an answer, a cancel and a sign-in, which Start, the answers and
 // SignIn record, and the close the record writes itself of a run a cancel
 // had landed on whose process has gone. Where e is recorded but what
-// follows its write fails, the error is a *RecordedError.
+// follows its write fails, the error is a *RecordedError. Wherever e is
+// recorded, its entry is given, whatever error comes with it.
 func (r *Run) Append(ctx context.Context, e seam.Event) (seam.Entry, RunState, error) {
 	var entry seam.Entry
 	st, err := r.transact(ctx, func(t *tx) error {
@@ -171,7 +185,7 @@ func (r *Run) Append(ctx context.Context, e seam.Event) (seam.Entry, RunState, e
 // no copy of the run's state.
 func (r *Run) Write(ctx context.Context, e seam.Event) (seam.Entry, error) {
 	var entry seam.Entry
-	_, err := r.locked(ctx, 0, func(t *tx) error {
+	_, err := r.locked(ctx, func(t *tx) error {
 		var err error
 		entry, err = t.append(e)
 		return err
@@ -227,8 +241,9 @@ func (a *aftermath) take(err error) error {
 func (a aftermath) err() error { return errors.Join(a...) }
 
 // settle brings the run up to date at now before anything else is recorded
-// on it, whoever looks first: a run whose process has gone is closed as
-// failed (4.6.6), and a round past its plan's expiry has expired (4.4.4).
+// on it, whoever looks first: a run whose process has gone without closing
+// it is closed, as goneFinish says (4.6.6), and a round past its plan's
+// expiry has expired (4.4.4).
 func (t *tx) settle(after *aftermath, now time.Time) error {
 	if err := after.take(t.closeIfDead(now)); err != nil {
 		return err
@@ -246,23 +261,34 @@ func (t *tx) expire(after *aftermath, now time.Time) error {
 	return after.take(err)
 }
 
-// closeIfDead closes the live run as failed where its process has gone,
-// though a cancel had landed, as goneClose says. A lease that can't be
-// probed is taken as held, so nothing is closed.
+// closeIfDead closes the run where its process has gone without closing
+// it, as goneFinish says. A lease that can't be probed is taken as held, so
+// nothing is closed.
 func (t *tx) closeIfDead(now time.Time) error {
 	st := t.v.st
-	if !st.Live() {
+	if !st.Live() && !st.unclosed() {
 		return nil
 	}
 	if gone, _ := t.run.gone(st); !gone {
 		return nil
 	}
-	_, err := t.record(seam.RunFinished{
-		End:          seam.StateFailed,
-		Round:        st.Round,
-		Rounds:       st.Rounds,
-		Duration:     min(max(now.Sub(st.StartedAt), 0), seam.MaxDuration),
-		StoppedWhile: st.doing(),
-	}, now)
+	_, err := t.record(st.goneFinish(now), now)
 	return err
+}
+
+// goneFinish is the record's close at now of the run in s, whose process
+// has gone without closing it (4.6.6): a live run failed, saying what it
+// was doing, though a cancel had landed, as goneClose says; a run that
+// ended as it asked, by an answer, an expiry or a cancel, as it ended then.
+// Either way its next steps are its end's, of the run as it runs again.
+func (s RunState) goneFinish(now time.Time) seam.RunFinished {
+	close := seam.RunFinished{End: seam.StateFailed, Round: s.Round, Rounds: s.Rounds, StoppedWhile: s.doing()}
+	until := now
+	if s.State.Ended() {
+		close.End, close.StoppedWhile, until = s.State, "", s.EndedAt
+	}
+	close.Duration = min(max(until.Sub(s.StartedAt), 0), seam.MaxDuration)
+	rerun := s.Rerun()
+	close.Next = seam.Steps(rerun, seam.EndKinds(close.End, rerun.Verb)...)
+	return close
 }

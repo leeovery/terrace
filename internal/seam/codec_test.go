@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/testguard"
 	"github.com/leeovery/terrace/internal/unit"
@@ -84,6 +85,11 @@ func sampleEntries() []seam.Entry {
 			},
 			Region: "eu-west-1",
 			Count:  2,
+			OfferRefused: &seam.OfferRefused{
+				Kind:  errkind.KindNever,
+				Tiers: []config.TierName{"legacy"},
+				Units: []unit.Path{path("acme-prod/production/eu-west-1/data/etl")},
+			},
 			Host: seam.Host{
 				Name: "build-01", Machine: "3f1e2d4c-5b6a-4798-8a9b-0c1d2e3f4a5b", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c",
 			},

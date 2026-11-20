@@ -113,7 +113,7 @@ func unprobeable(t *testing.T, run *record.Run) *record.Run {
 // its lease up and makes it one this terrace can't probe.
 func closedLease(t *testing.T, s *record.Store, start seam.RunStarted, events ...seam.Event) *record.Run {
 	t.Helper()
-	run, lease, err := s.Start(t.Context(), start, record.Facts{})
+	run, lease, err := s.Start(t.Context(), start, record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestARunReadWholeWhoseLeaseCantBeProbedHoldsAsItsStateSays(t *testing.T) {
 	s := openStore(t, newClock())
 	run := closedLease(t, s, apply(api))
 
-	_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+	_, _, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 
 	overlap, ok := errors.AsType[*record.OverlapError](err)
 	if !ok || overlap.Run.Code != run.Code() || overlap.Run.Unreadable != nil || !errors.Is(overlap.Run.Unsettled, os.ErrPermission) {
@@ -149,7 +149,7 @@ func TestARunReadWholeThatCantBeSettledHoldsAsItsStateSays(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+	_, _, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 
 	overlap, ok := errors.AsType[*record.OverlapError](err)
 	if !ok || overlap.Run.Code != run.Code() || overlap.Run.Unreadable != nil || !deniedAs(overlap.Run.Unsettled, run) {
@@ -177,7 +177,7 @@ func TestARunReadWholeWhoseLeaseCantBeProbedHoldsNothingMore(t *testing.T) {
 			s := openStore(t, newClock())
 			closedLease(t, s, tt.start, tt.events...)
 
-			_, lease, err := s.Start(t.Context(), started(tt.verb, api), record.Facts{})
+			_, lease, err := s.Start(t.Context(), started(tt.verb, api), record.Facts{}, nil)
 			if err != nil {
 				t.Fatalf("Start(%s %s) error = %v, want it to start", tt.verb, api, err)
 			}
@@ -213,7 +213,7 @@ func TestADeniedRunHoldsEveryUnitForItsPlanAndADay(t *testing.T) {
 	s := openStore(t, newClock())
 	run := denied(t, deadRun(t, s), 24*time.Hour)
 
-	_, _, err := s.Start(t.Context(), apply(etl), record.Facts{})
+	_, _, err := s.Start(t.Context(), apply(etl), record.Facts{}, nil)
 
 	overlap, ok := errors.AsType[*record.OverlapError](err)
 	if !ok || overlap.Run.Code != run.Code() || !deniedAs(overlap.Run.Unreadable, run) {
@@ -237,7 +237,7 @@ func TestALapsedRunWhoseLeaseCantBeProbedExpires(t *testing.T) {
 	if err != nil || st.State != seam.StateExpired {
 		t.Errorf("State() of a lapsed run whose lease can't be probed = %s, %v, want it expired", st.State, err)
 	}
-	if _, lease, err := s.Start(t.Context(), apply(api), record.Facts{}); err != nil {
+	if _, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil); err != nil {
 		t.Errorf("Start() over its units error = %v, want it to start", err)
 	} else {
 		_ = lease.Close()
@@ -253,7 +253,7 @@ func TestADeniedRunPastItsPlanAndADayHoldsNothing(t *testing.T) {
 			s := openStore(t, newClock())
 			run := denied(t, deadRun(t, s), age)
 
-			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 			if err != nil {
 				t.Fatalf("Start() error = %v, want it to start", err)
 			}
@@ -294,7 +294,7 @@ func TestADeniedRunHoldsForTheLongestPlanTheConfigAllows(t *testing.T) {
 	s := threeDayStore(t)
 	run := denied(t, deadRun(t, s), 2*24*time.Hour)
 
-	_, _, err := s.Start(t.Context(), apply(etl), record.Facts{})
+	_, _, err := s.Start(t.Context(), apply(etl), record.Facts{}, nil)
 
 	if overlap, ok := errors.AsType[*record.OverlapError](err); !ok || !deniedAs(overlap.Run.Unreadable, run) {
 		t.Errorf("Start() error = %v, want an overlap naming %s, closed to this user", err, run.Code())
@@ -307,7 +307,7 @@ func TestADeniedRunPastTheLongestPlanAndADayHoldsNothing(t *testing.T) {
 	s := threeDayStore(t)
 	denied(t, deadRun(t, s), 4*24*time.Hour+time.Hour)
 
-	_, lease, err := s.Start(t.Context(), apply(etl), record.Facts{})
+	_, lease, err := s.Start(t.Context(), apply(etl), record.Facts{}, nil)
 	if err != nil {
 		t.Fatalf("Start() error = %v, want it to start", err)
 	}
@@ -356,7 +356,7 @@ func TestAnUnreadableRunHoldsItsUnitsWhileItsLeaseIsHeld(t *testing.T) {
 			s := openStore(t, newClock())
 			run := tt.spoil(t, tt.lease(t, s))
 
-			_, _, err := s.Start(t.Context(), started(tt.verb, tt.units...), record.Facts{})
+			_, _, err := s.Start(t.Context(), started(tt.verb, tt.units...), record.Facts{}, nil)
 
 			overlap, ok := errors.AsType[*record.OverlapError](err)
 			if !ok || overlap.Run.Code != run.Code() || overlap.Run.Unreadable == nil {
@@ -389,7 +389,7 @@ func TestAnUnreadableRunHoldsNothingMore(t *testing.T) {
 			s := openStore(t, newClock())
 			run := tt.spoil(t, tt.lease(t, s))
 
-			mine, lease, err := s.Start(t.Context(), started(tt.verb, tt.units...), record.Facts{})
+			mine, lease, err := s.Start(t.Context(), started(tt.verb, tt.units...), record.Facts{}, nil)
 			if err != nil {
 				t.Fatalf("Start(%s %v) error = %v, want it to start", tt.verb, tt.units, err)
 			}

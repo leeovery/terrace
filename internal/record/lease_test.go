@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,7 +49,7 @@ func kill(t *testing.T, cmd *exec.Cmd) {
 // is given up at once.
 func deadRun(t *testing.T, s *record.Store) *record.Run {
 	t.Helper()
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,11 +59,33 @@ func deadRun(t *testing.T, s *record.Store) *record.Run {
 	return run
 }
 
-// 4.6.6, 4.S18: a run whose process stopped while it applied reads as failed,
-// with what it was doing, and an apply of its units is no longer refused.
+// 4.8.4: a plan whose offer was taken is an apply, and its crash close's
+// next step runs it again as one.
+func TestADeadTakenOfferRunsAgainAsAnApply(t *testing.T) {
+	s := openStore(t, newClock())
+	run, lease, err := s.Start(t.Context(), plan(api), record.Facts{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, run, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
+	approve(t, run, q1)
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st := stateOf(t, run)
+
+	if st.Finished == nil || len(st.Finished.Next) != 2 || st.Finished.Next[1].Command != "terrace apply acme-prod/production" {
+		t.Errorf("the dead taken offer's close = %+v, want the apply again", st.Finished)
+	}
+}
+
+// 4.6.6, 4.S18, 4.6.5: a run whose process stopped while it applied reads
+// as failed, with what it was doing and a failure's next steps, and an apply
+// of its units is no longer refused.
 func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +105,104 @@ func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 		t.Errorf("the run once its process died is %s, closed %+v, want failed, its process stopped while applying",
 			st.State, st.Finished)
 	}
+	want := []seam.Step{
+		{Kind: seam.StepKindLog, Command: "terrace show " + string(run.Code()) + " --log"},
+		{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"},
+	}
+	if st.Finished != nil && !slices.Equal(st.Finished.Next, want) {
+		t.Errorf("the close's next steps = %+v, want %+v", st.Finished.Next, want)
+	}
 	if plansLeft(t, run) {
 		t.Error("the run closed as failed kept its plan files, want them deleted")
 	}
 	startRun(t, s, apply(api))
+}
+
+// 4.6.6, 4.9.1: a run that ended as it asked, by an answer, an expiry or a
+// cancel, whose process went without closing it, is closed as it ended,
+// with that end's next steps of the run as it runs again, a taken offer as
+// an apply, and its time runs to its end. While its process lives, the
+// close is the process's to write.
+func TestADeadRunEndedAsItAskedIsClosedAsItEnded(t *testing.T) {
+	expire := func(t *testing.T, _ *record.Run, clk *clock) {
+		t.Helper()
+		clk.advance(time.Hour)
+	}
+	reject := func(t *testing.T, run *record.Run, _ *clock) {
+		t.Helper()
+		if _, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel := func(t *testing.T, run *record.Run, _ *clock) {
+		t.Helper()
+		if _, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	takenThen := func(end func(*testing.T, *record.Run, *clock)) func(*testing.T, *record.Run, *clock) {
+		return func(t *testing.T, run *record.Run, clk *clock) {
+			t.Helper()
+			approve(t, run, q1)
+			end(t, run, clk)
+		}
+	}
+	const (
+		again = "terrace apply acme-prod/production"
+		plans = "terrace plan acme-prod/production"
+	)
+	tests := []struct {
+		name string
+		ev   seam.RunStarted
+		need seam.Need
+		end  func(*testing.T, *record.Run, *clock)
+		want seam.State
+		next []seam.StepKind
+		last string
+	}{
+		{"rejected", apply(api), seam.NeedClick, reject, seam.StateRejected, []seam.StepKind{seam.StepKindAgain}, again},
+		{"expired", apply(api), seam.NeedClick, expire, seam.StateExpired, []seam.StepKind{seam.StepKindAgain}, again},
+		{"cancelled", apply(api), seam.NeedClick, cancel, seam.StateCancelled, []seam.StepKind{seam.StepKindShow, seam.StepKindAgain}, again},
+		{"a plan's offer expired", plan(api), seam.NeedClick, expire, seam.StateExpired, []seam.StepKind{seam.StepKindPlan}, plans},
+		{"a taken offer expired before its sign-in", plan(api), seam.NeedClickAndSignin, takenThen(expire),
+			seam.StateExpired, []seam.StepKind{seam.StepKindAgain}, again},
+		{"a taken offer cancelled before its sign-in", plan(api), seam.NeedClickAndSignin, takenThen(cancel),
+			seam.StateCancelled, []seam.StepKind{seam.StepKindShow, seam.StepKindAgain}, again},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clk := newClock()
+			run, lease, err := openStore(t, clk).Start(t.Context(), tt.ev, record.Facts{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendAll(t, run, summary(1, 1, tt.need, api), asks(1, tt.need))
+			tt.end(t, run, clk)
+			if st := stateOf(t, run); st.State != tt.want || st.Finished != nil {
+				t.Fatalf("the run with its process alive is %s, closed %+v; want %s, unclosed", st.State, st.Finished, tt.want)
+			}
+			if err := lease.Close(); err != nil {
+				t.Fatal(err)
+			}
+			clk.advance(3 * time.Hour)
+
+			st := stateOf(t, run)
+
+			if st.State != tt.want || st.Finished == nil || st.Finished.End != tt.want || st.Finished.StoppedWhile != "" {
+				t.Fatalf("the run once its process went is %s, closed %+v; want closed as %s", st.State, st.Finished, tt.want)
+			}
+			var kinds []seam.StepKind
+			for _, s := range st.Finished.Next {
+				kinds = append(kinds, s.Kind)
+			}
+			if !slices.Equal(kinds, tt.next) || st.Finished.Next[len(kinds)-1].Command != tt.last {
+				t.Errorf("the close's next steps = %+v, want %v, the last %q", st.Finished.Next, tt.next, tt.last)
+			}
+			if want := st.EndedAt.Sub(st.StartedAt); st.Finished.Duration != want {
+				t.Errorf("the close's duration = %v, want %v, to the run's end", st.Finished.Duration, want)
+			}
+		})
+	}
 }
 
 // 4.6.6: a cancelling run whose process stopped closes failed, as nobody
@@ -93,7 +210,7 @@ func TestARunWhoseProcessDiedIsClosedAsFailed(t *testing.T) {
 // was doing when the cancel landed.
 func TestADeadCancellingRunSaysWhatItWasDoing(t *testing.T) {
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +306,7 @@ func TestProbesDontCollide(t *testing.T) {
 func TestAToolLeftRunningCantKeepADeadRunAlive(t *testing.T) {
 	stateDir := t.TempDir()
 	s := openStoreIn(t, stateDir, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +402,7 @@ func TestTheRunsOwnProcessNeverProbesItsLease(t *testing.T) {
 		t.Skip("root reads a file whatever its mode")
 	}
 	s := openStore(t, newClock())
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

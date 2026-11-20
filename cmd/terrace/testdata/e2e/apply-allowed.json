@@ -1,0 +1,36 @@
+{
+  "code": "<code 1>",
+  "verb": "apply",
+  "target": "acme-staging/staging/platform/eu-west-1/vpc",
+  "flags": {
+    "with_deps": false,
+    "local": false,
+    "affected": false
+  },
+  "tier": "staging",
+  "by": "agent",
+  "started_at": "<time>",
+  "state": "done",
+  "needs": "none",
+  "round": 1,
+  "rounds": 1,
+  "ended_at": "<time>",
+  "watch": "terrace watch <code 1>",
+  "next": [
+    {
+      "lead": "every unit, its changes and its log",
+      "command": "terrace show <code 1>"
+    }
+  ],
+  "notes": [],
+  "results": [
+    {
+      "unit": "acme-staging/staging/platform/eu-west-1/vpc",
+      "outcome": "applied",
+      "round": 1,
+      "duration": 0,
+      "applied": 1,
+      "planned": 1
+    }
+  ]
+}

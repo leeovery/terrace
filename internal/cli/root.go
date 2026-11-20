@@ -6,17 +6,68 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/launch"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runs"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/start"
 )
 
 // Deps is what the commands need, built once by run.
 type Deps struct {
 	Version string
+	// Launcher starts runs and their processes, for plan, apply and destroy.
+	Launcher Launcher
+	// Records opens a repo's kept runs, for the commands that take a code.
+	Records Records
+	// Process runs a run in the process launched for it.
+	Process Process
+	// Getwd is the folder the command runs in.
+	Getwd func() (string, error)
+	// Now is the wall clock; its zone is the one times are given in.
+	Now func() time.Time
+	// Terminals are which of stdin and stdout are terminals.
+	Terminals Terminals
+}
+
+// Terminals are which of the command's stdin and stdout are terminals.
+type Terminals struct {
+	Stdin, Stdout bool
+}
+
+// by is who a command run with these acts as: the agent where neither is a
+// terminal, and the person otherwise (4.1.7).
+func (t Terminals) by() seam.By {
+	if !t.Stdin && !t.Stdout {
+		return seam.ByAgent
+	}
+	return seam.ByYou
+}
+
+// Launcher starts a run and its process, as launch.Launcher does.
+type Launcher interface {
+	Launch(ctx context.Context, in start.Input) (record.RunState, error)
+}
+
+// Records opens a repo's kept runs from a folder in it, or locates the repo
+// alone, as runs.Opener does.
+type Records interface {
+	Open(ctx context.Context, cwd string) (runs.Repo, error)
+	Locate(ctx context.Context, cwd string) (runs.Repo, error)
+}
+
+// Process runs a run in the process launched for it, as launch.Process
+// does, its lease on the file lease.
+type Process interface {
+	Run(ctx context.Context, o launch.Opening, lease uintptr) error
 }
 
 // NewRootCommand builds the command tree.
@@ -36,6 +87,14 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	}
 	root.Flags().BoolP("version", "v", false, "version for terrace")
 	root.SetHelpCommand(helpCommand())
+	c := commands{deps: deps}
+	root.AddCommand(
+		c.startCommand(config.VerbPlan, "Plan a target's units"),
+		c.startCommand(config.VerbApply, "Plan a target's units, then apply them once approved"),
+		c.startCommand(config.VerbDestroy, "Plan a destroy of a target's units, then destroy them once approved"),
+		c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
+		c.processCommand(),
+	)
 	return root
 }
 
@@ -149,15 +208,11 @@ func asUsage(err error) error {
 	return usageError{err}
 }
 
-// interruptedStatus is the exit status of a command the person interrupted:
-// 128 and SIGINT's number, as a shell reports it.
-const interruptedStatus = 130
-
 // Execute runs root on args, shows any error through show, the one renderer
-// of errors, and returns the process's exit status: 0 for success, 1 for a
-// failure, 2 for an error of kind usage, whatever returned it, and 130 for
-// an interrupt.
-func Execute(ctx context.Context, root *cobra.Command, args []string, show func(error)) int {
+// of errors, and returns the process's exit status (3.5): by the outcome a
+// command printed, else by the error's kind, whatever returned it, and 130
+// for an interrupt.
+func Execute(ctx context.Context, root *cobra.Command, args []string, show Shower) int {
 	if args == nil {
 		args = []string{} // given nil, cobra parses the process's own arguments
 	}
@@ -167,28 +222,46 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show func(
 	// find is the only error finding gives. Checked before markUsage sets
 	// every command's Args, which turns cobra's own check off.
 	if _, _, err := root.Find(args); err != nil {
-		show(usageError{err})
-		return 2
+		show.Text(usageError{err})
+		return statusUsage
 	}
 	markUsage(root)
-	err := root.ExecuteContext(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil || errors.Is(err, errVersionShown) {
-		return 0
+		return statusOK
 	}
-	show(err)
-	if ctx.Err() != nil {
-		return interruptedStatus
+	if _, shown := errors.AsType[*statusError](err); !shown {
+		if asksJSON(cmd, args) {
+			show.JSON(cmd.OutOrStdout(), err)
+		} else {
+			show.Text(err)
+		}
 	}
-	if kind, _ := errkind.Of(err); kind == errkind.KindUsage {
-		return 2
-	}
-	return 1
+	return statusOf(ctx, err)
 }
 
-// ShowError is the one renderer of errors in text: "terrace: <message>".
-func ShowError(w io.Writer) func(error) {
-	return func(err error) {
-		// A failed write to stderr has nowhere left to go.
-		_, _ = fmt.Fprintf(w, "terrace: %s\n", err)
+// asksJSON reports whether args ask cmd, which has --json, for it: --json
+// among them before any "--", unless it's set false. It reads the
+// arguments, not the flag cobra parsed, so a command line whose flags don't
+// parse still gets its error as JSON.
+func asksJSON(cmd *cobra.Command, args []string) bool {
+	if cmd.Flags().Lookup(jsonFlag) == nil {
+		return false
 	}
+	asked := false
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		name, value, set := strings.Cut(a, "=")
+		if name != "--"+jsonFlag {
+			continue
+		}
+		asked = true
+		if set {
+			b, err := strconv.ParseBool(value)
+			asked = err != nil || b
+		}
+	}
+	return asked
 }

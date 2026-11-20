@@ -10,10 +10,11 @@ import (
 	"github.com/leeovery/terrace/internal/repo"
 )
 
-// commands are a root with commands that check what cobra checks of a
-// command line: a required flag, flags that exclude each other, an argument
-// count, and a required flag on a command that leaves its arguments to
-// cobra. Each has a persistent hook of its own, which shadows the root's.
+// commands are a root, terrace's own commands taken off it, with commands
+// that check what cobra checks of a command line: a required flag, flags
+// that exclude each other, an argument count, and a required flag on a
+// command that leaves its arguments to cobra. Each has a persistent hook of
+// its own, which shadows the root's.
 type commands struct {
 	hookErr, runErr error
 	hookRan         bool
@@ -21,6 +22,9 @@ type commands struct {
 
 func (c *commands) root() *cobra.Command {
 	root := cli.NewRootCommand(cli.Deps{Version: "1.2.3"})
+	for _, cmd := range root.Commands() {
+		root.RemoveCommand(cmd)
+	}
 	hook := func(*cobra.Command, []string) error {
 		c.hookRan = true
 		return c.hookErr
@@ -30,9 +34,9 @@ func (c *commands) root() *cobra.Command {
 	approve.Flags().String("plan", "", "the plan")
 	_ = approve.MarkFlagRequired("plan") // the flag is defined above
 	show := &cobra.Command{Use: "show", Args: cobra.ExactArgs(1), PersistentPreRunE: hook, RunE: run}
-	show.Flags().Bool("json", false, "as JSON")
+	show.Flags().Bool("plain", false, "as plain text")
 	show.Flags().Bool("text", false, "as text")
-	show.MarkFlagsMutuallyExclusive("json", "text")
+	show.MarkFlagsMutuallyExclusive("plain", "text")
 	list := &cobra.Command{Use: "list", PersistentPreRunE: hook, RunE: run}
 	list.Flags().String("state", "", "the state")
 	_ = list.MarkFlagRequired("state") // the flag is defined above
@@ -53,8 +57,8 @@ func TestExecuteRefusesUsageErrors(t *testing.T) {
 		{"an unknown flag on a command", []string{"approve", "--plan", "p1", "--force"}, "terrace: unknown flag: --force\n"},
 		{"a missing required flag", []string{"approve"}, "terrace: required flag(s) \"plan\" not set\n"},
 		{"a missing required flag where cobra takes the arguments", []string{"list", "any"}, "terrace: required flag(s) \"state\" not set\n"},
-		{"flags that exclude each other", []string{"show", "p1", "--json", "--text"},
-			"terrace: if any flags in the group [json text] are set none of the others can be; [json text] were all set\n"},
+		{"flags that exclude each other", []string{"show", "p1", "--plain", "--text"},
+			"terrace: if any flags in the group [plain text] are set none of the others can be; [plain text] were all set\n"},
 		{"too many arguments", []string{"show", "p1", "p2"}, "terrace: accepts 1 arg(s), received 2\n"},
 		{"an argument where none is taken", []string{"approve", "--plan", "p1", "extra"}, "terrace: unknown command \"extra\" for \"terrace approve\"\n"},
 		{"an argument after --version", []string{"--version", "extra"}, "terrace: unknown command \"extra\" for \"terrace\"\n"},
@@ -104,7 +108,7 @@ func TestExecuteExitsTwoForAnyErrorOfKindUsage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			code, stdout, stderr := executeOn(t.Context(), t, tt.c.root(), "approve", "--plan", "p1")
 
-			if want := "terrace: " + outside.Error() + "\n"; code != 2 || stdout != "" || stderr != want {
+			if want := "terrace: ../elsewhere is outside the repo at /srv/infra\n"; code != 2 || stdout != "" || stderr != want {
 				t.Errorf("terrace approve = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
 			}
 		})
@@ -112,7 +116,8 @@ func TestExecuteExitsTwoForAnyErrorOfKindUsage(t *testing.T) {
 }
 
 // An argument check whose error has a kind of its own keeps it: only an
-// error with none is read as usage.
+// error with none is read as usage. A target under another terrace.hcl is
+// config's, refused before it starts (3.5.4).
 func TestExecuteKeepsTheKindOfAnArgumentChecksError(t *testing.T) {
 	crossing := &repo.BoundaryError{Target: "estates/east", Root: "/srv/infra", Other: "/srv/infra/estates/east/terrace.hcl", Err: repo.ErrOtherConfig}
 	root := (&commands{}).root()
@@ -124,8 +129,8 @@ func TestExecuteKeepsTheKindOfAnArgumentChecksError(t *testing.T) {
 
 	code, stdout, stderr := executeOn(t.Context(), t, root, "plan", "estates/east")
 
-	if want := "terrace: " + crossing.Error() + "\n"; code != 1 || stdout != "" || stderr != want {
-		t.Errorf("terrace plan = %d, stdout %q, stderr %q; want 1 and %q", code, stdout, stderr, want)
+	if want := "terrace: estates/east isn't in the repo at /srv/infra: it's under another terrace.hcl, /srv/infra/estates/east/terrace.hcl\n"; code != 3 || stdout != "" || stderr != want {
+		t.Errorf("terrace plan = %d, stdout %q, stderr %q; want 3 and %q", code, stdout, stderr, want)
 	}
 }
 

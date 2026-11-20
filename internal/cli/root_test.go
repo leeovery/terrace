@@ -12,7 +12,7 @@ import (
 
 func execute(ctx context.Context, t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
-	return executeOn(ctx, t, cli.NewRootCommand(cli.Deps{Version: "1.2.3"}), args...)
+	return executeOn(ctx, t, cli.NewRootCommand(cli.Deps{Version: "1.2.3"}), args...) //nolint:contextcheck // each command's context is cmd.Context(), which Execute sets from ctx
 }
 
 func executeOn(ctx context.Context, t *testing.T, root *cobra.Command, args ...string) (code int, stdout, stderr string) {
@@ -32,15 +32,32 @@ func TestExecutePrintsTheVersion(t *testing.T) {
 	}
 }
 
+// The usage lists every command but the run's process, which people never
+// run.
 func TestExecutePrintsUsage(t *testing.T) {
 	const usage = "Shared live runs over Terragrunt, with tiered policy and a human approval gate\n" +
 		"\n" +
 		"Usage:\n" +
 		"  terrace [flags]\n" +
+		"  terrace [command]\n" +
+		"\n" +
+		"Available Commands:\n" +
+		"  apply       Plan a target's units, then apply them once approved\n" +
+		"  approve     Approve a run that waits for approval\n" +
+		"  cancel      Cancel a run, wait while its running units finish, then print its close\n" +
+		"  destroy     Plan a destroy of a target's units, then destroy them once approved\n" +
+		"  help        Help about any command\n" +
+		"  note        Attach the agent's read to a run\n" +
+		"  plan        Plan a target's units\n" +
+		"  runs        List today's runs, newest first\n" +
+		"  show        Show a run, a unit's changes, one resource in full, or the log\n" +
+		"  wait        Wait until a run ends or needs approval\n" +
 		"\n" +
 		"Flags:\n" +
 		"  -h, --help      help for terrace\n" +
-		"  -v, --version   version for terrace\n"
+		"  -v, --version   version for terrace\n" +
+		"\n" +
+		"Use \"terrace [command] --help\" for more information about a command.\n"
 	tests := []struct {
 		name string
 		args []string

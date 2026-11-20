@@ -205,7 +205,7 @@ func fold(t *testing.T, events ...seam.Event) record.RunState {
 // the lease up when the test ends.
 func startRun(t *testing.T, s *record.Store, ev seam.RunStarted) *record.Run {
 	t.Helper()
-	run, lease, err := s.Start(t.Context(), ev, record.Facts{Root: "/home/acme/infra"})
+	run, lease, err := s.Start(t.Context(), ev, record.Facts{Root: "/home/acme/infra"}, nil)
 	if err != nil {
 		t.Fatalf("Start(%s %v) error = %v", ev.Verb, ev.Units, err)
 	}

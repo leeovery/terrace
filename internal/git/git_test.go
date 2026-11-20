@@ -3,6 +3,7 @@ package git_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,6 +126,42 @@ func TestErrorExitedOnlyWhenGitRan(t *testing.T) {
 			gitErr, ok := errors.AsType[*git.Error](err)
 			if !ok || gitErr.Exited() != tt.want {
 				t.Errorf("TopLevel with run error %v = %v, want a *git.Error with Exited() %v", tt.runErr, err, tt.want)
+			}
+		})
+	}
+}
+
+// git's error carries every fact in its own words: what git said, then
+// each error that came beside it a line apiece, but the runner's exit
+// where git exited by itself, which its words explain: a signal's end is
+// told in its own words. Where git said nothing, the run's error is given
+// whole.
+func TestErrorSaysEveryFactBesideGitsWords(t *testing.T) {
+	said := []byte("fatal: bad config line 1 in file /home/acme/gitconfig\n")
+	read := fmt.Errorf("read git's output: %w", errors.New("input/output error"))
+	call := "git rev-parse --show-toplevel in /srv/infra: "
+	tests := []struct {
+		name   string
+		stderr []byte
+		runErr error
+		want   string
+	}{
+		{"its words beside its exit", said, errors.Join(runnertest.Exit(3), nil), call + "fatal: bad config line 1 in file /home/acme/gitconfig"},
+		{"its words beside another failure", said, errors.Join(runnertest.Exit(3), read),
+			call + "fatal: bad config line 1 in file /home/acme/gitconfig\nread git's output: input/output error"},
+		{"its words beside a signal that ended it", said, errors.Join(&runner.ExitError{Code: -1, Err: errors.New("signal: killed")}, nil),
+			call + "fatal: bad config line 1 in file /home/acme/gitconfig\nsignal: killed"},
+		{"no words", nil, errors.Join(runnertest.Exit(128), read), call + "exit status 128\nread git's output: input/output error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := runnertest.New()
+			fake.Seed("/srv/infra", "git rev-parse --show-toplevel", runner.Result{Stderr: tt.stderr}, tt.runErr)
+
+			_, err := git.Client{Runner: fake}.TopLevel(t.Context(), "/srv/infra")
+
+			if _, ok := errors.AsType[*git.Error](err); !ok || err.Error() != tt.want {
+				t.Errorf("TopLevel() = %q, want a *git.Error saying %q", err, tt.want)
 			}
 		})
 	}

@@ -2,8 +2,8 @@
 // plan files and facts, in a per-user state folder that every clone and
 // worktree of a repo shares. It gives runs their codes, starts them so two
 // overlapping runs can't both pass, lands answers first come first served,
-// follows a run's events as they're written, and closes as failed a run whose
-// process has gone.
+// follows a run's events as they're written, and closes a run whose process
+// has gone without closing it.
 package record
 
 import (
@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/seam"
 )
@@ -33,6 +34,8 @@ import (
 //	  tools              the process group its tools run in, while they run
 //	  log                the tools' output, as written
 //	  facts.json         the facts beside its events
+//	  input              what the run's process runs with, as its starter encoded it
+//	  stderr             what the run's process writes to its stderr
 //	  rounds/<round>/    a round's Terragrunt runs: their plan files and report
 //	  plan-json/<round>/ each unit's plan JSON, masked, at the unit's path
 const (
@@ -45,6 +48,8 @@ const (
 	toolsFile    = "tools"
 	logFile      = "log"
 	factsFile    = "facts.json"
+	inputFile    = "input"
+	stderrFile   = "stderr"
 	roundsDir    = "rounds"
 	planJSONDir  = "plan-json"
 	// makingPrefix begins the name of a run's folder while its start writes
@@ -107,6 +112,20 @@ type Config struct {
 	// config.Config.LongestPlanExpiry gives it, and is needed: a run closed
 	// to this user holds its units for as long, and deniedMargin after.
 	LongestPlanExpiry time.Duration
+}
+
+// For is c for the repo id names, whose config is conf: its runs are kept
+// in id's folder of the state folder, and a plan in it lasts at most conf's
+// longest plan expiry. A nil conf, as for a terrace.hcl that doesn't parse,
+// which only reading runs goes past, takes config.DefaultPlanExpiry. Every
+// command that opens a repo's records opens them through For, so each looks
+// in the folder the run's start wrote to.
+func (c Config) For(id repo.Identity, conf *config.Config) Config {
+	c.Identity, c.LongestPlanExpiry = id, config.DefaultPlanExpiry
+	if conf != nil {
+		c.LongestPlanExpiry = conf.LongestPlanExpiry()
+	}
+	return c
 }
 
 // Store is a repo's run records.

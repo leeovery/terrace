@@ -1,0 +1,37 @@
+{
+  "error": {
+    "kind": "overlap",
+    "message": "run k7f2 holds units this run needs: it's waiting for approval",
+    "run": {
+      "code": "k7f2",
+      "verb": "apply",
+      "target": "acme-prod/production",
+      "flags": {
+        "with_deps": false,
+        "local": false,
+        "affected": false
+      },
+      "tier": "production",
+      "by": "agent",
+      "started_at": "2026-11-17T14:00:00+01:00",
+      "state": "waiting",
+      "needs": "click_and_signin",
+      "round": 1,
+      "rounds": 1,
+      "expires_at": "2026-11-17T15:00:00+01:00",
+      "watch": "terrace watch k7f2",
+      "next": [],
+      "notes": []
+    },
+    "next": [
+      {
+        "lead": "follow it",
+        "command": "terrace watch k7f2"
+      },
+      {
+        "lead": "cancel it, once its running units finish",
+        "command": "terrace cancel k7f2"
+      }
+    ]
+  }
+}

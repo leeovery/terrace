@@ -94,6 +94,20 @@ type Note struct {
 	At   time.Time
 }
 
+// Rerun is the run as its next steps run it again: a plan whose offer was
+// taken as the apply it became, of what's left (4.8.4).
+func (s RunState) Rerun() seam.RunStarted {
+	run := s.RunStarted
+	if s.OfferTaken {
+		run.Verb = config.VerbApply
+	}
+	return run
+}
+
+// Applies reports whether the run applies: an apply, a destroy, or a plan
+// whose offer was taken, which applies as an apply does (4.2.5, 4.8.4).
+func (s RunState) Applies() bool { return s.Rerun().Verb != config.VerbPlan }
+
 // Fold is the state entries leave a run in, read in order.
 func Fold(entries []seam.Entry) RunState {
 	var s RunState
@@ -253,6 +267,11 @@ func (s RunState) readWhole() bool { return s.Unreadable == nil }
 // Live reports whether the run has started and not ended.
 func (s RunState) Live() bool { return s.State != "" && !s.State.Ended() }
 
+// unclosed reports whether the run, read whole, has ended with no close: an
+// answer, an expiry or a cancel ends a run that asks before its process
+// closes it.
+func (s RunState) unclosed() bool { return s.State.Ended() && s.Finished == nil && s.readWhole() }
+
 // Holds reports whether the run holds its units against other applies and
 // destroys: an apply or destroy from its start to its end, while it plans,
 // waits and applies, and a plan once its offer is taken (4.2.3, 4.2.5). An
@@ -261,7 +280,7 @@ func (s RunState) Holds() bool {
 	if s.Unreadable != nil {
 		return s.held
 	}
-	return s.Live() && (s.Verb != config.VerbPlan || s.OfferTaken)
+	return s.Live() && s.Applies()
 }
 
 // Changing reports whether the run is changing the units it holds, which
@@ -400,10 +419,7 @@ func (s *RunState) start(ev seam.RunStarted, at time.Time) {
 // destroy its tier allows, a taken offer's later rounds as an apply's, and
 // not known otherwise.
 func (s RunState) tierNeed() seam.Need {
-	verb := s.Verb
-	if verb == config.VerbPlan && s.OfferTaken {
-		verb = config.VerbApply
-	}
+	verb := s.Rerun().Verb
 	if verb != config.VerbPlan && s.Levels.For(verb) == config.LevelAllow {
 		return seam.NeedNone
 	}
@@ -423,7 +439,7 @@ func (s *RunState) ask(ev seam.ApprovalWaiting) {
 	s.ExpiresAt = ev.ExpiresAt
 	s.Answer, s.Held = nil, nil
 	s.State = seam.StateWaiting
-	if s.Verb == config.VerbPlan && !s.OfferTaken {
+	if !s.Applies() {
 		s.State = seam.StatePlanned
 	}
 }

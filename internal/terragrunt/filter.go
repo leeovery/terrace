@@ -31,7 +31,7 @@ func (f Flags) reachesOut() bool { return f.WithDeps }
 // A branch holding ] would end the expression early, so it's refused.
 func changedSince(branch string) (string, error) {
 	if strings.Contains(branch, "]") {
-		return "", &UnfilterableError{Name: branch}
+		return "", &UnfilterableError{Name: branch, Branch: true}
 	}
 	return "[" + branch + "...HEAD]", nil
 }
@@ -63,18 +63,23 @@ func scopeOf(r repo.Repo) scope {
 // takes two. --with-deps takes each with its dependencies, as
 // '{./unit}...' does; --affected intersects each with changed, the filter
 // of the units changed since the default branch, '...' taking their
-// dependencies (spec 3.2.1, 3.2.3).
+// dependencies (spec 3.2.1, 3.2.3). Each filter names the root by its path
+// from s's folder, so a root no filter can hold is refused whatever the
+// target.
 func (s scope) filters(target unit.Path, f Flags, changed string, nested []string) ([]string, error) {
+	if !holds(s.prefix) {
+		return nil, &UnfilterableError{Name: s.prefix, Root: true}
+	}
 	at := path.Join(s.prefix, target.String())
-	exprs, err := targetFilters(at, f, changed)
-	if err != nil {
+	if err := s.filterable(at); err != nil {
 		return nil, err
 	}
+	exprs := targetFilters(at, f, changed)
 	for _, n := range nested {
 		if !f.reachesOut() && at != "." && n != at && !strings.HasPrefix(n, at+"/") {
 			continue
 		}
-		if err := filterable(n); err != nil {
+		if err := s.filterable(n); err != nil {
 			return nil, err
 		}
 		exprs = append(exprs, "!./"+n, "!./"+n+"/**")
@@ -86,13 +91,33 @@ func (s scope) filters(target unit.Path, f Flags, changed string, nested []strin
 	return args, nil
 }
 
-// targetFilters are the filter expressions of the units at the folder at,
-// a slash path from the folder find runs in, as f narrows or widens them:
-// none where at is that folder and f leaves its units whole.
-func targetFilters(at string, f Flags, changed string) ([]string, error) {
-	if err := filterable(at); err != nil {
-		return nil, err
+// filterable refuses p, a slash path from s's folder, where no filter can
+// hold it, naming it by its path from the root, as the person gives paths
+// (2.1.3).
+func (s scope) filterable(p string) error {
+	if holds(p) {
+		return nil
 	}
+	return &UnfilterableError{Name: s.rooted(p)}
+}
+
+// rooted is p, a slash path from s's folder, as a path from the root.
+func (s scope) rooted(p string) string {
+	if s.prefix == "" {
+		return p
+	}
+	rel, err := filepath.Rel(filepath.FromSlash(s.prefix), filepath.FromSlash(p))
+	if err != nil {
+		return p
+	}
+	return filepath.ToSlash(rel)
+}
+
+// targetFilters are the filter expressions of the units at the folder at,
+// a slash path from the folder find runs in that a filter can hold, as f
+// narrows or widens them: none where at is that folder and f leaves its
+// units whole.
+func targetFilters(at string, f Flags, changed string) []string {
 	var exprs []string
 	switch {
 	case at != ".":
@@ -117,7 +142,7 @@ func targetFilters(at string, f Flags, changed string) ([]string, error) {
 			exprs[i] += "..."
 		}
 	}
-	return exprs, nil
+	return exprs
 }
 
 // units are found's units by their paths from the root. A unit outside the
@@ -160,10 +185,15 @@ func (s scope) fromRoot(listed string) (unit.Path, bool) {
 var ErrUnfilterable = errors.New("a name --filter can't hold")
 
 // UnfilterableError refuses a name no --filter can hold: a folder's path
-// from the folder Terragrunt runs in, or the branch --affected compares
-// the current one with.
+// from the repo's root, as the person gives paths (2.1.3); where Root is
+// set, the root's own path from the top of its git work tree, where
+// Terragrunt finds units; or, where Branch is set, the default branch
+// --affected compares the current one with, which no filter holds where
+// it holds ].
 type UnfilterableError struct {
-	Name string
+	Name   string
+	Root   bool
+	Branch bool
 }
 
 // Error is the error on one line, for a log; the CLI words it for people.
@@ -175,24 +205,25 @@ func (e *UnfilterableError) Unwrap() error { return ErrUnfilterable }
 // Kind is errkind.KindConfig.
 func (e *UnfilterableError) Kind() errkind.Kind { return errkind.KindConfig }
 
-// filterSyntax are the characters Terragrunt's filters read as more than a
+// FilterSyntax are the characters Terragrunt's filters read as more than a
 // path: globs, graph and git expressions, braces, negation, intersection
 // and attributes, and the parentheses and backslash its parser takes for
 // its own, proven on 1.1.6.
-const filterSyntax = "*?[]{}|!^=,()\\"
+const FilterSyntax = "*?[]{}|!^=,()\\"
 
-// filterable refuses a path holding filter syntax, or a name that begins
-// or ends in a space, which a filter trims, so it names another folder.
-func filterable(p string) error {
-	if strings.ContainsAny(p, filterSyntax) || strings.Contains(p, "...") {
-		return &UnfilterableError{Name: p}
+// holds reports whether a filter can hold the path p: not where it holds
+// filter syntax, nor a name that begins or ends in a space or other blank,
+// which a filter trims, so it names another folder.
+func holds(p string) bool {
+	if strings.ContainsAny(p, FilterSyntax) || strings.Contains(p, "...") {
+		return false
 	}
 	for name := range strings.SplitSeq(p, "/") {
 		if strings.TrimSpace(name) != name {
-			return &UnfilterableError{Name: p}
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 // runFilters are the --filter arguments that name exactly units, from the
@@ -200,8 +231,8 @@ func filterable(p string) error {
 func runFilters(units []unit.Path) ([]string, error) {
 	args := make([]string, 0, 2*len(units))
 	for _, u := range units {
-		if err := filterable(u.String()); err != nil {
-			return nil, err
+		if !holds(u.String()) {
+			return nil, &UnfilterableError{Name: u.String()}
 		}
 		f := "./" + u.String()
 		if u.IsRoot() {

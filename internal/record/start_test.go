@@ -68,7 +68,7 @@ func TestStartWritesTheRunsRecordWithItsLeaseHeld(t *testing.T) {
 		},
 		Root: "/home/acme/infra",
 	}
-	run, lease, err := s.Start(t.Context(), apply(api), facts)
+	run, lease, err := s.Start(t.Context(), apply(api), facts, nil)
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
@@ -86,6 +86,63 @@ func TestStartWritesTheRunsRecordWithItsLeaseHeld(t *testing.T) {
 	got, err := run.Facts()
 	if err != nil || !reflect.DeepEqual(got, facts) {
 		t.Errorf("Facts() = %+v, %v, want %+v", got, err, facts)
+	}
+}
+
+// 4.1.9: the run's process reads what it runs with from the record, which
+// keeps it from the run's first event, readable by the user alone.
+func TestStartKeepsTheRunsInputFromItsStart(t *testing.T) {
+	s := openStore(t, newClock())
+	input := []byte(`{"root":"/home/acme/infra"}`)
+
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, input)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	defer func() { _ = lease.Close() }()
+
+	got, err := run.Input()
+	if err != nil || string(got) != string(input) {
+		t.Errorf("Input() = %s, %v, want %s", got, err, input)
+	}
+	info, err := os.Stat(filepath.Join(run.Dir(), "input"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the input's file = %v, %v, want the user's alone", info, err)
+	}
+}
+
+func TestInputOfARunStartedWithNoneIsNotKept(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+
+	if _, err := run.Input(); !errors.Is(err, record.ErrNotKept) {
+		t.Errorf("Input() error = %v, want ErrNotKept", err)
+	}
+}
+
+// A run's process writes its stderr to a file in its folder, readable by
+// the user alone, so a crash leaves its words there.
+func TestStderrFileKeepsWhatTheRunsProcessWrites(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	for _, line := range []string{"first\n", "second\n"} {
+		f, err := run.StderrFile()
+		if err != nil {
+			t.Fatalf("StderrFile() error = %v", err)
+		}
+		if _, err := f.WriteString(line); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	path := filepath.Join(run.Dir(), "stderr")
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "first\nsecond\n" {
+		t.Errorf("the stderr file = %q, %v, want both lines, in order", b, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the stderr file = %v, %v, want the user's alone", info, err)
 	}
 }
 
@@ -108,7 +165,7 @@ func TestFactsKeepEachPhasesCredentialsInTheirStoredForm(t *testing.T) {
 			{Phase: config.PhaseApply},
 		},
 		Root: "/home/acme/infra",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +186,7 @@ func TestFactsKeepEachPhasesCredentialsInTheirStoredForm(t *testing.T) {
 func TestAddPhaseAddsAPhaseTheStartDidntKnowOnce(t *testing.T) {
 	s := openStore(t, newClock())
 	plan := record.PhaseFacts{Phase: config.PhasePlan, Profile: "acme-prod-read", Unset: []string{"AWS_PROFILE"}}
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{Phases: []record.PhaseFacts{plan}, Root: "/home/acme/infra"})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{Phases: []record.PhaseFacts{plan}, Root: "/home/acme/infra"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +211,7 @@ func TestARefusedStartGetsNoCodeAndNoRecord(t *testing.T) {
 	s := openDrawing(t, newClock(), "k7f2")
 	waitingRun(t, s, seam.NeedClick, api)
 
-	_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+	_, _, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 
 	if overlap, ok := errors.AsType[*record.OverlapError](err); !ok || overlap.Run.Code != "k7f2" {
 		t.Fatalf("Start() error = %v, want an overlap naming k7f2", err)
@@ -187,7 +244,7 @@ func TestStartsRacingForTheSameUnitsLetExactlyOneThrough(t *testing.T) {
 					return
 				}
 				<-ready
-				runs[i], leases[i], errs[i] = s.Start(t.Context(), apply(api, database), record.Facts{})
+				runs[i], leases[i], errs[i] = s.Start(t.Context(), apply(api, database), record.Facts{}, nil)
 			})
 		}
 		close(ready)
@@ -234,7 +291,7 @@ func TestAStartRacingAnOfferBeingTakenLetsOneThrough(t *testing.T) {
 		})
 		wg.Go(func() {
 			<-ready
-			started, lease, startErr = other.Start(t.Context(), apply(api), record.Facts{})
+			started, lease, startErr = other.Start(t.Context(), apply(api), record.Facts{}, nil)
 		})
 		close(ready)
 		wg.Wait()
@@ -437,7 +494,7 @@ func TestARecordWithNoStartHoldsEveryUnitWhileItsLeaseIsHeld(t *testing.T) {
 			holdLease(t, dir)
 			aged(t, dir, 31*24*time.Hour)
 
-			_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+			_, _, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 
 			overlap, ok := errors.AsType[*record.OverlapError](err)
 			if !ok || overlap.Run.Code != "z2z2" || !errors.Is(overlap.Run.Unreadable, record.ErrNoStart) {
@@ -565,7 +622,7 @@ func TestAListAlongsideStartsSeesNoRunHalfMade(t *testing.T) {
 	})
 
 	for range 60 {
-		_, lease, err := s.Start(t.Context(), plan(api), record.Facts{})
+		_, lease, err := s.Start(t.Context(), plan(api), record.Facts{}, nil)
 		if err != nil {
 			t.Errorf("Start() alongside a list error = %v", err)
 			break
@@ -606,7 +663,7 @@ func TestARunASweepCantTidyNeverStopsAStart(t *testing.T) {
 			tt.spoil(t, run)
 			clk.advance(tt.age)
 
-			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+			_, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 			if err != nil {
 				t.Fatalf("Start() error = %v, want it to start", err)
 			}
@@ -671,7 +728,7 @@ func TestAHandleKeptPastItsRunsPruneReadsItsCodesNewRunAfresh(t *testing.T) {
 
 func TestStartRefusesACodeOfTheWrongForm(t *testing.T) {
 	s := openDrawing(t, newClock(), "k1f2")
-	if _, _, err := s.Start(t.Context(), apply(api), record.Facts{}); err == nil {
+	if _, _, err := s.Start(t.Context(), apply(api), record.Facts{}, nil); err == nil {
 		t.Error("Start() with code k1f2 drawn error = nil, want it refused")
 	}
 }
@@ -684,7 +741,7 @@ func TestStartGivesUpWhenEveryCodeDrawnIsTaken(t *testing.T) {
 	s := openDrawing(t, newClock(), codes...)
 	startRun(t, s, apply(api))
 
-	if _, _, err := s.Start(t.Context(), apply(etl), record.Facts{}); err == nil {
+	if _, _, err := s.Start(t.Context(), apply(etl), record.Facts{}, nil); err == nil {
 		t.Error("Start() with no free code drawn error = nil, want an error")
 	}
 }

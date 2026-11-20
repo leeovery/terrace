@@ -1,0 +1,12 @@
+{
+  "error": {
+    "kind": "usage",
+    "message": "--json never carries the log",
+    "next": [
+      {
+        "lead": "the whole log",
+        "command": "terrace show k7f2 --log"
+      }
+    ]
+  }
+}

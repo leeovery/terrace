@@ -8,6 +8,12 @@ import (
 // Clone is r with slices of its own.
 func (r RunStarted) Clone() RunStarted {
 	r.Units = slices.Clone(r.Units)
+	if r.OfferRefused != nil {
+		o := *r.OfferRefused
+		o.Tiers = slices.Clone(o.Tiers)
+		o.Units = slices.Clone(o.Units)
+		r.OfferRefused = &o
+	}
 	return r
 }
 

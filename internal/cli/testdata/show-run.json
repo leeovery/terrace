@@ -1,0 +1,227 @@
+{
+  "code": "k7f2",
+  "verb": "apply",
+  "target": "acme-prod/production",
+  "flags": {
+    "with_deps": false,
+    "local": false,
+    "affected": false
+  },
+  "tier": "production",
+  "by": "agent",
+  "started_at": "2026-11-17T14:00:00+01:00",
+  "state": "waiting",
+  "needs": "click",
+  "round": 1,
+  "rounds": 1,
+  "expires_at": "2026-11-17T15:00:00+01:00",
+  "watch": "terrace watch k7f2",
+  "next": [],
+  "notes": [
+    {
+      "text": "two replacements, both expected",
+      "at": "2026-11-17T14:00:00+01:00"
+    }
+  ],
+  "summary": {
+    "round": 1,
+    "planned_at": "2026-11-17T14:00:00+01:00",
+    "expires_at": "2026-11-17T15:00:00+01:00",
+    "needs": "click",
+    "flags": [],
+    "totals": {
+      "add": 0,
+      "change": 4,
+      "replace": 0,
+      "destroy": 0,
+      "import": 0,
+      "move": 0,
+      "forget": 0
+    },
+    "destroyed_or_replaced": [],
+    "units": [
+      {
+        "unit": "acme-prod/production/platform/vpc",
+        "name": "platform/vpc",
+        "totals": {
+          "add": 0,
+          "change": 2,
+          "replace": 0,
+          "destroy": 0,
+          "import": 0,
+          "move": 0,
+          "forget": 0
+        },
+        "changes": [
+          {
+            "kind": "change",
+            "address": "terraform_data.nested",
+            "attributes": [
+              {
+                "name": "input",
+                "before": {
+                  "list": [
+                    "(sensitive)",
+                    "public"
+                  ],
+                  "obj": {
+                    "key": "(sensitive)",
+                    "open": "visible"
+                  },
+                  "set": "(sensitive)"
+                },
+                "after": {
+                  "list": [
+                    "(sensitive)",
+                    "public"
+                  ],
+                  "obj": {
+                    "key": "(sensitive)",
+                    "open": "visible"
+                  },
+                  "set": "(sensitive)"
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "before": {
+                  "list": [
+                    "FIRST-SECRET-a1",
+                    "public"
+                  ],
+                  "obj": {
+                    "key": "FIRST-SECRET-a1",
+                    "open": "visible"
+                  },
+                  "set": [
+                    "FIRST-SECRET-a1",
+                    "a"
+                  ]
+                },
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          },
+          {
+            "kind": "change",
+            "address": "terraform_data.whole",
+            "attributes": [
+              {
+                "name": "input",
+                "sensitive": true,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "before": "FIRST-SECRET-a1",
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          }
+        ],
+        "outputs": [
+          "secret"
+        ]
+      },
+      {
+        "unit": "acme-prod/production/api/database",
+        "name": "api/database",
+        "totals": {
+          "add": 0,
+          "change": 2,
+          "replace": 0,
+          "destroy": 0,
+          "import": 0,
+          "move": 0,
+          "forget": 0
+        },
+        "changes": [
+          {
+            "kind": "change",
+            "address": "terraform_data.nested",
+            "attributes": [
+              {
+                "name": "input",
+                "before": {
+                  "list": [
+                    "(sensitive)",
+                    "public"
+                  ],
+                  "obj": {
+                    "key": "(sensitive)",
+                    "open": "visible"
+                  },
+                  "set": "(sensitive)"
+                },
+                "after": {
+                  "list": [
+                    "(sensitive)",
+                    "public"
+                  ],
+                  "obj": {
+                    "key": "(sensitive)",
+                    "open": "visible"
+                  },
+                  "set": "(sensitive)"
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "before": {
+                  "list": [
+                    "FIRST-SECRET-a1",
+                    "public"
+                  ],
+                  "obj": {
+                    "key": "FIRST-SECRET-a1",
+                    "open": "visible"
+                  },
+                  "set": [
+                    "FIRST-SECRET-a1",
+                    "a"
+                  ]
+                },
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          },
+          {
+            "kind": "change",
+            "address": "terraform_data.whole",
+            "attributes": [
+              {
+                "name": "input",
+                "sensitive": true,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "before": "FIRST-SECRET-a1",
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          }
+        ],
+        "outputs": [
+          "secret"
+        ]
+      }
+    ],
+    "unchanged": [],
+    "excluded": [],
+    "notes": [
+      {
+        "text": "two replacements, both expected",
+        "at": "2026-11-17T14:00:00+01:00"
+      }
+    ]
+  }
+}

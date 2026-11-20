@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/childenv"
+	"github.com/leeovery/terrace/internal/errjoin"
 )
 
 // Command is one run of a binary.
@@ -78,6 +79,39 @@ func (e *ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code
 
 // Unwrap gives the run's own error, where there is one.
 func (e *ExitError) Unwrap() error { return e.Err }
+
+// BesideExit are the errors joined in err, a line apiece, each in its own
+// words, but a run's *ExitError where it exited by itself, which what the
+// child said of its failure explains. A signal's end is kept, in its own
+// words, since nothing the child said explains it.
+func BesideExit(err error) []string {
+	if joined, ok := errjoin.Split(err); ok {
+		var lines []string
+		for _, b := range joined {
+			lines = append(lines, BesideExit(b)...)
+		}
+		return lines
+	}
+	switch e := err.(type) { //nolint:errorlint // the exit itself: an error wrapping one says more than it
+	case nil:
+		return nil
+	case *ExitError:
+		return signalled(e)
+	}
+	return []string{err.Error()}
+}
+
+// signalled is the words of exit where a signal ended the run, and none
+// where it exited by itself.
+func signalled(exit *ExitError) []string {
+	switch {
+	case exit.Code >= 0:
+		return nil
+	case exit.Err != nil:
+		return []string{exit.Err.Error()}
+	}
+	return []string{exit.Error()}
+}
 
 // Exec runs real processes. Each gets exactly its command's environment,
 // PWD aside, and never the terminal: stdin is empty, both output streams

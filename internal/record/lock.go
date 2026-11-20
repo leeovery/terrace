@@ -91,8 +91,9 @@ func (s *Store) lockRepo(ctx context.Context) (func(), error) {
 
 // Lease is a run's liveness lock (4.6.6), as Start gives it: the run's
 // process holds it for its whole life, and the kernel lets it go when the
-// process dies, crash and reboot included. A command that finds a live
-// run's lease free closes the run as failed.
+// process dies, crash and reboot included. A command that finds the lease
+// of a run with no close free closes the run: as failed where it was live,
+// and else as it ended.
 type Lease struct {
 	f    *os.File
 	info fs.FileInfo
@@ -236,9 +237,9 @@ func (r *Run) leaseHeld() (bool, error) {
 	return !free, nil
 }
 
-// gone reports whether the live run in st has lost its process, and the
-// tools it started. A run from another boot has: a process doesn't outlive
-// its kernel. One from this boot is judged by its lease, never probed where
+// gone reports whether the run in st has lost its process, and the tools it
+// started. A run from another boot has: a process doesn't outlive its
+// kernel. One from this boot is judged by its lease, never probed where
 // this process holds it, then, its lease free, by its tools' process group,
 // which outlives the run's process: a run whose group is alive hasn't gone
 // (4.6.6). A run whose boot can't be read is judged as one from this boot.

@@ -1,0 +1,38 @@
+{
+  "code": "k7f2",
+  "unit": "acme-prod/production/api/database",
+  "name": "api/database",
+  "round": 1,
+  "resource": {
+    "kind": "change",
+    "address": "terraform_data.whole",
+    "flags": [],
+    "attributes": [
+      {
+        "name": "id",
+        "before": "708796b0-d25c-dcd9-3dd4-cf3cb99c95f8",
+        "after": "708796b0-d25c-dcd9-3dd4-cf3cb99c95f8",
+        "sensitive": false,
+        "known_after_apply": false
+      },
+      {
+        "name": "input",
+        "sensitive": true,
+        "known_after_apply": false
+      },
+      {
+        "name": "output",
+        "before": "FIRST-SECRET-a1",
+        "sensitive": false,
+        "known_after_apply": true
+      },
+      {
+        "name": "triggers_replace",
+        "before": null,
+        "after": null,
+        "sensitive": false,
+        "known_after_apply": false
+      }
+    ]
+  }
+}

@@ -80,6 +80,22 @@ func TestLoadRefusesAFileGoneSinceItWasFound(t *testing.T) {
 	}
 }
 
+// 2.2: a repo found with no terrace.hcl takes Zero, and one found with one
+// takes what it says.
+func TestLoadOrZeroTakesZeroForARepoWithNone(t *testing.T) {
+	cfg, err := config.LoadOrZero("")
+	if err != nil || !reflect.DeepEqual(cfg, config.Zero()) {
+		t.Errorf("LoadOrZero(\"\") = %+v, %v, want Zero()", cfg, err)
+	}
+	path := filepath.Join(t.TempDir(), "terrace.hcl")
+	if err := os.WriteFile(path, []byte("parallelism = 3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := config.LoadOrZero(path); err != nil || cfg.Parallelism() != 3 {
+		t.Errorf("LoadOrZero(%s) = %+v, %v, want its parallelism of 3", path, cfg, err)
+	}
+}
+
 func TestEmptyFileIsZeroConfig(t *testing.T) {
 	if cfg := parse(t, ""); !reflect.DeepEqual(cfg, config.Zero()) {
 		t.Errorf("Parse(\"\") = %+v, want Zero()", cfg)

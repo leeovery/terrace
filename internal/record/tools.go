@@ -27,8 +27,8 @@ type tools struct {
 // readable by the user alone. The run's process calls it as soon as it
 // starts them. Terragrunt runs in a session of its own and outlives the
 // run's process, so while the group is alive a run whose process has gone
-// is taken as live, holding its units, and it's closed as failed only once
-// the group has gone (4.6.6). Nothing ever signals the group: stopping
+// is taken as live, holding its units, and it's closed only once the group
+// has gone (4.6.6). Nothing ever signals the group: stopping
 // OpenTofu mid-apply can leave a lock held and a resource half made. A
 // leader already gone records nothing. Where the state folder fails, its
 // error is a *StateError.

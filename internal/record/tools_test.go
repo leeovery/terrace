@@ -66,7 +66,7 @@ func killGroup(t *testing.T, cmd *exec.Cmd) {
 // tools run as tool, started; then its process dies, its lease given up.
 func appliedDeadRun(t *testing.T, s *record.Store, tool *exec.Cmd) *record.Run {
 	t.Helper()
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{})
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestARunWhoseToolsOutliveItsProcessHoldsItsUnitsUntilTheyGo(t *testing.T) {
 	if st := stateOf(t, run); st.State != seam.StateApplying || !st.Holds() {
 		t.Fatalf("the run with its tools alive is %s, holding its units: %t, want applying and holding them", st.State, st.Holds())
 	}
-	_, _, err := s.Start(t.Context(), apply(api), record.Facts{})
+	_, _, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if _, ok := errors.AsType[*record.OverlapError](err); !ok {
 		t.Fatalf("an apply of its units while its tools run: error = %v, want an *OverlapError", err)
 	}
