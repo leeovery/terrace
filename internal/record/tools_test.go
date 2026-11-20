@@ -139,6 +139,44 @@ func TestAToolWritingOnceItsLeaderHasGoneKeepsTheRunLive(t *testing.T) {
 	}
 }
 
+// Decisions 52, 58: a run whose process lives interrupts its own
+// Terragrunt, so the record names no leader for a cancel to; once its
+// process has gone, it names the leader its tools run under, until that
+// has gone too.
+func TestLeaderIsNamedOnlyWhileTheToolsOutliveTheRunsProcess(t *testing.T) {
+	s := openStore(t, newClock())
+	tool := terragrunt(t, writes)
+	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, run, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
+	approve(t, run, q1)
+	appendAll(t, run, seam.ApplyStarted{Round: 1})
+	if err := tool.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { killGroup(t, tool) })
+	if err := run.ToolsStarted(tool.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	if pid, ok, err := run.Leader(); ok || err != nil {
+		t.Errorf("Leader() while the run's process lives = %d, %t, %v, want none", pid, ok, err)
+	}
+
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if pid, ok, err := run.Leader(); !ok || err != nil || pid != tool.Process.Pid {
+		t.Errorf("Leader() once the run's process has gone = %d, %t, %v, want %d", pid, ok, err, tool.Process.Pid)
+	}
+	killGroup(t, tool)
+	if pid, ok, err := run.Leader(); ok || err != nil {
+		t.Errorf("Leader() once its tools have gone = %d, %t, %v, want none", pid, ok, err)
+	}
+}
+
 // Tools that have exited, their group cleared, keep nothing alive: a tool
 // still running that the record no longer names is no reason to hold.
 func TestToolsExitedKeepADeadRunAliveNoLonger(t *testing.T) {

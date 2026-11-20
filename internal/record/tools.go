@@ -28,10 +28,10 @@ type tools struct {
 // starts them. Terragrunt runs in a session of its own and outlives the
 // run's process, so while the group is alive a run whose process has gone
 // is taken as live, holding its units, and it's closed only once the group
-// has gone (4.6.6). Nothing ever signals the group: stopping
-// OpenTofu mid-apply can leave a lock held and a resource half made. A
-// leader already gone records nothing. Where the state folder fails, its
-// error is a *StateError.
+// has gone (4.6.6). Nothing ever signals the group, and only a cancel its
+// leader (Leader): stopping OpenTofu mid-apply can leave a lock held and a
+// resource half made. A leader already gone records nothing. Where the
+// state folder fails, its error is a *StateError.
 func (r *Run) ToolsStarted(pid int) error {
 	started, alive, err := processStart(pid)
 	if err != nil || !alive {
@@ -67,16 +67,9 @@ func (r *Run) ToolsExited() error {
 // error is for a record of them that can't be read, or a process that
 // can't be asked about.
 func (r *Run) toolsAlive() (bool, error) {
-	b, err := os.ReadFile(r.path(toolsFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
+	t, ok, err := r.tools()
+	if !ok || err != nil {
 		return false, err
-	}
-	var t tools
-	if err := json.Unmarshal(b, &t); err != nil {
-		return false, fmt.Errorf("read %s: %w", r.path(toolsFile), err)
 	}
 	started, alive, err := processStart(t.Pid)
 	switch {
@@ -86,6 +79,48 @@ func (r *Run) toolsAlive() (bool, error) {
 		return false, nil
 	}
 	return groupAlive(t.Pid, os.Getuid())
+}
+
+// tools are the run's tools as recorded, and false where none are: they
+// never started, or have exited.
+func (r *Run) tools() (tools, bool, error) {
+	b, err := os.ReadFile(r.path(toolsFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return tools{}, false, nil
+	}
+	if err != nil {
+		return tools{}, false, err
+	}
+	var t tools
+	if err := json.Unmarshal(b, &t); err != nil {
+		return tools{}, false, fmt.Errorf("read %s: %w", r.path(toolsFile), err)
+	}
+	return t, true, nil
+}
+
+// Leader is the pid of the leader of the run's tools, Terragrunt, where the
+// run's process has gone and they run on (decision 58), so that a cancel,
+// which nothing else would hand them, can interrupt Terragrunt itself
+// (decision 52). It's the leader the record names only while that pid is
+// still the process that started when the leader did, so a pid the system
+// has given another process since is never named. ok is false where the
+// run's process holds its lease, or its leader isn't alive. Its error is
+// for a lease or a record of the tools that can't be read, or a process
+// that can't be asked about.
+func (r *Run) Leader() (pid int, ok bool, err error) {
+	held, err := r.leaseHeld()
+	if held || err != nil {
+		return 0, false, err
+	}
+	t, recorded, err := r.tools()
+	if !recorded || err != nil {
+		return 0, false, err
+	}
+	started, alive, err := processStart(t.Pid)
+	if !alive || err != nil || !started.Equal(t.Started) {
+		return 0, false, err
+	}
+	return t.Pid, true, nil
 }
 
 // groupAlive reports whether the process group pgid is still a run's tools,

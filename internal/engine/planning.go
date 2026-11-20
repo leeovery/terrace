@@ -39,9 +39,10 @@ type round struct {
 	// that wait, those mocked, and those that failed.
 	flags    []seam.Flag
 	excluded []seam.UnitExcluded
-	// failed is whether a unit neither planned nor was left out: its plan
-	// failed, or didn't run or end as Terragrunt can say.
-	failed bool
+	// notPlanned are the units that neither planned nor were left out: their
+	// plan failed, or didn't run or end as Terragrunt can say. Any fails the
+	// round.
+	notPlanned []seam.UnitNotPlanned
 }
 
 // planRound plans r's units with their plans saved in the round's folder
@@ -90,7 +91,7 @@ func (l *life) planRound(ctx, lines context.Context, r *round) (seam.State, erro
 	if _, err := l.record(ctx, l.summary(r)); err != nil {
 		return interrupted(err)
 	}
-	if r.failed {
+	if len(r.notPlanned) > 0 {
 		return seam.StateFailed, nil
 	}
 	return "", nil
@@ -122,7 +123,8 @@ func (l *life) readPlans(r *round, o terragrunt.Outcome) error {
 		if err := l.run.SavePlanJSON(r.n, u.Path, f.Masked); err != nil {
 			return err
 		}
-		r.facts[u.Path], l.plannedChanges[u.Path] = f, len(f.Changes)
+		r.facts[u.Path] = f
+		l.tally.Read(u.Path, r.n, len(f.Changes))
 		if l.st.Verb != config.VerbDestroy {
 			l.keep(os.Remove(saved.JSON))
 		}
@@ -202,9 +204,11 @@ func (l *life) mayApply(p unit.Path) bool {
 
 // writePlans writes each of r's units' plan, in run order, as Terragrunt's
 // results say how it went. A unit that neither planned nor was left out
-// fails the round. A plan applies nothing, so one Terragrunt didn't run,
-// or can't say how it ended, has no result of its own: the close reads it
-// not reached, as the run ends.
+// fails the round, and its summary says it has no plan, with the unit it
+// needed where Terragrunt skipped it for that unit's failure (4.6.4). A
+// plan applies nothing, so one Terragrunt didn't run, or can't say how it
+// ended, has no result of its own: the close reads it not reached, as the
+// run ends.
 func (l *life) writePlans(ctx context.Context, r *round, results map[unit.Path]terragrunt.Result, o terragrunt.Outcome) error {
 	whole := []terragrunt.Status{terragrunt.StatusSucceeded, terragrunt.StatusExcluded, terragrunt.StatusErrorIgnored}
 	for _, u := range r.units {
@@ -226,7 +230,13 @@ func (l *life) writePlans(ctx context.Context, r *round, results map[unit.Path]t
 		if err != nil {
 			return err
 		}
-		r.failed = r.failed || !slices.Contains(whole, res.Status)
+		if !slices.Contains(whole, res.Status) {
+			missing := seam.UnitNotPlanned{Unit: u.Path}
+			if res.Status == terragrunt.StatusEarlyExit {
+				missing.Needs = res.Ancestor
+			}
+			r.notPlanned = append(r.notPlanned, missing)
+		}
 	}
 	return nil
 }
@@ -241,7 +251,7 @@ func (l *life) writePlanned(ctx context.Context, r *round, res terragrunt.Result
 		return fmt.Errorf("%s: %w", res.Unit, errNoSavedPlan)
 	}
 	l.changed = l.changed || f.HasChanges()
-	ev := seam.UnitPlanned{Unit: res.Unit, Round: r.n, Changes: f.Changes, Duration: duration(res)}
+	ev := seam.UnitPlanned{Unit: res.Unit, Round: r.n, Changes: f.Changes, Outputs: f.Outputs, Duration: duration(res)}
 	if w, ok := r.waits[res.Unit]; ok {
 		ev.Wait = &w
 		r.flags = append(r.flags, seam.Flag{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: res.Unit, Wait: &w})
@@ -249,12 +259,6 @@ func (l *life) writePlanned(ctx context.Context, r *round, res terragrunt.Result
 	if m, ok := r.mocked[res.Unit]; ok {
 		ev.Mocks = &m
 		r.flags = append(r.flags, seam.Flag{Level: seam.FlagLevelNote, Kind: seam.FlagKindMocked, Unit: res.Unit, Mocks: &m})
-		l.results = append(l.results, seam.Result{Unit: res.Unit, Outcome: seam.OutcomeNotReached, Round: r.n, Planned: len(f.Changes), Mocks: &m})
-	}
-	if !f.HasChanges() && ev.Wait == nil && ev.Mocks == nil {
-		l.unchanged[res.Unit] = true
-	} else {
-		delete(l.unchanged, res.Unit)
 	}
 	return l.write(ctx, ev)
 }
@@ -262,17 +266,13 @@ func (l *life) writePlanned(ctx context.Context, r *round, res terragrunt.Result
 func (l *life) writePlanFailed(ctx context.Context, r *round, res terragrunt.Result, o terragrunt.Outcome) error {
 	failure := seam.Failure{Diagnostic: diagnosticOf(res, o)}
 	r.flags = append(r.flags, seam.Flag{Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: res.Unit, Diagnostic: failure.Diagnostic})
-	result := resultOf(res, r.n)
-	result.Failure = failure
-	l.results = append(l.results, result)
 	return l.write(ctx, seam.UnitFailed{Unit: res.Unit, Phase: seam.PhasePlan, Round: r.n, Duration: duration(res), Failure: failure})
 }
 
 // writeSkipped writes a unit that didn't run because the unit it waited on
 // stopped (4.6.2).
 func (l *life) writeSkipped(ctx context.Context, n int, res terragrunt.Result) error {
-	l.results = append(l.results, resultOf(res, n))
-	return l.write(ctx, seam.UnitSkipped{Unit: res.Unit, Round: n, Needs: res.Ancestor})
+	return l.write(ctx, seam.UnitSkipped{Unit: res.Unit, Round: n, Needs: res.Ancestor, Duration: duration(res)})
 }
 
 // summary is round r's summary (7.2): its plans' changes and flags, with
@@ -287,19 +287,20 @@ func (l *life) summary(r *round) seam.Summary {
 	}
 	s := plan.Summarize(l.st.Verb, planned)
 	s.Round, s.Rounds, s.PlannedAt, s.Needs = r.n, l.rounds, r.plannedAt, r.need
-	if len(r.applies) > 0 && !r.failed {
+	if len(r.applies) > 0 && len(r.notPlanned) == 0 {
 		s.ExpiresAt = r.expiresAt
 	}
 	s.Flags = append(s.Flags, r.flags...)
 	seam.SortFlags(s.Flags)
 	s.Excluded = slices.Clone(r.excluded)
+	s.NotPlanned = slices.Clone(r.notPlanned)
 	return s
 }
 
 // writeExcluded writes a unit Terragrunt left out of the run, which the
 // close names with its reason.
 func (l *life) writeExcluded(ctx context.Context, ex seam.UnitExcluded) error {
-	l.excluded, l.leftOut[ex.Unit] = append(l.excluded, ex), true
+	l.leftOut[ex.Unit] = true
 	return l.write(ctx, ex)
 }
 

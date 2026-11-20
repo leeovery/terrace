@@ -335,22 +335,23 @@ func TestARefusalsNextSteps(t *testing.T) {
 // it returns: 0 done, 1 failed, 4 waiting for a person, 5 ended without
 // applying; rejected stays apart from cancelled.
 func TestWaitExitsByTheRun(t *testing.T) {
-	reject := func(t *testing.T, run *record.Run) error {
+	reject := func(t *testing.T, _ *world, run *record.Run) error {
 		t.Helper()
 		_, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
 		return err
 	}
-	cancel := func(t *testing.T, run *record.Run) error {
+	cancel := func(t *testing.T, _ *world, run *record.Run) error {
 		t.Helper()
 		_, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal)
 		return err
 	}
-	expire := func(t *testing.T, run *record.Run) error {
+	expire := func(t *testing.T, w *world, run *record.Run) error {
 		t.Helper()
-		_, err := run.Expire(t.Context(), q1)
+		w.clock.set(epoch.Add(2 * time.Hour))
+		_, err := run.State(t.Context())
 		return err
 	}
-	apply := func(t *testing.T, run *record.Run) error {
+	apply := func(t *testing.T, _ *world, run *record.Run) error {
 		t.Helper()
 		if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 			return err
@@ -364,7 +365,7 @@ func TestWaitExitsByTheRun(t *testing.T) {
 	}
 	tests := []struct {
 		end    seam.State
-		answer func(*testing.T, *record.Run) error
+		answer func(*testing.T, *world, *record.Run) error
 		code   int
 	}{
 		{seam.StateDone, apply, 0},
@@ -378,7 +379,7 @@ func TestWaitExitsByTheRun(t *testing.T) {
 			w := newWorld(t)
 			run := w.waiting(seam.NeedClick)
 			if tt.answer != nil {
-				if err := tt.answer(t, run); err != nil {
+				if err := tt.answer(t, w, run); err != nil {
 					t.Fatal(err)
 				}
 			}

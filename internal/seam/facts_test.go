@@ -262,5 +262,6 @@ func TestVocabulariesReadEveryMemberAndRefuseTheRest(t *testing.T) {
 	t.Run("FlagKind", func(t *testing.T) { vocabulary(t, seam.FlagKinds(), seam.ParseFlagKind) })
 	t.Run("WaitReason", func(t *testing.T) { vocabulary(t, seam.WaitReasons(), seam.ParseWaitReason) })
 	t.Run("Outcome", func(t *testing.T) { vocabulary(t, seam.Outcomes(), seam.ParseOutcome) })
+	t.Run("UnknownWhy", func(t *testing.T) { vocabulary(t, seam.UnknownWhys(), seam.ParseUnknownWhy) })
 	t.Run("StepKind", func(t *testing.T) { vocabulary(t, seam.StepKinds(), seam.ParseStepKind) })
 }

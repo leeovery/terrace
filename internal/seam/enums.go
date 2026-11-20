@@ -422,6 +422,27 @@ func (o *Outcome) UnmarshalText(b []byte) error { return unmarshal(o, b, Outcome
 // MarshalText encodes an outcome, refusing a value that names none.
 func (o Outcome) MarshalText() ([]byte, error) { return marshal(o, Outcomes()) }
 
+// UnknownWhy is why a unit's outcome is unknown, where terrace knows.
+type UnknownWhy string
+
+// The reasons a unit reads unknown: its run's Terragrunt was killed once
+// terrace's grace was over, with no chance to say how it ended (4.8.11).
+const (
+	UnknownWhyKilled UnknownWhy = "killed"
+)
+
+// UnknownWhys are the reasons a unit reads unknown.
+func UnknownWhys() []UnknownWhy { return []UnknownWhy{UnknownWhyKilled} }
+
+// ParseUnknownWhy reads a reason from its stored form.
+func ParseUnknownWhy(s string) (UnknownWhy, error) { return parse(s, UnknownWhys()) }
+
+// UnmarshalText decodes a reason, refusing a string that names none.
+func (w *UnknownWhy) UnmarshalText(b []byte) error { return unmarshal(w, b, UnknownWhys()) }
+
+// MarshalText encodes a reason, refusing a value that names none.
+func (w UnknownWhy) MarshalText() ([]byte, error) { return marshal(w, UnknownWhys()) }
+
 // StepKind is what a next step is for; the renderer words its lead from it
 // and how the run ended.
 type StepKind string

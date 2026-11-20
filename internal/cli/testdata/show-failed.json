@@ -11,6 +11,7 @@
   "by": "agent",
   "started_at": "2026-11-17T14:00:00+01:00",
   "state": "failed",
+  "needs": "click",
   "round": 1,
   "rounds": 1,
   "ended_at": "2026-11-17T14:10:00+01:00",
@@ -220,6 +221,7 @@
     ],
     "unchanged": [],
     "excluded": [],
+    "not_planned": [],
     "notes": []
   },
   "results": [

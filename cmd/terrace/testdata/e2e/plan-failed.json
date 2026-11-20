@@ -1,0 +1,180 @@
+{
+  "code": "<code 1>",
+  "verb": "plan",
+  "target": "acme-prod/production/api",
+  "flags": {
+    "with_deps": false,
+    "local": false,
+    "affected": false
+  },
+  "tier": "production",
+  "by": "agent",
+  "started_at": "<time>",
+  "state": "failed",
+  "needs": "none",
+  "round": 1,
+  "rounds": 1,
+  "ended_at": "<time>",
+  "watch": "terrace watch <code 1>",
+  "next": [
+    {
+      "lead": "the whole log",
+      "command": "terrace show <code 1> --log"
+    },
+    {
+      "lead": "once it's fixed, plan what's left and ask again",
+      "command": "terrace plan acme-prod/production/api"
+    }
+  ],
+  "notes": [],
+  "summary": {
+    "round": 1,
+    "planned_at": "<time>",
+    "needs": "none",
+    "flags": [
+      {
+        "level": "note",
+        "kind": "mocked",
+        "unit": "acme-prod/production/api/eu-west-1/alb",
+        "mocks": {
+          "units": [
+            "acme-prod/production/platform/eu-west-1/vpc"
+          ]
+        }
+      },
+      {
+        "level": "error",
+        "kind": "error",
+        "unit": "acme-prod/production/api/eu-west-1/database",
+        "diagnostic": [
+          "",
+          "Error: Reference to undeclared input variable",
+          "",
+          "  on main.tf line 24, in resource \"terraform_data\" \"main\":",
+          "  24:     vpc_id               = var.vpc",
+          "",
+          "An input variable with the name \"vpc\" has not been declared. This variable",
+          "can be declared with a variable \"vpc\" {} block."
+        ]
+      }
+    ],
+    "totals": {
+      "add": 3,
+      "change": 0,
+      "replace": 0,
+      "destroy": 0,
+      "import": 0,
+      "move": 0,
+      "forget": 0
+    },
+    "destroyed_or_replaced": [],
+    "units": [
+      {
+        "unit": "acme-prod/production/api/eu-west-1/alb",
+        "name": "alb",
+        "totals": {
+          "add": 3,
+          "change": 0,
+          "replace": 0,
+          "destroy": 0,
+          "import": 0,
+          "move": 0,
+          "forget": 0
+        },
+        "changes": [
+          {
+            "kind": "add",
+            "address": "terraform_data.https_listener",
+            "attributes": [
+              {
+                "name": "id",
+                "sensitive": false,
+                "known_after_apply": true
+              },
+              {
+                "name": "input",
+                "after": {
+                  "port": 443,
+                  "ssl_policy": "ELBSecurityPolicy-TLS13-1-2-2021-06"
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          },
+          {
+            "kind": "add",
+            "address": "terraform_data.legacy_redirect",
+            "attributes": [
+              {
+                "name": "id",
+                "sensitive": false,
+                "known_after_apply": true
+              },
+              {
+                "name": "input",
+                "after": {
+                  "host": "legacy.acme.example",
+                  "priority": 10
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          },
+          {
+            "kind": "add",
+            "address": "terraform_data.main",
+            "attributes": [
+              {
+                "name": "id",
+                "sensitive": false,
+                "known_after_apply": true
+              },
+              {
+                "name": "input",
+                "after": {
+                  "dns_name": "acme-prod-api-1846203917.eu-west-1.elb.amazonaws.com",
+                  "name": "acme-prod-api",
+                  "vpc_id": "vpc-mock"
+                },
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "output",
+                "sensitive": false,
+                "known_after_apply": true
+              }
+            ]
+          }
+        ],
+        "outputs": [
+          "dns_name"
+        ]
+      }
+    ],
+    "unchanged": [],
+    "excluded": [],
+    "not_planned": [
+      {
+        "unit": "acme-prod/production/api/eu-west-1/database"
+      },
+      {
+        "unit": "acme-prod/production/api/eu-west-1/service",
+        "needs": "acme-prod/production/api/eu-west-1/database"
+      }
+    ],
+    "notes": []
+  }
+}

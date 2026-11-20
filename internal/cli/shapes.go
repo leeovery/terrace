@@ -51,12 +51,16 @@ import (
 //     applied); round; optional duration; applied and planned (the changes
 //     it applied, of how many); and, each optional: needs (the failed unit
 //     a skipped unit needed), unreached (how the run ended before its
-//     round), mocks (the mock outputs from outside the run that kept it
-//     from applying), account_mismatch (expected, found and profile: the
+//     round), why (why a unit reads unknown, where terrace knows it:
+//     "killed", its Terragrunt killed at the end of terrace's grace),
+//     mocks (the mock outputs from outside the run that kept it from
+//     applying), account_mismatch (expected, found and profile: the
 //     account guard holding it back), not_applied (the changes that didn't
 //     apply), standing (the resources that stand as they were) and
 //     diagnostic (OpenTofu's lines, verbatim, where it failed).
 //   - An excluded unit: unit, and reason.
+//   - A unit not planned: unit, and optional needs (the unit whose failure
+//     kept it from planning).
 
 // runJSON is a run (3.4.3).
 type runJSON struct {
@@ -186,6 +190,12 @@ type summaryJSON struct {
 	Unchanged []unit.Path `json:"unchanged"`
 	// Excluded are the units left out of the run, each with why.
 	Excluded []seam.UnitExcluded `json:"excluded"`
+	// NotPlanned are the units the round has no plan of (4.6.4): those that
+	// failed to plan, whose error flags say why, and those Terragrunt didn't
+	// run, each with the unit whose failure stopped it where it names one.
+	// Each unit of the round is in units, unchanged, excluded or
+	// not_planned.
+	NotPlanned []seam.UnitNotPlanned `json:"not_planned"`
 	// Notes are the agent's notes on the run, oldest first (9.3).
 	Notes []noteJSON `json:"notes"`
 }
@@ -401,7 +411,7 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 	names := namesOf(st)
 	j := summaryJSON{
 		Round: s.Round, PlannedAt: sh.at(s.PlannedAt), ExpiresAt: sh.at(s.ExpiresAt), Needs: s.Needs,
-		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded,
+		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded, NotPlanned: s.NotPlanned,
 		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: sh.notes(st),
 	}
 	for _, d := range s.Deletions() {

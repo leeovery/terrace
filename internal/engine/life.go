@@ -29,19 +29,14 @@ type life struct {
 	// round is the round the run is in, of the rounds it has so far
 	// (4.5.7).
 	round, rounds int
-	results       []seam.Result
-	totals        seam.Totals
-	unchanged     map[unit.Path]bool
-	excluded      []seam.UnitExcluded
+	// tally is what the run's units came to, which its close says: it takes
+	// every unit event the run writes, whether or not the record took it,
+	// and what no event says.
+	tally *record.Tally
 	// pending are the units that wait for a round the run hasn't reached.
 	pending []seam.UnitWait
-	// refused are the units the account guard held back, with its mismatch.
-	refused map[unit.Path]*seam.AccountMismatch
 	// changed is whether any of the run's plans changes something.
 	changed bool
-	// plannedChanges are how many changes each unit's plan in the round the
-	// run is in holds, of the plans read.
-	plannedChanges map[unit.Path]int
 	// applyStarted is whether the run has handed an apply to Terragrunt,
 	// even where its process had stopped by then and Terragrunt started
 	// nothing: from then on, it writes its close however it stops, so what
@@ -160,7 +155,7 @@ func (g *grace) release() {
 // written on out, which outlives ctx, and Terragrunt's streamed lines on
 // lines.
 func (l *life) live(ctx, out, lines context.Context) error {
-	l.unchanged, l.refused, l.leftOut = map[unit.Path]bool{}, map[unit.Path]*seam.AccountMismatch{}, map[unit.Path]bool{}
+	l.tally, l.leftOut = record.NewTally(), map[unit.Path]bool{}
 	if end := endOf(l.st); end != "" {
 		return l.close(ctx, out, end, nil)
 	}
@@ -182,7 +177,7 @@ func (l *life) live(ctx, out, lines context.Context) error {
 // the run closes after it, or "" where it goes on to the next round. The
 // units that waited for it are its own from its start.
 func (l *life) runRound(ctx, out, lines context.Context, r *round) (seam.State, error) {
-	l.round, l.pending, l.plannedChanges = r.n, nil, map[unit.Path]int{}
+	l.round, l.pending = r.n, nil
 	if end, err := l.planRound(ctx, lines, r); end != "" || err != nil {
 		return end, err
 	}
@@ -254,10 +249,11 @@ func (l *life) recordClose(ctx context.Context, end seam.State) error {
 	return err
 }
 
-// record appends ev to the run, and is the state it leaves. A refusal is
-// a *record.RefusedError, and the run as it refused it is the one the
-// engine last read.
+// record appends ev to the run, and is the state it leaves; the run's
+// tally takes it either way. A refusal is a *record.RefusedError, and the
+// run as it refused it is the one the engine last read.
 func (l *life) record(ctx context.Context, ev seam.Event) (record.RunState, error) {
+	l.tally.Take(ev)
 	entry, st, err := l.run.Append(ctx, ev)
 	kept, err := taken(entry, err)
 	l.keep(kept)
@@ -272,6 +268,7 @@ func (l *life) record(ctx context.Context, ev seam.Event) (record.RunState, erro
 // write records ev, an event the run's state doesn't fold from, as record
 // does.
 func (l *life) write(ctx context.Context, ev seam.Event) error {
+	l.tally.Take(ev)
 	kept, err := taken(l.run.Write(ctx, ev))
 	l.keep(kept)
 	return l.cutShort(ctx, err)
@@ -517,14 +514,6 @@ func (l *life) applyPolicy() config.Policy {
 		return l.spec.Apply
 	}
 	return l.spec.Policy
-}
-
-// applyState is the run's state once an approval lets it apply.
-func (l *life) applyState() seam.State {
-	if l.st.Verb == config.VerbDestroy {
-		return seam.StateDestroying
-	}
-	return seam.StateApplying
 }
 
 // unitsOf are the run's units that waits name, in run order.

@@ -457,31 +457,28 @@ func TestSignInRefusesARunThatDoesntWaitForIt(t *testing.T) {
 	}
 }
 
-func TestExpireEndsARunThatAsks(t *testing.T) {
-	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
-	withPlan(t, run, api)
-
-	st, err := run.Expire(t.Context(), q1)
-
-	if err != nil || st.State != seam.StateExpired {
-		t.Errorf("Expire() = %s, %v, want expired", st.State, err)
-	}
-	if plansLeft(t, run) {
-		t.Error("an expired run kept its plan files, want them deleted")
-	}
-}
-
-func TestExpireAfterTheExpiryRecordsItOnce(t *testing.T) {
+// 4.4.4: a lapsed question is recorded expired once, however many look.
+func TestALapsedQuestionIsRecordedExpiredOnce(t *testing.T) {
 	clk := newClock()
 	run := waitingRun(t, openStore(t, clk), seam.NeedClick, api)
 	clk.advance(2 * time.Hour)
 
-	if _, err := run.Expire(t.Context(), q1); err != nil {
-		t.Fatalf("Expire() error = %v", err)
-	}
+	stateOf(t, run)
+	st := stateOf(t, run)
 
-	if got := count(t, run, seam.TypeAnswered); got != 1 {
-		t.Errorf("the record holds %d answers, want the one expiry", got)
+	if st.State != seam.StateExpired || count(t, run, seam.TypeAnswered) != 1 {
+		t.Errorf("the lapsed run read twice = %s, %d answers, want expired, once", st.State, count(t, run, seam.TypeAnswered))
+	}
+}
+
+// 4.4.4: a run that asks nothing never lapses, however late it's read.
+func TestARunThatAsksNothingNeverExpires(t *testing.T) {
+	clk := newClock()
+	run := startRun(t, openStore(t, clk), apply(api))
+	clk.advance(48 * time.Hour)
+
+	if st := stateOf(t, run); st.State != seam.StatePlanning || count(t, run, seam.TypeAnswered) != 0 {
+		t.Errorf("a run that asks nothing, read past any expiry = %s, %d answers, want planning, none", st.State, count(t, run, seam.TypeAnswered))
 	}
 }
 
@@ -568,22 +565,6 @@ func TestAFollowerSeesALapsedQuestionExpire(t *testing.T) {
 			t.Errorf("Follow() of a run whose question lapsed gave %v, want %v", got, want)
 		}
 	})
-}
-
-// 4.4.4: Expire on a question already recorded expired, as whoever looked
-// first records it, is the run as it stands, with no error.
-func TestExpireOfAQuestionAlreadyExpiredIsTheRunAsItStands(t *testing.T) {
-	clk := newClock()
-	run := waitingRun(t, openStore(t, clk), seam.NeedClick, api)
-	clk.advance(2 * time.Hour)
-	stateOf(t, run)
-
-	st, err := run.Expire(t.Context(), q1)
-
-	if err != nil || st.State != seam.StateExpired || count(t, run, seam.TypeAnswered) != 1 {
-		t.Errorf("Expire() of a question already expired = %s, %v, %d answers, want it expired, once, with no error",
-			st.State, err, count(t, run, seam.TypeAnswered))
-	}
 }
 
 // 4.4.5: a Yes that would land only once the plan has expired, as one can
@@ -685,16 +666,6 @@ func TestAnswersLandOnARunWhoseLeaseCantBeProbed(t *testing.T) {
 				t.Errorf("%s() on a run whose lease can't be probed = %s, %v, want %s", tt.name, st.State, err, tt.want)
 			}
 		})
-	}
-}
-
-func TestExpireRefusesARunThatAsksNothing(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api))
-
-	_, err := run.Expire(t.Context(), q1)
-
-	if got := notWaiting(t, err).Run.State; got != seam.StatePlanning {
-		t.Errorf("Expire() refused a run that's %s, want planning", got)
 	}
 }
 

@@ -45,10 +45,6 @@ func TestARecordWithNoStartItKnowsTakesNoChange(t *testing.T) {
 			_, err := r.Cancel(ctx, seam.ByYou, seam.ViaCancel)
 			return err
 		},
-		"Expire": func(ctx context.Context, r *record.Run) error {
-			_, err := r.Expire(ctx, q1)
-			return err
-		},
 		"Append": func(ctx context.Context, r *record.Run) error {
 			_, _, err := r.Append(ctx, seam.NoteAttached{Text: "past it"})
 			return err

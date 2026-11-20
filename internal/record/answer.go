@@ -17,7 +17,6 @@ const (
 	answerKindApprove
 	answerKindReject
 	answerKindCancel
-	answerKindExpire
 	answerKindSignIn
 )
 
@@ -25,7 +24,7 @@ const (
 // lock, then recorded or refused.
 type answer struct {
 	kind answerKind
-	// q is the question an approve, reject or expiry answers.
+	// q is the question an approve or reject answers.
 	q    seam.Question
 	by   seam.By
 	via  seam.Via
@@ -78,15 +77,6 @@ func (r *Run) Cancel(ctx context.Context, by seam.By, via seam.Via) (RunState, e
 	return r.land(ctx, answer{kind: answerKindCancel, by: by, via: via})
 }
 
-// Expire ends a run whose plan has expired while it asked question q, or
-// held its click (4.4.4, 4.4.7). The run's process calls it when its plan
-// expires; whoever looks at the run after the expiry records it first, so
-// where q is already recorded expired, Expire is the run as it stands, with
-// no error.
-func (r *Run) Expire(ctx context.Context, q seam.Question) (RunState, error) {
-	return r.land(ctx, answer{kind: answerKindExpire, q: q})
-}
-
 // SignIn lands the delete sign-in, done by user, on a run that waits for
 // it, which goes on to apply (5.5). On a run that doesn't wait for it, its
 // error is a *NotWaitingError.
@@ -134,7 +124,7 @@ func (r *Run) land(ctx context.Context, a answer) (RunState, error) {
 			}
 			ev, err = a.decide(t.v.st)
 		}
-		if err == nil && ev != nil {
+		if err == nil {
 			_, err = t.record(ev, now)
 		}
 		return errors.Join(err, after.err())
@@ -153,9 +143,8 @@ func (r *Run) check(ctx context.Context, a answer, st RunState) (seam.Event, err
 	return ev, nil
 }
 
-// decide is what a lands as on a run in st, nil where it's landed already,
-// as an expiry may have, or a *NotWaitingError where the run's state
-// refuses it.
+// decide is what a lands as on a run in st, or a *NotWaitingError where
+// the run's state refuses it.
 func (a answer) decide(st RunState) (seam.Event, error) {
 	asked := !a.q.IsZero() && a.q == st.Question
 	switch a.kind {
@@ -166,13 +155,6 @@ func (a answer) decide(st RunState) (seam.Event, error) {
 	case answerKindReject:
 		if asked && st.AwaitsApproval() {
 			return seam.Answered{Question: a.q, Answer: seam.AnswerRejected, By: a.by, Via: a.via}, nil
-		}
-	case answerKindExpire:
-		if asked && st.expires() {
-			return seam.Answered{Question: a.q, Answer: seam.AnswerExpired}, nil
-		}
-		if answered := st.AnswerTo(a.q); answered != nil && answered.Answered.Answer == seam.AnswerExpired {
-			return nil, nil
 		}
 	case answerKindCancel:
 		if st.Live() && st.State != seam.StateCancelling {

@@ -2,7 +2,12 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"slices"
+	"syscall"
 	"testing"
+
+	"github.com/leeovery/terrace/internal/launch"
 )
 
 func noEnv(string) string { return "" }
@@ -29,5 +34,27 @@ func TestRunRefusesAnUnknownCommand(t *testing.T) {
 
 	if want := "terrace: unknown command \"frobnicate\" for \"terrace\"\n"; code != 2 || stdout != "" || stderr != want {
 		t.Errorf("run(frobnicate) = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
+	}
+}
+
+// 4.6.8, 4.8.7: a run's own process takes a terminate as the stop an
+// interrupt is; every other command leaves a terminate to the system.
+func TestStopSignals(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []os.Signal
+	}{
+		{"the run's process", []string{launch.ProcessCommand, "k7f2"}, []os.Signal{os.Interrupt, syscall.SIGTERM}},
+		{"a start", []string{"apply", "acme-prod/production"}, []os.Signal{os.Interrupt}},
+		{"a cancel", []string{"cancel", "k7f2"}, []os.Signal{os.Interrupt}},
+		{"no command", nil, []os.Signal{os.Interrupt}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stopSignals(tt.args); !slices.Equal(got, tt.want) {
+				t.Errorf("stopSignals(%q) = %v, want %v", tt.args, got, tt.want)
+			}
+		})
 	}
 }

@@ -19,9 +19,10 @@ type RunState struct {
 	Rounds int
 	// Needs is what the round's approval needs: none from the start where
 	// the tier allows the verb; the plan's need once its Summary is in, and
-	// the question's once it's asked (4.5.8). Its zero value is not known
-	// yet, as before a run's plan in a tier that asks, and between rounds;
-	// it's never written to a record.
+	// the question's once it's asked (4.5.8); the last round's once the run
+	// goes no further. Its zero value is not known yet, as before a run's
+	// plan in a tier that asks, and between rounds; it's never written to a
+	// record.
 	Needs seam.Need
 	// ExpiresAt is when the round's plan expires, zero before it's planned
 	// and once the round is done.
@@ -138,9 +139,9 @@ func transition(e seam.Entry) func(*RunState) {
 	case seam.ApprovalWaiting:
 		return func(s *RunState) { s.ask(ev) }
 	case seam.ApplyStarted:
-		return func(s *RunState) { s.State, s.Held, s.begun = s.applyState(), nil, true }
+		return func(s *RunState) { s.State, s.Held, s.begun = s.ApplyState(), nil, true }
 	case seam.SignedIn:
-		return func(s *RunState) { s.State = s.applyState() }
+		return func(s *RunState) { s.State = s.ApplyState() }
 	case seam.ClickHeld:
 		return func(s *RunState) { s.State, s.Held = seam.StateWaiting, &ev }
 	case seam.Answered:
@@ -449,7 +450,7 @@ func (s *RunState) answer(ev seam.Answered, at time.Time) {
 	switch ev.Answer {
 	case seam.AnswerApproved:
 		s.OfferTaken = s.OfferTaken || s.State == seam.StatePlanned
-		s.State = s.applyState()
+		s.State = s.ApplyState()
 		if s.Needs == seam.NeedClickAndSignin {
 			s.State = seam.StateSigningIn
 		}
@@ -474,9 +475,11 @@ func (s *RunState) cancel(ev seam.CancelRequested, at time.Time) {
 	s.State = seam.StateCancelling
 }
 
-// finishRound ends the round: its answer, need and expiry go, and where
-// units wait for the next round, an applying run plans it. A cancelling
-// run's round finished leaves nothing running.
+// finishRound ends the round: its answer and expiry go, and where units
+// wait for the next round, an applying run plans it, whose need its tier
+// says until its plan does. A run that goes no further keeps the need its
+// last round asked at through its close (3.4.3). A cancelling run's round
+// finished leaves nothing running.
 func (s *RunState) finishRound(ev seam.RoundFinished) {
 	s.Answer, s.begun = nil, false
 	s.ExpiresAt = time.Time{}
@@ -489,8 +492,8 @@ func (s *RunState) finishRound(ev seam.RoundFinished) {
 		s.State = seam.StatePlanning
 		s.Round = ev.Round + 1
 		s.Rounds = max(s.Rounds, s.Round)
+		s.Needs = s.tierNeed()
 	}
-	s.Needs = s.tierNeed()
 }
 
 // finish records the run's close, which ends a live run as it says.
@@ -506,9 +509,9 @@ func (s *RunState) end(state seam.State, at time.Time) {
 	s.EndedAt = at
 }
 
-// applyState is the state of the run while it applies: destroying for a
-// destroy, applying otherwise.
-func (s RunState) applyState() seam.State {
+// ApplyState is the state of the run while it applies: destroying for a
+// destroy, applying otherwise, a plan's offer taken included.
+func (s RunState) ApplyState() seam.State {
 	if s.Verb == config.VerbDestroy {
 		return seam.StateDestroying
 	}

@@ -55,8 +55,8 @@ type Run struct {
 	// itself (terragrunt.Ended); and one Exclude leaves out of the run's
 	// command as excluded.
 	Results []terragrunt.Result
-	// Left is the Outcome's.
-	Left bool
+	// Left and Killed are the Outcome's.
+	Left, Killed bool
 	// Err is the run's error as the runner gives it: nil for an exit 0,
 	// a *runner.ExitError for another status, of -1 where a signal ended
 	// it. It's read into the run's own error as the real run's is
@@ -497,7 +497,7 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		unreported = fmt.Errorf("%s: %w", in.Dir, terragrunt.ErrNoReport)
 	}
 	results = withRunWords(results, terragrunt.ReadRunFailure(in.Root, in.Units, []string{failures}))
-	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Left: r.Left, Said: failures}
+	o := terragrunt.Outcome{Results: results, Removed: removed, Signalled: signalled, Killed: r.Killed, Left: r.Left, Said: failures}
 	if signalled {
 		return o, fmt.Errorf("%s: %w", command, errors.Join(ctx.Err(), r.Err))
 	}

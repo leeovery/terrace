@@ -1195,6 +1195,9 @@ func TestRunThatDidntEndCleanlyReadsTheUnitsItDidntReportAsUnknown(t *testing.T)
 				}
 				wantKind(t, err, "")
 			}
+			if got.Killed != tt.ending.Killed() {
+				t.Errorf("Plan() = killed %v, want %v, as the runner's ending says (4.8.11)", got.Killed, tt.ending.Killed())
+			}
 		})
 	}
 }

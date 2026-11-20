@@ -106,6 +106,9 @@ type Outcome struct {
 	// started or as it ran: such a run is never a success, whatever
 	// Terragrunt reports.
 	Signalled bool
+	// Killed reports whether the run, signalled, was killed once its grace
+	// was over, with no chance to say how its units ended (spec 4.8.11).
+	Killed bool
 	// Left reports whether Terragrunt left processes running once it had
 	// exited, which were ended.
 	Left bool
@@ -426,7 +429,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	// A context that ends once Terragrunt has exited by itself changes
 	// nothing it did, so the runner's word alone says it was signalled.
 	signalled := ending.Signalled() || errors.Is(runErr, runner.ErrNotStarted) && errors.Is(runErr, ctx.Err())
-	o := Outcome{Removed: env.Removed, Signalled: signalled, Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n")}
+	o := Outcome{Removed: env.Removed, Signalled: signalled, Killed: ending.Killed(), Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n")}
 	results, readErr := readReportFile(report, in.Root, in.Units)
 	end := Ended{Dir: in.Root, Args: args, Said: l.said(), RunErr: runErr, Crashed: l.crash.Crashed(readErr)}
 	switch {

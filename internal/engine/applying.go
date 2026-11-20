@@ -148,6 +148,7 @@ func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran r
 		switch {
 		case stale[u.Path] != nil:
 			s.waits, s.progressed = append(s.waits, seam.UnitWait{Unit: u.Path, Wait: *stale[u.Path]}), true
+			l.tally.Wait(u.Path, n+1)
 		case res.Status == terragrunt.StatusSucceeded:
 			a := planned.applied(res.Unit, ran.tofu)
 			s.totals, s.progressed = s.totals.Plus(a.totals), true
@@ -166,10 +167,10 @@ func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran r
 			s.failed = true
 		case res.Status == terragrunt.StatusErrorIgnored:
 			l.leftOut[res.Unit] = true
-			l.results = append(l.results, unfinishedResult(res, n, ran, planned))
+			l.tally.Add(unfinishedResult(res, n, ran, planned))
 		default:
 			s.failed = s.failed || res.Status != terragrunt.StatusCancelled
-			l.results = append(l.results, unfinishedResult(res, n, ran, planned))
+			l.tally.Add(unfinishedResult(res, n, ran, planned))
 		}
 		errs = append(errs, err)
 	}
@@ -200,24 +201,18 @@ func staleOnes(units []terragrunt.Unit, results map[unit.Path]terragrunt.Result)
 }
 
 // writeApplied writes a unit that applied a, or folds it into no changes
-// where it had none.
+// where it had none, which no event says.
 func (l *life) writeApplied(ctx context.Context, n int, res terragrunt.Result, a appliedChanges) error {
 	if a.unchanged {
-		l.unchanged[res.Unit] = true
+		l.tally.Unchanged(res.Unit)
 		return nil
 	}
-	l.totals = l.totals.Plus(a.totals)
-	l.results = append(l.results, seam.Result{
-		Unit: res.Unit, Outcome: seam.OutcomeApplied, Round: n, Duration: duration(res),
-		Applied: len(a.changes), Planned: len(a.changes),
-	})
 	return l.write(ctx, seam.UnitApplied{Unit: res.Unit, Round: n, Changes: a.changes, Duration: duration(res)})
 }
 
 func (l *life) writeApplyFailed(ctx context.Context, n int, res terragrunt.Result, ran ran, planned changes) error {
 	result := unfinishedResult(res, n, ran, planned)
 	result.Diagnostic = diagnosticOf(res, ran.outcome)
-	l.results = append(l.results, result)
 	return l.write(ctx, seam.UnitFailed{
 		Unit: res.Unit, Phase: seam.PhaseApply, Round: n, Applied: result.Applied, Planned: result.Planned,
 		Duration: duration(res), Failure: result.Failure,
@@ -230,12 +225,16 @@ func (l *life) writeApplyFailed(ctx context.Context, n int, res terragrunt.Resul
 // An unknown unit may have applied what no line says, as may a failed one
 // where the log was read short, the lines that would say so missing: it
 // never claims a change didn't apply, or a resource stands as it was
-// (decision 56).
+// (decision 56). An unknown unit of a Terragrunt killed at the end of its
+// grace says so (4.8.11).
 func unfinishedResult(res terragrunt.Result, n int, ran ran, planned changes) seam.Result {
 	result := resultOf(res, n)
 	result.Applied, result.Planned, result.Failure = planned.unfinished(res.Unit, ran.tofu)
 	if result.Outcome == seam.OutcomeUnknown || result.Outcome == seam.OutcomeFailed && ran.short {
 		result.NotApplied, result.Standing = nil, nil
+	}
+	if result.Outcome == seam.OutcomeUnknown && ran.outcome.Killed {
+		result.Why = seam.UnknownWhyKilled
 	}
 	return result
 }

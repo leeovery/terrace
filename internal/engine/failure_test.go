@@ -305,6 +305,53 @@ func TestACancelledOrUnknownUnitSaysWhatOfItsPlanApplied(t *testing.T) {
 	}
 }
 
+// 4.8.11: a unit of a Terragrunt killed at the end of terrace's grace reads
+// unknown, saying the run was killed; one unknown with nothing more known
+// says nothing more, as does a unit of the killed run that isn't unknown.
+func TestAnUnknownUnitSaysWhyWhereTerraceKnows(t *testing.T) {
+	tests := []struct {
+		name   string
+		killed bool
+		want   seam.UnknownWhy
+	}{
+		{"killed", true, seam.UnknownWhyKilled},
+		{"interrupted", false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(vpc)})
+				w.tg.QueuePlan(terragrunttest.Run{
+					Plans: plans{
+						database: planJSON(t, []resourceChange{modify("aws_db_instance.main")}),
+						vpc:      planJSON(t, []resourceChange{modify("aws_vpc.main")}),
+					},
+					Results: succeeded(database, vpc),
+				})
+				w.tg.QueueApply(terragrunttest.Run{
+					Hold:    make(chan struct{}),
+					Results: []terragrunt.Result{{Unit: database, Status: terragrunt.StatusUnknown}, {Unit: vpc, Status: terragrunt.StatusCancelled}},
+					Killed:  tt.killed,
+				})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+				settle(time.Second)
+
+				cancelRun(t, w)
+
+				close := w.finish(done)
+				if r := resultFor(t, close, database); r.Outcome != seam.OutcomeUnknown || r.Why != tt.want {
+					t.Errorf("api/database's result = %+v, want unknown, why %q", r, tt.want)
+				}
+				if r := resultFor(t, close, vpc); r.Why != "" {
+					t.Errorf("platform/vpc's result = %+v, want no why: it's cancelled", r)
+				}
+			})
+		})
+	}
+}
+
 // 4.6.4, decision 56: a failed unit says what of its plan applied, as
 // OpenTofu's own lines say: with its log whole, what didn't apply and what
 // stands as it was; with its log read short, the lines that would say so

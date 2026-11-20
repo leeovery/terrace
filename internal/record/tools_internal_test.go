@@ -211,3 +211,43 @@ func TestAGroupIsTheToolsOnlyWhileItLeadsTheSessionAProcessOfItIsIn(t *testing.T
 		})
 	}
 }
+
+// The leader a cancel interrupts is the one recorded, where its pid still
+// names the process that started when it did: never a pid given to another
+// process since, one no process has, or a group whose leader has gone,
+// which leaves OpenTofu alone, never signalled (decision 52).
+func TestLeaderIsOnlyTheLeaderAsRecorded(t *testing.T) {
+	started, _, err := processStart(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphaned := leaderGone(t)
+	tests := []struct {
+		name  string
+		tools tools
+		want  bool
+	}{
+		{"the leader as recorded", tools{Pid: os.Getpid(), Started: started, Boot: thisBoot}, true},
+		{"its pid, given to another process since", tools{Pid: os.Getpid(), Started: started.Add(-time.Second), Boot: thisBoot}, false},
+		{"a pid no process has", tools{Pid: 999999, Started: started, Boot: thisBoot}, false},
+		{"its leader gone, a process of it left", tools{Pid: orphaned, Started: started, Boot: thisBoot}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := toolsRun(t)
+			b, err := json.Marshal(tt.tools)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r.path(), toolsFile), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			pid, ok, err := r.Leader()
+
+			if err != nil || ok != tt.want || ok && pid != tt.tools.Pid {
+				t.Errorf("Leader() of %+v = %d, %t, %v, want %t", tt.tools, pid, ok, err, tt.want)
+			}
+		})
+	}
+}

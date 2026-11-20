@@ -3,9 +3,11 @@ package runs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 )
 
@@ -31,20 +33,40 @@ func Wait(ctx context.Context, run *record.Run) (record.RunState, error) {
 }
 
 // Cancel lands a cancel on run, by by, and follows it until it closes: at
-// once for a run that waits on a person, and once its running units finish
-// for one that runs (4.8.2, 4.8.3). A run already cancelling is followed
-// to its close as well. On a run that has ended, its error is the
-// *record.NotWaitingError the record refuses it with, and on one whose
-// record this terrace can't read in full, the *record.UnreadableError.
+// once for a run that waits on a person, and once its Terragrunt, its
+// interrupt passed on, has exited for one that runs (4.8.3, 4.8.9). Where
+// the run's process has gone and its Terragrunt runs on, the cancel that
+// lands sends Terragrunt the interrupt itself, as nothing else would. A
+// run already cancelling is followed to its close as well, sent nothing
+// more. On a run that has ended, its error is the *record.NotWaitingError
+// the record refuses it with, and on one whose record this terrace can't
+// read in full, the *record.UnreadableError.
 func Cancel(ctx context.Context, run *record.Run, by seam.By) (record.RunState, error) {
-	_, err := standing(run.Cancel(ctx, by, seam.ViaCancel))
+	st, err := standing(run.Cancel(ctx, by, seam.ViaCancel))
 	if notWaiting, ok := errors.AsType[*record.NotWaitingError](err); ok && notWaiting.Run.State == seam.StateCancelling {
 		err = nil
+	} else if err == nil && st.State == seam.StateCancelling {
+		err = interruptOrphan(run)
 	}
 	if err != nil {
 		return record.RunState{}, err
 	}
 	return until(ctx, run, func(st record.RunState) bool { return st.State.Ended() })
+}
+
+// interruptOrphan sends one interrupt to the Terragrunt of run, a cancel
+// just landed on it, where the run's process has gone and Terragrunt runs
+// on (decision 58), as that process would have sent it (decision 52). A
+// run whose process lives interrupts its own Terragrunt.
+func interruptOrphan(run *record.Run) error {
+	pid, ok, err := run.Leader()
+	if ok && err == nil {
+		err = runner.Interrupt(pid)
+	}
+	if err != nil {
+		return fmt.Errorf("interrupt the Terragrunt of run %s, cancelling: %w", run.Code(), err)
+	}
+	return nil
 }
 
 // closeGrace is how long a follower waits, once a run has ended, for the

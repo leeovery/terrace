@@ -131,13 +131,31 @@ func TestTheShapesOfARun(t *testing.T) {
 			}
 			w.append(run, seam.ApplyStarted{Round: 1}, seam.RunFinished{
 				End: seam.StateFailed, Round: 1, Rounds: 1, StoppedWhile: seam.StateApplying,
-				Results: []seam.Result{{Unit: vpc, Outcome: seam.OutcomeUnknown, Round: 1, Planned: 2}},
+				Results: []seam.Result{{Unit: vpc, Outcome: seam.OutcomeUnknown, Round: 1, Planned: 2, Why: seam.UnknownWhyKilled}},
 				Next: []seam.Step{
 					{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"},
 					{Kind: seam.StepKindAgain, Command: "terrace apply acme-prod/production"},
 				},
 			})
 			return run
+		}},
+		{"a failed plan, saying what it has no plan of", "show-plan-failed.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			sum := seam.Summary{
+				Round: 1, Rounds: 1, PlannedAt: epoch, Needs: seam.NeedNone,
+				Units: []seam.UnitChanges{{Unit: vpc, Changes: []seam.Change{{Kind: seam.ChangeKindAdd, Address: "aws_vpc_endpoint.dynamodb"}}}},
+				Flags: []seam.Flag{{Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: database,
+					Diagnostic: []string{"Error: Unsupported argument"}}},
+				Unchanged:  []unit.Path{alarms},
+				NotPlanned: []seam.UnitNotPlanned{{Unit: database}, {Unit: service, Needs: database}},
+			}
+			return w.start(everyShape(config.VerbPlan), sum, seam.RunFinished{
+				End: seam.StateFailed, Round: 1, Rounds: 1, Unchanged: []unit.Path{alarms},
+				Next: []seam.Step{
+					{Kind: seam.StepKindLog, Command: "terrace show k7f2 --log"},
+					{Kind: seam.StepKindAgain, Command: "terrace plan acme-prod/production"},
+				},
+			})
 		}},
 		{"a run whose process stopped, saying why", "show-crashed.json", func(t *testing.T, w *world) *record.Run {
 			t.Helper()

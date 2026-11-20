@@ -11,6 +11,7 @@
   "by": "agent",
   "started_at": "<time>",
   "state": "failed",
+  "needs": "click",
   "round": 1,
   "rounds": 2,
   "ended_at": "<time>",
@@ -300,6 +301,7 @@
     ],
     "unchanged": [],
     "excluded": [],
+    "not_planned": [],
     "notes": []
   },
   "results": [
