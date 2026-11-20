@@ -142,16 +142,16 @@ const (
 // whichever is later, and at most the runner's grace and twice those few
 // seconds after ctx's end, however long another process holds the record,
 // as the runner kills Terragrunt once its grace is out. Terragrunt's lines
-// reach the record for a few seconds after ctx's end, and the run's log
-// whatever happens. The close keeps what applied: done where Terragrunt
-// reached its end by itself and the run came to its end; failed where the
-// stop cut the run short, its close saying what the run was doing, and
-// Run returning ctx's error. Before that, a stop leaves the run to the
-// record, which closes it as failed once this process has gone (4.6.6),
-// and Run returns ctx's error. Its error is also for what kept the run
-// from its close, or what followed an event recorded, and for what the
-// tools wrote that couldn't be read, or the record couldn't keep of them,
-// beside the close that records it.
+// reach the record for a few seconds after ctx's end, and after that
+// wherever the record is free, and the run's log whatever happens. The
+// close keeps what applied: done where Terragrunt reached its end by itself
+// and the run came to its end; failed where the stop cut the run short,
+// its close saying what the run was doing, and Run returning ctx's error.
+// Before that, a stop leaves the run to the record, which closes it as
+// failed once this process has gone (4.6.6), and Run returns ctx's error.
+// Its error is also for what kept the run from its close, or what followed
+// an event recorded, and for what the tools wrote that couldn't be read,
+// or the record couldn't keep of them, beside the close that records it.
 func (e Engine) Run(ctx context.Context, run *record.Run, spec Spec) error {
 	st, err := run.State(ctx)
 	if err != nil {

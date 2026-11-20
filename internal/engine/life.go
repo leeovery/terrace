@@ -88,7 +88,8 @@ const stopLimit = runner.Grace + 2*stopGrace
 // and no Terragrunt runs, and ends it stopLimit after ctx at the latest.
 // Terragrunt hands over its every line before it exits, which a line's
 // write the record holds up would hold back, so lines ends stopGrace after
-// ctx: the run's log keeps every line regardless (decision 58).
+// ctx: a line's write is then given up on wherever the record is busy, the
+// run's log keeping every line regardless (decision 58).
 func outlive(ctx context.Context) (out, lines context.Context, g *grace) {
 	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	lines, endLines := context.WithCancel(out)
