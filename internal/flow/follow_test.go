@@ -515,3 +515,35 @@ func TestATerminalHungUpWhileStoppedDetachesCleanly(t *testing.T) {
 		}
 	})
 }
+
+// goneOnResume is an Output on a window closed while the process was
+// stopped: it reads as a terminal still, and every write after the stop
+// fails.
+type goneOnResume struct{ recorder }
+
+func (g *goneOnResume) Draw(settled, block []ink.Row) error {
+	if g.isClosed() {
+		return errHungUp
+	}
+	return g.recorder.Draw(settled, block)
+}
+
+// A write that fails once the process is continued is a hangup's clean
+// detach: macOS reads a closed window's terminal as one still, and fails
+// the write (4.8.7).
+func TestAWriteFailingOnceContinuedDetachesCleanly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fw := newFollowing(seamtest.K7F2Applying)
+		fw.f.Out = &goneOnResume{}
+		stops := make(chan os.Signal)
+		fw.f.Keyboard.Stops = stops
+		fw.f.Keyboard.Suspend = func() error { return nil }
+		fw.replay(seamtest.K7F2().Until(seamtest.K7F2Applying))
+		ended := fw.run(t.Context())
+		synctest.Wait()
+		stops <- syscall.SIGTSTP
+		if end, err := ended(); end != flow.EndDetached || err != nil {
+			t.Errorf("Run() = %d, %v; want a clean detach", end, err)
+		}
+	})
+}

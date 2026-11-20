@@ -51,8 +51,8 @@ func pty(t *testing.T) (tty, other *os.File) {
 
 // The keys' mode takes keys one at a time with no echo, Ctrl-C a key, and
 // Ctrl-\ and the extended keys (Ctrl-T, Ctrl-O, Ctrl-V) switched off, so
-// none can end the view or write over it, and Ctrl-Z flushing nothing; and
-// it's put back as it was.
+// none can end the view or write over it, Ctrl-S switched off, so it can't
+// freeze it, and Ctrl-Z flushing nothing; and it's put back as it was.
 func TestKeysModeSwitchesOffWhatCouldBreakTheView(t *testing.T) {
 	t.Parallel()
 	tty, _ := pty(t)
@@ -72,6 +72,9 @@ func TestKeysModeSwitchesOffWhatCouldBreakTheView(t *testing.T) {
 	if set.Lflag&(unix.ICANON|unix.ECHO|unix.IEXTEN) != 0 || set.Lflag&unix.NOFLSH == 0 {
 		t.Errorf("lflag = %#x, want ICANON, ECHO and IEXTEN cleared, and NOFLSH set", set.Lflag)
 	}
+	if set.Iflag&unix.IXON != 0 {
+		t.Errorf("iflag = %#x, want IXON cleared, so Ctrl-S can't freeze the view", set.Iflag)
+	}
 	if set.Cc[unix.VINTR] != vdisable || set.Cc[unix.VQUIT] != vdisable {
 		t.Errorf("VINTR = %#x, VQUIT = %#x; want both switched off", set.Cc[unix.VINTR], set.Cc[unix.VQUIT])
 	}
@@ -82,7 +85,7 @@ func TestKeysModeSwitchesOffWhatCouldBreakTheView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Lflag != was.Lflag || back.Cc != was.Cc {
+	if back.Lflag != was.Lflag || back.Iflag != was.Iflag || back.Cc != was.Cc {
 		t.Error("the terminal wasn't put back as it was")
 	}
 }

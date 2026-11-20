@@ -65,9 +65,11 @@ func (i Idle) Block(screen Screen, t Tick) []ink.Row {
 	s.next()
 	if l := i.Last; l != nil {
 		m, word := runMark(l.State)
+		verb := string(l.Verb)
+		target := ink.CutPath(ink.Verbatim(l.Target), s.f.end()-3-ink.Width(verb)-1)
 		s.groups(3, []group{
 			{ink.S("last run", ink.Faint), ink.S(" ", ink.Plain), ink.S(string(l.Code), ink.Bold)},
-			{ink.S(string(l.Verb)+" "+ink.Verbatim(l.Target), ink.Plain)},
+			{ink.S(verb+" "+target, ink.Plain)},
 			{ink.S(m.Text+" ", m.Pen), ink.S(word+" "+Clock(l.At, i.zone()), ink.Plain)},
 		})
 	}
@@ -153,6 +155,12 @@ func (w *Waiter) Run(ctx context.Context) (code seam.Code, found bool, err error
 			case err != nil:
 				return "", false, err
 			}
+			// A window closed while the process was stopped can still read
+			// as a terminal, and fail the write instead: a hangup too.
+			if err := w.Out.Draw(nil, w.block()); err != nil {
+				return "", false, nil
+			}
+			continue
 		case <-poll.C:
 			code, ok, err := w.Next(ctx)
 			if err != nil || ok {

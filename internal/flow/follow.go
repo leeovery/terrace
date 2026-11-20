@@ -111,8 +111,10 @@ func (f *Follower) Run(ctx context.Context, events <-chan Event) (end Ending, er
 			case err != nil:
 				return EndGone, err
 			}
+			// A window closed while the process was stopped can still read
+			// as a terminal, and fail the write instead: a hangup too.
 			if err := f.draw(nil); err != nil {
-				return EndGone, err
+				return f.hungUp()
 			}
 		}
 	}

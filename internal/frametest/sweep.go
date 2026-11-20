@@ -10,17 +10,22 @@ import (
 
 // The width sweep's checks (design/terminal-ui.md, "The width sweep").
 const (
-	CutWithRoom    = "a cut name with room"
-	FoldWithRoom   = "a fold with rows spare"
-	NothingDrawn   = "nothing drawn"
-	WastedThird    = "a wasted third"
-	foldSpare      = 3
-	leastView      = 6
-	ruleGlyphs     = "─━┄┅┈┉╌╍═│┃┆┊╎┬┴┼├┤╵╷╴╶"
-	cutNamePattern = `([\w./-]{2,})…`
+	CutWithRoom  = "a cut name with room"
+	FoldWithRoom = "a fold with rows spare"
+	NothingDrawn = "nothing drawn"
+	WastedThird  = "a wasted third"
+	foldSpare    = 3
+	leastView    = 6
+	ruleGlyphs   = "─━┄┅┈┉╌╍═│┃┆┊╎┬┴┼├┤╵╷╴╶"
 )
 
-var cutName = regexp.MustCompile(cutNamePattern)
+// A name cut at its end keeps its start before `…`; one cut from its start
+// keeps its end after it, `…` opening the name. A name led by its row's
+// mark, as a unit's is, may be cut to `…` alone.
+var (
+	cutAtEnd   = regexp.MustCompile(`([\w./-]{2,})…`)
+	cutAtStart = regexp.MustCompile(`(?:^ \S |\s)…([\w./-]+)|^ \S …()(?:\s|$)`)
+)
 
 // Sweep is what the width checks read a view by: the names that must never
 // be cut where there's room; for a full-screen view, what a fold shows as
@@ -84,22 +89,64 @@ func (s Sweep) CheckView(whole, screen Grid, width int) []Break {
 	return breaks
 }
 
-// cuts are the names cut short on row t, a row width wide, that had room.
+// cuts are the names cut short on row t, a row width wide, that had room
+// at its end: cut at their end, the most the cut could have taken, or from
+// their start, the least. A name cut to `…` alone kept nothing, so any
+// blank on its row could have held some of it.
 func (s Sweep) cuts(t string, width int) []Break {
 	var breaks []Break
-	spare := width - uniseg.StringWidth(t)
-	for _, m := range cutName.FindAllStringSubmatch(t, -1) {
-		took := 0
-		for _, n := range s.Names {
-			if strings.HasPrefix(n, m[1]) && len(n) > len(m[1]) {
-				took = max(took, uniseg.StringWidth(n)-uniseg.StringWidth(m[1]))
-			}
-		}
+	check := func(shown string, took, spare int) {
 		if took > 0 && spare > took {
-			breaks = append(breaks, Break{CutWithRoom, fmt.Sprintf("%q: %d cells cut, %d blank at its row's end", m[0], took, spare)})
+			breaks = append(breaks, Break{CutWithRoom, fmt.Sprintf("%q: %d cells cut, %d blank on its row", shown, took, spare)})
 		}
 	}
+	end := width - uniseg.StringWidth(t)
+	for _, m := range cutAtEnd.FindAllStringSubmatch(t, -1) {
+		check(m[0], s.took(m[1], strings.HasPrefix, larger), end)
+	}
+	for _, m := range cutAtStart.FindAllStringSubmatch(t, -1) {
+		if m[1] != "" {
+			check("…"+m[1], s.took(m[1], strings.HasSuffix, smaller), end)
+			continue
+		}
+		check("…", s.took("", strings.HasSuffix, smaller), widestBlank(t, width))
+	}
 	return breaks
+}
+
+// widestBlank is the most blank cells in a row on t, a row width wide,
+// its blank end included.
+func widestBlank(t string, width int) int {
+	most, run := width-uniseg.StringWidth(t), 0
+	for _, r := range t {
+		if r != ' ' {
+			run = 0
+			continue
+		}
+		run++
+		most = max(most, run)
+	}
+	return most
+}
+
+func larger(a, b int) int  { return max(a, b) }
+func smaller(a, b int) int { return min(a, b) }
+
+// took is how many cells a cut took from the names that kept, as has
+// says they keep it, picked by pick; zero where no name did.
+func (s Sweep) took(kept string, has func(name, kept string) bool, pick func(a, b int) int) int {
+	took := 0
+	for _, n := range s.Names {
+		if !has(n, kept) || len(n) <= len(kept) {
+			continue
+		}
+		cut := uniseg.StringWidth(n) - uniseg.StringWidth(kept)
+		if took == 0 {
+			took = cut
+		}
+		took = pick(took, cut)
+	}
+	return took
 }
 
 // reach is how far across g content runs, rules left out: the column after

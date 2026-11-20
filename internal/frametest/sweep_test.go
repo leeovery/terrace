@@ -32,6 +32,10 @@ func TestTheSweepsChecks(t *testing.T) {
 	}{
 		{"a name cut with room", frametest.Sweep{Names: []string{"data/warehouse"}}, []string{full, " data/ware…"}, 40, []string{frametest.CutWithRoom}},
 		{"a name cut with no room", frametest.Sweep{Names: []string{"data/warehouse"}}, []string{full, strings.Repeat("y", 31) + " data/ware…"}, 42, nil},
+		{"a name cut from its start with room", frametest.Sweep{Names: []string{"platform/endpoints"}}, []string{full, " ⠋ …/endpoints ◇"}, 40, []string{frametest.CutWithRoom}},
+		{"a name cut from its start with no room", frametest.Sweep{Names: []string{"platform/endpoints"}}, []string{full, " ⠋ …/endpoints ◇ " + strings.Repeat("y", 21)}, 40, nil},
+		{"a name cut to nothing beside blank", frametest.Sweep{Names: []string{"vpc"}}, []string{full, " ⠋ … ◇ ┃" + strings.Repeat(" ", 20) + "39s"}, 40, []string{frametest.CutWithRoom}},
+		{"a list cut, no name", frametest.Sweep{Names: []string{"vpc"}}, []string{full, "     ~ lambda_function.pre_signup runtime, …"}, 60, nil},
 		{"a fold with rows spare", frametest.Sweep{Fold: regexp.MustCompile(`▼ \d+ more`)}, []string{full, " ▼ 3 more", "", "", ""}, 40, []string{frametest.FoldWithRoom}},
 		{"a fold at the foot", frametest.Sweep{Fold: regexp.MustCompile(`▼ \d+ more`)}, []string{full, "", "", " ▼ 3 more"}, 40, nil},
 		{"nothing drawn", frametest.Sweep{Draws: func(rows []string) bool {

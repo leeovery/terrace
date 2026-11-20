@@ -568,7 +568,7 @@ An ASCII fallback for terminals without Unicode. Themes and colour settings (dec
 - **Relative times in settled lines** (`expires 15:02, in 52m`) are as of when they printed. The compact summary leaves them out for that reason.
 - **Glyph widths.** Emoji joined into one glyph count as two cells, as the Unicode width tables say. A terminal that draws them wider overflows a line of tool output that holds them.
 - **No background answer.** A light terminal that answers neither OSC 11 nor `COLORFGBG` gets the dark shade, which reads less well on it, and no band.
-- **Ctrl-Z, then `fg`.** Ctrl-Z erases the block and puts the terminal back before terrace stops, and `fg` draws the block again from where the shell left the cursor. Continued in the background (`bg`), terrace draws rows alone and reads no keys, and the keys don't come back once it's in the foreground again: Ctrl-C there is an interrupt, which detaches.
+- **Ctrl-Z, then `fg`.** Ctrl-Z erases the block and puts the terminal back before terrace stops, and `fg` draws the block again from where the shell left the cursor. Continued in the background (`bg`), terrace draws rows alone and reads no keys, and the keys don't come back once it's in the foreground again: Ctrl-C there is an interrupt, which detaches. Where nothing could continue it, as where terrace is a tmux pane's or an ssh session's first process, Ctrl-Z does nothing, as the system has it.
 - **Claude Code's wrapping.** Claude Code wraps the compact summary and the one-line summary at its own width, and draws its prompt its own way, which can change.
 
 ## Build

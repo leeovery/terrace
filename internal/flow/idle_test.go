@@ -97,3 +97,20 @@ func TestTheWaitingLineCutsALongRepo(t *testing.T) {
 		}
 	}
 }
+
+// The last run's target, too long for its line, is cut from its start, as
+// the header cuts it.
+func TestTheLastRunsLongTargetIsCut(t *testing.T) {
+	t.Parallel()
+	idle := flow.Idle{Repo: "~/infra", Since: seamtest.At(14, 26, 48), Zone: seamtest.Zone, Last: &flow.LastRun{
+		Code: "k7f2", Verb: "apply", Target: "acme-prod/production/" + strings.Repeat("services/", 10) + "api-gateway",
+		State: seam.StateDone, At: seamtest.At(14, 20, 0),
+	}}
+	for _, w := range []int{52, 73, 108} {
+		for _, r := range idle.Block(flow.Screen{Width: w, Height: 30}, flow.Tick{Now: seamtest.At(14, 31, 0)}) {
+			if text := r.Text(); strings.Contains(text, "api-gateway") && (!strings.Contains(text, "apply …/") || r.Width() > w-1) {
+				t.Errorf("at %d the last run reads %q, want its target cut from the start", w, text)
+			}
+		}
+	}
+}
