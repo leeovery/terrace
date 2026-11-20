@@ -329,6 +329,51 @@ func TestAccountsSaysWhyALoginCouldntBeTold(t *testing.T) {
 	})
 }
 
+// 6.3.6, 3.4.35: with no account guard, the environment holding no
+// credentials for a tier naming no profile is a login that couldn't be
+// told, as a start passes it, and so is its write-access check; with the
+// guard set, a start refuses it, and it's signed out.
+func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
+	const tiers = `
+tier "production" {
+  match = ["*/production/**"]
+  apply = "human"
+}
+`
+	const guard = `
+account_guard {
+  file      = "account.hcl"
+  attribute = "locals.account_id"
+}
+`
+	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
+	tests := []struct {
+		name      string
+		conf      string
+		wantLogin lists.Login
+		wantWrite lists.Write
+	}{
+		{name: "no guard", conf: tiers, wantLogin: lists.Login{Unchecked: empty}, wantWrite: lists.Write{Unchecked: empty}},
+		{name: "the guard set", conf: tiers + guard,
+			wantLogin: lists.Login{}, wantWrite: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := signedIn()
+			c.EmptyEnvironment()
+			s := &surveyor{survey: surveyOf(t, tt.conf, map[unit.Path]account.Account{prodAPI: prod}, prodAPI)}
+
+			got := accounts(t, s, c)
+
+			if len(got) != 1 || len(got[0].Profiles) != 1 || got[0].Profiles[0].Login != tt.wantLogin ||
+				!reflect.DeepEqual(got[0].Profiles[0].Write, tt.wantWrite) || got[0].CanDelete() != cloud.CanDeleteUnknown {
+				t.Errorf("Accounts() = %+v, want the environment's login %+v, its write access %+v, and can delete unknown",
+					got, tt.wantLogin, tt.wantWrite)
+			}
+		})
+	}
+}
+
 // 2.5.6: with no guard, accounts lists the everyday profiles the units'
 // tiers name, each with the account it reaches; the environment's own
 // credentials where a tier names none.

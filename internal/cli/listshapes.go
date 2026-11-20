@@ -182,8 +182,10 @@ type profileJSON struct {
 	Profile config.ProfileName `json:"profile,omitzero"`
 	// Phases are the phases its tiers name it for: "plan", "apply".
 	Phases []config.Phase `json:"phases"`
-	// SignedIn is whether its credentials work.
-	SignedIn bool `json:"signed_in"`
+	// SignedIn is whether its credentials work: null where, with no
+	// account guard, the environment holds none, which a start passes
+	// (6.3.6).
+	SignedIn *bool `json:"signed_in"`
 	// SignedInUntil is when its sign-in ends. Optional: absent where it
 	// isn't known, as for credentials of no sign-in, or a sign-in that
 	// renews itself (3.4.21).
@@ -199,8 +201,11 @@ type profileJSON struct {
 	// Reaches is the account its credentials reach, where it isn't the one
 	// the account guard expects (2.5.3). Optional.
 	Reaches account.ID `json:"reaches,omitzero"`
-	// LoginUnchecked is why its login couldn't be told, signed_in false:
-	// reason "out_of_reach", and detail, the question's error. Optional.
+	// LoginUnchecked is why its login couldn't be told: reason
+	// "out_of_reach", signed_in false, and detail, the question's error; or
+	// "environment_empty", signed_in null, with no account guard an
+	// environment that holds no credentials, the estate's own config
+	// choosing them (6.3.6). Optional.
 	LoginUnchecked *uncheckedJSON `json:"login_unchecked,omitzero"`
 	// CanDelete is whether it can delete: true, false, or null where
 	// terrace couldn't check.
@@ -208,7 +213,8 @@ type profileJSON struct {
 	// Unchecked is why can_delete is null: reason, one of "no_gate" (no
 	// tier that names it has a human approve, so it isn't asked),
 	// "signed_out", "account_mismatch" (detail: the account its credentials
-	// reach), "out_of_reach" (the check failed; detail: its error), "denied"
+	// reach), "out_of_reach" (the check failed; detail: its error),
+	// "environment_empty" (its login reads so), "denied"
 	// (AWS refused terrace a question; detail: the action or code),
 	// "missing_context", "no_role", "principal" or "sign_in"; and detail,
 	// what about. Optional.
@@ -298,13 +304,22 @@ func (sh shapes) accounts(accounts []lists.Account) accountsJSON {
 func (sh shapes) profile(p lists.Profile) profileJSON {
 	j := profileJSON{
 		Profile: p.Profile, Phases: p.Phases,
-		SignedIn: p.Login.SignedIn, SignedInUntil: sh.at(p.Login.Until), SignInRenews: p.Login.Renews,
+		SignedIn: signedIn(p.Login), SignedInUntil: sh.at(p.Login.Until), SignInRenews: p.Login.Renews,
 		ExpiredAt: sh.at(p.Login.ExpiredAt), Login: p.Login.Command, Reaches: p.Login.Reaches,
 		CanDelete: canDelete(p.Write.CanDelete), Deleters: p.Write.Deleters, CheckedAt: sh.at(p.Write.CheckedAt),
 	}
 	j.LoginUnchecked = uncheckedOf(p.Login.Unchecked)
 	j.Unchecked = uncheckedOf(p.Write.Unchecked)
 	return j
+}
+
+// signedIn is whether l's credentials work as JSON's: nil where the
+// environment holds none, which a start passes (6.3.6).
+func signedIn(l lists.Login) *bool {
+	if l.Unchecked.Reason == lists.UncheckedEnvironmentEmpty {
+		return nil
+	}
+	return &l.SignedIn
 }
 
 // uncheckedOf is u as JSON's, nil where there's no reason.

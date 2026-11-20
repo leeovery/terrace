@@ -280,6 +280,8 @@ func (sh shapes) profileWords(p lists.Profile) string {
 
 func (sh shapes) loginWords(l lists.Login) string {
 	switch {
+	case l.Unchecked.Reason == lists.UncheckedEnvironmentEmpty:
+		return "the environment holds no credentials; the estate's config chooses its own"
 	case l.Unchecked.Reason != "":
 		return uncheckedWords("can't check the login", l.Unchecked)
 	case l.SignedIn && l.Reaches != "":

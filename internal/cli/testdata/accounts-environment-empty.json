@@ -1,0 +1,29 @@
+{
+  "accounts": [
+    {
+      "tiers": [
+        "production"
+      ],
+      "signed_in": false,
+      "can_delete": null,
+      "profiles": [
+        {
+          "phases": [
+            "plan",
+            "apply"
+          ],
+          "signed_in": null,
+          "sign_in_renews": false,
+          "login_unchecked": {
+            "reason": "environment_empty"
+          },
+          "can_delete": null,
+          "unchecked": {
+            "reason": "environment_empty"
+          }
+        }
+      ],
+      "delete_sign_ins": []
+    }
+  ]
+}
