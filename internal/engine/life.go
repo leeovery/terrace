@@ -259,7 +259,8 @@ func (l *life) recordClose(ctx context.Context, end seam.State) error {
 // engine last read.
 func (l *life) record(ctx context.Context, ev seam.Event) (record.RunState, error) {
 	entry, st, err := l.run.Append(ctx, ev)
-	err = l.taken(entry, err)
+	kept, err := taken(entry, err)
+	l.keep(kept)
 	if refused, ok := errors.AsType[*record.RefusedError](err); ok {
 		l.read(refused.Run)
 	} else if err == nil {
@@ -271,8 +272,9 @@ func (l *life) record(ctx context.Context, ev seam.Event) (record.RunState, erro
 // write records ev, an event the run's state doesn't fold from, as record
 // does.
 func (l *life) write(ctx context.Context, ev seam.Event) error {
-	entry, err := l.run.Write(ctx, ev)
-	return l.cutShort(ctx, l.taken(entry, err))
+	kept, err := taken(l.run.Write(ctx, ev))
+	l.keep(kept)
+	return l.cutShort(ctx, err)
 }
 
 // state is the run as its record stands, which the engine last read. A
@@ -316,22 +318,21 @@ func (l *life) read(st record.RunState) {
 	}
 }
 
-// taken is err, what the record gave of an event beside its entry: nil
-// where the event was recorded, its entry given, though an error came with
-// it, which Run gives, as note takes it. Where it wasn't, it's the refusal
-// or failure, with whatever else came beside it, and Run gives the events
-// the record recorded first whose aftermath failed, as an expiry's.
-func (l *life) taken(entry seam.Entry, err error) error {
+// taken sorts err, what the record gave of an event beside its entry, into
+// what the run gives, kept, and what the event met, met. Where the event
+// was recorded, its entry given, any error that came with it is kept, as
+// note takes it, and it met none. Where it wasn't, it met the refusal or
+// failure, with whatever else came beside it, and the events the record
+// recorded first whose aftermath failed, as an expiry's, are kept.
+func taken(entry seam.Entry, err error) (kept, met error) {
 	if entry.Event != nil {
-		l.keep(err)
-		return nil
+		return err, nil
 	}
 	rest, recorded := apart(err)
 	if rest == nil {
-		return err
+		return nil, err
 	}
-	l.keep(recorded)
-	return rest
+	return recorded, rest
 }
 
 // apart takes err, which the record gave beside no entry, apart: the

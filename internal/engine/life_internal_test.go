@@ -134,22 +134,19 @@ func TestAnEventTookOnlyWhereTheRecordGivesItsEntry(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			l := &life{}
+			kept, met := taken(tt.entry, tt.err)
 
-			err := l.taken(tt.entry, tt.err)
-
-			if !errors.Is(err, tt.want) || tt.want == nil && err != nil {
-				t.Errorf("taken() = %v, want %v", err, tt.want)
+			if !errors.Is(met, tt.want) || tt.want == nil && met != nil {
+				t.Errorf("taken() met %v, want %v", met, tt.want)
 			}
-			if tt.trouble != nil && errors.Is(err, tt.trouble) {
-				t.Errorf("taken() = %v, want %v left to the run's trouble alone", err, tt.trouble)
+			if tt.trouble != nil && errors.Is(met, tt.trouble) {
+				t.Errorf("taken() met %v, want %v kept alone", met, tt.trouble)
 			}
-			if trouble := l.trouble(); !errors.Is(trouble, tt.trouble) || tt.trouble == nil && trouble != nil {
-				t.Errorf("the run's trouble = %v, want %v", trouble, tt.trouble)
+			if !errors.Is(kept, tt.trouble) || tt.trouble == nil && kept != nil {
+				t.Errorf("taken() kept %v, want %v", kept, tt.trouble)
 			}
-			_, failed := errors.AsType[*record.StateError](l.trouble())
-			if tt.trouble != nil && failed != tt.state {
-				t.Errorf("the run's trouble = %v, the state folder failing %t, want %t", l.trouble(), failed, tt.state)
+			if _, failed := errors.AsType[*record.StateError](kept); tt.trouble != nil && failed != tt.state {
+				t.Errorf("taken() kept %v, the state folder failing %t, want %t", kept, failed, tt.state)
 			}
 		})
 	}
