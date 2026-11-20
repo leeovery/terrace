@@ -192,8 +192,8 @@ estate breaks in every copy of it, such as the worktree Terragrunt checks a bran
 | legacy | `*/legacy/**` | never | never | `{account}` for plans, with `plan_args = ["-lock=false"]` |
 
 acme-staging's api/database keeps its master password in a `terraform_data`'s `triggers_replace`,
-marked `sensitive()`, so OpenTofu hides it in every copy of its plan JSON: `input` would be copied,
-unmarked, into the resource's `output`.
+wrapped in `sensitive()`, so OpenTofu marks it in every copy of its plan JSON, and terrace hides
+it: `input` would be copied, unmarked, into the resource's `output`.
 
 **`applied`** applies everything (network/transit, excluded, never runs), then copies
 `demo/change/` over the estate and stages it:

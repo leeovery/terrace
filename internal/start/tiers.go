@@ -60,18 +60,15 @@ type phase struct {
 }
 
 // phasesOf are the phases a run of verb runs under policy with credentials
-// its start knows: the plan's, then an apply's, and a destroy's where its
-// tier allows it. A destroy that waits for a person runs under the delete
-// sign-in (spec 5.1.3, 6.1.1), which is approval's, as is an apply's that
-// deletes; a plan's offer runs under the apply's once it's taken.
+// its start knows, as config.Phase.Runs says: the plan's, then the
+// apply's. The delete sign-in is approval's, never the start's; a plan's
+// offer runs under the apply's once it's taken.
 func phasesOf(verb config.Verb, policy config.Policy) []phase {
-	names := []config.Phase{config.PhasePlan}
-	if verb == config.VerbApply || verb == config.VerbDestroy && policy.Level == config.LevelAllow {
-		names = append(names, config.PhaseApply)
-	}
-	phases := make([]phase, len(names))
-	for i, n := range names {
-		phases[i] = phase{name: n, profile: policy.Profiles[n]}
+	var phases []phase
+	for _, n := range []config.Phase{config.PhasePlan, config.PhaseApply} {
+		if n.Runs(verb, policy.Level) {
+			phases = append(phases, phase{name: n, profile: policy.Profiles[n]})
+		}
 	}
 	return phases
 }

@@ -392,6 +392,45 @@ func (w *world) wait(code seam.Code, want int) runJSON {
 	return r
 }
 
+// hold turns the hold switch on for the runs terrace starts from here, its
+// file made, so every unit's plan, apply and destroy waits while it exists,
+// and is the file.
+func (w *world) hold() string {
+	w.t.Helper()
+	hold := filepath.Join(w.dir, "tmp", "hold")
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
+	return hold
+}
+
+// waitBegun waits on the run with --json, as wait does, begun while hold
+// holds its plan: wait returns at the run's next question, never at the
+// one it's at (9.2.3), so the wait a test reads begins before the run can
+// ask. The hold goes once the wait's terrace runs, which reads the run
+// before the plan let go can finish.
+func (w *world) waitBegun(code seam.Code, hold string, want int) runJSON {
+	w.t.Helper()
+	w.holding()
+	waiting := w.background("wait", string(code), "--json")
+	for i := 0; exec.CommandContext(w.t.Context(), "pgrep", "-f", "^terrace wait "+string(code)+" ").Run() != nil; i++ {
+		if i == 600 {
+			w.t.Fatalf("terrace wait %s never ran", code)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := os.Remove(hold); err != nil {
+		w.t.Fatal(err)
+	}
+	got, out := w.ran(<-waiting)
+	r := decode[runJSON](w.t, out)
+	if got != want {
+		w.t.Fatalf("terrace wait %s --json = %d, %s; want exit %d", code, got, r.State, want)
+	}
+	return r
+}
+
 // record is the run's record, as the person's answers reach it.
 func (w *world) record(code seam.Code) *record.Run {
 	w.t.Helper()
@@ -488,9 +527,10 @@ func (w *world) edit(file, from, to string) {
 // note and runs read it.
 func TestE2EPlanWithChanges(t *testing.T) {
 	w := newWorld(t, "fresh")
+	hold := w.hold()
 	r := w.start("plan", stagingVPC)
 
-	planned := w.wait(r.Code, 0)
+	planned := w.waitBegun(r.Code, hold, 0)
 
 	if planned.State != seam.StatePlanned || planned.Summary == nil || planned.Summary.Totals.Add == 0 {
 		t.Fatalf("the plan once waited on = %s, %+v; want planned, with additions", planned.State, planned.Summary)
@@ -554,9 +594,10 @@ func TestE2EApplyInAnAllowTier(t *testing.T) {
 // plan files are gone, and its folder and files are the user's alone.
 func TestE2EApplyApprovedThenApplied(t *testing.T) {
 	w := newWorld(t, "fresh")
+	hold := w.hold()
 	r := w.start("apply", prodVPC)
 
-	waiting := w.wait(r.Code, 4)
+	waiting := w.waitBegun(r.Code, hold, 4)
 	if waiting.State != seam.StateWaiting || waiting.Needs != seam.NeedClick {
 		t.Fatalf("the apply once waited on = %s needing %s; want waiting for the click", waiting.State, waiting.Needs)
 	}
@@ -568,6 +609,7 @@ func TestE2EApplyApprovedThenApplied(t *testing.T) {
 		t.Errorf("the apply once approved = %s, want done", done.State)
 	}
 	w.golden("apply-approved", done.doc, r.Code)
+	w.exited(r.Code)
 	dir := w.record(r.Code).Dir()
 	if _, err := os.Stat(filepath.Join(dir, "rounds")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the applied run's plan files are kept: %v", err)
@@ -576,14 +618,21 @@ func TestE2EApplyApprovedThenApplied(t *testing.T) {
 }
 
 // userAlone fails t for anything in dir, dir included, that anyone but its
-// user can read, write or enter (10.3.1).
+// user can read, write or enter (10.3.1). It passes over what goes as it
+// walks: a checkpoint's temporary file, renamed into place.
 func userAlone(t *testing.T, dir string) {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -602,7 +651,7 @@ func userAlone(t *testing.T, dir string) {
 func TestE2EReject(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	w.reject(r.Code)
 
 	rejected := w.wait(r.Code, 5)
@@ -633,7 +682,7 @@ func TestE2EFromAFolderBelowTheRoot(t *testing.T) {
 	w := newWorld(t, "fresh")
 	w.cwd = "acme-prod/production"
 	r := w.start("apply", "platform/eu-west-1/vpc")
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	w.reject(r.Code)
 
 	rejected := w.wait(r.Code, 5)
@@ -655,7 +704,7 @@ func TestE2EExpiry(t *testing.T) {
 	w := newWorld(t, "fresh")
 	w.edit("terrace.hcl", `plan_expiry   = "1h"`, `plan_expiry   = "3s"`)
 	r := w.start("apply", prodVPC)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	plans := planFiles(t, w.record(r.Code).Dir())
 	if len(plans) == 0 {
 		t.Fatal("the run waiting for the click holds no plan file")
@@ -697,7 +746,7 @@ func TestE2ECancelWhileApplying(t *testing.T) {
 	hold := filepath.Join(w.dir, "tmp", "hold")
 	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
 	r := w.start("apply", prodVPC)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	if err := os.WriteFile(hold, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -724,7 +773,7 @@ func TestE2ECancelWhileApplying(t *testing.T) {
 func TestE2ECancelWhileWaiting(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 
 	code, out := w.terrace("cancel", string(r.Code), "--json")
 
@@ -740,11 +789,11 @@ func TestE2ECancelWhileWaiting(t *testing.T) {
 func TestE2EAPlanBesideAWaitingApply(t *testing.T) {
 	w := newWorld(t, "fresh")
 	apply := w.start("apply", prodVPC)
-	w.wait(apply.Code, 4)
+	w.asked(apply.Code, 1)
 
 	plan := w.start("plan", prodVPC)
 
-	planned := w.wait(plan.Code, 0)
+	planned := w.asked(plan.Code, 1)
 	if planned.State != seam.StatePlanned {
 		t.Errorf("the plan beside the waiting apply = %s, want planned", planned.State)
 	}
@@ -758,7 +807,7 @@ func TestE2EAPlanBesideAnApplyingRunIsRefused(t *testing.T) {
 	hold := filepath.Join(w.dir, "tmp", "hold")
 	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
 	apply := w.start("apply", prodVPC)
-	w.wait(apply.Code, 4)
+	w.asked(apply.Code, 1)
 	if err := os.WriteFile(hold, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -786,7 +835,7 @@ func TestE2ERounds(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodDatabase, "--with-deps")
 
-	first := w.wait(r.Code, 4)
+	first := w.asked(r.Code, 1)
 	waits := slices.Contains(first.Summary.Flags, flagJSON{Kind: seam.FlagKindNextRound, Unit: prodDatabase})
 	if first.Round != 1 || first.Summary.Round != 1 || !waits {
 		t.Fatalf("round 1 = round %d, %+v; want the database flagged as waiting for round 2", first.Round, first.Summary)
@@ -794,7 +843,7 @@ func TestE2ERounds(t *testing.T) {
 	w.golden("rounds-1", first.doc, r.Code)
 	w.approve(r.Code)
 
-	second := w.wait(r.Code, 4)
+	second := w.asked(r.Code, 2)
 	if second.Round != 2 || second.Summary.Round != 2 || len(second.Summary.Units) != 1 || second.Summary.Units[0].Unit != prodDatabase {
 		t.Fatalf("round 2 = round %d, %+v; want the database's changes alone", second.Round, second.Summary)
 	}
@@ -815,12 +864,12 @@ func TestE2ERounds(t *testing.T) {
 func TestE2EAFailure(t *testing.T) {
 	w := newWorld(t, "fresh")
 	vpc := w.start("apply", prodVPC)
-	w.wait(vpc.Code, 4)
+	w.asked(vpc.Code, 1)
 	w.approve(vpc.Code)
 	w.wait(vpc.Code, 0)
 	w.switches = []string{"TERRACE_DEMO_FAIL=1"}
 	r := w.start("apply", prodAPI)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	w.approve(r.Code)
 
 	failed := w.wait(r.Code, 1)
@@ -878,7 +927,7 @@ func (w *world) logged(code seam.Code, text string) {
 func TestE2EOverlapRefused(t *testing.T) {
 	w := newWorld(t, "fresh")
 	first := w.start("apply", prodVPC)
-	w.wait(first.Code, 4)
+	w.asked(first.Code, 1)
 
 	code, out := w.terrace("apply", prodVPC, "--json")
 
@@ -900,7 +949,7 @@ func TestE2EOverlapRefused(t *testing.T) {
 func TestE2EAHeldRunGivesItsLogin(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	signedOut := filepath.Join(w.dir, "home", ".aws", "terrace-demo.json")
 	if err := os.WriteFile(signedOut, []byte(`{"signed_out": ["acme-prod-apply"]}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -918,6 +967,26 @@ func TestE2EAHeldRunGivesItsLogin(t *testing.T) {
 	if got := overlap.Error.Run; got == nil || got.Held == nil || *got.Held != want {
 		t.Errorf("the overlap naming the held run = %s, want its held %+v", out, want)
 	}
+}
+
+// asked is the run as show gives it once it waits at round's question, or
+// its plan's offer stands, or it has ended, polled for up to a minute.
+// wait returns at a run's next question, never at the one it's at (9.2.3),
+// and a run asks as soon as it has planned: a wait begun after it asked
+// would block until its plan expired. Tests use it where wait itself isn't
+// what they test.
+func (w *world) asked(code seam.Code, round int) runJSON {
+	w.t.Helper()
+	for range 600 {
+		_, out := w.terrace("show", string(code), "--json")
+		r := decode[runJSON](w.t, out)
+		if r.State.Ended() || (r.State == seam.StateWaiting || r.State == seam.StatePlanned) && r.Round == round {
+			return r
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	w.t.Fatalf("run %s never asked in round %d", code, round)
+	return runJSON{}
 }
 
 // held is the run as show gives it once its click is held, waited for up
@@ -988,7 +1057,7 @@ func TestE2ERefusals(t *testing.T) {
 func TestE2ECrashClosedAsFailed(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	w.signal(r.Code, syscall.SIGKILL)
 
 	failed := w.wait(r.Code, 1)
@@ -1007,7 +1076,23 @@ func TestE2ECrashClosedAsFailed(t *testing.T) {
 // would, and is its pid.
 func (w *world) signal(code seam.Code, sig syscall.Signal) int {
 	w.t.Helper()
+	pid, running := w.runProcess(code)
+	if !running {
+		w.t.Fatalf("run %s's process isn't running", code)
+	}
+	if err := syscall.Kill(pid, sig); err != nil {
+		w.t.Fatal(err)
+	}
+	return pid
+}
+
+// runProcess is the pid of the run's own process, and whether it runs.
+func (w *world) runProcess(code seam.Code) (int, bool) {
+	w.t.Helper()
 	out, err := exec.CommandContext(w.t.Context(), "pgrep", "-f", regexp.QuoteMeta(launch.ProcessCommand+" "+string(code)+" "+w.dir)).Output()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return 0, false
+	}
 	if err != nil {
 		w.t.Fatalf("pgrep: %v", err)
 	}
@@ -1015,10 +1100,16 @@ func (w *world) signal(code seam.Code, sig syscall.Signal) int {
 	if err != nil {
 		w.t.Fatalf("pgrep found %q", out)
 	}
-	if err := syscall.Kill(pid, sig); err != nil {
-		w.t.Fatal(err)
+	return pid, true
+}
+
+// exited waits until the run's own process has gone, as gone does: it
+// writes the record's checkpoint after the close a wait returns at.
+func (w *world) exited(code seam.Code) {
+	w.t.Helper()
+	if pid, running := w.runProcess(code); running {
+		w.gone(pid)
 	}
-	return pid
 }
 
 // gone waits until the process pid has gone, and been reaped, for up to a
@@ -1044,9 +1135,9 @@ func TestE2EARunsProcessStoppedMidApplyClosesWithWhatApplied(t *testing.T) {
 	hold := filepath.Join(w.dir, "tmp", "hold")
 	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
 	r := w.start("apply", prodDatabase, "--with-deps")
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	w.approve(r.Code)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 2)
 	if err := os.WriteFile(hold, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1077,7 +1168,7 @@ func TestE2ECancelOfARunWhoseProcessHasGone(t *testing.T) {
 	hold := filepath.Join(w.dir, "tmp", "hold")
 	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
 	r := w.start("apply", prodVPC)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	if err := os.WriteFile(hold, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

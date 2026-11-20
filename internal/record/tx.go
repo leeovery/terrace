@@ -118,6 +118,9 @@ func (r *Run) readOn(j *journal, v view) (view, error) {
 // where the tail past it has grown long. Where the plan files can't be
 // deleted, ev is written all the same; where that or the checkpoint fails
 // once ev is written, ev is recorded, and the error is a *RecordedError.
+// Where the write of an ending event fails, the run reads as before with
+// its plans gone, so a later approval is refused and nothing applies
+// unreviewed (decision 61).
 func (t *tx) record(ev seam.Event, at time.Time) (seam.Entry, error) {
 	b, e, err := seam.EncodeEntry(seam.Entry{Time: at, Event: ev})
 	if err != nil {

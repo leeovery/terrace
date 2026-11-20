@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/seam"
@@ -82,18 +83,23 @@ func TestE2EALegacyTierPlansButNeverApplies(t *testing.T) {
 	}
 	code, out := w.terrace("apply", ".", "--json")
 	got := decode[refusal](t, out)
-	if code != 3 || got.Error.Kind != errkind.KindNever || !strings.Contains(got.Error.Message, "legacy") {
-		t.Errorf("terrace apply . --json = %d, %+v; want 3, never, naming the legacy tier", code, got.Error)
+	if code != 3 || got.Error.Kind != errkind.KindNever ||
+		!strings.Contains(got.Error.Message, "tier legacy") || !strings.Contains(got.Error.Message, legacyServer) {
+		t.Errorf("terrace apply . --json = %d, %+v; want 3, never, naming tier legacy and %s", code, got.Error, legacyServer)
 	}
 	w.golden("refusal-never-legacy", got.doc)
+	if listed, out := w.listed(); len(listed) != 1 || listed[0].Code != r.Code {
+		t.Errorf("terrace runs --json = %s, want the plan alone: the refused apply starts no run", out)
+	}
 }
 
-// 2.S5, 2.3.19, 4.8.8: a terrace.hcl terrace can't read refuses a start
-// with HCL's diagnostic at its file and line, starting nothing; a run
-// started before it broke can still be shown, waited on and cancelled.
+// 2.S5, 2.3.19, 4.8.8, 9.2.5: a terrace.hcl terrace can't read refuses a
+// start with HCL's diagnostic at its file and line, starting nothing; a run
+// started before it broke can still be shown, cancelled and waited on.
 func TestE2EABrokenConfigRefusesAStartButNotTheRunsUnderWay(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
+	w.asked(r.Code, 1)
 	w.edit("terrace.hcl", `apply   = "human"`, `apply   = "alow"`)
 
 	code, out := w.terrace("plan", prodVPC, "--json")
@@ -106,12 +112,14 @@ func TestE2EABrokenConfigRefusesAStartButNotTheRunsUnderWay(t *testing.T) {
 	if listed, out := w.listed(); len(listed) != 1 {
 		t.Errorf("terrace runs --json = %s, want the run started before the config broke alone", out)
 	}
-	w.wait(r.Code, 4)
 	if code, out := w.terrace("show", string(r.Code), "--json"); code != 0 || decode[runJSON](t, out).State != seam.StateWaiting {
 		t.Errorf("terrace show --json past the broken config = %d, %s; want 0, the run waiting", code, out)
 	}
 	if code, out := w.terrace("cancel", string(r.Code), "--json"); code != 0 || decode[runJSON](t, out).State != seam.StateCancelled {
 		t.Errorf("terrace cancel --json past the broken config = %d, %s; want 0, cancelled", code, out)
+	}
+	if cancelled := w.wait(r.Code, 5); cancelled.State != seam.StateCancelled {
+		t.Errorf("terrace wait --json past the broken config = %s, want cancelled at once", cancelled.State)
 	}
 }
 
@@ -149,7 +157,7 @@ func TestE2EAReplacementWhereDestroyIsNeverWaitsForTheSignIn(t *testing.T) {
 	w := newWorld(t, "applied")
 	r := w.start("apply", prodDatabase)
 
-	waiting := w.wait(r.Code, 4)
+	waiting := w.asked(r.Code, 1)
 
 	if waiting.State != seam.StateWaiting || waiting.Needs != seam.NeedClickAndSignin {
 		t.Errorf("the replacement = %s needing %s; want waiting for the click and the sign-in", waiting.State, waiting.Needs)
@@ -160,15 +168,19 @@ func TestE2EAReplacementWhereDestroyIsNeverWaitsForTheSignIn(t *testing.T) {
 // maskedJSON is a unit's part in a plan, as show gives it, as far as the
 // sensitive value's test reads it.
 type maskedJSON struct {
-	Resources []struct {
-		Address    string `json:"address"`
-		Attributes []struct {
-			Name      string `json:"name"`
-			Sensitive bool   `json:"sensitive"`
-			Before    any    `json:"before"`
-			After     any    `json:"after"`
-		} `json:"attributes"`
-	} `json:"resources"`
+	Resources []maskedResource `json:"resources"`
+}
+
+// maskedResource is a resource, as show gives it, as far as the sensitive
+// value's test reads it.
+type maskedResource struct {
+	Address    string `json:"address"`
+	Attributes []struct {
+		Name      string `json:"name"`
+		Sensitive bool   `json:"sensitive"`
+		Before    any    `json:"before"`
+		After     any    `json:"after"`
+	} `json:"attributes"`
 }
 
 // 3.S6, 3.4.2, 3.4.12, 7.5.1, 10.2.4: a password OpenTofu marks sensitive,
@@ -182,20 +194,30 @@ func TestE2EASensitiveValueIsMaskedEverywhere(t *testing.T) {
 	rotated := "acme-staging-db-Hn4wZ8cJ1sYe"
 	w.edit(filepath.Join(stagingDatabase, "main.tf"), stagingPassword, rotated)
 	r := w.start("plan", stagingDatabase)
-	planned := w.wait(r.Code, 0)
+	planned := w.asked(r.Code, 1)
+	if planned.State != seam.StatePlanned {
+		t.Fatalf("the rotation's plan = %s, want planned", planned.State)
+	}
+	w.passwordInNoRecordFile(r.Code, true, stagingPassword, rotated)
 	w.approve(r.Code)
 	done := w.wait(r.Code, 0)
 	if done.State != seam.StateDone {
 		t.Fatalf("the rotation = %s, want done", done.State)
 	}
 
-	_, unitDoc := w.terrace("show", string(r.Code), stagingDatabase, "--json")
-	_, resourceDoc := w.terrace("show", string(r.Code), stagingDatabase, "terraform_data.master_password", "--json")
-	_, runDoc := w.terrace("show", string(r.Code), "--json")
+	unitDoc := w.shown(string(r.Code), stagingDatabase)
+	resourceDoc := w.shown(string(r.Code), stagingDatabase, "terraform_data.master_password")
+	runDoc := w.shown(string(r.Code))
 	_, runsDoc := w.listed()
 
-	if !sensitiveAttribute(decode[maskedJSON](t, unitDoc), "terraform_data.master_password", "triggers_replace") {
+	if !sensitiveAttribute(decode[maskedJSON](t, unitDoc).Resources, "terraform_data.master_password", "triggers_replace") {
 		t.Errorf("show <code> <unit> --json = %s; want master_password's triggers_replace sensitive, with no value", unitDoc)
+	}
+	resource := decode[struct {
+		Resource maskedResource `json:"resource"`
+	}](t, resourceDoc).Resource
+	if !sensitiveAttribute([]maskedResource{resource}, "terraform_data.master_password", "triggers_replace") {
+		t.Errorf("show <code> <unit> <address> --json = %s; want its triggers_replace sensitive, with no value", resourceDoc)
 	}
 	docs := map[string]string{
 		"wait, planned": planned.doc, "wait, done": done.doc, "show the unit": unitDoc,
@@ -206,18 +228,40 @@ func TestE2EASensitiveValueIsMaskedEverywhere(t *testing.T) {
 			t.Errorf("terrace %s --json holds the password:\n%s", name, doc)
 		}
 	}
-	for _, p := range recordFilesHolding(t, w.record(r.Code).Dir(), stagingPassword, rotated) {
-		if filepath.Base(p) != "log" {
-			t.Errorf("the run's record file %s holds the password", p)
-		}
-	}
+	w.passwordInNoRecordFile(r.Code, false, stagingPassword, rotated)
 	w.golden("sensitive-unit", unitDoc, r.Code)
 }
 
-// sensitiveAttribute reports whether the resource at address in shown has
-// the attribute name, sensitive, with neither value.
-func sensitiveAttribute(shown maskedJSON, address, name string) bool {
-	for _, res := range shown.Resources {
+// shown is what show --json prints for args, failing the test where it
+// doesn't exit 0.
+func (w *world) shown(args ...string) string {
+	w.t.Helper()
+	code, out := w.terrace(append(append([]string{"show"}, args...), "--json")...)
+	if code != 0 {
+		w.t.Fatalf("terrace show %q --json = %d, %s; want 0", args, code, out)
+	}
+	return out
+}
+
+// passwordInNoRecordFile fails the test for each file of the run's record
+// but its log that holds any of passwords, and but its plan files where
+// plansKept: OpenTofu's saved plans hold them in plain text, kept in the
+// rounds folder while the plan's offer stands (7.5.3).
+func (w *world) passwordInNoRecordFile(code seam.Code, plansKept bool, passwords ...string) {
+	w.t.Helper()
+	dir := w.record(code).Dir()
+	for _, p := range recordFilesHolding(w.t, dir, passwords...) {
+		kept := plansKept && filepath.Ext(p) == ".tfplan" && strings.HasPrefix(p, filepath.Join(dir, "rounds")+string(filepath.Separator))
+		if filepath.Base(p) != "log" && !kept {
+			w.t.Errorf("the run's record file %s holds the password", p)
+		}
+	}
+}
+
+// sensitiveAttribute reports whether the resource at address among
+// resources has the attribute name, sensitive, with neither value.
+func sensitiveAttribute(resources []maskedResource, address, name string) bool {
+	for _, res := range resources {
 		if res.Address != address {
 			continue
 		}
@@ -259,11 +303,7 @@ func recordFilesHolding(t *testing.T, dir string, values ...string) []string {
 // started then runs.
 func TestE2EAnApplyBesideAPlanningApplyIsRefused(t *testing.T) {
 	w := newWorld(t, "fresh")
-	hold := filepath.Join(w.dir, "tmp", "hold")
-	if err := os.WriteFile(hold, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
+	hold := w.hold()
 	first := w.start("apply", prodVPC)
 	w.holding()
 	w.switches = nil
@@ -272,18 +312,24 @@ func TestE2EAnApplyBesideAPlanningApplyIsRefused(t *testing.T) {
 
 	got := decode[refusal](t, out)
 	if code != 3 || got.Error.Kind != errkind.KindOverlap || got.Error.Run == nil || got.Error.Run.Code != first.Code ||
-		got.Error.Run.State != seam.StatePlanning || len(got.Error.Next) != 2 {
-		t.Errorf("the apply beside the planning apply = %d, %+v; want 3, an overlap naming %s, planning, with watch and cancel", code, got.Error, first.Code)
+		got.Error.Run.State != seam.StatePlanning {
+		t.Errorf("the apply beside the planning apply = %d, %+v; want 3, an overlap naming %s, planning", code, got.Error, first.Code)
+	}
+	commands := make([]string, len(got.Error.Next))
+	for i, n := range got.Error.Next {
+		commands[i] = n.Command
+	}
+	if want := []string{"terrace watch " + string(first.Code), "terrace cancel " + string(first.Code)}; !slices.Equal(commands, want) {
+		t.Errorf("the overlap's next = %q, want %q", commands, want)
 	}
 	w.golden("overlap-planning", got.doc, first.Code)
 	plan := w.start("plan", prodVPC)
-	if planned := w.wait(plan.Code, 0); planned.State != seam.StatePlanned {
+	if planned := w.asked(plan.Code, 1); planned.State != seam.StatePlanned {
 		t.Errorf("the plan beside the planning apply = %s, want planned", planned.State)
 	}
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
-	w.wait(first.Code, 4)
 }
 
 // 4.S7, 4.3.6, 4.3.7: where api/database's planned apply changes its
@@ -294,7 +340,7 @@ func TestE2EAnOutputChangeHoldsItsDependentForTheNextRound(t *testing.T) {
 	w.switches = []string{"TERRACE_DEMO_OUTPUT_CHANGE=1"}
 	r := w.start("apply", prodAPI)
 
-	first := w.wait(r.Code, 4)
+	first := w.asked(r.Code, 1)
 
 	if first.Summary == nil || !slices.Contains(first.Summary.Flags, flagJSON{Kind: seam.FlagKindNextRound, Unit: prodService}) {
 		t.Errorf("round 1's summary = %+v; want api/service flagged as waiting for the next round", first.Summary)
@@ -312,9 +358,9 @@ func TestE2ECancelMidApplyClosesWithWhatApplied(t *testing.T) {
 	hold := filepath.Join(w.dir, "tmp", "hold")
 	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
 	r := w.start("apply", prodService, "--with-deps")
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	w.approve(r.Code)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 2)
 	if err := os.WriteFile(hold, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -346,9 +392,9 @@ func TestE2EARunsProcessKilledMidApplyIsClosedWithWhatApplied(t *testing.T) {
 	hold := filepath.Join(w.dir, "tmp", "hold")
 	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
 	r := w.start("apply", prodDatabase, "--with-deps")
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 1)
 	w.approve(r.Code)
-	w.wait(r.Code, 4)
+	w.asked(r.Code, 2)
 	if err := os.WriteFile(hold, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -359,16 +405,30 @@ func TestE2EARunsProcessKilledMidApplyIsClosedWithWhatApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	closed := w.wait(r.Code, 1)
+	w.listedFailed(r.Code)
 
+	closed := w.wait(r.Code, 1)
 	want := []string{prodVPC + " applied", prodDatabase + " unknown"}
 	if closed.State != seam.StateFailed || closed.StoppedWhile != seam.StateApplying || !slices.Equal(closed.outcomes(), want) {
 		t.Errorf("the run whose process was killed = %s, stopped while %s, %v; want failed, stopped while applying, %v",
 			closed.State, closed.StoppedWhile, closed.outcomes(), want)
 	}
 	w.golden("killed-mid-apply", closed.doc, r.Code)
-	if listed, out := w.listed(); len(listed) != 1 || listed[0].State != seam.StateFailed {
-		t.Errorf("terrace runs --json = %s, want the run failed", out)
-	}
 	w.start("apply", prodVPC)
+}
+
+// listedFailed waits until runs --json lists the run, alone, as failed,
+// for up to a minute: the run's Terragrunt applies on once its process has
+// gone, and runs closes it once Terragrunt has gone too (4.6.6).
+func (w *world) listedFailed(code seam.Code) {
+	w.t.Helper()
+	var out string
+	for range 600 {
+		var listed []runJSON
+		if listed, out = w.listed(); len(listed) == 1 && listed[0].Code == code && listed[0].State == seam.StateFailed {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	w.t.Fatalf("terrace runs --json = %s, never the run failed", out)
 }

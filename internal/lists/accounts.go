@@ -217,7 +217,7 @@ func groupsOf(sv start.Survey) ([]group, error) {
 	}
 	for i, u := range units {
 		tier := sv.Config.TierFor(u.Path)
-		for _, phase := range phasesOf(tier) {
+		for _, phase := range everydayPhases(tier) {
 			a := sv.Accounts[u.Path]
 			key := rowKey{account: a.Dir}
 			if !guarded {
@@ -233,23 +233,20 @@ func groupsOf(sv start.Survey) ([]group, error) {
 	return out, nil
 }
 
-// phasesOf are the phases tier's units run in: a plan, and an apply where
-// tier allows an apply or a destroy, whose credentials a tier that never
-// allows either never uses.
-func phasesOf(tier config.Tier) []config.Phase {
-	if tier.Apply == config.LevelNever && tier.Destroy == config.LevelNever {
-		return []config.Phase{config.PhasePlan}
-	}
-	return []config.Phase{config.PhasePlan, config.PhaseApply}
+// everydayPhases are the phases tier's units run under everyday
+// credentials, as config.Tier.Phases says: all but the delete sign-in.
+func everydayPhases(tier config.Tier) []config.Phase {
+	return slices.DeleteFunc(tier.Phases(), func(p config.Phase) bool { return p == config.PhaseDeleteSignin })
 }
 
 // add adds to g tier's naming of profiles[phase] for phase, and its delete
-// sign-in.
+// sign-in where tier runs one.
 func (g *group) add(tier config.Tier, phase config.Phase, profiles map[config.Phase]config.ProfileName) {
 	if !slices.Contains(g.tiers, tier.Name) {
 		g.tiers = append(g.tiers, tier.Name)
 	}
-	if s, ok := profiles[config.PhaseDeleteSignin]; ok && !slices.Contains(g.deletes, s) {
+	s, ok := profiles[config.PhaseDeleteSignin]
+	if ok && slices.Contains(tier.Phases(), config.PhaseDeleteSignin) && !slices.Contains(g.deletes, s) {
 		g.deletes = append(g.deletes, s)
 	}
 	profile := profiles[phase]
