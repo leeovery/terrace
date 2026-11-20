@@ -23,7 +23,7 @@ terrace runs this repo's Terragrunt and OpenTofu for you and the user together. 
 - After a Yes, `approve` says the run is `applying`, or `destroying` for a destroy, and exits 0: follow it with `wait`. A run that deletes or replaces then waits for the delete sign-in, and `approve` exits 4. The sign-in happens in the user's terminal alone, at `terrace watch <code>`. Never pass on a sign-in link or code, and never ask the user for one.
 - A Yes that comes after the plan expired approves nothing: terrace plans again as a new run, `approve` names its code and exits 5. Follow the new run.
 - Where the question was answered or moved on before the Yes, `approve` exits 1 and says what the run is doing; where it asks again, approve again.
-- `approve` exits 2 where it names no question, as when run other than through Claude Code's prompt, and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or undo it: hand the user `terrace setup`.
+- `approve` exits 2 where it names no question, as when run other than through Claude Code's prompt, and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or any Claude Code settings undo it: hand the user `terrace setup`, or the setting approve names, to remove.
 - A run that carries `held` waits for a login, not an approval: hand the user `held.login`.
 - You can't reject a run; you can `terrace cancel <code>`.
 

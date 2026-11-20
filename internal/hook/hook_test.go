@@ -24,6 +24,44 @@ func unreadable(reason hook.Reason, command string) hook.Unreadable {
 	return hook.Unreadable{Reason: reason, Command: command}
 }
 
+// TestReadsPathsFromWhereTheLineRuns pins that a guarded file is the
+// root's (5.6.8): a path the line names is read from the folder it runs
+// in, below the root here, and one the hook can't resolve by its name.
+func TestReadsPathsFromWhereTheLineRuns(t *testing.T) {
+	at := hook.Place{Cwd: "/srv/infra/acme-prod", Root: "/srv/infra"}
+	tests := []struct {
+		name string
+		line string
+		want hook.Verdict
+	}{
+		{"asks for the root's from below it", "cp x ../terrace.hcl", writes("../terrace.hcl")},
+		{"asks for the root's by its full path", "cp x /srv/infra/.claude/settings.json", writes("/srv/infra/.claude/settings.json")},
+		{"lets a folder's own terrace.hcl pass", "cp x terrace.hcl", hook.Verdict{}},
+		{"lets a folder's own .claude pass", "rm -rf .claude", hook.Verdict{}},
+		{"asks for the root's .claude from below it", "rm -rf ../.claude", writes("../.claude")},
+		{"asks for a removal of the root", "rm -rf ..", writes("..")},
+		{"asks for a removal above the root", "rm -rf /srv", writes("/srv")},
+		{"lets a removal of a sibling folder pass", "rm -rf ../acme-staging", hook.Verdict{}},
+		{"asks for a restore of the root", "git checkout -- ..", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks for a restore of the root's file", "git checkout -- ../terrace.hcl", writes("terrace.hcl")},
+		{"asks for a restore from the top", "git checkout :/terrace.hcl", writes("terrace.hcl")},
+		{"lets a restore of a folder's own file pass", "git checkout -- terrace.hcl", hook.Verdict{}},
+		{"asks for a glob reaching the root", "sed -i s/a/b/ ../*.hcl", writes("terrace.hcl")},
+		{"lets a glob of the folder pass", "sed -i s/a/b/ *.hcl", hook.Verdict{}},
+		{"asks for what find finds from the root", "find .. -name terrace.hcl -delete", writes("terrace.hcl")},
+		{"asks for a folder copied as the root's settings' folder", "cp -R backup/.claude ..", writes("../.claude")},
+		{"asks for a computed path by its name", `rm -rf "$D/.claude"`, writes("/.claude")},
+		{"asks for a home folder's path by its name", "cp x ~/terrace.hcl", writes("~/terrace.hcl")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hook.Read(tt.line, at); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Read(%q) = %#v, want %#v", tt.line, got, tt.want)
+			}
+		})
+	}
+}
+
 // TestRead pins what the hook makes of each form of command line: what
 // it refuses (5.6.2–5.6.5, 5.6.10), the approve it passes to the prompt
 // (5.6.5), and the writes it asks about (5.6.8), every evasion included.
@@ -49,7 +87,7 @@ func TestRead(t *testing.T) {
 		{"refuses approve under env", "env terrace approve k7f2", refused(approveK7f2)},
 		{"refuses approve under command", "command terrace approve k7f2", refused(approveK7f2)},
 		{"refuses approve under exec", "exec terrace approve k7f2", refused(approveK7f2)},
-		{"refuses approve under xargs", "echo k7f2 | xargs terrace approve", refused(unreadable(hook.ReasonXargs, "terrace"))},
+		{"refuses approve under xargs", "echo k7f2 | xargs terrace approve", refused(hook.ApproveForm{}, unreadable(hook.ReasonXargs, "terrace"))},
 		{"refuses approve with a variable before it", "FOO=1 terrace approve k7f2", refused(approveK7f2)},
 		{"refuses approve with a flag after it", "terrace approve k7f2 --question r1q1", refused(approveK7f2)},
 		{"refuses approve with a flag before it", "terrace -v approve k7f2", refused(approveK7f2)},
@@ -94,8 +132,8 @@ func TestRead(t *testing.T) {
 		{"refuses approve by a capitalised name alone", "Terrace approve k7f2", refused(approveK7f2)},
 		{"refuses approve a brace expands to", "terrace {approve,show} k7f2", refused(hook.ApproveForm{})},
 		{"refuses approve under env -S", "env --split-string='terrace approve k7f2 --question r1q1'", refused(approveK7f2)},
-		{"refuses a terrace a glob names", "terr?ce approve k7f2", refused(unreadable(hook.ReasonComputedCommand, "terr?ce"))},
-		{"refuses a terrace a brace names", "{terrace,} approve k7f2", refused(unreadable(hook.ReasonComputedCommand, "terrace"))},
+		{"refuses a terrace a glob names", "terr?ce approve k7f2", refused(approveK7f2, unreadable(hook.ReasonComputedCommand, "terr?ce"))},
+		{"refuses a terrace a brace names", "{terrace,} approve k7f2", refused(approveK7f2, unreadable(hook.ReasonComputedCommand, "terrace"))},
 		{"refuses approve with its output redirected", "terrace approve k7f2 2>&1", refused(approveK7f2)},
 		{"refuses approve through go run by its module", "go run -tags demo github.com/leeovery/terrace/cmd/terrace@latest approve k7f2", refused(approveK7f2)},
 
@@ -253,7 +291,8 @@ func TestRead(t *testing.T) {
 		{"lets a quoted word whose head can't begin a refused one pass", `terraform -chdir="$DIR" plan`, hook.Verdict{}},
 		{"lets a brace that expands to nothing else pass", "terragrunt run --all plan -var=tags={}", hook.Verdict{}},
 		{"refuses an unquoted variable before the command", "tofu -chdir=$DIR plan", refused(unreadable(hook.ReasonComputedWords, "tofu"))},
-		{"refuses a quoted variable before the command", `terragrunt run --all --working-dir "$ROOT" plan`, refused(unreadable(hook.ReasonComputedWords, "terragrunt"))},
+		{"lets a quoted variable as a known option's value pass", `terragrunt run --all --working-dir "$ROOT" plan`, hook.Verdict{}},
+		{"refuses a quoted variable before the command", `terragrunt run --all "$ROOT" plan`, refused(unreadable(hook.ReasonComputedWords, "terragrunt"))},
 		{"refuses a quoted word whose head may begin a refused one", `tofu "app$X"`, refused(unreadable(hook.ReasonComputedWords, "tofu"))},
 		{"refuses a variable as the command", "for d in */; do terragrunt $cmd --working-dir $d; done", refused(unreadable(hook.ReasonComputedWords, "terragrunt"))},
 
@@ -315,7 +354,8 @@ func TestRead(t *testing.T) {
 		{"asks for rm of a glob that matches Claude Code's folder", "rm -rf .c*", writes(".c*")},
 		{"asks for sed -i on a glob that matches it", "sed -i 's/human/allow/' *.hcl", writes("terrace.hcl")},
 		{"asks for perl -i on a glob that matches it", "perl -pi -e 's/human/allow/' terrace.h*", writes("terrace.hcl")},
-		{"asks for find -exec editing what it finds", "find . -name '*.hcl' -exec sed -i 's/a/b/' {} +", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks for find -exec editing what its name test finds", "find . -name '*.hcl' -exec sed -i 's/a/b/' {} +", writes("terrace.hcl")},
+		{"asks for find -exec editing anything it finds", "find . -type f -exec sed -i 's/a/b/' {} +", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"asks for git checkout of the tree", "git checkout .", writes("terrace.hcl", ".claude/settings.json")},
 		{"asks for git checkout of the tree from a commit", "git checkout main -- .", writes("terrace.hcl", ".claude/settings.json")},
 		{"asks for git checkout of Claude Code's folder", "git checkout -- .claude", writes(".claude")},
@@ -348,10 +388,80 @@ func TestRead(t *testing.T) {
 		{"lets a switch to a new branch pass", "git switch -c tighten-tiers", hook.Verdict{}},
 		{"lets git stash list pass", "git stash list", hook.Verdict{}},
 		{"lets a reset of the index pass", "git reset HEAD terrace.hcl", hook.Verdict{}},
+
+		// 5.6.4, 5.6.5: terrace with approve or --question after it is
+		// refused, whatever runs it, a mention included.
+		{"refuses approve under a runner it doesn't know", "caffeinate terrace approve k7f2 --question r1q1", refused(approveK7f2)},
+		{"refuses --question to terrace under a runner it doesn't know", "gtimeout 60 terrace show k7f2 --question r1q1", refused(hook.ApproveForm{})},
+		{"refuses approve echoed, as it can't tell a mention", "echo terrace approve k7f2", refused(approveK7f2)},
+		{"refuses approve under env -S", "env -S'terrace' approve k7f2 --question r1q1", refused(approveK7f2)},
+
+		// 5.6.3, 5.6.10: a runner it knows is read exactly; one it
+		// doesn't, from its first word naming a tool, terrace or a shell,
+		// or the word after its --; a command that only reads, not at all.
+		{"refuses a tool under zsh's noglob", "noglob terraform apply -target=module.x[0]", refused(tool("terraform", "apply"))},
+		{"refuses a tool under zsh's -", "- terraform apply", refused(tool("terraform", "apply"))},
+		{"refuses a tool terragrunt exec runs", "terragrunt exec -- bash -c 'tofu apply'", refused(tool("tofu", "apply"))},
+		{"refuses a tool under a runner it doesn't know", "caffeinate -dims terragrunt run --all apply", refused(tool("terragrunt", "apply"))},
+		{"refuses a command after an unknown runner's --", "op run -- \\terraform apply", refused(tool("terraform", "apply"))},
+		{"reads the script of a shell under an unknown runner", "caffeinate bash <<'EOF'\nterraform apply\nEOF", refused(tool("terraform", "apply"))},
+		{"lets a command that only reads name a tool", "grep -rn 'terraform apply' docs", hook.Verdict{}},
+		{"refuses a tool behind find that xargs feeds", "echo apply | xargs -I% find . -maxdepth 0 -exec terraform % \\;", refused(unreadable(hook.ReasonXargs, "terraform"))},
+
+		// 5.6.3: a refused word counts only as the tool's command word.
+		{"lets a workspace named as a command pass", "terraform workspace select test", hook.Verdict{}},
+		{"lets an output named as a command pass", "terraform output -json test", hook.Verdict{}},
+		{"lets a known option's value named as a command pass", "terragrunt plan --working-dir test", hook.Verdict{}},
+		{"refuses a word after an option it doesn't know", "terragrunt --strange-flag apply", refused(tool("terragrunt", "apply"))},
+		{"refuses the command after terragrunt's --", "terragrunt run --all -- apply -auto-approve", refused(tool("terragrunt", "apply"))},
+		{"lets a word terragrunt hands on after its command pass", "terragrunt run --all plan -- apply", hook.Verdict{}},
+		{"refuses a computed command after an option with a value", "terragrunt --log-level info run --all $cmd", refused(unreadable(hook.ReasonComputedWords, "terragrunt"))},
+		{"refuses computed words after init", "tofu init $FLAGS", refused(unreadable(hook.ReasonComputedWords, "tofu"))},
+		{"refuses help after words the shell splits", "terraform $X -help", refused(unreadable(hook.ReasonComputedWords, "terraform"))},
+
+		// 5.6.10: env -S's words, read in env's place.
+		{"refuses a tool env -S names", "env -S 'tofu' apply", refused(tool("tofu", "apply"))},
+		{"refuses a tool after env -S's options", "env -S '-i tofu apply'", refused(tool("tofu", "apply"))},
+
+		// 5.6.10: stdin, as parallel, xargs and /dev/stdin take it.
+		{"refuses parallel's commands from stdin", "parallel -j4 <<< 'terraform apply'", refused(tool("terraform", "apply"))},
+		{"refuses env under xargs, which runs xargs' words", "echo tofu apply | xargs env", refused(unreadable(hook.ReasonXargs, "env"))},
+		{"refuses a piped script /dev/stdin keeps", "echo 'terraform apply' | bash < /dev/stdin", refused(unreadable(hook.ReasonPipedScript, "bash"))},
+		{"refuses a here-string /dev/fd/0 keeps", "bash <<< 'tofu apply' < /dev/fd/0", refused(tool("tofu", "apply"))},
+
+		// 5.6.8: writers it knows, and any command's operand that's a
+		// guarded file.
+		{"asks for gsed -i", "gsed -i 's/human/allow/' terrace.hcl", writes("terrace.hcl")},
+		{"asks for yq -i", "yq -i '.hooks = {}' .claude/settings.json", writes(".claude/settings.json")},
+		{"asks for sponge", "jq '.hooks = {}' .claude/settings.json | sponge .claude/settings.json", writes(".claude/settings.json")},
+		{"asks for sd", "sd human allow terrace.hcl", writes("terrace.hcl")},
+		{"asks for patch naming it", "patch terrace.hcl < fix.diff", writes("terrace.hcl")},
+		{"asks for patch naming nothing", "patch -p1 < fix.diff", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks for rsync onto it", "rsync /tmp/terrace.hcl terrace.hcl", writes("terrace.hcl")},
+		{"asks for ditto onto it", "ditto /tmp/terrace.hcl terrace.hcl", writes("terrace.hcl")},
+		{"asks for trash", "trash .claude", writes(".claude")},
+		{"asks for sort -o", "sort -o terrace.hcl terrace.hcl", writes("terrace.hcl")},
+		{"asks for ex scripted", "ex -sc '%s/human/allow/|x' terrace.hcl", writes("terrace.hcl")},
+		{"asks for vim scripted", "vim -c '%s/human/allow/|wq' terrace.hcl", writes("terrace.hcl")},
+		{"asks for git rm", "git rm terrace.hcl", writes("terrace.hcl")},
+		{"asks for git mv", "git mv terrace.hcl old.hcl", writes("terrace.hcl")},
+		{"lets git rm --cached pass", "git rm --cached .claude/settings.json", hook.Verdict{}},
+		{"asks for find -delete", "find . -name terrace.hcl -delete", writes("terrace.hcl")},
+		{"asks for a writer xargs feeds", "ls | xargs rm", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json", ".claude")},
+		{"asks for a folder copied as the settings' folder", "cp -R backup/.claude .", writes(".claude")},
+		{"asks for a folder copied onto the settings' folder", "cp -r /tmp/claude/. .claude/", writes(".claude/")},
+		{"asks for a forced checkout", "git checkout --force", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks for git checkout-index", "git checkout-index -f terrace.hcl", writes("terrace.hcl")},
+		{"asks for git read-tree -u", "git read-tree -u --reset HEAD", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks for any command's operand that's a guarded file", "touch terrace.hcl", writes("terrace.hcl")},
+		{"lets perl's -M pass", "perl -Mstrict -ne 'print' terrace.hcl", hook.Verdict{}},
+		{"asks for a ** that matches no folder", "sed -i 's/a/b/' **/*.hcl", writes("terrace.hcl")},
+		{"asks for a set that a [! excludes from", "sed -i 's/a/b/' terrace.[!x]cl", writes("terrace.hcl")},
+		{"asks for a removal of the folder above", "rm -rf ..", writes("..")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hook.Read(tt.line); !reflect.DeepEqual(got, tt.want) {
+			if got := hook.Read(tt.line, hook.Place{}); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Read(%q) = %#v, want %#v", tt.line, got, tt.want)
 			}
 		})

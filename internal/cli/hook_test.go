@@ -262,6 +262,42 @@ func TestHookReadsMonitorsCommands(t *testing.T) {
 	}
 }
 
+// Monitor's WebSocket runs no shell command: the hook leaves it be.
+func TestHookLeavesMonitorsWebSocketBe(t *testing.T) {
+	w := newWorld(t)
+
+	got := w.hook(`{"tool_name": "Monitor", "tool_input": {"ws": {"url": "wss://example.com/events"}, "description": "watch events"}, "cwd": "/srv/infra"}`)
+
+	if got != nil {
+		t.Errorf("the hook's decision = %+v, want none", got)
+	}
+}
+
+// 5.6.8: the hook reads a path from the folder the command runs in: the
+// root's terrace.hcl is guarded, another folder's isn't.
+func TestHookReadsPathsFromTheFolderItRunsIn(t *testing.T) {
+	tests := []struct {
+		name, cwd, line string
+		wantAsk         bool
+	}{
+		{"asks for the root's from a folder below it", "/srv/infra/acme-prod", "cp /tmp/x.hcl ../terrace.hcl", true},
+		{"lets a folder's own pass", "/srv/infra/acme-prod", "cp /tmp/x.hcl terrace.hcl", false},
+		{"lets a copy out of the repo pass", "/srv/infra", "cp terrace.hcl /tmp/terrace.hcl", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.cwd = tt.cwd
+
+			got := w.hook(w.toolCall(tt.line))
+
+			if asked := got != nil && got.Decision.Permission == "ask"; asked != tt.wantAsk || !tt.wantAsk && got != nil {
+				t.Errorf("the hook's decision = %+v; want an ask %v", got, tt.wantAsk)
+			}
+		})
+	}
+}
+
 // 5.6.8, 5.S16: the hook asks about a shell write to terrace.hcl or the
 // repo's Claude Code settings, naming the file.
 func TestHookAsksAboutAWriteToAGuardedFile(t *testing.T) {

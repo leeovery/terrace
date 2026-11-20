@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"path"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
@@ -23,15 +24,40 @@ type word struct {
 	// split is whether it holds an unquoted expansion, which the shell may
 	// split into several words, or glob.
 	split bool
-	// found is whether it's the {} find puts each path it finds in for,
-	// which may be any file.
-	found bool
+	// found is whether it's a file a command finds, as find's {}, or as
+	// xargs feeds a command: any file findTests pass, any at all where
+	// there are none.
+	found     bool
+	findTests []findTest
 	// head is its literal text before its first expansion: what its value
 	// begins with for certain.
 	head string
 	// text is its literal parts alone, every expansion left out: what it
 	// names for certain, as a path ending in terrace.hcl.
 	text string
+}
+
+// findTest is a test of find's that the files it finds pass: a pattern
+// their name matches, or their path, and whether case folds.
+type findTest struct {
+	pattern    string
+	path, fold bool
+}
+
+// finds reports whether f, a path from the root, may be a file w finds.
+// A test of the path passes any: what find prints a path from is the
+// folder it starts in.
+func (w word) finds(f string) bool {
+	for _, t := range w.findTests {
+		name, pattern := path.Base(f), t.pattern
+		if t.fold {
+			name, pattern = strings.ToLower(name), strings.ToLower(pattern)
+		}
+		if !t.path && !globElement(pattern, name) {
+			return false
+		}
+	}
+	return true
 }
 
 // named reports whether w is a literal word, no glob, that's lit.

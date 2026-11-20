@@ -42,7 +42,7 @@ func TestSetupWritesThenChangesNothing(t *testing.T) {
 	if want := "terrace setup wrote:\n" + addsEverything; code != 0 || stdout != want {
 		t.Errorf("terrace setup = %d, %q; want 0 and %q", code, stdout, want)
 	}
-	if err := claudecode.Check(w.root); err != nil {
+	if err := claudecode.Check(w.root, w.home); err != nil {
 		t.Errorf("the repo once set up: %v", err)
 	}
 	skill, err := os.ReadFile(filepath.Join(w.root, ".claude", "skills", "terrace", "SKILL.md"))
@@ -108,6 +108,22 @@ func TestSetupNamesItsFilesFromTheFolderItRunsIn(t *testing.T) {
 		"  the agent's guide, as a skill\n"
 	if stdout != want {
 		t.Errorf("terrace setup = %q, want %q", stdout, want)
+	}
+}
+
+// 5.4.5: setup says what undoes the hook, in the repo's settings or the
+// person's own, which it can't change.
+func TestSetupSaysWhatUndoesTheHook(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	writeFile(t, filepath.Join(w.home, ".claude", "settings.json"), `{"disableAllHooks": true}`)
+
+	code, stdout, _ := w.terrace("setup")
+
+	want := filepath.Join(w.home, ".claude", "settings.json") + " sets disableAllHooks, which turns off every hook, terrace's included, which terrace setup can't change: remove it\n" +
+		"terrace setup wrote:\n" + addsEverything
+	if code != 0 || stdout != want {
+		t.Errorf("terrace setup = %d, %q; want 0 and %q", code, stdout, want)
 	}
 }
 

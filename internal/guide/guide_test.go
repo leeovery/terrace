@@ -43,7 +43,7 @@ func TestTheGuideSaysHowToRunTerrace(t *testing.T) {
 		{"a late Yes plans again", "terrace plans again as a new run, `approve` names its code and exits 5"},
 		{"a question gone is approved again", "`approve` exits 1 and says what the run is doing; where it asks again, approve again"},
 		{"an approve with no question, or no setup", "`approve` exits 2 where it names no question"},
-		{"setup gets past a repo not set up", "and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or undo it: hand the user `terrace setup`"},
+		{"setup gets past a repo not set up", "and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or any Claude Code settings undo it: hand the user `terrace setup`, or the setting approve names, to remove"},
 		{"the error shape is --json's", "With `--json`, every refusal and error is one object, `error`"},
 		{"approve and note print plain stderr", "`approve` and `note` take no `--json`, and print a refusal on stderr as plain words"},
 		{"an unknown result's why", "`killed` where terrace killed Terragrunt at the end of its grace"},

@@ -153,29 +153,34 @@ func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 	}
 }
 
-// 5.4.5: with no terminal, approve refuses in a repo whose settings, or
-// the person's own, undo the hook, and approves nothing.
+// 5.4.5: with no terminal, approve refuses in a repo whose settings, the
+// person's own for it, or theirs for every project, undo the hook, and
+// approves nothing.
 func TestApproveRefusesARepoWhoseSettingsUndoTheHook(t *testing.T) {
 	tests := []struct {
-		name, local, want string
+		name     string
+		file     func(w *world) string
+		settings string
+		want     string
 	}{
-		{"every hook off", `{"disableAllHooks": true}`,
-			"settings.local.json sets disableAllHooks, which turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
-		{"a timeout on terrace's hook", `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`,
-			"settings.local.json gives terrace's hook a timeout at /hooks/PreToolUse/0/hooks/0/timeout, past which Claude Code runs the command unchecked, so approve with no terminal is refused: remove it\n"},
+		{"every hook off", (*world).localSettings, `{"disableAllHooks": true}`,
+			" sets disableAllHooks, which turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+		{"every hook off for every project", (*world).userSettings, `{"disableAllHooks": true}`,
+			" sets disableAllHooks, which turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+		{"a timeout on terrace's hook", (*world).localSettings, `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`,
+			" gives terrace's hook a timeout at /hooks/PreToolUse/0/hooks/0/timeout, past which Claude Code runs the command unchecked, so approve with no terminal is refused: remove it\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newWorld(t)
 			w.setUp()
-			if err := os.WriteFile(filepath.Join(w.root, ".claude", "settings.local.json"), []byte(tt.local), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			file := tt.file(w)
+			writeFile(t, file, tt.settings)
 			run := w.waiting(seam.NeedClick)
 
 			code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-			want := "terrace: " + filepath.Join(w.root, ".claude") + "/" + tt.want
+			want := "terrace: " + file + tt.want
 			if code != 3 || stdout != "" || stderr != want {
 				t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
 			}
@@ -331,5 +336,21 @@ func TestApproveAfterTheExpirySaysWhyItDidntPlanAgain(t *testing.T) {
 		"\nnext\n  follow it\n    terrace watch u3k9\n  cancel it, once its running units finish\n    terrace cancel u3k9\n"
 	if code != 3 || stderr != want {
 		t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
+	}
+}
+
+func (w *world) localSettings() string {
+	return filepath.Join(w.root, ".claude", "settings.local.json")
+}
+
+func (w *world) userSettings() string { return filepath.Join(w.home, ".claude", "settings.json") }
+
+func writeFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

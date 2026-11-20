@@ -32,6 +32,10 @@ const (
 // setup doesn't write, but which may undo what it does (5.4.5).
 const LocalSettingsFile = ".claude/settings.local.json"
 
+// UserSettingsFile is Claude Code's settings for every project of the
+// person's, as a path from their home folder, which may undo the hook too.
+const UserSettingsFile = ".claude/settings.json"
+
 // HookMatcher is the tools the hook is matched on: Claude Code's shell,
 // and Monitor, which runs shell commands too.
 const HookMatcher = "Bash|Monitor"
@@ -46,6 +50,11 @@ func Hooked(tool string) bool { return slices.Contains(strings.Split(HookMatcher
 // any failure but terrace's own decision into exit 2, which blocks. The
 // hook itself exits 0 or 2 alone.
 const HookCommand = "terrace hook || exit 2"
+
+// hookOnFailure has Claude Code block the call where the hook fails or
+// times out, beside HookCommand's ||, which a Claude Code too old for it
+// still has. The check takes the hook with it or without.
+const hookOnFailure = "block"
 
 // Kind is a kind of item terrace keeps in the settings.
 type Kind string
@@ -148,33 +157,65 @@ func (e *ShapeError) Error() string {
 }
 
 // Check is nil where the settings of the repo at root hold every item the
-// gate needs and neither its settings nor the person's own undo the hook:
-// an *UndoneError where either does, a *NotSetUpError where they lack an
-// item, the file missing included, and a *SettingsError where either
-// can't be read.
-func Check(root string) error {
-	var shared settings
-	for _, file := range []string{SettingsFile, LocalSettingsFile} {
-		path := filepath.Join(root, filepath.FromSlash(file))
+// gate needs and no settings undo the hook: the repo's, the person's own
+// for it, and theirs for every project, in their home folder home, read
+// where home is known. It's an *UndoneError where any does, a
+// *NotSetUpError where the repo's lack an item, the file missing included,
+// and a *SettingsError where any can't be read.
+func Check(root, home string) error {
+	files, err := readAllSettings(root, home)
+	if err != nil {
+		return err
+	}
+	if undone := undoings(files); len(undone) > 0 {
+		return &undone[0]
+	}
+	if missing := files[0].missing(); len(missing) > 0 {
+		return &NotSetUpError{Path: files[0].path, Missing: missing}
+	}
+	return nil
+}
+
+// settingsFile is a settings file as read: its path, what it held, nil
+// where there was none, and that as settings.
+type settingsFile struct {
+	settings
+	path string
+	doc  []byte
+}
+
+// readAllSettings reads the settings that bear on the hook in the repo at
+// root, the repo's own first, and the person's for every project where
+// home, their home folder, is known.
+func readAllSettings(root, home string) ([]settingsFile, error) {
+	paths := []string{filepath.Join(root, filepath.FromSlash(SettingsFile)), filepath.Join(root, filepath.FromSlash(LocalSettingsFile))}
+	if home != "" {
+		paths = append(paths, filepath.Join(home, filepath.FromSlash(UserSettingsFile)))
+	}
+	files := make([]settingsFile, len(paths))
+	for i, path := range paths {
 		doc, err := readSettings(path)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		s, err := parseSettings(path, doc)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if err := s.undone(path); err != nil {
-			return err
-		}
-		if file == SettingsFile {
-			shared = s
+		files[i] = settingsFile{settings: s, path: path, doc: doc}
+	}
+	return files, nil
+}
+
+// undoings are what of files undo the hook, one at most of each.
+func undoings(files []settingsFile) []UndoneError {
+	var undone []UndoneError
+	for _, f := range files {
+		if u, ok := f.undone(f.path); ok {
+			undone = append(undone, u)
 		}
 	}
-	if missing := shared.missing(); len(missing) > 0 {
-		return &NotSetUpError{Path: filepath.Join(root, filepath.FromSlash(SettingsFile)), Missing: missing}
-	}
-	return nil
+	return undone
 }
 
 // readSettings is the settings file at path, nil where there's none.
@@ -210,7 +251,8 @@ type hookCommand struct {
 	Type    string `json:"type"`
 	Command string `json:"command"`
 	// Timeout is the hook's timeout as written, absent where it has none.
-	Timeout jsontext.Value `json:"timeout,omitzero"`
+	Timeout   jsontext.Value `json:"timeout,omitzero"`
+	OnFailure string         `json:"onFailure,omitzero"`
 }
 
 // parseSettings reads doc, the settings file at path. An empty doc holds
@@ -229,15 +271,6 @@ func parseSettings(path string, doc []byte) (settings, error) {
 	return s, nil
 }
 
-// missingFrom is what of Needed doc, the settings file at path, lacks.
-func missingFrom(path string, doc []byte) ([]Item, error) {
-	s, err := parseSettings(path, doc)
-	if err != nil {
-		return nil, err
-	}
-	return s.missing(), nil
-}
-
 // missing is what of Needed s lacks: an ask rule as written, and the hook
 // as an entry matching HookMatcher whose hooks run HookCommand.
 func (s settings) missing() []Item {
@@ -250,20 +283,20 @@ func (s settings) missing() []Item {
 	return missing
 }
 
-// undone is an *UndoneError where s, the settings file at path, undoes the
-// hook: all hooks off, or a timeout on terrace's.
-func (s settings) undone(path string) error {
+// undone is what in s, the settings file at path, undoes the hook, and
+// whether anything does: all hooks off, or a timeout on terrace's.
+func (s settings) undone(path string) (UndoneError, bool) {
 	if s.DisableAllHooks {
-		return &UndoneError{Path: path, At: "/disableAllHooks", By: UndoingDisableAllHooks}
+		return UndoneError{Path: path, At: "/disableAllHooks", By: UndoingDisableAllHooks}, true
 	}
 	for i, g := range s.Hooks.PreToolUse {
 		for j, h := range g.Hooks {
 			if h.Command == HookCommand && !absent(h.Timeout) {
-				return &UndoneError{Path: path, At: fmt.Sprintf("/hooks/PreToolUse/%d/hooks/%d/timeout", i, j), By: UndoingTimeout}
+				return UndoneError{Path: path, At: fmt.Sprintf("/hooks/PreToolUse/%d/hooks/%d/timeout", i, j), By: UndoingTimeout}, true
 			}
 		}
 	}
-	return nil
+	return UndoneError{}, false
 }
 
 func (s settings) holds(it Item) bool {

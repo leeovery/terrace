@@ -94,7 +94,7 @@ func TestCheckNamesWhatTheSettingsLack(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := repoWith(t, tt.settings)
 
-			err := claudecode.Check(root)
+			err := claudecode.Check(root, t.TempDir())
 
 			e, ok := errors.AsType[*claudecode.NotSetUpError](err)
 			if !ok || !reflect.DeepEqual(e.Missing, tt.want) || e.Path != filepath.Join(root, ".claude", "settings.json") {
@@ -105,36 +105,53 @@ func TestCheckNamesWhatTheSettingsLack(t *testing.T) {
 }
 
 func TestCheckPassesSettingsThatHoldEverything(t *testing.T) {
-	if err := claudecode.Check(repoWith(t, setUp)); err != nil {
-		t.Errorf("Check() = %v, want nil", err)
-	}
-}
-
-// 5.4.5: the check refuses settings, the repo's or the person's own, that
-// undo the hook: every hook off, or a timeout on terrace's.
-func TestCheckRefusesSettingsThatUndoTheHook(t *testing.T) {
-	timed := `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`
 	tests := []struct {
-		name, settings, local string
-		wantFile, wantAt      string
-		wantBy                claudecode.Undoing
+		name, settings string
 	}{
-		{"refuses every hook off", `{"disableAllHooks": true, ` + setUp[1:], "", "settings.json", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
-		{"refuses every hook off in the person's own settings", setUp, `{"disableAllHooks": true}`, "settings.local.json", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
-		{"refuses a timeout on terrace's hook", timed, "", "settings.json", "/hooks/PreToolUse/0/hooks/0/timeout", claudecode.UndoingTimeout},
-		{"refuses a timeout on terrace's hook in the person's own settings", setUp, timed, "settings.local.json", "/hooks/PreToolUse/0/hooks/0/timeout", claudecode.UndoingTimeout},
+		{"passes the hook as an earlier setup wrote it", setUp},
+		{"passes the hook blocking on its failure", strings.Replace(setUp, `"exit 2"}`, `"exit 2", "onFailure": "block"}`, 1)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := repoWith(t, tt.settings)
+			if err := claudecode.Check(repoWith(t, tt.settings), t.TempDir()); err != nil {
+				t.Errorf("Check() = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// 5.4.5: the check refuses settings, the repo's, the person's own for it,
+// or theirs for every project, that undo the hook: every hook off, or a
+// timeout on terrace's.
+func TestCheckRefusesSettingsThatUndoTheHook(t *testing.T) {
+	timed := `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`
+	tests := []struct {
+		name, settings, local, user string
+		wantIn, wantAt              string
+		wantBy                      claudecode.Undoing
+	}{
+		{"refuses every hook off", `{"disableAllHooks": true, ` + setUp[1:], "", "", "repo/.claude/settings.json", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
+		{"refuses every hook off in the person's own settings", setUp, `{"disableAllHooks": true}`, "", "repo/.claude/settings.local.json", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
+		{"refuses every hook off in the person's settings for every project", setUp, "", `{"disableAllHooks": true}`, "home/.claude/settings.json", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
+		{"refuses a timeout on terrace's hook", timed, "", "", "repo/.claude/settings.json", "/hooks/PreToolUse/0/hooks/0/timeout", claudecode.UndoingTimeout},
+		{"refuses a timeout on terrace's hook in the person's own settings", setUp, timed, "", "repo/.claude/settings.local.json", "/hooks/PreToolUse/0/hooks/0/timeout", claudecode.UndoingTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			at := t.TempDir()
+			root, home := filepath.Join(at, "repo"), filepath.Join(at, "home")
+			writeFile(t, filepath.Join(root, ".claude", "settings.json"), tt.settings)
 			if tt.local != "" {
 				writeFile(t, filepath.Join(root, ".claude", "settings.local.json"), tt.local)
 			}
+			if tt.user != "" {
+				writeFile(t, filepath.Join(home, ".claude", "settings.json"), tt.user)
+			}
 
-			err := claudecode.Check(root)
+			err := claudecode.Check(root, home)
 
 			e, ok := errors.AsType[*claudecode.UndoneError](err)
-			want := claudecode.UndoneError{Path: filepath.Join(root, ".claude", tt.wantFile), At: tt.wantAt, By: tt.wantBy}
+			want := claudecode.UndoneError{Path: filepath.Join(at, filepath.FromSlash(tt.wantIn)), At: tt.wantAt, By: tt.wantBy}
 			if !ok || *e != want {
 				t.Errorf("Check() = %v, want %+v", err, want)
 			}
@@ -146,7 +163,7 @@ func TestCheckPassesSettingsThatLeaveTheHookOn(t *testing.T) {
 	root := repoWith(t, setUp)
 	writeFile(t, filepath.Join(root, ".claude", "settings.local.json"), `{"disableAllHooks": false, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint", "timeout": 5}]}]}}`)
 
-	if err := claudecode.Check(root); err != nil {
+	if err := claudecode.Check(root, t.TempDir()); err != nil {
 		t.Errorf("Check() = %v, want nil", err)
 	}
 }
@@ -161,7 +178,7 @@ func TestCheckRefusesSettingsThatDontRead(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := claudecode.Check(repoWith(t, tt.settings))
+			err := claudecode.Check(repoWith(t, tt.settings), t.TempDir())
 
 			if _, ok := errors.AsType[*claudecode.SettingsError](err); !ok {
 				t.Errorf("Check() = %v, want a *SettingsError", err)
@@ -221,7 +238,8 @@ func TestSetupMergesThenChangesNothing(t *testing.T) {
         "hooks": [
           {
             "type": "command",
-            "command": "terrace hook || exit 2"
+            "command": "terrace hook || exit 2",
+            "onFailure": "block"
           }
         ]
       }
@@ -241,8 +259,28 @@ func TestSetupMergesThenChangesNothing(t *testing.T) {
 	if err != nil || !second.None() {
 		t.Errorf("the second setup's changes = %+v, %v; want none", second, err)
 	}
-	if err := claudecode.Check(root); err != nil {
+	if err := claudecode.Check(root, t.TempDir()); err != nil {
 		t.Errorf("Check() once set up = %v, want nil", err)
+	}
+}
+
+// Setup says what undoes the hook, which it doesn't change, in any of the
+// settings the check reads.
+func TestSetupNamesWhatUndoesTheHook(t *testing.T) {
+	at := t.TempDir()
+	root, home := filepath.Join(at, "repo"), filepath.Join(at, "home")
+	writeFile(t, filepath.Join(root, ".claude", "settings.json"), setUp)
+	writeFile(t, filepath.Join(root, ".claude", "settings.local.json"), `{"disableAllHooks": true}`)
+	writeFile(t, filepath.Join(home, ".claude", "settings.json"), `{"disableAllHooks": true}`)
+
+	c, err := claudecode.Setup{Root: root, Home: home}.Changes()
+
+	want := []claudecode.UndoneError{
+		{Path: filepath.Join(root, ".claude", "settings.local.json"), At: "/disableAllHooks", By: claudecode.UndoingDisableAllHooks},
+		{Path: filepath.Join(home, ".claude", "settings.json"), At: "/disableAllHooks", By: claudecode.UndoingDisableAllHooks},
+	}
+	if err != nil || !reflect.DeepEqual(c.Undone, want) || len(c.Missing) > 0 {
+		t.Errorf("Changes() = %+v, %v; want nothing missing and undone by %+v", c, err, want)
 	}
 }
 
@@ -257,7 +295,7 @@ func TestSetupWritesSettingsWhereThereAreNone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := claudecode.Check(root); err != nil {
+	if err := claudecode.Check(root, t.TempDir()); err != nil {
 		t.Errorf("Check() once set up = %v, want nil", err)
 	}
 	info, err := os.Stat(filepath.Join(root, ".claude", "settings.json"))
@@ -319,11 +357,39 @@ func TestSetupWritesThroughALink(t *testing.T) {
 	if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {
 		t.Errorf("the settings file once set up = %v, %v; want it still a link", info, err)
 	}
-	if err := claudecode.Check(root); err != nil {
+	if err := claudecode.Check(root, t.TempDir()); err != nil {
 		t.Errorf("Check() once set up = %v, want nil", err)
 	}
 	if got := readFile(t, target); !strings.Contains(got, `"A": "1"`) {
 		t.Errorf("the link's target once set up =\n%s\nwant what it held kept", got)
+	}
+}
+
+// Setup writes a settings file that's a link to no file yet to the file
+// the link names, from the link's folder.
+func TestSetupWritesThroughALinkToNoFile(t *testing.T) {
+	root := t.TempDir()
+	link := filepath.Join(root, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "shared", "settings.json"), link); err != nil {
+		t.Fatal(err)
+	}
+	c, err := claudecode.Setup{Root: root}.Changes()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.Write(); err != nil {
+		t.Fatal(err)
+	}
+
+	if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("the settings file once set up = %v, %v; want it still a link", info, err)
+	}
+	if err := claudecode.Check(root, t.TempDir()); err != nil {
+		t.Errorf("Check() once set up = %v, want nil", err)
 	}
 }
 
@@ -332,25 +398,26 @@ func TestSetupWritesThroughALink(t *testing.T) {
 func TestSetupRefusesAFileChangedSinceItRead(t *testing.T) {
 	tests := []struct {
 		name   string
+		start  string
 		change func(t *testing.T, root string)
 		file   string
 	}{
-		{"refuses settings changed", func(t *testing.T, root string) {
+		{"refuses settings changed", `{"permissions": {"allow": ["Bash(ls)"]}}`, func(t *testing.T, root string) {
 			t.Helper()
-			writeFile(t, filepath.Join(root, ".claude", "settings.json"), `{"permissions": {"allow": ["Bash(ls)"]}}`)
+			writeFile(t, filepath.Join(root, ".claude", "settings.json"), `{"permissions": {"allow": ["Bash(ls)", "Bash(cat *)"]}}`)
 		}, ".claude/settings.json"},
-		{"refuses settings made", func(t *testing.T, root string) {
+		{"refuses settings made", "", func(t *testing.T, root string) {
 			t.Helper()
 			writeFile(t, filepath.Join(root, ".claude", "settings.json"), "{}")
 		}, ".claude/settings.json"},
-		{"refuses the skill made", func(t *testing.T, root string) {
+		{"refuses the skill made", "", func(t *testing.T, root string) {
 			t.Helper()
 			writeFile(t, filepath.Join(root, ".claude", "skills", "terrace", "SKILL.md"), "another guide\n")
 		}, ".claude/skills/terrace/SKILL.md"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := t.TempDir()
+			root := repoWith(t, tt.start)
 			c, err := claudecode.Setup{Root: root, Skill: []byte("guide\n")}.Changes()
 			if err != nil {
 				t.Fatal(err)
@@ -363,7 +430,7 @@ func TestSetupRefusesAFileChangedSinceItRead(t *testing.T) {
 			if !ok || e.Path != filepath.Join(root, filepath.FromSlash(tt.file)) {
 				t.Errorf("Write() = %v, want a *ChangedError of %s", err, tt.file)
 			}
-			if err := claudecode.Check(root); err == nil {
+			if err := claudecode.Check(root, t.TempDir()); err == nil {
 				t.Error("Check() once refused = nil, want the repo still not set up")
 			}
 		})
@@ -393,7 +460,7 @@ func TestSetupMergesIntoNulls(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := claudecode.Check(root); err != nil {
+	if err := claudecode.Check(root, t.TempDir()); err != nil {
 		t.Errorf("Check() once set up = %v, want nil", err)
 	}
 }

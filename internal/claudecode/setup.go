@@ -14,10 +14,11 @@ import (
 // Setup is what terrace setup writes into the repo at Root (9.4): the
 // items the gate needs, merged into its settings, adding what's missing and
 // changing nothing else (9.4.3), and Skill, the agent's guide, as Claude
-// Code's skill (9.1.2).
+// Code's skill (9.1.2). Home is the person's home folder, whose settings
+// may undo the hook, empty where it isn't known.
 type Setup struct {
-	Root  string
-	Skill []byte
+	Root, Home string
+	Skill      []byte
 }
 
 // SkillChange is what setup does to the skill file.
@@ -39,6 +40,9 @@ const (
 type Changes struct {
 	Missing []Item
 	Skill   SkillChange
+	// Undone are the settings that undo the hook, which setup doesn't
+	// change.
+	Undone []UndoneError
 	// settings is the settings file with Missing merged in, and skill the
 	// skill, each written where it changes.
 	settings, skill file
@@ -55,23 +59,19 @@ type file struct {
 // (9.S5).
 func (c Changes) None() bool { return len(c.Missing) == 0 && c.Skill == SkillKept }
 
-// Changes reads the repo's settings and skill, and is what the setup would
-// change in them. Settings that can't be read, or can't be merged into,
-// are a *SettingsError.
+// Changes reads the repo's settings and skill, and the settings that may
+// undo the hook, and is what the setup would change. Settings that can't be
+// read, or can't be merged into, are a *SettingsError.
 func (s Setup) Changes() (Changes, error) {
-	settingsPath := filepath.Join(s.Root, filepath.FromSlash(SettingsFile))
-	doc, err := readSettings(settingsPath)
+	files, err := readAllSettings(s.Root, s.Home)
 	if err != nil {
 		return Changes{}, err
 	}
-	missing, err := missingFrom(settingsPath, doc)
-	if err != nil {
-		return Changes{}, err
-	}
-	c := Changes{Missing: missing, settings: file{path: settingsPath, read: doc}}
-	if len(missing) > 0 {
-		if c.settings.data, err = merged(doc, missing); err != nil {
-			return Changes{}, &SettingsError{Path: settingsPath, Err: err}
+	shared := files[0]
+	c := Changes{Missing: shared.missing(), Undone: undoings(files), settings: file{path: shared.path, read: shared.doc}}
+	if len(c.Missing) > 0 {
+		if c.settings.data, err = merged(shared.doc, c.Missing); err != nil {
+			return Changes{}, &SettingsError{Path: shared.path, Err: err}
 		}
 	}
 	c.skill = file{path: filepath.Join(s.Root, filepath.FromSlash(SkillFile)), data: s.Skill}
@@ -146,11 +146,12 @@ func (c Changes) Write() error {
 	return nil
 }
 
-// write writes f whole, keeping the mode of a file it replaces.
+// write writes f whole, keeping the mode of a file it replaces, and syncs
+// its folder, so the rename lasts.
 func (f file) write() error {
-	path := f.path
-	if target, err := filepath.EvalSymlinks(path); err == nil {
-		path = target
+	path, err := linkTarget(f.path)
+	if err != nil {
+		return err
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -170,8 +171,38 @@ func (f file) write() error {
 	if err == nil {
 		err = os.Rename(tmp.Name(), path)
 	}
+	if err == nil {
+		err = syncDir(dir)
+	}
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
+}
+
+// linkTarget is the file path names past any links, the file a link to
+// none yet would make included: its target, from the link's folder.
+func linkTarget(path string) (string, error) {
+	for range maxLinks {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path, nil //nolint:nilerr // not a link, or not there: path is the file itself
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return "", fmt.Errorf("write %s: too many links", path)
+}
+
+// maxLinks is how many links linkTarget follows, as the system does.
+const maxLinks = 32
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }

@@ -37,33 +37,40 @@ func (r *reader) redirect(rd *syntax.Redirect) {
 	r.target(readWord(rd.Word))
 }
 
-// writer notes the guarded files the command name writes, args its words:
-// editing in place, tee, copying, moving or linking onto one, removing
-// one or the folder of the settings, and git restoring one. A command
-// that only names one writes nothing.
-func (r *reader) writer(name string, args []word) {
+// writer notes the guarded files the command name writes, args its words,
+// and reports whether it's a writer the hook knows: editing in place, tee
+// and the like, copying, moving or linking onto one or a folder onto the
+// settings' folder, removing one or that folder, patching, and git's
+// restores and removals. A command that only names one writes nothing.
+func (r *reader) writer(name string, args []word) bool {
 	switch name {
-	case "sed":
-		if slices.ContainsFunc(args, shortOption('i', "--in-place")) {
-			r.targets(operands(args))
-		}
+	case "sed", "gsed":
+		r.inPlace(args, sedInPlace)
 	case "perl", "ruby":
-		if slices.ContainsFunc(args, shortOption('i', "")) {
-			r.targets(operands(args))
-		}
+		r.inPlace(args, perlInPlace)
 	case "awk", "gawk":
-		if slices.ContainsFunc(args, func(a word) bool { return strings.Contains(a.text, "inplace") }) {
-			r.targets(operands(args))
-		}
-	case "tee", "truncate":
+		r.inPlace(args, func(a word) bool { return strings.Contains(a.text, "inplace") })
+	case "yq":
+		r.inPlace(args, func(a word) bool { return a.named("-i") || strings.HasPrefix(a.text, "--inplace") })
+	case "tee", "sponge":
 		r.targets(operands(args))
-	case "cp", "ln", "install":
-		r.copied(args)
+	case "truncate":
+		r.targets(operandsPast(args, "sr", []string{"size", "reference"}))
+	case "sd":
+		if ops := operandsPast(args, "nf", []string{"max-replacements", "flags"}); len(ops) > 2 {
+			r.targets(ops[2:])
+		}
+	case "patch":
+		r.patched(args)
+	case "sort":
+		r.optionTargets(args, "o", "--output")
+	case "cp", "ln", "install", "rsync", "ditto":
+		r.copied(name, args)
 	case "mv":
-		sources := r.copied(args)
+		sources := r.copied(name, args)
 		r.targets(sources)
 		r.removed(sources)
-	case "rm", "unlink", "rmdir":
+	case "rm", "unlink", "rmdir", "trash":
 		r.targets(operands(args))
 		r.removed(operands(args))
 	case "dd":
@@ -72,20 +79,97 @@ func (r *reader) writer(name string, args []word) {
 				r.target(word{lit: file, ok: a.ok, text: file})
 			}
 		}
+	case "ex", "vi", "vim", "nvim":
+		if !slices.ContainsFunc(args, scripted) {
+			return false
+		}
+		r.targets(operands(args))
 	case "git":
 		r.git(args)
+	default:
+		return false
+	}
+	return true
+}
+
+// inPlace notes the operands of a command that edits files in place,
+// where an option of args says it does.
+func (r *reader) inPlace(args []word, edits func(word) bool) {
+	if slices.ContainsFunc(args, edits) {
+		r.targets(operands(args))
 	}
 }
 
-// shortOption is whether a word is the short option c, alone or in a
-// cluster, or the long option long.
-func shortOption(c byte, long string) func(word) bool {
-	return func(a word) bool {
-		if strings.HasPrefix(a.text, "--") {
-			return long != "" && strings.HasPrefix(a.text, long)
-		}
-		return strings.HasPrefix(a.text, "-") && strings.IndexByte(a.text, c) > 0
+// sedInPlace is whether a is sed's -i, alone or in a cluster before an
+// option that takes the rest of the word, or --in-place.
+func sedInPlace(a word) bool {
+	if strings.HasPrefix(a.text, "--") {
+		return strings.HasPrefix(a.text, "--in-place")
 	}
+	return clusterHas(a.text, 'i', "ef")
+}
+
+// perlInPlace is whether a is perl's or ruby's -i, in a cluster of
+// switches before one that takes the rest of the word, as -M does.
+func perlInPlace(a word) bool { return clusterHas(a.text, 'i', "MmIdxlCeE0") }
+
+// clusterHas reports whether opt, a cluster of short options, holds c
+// before any option of rest, each of which takes the rest of the word.
+func clusterHas(opt string, c byte, rest string) bool {
+	if !strings.HasPrefix(opt, "-") || strings.HasPrefix(opt, "--") {
+		return false
+	}
+	for j := 1; j < len(opt); j++ {
+		switch {
+		case opt[j] == c:
+			return true
+		case strings.IndexByte(rest, opt[j]) >= 0:
+			return false
+		}
+	}
+	return false
+}
+
+// scripted is whether a is an option that has ex or vim run commands of
+// its own, so write without a person.
+func scripted(a word) bool {
+	return a.named("-c") || a.named("-s") || a.named("-e") || a.named("-E") || a.named("-es") || a.ok && strings.HasPrefix(a.lit, "+")
+}
+
+// patched notes what patch writes: the file -o names, or the file it
+// names, or with neither, any file the patch names.
+func (r *reader) patched(args []word) {
+	if r.optionTargets(args, "o", "--output") {
+		return
+	}
+	if ops := operandsPast(args, "ipdDBrVYzF", []string{"input", "directory", "prefix", "suffix", "reject-file", "strip"}); len(ops) > 0 {
+		r.target(ops[0])
+		return
+	}
+	r.target(anyFile)
+}
+
+// optionTargets notes the file the option -short or long names among
+// args, and reports whether it names one.
+func (r *reader) optionTargets(args []word, short, long string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		value, given := strings.CutPrefix(a.text, long+"=")
+		if !given && (a.named("-"+short) || a.named(long)) && i+1 < len(args) {
+			i++
+			r.target(args[i])
+			return true
+		}
+		if !given {
+			value, given = strings.CutPrefix(a.text, "-"+short)
+			given = given && value != "" && !strings.HasPrefix(a.text, "--")
+		}
+		if given {
+			r.target(word{lit: value, ok: a.ok, text: value})
+			return true
+		}
+	}
+	return false
 }
 
 // operands are the words of args that aren't options, every word after --
@@ -101,194 +185,6 @@ func operands(args []word) []word {
 		}
 	}
 	return out
-}
-
-// copied notes a copy, move or link onto a guarded file, and is what it
-// copies from: onto its last operand, or the folder -t names; a folder
-// takes each file by its own name.
-func (r *reader) copied(args []word) []word {
-	var dest *word
-	var sources []word
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a.named("-t") && i+1 < len(args):
-			i++
-			folder := args[i]
-			folder.text += "/"
-			dest = &folder
-		case a.ok && strings.HasPrefix(a.lit, "--target-directory="):
-			folder := word{ok: true, text: strings.TrimPrefix(a.lit, "--target-directory=") + "/"}
-			dest = &folder
-		case a.named("--"):
-			sources = append(sources, args[i+1:]...)
-			i = len(args)
-		case !a.option():
-			sources = append(sources, a)
-		}
-	}
-	if dest == nil && len(sources) > 0 {
-		dest, sources = &sources[len(sources)-1], sources[:len(sources)-1]
-	}
-	if dest == nil {
-		return nil
-	}
-	r.target(*dest)
-	if folder(dest.text) {
-		for _, s := range sources {
-			if into := path.Join(dest.text, path.Base(s.text)); guarded(into) {
-				r.write(into)
-			}
-		}
-	}
-	return sources
-}
-
-// folder reports whether text names a folder for certain, so a file
-// copied or moved there takes its own name.
-func folder(text string) bool {
-	clean := path.Clean(text)
-	return strings.HasSuffix(text, "/") || clean == "." || clean == ".." || path.Base(clean) == settingsDir
-}
-
-// removed notes the folder of the settings among words removed or moved
-// away.
-func (r *reader) removed(words []word) {
-	for _, w := range words {
-		clean := path.Clean(w.text)
-		if w.text != "" && path.Base(clean) == settingsDir || w.glob && globElement(path.Base(clean), settingsDir) {
-			r.write(w.text)
-		}
-	}
-}
-
-func (r *reader) targets(words []word) {
-	for _, w := range words {
-		r.target(w)
-	}
-}
-
-// target notes w, a word naming a file a command writes, where it may be
-// a guarded file: as it's named, or for a glob, each it may match.
-func (r *reader) target(w word) {
-	if w.found {
-		r.writeAll(guardedFiles)
-		return
-	}
-	if w.glob {
-		for _, f := range guardedFiles {
-			if globMatches(w.text, f) {
-				r.write(f)
-			}
-		}
-		return
-	}
-	if guarded(w.text) {
-		r.write(w.text)
-	}
-}
-
-// guarded reports whether text names a guarded file: terrace.hcl in any
-// folder, or the settings of Claude Code's folder.
-func guarded(text string) bool {
-	if text == "" {
-		return false
-	}
-	clean := path.Clean(text)
-	if path.Base(clean) == repo.ConfigFile {
-		return true
-	}
-	return slices.ContainsFunc(guardedFiles[1:], func(f string) bool {
-		return clean == f || strings.HasSuffix(clean, "/"+f)
-	})
-}
-
-// globMatches reports whether pattern, a glob, may match the guarded file
-// f, a path from the root, element by element: from the folder the
-// command runs in, or any above it, or from the top of the file system.
-func globMatches(pattern, f string) bool {
-	ps, fs := strings.Split(path.Clean(pattern), "/"), strings.Split(f, "/")
-	for len(ps) > 1 && ps[0] == ".." {
-		ps = ps[1:]
-	}
-	if ps[0] == "" && len(ps) > len(fs) {
-		ps = ps[len(ps)-len(fs):]
-	}
-	if len(ps) != len(fs) {
-		return false
-	}
-	for j := range ps {
-		if !globElement(ps[j], fs[j]) {
-			return false
-		}
-	}
-	return true
-}
-
-// globElement reports whether a glob's element matches name, as a shell
-// matches it: a name led by a dot only where the element is.
-func globElement(element, name string) bool {
-	if strings.HasPrefix(name, ".") && !strings.HasPrefix(element, ".") {
-		return false
-	}
-	ok, err := path.Match(element, name)
-	return ok || err != nil
-}
-
-// git notes what git's restores write: a checkout or restore of a guarded
-// file or of the whole tree, a hard reset, a stash, and a switch of
-// branch.
-func (r *reader) git(args []word) {
-	sub, rest := gitCommand(args)
-	switch sub {
-	case "checkout":
-		r.checkout(rest)
-	case "restore":
-		r.pathspecs(operandsPast(rest, "s", []string{"source"}))
-	case "reset":
-		if slices.ContainsFunc(rest, func(a word) bool { return a.named("--hard") || a.named("--merge") || a.named("--keep") }) {
-			r.restored()
-		}
-	case "stash":
-		if ops := operands(rest); len(ops) == 0 || !slices.Contains([]string{"list", "show", "drop", "clear", "create", "store"}, ops[0].lit) {
-			r.restored()
-		}
-	case "switch":
-		if !creatingAtHead(rest, "cC", []string{"create", "force-create", "orphan"}) {
-			r.restored()
-		}
-	}
-}
-
-// checkout notes what git checkout writes: the paths after --, or after
-// the commit it names; or with none, the branch it switches to, but for
-// one it makes where it stands.
-func (r *reader) checkout(args []word) {
-	if dd := slices.IndexFunc(args, func(a word) bool { return a.named("--") }); dd >= 0 && dd+1 < len(args) {
-		r.pathspecs(args[dd+1:])
-		return
-	}
-	if creatingAtHead(args, "bB", []string{"orphan"}) {
-		return
-	}
-	ops := operandsPast(args, "bB", []string{"orphan"})
-	switch {
-	case len(ops) > 1:
-		r.pathspecs(ops[1:])
-	case len(ops) == 1 && !r.pathspecs(ops):
-		r.restored()
-	}
-}
-
-// creatingAtHead reports whether a git switch or checkout, args its words,
-// makes a branch where HEAD stands, with an option of valued or long, so
-// writes no file.
-func creatingAtHead(args []word, valued string, long []string) bool {
-	creates := slices.ContainsFunc(args, func(a word) bool {
-		name, isLong := strings.CutPrefix(a.lit, "--")
-		return a.ok && (isLong && slices.Contains(long, name) || !isLong && len(a.lit) == 2 && valueAt(a.lit, valued) == 1)
-	})
-	return creates && len(operandsPast(args, valued, long)) == 0
 }
 
 // operandsPast are the operands of args, the values of options of valued
@@ -309,51 +205,250 @@ func operandsPast(args []word, valued string, long []string) []word {
 	return out
 }
 
-// pathspecs notes the guarded files git pathspecs reach, and reports
-// whether they reach any: one named, the whole tree, or the settings'
-// folder.
-func (r *reader) pathspecs(specs []word) bool {
-	before := len(r.writes)
-	for _, p := range specs {
-		text := strings.TrimPrefix(p.text, ":/")
-		switch clean := path.Clean(text); {
-		case clean == "." || strings.HasPrefix(p.text, ":") && text == p.text || allParents(clean):
-			r.restored()
-		case path.Base(clean) == settingsDir:
-			r.write(p.text)
+// copied notes a copy, move or link onto a guarded file, or of a folder
+// onto the settings' folder, and is what it copies from: onto its last
+// operand, or the folder -t names; a folder takes each file by its own
+// name. A move or ditto copies folders, as does a copy whose option says
+// so.
+func (r *reader) copied(name string, args []word) []word {
+	var dest *word
+	var sources []word
+	recursive := name == "mv" || name == "ditto"
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a.named("-t") && i+1 < len(args):
+			i++
+			dest = folderWord(args[i].text, args[i].ok)
+		case a.ok && strings.HasPrefix(a.lit, "--target-directory="):
+			dest = folderWord(strings.TrimPrefix(a.lit, "--target-directory="), true)
+		case a.ok && strings.HasPrefix(a.lit, "-t") && !strings.HasPrefix(a.lit, "--"):
+			dest = folderWord(strings.TrimPrefix(a.lit, "-t"), true)
+		case a.named("--"):
+			sources = append(sources, args[i+1:]...)
+			i = len(args)
+		case !a.option():
+			sources = append(sources, a)
 		default:
-			r.target(word{text: text, glob: p.glob})
+			recursive = recursive || a.named("--recursive") || a.named("--archive") || clusterHas(a.text, 'r', "") ||
+				clusterHas(a.text, 'R', "") || clusterHas(a.text, 'a', "")
 		}
 	}
-	return len(r.writes) > before
+	if dest == nil && len(sources) > 0 {
+		dest, sources = &sources[len(sources)-1], sources[:len(sources)-1]
+	}
+	if dest == nil {
+		return nil
+	}
+	r.target(*dest)
+	if recursive && r.settingsFolder(*dest) {
+		r.write(dest.text)
+		return sources
+	}
+	if folder(dest.text) || r.settingsFolder(*dest) {
+		for _, s := range sources {
+			into := path.Join(dest.text, path.Base(s.text))
+			if w := (word{lit: into, ok: dest.ok && s.ok, text: into}); r.guarded(w) || r.settingsFolder(w) {
+				r.write(into)
+			}
+		}
+	}
+	return sources
 }
 
-// allParents reports whether clean, a cleaned path, climbs folders alone.
-func allParents(clean string) bool {
-	return !slices.ContainsFunc(strings.Split(clean, "/"), func(e string) bool { return e != ".." })
+func folderWord(text string, ok bool) *word {
+	return &word{lit: text + "/", ok: ok, text: text + "/"}
 }
 
-// restored notes the guarded files git tracks, which a restore of the
-// whole tree writes.
-func (r *reader) restored() { r.writeAll(restorable) }
+// folder reports whether text names a folder for certain, so a file
+// copied or moved there takes its own name.
+func folder(text string) bool {
+	clean := path.Clean(text)
+	return strings.HasSuffix(text, "/") || clean == "." || clean == ".."
+}
+
+// removed notes the settings' folder, or a folder that holds it, among
+// words removed or moved away.
+func (r *reader) removed(words []word) {
+	for _, w := range words {
+		switch {
+		case w.found:
+			if w.finds(settingsDir) {
+				r.write(settingsDir)
+			}
+		case w.glob:
+			if r.globReaches(w.text, settingsDir) {
+				r.write(w.text)
+			}
+		case r.settingsFolder(w) || r.holdsRoot(w):
+			r.write(w.text)
+		}
+	}
+}
+
+// holdsRoot reports whether w names terrace's root or a folder above it,
+// resolved where the hook can, and else for certain only where it climbs
+// folders alone.
+func (r *reader) holdsRoot(w word) bool {
+	if rel, ok := r.resolved(w); ok {
+		return rel == "." || rel == "" && strings.HasPrefix(r.at.Root, r.abs(w.text)+"/")
+	}
+	clean := path.Clean(w.text)
+	return w.text != "" && (clean == "." || allParents(clean))
+}
+
+// abs is text, a path, made absolute from the folder the line runs in.
+func (r *reader) abs(text string) string {
+	if path.IsAbs(text) {
+		return path.Clean(text)
+	}
+	return path.Join(r.at.Cwd, text)
+}
+
+func (r *reader) targets(words []word) {
+	for _, w := range words {
+		r.target(w)
+	}
+}
+
+// target notes w, a word naming a file a command writes, where it may be
+// a guarded file: as it's named, for a glob, each it may match, and for
+// what find finds, each its tests may pass.
+func (r *reader) target(w word) {
+	switch {
+	case w.found:
+		for _, f := range guardedFiles {
+			if w.finds(f) {
+				r.write(f)
+			}
+		}
+	case w.glob:
+		for _, f := range guardedFiles {
+			if r.globReaches(w.text, f) {
+				r.write(f)
+			}
+		}
+	case r.guarded(w):
+		r.write(w.text)
+	}
+}
+
+// operandWrites notes each operand of an unknown command that's exactly a
+// guarded file's path.
+func (r *reader) operandWrites(args []word) {
+	for _, a := range operands(args) {
+		if a.ok && !a.glob && r.guarded(a) {
+			r.write(a.lit)
+		}
+	}
+}
+
+// rootPath is text, a path, as a path from terrace's root, "." for the
+// root and "" for a path outside it; false where the hook can't resolve
+// it, not knowing where the line runs, or text naming a home folder.
+func (r *reader) rootPath(text string) (string, bool) {
+	if r.at.Cwd == "" || r.at.Root == "" || text == "" || strings.HasPrefix(text, "~") {
+		return "", false
+	}
+	abs := r.abs(text)
+	if abs == r.at.Root {
+		return ".", true
+	}
+	rel, _ := strings.CutPrefix(abs, r.at.Root+"/")
+	if rel == abs {
+		return "", true
+	}
+	return rel, true
+}
+
+// resolved is w, a path, as a path from terrace's root, as rootPath gives
+// it, where it's literal and the hook can resolve it.
+func (r *reader) resolved(w word) (string, bool) {
+	if !w.ok {
+		return "", false
+	}
+	return r.rootPath(w.text)
+}
+
+// guarded reports whether w names a guarded file: resolved against the
+// folder the line runs in, where the hook can, and else by its name:
+// terrace.hcl in any folder, or the settings of a folder named as Claude
+// Code's.
+func (r *reader) guarded(w word) bool {
+	if rel, ok := r.resolved(w); ok {
+		return slices.Contains(guardedFiles, rel)
+	}
+	if w.text == "" {
+		return false
+	}
+	clean := path.Clean(w.text)
+	if path.Base(clean) == repo.ConfigFile {
+		return true
+	}
+	return slices.ContainsFunc(guardedFiles[1:], func(f string) bool {
+		return clean == f || strings.HasSuffix(clean, "/"+f)
+	})
+}
+
+// settingsFolder reports whether w names the settings' folder, as guarded
+// tells a guarded file.
+func (r *reader) settingsFolder(w word) bool {
+	if rel, ok := r.resolved(w); ok {
+		return rel == settingsDir
+	}
+	return w.text != "" && path.Base(path.Clean(w.text)) == settingsDir
+}
+
+// globReaches reports whether pattern, a glob, may match f, a path from the
+// root: resolved against the folder the line runs in where the hook can,
+// and else from it or any folder above it.
+func (r *reader) globReaches(pattern, f string) bool {
+	if _, ok := r.rootPath("."); ok {
+		return globPath(strings.Split(r.abs(pattern), "/"), strings.Split(r.at.Root+"/"+f, "/"))
+	}
+	ps, fs := strings.Split(path.Clean(pattern), "/"), strings.Split(f, "/")
+	for len(ps) > 1 && ps[0] == ".." {
+		ps = ps[1:]
+	}
+	if ps[0] == "" && len(ps) > len(fs) {
+		ps = ps[len(ps)-len(fs):]
+	}
+	return globPath(ps, fs)
+}
+
+// globPath reports whether the glob's elements ps match the path's fs, a
+// ** matching any elements, none included, that a dot doesn't lead.
+func globPath(ps, fs []string) bool {
+	if len(ps) == 0 {
+		return len(fs) == 0
+	}
+	if ps[0] == "**" {
+		for k := 0; k <= len(fs); k++ {
+			if globPath(ps[1:], fs[k:]) {
+				return true
+			}
+			if k < len(fs) && strings.HasPrefix(fs[k], ".") {
+				return false
+			}
+		}
+		return false
+	}
+	return len(fs) > 0 && globElement(ps[0], fs[0]) && globPath(ps[1:], fs[1:])
+}
+
+// globElement reports whether a glob's element matches name, as a shell
+// matches it: a name led by a dot only where the element is, and [!…] as
+// a set it excludes.
+func globElement(element, name string) bool {
+	if strings.HasPrefix(name, ".") && !strings.HasPrefix(element, ".") {
+		return false
+	}
+	ok, err := path.Match(strings.ReplaceAll(element, "[!", "[^"), name)
+	return ok || err != nil
+}
 
 func (r *reader) writeAll(files []string) {
 	for _, f := range files {
 		r.write(f)
 	}
-}
-
-// gitCommand is the git command args run, and its words, past git's own
-// options: -C, -c and the long ones that take a value take the word after
-// them.
-func gitCommand(args []word) (string, []word) {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case !strings.HasPrefix(a.text, "-"):
-			return a.text, args[i+1:]
-		case takesValue(a.text, "Cc", []string{"git-dir", "work-tree", "namespace", "super-prefix", "config-env"}):
-			i++
-		}
-	}
-	return "", nil
 }

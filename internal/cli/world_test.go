@@ -58,6 +58,8 @@ type world struct {
 	// root is the repo's root as the commands find it, the world's own
 	// root unless a test gives it a folder on disk.
 	root string
+	// home is the person's home folder, a folder of the test's own.
+	home string
 	// gitTop is the top of the git work tree the repo is in, empty for
 	// none.
 	gitTop string
@@ -82,7 +84,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, root: root, cloud: cloudtest.New()}
+	w := &world{t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, root: root, home: t.TempDir(), cloud: cloudtest.New()}
 	w.launcher = &launcher{w: w}
 	return w
 }
@@ -107,6 +109,7 @@ func (w *world) deps() cli.Deps {
 		Process:    w.process,
 		Lists:      w.lists,
 		Getwd:      func() (string, error) { return w.cwd, nil },
+		Home:       w.home,
 		Now:        func() time.Time { return w.clock.Now().In(zone) },
 		Terminals:  w.terminals,
 		Profiles:   w.cloud,

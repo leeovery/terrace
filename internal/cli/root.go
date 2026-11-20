@@ -35,6 +35,9 @@ type Deps struct {
 	Lists Lists
 	// Getwd is the folder the command runs in.
 	Getwd func() (string, error)
+	// Home is the person's home folder, whose Claude Code settings may undo
+	// terrace's hook; empty where it isn't known.
+	Home string
 	// Now is the wall clock; its zone is the one times are given in.
 	Now func() time.Time
 	// Terminals are which of stdin and stdout are terminals.

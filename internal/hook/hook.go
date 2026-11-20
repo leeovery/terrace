@@ -107,12 +107,19 @@ const maxDepth = 8
 // looked up as a code, and refused as no run's where it isn't one.
 var approveAlone = regexp.MustCompile(`^terrace approve ([A-Za-z0-9]+)$`)
 
-// Read is what the hook makes of the command line line.
-func Read(line string) Verdict {
+// Place is where a command line runs: the folder it runs in and terrace's
+// root, each a physical path. A path the line names is resolved against
+// them; where either is unknown, a guarded file is told by its name alone.
+type Place struct {
+	Cwd, Root string
+}
+
+// Read is what the hook makes of the command line line, run at at.
+func Read(line string, at Place) Verdict {
 	if m := approveAlone.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 		return Verdict{Approve: seam.Code(m[1])}
 	}
-	var r reader
+	r := reader{at: at}
 	r.script(line, input{}, 0)
 	return Verdict{Refusals: r.refusals, Writes: r.writes}
 }
@@ -120,6 +127,7 @@ func Read(line string) Verdict {
 // reader gathers what a line's commands do that the hook refuses or asks
 // about.
 type reader struct {
+	at       Place
 	refusals []Refusal
 	writes   []string
 	// noted is each refusal and write noted, so each is noted once: a
@@ -287,11 +295,15 @@ func redirected(redirs []*syntax.Redirect, in input) input {
 			w := readWord(rd.Word)
 			in = input{kind: inputScript, script: w.lit, scriptOK: w.ok}
 		case syntax.RdrIn, syntax.RdrInOut:
-			in = input{kind: inputFile, substituted: readWord(rd.Word).subst}
+			if w := readWord(rd.Word); !readsStdin(w) {
+				in = input{kind: inputFile, substituted: w.subst}
+			}
 		case syntax.DplIn:
-			if readWord(rd.Word).text == "-" {
+			switch readWord(rd.Word).text {
+			case "0":
+			case "-":
 				in = input{kind: inputNone}
-			} else {
+			default:
 				in = input{kind: inputPipe}
 			}
 		case syntax.RdrOut, syntax.AppOut, syntax.DplOut, syntax.RdrClob, syntax.AppClob,

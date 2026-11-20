@@ -58,9 +58,11 @@ type hookInput struct {
 }
 
 // shellInput is what the hook reads of the input of a tool that runs a
-// shell command, Bash's or Monitor's.
+// shell command, Bash's or Monitor's: its command, or Monitor's
+// WebSocket, which runs none.
 type shellInput struct {
-	Command *string `json:"command"`
+	Command *string        `json:"command"`
+	WS      jsontext.Value `json:"ws"`
 }
 
 // hookOutput is the hook's decision, as Claude Code reads it.
@@ -95,10 +97,10 @@ func (c commands) decide(ctx context.Context, stdin io.Reader) *hookDecision {
 	switch {
 	case err != nil:
 		return deny("terrace's hook couldn't read the tool call Claude Code sent it, so it refuses it: " + err.Error())
-	case !claudecode.Hooked(in.ToolName):
+	case command == nil:
 		return nil
 	}
-	v := hook.Read(command)
+	v := hook.Read(*command, c.place(ctx, in.Cwd))
 	switch {
 	case len(v.Refusals) > 0:
 		return deny(refusals(v.Refusals))
@@ -111,27 +113,60 @@ func (c commands) decide(ctx context.Context, stdin io.Reader) *hookDecision {
 }
 
 // readHookInput reads the tool call on stdin, and its command line where
-// it's a tool the hook is matched on.
-func readHookInput(stdin io.Reader) (hookInput, string, error) {
+// it's a tool the hook is matched on that runs one: nil for another tool,
+// and for Monitor's WebSocket.
+func readHookInput(stdin io.Reader) (hookInput, *string, error) {
 	var in hookInput
 	b, err := io.ReadAll(stdin)
 	if err != nil {
-		return in, "", err
+		return in, nil, err
 	}
 	if err := json.Unmarshal(b, &in); err != nil {
-		return in, "", err
+		return in, nil, err
 	}
 	if !claudecode.Hooked(in.ToolName) {
-		return in, "", nil
+		return in, nil, nil
 	}
 	var shell shellInput
 	if err := json.Unmarshal(in.ToolInput, &shell); err != nil {
-		return in, "", err
+		return in, nil, err
 	}
-	if shell.Command == nil {
-		return in, "", errors.New("its tool_input holds no command")
+	switch {
+	case shell.Command != nil:
+		return in, shell.Command, nil
+	case in.ToolName == "Monitor" && len(shell.WS) > 0:
+		return in, nil, nil
 	}
-	return in, *shell.Command, nil
+	return in, nil, errors.New("its tool_input holds no command")
+}
+
+// place is where the command runs, from the folder cwd, or the command's
+// own where Claude Code names none, and its repo's root: nothing where
+// either can't be found, which leaves the hook telling a guarded file by
+// its name alone.
+func (c commands) place(ctx context.Context, cwd string) hook.Place {
+	cwd, err := c.cwd(cwd)
+	if err != nil {
+		return hook.Place{}
+	}
+	r, err := c.deps.Records.Locate(ctx, cwd)
+	if err != nil {
+		return hook.Place{}
+	}
+	return hook.Place{Cwd: r.Cwd, Root: r.Root}
+}
+
+// cwd is the folder Claude Code names, or the command's own where it
+// names none.
+func (c commands) cwd(named string) (string, error) {
+	if named != "" {
+		return named, nil
+	}
+	wd, err := c.deps.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("read the current folder: %w", err)
+	}
+	return wd, nil
 }
 
 // askApproval is the hook's decision on `terrace approve <code>` alone:
@@ -158,12 +193,9 @@ func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code)
 // runState is the run code names, as it stands, in the repo of the folder
 // cwd, or the folder the command runs in where Claude Code names none.
 func (c commands) runState(ctx context.Context, cwd string, code seam.Code) (record.RunState, error) {
-	if cwd == "" {
-		wd, err := c.deps.Getwd()
-		if err != nil {
-			return record.RunState{}, fmt.Errorf("read the current folder: %w", err)
-		}
-		cwd = wd
+	cwd, err := c.cwd(cwd)
+	if err != nil {
+		return record.RunState{}, err
 	}
 	r, err := c.deps.Records.Open(ctx, cwd)
 	if err != nil {

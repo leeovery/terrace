@@ -23,7 +23,7 @@ func merged(doc []byte, missing []Item) ([]byte, error) {
 			}
 			asks = append(asks, v)
 		case KindHook:
-			v, err := json.Marshal(hookGroup{Matcher: HookMatcher, Hooks: []hookCommand{{Type: "command", Command: it.Value}}})
+			v, err := json.Marshal(hookGroup{Matcher: HookMatcher, Hooks: []hookCommand{{Type: "command", Command: it.Value, OnFailure: hookOnFailure}}})
 			if err != nil {
 				return nil, err
 			}

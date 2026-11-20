@@ -33,12 +33,15 @@ func (c commands) setupCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			changes, err := claudecode.Setup{Root: r.Root, Skill: guide.Skill()}.Changes()
+			changes, err := claudecode.Setup{Root: r.Root, Home: c.deps.Home, Skill: guide.Skill()}.Changes()
 			if err != nil {
 				return within(r, err)
 			}
 			w := cmd.OutOrStdout()
 			if err := apartFromGitTop(w, r); err != nil {
+				return err
+			}
+			if err := undoneApart(w, changes.Undone); err != nil {
 				return err
 			}
 			if changes.None() {
@@ -68,6 +71,17 @@ func apartFromGitTop(w io.Writer, r runs.Repo) error {
 	_, err := fmt.Fprintf(w, "terrace's root, %s, isn't the top of its git work tree, %s: a Claude Code session started at %s won't read the settings setup writes here, so start Claude Code at %s\n",
 		r.Root, r.GitTop, r.GitTop, r.Root)
 	return err
+}
+
+// undoneApart says what of undone undoes the hook, which setup can't
+// change.
+func undoneApart(w io.Writer, undone []claudecode.UndoneError) error {
+	for _, u := range undone {
+		if _, err := fmt.Fprintf(w, "%s %s, which terrace setup can't change: remove it\n", u.Path, undoing(u)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // setupAsked shows the person what setup adds, and writes it once they
@@ -141,11 +155,15 @@ func notSetUp(e *claudecode.NotSetUpError) string {
 }
 
 func undone(e *claudecode.UndoneError) string {
-	what := "sets disableAllHooks, which turns off every hook, terrace's included"
-	if e.By == claudecode.UndoingTimeout {
-		what = fmt.Sprintf("gives terrace's hook a timeout at %s, past which Claude Code runs the command unchecked", e.At)
+	return fmt.Sprintf("%s %s, so approve with no terminal is refused: remove it", e.Path, undoing(*e))
+}
+
+// undoing is what u's setting does to the hook.
+func undoing(u claudecode.UndoneError) string {
+	if u.By == claudecode.UndoingTimeout {
+		return fmt.Sprintf("gives terrace's hook a timeout at %s, past which Claude Code runs the command unchecked", u.At)
 	}
-	return fmt.Sprintf("%s %s, so approve with no terminal is refused: remove it", e.Path, what)
+	return "sets disableAllHooks, which turns off every hook, terrace's included"
 }
 
 func changedMeanwhile(e *claudecode.ChangedError) string {

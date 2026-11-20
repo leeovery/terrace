@@ -70,6 +70,7 @@ func run(ctx context.Context, p process) int {
 		Process:    a,
 		Lists:      a,
 		Getwd:      os.Getwd,
+		Home:       p.app.Getenv("HOME"),
 		Now:        time.Now,
 		Terminals:  p.terminals,
 		Profiles:   a,
