@@ -20,7 +20,7 @@ func executeOn(ctx context.Context, t *testing.T, root *cobra.Command, args ...s
 	var out, errOut bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&errOut)
-	code = cli.Execute(ctx, root, args, cli.ShowError(&errOut))
+	code = cli.Execute(ctx, root, args, cli.ShowError(&errOut, nil))
 	return code, out.String(), errOut.String()
 }
 
