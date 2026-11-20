@@ -27,7 +27,7 @@ type stream struct {
 	tofu      *tofuLines
 	// err is the first error writing an event gave, and stopped whether the
 	// record stopped taking them: an event recorded whose aftermath failed
-	// doesn't stop them.
+	// doesn't stop them, nor does a write its context's end gave up on.
 	err     error
 	stopped bool
 }
@@ -86,13 +86,15 @@ func (s *stream) progress(ctx context.Context) {
 }
 
 // write records ev, keeping the first error: the run's output is never held
-// up for the record.
+// up for the record. A write ctx's end gave up on, as the record was busy,
+// is dropped, its line kept by the run's log alone, and keeps no error: a
+// later write may find the record free.
 func (s *stream) write(ctx context.Context, ev seam.Event) {
 	if s.stopped {
 		return
 	}
 	_, err := s.run.Write(ctx, ev)
-	if err == nil {
+	if err == nil || ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return
 	}
 	if s.err == nil {

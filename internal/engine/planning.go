@@ -98,7 +98,9 @@ func (l *life) planRound(ctx, lines context.Context, r *round) (seam.State, erro
 
 // readPlans reads the facts of each unit's saved plan, and keeps its JSON,
 // masked, in the record (7.5.2). The facts are held, never read back from
-// the masked copy, which reads both sides of a change hidden on both alike.
+// the masked copy, which reads both sides of a change hidden on both alike,
+// and the plan's count of changes with them, which a unit the run never
+// reaches carries.
 // The plan's own JSON holds secrets in plain text, so it goes once read,
 // but for a destroy's, which its destroy refuses a unit without (decision
 // 49).
@@ -120,7 +122,7 @@ func (l *life) readPlans(r *round, o terragrunt.Outcome) error {
 		if err := l.run.SavePlanJSON(r.n, u.Path, f.Masked); err != nil {
 			return err
 		}
-		r.facts[u.Path] = f
+		r.facts[u.Path], l.plannedChanges[u.Path] = f, len(f.Changes)
 		if l.st.Verb != config.VerbDestroy {
 			l.keep(os.Remove(saved.JSON))
 		}
@@ -238,7 +240,7 @@ func (l *life) writePlanned(ctx context.Context, r *round, res terragrunt.Result
 	if !ok {
 		return fmt.Errorf("%s: %w", res.Unit, errNoSavedPlan)
 	}
-	l.changed, l.plannedChanges[res.Unit] = l.changed || f.HasChanges(), len(f.Changes)
+	l.changed = l.changed || f.HasChanges()
 	ev := seam.UnitPlanned{Unit: res.Unit, Round: r.n, Changes: f.Changes, Duration: duration(res)}
 	if w, ok := r.waits[res.Unit]; ok {
 		ev.Wait = &w

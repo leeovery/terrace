@@ -834,9 +834,10 @@ func TestFakeHeldRunEndsSignalledAsItsContextEnds(t *testing.T) {
 	}
 }
 
-// A held run streams what it's scripted to say as its context ends, each
-// a line of its log, then winds down for as long as it's scripted to, and
-// ends signalled, as the real one waits before passing an interrupt on.
+// A held run winds down for as long as it's scripted to once its context
+// ends, as the real one waits before passing an interrupt on, then streams
+// what it's scripted to say as it's interrupted, each a line of its log,
+// and ends signalled.
 func TestFakeHeldRunWindsDownOnceItsContextEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := terragrunttest.New()
@@ -865,8 +866,8 @@ func TestFakeHeldRunWindsDownOnceItsContextEnds(t *testing.T) {
 		if took := time.Since(stopped); took != 15*time.Second || !got.Signalled || !errors.Is(err, context.Canceled) {
 			t.Errorf("Apply(held, cancelled) = signalled %t, %v, after %v, want signalled, context.Canceled, after its wind-down of 15s", got.Signalled, err, took)
 		}
-		if !reflect.DeepEqual(heard, []terragrunt.Event{said}) || heardAt != 0 {
-			t.Errorf("Apply(held, cancelled) streamed %+v, %v after the interrupt, want %+v as it landed", heard, heardAt, said)
+		if !reflect.DeepEqual(heard, []terragrunt.Event{said}) || heardAt != 15*time.Second {
+			t.Errorf("Apply(held, cancelled) streamed %+v, %v after the interrupt, want %+v once wound down, 15s after", heard, heardAt, said)
 		}
 		if logged, err := os.ReadFile(log.Name()); err != nil || string(logged) != said.Text+"\n" {
 			t.Errorf("the log holds %q, %v, want %q", logged, err, said.Text+"\n")

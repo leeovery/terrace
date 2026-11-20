@@ -42,8 +42,9 @@ type Run struct {
 	// WindDown is how long a held run takes to exit once its context ends,
 	// as Terragrunt waits before it passes an interrupt on to OpenTofu.
 	WindDown time.Duration
-	// Interrupted are streamed as Events are, as a held run's context ends,
-	// before it winds down: what OpenTofu says as the interrupt reaches it.
+	// Interrupted are streamed as Events are once a held run whose context
+	// has ended has wound down: what OpenTofu says as Terragrunt passes the
+	// interrupt on.
 	Interrupted []terragrunt.Event
 	// Results are the units' results the run reports, of any status, as
 	// unknown or cancelled for an interrupted run's, their Diagnostic,
@@ -460,10 +461,10 @@ func (r Run) within(units []terragrunt.Unit) error {
 
 // run hands in's OnStart r's ids, streams r's events into in, holds where
 // r says, and ends as r does, or signalled where ctx has ended once its
-// events are streamed or it's held, streaming what it says as it's
-// interrupted and winding down first as r says, with ctx's error beside
-// r's, as of a log read short. Its results are command's, the units
-// Exclude leaves out of it reported excluded.
+// events are streamed or it's held, winding down first as r says, then
+// streaming what it says as it's interrupted, with ctx's error beside r's,
+// as of a log read short. Its results are command's, the units Exclude
+// leaves out of it reported excluded.
 func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, r Run) (terragrunt.Outcome, error) {
 	if in.OnStart != nil {
 		in.OnStart(r.Started)
@@ -473,8 +474,8 @@ func (f *Fake) run(ctx context.Context, in terragrunt.RunInput, command string, 
 		select {
 		case <-r.Hold:
 		case <-ctx.Done():
-			stream(in, r.Interrupted)
 			time.Sleep(r.WindDown)
+			stream(in, r.Interrupted)
 		}
 	}
 	signalled := ctx.Err() != nil
