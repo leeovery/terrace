@@ -189,6 +189,51 @@ func TestTheInterruptTheRunSendsItsToolsIsRecorded(t *testing.T) {
 	}
 }
 
+// 4.8.9, decision 52: a record of an earlier Terragrunt's interrupt, left
+// where it couldn't be cleared as that one exited, is cleared before the
+// next starts, which a cancel once the run's process has gone could then
+// never interrupt; where it still can't be cleared, Terragrunt never
+// starts.
+func TestAnEarlierInterruptsRecordIsClearedBeforeTerragruntStarts(t *testing.T) {
+	tests := []struct {
+		name string
+		// left leaves the earlier record at path.
+		left   func(t *testing.T, path string)
+		starts bool
+	}{
+		{"cleared", func(t *testing.T, path string) {
+			t.Helper()
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"not to be cleared", func(t *testing.T, path string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Join(path, "held"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+				tt.left(t, filepath.Join(w.run.Dir(), "interrupted"))
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: unchangedPlan(t)}, Results: succeeded(database)})
+				var recorded bool
+				w.engine.Terragrunt = toolsRead{Fake: w.tg, run: w.run, interrupted: &recorded}
+
+				err := <-w.start()
+
+				if started := len(w.tg.Calls()) > 0; started != tt.starts || recorded || (err == nil) != tt.starts {
+					t.Errorf("Run() = %v, Terragrunt started %v, the earlier interrupt on record as it ran %v; want started %v, never on record",
+						err, started, recorded, tt.starts)
+				}
+			})
+		})
+	}
+}
+
 // toolsRead is Terragrunt whose plan, once it returns, reads whether the
 // record holds the interrupt of the run's tools, before the run's process
 // clears it.

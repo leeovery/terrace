@@ -404,7 +404,8 @@ var errOwnInterrupt = errors.New("interrupted by the run")
 // terragrunt runs c through do, its events written to the run on lines, and
 // its output to the run's raw log, opened for it alone, its process group
 // recorded on the run while it runs. Where a cancel has landed, or the run
-// has ended, by the time it's to start, it starts nothing. A cancel
+// has ended, by the time it's to start, it starts nothing; nor where what
+// an earlier Terragrunt left on record can't be cleared. A cancel
 // landing ends do's context, which has the runner interrupt Terragrunt
 // alone, the interrupt recorded first so nothing sends a second, and wait
 // for it to exit and report (decision 52), as does a
@@ -419,6 +420,9 @@ func (l *life) terragrunt(ctx, lines context.Context, c call, do func(context.Co
 	}
 	if endOf(st) != "" {
 		return ran{tofu: newTofuLines(), cancelled: true}, nil
+	}
+	if err := l.run.ToolsStarting(); err != nil {
+		return ran{}, err
 	}
 	log, err := l.run.LogFile()
 	if err != nil {

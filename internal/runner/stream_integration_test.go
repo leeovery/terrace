@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -252,6 +253,92 @@ func TestStreamInterruptsARunWhileOnStartHoldsItsIDs(t *testing.T) {
 			t.Errorf("Stream(%s) = %v, want it interrupted and context.Canceled", cmd, err)
 		}
 	})
+}
+
+// interrupting runs cmd streamed, both its streams as one to w, calling
+// onInterrupt as Output's OnInterrupt is called.
+type interrupting func(ctx context.Context, cmd runner.Command, w io.Writer, onInterrupt func()) (runner.Ending, error)
+
+// Decision 52: as a run's context ends, its OnInterrupt is called once,
+// before the interrupt is sent, streamed through a pipe or a file alike:
+// the child, hearing it, finds what the call wrote already there. A run
+// that ends by itself never calls it.
+func TestStreamCallsOnInterruptBeforeTheChildHearsIt(t *testing.T) {
+	ways := []struct {
+		name string
+		// ready is the way, made ready for its test.
+		ready func(t *testing.T) interrupting
+	}{
+		{"through a pipe", func(t *testing.T) interrupting {
+			t.Helper()
+			return func(ctx context.Context, cmd runner.Command, w io.Writer, onInterrupt func()) (runner.Ending, error) {
+				return runner.Exec{}.Stream(ctx, cmd, runner.Output{Stdout: w, Stderr: w, OnInterrupt: onInterrupt})
+			}
+		}},
+		{"through a file", func(t *testing.T) interrupting {
+			t.Helper()
+			log := openLog(t, filepath.Join(t.TempDir(), "log"))
+			return func(ctx context.Context, cmd runner.Command, w io.Writer, onInterrupt func()) (runner.Ending, error) {
+				return runner.Exec{}.StreamFile(ctx, cmd, runner.FileOutput{File: log, Out: w, OnInterrupt: onInterrupt})
+			}
+		}},
+	}
+	for _, way := range ways {
+		for _, cancelled := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, cancelled %v", way.name, cancelled), func(t *testing.T) {
+				stream := way.ready(t)
+				mark := filepath.Join(t.TempDir(), "mark")
+				then := map[bool]string{true: "wait", false: "exit"}[cancelled]
+				cmd := runner.Command{Name: "sh", Args: []string{"-c",
+					`trap 'if [ -e "$1" ]; then echo marked; else echo unmarked; fi; exit 0' INT; echo ready; [ "$2" = wait ] || exit 0; while :; do sleep 0.1; done`,
+					"sh", mark, then}}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				r, w := io.Pipe()
+				lines := make(chan string, 8)
+				go func() {
+					defer close(lines)
+					scanner := bufio.NewScanner(r)
+					for scanner.Scan() {
+						lines <- scanner.Text()
+					}
+				}()
+				var calls atomic.Int32
+				onInterrupt := func() {
+					calls.Add(1)
+					if err := os.WriteFile(mark, nil, 0o600); err != nil {
+						t.Error(err)
+					}
+				}
+				var (
+					ending runner.Ending
+					err    error
+					done   = make(chan struct{})
+				)
+				go func() {
+					defer close(done)
+					ending, err = stream(ctx, cmd, w, onInterrupt)
+					_ = w.Close()
+				}()
+
+				waitForLine(t, lines, "ready")
+				if cancelled {
+					cancel()
+				}
+				<-done
+
+				var said []string
+				for line := range lines {
+					said = append(said, line)
+				}
+				want := map[bool][]string{true: {"marked"}}[cancelled]
+				if wantCalls := map[bool]int32{true: 1}[cancelled]; calls.Load() != wantCalls || !slices.Equal(said, want) || ending.Signalled() != cancelled {
+					t.Errorf("Stream(%s) = %v, %v, calling OnInterrupt %d times, the child saying %q; want OnInterrupt called %d times, the child saying %q",
+						cmd, ending, err, calls.Load(), said, wantCalls, want)
+				}
+			})
+		}
+	}
 }
 
 // The file a run streams through keeps what the child wrote, both its

@@ -240,6 +240,30 @@ func TestAnInterruptTheRunsProcessSentIsNeverSentAgain(t *testing.T) {
 	}
 }
 
+// A record of an earlier tools' interrupt that ToolsExited failed to clear
+// is cleared as the next tools start, so a cancel once the run's process
+// has gone can still send them theirs.
+func TestAnEarlierInterruptIsClearedAsTheNextToolsStart(t *testing.T) {
+	tool := terragrunt(t, writes)
+	run, lease := applying(t, openStore(t, newClock()))
+	if err := run.ToolsInterrupted(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run.ToolsStarting(); err != nil {
+		t.Fatalf("ToolsStarting() error = %v", err)
+	}
+
+	startTools(t, run, tool)
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var send sender
+	if sent, err := run.InterruptOrphaned(t.Context(), send.send); !sent || err != nil || !slices.Equal(send.pids, []int{tool.Process.Pid}) {
+		t.Errorf("InterruptOrphaned() of the next tools = %t, %v, sending to %v, want it sent to %d", sent, err, send.pids, tool.Process.Pid)
+	}
+}
+
 // An interrupt that fails to send is the state's error, and on record as
 // never sent, so a later try sends it.
 func TestAnInterruptThatFailsIsTriedAgain(t *testing.T) {
