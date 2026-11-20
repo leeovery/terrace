@@ -149,6 +149,20 @@ func TestDemoIdentityOfSignedOutCredentials(t *testing.T) {
 	}
 }
 
+// A world whose AWS config has no default profile holds no credentials of
+// the environment's own, as the SDK's chain finds none.
+func TestDemoEnvironmentWithNoDefaultProfileHoldsNoCredentials(t *testing.T) {
+	d := newDemo(t, "")
+	writeFile(t, filepath.Join(d.cfg.Home, ".aws", "config"), "[profile acme-prod]\nsso_session = acme\nsso_account_id = 111122223333\n")
+
+	_, err := d.Identity(t.Context(), cloud.EnvironmentCredentials())
+
+	out, ok := errors.AsType[*cloud.SignedOutError](err)
+	if !ok || !errors.Is(err, cloud.ErrNoneInEnvironment) || !errors.Is(err, cloud.ErrNoCredentials) || out.Login != "" {
+		t.Errorf("Identity(environment) error = %+v, want %v with no login command", err, cloud.ErrNoneInEnvironment)
+	}
+}
+
 func TestDemoFingerprintsDifferByProfile(t *testing.T) {
 	d := newDemo(t, "")
 

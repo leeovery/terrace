@@ -38,18 +38,6 @@ func defaultTier() Tier {
 	return Tier{Name: DefaultTier, Apply: LevelHuman, Destroy: LevelHuman, PlanExpiry: DefaultPlanExpiry}
 }
 
-// Default is the tier of units no tier matches.
-func (c *Config) Default() Tier { return c.defaultTier.clone() }
-
-// Tiers are the tiers in file order, the order a unit's match is tried in.
-func (c *Config) Tiers() []Tier {
-	tiers := make([]Tier, len(c.tiers))
-	for i, t := range c.tiers {
-		tiers[i] = t.clone()
-	}
-	return tiers
-}
-
 // Guard is the account guard, nil where there's none.
 func (c *Config) Guard() *account.Guard {
 	if c.guard == nil {
@@ -78,11 +66,6 @@ func (c *Config) LongestPlanExpiry() time.Duration {
 		longest = max(longest, t.PlanExpiry)
 	}
 	return longest
-}
-
-// TierFor is the tier of u: the first whose match it fits, else the default.
-func (c *Config) TierFor(u unit.Path) Tier {
-	return c.tier(c.tierIndex(u)).clone()
 }
 
 // tierIndex is the place of u's tier in file order, the default's coming

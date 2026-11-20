@@ -157,16 +157,11 @@ func decodeSeconds(dec *jsontext.Decoder, d *time.Duration) error {
 	return nil
 }
 
-// MarshalEntry is e as one line of a run's events file, without its newline:
-// an object of its type, its time and its payload. It refuses an entry
-// UnmarshalEntry couldn't read back.
-func MarshalEntry(e Entry) ([]byte, error) {
-	b, _, err := EncodeEntry(e)
-	return b, err
-}
-
-// EncodeEntry is MarshalEntry's line for e, and the entry UnmarshalEntry
-// reads back from it: its times in UTC, with no monotonic reading.
+// EncodeEntry is e as one line of a run's events file, without its
+// newline: an object of its type, its time and its payload. With it comes
+// the entry UnmarshalEntry reads back from the line: its times in UTC,
+// with no monotonic reading. It refuses an entry UnmarshalEntry couldn't
+// read back.
 func EncodeEntry(e Entry) ([]byte, Entry, error) {
 	if e.Event == nil {
 		return nil, Entry{}, errors.New("encode entry: no event")

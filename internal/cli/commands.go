@@ -70,7 +70,7 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&flags.WithDeps, "with-deps", false, "take the units the target depends on too")
 	cmd.Flags().BoolVar(&flags.Local, "local", false, "take modules from the local checkouts terrace.hcl maps")
-	cmd.Flags().BoolVar(&flags.Affected, "affected", false, "take only the units changed between main and this branch")
+	cmd.Flags().BoolVar(&flags.Affected, "affected", false, "take only the units changed between the default branch and this branch")
 	out.bind(cmd)
 	return cmd
 }

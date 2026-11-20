@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/git"
+	"github.com/leeovery/terrace/internal/git/gittest"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/runner/runnertest"
@@ -26,19 +28,16 @@ const (
 	findArgs     = "terragrunt find --no-filters-file --non-interactive --no-color --json --dependencies --dag"
 )
 
-// gitRepo is what git says of a repo: its work trees and the other repos
-// its index records, by their paths from the top of its main work tree,
-// and its default branch.
+// gitRepo is what git says of a repo: its work trees, the other repos its
+// index records, and the folders it doesn't track or ignores, by their
+// paths from the top of its main work tree.
 type gitRepo struct {
 	top string
 	// typed is the top as git spells the checkouts it gives, as they were
 	// typed; empty, top.
-	typed                   string
-	trees, links, untracked []string
-	err                     error
-	// branch is the default branch; empty, main, git's last answer.
-	branch    string
-	branchErr error
+	typed                            string
+	trees, links, untracked, ignored []string
+	err                              error
 }
 
 func (c gitRepo) WorkTrees(_ context.Context, dir string) ([]string, error) {
@@ -62,11 +61,11 @@ func (c gitRepo) UntrackedFolders(_ context.Context, dir string) ([]string, erro
 	return c.absolute(c.untracked), nil
 }
 
-func (c gitRepo) DefaultBranch(_ context.Context, dir string) (string, error) {
+func (c gitRepo) IgnoredFolders(_ context.Context, dir string) ([]string, error) {
 	if dir != c.top {
-		return "", fmt.Errorf("default branch asked of %s, not the top %s", dir, c.top)
+		return nil, fmt.Errorf("ignored folders asked of %s, not the top %s", dir, c.top)
 	}
-	return cmp.Or(c.branch, "main"), c.branchErr
+	return c.absolute(c.ignored), nil
 }
 
 func (c gitRepo) absolute(rel []string) []string {
@@ -87,13 +86,15 @@ type discovery struct {
 	// generate is the folder, from the root, stacks generate in: the
 	// target's where it's empty, the root's under --with-deps.
 	generate string
-	// filters are find's --filter arguments, as one string.
+	// filters are find's arguments after its own, as one string: under
+	// --affected, --filter-affected and the filters that leave folders
+	// out, which the find of its units under the target takes too.
 	filters string
 	out     []byte
 	stderr  []byte
 	findErr error
-	// there is what the find of out's units in the root lists, under
-	// --affected; nil lists each, by its path from the root, with no
+	// there is what the find of the units of out under the target lists,
+	// under --affected; nil lists each, by its path from the top, with no
 	// dependencies, but those removed.
 	there []byte
 	// removed are the units of out, from the root, the work tree no longer
@@ -101,16 +102,13 @@ type discovery struct {
 	removed []string
 	// trees and links are the repo's other work trees and the other repos
 	// its index records, from the top; untracked the folders git lists
-	// untracked or ignored, and repos those of them holding a .git. Each
-	// is made, but where gone names it.
-	trees, links, untracked, repos, gone []string
+	// untracked, and repos those of them holding a .git; ignored those git
+	// lists ignored. Each is made, but where gone names it.
+	trees, links, untracked, repos, ignored, gone []string
 	// typed spells the top as git spells the checkouts it gives; nil, as
 	// the disk holds it.
 	typed  func(top string) string
 	gitErr error
-	// branch is the repo's default branch as git names it; empty, main.
-	branch    string
-	branchErr error
 	// configs are the folders below the root holding a ConfigFile.
 	configs []string
 	// absent leaves the target's folder unmade.
@@ -132,13 +130,13 @@ func (d discovery) discover(t *testing.T) (terragrunt.Discovery, *runnertest.Fak
 // target.
 func (d discovery) client(t *testing.T) (terragrunt.Client, *runnertest.Fake, terragrunt.DiscoverInput) {
 	t.Helper()
-	top := physicalTempDir(t)
+	top := gittest.TempDir(t)
 	root := filepath.Join(top, d.below)
 	for _, dir := range d.configs {
 		writeEmpty(t, filepath.Join(root, filepath.FromSlash(dir), repo.ConfigFile))
 	}
 	untracked := slices.Concat(d.untracked, d.repos)
-	for _, dir := range slices.Concat(d.trees, d.links, untracked) {
+	for _, dir := range slices.Concat(d.trees, d.links, untracked, d.ignored) {
 		if !slices.Contains(d.gone, dir) {
 			mkdir(t, filepath.Join(top, filepath.FromSlash(dir)))
 		}
@@ -165,21 +163,23 @@ func (d discovery) client(t *testing.T) (terragrunt.Client, *runnertest.Fake, te
 	fake := runnertest.New()
 	fake.Seed(filepath.Join(root, filepath.FromSlash(generate)), generateArgs, runner.Result{}, nil)
 	fake.Seed(top, strings.TrimSpace(findArgs+" "+d.filters), runner.Result{Stdout: d.out, Stderr: d.stderr}, d.findErr)
-	if listed := listed(d.out, d.below); d.flags.Affected && len(listed) > 0 {
+	if changed := listedUnder(d.out, d.below, d.target); d.flags.Affected && len(changed) > 0 {
 		there := d.there
 		if there == nil {
-			there = findOf(t, slices.DeleteFunc(slices.Clone(listed), func(u string) bool { return slices.Contains(d.removed, u) }))
+			there = findOf(t, d.below, slices.DeleteFunc(slices.Clone(changed), func(u string) bool { return slices.Contains(d.removed, u) }))
 		}
-		fake.Seed(root, findArgs+filtersOf(listed), runner.Result{Stdout: there}, nil)
+		exclusions := strings.TrimPrefix(d.filters, "--filter-affected")
+		fake.Seed(top, findArgs+filtersOf(changed, d.below, d.flags)+exclusions, runner.Result{Stdout: there}, nil)
 	}
-	g := gitRepo{top: top, typed: typed, trees: d.trees, links: d.links, untracked: untracked, err: d.gitErr, branch: d.branch, branchErr: d.branchErr}
+	g := gitRepo{top: top, typed: typed, trees: d.trees, links: d.links, untracked: untracked, ignored: d.ignored, err: d.gitErr}
 	in := terragrunt.DiscoverInput{Repo: repo.Repo{Root: root, GitTop: top}, Target: mustPath(t, d.target), Flags: d.flags}
 	return terragrunt.Client{Runner: fake, Git: g, Environ: []string{"PATH=/bin", "AWS_PROFILE=acme-shared"}}, fake, in
 }
 
-// listed are the units find's out lists inside the root, below the top
-// where below names it, by their paths from the root, each once.
-func listed(out []byte, below string) []string {
+// listedUnder are the units find's out lists at or below target, in the
+// root below the top where below names it, by their paths from the root,
+// each once.
+func listedUnder(out []byte, below, target string) []string {
 	var entries []struct {
 		Type string `json:"type"`
 		Path string `json:"path"`
@@ -190,50 +190,46 @@ func listed(out []byte, below string) []string {
 	var units []string
 	for _, e := range entries {
 		rel, err := filepath.Rel(filepath.FromSlash(below), filepath.FromSlash(e.Path))
-		if e.Type == "unit" && err == nil && filepath.IsLocal(rel) && !slices.Contains(units, filepath.ToSlash(rel)) {
-			units = append(units, filepath.ToSlash(rel))
+		u := filepath.ToSlash(rel)
+		under := target == "." || u == target || strings.HasPrefix(u, target+"/")
+		if e.Type == "unit" && err == nil && filepath.IsLocal(rel) && under && !slices.Contains(units, u) {
+			units = append(units, u)
 		}
 	}
 	return units
 }
 
 // filtersOf are the --filter arguments, each after a space, that name
-// units, by their paths from the root.
-func filtersOf(units []string) string {
+// units, by their paths from the root, from the top, the root below it
+// where below names it, each with its dependencies where flags take them.
+func filtersOf(units []string, below string, flags terragrunt.Flags) string {
 	var args string
 	for _, u := range units {
-		f := "./" + u
-		if u == "." {
+		f := "./" + path.Join(below, u)
+		if f == "./." {
 			f = "."
+		}
+		if flags.WithDeps {
+			f = "{" + f + "}..."
 		}
 		args += " --filter " + f
 	}
 	return args
 }
 
-// findOf is find's JSON listing units, by their paths from the folder it
-// ran in.
-func findOf(t *testing.T, units []string) []byte {
+// findOf is find's JSON listing units, by their paths from the root, as a
+// find at the top lists them, the root below it where below names it.
+func findOf(t *testing.T, below string, units []string) []byte {
 	t.Helper()
 	entries := []map[string]string{}
 	for _, u := range units {
-		entries = append(entries, map[string]string{"type": "unit", "path": u})
+		entries = append(entries, map[string]string{"type": "unit", "path": path.Join(below, u)})
 	}
 	b, err := json.Marshal(entries)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return b
-}
-
-// writeEmpty writes an empty file at path, and the folders it's in.
-func physicalTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 func mkdir(t *testing.T, dir string) {
@@ -243,6 +239,7 @@ func mkdir(t *testing.T, dir string) {
 	}
 }
 
+// writeEmpty writes an empty file at path, and the folders it's in.
 func writeEmpty(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -322,16 +319,15 @@ func TestDiscoverReadsTheEstatesFind(t *testing.T) {
 
 // One find, at the top of the root's git work tree, takes the target's
 // units as the flags narrow or widen them (spec 3.2.1, 3.2.3), once the
-// stacks it can reach are generated; under --affected, a second, in the
-// root, finds which of them the work tree holds.
+// stacks it can reach are generated; under --affected, Terragrunt's own
+// find of the changed units, then a second of those under the target,
+// with their dependencies under --with-deps, finds which of them the work
+// tree holds.
 func TestDiscoverAsksTerragruntForTheFlagsUnits(t *testing.T) {
 	const (
-		target   = "--filter ./acme-prod/production --filter ./acme-prod/production/**"
-		deps     = "--filter {./acme-prod/production}... --filter {./acme-prod/production/**}..."
-		affected = "--filter ./acme-prod/production | [main...HEAD] --filter ./acme-prod/production/** | [main...HEAD]"
-		both     = "--filter ./acme-prod/production | [main...HEAD]... --filter ./acme-prod/production/** | [main...HEAD]..."
-		below    = "--filter ./live/acme-prod/production --filter ./live/acme-prod/production/**"
-		listed   = " --filter ./acme-prod/production/a"
+		target = "--filter ./acme-prod/production --filter ./acme-prod/production/**"
+		deps   = "--filter {./acme-prod/production}... --filter {./acme-prod/production/**}..."
+		below  = "--filter ./live/acme-prod/production --filter ./live/acme-prod/production/**"
 	)
 	tests := []struct {
 		name     string
@@ -340,16 +336,23 @@ func TestDiscoverAsksTerragruntForTheFlagsUnits(t *testing.T) {
 		flags    terragrunt.Flags
 		filters  string
 		generate string
+		// there are the --filter arguments of the second find, under
+		// --affected.
+		there string
 	}{
-		{"takes the target's units", "acme-prod/production", "", terragrunt.Flags{}, target, "acme-prod/production"},
-		{"takes every unit of the root", ".", "", terragrunt.Flags{}, "", "."},
-		{"takes their dependencies too", "acme-prod/production", "", terragrunt.Flags{WithDeps: true}, deps, "."},
-		{"takes the root's units with their dependencies", ".", "", terragrunt.Flags{WithDeps: true}, "--filter {.}... --filter {./**}...", "."},
-		{"takes those changed from main", "acme-prod/production", "", terragrunt.Flags{Affected: true}, affected, "acme-prod/production"},
-		{"takes those changed with their dependencies", "acme-prod/production", "", terragrunt.Flags{WithDeps: true, Affected: true}, both, "."},
-		{"takes the root's changed units", ".", "", terragrunt.Flags{Affected: true}, "--filter [main...HEAD]", "."},
-		{"takes a root's units below the top", "acme-prod/production", "live", terragrunt.Flags{}, below, "live/acme-prod/production"},
-		{"takes a root below the top whole", ".", "live", terragrunt.Flags{}, "--filter ./live --filter ./live/**", "live"},
+		{"takes the target's units", "acme-prod/production", "", terragrunt.Flags{}, target, "acme-prod/production", ""},
+		{"takes every unit of the root", ".", "", terragrunt.Flags{}, "", ".", ""},
+		{"takes their dependencies too", "acme-prod/production", "", terragrunt.Flags{WithDeps: true}, deps, ".", ""},
+		{"takes the root's units with their dependencies", ".", "", terragrunt.Flags{WithDeps: true}, "--filter {.}... --filter {./**}...", ".", ""},
+		{"takes those changed", "acme-prod/production", "", terragrunt.Flags{Affected: true}, "--filter-affected", "acme-prod/production",
+			"--filter ./acme-prod/production/a"},
+		{"takes those changed with their dependencies", "acme-prod/production", "", terragrunt.Flags{WithDeps: true, Affected: true}, "--filter-affected", ".",
+			"--filter {./acme-prod/production/a}..."},
+		{"takes the root's changed units", ".", "", terragrunt.Flags{Affected: true}, "--filter-affected", ".", "--filter ./acme-prod/production/a"},
+		{"takes a root's changed units below the top", "acme-prod/production", "live", terragrunt.Flags{Affected: true}, "--filter-affected",
+			"live/acme-prod/production", "--filter ./live/acme-prod/production/a"},
+		{"takes a root's units below the top", "acme-prod/production", "live", terragrunt.Flags{}, below, "live/acme-prod/production", ""},
+		{"takes a root below the top whole", ".", "live", terragrunt.Flags{}, "--filter ./live --filter ./live/**", "live", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -363,7 +366,7 @@ func TestDiscoverAsksTerragruntForTheFlagsUnits(t *testing.T) {
 				top + ": " + strings.TrimSpace(findArgs+" "+tt.filters),
 			}
 			if tt.flags.Affected {
-				want = append(want, filepath.Join(top, tt.below)+": "+findArgs+listed)
+				want = append(want, top+": "+findArgs+" "+tt.there)
 			}
 			if got := ran(fake); err != nil || !slices.Equal(got, want) {
 				t.Errorf("Discover(%s, %+v) ran %q, %v, want %q", tt.target, tt.flags, got, err, want)
@@ -372,26 +375,48 @@ func TestDiscoverAsksTerragruntForTheFlagsUnits(t *testing.T) {
 	}
 }
 
-// --affected compares the current branch with the repo's default, which git
-// names, as Terragrunt's own --filter-affected does.
-func TestDiscoverTakesTheUnitsChangedSinceTheReposDefaultBranch(t *testing.T) {
-	tests := []struct {
-		name, branch, filters string
-	}{
-		{"since master", "master", "--filter ./acme-prod | [master...HEAD] --filter ./acme-prod/** | [master...HEAD]"},
-		{"since a branch with a slash", "release/v2", "--filter ./acme-prod | [release/v2...HEAD] --filter ./acme-prod/** | [release/v2...HEAD]"},
+// --affected is Terragrunt's own: its --filter-affected finds the units
+// changed since the default branch it names, beside no path filter, which
+// it would take the union of, and terrace keeps those at or below the
+// target by their paths, never one whose folder only begins alike.
+func TestDiscoverTakesTerragruntsAffectedUnitsUnderTheTarget(t *testing.T) {
+	d := discovery{
+		target: "acme-prod", flags: terragrunt.Flags{Affected: true}, filters: "--filter-affected",
+		out: []byte(`[{"type": "unit", "path": "acme-prod/a"}, {"type": "unit", "path": "acme-prod-old/b"},
+			{"type": "unit", "path": "acme-staging/c"}, {"type": "unit", "path": "acme-prod/d/e"}]`),
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := discovery{target: "acme-prod", flags: terragrunt.Flags{Affected: true}, branch: tt.branch, filters: tt.filters,
-				out: []byte(`[{"type": "unit", "path": "acme-prod/a"}]`)}
 
-			got, _, _, err := d.discover(t)
+	got, fake, top, err := d.discover(t)
 
-			if err != nil || len(got.Units) != 1 {
-				t.Errorf("Discover(acme-prod, --affected) since %s = %v, %v, want acme-prod/a", tt.branch, got, err)
-			}
-		})
+	if want := mustPaths(t, "acme-prod/a", "acme-prod/d/e"); err != nil || !slices.Equal(unitPaths(got.Units), want) {
+		t.Errorf("Discover(acme-prod, --affected) = %v, %v, want %v", unitPaths(got.Units), err, want)
+	}
+	want := []string{
+		filepath.Join(top, "acme-prod") + ": " + generateArgs,
+		top + ": " + findArgs + " --filter-affected",
+		top + ": " + findArgs + " --filter ./acme-prod/a --filter ./acme-prod/d/e",
+	}
+	if got := ran(fake); !slices.Equal(got, want) {
+		t.Errorf("Discover(acme-prod, --affected) ran %q, want %q", got, want)
+	}
+}
+
+// The folders discovery leaves out, within the target's reach, are left
+// out of both of --affected's finds.
+func TestDiscoverLeavesOutTheFoldersApartFromTheAffectedUnits(t *testing.T) {
+	d := discovery{
+		target: ".", flags: terragrunt.Flags{Affected: true}, trees: []string{".claude/worktrees/agent"},
+		filters: "--filter-affected --filter !./.claude/worktrees/agent --filter !./.claude/worktrees/agent/**",
+		out:     []byte(`[{"type": "unit", "path": "acme-prod/a"}]`),
+	}
+
+	got, fake, _, err := d.discover(t)
+
+	if want := mustPaths(t, "acme-prod/a"); err != nil || !slices.Equal(unitPaths(got.Units), want) {
+		t.Errorf("Discover(., --affected) = %v, %v, want %v", unitPaths(got.Units), err, want)
+	}
+	if n := len(fake.Ran()); n != 3 {
+		t.Errorf("Discover(., --affected) ran %q, want generate and two finds, each leaving the work tree out", ran(fake))
 	}
 }
 
@@ -399,74 +424,45 @@ func TestDiscoverTakesTheUnitsChangedSinceTheReposDefaultBranch(t *testing.T) {
 // as the person gives paths, though find runs from the top of the root's
 // work tree: the target, and a checkout within reach, outside the root
 // too. A root whose own path from that top no filter holds is named by
-// that path, whatever the target, and a default branch no filter holds
-// as the branch.
+// that path, whatever the target, under --affected too.
 func TestAnUnfilterableNameIsGivenFromTheRoot(t *testing.T) {
 	tests := []struct {
-		name   string
-		d      discovery
-		want   string
-		root   bool
-		branch bool
+		name string
+		d    discovery
+		want string
+		root bool
 	}{
-		{"the target", discovery{below: "infra", target: "a/b*"}, "a/b*", false, false},
-		{"a checkout under the root", discovery{below: "infra", target: ".", trees: []string{"infra/wt/fix[1]"}}, "wt/fix[1]", false, false},
+		{"the target", discovery{below: "infra", target: "a/b*"}, "a/b*", false},
+		{"a checkout under the root", discovery{below: "infra", target: ".", trees: []string{"infra/wt/fix[1]"}}, "wt/fix[1]", false},
 		{"a checkout outside the root, within reach", discovery{below: "infra", target: "acme-prod", flags: terragrunt.Flags{WithDeps: true},
-			trees: []string{"wt/fix[1]"}}, "../wt/fix[1]", false, false},
-		{"the root, its path holding filter syntax", discovery{below: "infra(1)", target: "."}, "infra(1)", true, false},
-		{"a target below a root whose path holds filter syntax", discovery{below: "infra (v2)", target: "acme-prod"}, "infra (v2)", true, false},
-		{"a target below a root whose name ends in a blank", discovery{below: "deploy/infra ", target: "acme-prod"}, "deploy/infra ", true, false},
-		{"the default branch", discovery{target: "acme-prod", flags: terragrunt.Flags{Affected: true}, branch: "main]"}, "main]", false, true},
+			trees: []string{"wt/fix[1]"}}, "../wt/fix[1]", false},
+		{"a folder git ignores under the root", discovery{below: "infra", target: ".", ignored: []string{"infra/out (copy)"}}, "out (copy)", false},
+		{"the root, its path holding filter syntax", discovery{below: "infra(1)", target: "."}, "infra(1)", true},
+		{"a target below a root whose path holds filter syntax", discovery{below: "infra (v2)", target: "acme-prod"}, "infra (v2)", true},
+		{"a target below a root whose name ends in a blank", discovery{below: "deploy/infra ", target: "acme-prod"}, "deploy/infra ", true},
+		{"an affected target below a root whose path holds filter syntax", discovery{below: "infra(1)", target: "acme-prod",
+			flags: terragrunt.Flags{Affected: true}}, "infra(1)", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, _, err := tt.d.discover(t)
 
-			if e, ok := errors.AsType[*terragrunt.UnfilterableError](err); !ok || e.Name != tt.want || e.Root != tt.root || e.Branch != tt.branch {
-				t.Errorf("Discover() error = %#v, want an *UnfilterableError naming %q, the root %t, a branch %t", err, tt.want, tt.root, tt.branch)
+			if e, ok := errors.AsType[*terragrunt.UnfilterableError](err); !ok || e.Name != tt.want || e.Root != tt.root {
+				t.Errorf("Discover() error = %#v, want an *UnfilterableError naming %q, the root %t", err, tt.want, tt.root)
 			}
 		})
 	}
 }
 
-// A default branch no filter can hold, or git's failing to name one, is
-// refused before find runs.
-func TestDiscoverRefusesADefaultBranchItCantCompareWith(t *testing.T) {
-	failed := errors.New("git failed")
-	tests := []struct {
-		name      string
-		branch    string
-		branchErr error
-		want      error
-		kind      errkind.Kind
-	}{
-		{"one no filter can hold", "a]b", nil, terragrunt.ErrUnfilterable, errkind.KindConfig},
-		{"one git can't name", "", failed, failed, errkind.KindConfig},
-		{"one with no git to name it", "", fmt.Errorf("git: %w", git.ErrNotInstalled), git.ErrNotInstalled, errkind.KindVersion},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := discovery{target: "acme-prod", flags: terragrunt.Flags{Affected: true}, branch: tt.branch, branchErr: tt.branchErr}
-
-			_, fake, _, err := d.discover(t)
-
-			if !errors.Is(err, tt.want) || len(fake.Ran()) > 1 {
-				t.Errorf("Discover(acme-prod, --affected) = %v, ran %d commands, want %v before find", err, len(fake.Ran()), tt.want)
-			}
-			wantKind(t, err, tt.kind)
-		})
-	}
-}
-
-// Outside a git work tree there's no repo to ask for its default branch:
-// --affected compares with main, and Terragrunt says why it can't.
-func TestDiscoverOutsideGitComparesWithMain(t *testing.T) {
+// Outside a git work tree there's no repo to ask: --affected is
+// Terragrunt's alone, which says why it can't read changes there.
+func TestDiscoverOutsideGitLeavesAffectedToTerragrunt(t *testing.T) {
 	root := t.TempDir()
 	fake := runnertest.New()
 	fake.Seed(root, generateArgs, runner.Result{}, nil)
-	fake.Seed(root, findArgs+" --filter [main...HEAD]", runner.Result{Stdout: []byte(`[{"type": "unit", "path": "acme-prod/a"}]`)}, nil)
+	fake.Seed(root, findArgs+" --filter-affected", runner.Result{Stdout: []byte(`[{"type": "unit", "path": "acme-prod/a"}]`)}, nil)
 	fake.Seed(root, findArgs+" --filter ./acme-prod/a", runner.Result{Stdout: []byte(`[{"type": "unit", "path": "acme-prod/a"}]`)}, nil)
-	c := terragrunt.Client{Runner: fake, Git: gitRepo{top: root, branchErr: errors.New("git asked outside a work tree")}}
+	c := terragrunt.Client{Runner: fake, Git: gitRepo{top: root}}
 
 	got, err := c.Discover(t.Context(), terragrunt.DiscoverInput{
 		Repo: repo.Repo{Root: root}, Target: unit.Root(), Flags: terragrunt.Flags{Affected: true}})
@@ -482,7 +478,7 @@ func TestDiscoverNamesTheUnitsRemovedOnTheBranchApart(t *testing.T) {
 	d := discovery{
 		target:  "acme-prod",
 		flags:   terragrunt.Flags{Affected: true},
-		filters: "--filter ./acme-prod | [main...HEAD] --filter ./acme-prod/** | [main...HEAD]",
+		filters: "--filter-affected",
 		out:     []byte(`[{"type": "unit", "path": "acme-prod/a"}, {"type": "unit", "path": "acme-prod/gone"}]`),
 		removed: []string{"acme-prod/gone"},
 	}
@@ -500,7 +496,7 @@ func TestDiscoverRefusesATargetWhoseChangedUnitsWereAllRemoved(t *testing.T) {
 	d := discovery{
 		target:  "acme-prod",
 		flags:   terragrunt.Flags{Affected: true},
-		filters: "--filter ./acme-prod | [main...HEAD] --filter ./acme-prod/** | [main...HEAD]",
+		filters: "--filter-affected",
 		out:     []byte(`[{"type": "unit", "path": "acme-prod/gone"}]`),
 		removed: []string{"acme-prod/gone"},
 	}
@@ -552,9 +548,12 @@ func TestDiscoverLeavesOutTheCheckoutsWithinReach(t *testing.T) {
 	}
 }
 
-// git's own answer names the other checkouts: a folder it lists untracked
-// or ignored is one where it holds a .git, as a clone of the estate inside
-// itself does; one spelled as git keeps it typed is the folder the disk
+// git's own answer names the folders left out: a folder it lists
+// untracked is a checkout where it holds a .git, as a clone of the estate
+// inside itself does, and a new unit not yet added otherwise, which is
+// found; every folder it lists ignored is left out, a clone in it with it,
+// but a stack's generated folder, which its stack makes in every clone
+// (2.1.4, 2.6.9); one spelled as git keeps it typed is the folder the disk
 // holds; and one that's gone holds nothing to leave out, though no filter
 // could name it.
 func TestDiscoverLeavesOutTheCheckoutsGitNames(t *testing.T) {
@@ -565,8 +564,18 @@ func TestDiscoverLeavesOutTheCheckoutsGitNames(t *testing.T) {
 	}{
 		{
 			name:    "a repo git doesn't track",
-			d:       discovery{untracked: []string{"tmp", ".terragrunt-cache"}, repos: []string{"acme-prod/clone", "acme-staging/old"}},
+			d:       discovery{untracked: []string{"tmp", "acme-prod/new"}, repos: []string{"acme-prod/clone", "acme-staging/old"}},
 			filters: "--filter !./acme-prod/clone --filter !./acme-prod/clone/** --filter !./acme-staging/old --filter !./acme-staging/old/**",
+		},
+		{
+			name:    "a folder git ignores, a clone in it or not",
+			d:       discovery{ignored: []string{"tmp", "acme-prod/app/.terragrunt-cache"}},
+			filters: "--filter !./tmp --filter !./tmp/** --filter !./acme-prod/app/.terragrunt-cache --filter !./acme-prod/app/.terragrunt-cache/**",
+		},
+		{
+			name:    "a stack's generated folder git ignores, kept",
+			d:       discovery{ignored: []string{"acme-staging/stack/.terragrunt-stack", "tmp"}},
+			filters: "--filter !./tmp --filter !./tmp/**",
 		},
 		{
 			name:    "a work tree spelled in another case",
@@ -694,10 +703,10 @@ func TestDiscoverNamesUnitsFromTheRootBelowTheTop(t *testing.T) {
 		target:  "acme-prod/production",
 		below:   "live",
 		flags:   terragrunt.Flags{Affected: true},
-		filters: "--filter ./live/acme-prod/production | [main...HEAD] --filter ./live/acme-prod/production/** | [main...HEAD]",
+		filters: "--filter-affected",
 		out:     readSample(t, "find/changed-below-the-top.json"),
-		there: []byte(`[{"type": "unit", "path": "acme-prod/production/api/eu-west-1/service",
-			"dependencies": ["acme-prod/production/api/eu-west-1/database", "../shared/net"]}]`),
+		there: []byte(`[{"type": "unit", "path": "live/acme-prod/production/api/eu-west-1/service",
+			"dependencies": ["live/acme-prod/production/api/eu-west-1/database", "shared/net"]}]`),
 	}
 
 	got, _, _, err := d.discover(t)
@@ -715,7 +724,7 @@ func TestDiscoverTakesAChangedUnitsDependencyOutsideTheTarget(t *testing.T) {
 	d := discovery{
 		target:  "acme-prod/production",
 		flags:   terragrunt.Flags{Affected: true, WithDeps: true},
-		filters: "--filter ./acme-prod/production | [main...HEAD]... --filter ./acme-prod/production/** | [main...HEAD]...",
+		filters: "--filter-affected",
 		out: []byte(`[
 			{"type": "unit", "path": "acme-shared/shared/network"},
 			{"type": "unit", "path": "acme-prod/production/a", "dependencies": ["../../tmp/terragrunt-worktree-HEAD-1/acme-shared/shared/network"]}
@@ -798,7 +807,7 @@ func TestDiscoverRefusesATargetWithNoUnit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			filters := ""
 			if tt.flags.Affected {
-				filters = "--filter [main...HEAD]"
+				filters = "--filter-affected"
 			}
 			d := discovery{target: ".", flags: tt.flags, filters: filters, out: []byte(tt.out)}
 

@@ -71,7 +71,7 @@ func eventsSize(t *testing.T, run *record.Run) int64 {
 
 func line(t *testing.T, ev seam.Event) string {
 	t.Helper()
-	b, err := seam.MarshalEntry(seam.Entry{Time: epoch, Event: ev})
+	b, _, err := seam.EncodeEntry(seam.Entry{Time: epoch, Event: ev})
 	if err != nil {
 		t.Fatal(err)
 	}

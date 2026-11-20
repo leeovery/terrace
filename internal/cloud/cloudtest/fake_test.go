@@ -76,6 +76,18 @@ func TestFakeIdentityOfASignedOutProfile(t *testing.T) {
 	}
 }
 
+func TestFakeIdentityOfAnEmptyEnvironment(t *testing.T) {
+	f := cloudtest.New()
+	f.EmptyEnvironment()
+
+	_, err := f.Identity(t.Context(), cloud.EnvironmentCredentials())
+
+	out, ok := errors.AsType[*cloud.SignedOutError](err)
+	if !ok || !errors.Is(err, cloud.ErrNoneInEnvironment) || out.Login != "" {
+		t.Errorf("Identity(environment) error = %+v, want %v with no login command", err, cloud.ErrNoneInEnvironment)
+	}
+}
+
 func TestFakeIdentityFails(t *testing.T) {
 	tests := []struct {
 		name  string

@@ -9,7 +9,10 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/hcldiag"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 func TestErrorIsAConfigError(t *testing.T) {
 	err := &hcldiag.Error{Diagnostics: hcl.Diagnostics{hcldiag.At(hcldiag.FileStart("terrace.hcl"), hcldiag.Message{Summary: "Bad", Detail: "Very bad."})}}

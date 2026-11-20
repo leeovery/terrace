@@ -35,8 +35,12 @@ var (
 	ErrNoProfile = errors.New("no such profile in the AWS config")
 	// ErrNoCredentials is credentials terrace can't use: a profile that
 	// holds no static keys, Identity Center sign-in, or role assumed from a
-	// profile that holds one; or an environment that holds none.
+	// profile that holds one; or an environment that holds none, which
+	// ErrNoneInEnvironment says too.
 	ErrNoCredentials = errors.New("no credentials terrace can use")
+	// ErrNoneInEnvironment is an environment in which the AWS SDK's chain
+	// finds no credentials at all, as against credentials that don't work.
+	ErrNoneInEnvironment = errors.New("no credentials found in the environment")
 	// ErrSignedOut is an Identity Center profile with no sign-in, or one
 	// the cloud no longer accepts.
 	ErrSignedOut = errors.New("not signed in")

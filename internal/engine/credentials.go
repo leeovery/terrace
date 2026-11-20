@@ -19,15 +19,6 @@ func (l *life) applyProfile() config.ProfileName {
 	return l.applyPolicy().Profiles[config.PhaseApply]
 }
 
-// credentialsFor are profile's credentials, or the environment's own where
-// it's empty (6.1.3).
-func credentialsFor(profile config.ProfileName) cloud.Credentials {
-	if profile == "" {
-		return cloud.EnvironmentCredentials()
-	}
-	return cloud.ProfileCredentials(profile)
-}
-
 // ensureAccounts checks, just before round r applies, that the credentials
 // it applies with reach the account each unit it applies expects (2.5.3),
 // as the run's start did: they can change between a plan and its apply,
@@ -49,7 +40,7 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 		return nil
 	}
 	profile := l.applyProfile()
-	id, err := l.e.Logins.Identity(ctx, credentialsFor(profile))
+	id, err := l.e.Logins.Identity(ctx, cloud.CredentialsFor(profile))
 	if ctx.Err() != nil {
 		return l.stop(ctx)
 	}

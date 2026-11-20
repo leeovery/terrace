@@ -228,9 +228,9 @@ func TestSampleEntriesCoverEveryEventType(t *testing.T) {
 func TestEntriesKeepTheirStoredForm(t *testing.T) {
 	var got bytes.Buffer
 	for _, e := range sampleEntries() {
-		b, err := seam.MarshalEntry(e)
+		b, _, err := seam.EncodeEntry(e)
 		if err != nil {
-			t.Fatalf("MarshalEntry(%s) error = %v", e.Event.Type(), err)
+			t.Fatalf("EncodeEntry(%s) error = %v", e.Event.Type(), err)
 		}
 		got.Write(b)
 		got.WriteByte('\n')
@@ -264,16 +264,16 @@ func lineAt(lines []string, i int) string {
 func TestEntriesReadBackAsWritten(t *testing.T) {
 	for _, want := range sampleEntries() {
 		t.Run(string(want.Event.Type()), func(t *testing.T) {
-			b, err := seam.MarshalEntry(want)
+			b, _, err := seam.EncodeEntry(want)
 			if err != nil {
-				t.Fatalf("MarshalEntry() error = %v", err)
+				t.Fatalf("EncodeEntry() error = %v", err)
 			}
 			got, err := seam.UnmarshalEntry(b)
 			if err != nil {
 				t.Fatalf("UnmarshalEntry(%s) error = %v", b, err)
 			}
 			if !reflect.DeepEqual(got, want) {
-				t.Errorf("UnmarshalEntry(MarshalEntry(e)) = %+v, want %+v", got, want)
+				t.Errorf("UnmarshalEntry(EncodeEntry(e)) = %+v, want %+v", got, want)
 			}
 		})
 	}
@@ -281,19 +281,19 @@ func TestEntriesReadBackAsWritten(t *testing.T) {
 
 func TestEntriesAreStoredInUTC(t *testing.T) {
 	local := time.Date(2026, 11, 17, 15, 2, 0, 0, time.FixedZone("CET", 3600))
-	b, err := seam.MarshalEntry(seam.Entry{Time: local, Event: seam.SignedIn{User: "acme-prod-delete"}})
+	b, _, err := seam.EncodeEntry(seam.Entry{Time: local, Event: seam.SignedIn{User: "acme-prod-delete"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := `"time":"2026-11-17T14:02:00Z"`; !strings.Contains(string(b), want) {
-		t.Errorf("MarshalEntry() = %s, want it to hold %s", b, want)
+		t.Errorf("EncodeEntry() = %s, want it to hold %s", b, want)
 	}
 }
 
 func TestUnitOutputReplacesInvalidUTF8(t *testing.T) {
-	b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: seam.UnitOutput{Unit: path("ops/sns"), Line: "bad \xff byte"}})
+	b, _, err := seam.EncodeEntry(seam.Entry{Time: planned, Event: seam.UnitOutput{Unit: path("ops/sns"), Line: "bad \xff byte"}})
 	if err != nil {
-		t.Fatalf("MarshalEntry() of a line with invalid UTF-8 error = %v, want it written", err)
+		t.Fatalf("EncodeEntry() of a line with invalid UTF-8 error = %v, want it written", err)
 	}
 	e, err := seam.UnmarshalEntry(b)
 	if err != nil {
@@ -313,7 +313,7 @@ func TestSignInStartedHoldsNoLinkOrCode(t *testing.T) {
 			started = s
 		}
 	}
-	b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: started})
+	b, _, err := seam.EncodeEntry(seam.Entry{Time: planned, Event: started})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestUnmarshalEntryRefusesWhatItDoesntKnow(t *testing.T) {
 // The encoder refuses what the decoder would: a value of a vocabulary,
 // the zero value too where it isn't a member, a verb, a level and a unit's
 // path.
-func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
+func TestEncodeEntryRefusesWhatCantBeReadBack(t *testing.T) {
 	tests := []struct {
 		name  string
 		event seam.Event
@@ -401,8 +401,8 @@ func TestMarshalEntryRefusesWhatCantBeReadBack(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if b, err := seam.MarshalEntry(seam.Entry{Time: planned, Event: tt.event}); err == nil {
-				t.Errorf("MarshalEntry(%+v) = %s, want it refused", tt.event, b)
+			if b, _, err := seam.EncodeEntry(seam.Entry{Time: planned, Event: tt.event}); err == nil {
+				t.Errorf("EncodeEntry(%+v) = %s, want it refused", tt.event, b)
 			}
 		})
 	}
@@ -417,9 +417,9 @@ func applied(d time.Duration) seam.Entry {
 func TestTheCodecKeepsADurationWithinMaxDuration(t *testing.T) {
 	for _, d := range []time.Duration{seam.MaxDuration, -seam.MaxDuration, seam.MaxDuration - 1} {
 		t.Run(d.String(), func(t *testing.T) {
-			b, err := seam.MarshalEntry(applied(d))
+			b, _, err := seam.EncodeEntry(applied(d))
 			if err != nil {
-				t.Fatalf("MarshalEntry() of %v error = %v, want it kept", d, err)
+				t.Fatalf("EncodeEntry() of %v error = %v, want it kept", d, err)
 			}
 			e, err := seam.UnmarshalEntry(b)
 			if err != nil || e.Event.(seam.UnitApplied).Duration.Abs() > seam.MaxDuration {
@@ -433,8 +433,8 @@ func TestTheCodecKeepsADurationWithinMaxDuration(t *testing.T) {
 func TestTheEncoderRefusesADurationPastMaxDuration(t *testing.T) {
 	for _, d := range []time.Duration{seam.MaxDuration + 1, -seam.MaxDuration - 1, math.MaxInt64 - 1} {
 		t.Run(d.String(), func(t *testing.T) {
-			if b, err := seam.MarshalEntry(applied(d)); err == nil {
-				t.Errorf("MarshalEntry() of %v = %s, want it refused", d, b)
+			if b, _, err := seam.EncodeEntry(applied(d)); err == nil {
+				t.Errorf("EncodeEntry() of %v = %s, want it refused", d, b)
 			}
 		})
 	}
@@ -469,9 +469,9 @@ func TestTheEncoderRefusesATimeThatWouldntReadBack(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, err := seam.MarshalEntry(seam.Entry{Time: tt.at, Event: seam.NoteAttached{Text: "when"}})
+			b, _, err := seam.EncodeEntry(seam.Entry{Time: tt.at, Event: seam.NoteAttached{Text: "when"}})
 			if !errors.Is(err, tt.want) {
-				t.Errorf("MarshalEntry() at %v = %s, error %v, want %v", tt.at, b, err, tt.want)
+				t.Errorf("EncodeEntry() at %v = %s, error %v, want %v", tt.at, b, err, tt.want)
 			}
 		})
 	}
@@ -552,11 +552,11 @@ func TestEncodeEntryGivesTheEntryAsItReadsBack(t *testing.T) {
 	}
 }
 
-// What UnmarshalEntry reads, MarshalEntry writes, and that reads back to the
+// What UnmarshalEntry reads, EncodeEntry writes, and that reads back to the
 // same stored form.
 func FuzzUnmarshalEntry(f *testing.F) {
 	for _, e := range sampleEntries() {
-		b, err := seam.MarshalEntry(e)
+		b, _, err := seam.EncodeEntry(e)
 		if err != nil {
 			f.Fatal(err)
 		}
@@ -569,15 +569,15 @@ func FuzzUnmarshalEntry(f *testing.F) {
 		if err != nil {
 			return
 		}
-		once, err := seam.MarshalEntry(e)
+		once, _, err := seam.EncodeEntry(e)
 		if err != nil {
-			t.Fatalf("MarshalEntry(UnmarshalEntry(%q)) error = %v, want what was read written", b, err)
+			t.Fatalf("EncodeEntry(UnmarshalEntry(%q)) error = %v, want what was read written", b, err)
 		}
 		back, err := seam.UnmarshalEntry(once)
 		if err != nil {
 			t.Fatalf("UnmarshalEntry(%s) error = %v, want what was written read", once, err)
 		}
-		twice, err := seam.MarshalEntry(back)
+		twice, _, err := seam.EncodeEntry(back)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -594,9 +594,9 @@ func TestUnmarshalEntryRefusesADurationThatIsntSeconds(t *testing.T) {
 	}
 }
 
-func TestMarshalEntryRefusesAnEntryWithNoEvent(t *testing.T) {
-	if _, err := seam.MarshalEntry(seam.Entry{Time: planned}); err == nil {
-		t.Error("MarshalEntry() of an entry with no event error = nil, want an error")
+func TestEncodeEntryRefusesAnEntryWithNoEvent(t *testing.T) {
+	if _, _, err := seam.EncodeEntry(seam.Entry{Time: planned}); err == nil {
+		t.Error("EncodeEntry() of an entry with no event error = nil, want an error")
 	}
 }
 

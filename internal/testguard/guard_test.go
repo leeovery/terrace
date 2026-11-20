@@ -17,38 +17,9 @@ import (
 
 func TestMain(m *testing.M) { testguard.Main(m) }
 
-// unguarded are the packages whose tests don't run under the guard yet, by
-// folder from the module's root. It only shrinks: an entry whose package
-// has the guard, or no tests, fails the test until it's deleted.
-var unguarded = []string{
-	"internal/account",
-	"internal/config",
-	"internal/errkind",
-	"internal/git",
-	"internal/hcldiag",
-	"internal/regularfile",
-	"internal/repo",
-	"internal/unit",
-}
-
 func TestEveryPackageWithTestsRunsThemUnderTheGuard(t *testing.T) {
-	missing := unguardedPackages(t, moduleRoot(t))
-
-	allowed := map[string]bool{}
-	for _, dir := range unguarded {
-		allowed[dir] = false
-	}
-	for _, dir := range missing {
-		if _, ok := allowed[dir]; ok {
-			allowed[dir] = true
-			continue
-		}
+	for _, dir := range unguardedPackages(t, moduleRoot(t)) {
 		t.Errorf("%s: its tests run without the guard: add func TestMain(m *testing.M) { testguard.Main(m) }", dir)
-	}
-	for _, dir := range slices.Sorted(maps.Keys(allowed)) {
-		if !allowed[dir] {
-			t.Errorf("%s: runs its tests under the guard, or has none: delete it from unguarded", dir)
-		}
 	}
 }
 

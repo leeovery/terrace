@@ -26,6 +26,10 @@ type PhaseFacts struct {
 	// Profile is the AWS profile the phase runs with; empty where it runs
 	// with the environment's own credentials (6.1.3).
 	Profile config.ProfileName `json:"profile,omitempty"`
+	// EnvironmentEmpty records that the phase runs with the environment's
+	// own credentials and the environment held none as the run started:
+	// the estate's own config chooses its credentials (6.1.3, 6.3.3).
+	EnvironmentEmpty bool `json:"environment_empty,omitzero"`
 	// Unset are the names of the variables the phase's clean environment
 	// removes; never their values (6.2.1).
 	Unset []string `json:"unset,omitempty"`
