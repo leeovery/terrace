@@ -1,0 +1,46 @@
+{
+  "units": [
+    {
+      "unit": "acme-staging/staging/data/eu-west-1/bucket",
+      "tier": "staging",
+      "excluded": false,
+      "runs": []
+    },
+    {
+      "unit": "acme-staging/staging/platform/eu-west-1/vpc",
+      "tier": "staging",
+      "excluded": false,
+      "last_apply": {
+        "at": "<time>",
+        "run": "<code 1>",
+        "verb": "apply",
+        "state": "done"
+      },
+      "runs": []
+    },
+    {
+      "unit": "acme-staging/staging/queue/eu-west-1/.terragrunt-stack/worker",
+      "tier": "staging",
+      "excluded": false,
+      "runs": []
+    },
+    {
+      "unit": "acme-staging/staging/api/eu-west-1/database",
+      "tier": "staging",
+      "excluded": false,
+      "runs": []
+    },
+    {
+      "unit": "acme-staging/staging/data/eu-west-1/etl",
+      "tier": "staging",
+      "excluded": false,
+      "runs": []
+    },
+    {
+      "unit": "acme-staging/staging/api/eu-west-1/service",
+      "tier": "staging",
+      "excluded": false,
+      "runs": []
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "accounts": [
+    {
+      "name": "acme-prod",
+      "id": "111122223333",
+      "profile": "acme-prod",
+      "tiers": [
+        "production"
+      ],
+      "signed_in": true,
+      "sign_in_renews": true,
+      "login": "aws sso login --profile acme-prod",
+      "delete_signin": {
+        "profile": "acme-prod-delete",
+        "set_up": true
+      },
+      "can_delete": true,
+      "deleters": [
+        "ApplyAccess"
+      ],
+      "checked_at": "2026-11-17T14:00:00+01:00"
+    },
+    {
+      "name": "acme-shared",
+      "id": "777788889999",
+      "profile": "acme-shared",
+      "tiers": [
+        "shared"
+      ],
+      "signed_in": false,
+      "sign_in_renews": false,
+      "expired_at": "2026-11-17T13:00:00+01:00",
+      "login": "aws sso login --profile acme-shared",
+      "delete_signin": {
+        "profile": "acme-shared-delete",
+        "set_up": false
+      },
+      "can_delete": null,
+      "unchecked": {
+        "reason": "signed_out"
+      }
+    }
+  ]
+}

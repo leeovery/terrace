@@ -1,0 +1,7 @@
+{
+  "endpoint": {
+    "sensitive": false,
+    "type": "string",
+    "value": "acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"
+  }
+}

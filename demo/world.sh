@@ -15,6 +15,7 @@
 #   gitconfig            the world's own git config (GIT_CONFIG_GLOBAL)
 #   home/.aws/config     every profile terrace.hcl's tiers name
 #   home/infra/          the estate, copied from demo/estate/, as a git repo
+#   home/catalog/        the units its stack generates, from demo/catalog/
 #   tmp/                 the world's TMPDIR
 #
 # Every commit is dated, so every hash is the same on every build.
@@ -237,13 +238,15 @@ in_checkout() {
 }
 
 # The files under demo/$1 as the checkout's index holds them, copied into
-# the estate. They take the time they're copied as their mtime, since
-# Terragrunt keeps a unit's cache while its files' mtimes stand still.
+# the world's home folder $2, the estate where it's left out. They take the
+# time they're copied as their mtime, since Terragrunt keeps a unit's cache
+# while its files' mtimes stand still.
 copy_in() {
-	local staged="$lock/copy"
+	local staged="$lock/copy" into="$world/home/${2:-infra}"
 	rm -rf -- "$staged"
+	mkdir -p "$into"
 	in_checkout ls-files -z -- "demo/$1" | in_checkout checkout-index -z --stdin --prefix="$staged/"
-	(cd -- "$staged/demo/$1" && tar -cf - .) | tar -C "$world/home/infra" -xmf -
+	(cd -- "$staged/demo/$1" && tar -cf - .) | tar -C "$into" -xmf -
 	rm -rf -- "$staged"
 }
 
@@ -256,8 +259,10 @@ commit() {
 }
 
 # The estate and its history, as demo/estate/ holds it, in a repo with no
-# template, so no hook of the system's runs on its commits.
+# template, so no hook of the system's runs on its commits; and beside it,
+# the catalog its stack's units come from, as demo/catalog/ holds it.
 build_estate() {
+	copy_in catalog catalog
 	copy_in estate
 	demo_in_world git init -q --template=
 	commit 2026-09-01T09:00:00Z "Start the estate" .gitignore .demo root.hcl terrace.hcl

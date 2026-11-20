@@ -1,0 +1,30 @@
+{
+  "units": [
+    {
+      "unit": "acme-prod/production/api/database",
+      "outputs": {
+        "endpoint": {
+          "sensitive": false,
+          "value": "acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"
+        },
+        "password": {
+          "sensitive": true
+        },
+        "ports": {
+          "sensitive": false,
+          "value": [
+            5432,
+            5433
+          ]
+        }
+      }
+    },
+    {
+      "unit": "acme-prod/production/api/service",
+      "outputs": {}
+    }
+  ],
+  "excluded": [
+    "acme-prod/production/web/cdn"
+  ]
+}

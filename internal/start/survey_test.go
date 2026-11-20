@@ -1,0 +1,155 @@
+package start_test
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/start"
+	"github.com/leeovery/terrace/internal/terragrunt"
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+// A survey finds the units under its folder as a start does, each with its
+// account, and starts nothing: it runs no unit, asks the cloud nothing and
+// records no run.
+func TestSurveyFindsTheUnitsAsAStartDoes(t *testing.T) {
+	w := newWorld(t, estate)
+	w.discover(prodAPI, prodDatabase)
+
+	got, err := w.starter().Survey(t.Context(), start.SurveyInput{Cwd: w.root, Target: "acme-prod/production"})
+
+	if err != nil {
+		t.Fatalf("Survey() error = %v", err)
+	}
+	if !slices.Equal(got.Paths(), []unit.Path{prodAPI, prodDatabase}) || got.Root != w.root || got.Accounts[prodAPI].ID != accountIDs["acme-prod"] {
+		t.Errorf("Survey() = %+v, want acme-prod's two units, each in acme-prod", got)
+	}
+	if d := w.tg.Discovered(); len(d) != 1 || d[0].Target != path("acme-prod/production") || d[0].Flags != (terragrunt.Flags{}) {
+		t.Errorf("Survey() discovered %+v, want acme-prod/production alone, with no flags", d)
+	}
+	if calls := w.tg.Calls(); !slices.Equal(calls, toFind) || w.logins() != 0 || len(w.runs(t)) != 0 {
+		t.Errorf("Survey() called %v, asked %d logins and recorded %d runs; want %v and nothing else", calls, w.logins(), len(w.runs(t)), toFind)
+	}
+}
+
+// A survey with no folder surveys the repo's root, wherever it runs from.
+func TestSurveyWithNoFolderSurveysTheRoot(t *testing.T) {
+	w := newWorld(t, estate)
+
+	_, err := w.starter().Survey(t.Context(), start.SurveyInput{Cwd: filepath.Join(w.root, "acme-prod")})
+
+	if d := w.tg.Discovered(); err != nil || len(d) != 1 || !d[0].Target.IsRoot() {
+		t.Errorf("Survey() = %v, discovering %+v; want the root", err, d)
+	}
+}
+
+// A survey refuses as a start does, at the first check that fails.
+func TestSurveyRefusesAsAStartDoes(t *testing.T) {
+	tests := []struct {
+		name      string
+		arrange   func(*testing.T, *world)
+		wantKind  errkind.Kind
+		wantCalls []string
+	}{
+		{name: "of a Terragrunt below its minimum", arrange: func(t *testing.T, w *world) {
+			w.tg.SetTerragruntVersion(version(t, "1.0.0"), &terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Found: "1.0.0"})
+		}, wantKind: errkind.KindVersion, wantCalls: toVersion},
+		{name: "of a config terrace can't read", arrange: func(t *testing.T, w *world) {
+			write(t, filepath.Join(w.root, repo.ConfigFile), "default {\n  apply = \"alow\"\n}\n")
+		}, wantKind: errkind.KindConfig, wantCalls: toVersion},
+		{name: "of a folder with no units", arrange: func(_ *testing.T, w *world) {
+			w.tg.SetDiscovery(terragrunt.Discovery{}, &terragrunt.NoUnitsError{Target: prodAPI})
+		}, wantKind: errkind.KindNoUnits, wantCalls: toFind},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, estate)
+			tt.arrange(t, w)
+
+			_, err := w.starter().Survey(t.Context(), start.SurveyInput{Cwd: w.root, Target: prodAPI.String()})
+
+			if kind, _ := errkind.Of(err); kind != tt.wantKind || !slices.Equal(w.tg.Calls(), tt.wantCalls) {
+				t.Errorf("Survey() = %v (kind %q), calling %v; want kind %q, calling %v", err, kind, w.tg.Calls(), tt.wantKind, tt.wantCalls)
+			}
+		})
+	}
+}
+
+// withOutputArgs is the estate with a tier for */reports/** that gives
+// output its own arguments.
+const withOutputArgs = estate + `
+tier "reports" {
+  match       = ["*/reports/**"]
+  output_args = ["-no-color"]
+}
+`
+
+// Output reads with the plan profile (6.1.2) and every output_args of the
+// tiers its units take (2.3.9), once its login is checked (6.3.2).
+func TestReadGivesThePlanProfileAndTheOutputArgs(t *testing.T) {
+	w := newWorld(t, withOutputArgs)
+	reports := path("acme-prod/reports/eu-west-1/daily")
+	w.discover(prodAPI, reports)
+
+	got, err := w.starter().Read(t.Context(), start.SurveyInput{Cwd: w.root, Target: "acme-prod"})
+
+	if err != nil {
+		t.Fatalf("Read() error = %v", err)
+	}
+	if got.Policy.Profiles[config.PhasePlan] != "acme-prod" || !slices.Equal(got.Policy.OutputArgs, []string{"-no-color"}) {
+		t.Errorf("Read() policy = %+v, want acme-prod's plan profile and -no-color", got.Policy)
+	}
+	if n := w.cloud.IdentityCalls(profile("acme-prod")); n != 1 || w.logins() != 1 {
+		t.Errorf("Read() asked acme-prod's login %d times, and %d logins in all; want one", n, w.logins())
+	}
+}
+
+// Output refuses what a plan of its units would refuse before they run:
+// profiles that differ, a login signed out, and credentials in another
+// account than the guard expects.
+func TestReadRefusesWhatAPlanWould(t *testing.T) {
+	tests := []struct {
+		name     string
+		arrange  func(*world)
+		units    []unit.Path
+		wantKind errkind.Kind
+	}{
+		{"2.4.5 of profiles that differ", func(*world) {}, []unit.Path{prodAPI, stagingAPI}, errkind.KindProfiles},
+		{"6.3.2 of a login signed out", func(w *world) { w.cloud.SignOut(profile("acme-prod")) }, []unit.Path{prodAPI}, errkind.KindSignedOut},
+		{"2.5.3 of another account", func(w *world) {
+			w.cloud.SetIdentity(cloud.Identity{Credentials: profile("acme-prod"), Account: accountIDs["acme-staging"]})
+		}, []unit.Path{prodAPI}, errkind.KindAccountMismatch},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, estate)
+			w.discover(tt.units...)
+			tt.arrange(w)
+
+			_, err := w.starter().Read(t.Context(), start.SurveyInput{Cwd: w.root, Target: "."})
+
+			if kind, _ := errkind.Of(err); kind != tt.wantKind {
+				t.Errorf("Read() = %v (kind %q), want kind %q", err, kind, tt.wantKind)
+			}
+		})
+	}
+}
+
+// 2.5.5: an output of a unit with no guard file above it runs without the
+// account check.
+func TestReadOfAUnitWithNoAccountChecksNoAccount(t *testing.T) {
+	w := newWorld(t, estate)
+	w.discover(toolsCI)
+	w.cloud.SetIdentity(cloud.Identity{Credentials: cloud.EnvironmentCredentials(), Account: accountIDs["acme-shared"]})
+
+	_, err := w.starter().Read(t.Context(), start.SurveyInput{Cwd: w.root, Target: toolsCI.String()})
+
+	if err != nil {
+		t.Errorf("Read() of %s = %v, want no account check", toolsCI, err)
+	}
+}

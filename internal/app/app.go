@@ -15,6 +15,7 @@ import (
 	"github.com/leeovery/terrace/internal/engine"
 	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/launch"
+	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/machine"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
@@ -67,6 +68,52 @@ func (a App) Launch(ctx context.Context, in start.Input) (record.RunState, error
 		Environ:  a.p.Environ,
 	}
 	return l.Launch(ctx, in)
+}
+
+// Outputs reads each output of the units under in's folder (spec 3.1.7).
+func (a App) Outputs(ctx context.Context, in start.SurveyInput) (lists.Outputs, error) {
+	l, err := a.lister()
+	if err != nil {
+		return lists.Outputs{}, err
+	}
+	return l.Outputs(ctx, in)
+}
+
+// Units lists the units under in's folder, with what the kept runs say of
+// them (spec 3.1.17).
+func (a App) Units(ctx context.Context, in start.SurveyInput) ([]lists.Unit, error) {
+	l, err := a.lister()
+	if err != nil {
+		return nil, err
+	}
+	return l.Units(ctx, in)
+}
+
+// Accounts lists the accounts of the repo cwd is in (spec 3.1.16).
+func (a App) Accounts(ctx context.Context, cwd string) ([]lists.Account, error) {
+	l, err := a.lister()
+	if err != nil {
+		return nil, err
+	}
+	return l.Accounts(ctx, cwd)
+}
+
+func (a App) lister() (lists.Lister, error) {
+	records, err := a.records()
+	if err != nil {
+		return lists.Lister{}, err
+	}
+	c, err := a.cloud()
+	if err != nil {
+		return lists.Lister{}, err
+	}
+	tg := a.terragrunt()
+	return lists.Lister{
+		Surveyor:   start.Starter{Finder: a.finder(), Terragrunt: tg, Cloud: c, Environ: a.p.Environ, Records: records},
+		Terragrunt: tg,
+		Cloud:      c,
+		Records:    records,
+	}, nil
 }
 
 // Open opens the run records of the repo cwd is in.
@@ -124,9 +171,23 @@ func (a App) records() (record.Config, error) {
 	return record.Config{Dir: dir, Host: host}, nil
 }
 
-// cloud is the cloud the build picks, reading the AWS config under HOME.
+// cloud is the cloud the build picks, reading the AWS config under HOME,
+// its write-access answers kept in the state folder, so the check asks the
+// cloud at most once a day (spec 5.7.3).
 func (a App) cloud() (cloud.Cloud, error) {
-	return cloudbuild.New(cloud.Config{Home: a.p.Getenv("HOME"), Now: time.Now, CABundle: a.p.Getenv("AWS_CA_BUNDLE")})
+	c, err := cloudbuild.New(cloud.Config{Home: a.p.Getenv("HOME"), Now: time.Now, CABundle: a.p.Getenv("AWS_CA_BUNDLE")})
+	if err != nil {
+		return nil, err
+	}
+	dir, err := record.StateDir(a.p.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	daily, err := cloud.NewDaily(cloud.DailyInput{Cloud: c, Dir: dir, Now: time.Now})
+	if err != nil {
+		return nil, err
+	}
+	return daily, nil
 }
 
 func (a App) git() git.Client { return git.Client{Runner: runner.Exec{}, Environ: a.p.Environ} }

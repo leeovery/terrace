@@ -56,10 +56,10 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
   (`GIT_CONFIG_GLOBAL`, with `GIT_CONFIG_NOSYSTEM=1` and `GIT_ATTR_NOSYSTEM=1`), the estate's repo
   has no template, so no system hook runs on its commits, and every commit is dated, so every hash
   is the same on every build. The estate is the checkout's index: `git checkout-index` writes
-  `demo/estate/` and `demo/change/` as they're staged, by a git reading none of the user's or
-  the system's config, so an edit reaches the world once it's `git add`ed, and not before. It
-  still reads the checkout's own `.git/config` and `.gitattributes`, so a filter or an eol rule
-  set there would reach the world's files.
+  `demo/estate/`, `demo/change/` and `demo/catalog/` as they're staged, by a git reading none of
+  the user's or the system's config, so an edit reaches the world once it's `git add`ed, and not
+  before. It still reads the checkout's own `.git/config` and `.gitattributes`, so a filter or an
+  eol rule set there would reach the world's files.
 - **Tools:** `bin/` holds links to the Terragrunt and OpenTofu that the repository's `mise.toml`
   pins, which `world.sh` checks by their `--version`, since a `mise.local.toml` or a
   `MISE_*_VERSION` can override a pin; git's own binary (`git --exec-path`), never a mise or asdf
@@ -158,7 +158,8 @@ infra/
 │       ├── api/eu-west-1/database    ← vpc
 │       ├── api/eu-west-1/service     ← database  an apply that needs no approval
 │       ├── data/eu-west-1/bucket                 with etl, a destroy
-│       └── data/eu-west-1/etl        ← bucket
+│       ├── data/eu-west-1/etl        ← bucket
+│       └── queue/eu-west-1           a stack, generating .terragrunt-stack/worker
 └── acme-shared/          777788889999
     ├── account.hcl
     └── shared/
@@ -172,6 +173,14 @@ infra/
 Each unit's `main.tf` holds its `terraform_data` resources, named for what they stand in for. A
 dependency's mock outputs are allowed for `validate` and `plan` only, so an apply never takes one.
 Terragrunt logs a warning for each unit planned against them.
+
+acme-staging's `queue/eu-west-1/terragrunt.stack.hcl` is a stack: Terragrunt generates its one unit,
+`worker`, into `.terragrunt-stack/worker`, which the estate's `.gitignore` leaves out, from
+`demo/catalog/`, copied to `~/catalog` beside the estate. The catalog stands in for a repo of its
+own, which a real estate names by its git URL, and the stack finds it through `HOME`: inside the
+estate, find would list the catalog's unit as one of the estate's, and a path relative to the
+estate breaks in every copy of it, such as the worktree Terragrunt checks a branch out into for
+`--affected`. Tiers match the unit by its generated path, so it's in staging.
 
 | Tier | Matches | apply | destroy | Profiles |
 |---|---|---|---|---|
@@ -246,7 +255,8 @@ to use instead. It reads plan JSON with jq.
   `check.sh` holds, so every build makes the same world. A change to `demo/estate/` or
   `demo/change/` changes them.
 - **lint:** shellcheck passes `demo/*.sh`, `world-exec` and `.demo/hold`, and `tofu fmt -check`
-  and `terragrunt hcl fmt --check` pass the estate and the change, all at `mise.toml`'s versions.
+  and `terragrunt hcl fmt --check` pass the estate, the change and the catalog, all at
+  `mise.toml`'s versions.
 
 ## The look
 

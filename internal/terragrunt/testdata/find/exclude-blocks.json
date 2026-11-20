@@ -1,0 +1,98 @@
+[
+  {
+    "type": "unit",
+    "path": "acme-prod/production/api/eu-west-1/alb"
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/api/eu-west-1/database"
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/api/eu-west-1/service"
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/ops/eu-west-1/alarms"
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/platform/eu-west-1/vpc"
+  },
+  {
+    "type": "unit",
+    "path": "acme-prod/production/web/eu-west-1/cdn"
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/dns/eu-west-1/zones"
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/ecr/eu-west-1/repos"
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/iam/eu-west-1/sso"
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/logs/eu-west-1/archive"
+  },
+  {
+    "type": "unit",
+    "path": "acme-shared/shared/network/eu-west-1/transit",
+    "exclude": {
+      "exclude_dependencies": null,
+      "no_run": null,
+      "actions": [
+        "all"
+      ],
+      "if": true
+    }
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/api/eu-west-1/database"
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/api/eu-west-1/service"
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/data/eu-west-1/bucket"
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/data/eu-west-1/etl"
+  },
+  {
+    "type": "unit",
+    "path": "acme-staging/staging/platform/eu-west-1/vpc"
+  },
+  {
+    "type": "unit",
+    "path": "scratch/never",
+    "exclude": {
+      "exclude_dependencies": null,
+      "no_run": null,
+      "actions": [
+        "all"
+      ],
+      "if": false
+    }
+  },
+  {
+    "type": "unit",
+    "path": "scratch/plan-only",
+    "exclude": {
+      "exclude_dependencies": null,
+      "no_run": null,
+      "actions": [
+        "plan"
+      ],
+      "if": true
+    }
+  }
+]

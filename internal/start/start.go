@@ -8,6 +8,9 @@
 // versions of Terragrunt; the root and target of repo; the tiers and
 // profiles of config; each unit's account of account; whose credentials
 // a profile holds of the cloud; and overlap, code and record of record.
+//
+// Survey and Read make a start's first checks alone, for the commands that
+// read the estate without starting a run: output, ls and accounts.
 package start
 
 import (
