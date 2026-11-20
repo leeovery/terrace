@@ -65,8 +65,17 @@ type Login struct {
 	Reaches account.ID
 	// Unchecked is why the login couldn't be told, SignedIn false: the
 	// cloud out of reach, or any failure but the AWS config's, its reason
-	// UncheckedOutOfReach and its error the detail (5.7.5).
+	// UncheckedOutOfReach and its error the detail (5.7.5); or, with no
+	// account guard, an environment that holds no credentials for a phase
+	// naming no profile, which a start passes (6.3.6), its reason
+	// UncheckedEnvironmentEmpty.
 	Unchecked Unchecked
+}
+
+// Told reports whether l's login could be told: SignedIn says nothing
+// where it couldn't.
+func (l Login) Told() bool {
+	return l.Unchecked.Reason == ""
 }
 
 // DeleteSignin is the profile of an account's delete sign-in, and whether
@@ -114,6 +123,10 @@ const (
 	// UncheckedOutOfReach is a check that failed for any other reason, as
 	// the cloud out of reach; Detail is its error (5.7.5).
 	UncheckedOutOfReach UncheckedReason = "out_of_reach"
+	// UncheckedEnvironmentEmpty is, with no account guard, an environment
+	// that holds no credentials: the estate's own config chooses them
+	// (6.3.6).
+	UncheckedEnvironmentEmpty UncheckedReason = "environment_empty"
 )
 
 // CanDelete is whether a's everyday credentials can delete: yes where any
@@ -134,6 +147,25 @@ func (a Account) CanDelete() cloud.CanDelete {
 		}
 	}
 	return got
+}
+
+// SignedIn is whether a's everyday credentials work, and whether that's
+// told: not signed in where any profile is signed out, signed in where
+// every one is, and else untold, where a login couldn't be told.
+func (a Account) SignedIn() (signedIn, told bool) {
+	told = true
+	for _, p := range a.Profiles {
+		switch {
+		case !p.Login.Told():
+			told = false
+		case !p.Login.SignedIn:
+			return false, true
+		}
+	}
+	if !told {
+		return false, false
+	}
+	return true, true
 }
 
 // Accounts lists the repo's accounts, as its units under the root find
@@ -159,7 +191,7 @@ func (l Lister) Accounts(ctx context.Context, cwd string) ([]Account, error) {
 	if err != nil {
 		return nil, refused(err, sv.Accounts)
 	}
-	a := asking{lister: l, ids: map[cloud.Credentials]login{}}
+	a := asking{lister: l, guard: sv.Config.Guard(), ids: map[cloud.Credentials]login{}}
 	out := make([]Account, len(groups))
 	for i, g := range groups {
 		if out[i], err = a.account(ctx, g); err != nil {
@@ -272,9 +304,11 @@ func gates(tier config.Tier) bool {
 	return tier.Apply == config.LevelHuman || tier.Destroy == config.LevelHuman
 }
 
-// asking asks the cloud of each group, each credentials' login once.
+// asking asks the cloud of each group, each credentials' login once, under
+// the repo's account guard, nil where it has none.
 type asking struct {
 	lister Lister
+	guard  *account.Guard
 	ids    map[cloud.Credentials]login
 }
 
@@ -342,6 +376,9 @@ func (a asking) login(ctx context.Context, profile config.ProfileName) (login, e
 
 func (a asking) ask(ctx context.Context, profile config.ProfileName, creds cloud.Credentials) (login, error) {
 	id, err := a.lister.Cloud.Identity(ctx, creds)
+	if start.EstateChoosesCredentials(a.guard, err) {
+		return login{login: Login{Unchecked: Unchecked{Reason: UncheckedEnvironmentEmpty}}}, nil
+	}
 	if err != nil {
 		return failedLogin(ctx, err)
 	}
@@ -393,7 +430,7 @@ func (a asking) write(ctx context.Context, e everyday, id account.ID, l Login, k
 	switch {
 	case !e.gated:
 		return Write{Unchecked: Unchecked{Reason: UncheckedNoGate}}, nil
-	case l.Unchecked.Reason != "":
+	case !l.Told():
 		return Write{Unchecked: l.Unchecked}, nil
 	case !l.SignedIn:
 		return Write{Unchecked: Unchecked{Reason: UncheckedSignedOut}}, nil

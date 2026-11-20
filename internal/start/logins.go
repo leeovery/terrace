@@ -39,7 +39,7 @@ func (s Starter) ensureLogins(ctx context.Context, phases []phase, guard *accoun
 	var ids []cloud.Identity
 	for _, c := range credentialsOf(phases) {
 		id, err := s.Cloud.Identity(ctx, c)
-		if guard == nil && errors.Is(err, cloud.ErrNoneInEnvironment) {
+		if EstateChoosesCredentials(guard, err) {
 			found.environmentEmpty = true
 			continue
 		}
@@ -56,6 +56,14 @@ func (s Starter) ensureLogins(ctx context.Context, phases []phase, guard *accoun
 		}
 	}
 	return found, nil
+}
+
+// EstateChoosesCredentials reports whether err, asking whose credentials
+// a phase naming no profile runs with, is an environment that holds none,
+// with no account guard set: the login check passes it, the estate's own
+// config choosing its credentials (spec 6.3.6).
+func EstateChoosesCredentials(guard *account.Guard, err error) bool {
+	return guard == nil && errors.Is(err, cloud.ErrNoneInEnvironment)
 }
 
 // credentialsOf are the credentials phases run with, each once.

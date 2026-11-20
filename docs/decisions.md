@@ -1155,7 +1155,7 @@ Ignoring the signal doesn't help: Go programs die of it on a broken stdout whate
 8. **`output`, `accounts` and `ls` are built in M1,** as 13.2.1 says.
    - **`output`:** one `terragrunt run --all`, its log streamed through an append-only file in a private folder that is removed once read. `TF_CLI_ARGS_output=-json` makes Terragrunt tag each unit's JSON with its folder, so Terragrunt decides exclusions, order and parallelism.
    - **`ls`:** its exclusions come from the newest run whose report named the unit, and its holds from the record's own rule.
-   - **`accounts`:** it lists every plan and apply profile, and checks each gated profile's write access at most once a day. A check or login it can't make is a fact on that row, never a failure of the command.
+   - **`accounts`:** it lists every plan and apply profile, and checks each gated profile's write access at most once a day. A check or login it can't make is a fact on that row, never a failure of the command. Where a login can't be told, `signed_in` is null rather than false. That includes an environment holding no credentials for a phase naming no profile, which reads `environment_empty`, as item 4 lets a start pass it.
    - **Exits:** the lists' refusals exit 3, and a read's own failure exits 1.
 9. **The done-when.** A scenario whose behaviour rests on Terragrunt, OpenTofu or git is proven end to end against the demo world with the real binaries. A scenario that is terrace's alone may pass at package level. "In CI" reads as the local gates (decision 48). The integration tests fail, never skip, without the pinned tools.
 

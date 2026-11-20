@@ -454,7 +454,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.4.34 In `ls --json`, a unit's `excluded` is what Terragrunt's report said in the newest kept run that covered it, with the reason and that run's code, and null where no kept run did. Its last apply counts a unit an applied run listed as unchanged (4.3.3). The runs that hold it are those the record says hold it (4.2). [decision 61; Claude's call]
 
-3.4.35 `accounts --json` lists every plan and apply profile an account's tiers name, each with its login and write check. A login or check terrace couldn't make is a fact on its row, `unchecked` with its reason, and never fails the command. [decision 61; Claude's call]
+3.4.35 `accounts --json` lists every plan and apply profile an account's tiers name, each with its login and write check. A login or check terrace couldn't make is a fact on its row, `unchecked` with its reason, and never fails the command. A login the environment can't tell, with no account guard and no credentials in it (6.3.6), reads `environment_empty`. [decision 61; Claude's call]
 
 ### 3.5 Exit statuses
 

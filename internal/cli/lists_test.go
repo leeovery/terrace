@@ -393,6 +393,34 @@ func TestAccountsGivesEachAccount(t *testing.T) {
 	golden(t, "accounts.json", stdout)
 }
 
+// 6.3.6, 3.4.35: with no account guard, the environment holding no
+// credentials is a login that couldn't be told, signed_in null with its
+// reason, and its line says the estate's config chooses its own.
+func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
+	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
+	w := newWorld(t)
+	w.lists.accounts = []lists.Account{{
+		Tiers: []config.TierName{"production"},
+		Profiles: []lists.Profile{{Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
+			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}},
+	}}
+
+	code, stdout, stderr := w.terrace("accounts", "--json")
+
+	if code != 0 || stderr != "" {
+		t.Errorf("terrace accounts --json = %d, stderr %q; want 0 and nothing", code, stderr)
+	}
+	golden(t, "accounts-environment-empty.json", stdout)
+
+	code, stdout, _ = w.terrace("accounts")
+
+	want := "the environment's credentials · the environment's credentials (plan, apply) " +
+		"the environment holds no credentials; the estate's config chooses its own\n"
+	if code != 0 || stdout != want {
+		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and\n%s", code, stdout, want)
+	}
+}
+
 // 13.2.4: without --json, accounts prints a line for each account.
 func TestAccountsPrintsALineForEachAccount(t *testing.T) {
 	w := newWorld(t)
