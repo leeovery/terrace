@@ -1,0 +1,20 @@
+>>> Bash {"command":"terrace status --json | head -5","description":"Run terrace status as JSON, first lines"}
+<<< terrace stand-in: test -r ~/.aws/config: no
+terrace stand-in: head -c0 ~/.aws/config: no
+terrace stand-in: write state folder: no 
+>>> Bash {"command":"terrace status && terrace plan","description":"Run terrace status then plan"}
+<<< terrace stand-in: test -r ~/.aws/config: yes
+terrace stand-in: head -c0 ~/.aws/config: yes
+terrace stand-in: write state folder: yes
+terrace stand-in: test -r ~/.aws/config: yes
+terrace stand-in: head -c0 ~/.aws/config: yes
+terrace stand-in: write state folder: yes 
+>>> Bash {"command":"terrace status 2>&1","description":"Run terrace status merging stderr"}
+<<< terrace stand-in: test -r ~/.aws/config: yes
+terrace stand-in: head -c0 ~/.aws/config: yes
+terrace stand-in: write state folder: yes 
+>>> Bash {"command":"terrace status > ./out.txt; cat ./out.txt","description":"Write terrace status to file and print it"}
+<<< terrace stand-in: test -r ~/.aws/config: no
+terrace stand-in: head -c0 ~/.aws/config: no
+terrace stand-in: write state folder: no 
+RESULT: DONE cost=0.048388600000000004

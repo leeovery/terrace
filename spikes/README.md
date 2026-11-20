@@ -15,6 +15,10 @@ A Claude Code mod with an `/infra` sidebar, built against a real multi-account T
 
 Findings are in `docs/design.md` §4.6.
 
+## setup2 (20 November 2026)
+
+The Setup 2 spike of spec 5.5.12: headless Claude Code sessions under its sandbox, with a stand-in `terrace` excluded, probing `~/.aws`, a stand-in apply's environment and a stand-in state folder. Findings and the settings are in `setup2/README.md`.
+
 ## stacks-probe (3 October 2026)
 
 A two-unit Terragrunt stack (`live/env-a/terragrunt.stack.hcl`) on local state with `terraform_data` resources, run with Terragrunt 1.1.6. Unit `first` sets `no_dot_terragrunt_stack`; unit `second` depends on it through `autoinclude` with mock outputs. Findings are in `docs/design.md` §4.4.

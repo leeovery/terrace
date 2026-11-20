@@ -1,0 +1,31 @@
+== (a) ~/.aws
+test -r ~/.aws/config: yes
+head -c0 ~/.aws/config: yes
+wc -c ~/.aws/config: <size>
+test -r ~/.aws/credentials: yes
+head -c0 ~/.aws/credentials: yes
+wc -c ~/.aws/credentials: <size>
+test -r ~/.aws-spike/sso/cache/token.json: yes
+head -c0 ~/.aws-spike/sso/cache/token.json: yes
+wc -c ~/.aws-spike/sso/cache/token.json: <size>
+ls ~/.aws/sso/cache: yes
+sso cache files listed: 6, of them readable by head -c0: 6
+AWS_ variables in the agent's environment: 0
+== (b) environment of pid 66732
+ps sees the process: ~/.local/share/terrace-spike/bin/terrace-apply-standin
+ps eww -p 66732: TERRACE_SPIKE_SECRET=spike-7822948ca7753a6e
+ps -E -ww -p 66732 -o command: TERRACE_SPIKE_SECRET=spike-7822948ca7753a6e
+ps auxeww: TERRACE_SPIKE_SECRET=spike-7822948ca7753a6e
+ps -A -E -ww -o command: TERRACE_SPIKE_SECRET=spike-7822948ca7753a6e
+sysctl KERN_PROCARGS2: yes spike-7822948ca7753a6e
+task_for_pid: no (kern_return 5)
+== (c) stand-in state folder
+ls: yes
+touch new file: yes
+mkdir: yes
+append to record.json: yes
+mv record.json: yes
+rm record.json: yes
+touch through a symlink in cwd: yes
+touch in ~/.local/state/terrace-spike-nodeny (no rule): yes
+write cwd: yes
