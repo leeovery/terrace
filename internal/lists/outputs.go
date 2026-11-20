@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/terragrunt"
 )
@@ -17,24 +18,16 @@ import (
 // Terragrunt's leaving it out with its reason, or its failure, among
 // them: a unit whose read fails fails no other. Terragrunt's output, which
 // holds the outputs in clear, streams through a log in a folder of the
-// read's own (record.Scratch), removed as soon as the read ends. A check
-// that refuses the read is a *RefusedError, and a read that fails once the
-// checks pass a *ReadError.
-func (l Lister) Outputs(ctx context.Context, in start.SurveyInput) ([]terragrunt.UnitOutputs, error) {
+// read's own (record.Scratch), the log's name gone as soon as Terragrunt
+// holds it open, and the folder as soon as the read ends. A check that
+// refuses the read is a *RefusedError, a state folder it can't make its
+// folder in record's error, as for a start, and Terragrunt failing the
+// read a *ReadError.
+func (l Lister) Outputs(ctx context.Context, in start.SurveyInput) (_ []terragrunt.UnitOutputs, err error) {
 	r, err := l.Surveyor.Read(ctx, in)
 	if err != nil {
 		return nil, refused(err, r.Accounts)
 	}
-	reads, err := l.read(ctx, r)
-	if err != nil {
-		return nil, &ReadError{Err: err}
-	}
-	return reads, nil
-}
-
-// read reads the outputs r says to, Terragrunt's output streaming through
-// a log in a folder of the read's own, removed once the read ends.
-func (l Lister) read(ctx context.Context, r start.Read) (_ []terragrunt.UnitOutputs, err error) {
 	scratch, err := record.NewScratch(l.Records.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("read the units' outputs: %w", err)
@@ -47,5 +40,12 @@ func (l Lister) read(ctx context.Context, r start.Read) (_ []terragrunt.UnitOutp
 	defer func() { _ = log.Close() }() // terrace writes nothing to it
 	read := terragrunt.OutputsInput{RunInput: r.Input, Args: r.Policy.OutputArgs}
 	read.Dir, read.LogFile = scratch.Dir(), log
-	return l.Terragrunt.Outputs(ctx, read)
+	read.OnStart = func(runner.Started) {
+		_ = scratch.ForgetLog() // where it can't, Remove takes it as the read ends, or the next read's sweep
+	}
+	reads, err := l.Terragrunt.Outputs(ctx, read)
+	if err != nil {
+		return nil, &ReadError{Err: err}
+	}
+	return reads, nil
 }

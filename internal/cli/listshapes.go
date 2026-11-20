@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json/jsontext"
+	"errors"
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
@@ -41,12 +42,28 @@ type unitOutputsJSON struct {
 	// verbatim. Optional.
 	Diagnostic []string `json:"diagnostic,omitzero"`
 	// Outputs are its outputs by name, {} where it has none. Optional:
-	// absent where its read didn't succeed, or printed what terrace can't
+	// absent where its read didn't succeed, or its outputs couldn't be
 	// read.
 	Outputs map[string]outputJSON `json:"outputs,omitzero"`
-	// Unreadable is true where its read succeeded but printed JSON terrace
-	// can't read. Optional.
-	Unreadable bool `json:"unreadable,omitzero"`
+	// Unreadable is why its read succeeded but its outputs couldn't be
+	// read: "json", JSON terrace can't read; "cut", outputs Terragrunt's
+	// log cut a character in, whose bytes are gone; "empty", nothing
+	// printed. Optional.
+	Unreadable string `json:"unreadable,omitzero"`
+}
+
+// unreadableOutputs is why err, a read's, holds no outputs, as output
+// --json gives it: empty where it holds them.
+func unreadableOutputs(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, terragrunt.ErrCutOutputs):
+		return "cut"
+	case errors.Is(err, terragrunt.ErrNoOutputsPrinted):
+		return "empty"
+	}
+	return "json"
 }
 
 // outputJSON is an output.
@@ -109,13 +126,20 @@ type driftJSON struct {
 
 // holdingJSON is a run that holds a unit.
 type holdingJSON struct {
-	Code  seam.Code   `json:"code"`
-	Verb  config.Verb `json:"verb"`
-	State seam.State  `json:"state"`
+	Code seam.Code `json:"code"`
+	// Verb and State are the run's. Optional: absent where its record
+	// can't be read to its start, as unreadable says.
+	Verb  config.Verb `json:"verb,omitzero"`
+	State seam.State  `json:"state,omitzero"`
 	// Totals count the unit's changes in the run's latest plan. Optional:
 	// absent before it plans, and where its plan changes nothing in the
 	// unit.
 	Totals *seam.Totals `json:"totals,omitzero"`
+	// Unreadable is why the run's record can't be read in full, as a
+	// run's unreadable is: such a run holds what its start names while
+	// its process lives, or where even its start can't be read, every
+	// unit. Optional.
+	Unreadable *unreadableJSON `json:"unreadable,omitzero"`
 }
 
 // accountsJSON is accounts --json (3.4.13).
@@ -212,7 +236,7 @@ func (shapes) outputs(reads []terragrunt.UnitOutputs) outputsJSON {
 	j := outputsJSON{Units: make([]unitOutputsJSON, len(reads))}
 	for i, r := range reads {
 		u := unitOutputsJSON{
-			Unit: r.Unit, Result: r.Status, Reason: r.Reason, Cause: r.Cause, Diagnostic: r.Diagnostic, Unreadable: r.Err != nil,
+			Unit: r.Unit, Result: r.Status, Reason: r.Reason, Cause: r.Cause, Diagnostic: r.Diagnostic, Unreadable: unreadableOutputs(r.Err),
 		}
 		if r.Outputs != nil {
 			u.Outputs = make(map[string]outputJSON, len(r.Outputs))
@@ -248,7 +272,7 @@ func (sh shapes) units(units []lists.Unit) unitsJSON {
 }
 
 func holdingOf(h runs.Holding) holdingJSON {
-	return holdingJSON{Code: h.Run, Verb: h.Verb, State: h.State, Totals: h.Totals}
+	return holdingJSON{Code: h.Run, Verb: h.Verb, State: h.State, Totals: h.Totals, Unreadable: unreadableOf(h.Unreadable)}
 }
 
 // accounts is accounts as accounts --json gives them.

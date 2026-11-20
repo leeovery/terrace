@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/leeovery/terrace/internal/app"
@@ -36,6 +37,11 @@ type process struct {
 	terminals      cli.Terminals
 }
 
+// terminated is ctx, ended too as the process is sent SIGTERM or SIGHUP.
+func terminated(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGHUP)
+}
+
 // run builds terrace from p, runs its arguments, and returns the exit
 // status. Nothing below it reads the process itself.
 func run(ctx context.Context, p process) int {
@@ -44,14 +50,15 @@ func run(ctx context.Context, p process) int {
 
 	a := app.New(p.app)
 	root := cli.NewRootCommand(cli.Deps{ //nolint:contextcheck // each command's context is cmd.Context(), which Execute sets from ctx
-		Version:   version,
-		Launcher:  a,
-		Records:   a,
-		Process:   a,
-		Lists:     a,
-		Getwd:     os.Getwd,
-		Now:       time.Now,
-		Terminals: p.terminals,
+		Version:    version,
+		Launcher:   a,
+		Records:    a,
+		Process:    a,
+		Lists:      a,
+		Getwd:      os.Getwd,
+		Now:        time.Now,
+		Terminals:  p.terminals,
+		Terminated: terminated,
 	})
 	root.SetOut(p.stdout)
 	root.SetErr(p.stderr)

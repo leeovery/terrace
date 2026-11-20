@@ -114,6 +114,36 @@ func (m message) failure() bool {
 	return m.Kind == EventLog && m.Level == LevelError && m.Unit.IsZero()
 }
 
+// lineStart begins each line of Terragrunt's JSON log.
+const lineStart = `{"time":"`
+
+// messages are line, without its newline, read: as read reads it, but for
+// a line that isn't the log's JSON and ends in one of its lines, glued on
+// after raw output that ended without a newline, as a hook's printf, or a
+// run_cmd's, writes. Terragrunt writes each line of its log in one write,
+// so a glued line ends in a whole one. Each place in line one could begin
+// is tried, from the first, and the first whose rest is the log's JSON
+// parts it there: the raw output before it is text of its own.
+func (r logReader) messages(line []byte) []message {
+	m := r.read(line)
+	if m.Kind != EventText {
+		return []message{m}
+	}
+	line = bytes.TrimLeft(line, "\r")
+	for from := 1; from < len(line); {
+		i := bytes.Index(line[from:], []byte(lineStart))
+		if i < 0 {
+			break
+		}
+		at := from + i
+		if rest := r.read(line[at:]); rest.Kind != EventText {
+			return []message{r.read(line[:at]), rest}
+		}
+		from = at + 1
+	}
+	return []message{m}
+}
+
 // read reads line, without its newline, or the carriage returns that lead
 // it: Terragrunt writes one as it's interrupted, which the next line, a
 // unit's as well as its own, follows. A line that isn't the log's JSON is

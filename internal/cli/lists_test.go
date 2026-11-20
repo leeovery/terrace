@@ -33,8 +33,13 @@ type fakeLists struct {
 	asked    []start.SurveyInput
 }
 
-func (f *fakeLists) Outputs(_ context.Context, in start.SurveyInput) ([]terragrunt.UnitOutputs, error) {
+// Outputs fails with ctx's error where ctx has ended, as a read stopped
+// by it does.
+func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) ([]terragrunt.UnitOutputs, error) {
 	f.asked = append(f.asked, in)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return f.outputs, f.err
 }
 
@@ -48,11 +53,16 @@ func (f *fakeLists) Accounts(_ context.Context, cwd string) ([]lists.Account, er
 	return f.accounts, f.err
 }
 
-var broken = path("acme-prod/production/api/broken")
+var (
+	broken = path("acme-prod/production/api/broken")
+	logs   = path("acme-prod/production/ops/logs")
+	quiet  = path("acme-prod/production/ops/quiet")
+)
 
 // someReads are database's outputs, a password among them; service's none;
-// cdn left out by its exclude block; broken's read failed; and alarms',
-// which printed JSON terrace can't read.
+// cdn left out by its exclude block; broken's read failed; alarms', which
+// printed JSON terrace can't read; logs', which Terragrunt's log cut a
+// character in; and quiet's, which printed nothing.
 func someReads() []terragrunt.UnitOutputs {
 	return []terragrunt.UnitOutputs{
 		{Unit: database, Status: terragrunt.StatusSucceeded, Outputs: []terragrunt.Output{
@@ -65,6 +75,8 @@ func someReads() []terragrunt.UnitOutputs {
 		{Unit: broken, Status: terragrunt.StatusFailed, Reason: terragrunt.ReasonRunError,
 			Cause: "downloading source url file:///no/such/module\n", Diagnostic: []string{"Error: Module not found"}},
 		{Unit: alarms, Status: terragrunt.StatusSucceeded, Err: terragrunt.ErrUnreadableOutputs},
+		{Unit: logs, Status: terragrunt.StatusSucceeded, Err: terragrunt.ErrCutOutputs},
+		{Unit: quiet, Status: terragrunt.StatusSucceeded, Err: terragrunt.ErrNoOutputsPrinted},
 	}
 }
 
@@ -101,7 +113,9 @@ func TestOutputPrintsALineForEachOutput(t *testing.T) {
 		"acme-prod/production/api/service · no outputs\n" +
 		"acme-prod/production/web/cdn · excluded, exclude block\n" +
 		"acme-prod/production/api/broken · failed, run error: downloading source url file:///no/such/module\n" +
-		"acme-prod/production/ops/alarms · its outputs printed JSON terrace can't read\n"
+		"acme-prod/production/ops/alarms · its outputs printed JSON terrace can't read\n" +
+		"acme-prod/production/ops/logs · its outputs couldn't be read whole: Terragrunt's log cut a character in them\n" +
+		"acme-prod/production/ops/quiet · its output command printed nothing\n"
 	if code != 0 || stdout != want {
 		t.Errorf("terrace output = %d,\n%s\nwant 0 and\n%s", code, stdout, want)
 	}
@@ -125,6 +139,29 @@ func TestAnEmptyTargetIsAUsageError(t *testing.T) {
 
 	if code != 2 || !strings.Contains(stderr, "an empty target names no folder") {
 		t.Errorf(`terrace output "" = %d, %q; want 2, saying an empty target names no folder`, code, stderr)
+	}
+}
+
+// A list stops as the process is sent SIGTERM or SIGHUP, exiting as an
+// interrupt; a start doesn't take them, as its run outlives it.
+func TestAListStopsOnSIGTERMAndSIGHUP(t *testing.T) {
+	w := newWorld(t)
+	var terminated []string
+	w.terminated = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		terminated = append(terminated, "asked")
+		ended, cancel := context.WithCancel(ctx)
+		cancel()
+		return ended, cancel
+	}
+
+	code, _, _ := w.terrace("output", ".")
+	planCode, _, planErr := w.terrace("plan", "acme-prod/production")
+
+	if code != 130 {
+		t.Errorf("terrace output . as SIGTERM comes = %d, want 130, as an interrupt", code)
+	}
+	if planCode != 0 || len(terminated) != 1 {
+		t.Errorf("terrace plan = %d, %q, with SIGTERM taken by %d commands; want it started, the list alone taking it", planCode, planErr, len(terminated))
 	}
 }
 
@@ -231,6 +268,7 @@ func TestListsExitAsTheirErrorsAre(t *testing.T) {
 		{"ls meeting a later terrace's record", []string{"ls"}, later, 1},
 		{"output Terragrunt fails, of config it can't parse", []string{"output", "."},
 			&lists.ReadError{Err: &terragrunt.Error{Said: "Unclosed configuration block", Err: errors.New("exit status 1")}}, 1},
+		{"output with a state folder it can't use", []string{"output", "."}, &record.StateFolderError{Dir: "/state", FileSystem: "smbfs"}, 3},
 		{"output of an empty target", []string{"output", ""}, &lists.RefusedError{Err: start.ErrNoTarget}, 2},
 		{"ls of an empty target", []string{"ls", ""}, &lists.RefusedError{Err: start.ErrNoTarget}, 2},
 	}
@@ -248,7 +286,8 @@ func TestListsExitAsTheirErrorsAre(t *testing.T) {
 
 // someUnits are vpc, applied by n4p8 and drifted since, held by k7f2;
 // database, never applied, held by k7f2 with no changes; and cdn, left out
-// of plan b6m3 by its exclude block.
+// of plan b6m3 by its exclude block, held by x9q2, whose record can't be
+// read to its start.
 func someUnits() []lists.Unit {
 	totals := seam.Totals{Change: 1}
 	return []lists.Unit{
@@ -259,7 +298,8 @@ func someUnits() []lists.Unit {
 			Holding:   []runs.Holding{{Run: "k7f2", Verb: config.VerbApply, State: seam.StateWaiting, Totals: &totals}},
 		},
 		{Path: database, Tier: "production", Holding: []runs.Holding{{Run: "k7f2", Verb: config.VerbApply, State: seam.StateWaiting}}},
-		{Path: cdn, Tier: config.DefaultTier, Excluded: &runs.Excluded{Reason: "exclude block", Run: "b6m3"}},
+		{Path: cdn, Tier: config.DefaultTier, Excluded: &runs.Excluded{Reason: "exclude block", Run: "b6m3"},
+			Holding: []runs.Holding{{Run: "x9q2", Unreadable: &record.UnreadableError{Code: "x9q2", Dir: "/state/runs/x9q2", Err: record.ErrNoStart}}}},
 	}
 }
 
@@ -291,7 +331,7 @@ func TestLsPrintsALineForEachUnit(t *testing.T) {
 	want := "acme-prod/production/platform/vpc · production · applied 2026-11-14T14:00:00+01:00 by n4p8, done · " +
 		"▲ drift: aws_security_group.db, found by b6m3 · held by k7f2, waiting\n" +
 		"acme-prod/production/api/database · production · held by k7f2, waiting\n" +
-		"acme-prod/production/web/cdn · default · left out of b6m3: exclude block\n"
+		"acme-prod/production/web/cdn · default · held by x9q2, unreadable · left out of b6m3: exclude block\n"
 	if code != 0 || stdout != want || w.lists.asked[0].Target != "acme-prod" {
 		t.Errorf("terrace ls acme-prod = %d,\n%s\nasking %+v; want 0 and\n%s", code, stdout, w.lists.asked, want)
 	}

@@ -61,12 +61,15 @@ type Excluded struct {
 
 // Holding is a run that holds a unit: its verb and where it stands, and
 // the unit's changes in its latest plan, nil where that plan doesn't
-// change the unit or it hasn't planned yet.
+// change the unit or it hasn't planned yet. Unreadable is why its record
+// can't be read in full, as record.RunState's is: one whose start can't be
+// read has no verb or state, and holds every unit.
 type Holding struct {
-	Run    seam.Code
-	Verb   config.Verb
-	State  seam.State
-	Totals *seam.Totals
+	Run        seam.Code
+	Verb       config.Verb
+	State      seam.State
+	Totals     *seam.Totals
+	Unreadable error
 }
 
 // Histories are what the repo's kept runs in store say of each of units,
@@ -132,7 +135,7 @@ type histories struct {
 func (h histories) hold(st record.RunState) {
 	for _, u := range h.units {
 		if st.HoldsUnit(u) {
-			h.holding[u] = append(h.holding[u], Holding{Run: st.Code, Verb: st.Verb, State: st.State, Totals: totalsOf(st.Summary, u)})
+			h.holding[u] = append(h.holding[u], Holding{Run: st.Code, Verb: st.Verb, State: st.State, Totals: totalsOf(st.Summary, u), Unreadable: st.Unreadable})
 		}
 	}
 }
@@ -144,12 +147,18 @@ func (h histories) read(st record.RunState, entries []seam.Entry) {
 		switch ev := e.Event.(type) {
 		case seam.UnitApplied:
 			h.apply(ev.Unit, Apply{At: e.Time, Run: st.Code, Verb: st.Verb, State: st.State})
+			r.spoke[ev.Unit] = true
+		case seam.UnitPlanned:
+			r.spoke[ev.Unit] = true
+		case seam.UnitFailed:
+			r.spoke[ev.Unit] = true
+		case seam.UnitSkipped:
+			r.spoke[ev.Unit] = true
+		case seam.UnitExcluded:
+			r.hear(nil, []seam.UnitExcluded{ev})
 		case seam.Summary:
 			h.plan(ev, st.Code, e.Time)
 			r.hear(ev.Unchanged, ev.Excluded)
-			for _, u := range ev.Units {
-				r.spoke[u.Unit] = true
-			}
 		case seam.ApplyStarted:
 			r.applying = true
 		case seam.RunFinished:
@@ -160,9 +169,6 @@ func (h histories) read(st record.RunState, entries []seam.Entry) {
 				}
 			}
 			r.hear(ev.Unchanged, ev.Excluded)
-			for _, res := range ev.Results {
-				r.spoke[res.Unit] = true
-			}
 		}
 	}
 	for u := range r.spoke {
@@ -177,8 +183,10 @@ func (h histories) read(st record.RunState, entries []seam.Entry) {
 }
 
 // runRead is what a run's events say as they're read: the units its
-// report spoke of, which it ran, found unchanged or left out, those it
-// left out with their reasons, and whether it began to apply.
+// report spoke of, which it planned, applied, failed or skipped, found
+// unchanged or left out, those it left out with their reasons, and whether
+// it began to apply. A close's results speak of no unit of their own: one
+// not reached is in them, which the report never named.
 type runRead struct {
 	spoke    map[unit.Path]bool
 	excluded map[unit.Path]string

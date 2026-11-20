@@ -156,6 +156,17 @@ type unreadableJSON struct {
 	Folder string       `json:"folder"`
 }
 
+// unreadableOf is err, why a run's record can't be read in full, as JSON's;
+// nil where it can.
+func unreadableOf(err error) *unreadableJSON {
+	e, ok := errors.AsType[*record.UnreadableError](err)
+	if !ok {
+		return nil
+	}
+	kind, _ := errkind.Of(e)
+	return &unreadableJSON{Kind: kind, Folder: e.Dir}
+}
+
 // stepJSON is a next step: what it's for, and the command that takes it,
 // to run as it is.
 type stepJSON struct {
@@ -327,10 +338,7 @@ func (sh shapes) run(st record.RunState) runJSON {
 		Next:  []stepJSON{},
 		Notes: sh.notes(st),
 	}
-	if e, ok := errors.AsType[*record.UnreadableError](st.Unreadable); ok {
-		kind, _ := errkind.Of(e)
-		j.Unreadable = &unreadableJSON{Kind: kind, Folder: e.Dir}
-	}
+	j.Unreadable = unreadableOf(st.Unreadable)
 	if st.State == "" {
 		return j
 	}

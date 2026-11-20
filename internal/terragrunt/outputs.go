@@ -35,14 +35,26 @@ type OutputsInput struct {
 type UnitOutputs struct {
 	Result
 	Outputs []Output
-	// Err is ErrUnreadableOutputs where a unit that succeeded printed JSON
-	// terrace can't read, which holds no output.
+	// Err is why a unit that succeeded holds no output: ErrUnreadableOutputs
+	// for JSON terrace can't read, ErrCutOutputs for outputs Terragrunt's
+	// log didn't keep whole, and ErrNoOutputsPrinted for none printed.
 	Err error
 }
 
 // ErrUnreadableOutputs is returned, wrapped, for output -json's JSON in a
 // shape terrace doesn't know.
 var ErrUnreadableOutputs error = unexpected("terragrunt output's JSON unreadable")
+
+// ErrCutOutputs is returned, wrapped, for a unit's outputs that
+// Terragrunt's log didn't keep whole: it logs a tool's output in messages
+// of at most 32 KiB, and writes the bytes of a character it cuts between
+// two as U+FFFD, so the character is gone.
+var ErrCutOutputs error = unexpected("terragrunt's log cut a character of the unit's outputs")
+
+// ErrNoOutputsPrinted is returned, wrapped, for a unit whose output
+// command succeeded and printed nothing, where output -json prints {} for
+// a unit with no outputs.
+var ErrNoOutputsPrinted error = unexpected("terragrunt output printed nothing")
 
 // outputJSON is the variable that makes the tool's output command print
 // JSON. Set in the environment, not among the arguments, the command's
@@ -86,7 +98,7 @@ func (c Client) Outputs(ctx context.Context, in OutputsInput) ([]UnitOutputs, er
 
 // unitOutputs are each of units' reads, from its result and what its
 // output command printed.
-func unitOutputs(units []Unit, results []Result, printed map[unit.Path]string) []UnitOutputs {
+func unitOutputs(units []Unit, results []Result, stdout map[unit.Path]printed) []UnitOutputs {
 	byUnit := make(map[unit.Path]Result, len(results))
 	for _, r := range results {
 		byUnit[r.Unit] = r
@@ -95,10 +107,23 @@ func unitOutputs(units []Unit, results []Result, printed map[unit.Path]string) [
 	for i, u := range units {
 		out[i] = UnitOutputs{Result: byUnit[u.Path]}
 		if out[i].Status == StatusSucceeded {
-			out[i].Outputs, out[i].Err = readOutputs([]byte(printed[u.Path]))
+			out[i].Outputs, out[i].Err = readPrinted(stdout[u.Path])
 		}
 	}
 	return out
+}
+
+// readPrinted reads what a unit's output command printed: none of it where
+// it printed nothing, or where the log cut a character in it, whatever
+// JSON is left.
+func readPrinted(p printed) ([]Output, error) {
+	switch {
+	case p.cut:
+		return nil, ErrCutOutputs
+	case p.text == "":
+		return nil, ErrNoOutputsPrinted
+	}
+	return readOutputs([]byte(p.text))
 }
 
 // readOutputs reads output -json's JSON, dropping every sensitive value as

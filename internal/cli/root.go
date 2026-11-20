@@ -38,6 +38,10 @@ type Deps struct {
 	Now func() time.Time
 	// Terminals are which of stdin and stdout are terminals.
 	Terminals Terminals
+	// Terminated is ctx, ended too as the process is sent SIGTERM or
+	// SIGHUP, which the lists take as an interrupt; nil ends it no more.
+	// A start and a run's process don't: a run outlives what started it.
+	Terminated func(ctx context.Context) (context.Context, context.CancelFunc)
 }
 
 // Terminals are which of the command's stdin and stdout are terminals.

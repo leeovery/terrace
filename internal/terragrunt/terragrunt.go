@@ -13,9 +13,13 @@
 // comes through the log in lines naming its unit, where given among the
 // arguments, Terragrunt passes it through raw, naming none. Terragrunt
 // logs a tool's output in messages of at most 32 KiB, cut anywhere, so a
-// unit's JSON is joined from them as written. It holds secrets in clear,
-// so it reaches no event, and streams through a file as a plan's output
-// does, where a pipe would splice the log's lines with a hook's writes.
+// unit's JSON is joined from them as written; a character cut between two
+// comes through as U+FFFD at each side, its bytes gone, so a unit whose
+// output holds one at a cut reads none (ErrCutOutputs). It holds secrets
+// in clear, so it reaches no event, and streams through a file as a plan's
+// output does, where a pipe would splice the log's lines with a hook's
+// writes. Raw output that ends without a newline, as a hook's printf, has
+// the log's next line glued on, which is parted from it where it begins.
 //
 // Terragrunt's version is checked before it runs anything else. find, as
 // it reads the units' dependencies, evaluates their config, which may read

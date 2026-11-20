@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func noEnv(string) string { return "" }
@@ -29,5 +32,26 @@ func TestRunRefusesAnUnknownCommand(t *testing.T) {
 
 	if want := "terrace: unknown command \"frobnicate\" for \"terrace\"\n"; code != 2 || stdout != "" || stderr != want {
 		t.Errorf("run(frobnicate) = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
+	}
+}
+
+// SIGTERM and SIGHUP end the context the lists run under, as an interrupt
+// ends every command's, so a list stops Terragrunt and cleans up.
+func TestTerminatedEndsOnSIGTERMAndSIGHUP(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			ctx, stop := terminated(t.Context())
+			defer stop()
+
+			if err := syscall.Kill(os.Getpid(), sig); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+				t.Errorf("%s left the context going", sig)
+			}
+		})
 	}
 }

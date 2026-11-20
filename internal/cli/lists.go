@@ -43,18 +43,34 @@ func (f format) emitList(cmd *cobra.Command, v any, lines []string) error {
 }
 
 // surveyed is what ask gives of target, read from the folder the command
-// runs in, where a refusal's words are written from, as a start's are.
-func surveyed[T any](ctx context.Context, c commands, target string, ask func(start.SurveyInput) (T, error)) (T, error) {
+// runs in, where a refusal's words are written from, as a start's are. A
+// list starts nothing that should outlive terrace, so SIGTERM and SIGHUP
+// end ask's ctx as an interrupt does (Deps.Terminated): Terragrunt is
+// stopped, and the read cleans up after itself.
+func surveyed[T any](ctx context.Context, c commands, target string, ask func(context.Context, start.SurveyInput) (T, error)) (T, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
 		var none T
 		return none, fmt.Errorf("read the current folder: %w", err)
 	}
-	got, err := ask(start.SurveyInput{Cwd: cwd, Target: target})
+	listCtx, stop := c.terminable(ctx)
+	defer stop()
+	got, err := ask(listCtx, start.SurveyInput{Cwd: cwd, Target: target})
 	if err != nil {
+		if listCtx.Err() != nil && ctx.Err() == nil {
+			err = &signalledError{err: err}
+		}
 		return got, within(c.locate(ctx, cwd), err)
 	}
 	return got, nil
+}
+
+// terminable is ctx, ended too as Deps.Terminated ends it, where it's set.
+func (c commands) terminable(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.deps.Terminated == nil {
+		return context.WithCancel(ctx)
+	}
+	return c.deps.Terminated(ctx)
 }
 
 // outputCommand prints each unit's outputs (3.1.7): a read, not a run.
@@ -65,9 +81,7 @@ func (c commands) outputCommand() *cobra.Command {
 		Short: "Print each unit's outputs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			reads, err := surveyed(cmd.Context(), c, args[0], func(in start.SurveyInput) ([]terragrunt.UnitOutputs, error) {
-				return c.deps.Lists.Outputs(cmd.Context(), in)
-			})
+			reads, err := surveyed(cmd.Context(), c, args[0], c.deps.Lists.Outputs)
 			if err != nil {
 				return err
 			}
@@ -91,9 +105,7 @@ func (c commands) lsCommand() *cobra.Command {
 			if len(args) > 0 {
 				target = args[0]
 			}
-			units, err := surveyed(cmd.Context(), c, target, func(in start.SurveyInput) ([]lists.Unit, error) {
-				return c.deps.Lists.Units(cmd.Context(), in)
-			})
+			units, err := surveyed(cmd.Context(), c, target, c.deps.Lists.Units)
 			if err != nil {
 				return err
 			}
@@ -114,8 +126,8 @@ func (c commands) accountsCommand() *cobra.Command {
 		Short: "List each account's login, delete sign-in and write-access warning",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			accounts, err := surveyed(cmd.Context(), c, "", func(in start.SurveyInput) ([]lists.Account, error) {
-				return c.deps.Lists.Accounts(cmd.Context(), in.Cwd)
+			accounts, err := surveyed(cmd.Context(), c, "", func(ctx context.Context, in start.SurveyInput) ([]lists.Account, error) {
+				return c.deps.Lists.Accounts(ctx, in.Cwd)
 			})
 			if err != nil {
 				return err
@@ -136,7 +148,7 @@ func outputLines(reads []terragrunt.UnitOutputs) []string {
 	for _, r := range reads {
 		switch {
 		case r.Err != nil:
-			lines = append(lines, fmt.Sprintf("%s · its outputs printed JSON terrace can't read", r.Unit))
+			lines = append(lines, fmt.Sprintf("%s · %s", r.Unit, unreadableWords(r.Err)))
 		case r.Status != terragrunt.StatusSucceeded:
 			lines = append(lines, fmt.Sprintf("%s · %s", r.Unit, resultWords(r.Result)))
 		case len(r.Outputs) == 0:
@@ -162,6 +174,17 @@ func resultWords(r terragrunt.Result) string {
 	return words
 }
 
+// unreadableWords are why err, a read that succeeded, holds no outputs.
+func unreadableWords(err error) string {
+	switch {
+	case errors.Is(err, terragrunt.ErrCutOutputs):
+		return "its outputs couldn't be read whole: Terragrunt's log cut a character in them"
+	case errors.Is(err, terragrunt.ErrNoOutputsPrinted):
+		return "its output command printed nothing"
+	}
+	return "its outputs printed JSON terrace can't read"
+}
+
 func outputWords(o terragrunt.Output) string {
 	if o.Sensitive {
 		return o.Name + " (sensitive)"
@@ -184,7 +207,7 @@ func (sh shapes) unitLines(units []lists.Unit) []string {
 			parts = append(parts, fmt.Sprintf("▲ drift: %s, found by %s", strings.Join(d.Resources, ", "), d.Run))
 		}
 		for _, h := range u.Holding {
-			parts = append(parts, fmt.Sprintf("held by %s, %s", h.Run, h.State))
+			parts = append(parts, holdingWords(h))
 		}
 		if x := u.Excluded; x != nil {
 			parts = append(parts, fmt.Sprintf("left out of %s: %s", x.Run, x.Reason))
@@ -209,6 +232,15 @@ func (sh shapes) accountLines(accounts []lists.Account) []string {
 		lines[i] = strings.Join(parts, " · ")
 	}
 	return lines
+}
+
+// holdingWords are a run that holds a unit: where it stands, or that its
+// record can't be read, as line words a run.
+func holdingWords(h runs.Holding) string {
+	if h.Unreadable != nil {
+		return fmt.Sprintf("held by %s, unreadable", h.Run)
+	}
+	return fmt.Sprintf("held by %s, %s", h.Run, h.State)
 }
 
 // accountOf names a: by its name and ID, or without the guard, its ID

@@ -5,7 +5,9 @@ package terragrunt_test
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,38 +88,109 @@ func TestOutputsReadEveryUnitInOneRun(t *testing.T) {
 
 // sized is a module whose output o is a string of rows times columns of
 // sixteen bytes, and whose output secret is sensitive.
-func sized(rows, columns int) string {
+func sized(rows, columns int) string { return filled("0123456789abcdef", rows, columns) }
+
+// filled is a module whose output o is fill, rows times columns times,
+// and whose output secret is sensitive.
+func filled(fill string, rows, columns int) string {
 	return fmt.Sprintf("resource \"terraform_data\" \"x\" {\n  input = \"x\"\n}\n\n"+
-		"output \"o\" {\n  value = join(\"\", [for i in range(%d) : join(\"\", [for j in range(%d) : \"0123456789abcdef\"])])\n}\n\n"+
-		"output \"secret\" {\n  value     = \"hunter2\"\n  sensitive = true\n}\n", rows, columns)
+		"output \"o\" {\n  value = join(\"\", [for i in range(%d) : join(\"\", [for j in range(%d) : \"%s\"])])\n}\n\n"+
+		"output \"secret\" {\n  value     = \"hunter2\"\n  sensitive = true\n}\n", rows, columns, fill)
+}
+
+// sizedUnit is a scratch unit of TestOutputsReadOutputsOfAnySize: its
+// config, and what its o is filled with, how many times.
+type sizedUnit struct {
+	config, fill string
+	times        int
 }
 
 // A unit's outputs are read whole whatever their size, though Terragrunt
 // logs a tool's output in messages of at most 32 KiB: one over 32 KiB, one
 // over a megabyte, each read beside units whose hooks print to stdout and
-// stderr as they run, which the log keeps apart (spec 3.4.15).
+// stderr as they run, which the log keeps apart (spec 3.4.15). Outputs of
+// characters of two, three and four bytes are read whole, or, where the
+// log cut a character between two messages, which its bytes are gone
+// from, none, the row saying so: never a value the log changed.
 func TestOutputsReadOutputsOfAnySize(t *testing.T) {
 	d := newDemo(t, "applied")
 	c := d.client()
 	hook := "terraform {\n  before_hook \"pre\" {\n    commands = [\"output\"]\n" +
 		"    execute  = [\"sh\", \"-c\", \"for i in 1 2 3 4 5 6 7 8; do echo hook-$i; echo hook-$i >&2; done\"]\n  }\n}\n"
-	hcl := map[string]string{"kib": "", "mib": "", "hooked-a": hook, "hooked-b": hook}
-	modules := map[string]string{"kib": sized(100, 25), "mib": sized(1000, 70), "hooked-a": sized(200, 25), "hooked-b": sized(200, 25)}
-	units := applyScratch(t, d, c, hcl, modules)
+	units := map[string]sizedUnit{
+		"kib":      {"", "0123456789abcdef", 100 * 25},
+		"mib":      {"", "0123456789abcdef", 1000 * 70},
+		"hooked-a": {hook, "0123456789abcdef", 200 * 25},
+		"hooked-b": {hook, "0123456789abcdef", 200 * 25},
+		"two":      {"", "é", 100 * 400},
+		"three":    {"", "€", 100 * 400},
+		"four":     {"", "😀", 100 * 400},
+	}
+	hcl, modules := map[string]string{}, map[string]string{}
+	for name, u := range units {
+		hcl[name], modules[name] = u.config, filled(u.fill, 100, u.times/100)
+	}
+	scratch := applyScratch(t, d, c, hcl, modules)
 
 	got, err := c.Outputs(t.Context(), terragrunt.OutputsInput{
-		Root: d.root, Units: units, Dir: gittest.TempDir(t), LogFile: logFile(t),
+		Root: d.root, Units: scratch, Dir: gittest.TempDir(t), LogFile: logFile(t),
 	})
 
 	if err != nil {
 		t.Fatalf("Outputs() error = %v", err)
 	}
-	want := map[string]int{"kib": 100 * 25, "mib": 1000 * 70, "hooked-a": 200 * 25, "hooked-b": 200 * 25}
+	for _, r := range got {
+		u := units[strings.TrimPrefix(r.Unit.String(), "scratch/")]
+		whole := r.Err == nil && len(r.Outputs) == 2 && string(r.Outputs[0].Value) == `"`+strings.Repeat(u.fill, u.times)+`"`
+		cut := errors.Is(r.Err, terragrunt.ErrCutOutputs) && r.Outputs == nil && u.fill != "0123456789abcdef"
+		if !whole && !cut {
+			t.Errorf("Outputs() of %s = %d outputs, %v; want o whole, %d times %q, or none where the log cut a character", r.Unit, len(r.Outputs), r.Err, u.times, u.fill)
+		}
+	}
+}
+
+// A hook that prints with no newline glues the log's next line onto its
+// output, here a piece of another unit's big output, which OpenTofu
+// prints slowly so the hook's write comes between its pieces: the line is
+// parted, and both units read whole.
+func TestOutputsPartALogLineGluedToAHooksOutput(t *testing.T) {
+	d := newDemo(t, "applied")
+	d.env = slices.DeleteFunc(d.env, func(v string) bool { return strings.HasPrefix(v, "TG_TF_PATH=") })
+	c := d.client()
+	slow := filepath.Join(d.world, "slow-tofu")
+	writeFile(t, slow, "#!/bin/sh\nif [ \"$1\" = output ]; then\n  tmp=$(mktemp -d)\n  tofu \"$@\" > \"$tmp/out\" || exit $?\n"+
+		"  cd \"$tmp\" && split -b 20000 out part && for f in part*; do cat \"$f\"; sleep 0.2; done\n  exit 0\nfi\nexec tofu \"$@\"\n")
+	if err := os.Chmod(slow, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	glue := "terraform {\n  before_hook \"pre\" {\n    commands = [\"output\"]\n    execute  = [\"sleep\", \"1.5\"]\n  }\n" +
+		"  after_hook \"post\" {\n    commands = [\"output\"]\n    execute  = [\"sh\", \"-c\", \"printf no-newline\"]\n  }\n}\n"
+	units := applyScratch(t, d, c,
+		map[string]string{"big": "terraform_binary = \"" + slow + "\"\n", "glue": glue},
+		map[string]string{"big": sized(1000, 25), "glue": sized(10, 25)})
+	var texts []string
+
+	got, err := c.Outputs(t.Context(), terragrunt.OutputsInput{
+		Root: d.root, Units: units, Dir: gittest.TempDir(t), LogFile: logFile(t),
+		Events: func(e terragrunt.Event) {
+			if e.Kind == terragrunt.EventText {
+				texts = append(texts, e.Text)
+			}
+		},
+	})
+
+	if err != nil {
+		t.Fatalf("Outputs() error = %v", err)
+	}
+	want := map[string]int{"big": 1000 * 25, "glue": 10 * 25}
 	for _, r := range got {
 		name := strings.TrimPrefix(r.Unit.String(), "scratch/")
 		if r.Err != nil || len(r.Outputs) != 2 || string(r.Outputs[0].Value) != `"`+strings.Repeat("0123456789abcdef", want[name])+`"` {
 			t.Errorf("Outputs() of %s = %d outputs, %v; want o whole, of %d bytes", r.Unit, len(r.Outputs), r.Err, 16*want[name])
 		}
+	}
+	if !slices.Contains(texts, "no-newline") {
+		t.Errorf("the read's text = %q, want the hook's output, parted from the log's line", texts)
 	}
 }
 

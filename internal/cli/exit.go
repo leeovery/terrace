@@ -50,7 +50,7 @@ func statusOf(ctx context.Context, err error) int {
 	if s, ok := errors.AsType[*statusError](err); ok {
 		return s.status
 	}
-	if ctx.Err() != nil {
+	if _, ok := errors.AsType[*signalledError](err); ok || ctx.Err() != nil {
 		return statusInterrupted
 	}
 	if _, ok := errors.AsType[*launch.RunError](err); ok {
@@ -118,6 +118,15 @@ func exit(status int) error {
 	}
 	return &statusError{status: status}
 }
+
+// signalledError is a list's error once SIGTERM or SIGHUP ended it, which
+// exits as an interrupt does.
+type signalledError struct {
+	err error
+}
+
+func (e *signalledError) Error() string { return e.err.Error() }
+func (e *signalledError) Unwrap() error { return e.err }
 
 // startError is a run's start refused or failed, with the command line that
 // asked for it, which a refusal's next steps run again in part.

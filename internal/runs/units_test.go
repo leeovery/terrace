@@ -196,13 +196,51 @@ type planAt func(t *testing.T, s *record.Store, clk *clock, at time.Time) *recor
 // planned them both.
 func takenAt(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.Run {
 	t.Helper()
-	return driftAt(t, s, clk, at)
+	clk.set(at)
+	return startRun(t, s, started(config.VerbPlan),
+		seam.UnitPlanned{Unit: vpc, Round: 1}, seam.UnitPlanned{Unit: database, Round: 1}, planned(seam.NeedNone), finished(seam.StateDone))
+}
+
+// excludedEventAt is a plan of vpc and database, recorded at at, still
+// planning, whose event says Terragrunt left vpc out by its exclude block.
+func excludedEventAt(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.Run {
+	t.Helper()
+	clk.set(at)
+	return startRun(t, s, started(config.VerbPlan), seam.UnitExcluded{Unit: vpc, Reason: "exclude block"})
+}
+
+// failedPlanAt is a plan of vpc and database, recorded at at, whose report
+// gave vpc failed.
+func failedPlanAt(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.Run {
+	t.Helper()
+	clk.set(at)
+	sum := planned(seam.NeedNone)
+	sum.Units, sum.ExpiresAt = nil, time.Time{}
+	sum.Flags = []seam.Flag{{Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: vpc, Diagnostic: []string{"Error: boom"}}}
+	return startRun(t, s, started(config.VerbPlan),
+		seam.UnitFailed{Unit: vpc, Phase: seam.PhasePlan, Round: 1, Diagnostic: []string{"Error: boom"}},
+		sum, finished(seam.StateFailed))
+}
+
+// notReachedAt is an apply of vpc and database, recorded at at, that
+// failed before Terragrunt reported on either: its close gives each not
+// reached.
+func notReachedAt(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.Run {
+	t.Helper()
+	clk.set(at)
+	closed := finished(seam.StateFailed)
+	closed.Results = []seam.Result{
+		{Unit: vpc, Outcome: seam.OutcomeNotReached, Round: 1, Unreached: seam.StateFailed},
+		{Unit: database, Outcome: seam.OutcomeNotReached, Round: 1, Unreached: seam.StateFailed},
+	}
+	return startRun(t, s, started(config.VerbApply), closed)
 }
 
 // 3.4.14: whether a unit is excluded is what Terragrunt's report said in
-// the newest kept run whose report spoke of it, with its reason and that
-// run: a run still planning, or one that failed before its report, says
-// nothing of it. Where no kept run's report spoke of it, there's nothing
+// the newest kept run whose report spoke of it, planning, applying,
+// failing, skipping, finding unchanged or leaving it out, with its reason
+// and that run: a run still planning, or one that failed before its
+// report, its close giving the unit not reached, says nothing of it. Where no kept run's report spoke of it, there's nothing
 // to say.
 func TestAUnitIsExcludedAsTheNewestRunOverItSaid(t *testing.T) {
 	tests := []struct {
@@ -215,6 +253,9 @@ func TestAUnitIsExcludedAsTheNewestRunOverItSaid(t *testing.T) {
 		{"taken by the newest run since one left it out", excludedAt, takenAt, ""},
 		{"beneath a run still planning", excludedAt, stillPlanningAt, "older"},
 		{"beneath a run that failed before its report", excludedAt, failedAt, "older"},
+		{"beneath a run whose close gives it not reached", excludedAt, notReachedAt, "older"},
+		{"taken by the newest run, which failed it", excludedAt, failedPlanAt, ""},
+		{"left out by the newest run's own event", takenAt, excludedEventAt, "newer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -304,7 +345,7 @@ func TestARunThatCantBeReadHoldsWhatItsKnownTo(t *testing.T) {
 
 	got := histories(t, s, vpc)[vpc]
 
-	if len(got.Holding) != 1 || got.Holding[0].Run != w.Code() || got.LastApply != nil {
-		t.Errorf("vpc's history beside an unreadable run = %+v, want it held by %s alone", got, w.Code())
+	if len(got.Holding) != 1 || got.Holding[0].Run != w.Code() || got.Holding[0].Unreadable == nil || got.LastApply != nil {
+		t.Errorf("vpc's history beside an unreadable run = %+v, want it held by %s alone, saying why it can't be read", got, w.Code())
 	}
 }

@@ -115,9 +115,21 @@ type Outcome struct {
 	// run, which may say why a unit failed where nothing else does.
 	Said string
 	// stdout is, in a secret run, each unit's stdout of the run's command
-	// in its last attempt, as the tool wrote it.
-	stdout map[unit.Path]string
+	// in its last attempt, as the log holds it.
+	stdout map[unit.Path]printed
 }
+
+// printed is a unit's stdout as the log holds it, and whether the log cut
+// a character in it, which it writes as U+FFFD at each side of the cut
+// between two of its messages: a character's bytes, gone.
+type printed struct {
+	text string
+	cut  bool
+}
+
+// replacement is U+FFFD, as Terragrunt's log writes the bytes of a
+// character it cuts between two messages.
+const replacement = "\uFFFD"
 
 // reportFile is the name of a run's report in its Dir.
 const reportFile = "report.json"
@@ -432,7 +444,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	env := CleanEnvironment(c.Environ, in.Profile)
 	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events)
 	if extra.Secret {
-		l.stdout = map[unit.Path]*strings.Builder{}
+		l.stdout = map[unit.Path]*printing{}
 	}
 	cmd := runner.Command{Dir: in.Root, Env: slices.Concat(env.Vars, extra.Env), Name: binary, Args: args}
 	ending, runErr := c.output(ctx, cmd, extra.Log, l, in.OnStart)
@@ -444,7 +456,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	// A context that ends once Terragrunt has exited by itself changes
 	// nothing it did, so the runner's word alone says it was signalled.
 	signalled := ending.Signalled() || errors.Is(runErr, runner.ErrNotStarted) && errors.Is(runErr, ctx.Err())
-	o := Outcome{Removed: env.Removed, Signalled: signalled, Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n"), stdout: texts(l.stdout)}
+	o := Outcome{Removed: env.Removed, Signalled: signalled, Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n"), stdout: printedOf(l.stdout)}
 	results, readErr := readReportFile(report, in.Root, in.Units)
 	end := Ended{Dir: in.Root, Args: args, Said: l.said(), RunErr: runErr, Crashed: l.crash.Crashed(readErr)}
 	switch {
@@ -755,8 +767,8 @@ type logCollector struct {
 	// the unit's last attempt.
 	diag, tool map[unit.Path]*strings.Builder
 	// stdout is, in a secret run alone, OpenTofu's stdout of the run's
-	// command, as written, of the unit's last attempt.
-	stdout map[unit.Path]*strings.Builder
+	// command, as the log holds it, of the unit's last attempt.
+	stdout map[unit.Path]*printing
 	// ran are the units whose OpenTofu ran the run's command, as its
 	// output says, in any attempt.
 	ran map[unit.Path]bool
@@ -856,12 +868,13 @@ func (l *logCollector) flush() {
 }
 
 func (l *logCollector) line(line []byte) {
-	m := l.reader.read(line)
-	l.keep(m)
-	for _, e := range m.events() {
-		l.crash.See(e)
-		if l.events != nil && !l.secretOutput(e) {
-			l.events(e)
+	for _, m := range l.reader.messages(line) {
+		l.keep(m)
+		for _, e := range m.events() {
+			l.crash.See(e)
+			if l.events != nil && !l.secretOutput(e) {
+				l.events(e)
+			}
 		}
 	}
 }
@@ -879,7 +892,7 @@ func (l *logCollector) keep(m message) {
 		l.ran[e.Unit] = true
 	}
 	if l.secretOutput(e) {
-		builder(l.stdout, e.Unit).WriteString(m.msg)
+		l.print(e.Unit, m.msg)
 	}
 	switch {
 	case e.Kind == EventOutput && saysInterrupted(m.msg):
@@ -1041,14 +1054,36 @@ func builder(m map[unit.Path]*strings.Builder, u unit.Path) *strings.Builder {
 	return b
 }
 
-// texts are each of m's builders' text; nil for a nil m.
-func texts(m map[unit.Path]*strings.Builder) map[unit.Path]string {
+// printing is a unit's stdout as it's read, message by message.
+type printing struct {
+	text strings.Builder
+	cut  bool
+}
+
+// print adds msg, a message of u's stdout, to what u printed, marking it
+// cut where U+FFFD ends the message before or begins msg: there the log
+// may have cut a character. A real U+FFFD there reads cut too, which
+// fails safe.
+func (l *logCollector) print(u unit.Path, msg string) {
+	p, ok := l.stdout[u]
+	if !ok {
+		p = &printing{}
+		l.stdout[u] = p
+	}
+	if p.text.Len() > 0 && (strings.HasSuffix(p.text.String(), replacement) || strings.HasPrefix(msg, replacement)) {
+		p.cut = true
+	}
+	p.text.WriteString(msg)
+}
+
+// printedOf is what each unit printed; nil for a nil m.
+func printedOf(m map[unit.Path]*printing) map[unit.Path]printed {
 	if m == nil {
 		return nil
 	}
-	out := make(map[unit.Path]string, len(m))
-	for u, b := range m {
-		out[u] = b.String()
+	out := make(map[unit.Path]printed, len(m))
+	for u, p := range m {
+		out[u] = printed{text: p.text.String(), cut: p.cut}
 	}
 	return out
 }
