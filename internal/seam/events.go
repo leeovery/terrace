@@ -116,6 +116,9 @@ type Progress struct {
 	Running   int   `json:"running"`
 	Queued    int   `json:"queued"`
 	NoChanges int   `json:"no_changes"`
+	// Estimate is how long the round's plan or apply has left, as the
+	// engine reckons it; zero where it can't tell.
+	Estimate time.Duration `json:"estimate,omitzero"`
 }
 
 // Summary is a round's plan, summed up (7.2): a later round's covers that

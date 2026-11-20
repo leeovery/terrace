@@ -51,8 +51,10 @@ func (f format) emit(cmd *cobra.Command, v any, plain string) error {
 	return err
 }
 
-// startCommand is plan, apply or destroy: it starts the run detached and
-// returns it at once, its code given (3.3.4, 4.1.5).
+// startCommand is plan, apply or destroy: it starts the run detached, then
+// with --json returns it at once, its code given (3.3.4, 4.1.5), and else
+// shows it as it happens, live in a terminal and as plain lines elsewhere
+// (4.1.6, 3.3.1).
 func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 	var (
 		flags seam.Flags
@@ -67,7 +69,14 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return out.emit(cmd, c.shapes(cmd.Context(), r).full(st), line(st))
+			if out.json {
+				return writeJSON(cmd.OutOrStdout(), c.shapes(cmd.Context(), r).full(st))
+			}
+			r, run, err := c.run(cmd.Context(), string(st.Code))
+			if err != nil {
+				return err
+			}
+			return c.view(cmd, r, run)
 		},
 	}
 	cmd.Flags().BoolVar(&flags.WithDeps, "with-deps", false, "take the units the target depends on too")

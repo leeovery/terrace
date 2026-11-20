@@ -57,7 +57,13 @@ type world struct {
 	cloud *cloudtest.Fake
 	// terminated is Deps.Terminated; nil, none.
 	terminated func(context.Context) (context.Context, context.CancelFunc)
+	// screen is Deps.Screen; nil, stdout is no terminal.
+	screen cli.Screen
+	// env is the environment Deps.Getenv reads.
+	env map[string]string
 }
+
+func (w *world) getenv(name string) string { return w.env[name] }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
@@ -99,6 +105,8 @@ func (w *world) deps() cli.Deps {
 		Terminals:  w.terminals,
 		Profiles:   w.cloud,
 		Terminated: w.terminated,
+		Screen:     w.screen,
+		Getenv:     w.getenv,
 	}
 }
 
@@ -195,12 +203,14 @@ func started(verb config.Verb) seam.RunStarted {
 }
 
 // launcher starts each run it's asked for in its world's records, with
-// the command's verb, target, flags and starter, or refuses it with err;
-// or, where failed is set, fails it with failed's error once recorded.
+// the command's verb, target, flags and starter, then records then, as its
+// process would; or refuses it with err; or, where failed is set, fails it
+// with failed's error once recorded.
 type launcher struct {
 	w      *world
 	err    error
 	failed func(record.RunState) error
+	then   []seam.Event
 	asked  []start.Input
 }
 
@@ -218,7 +228,9 @@ func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState,
 	}
 	ev := started(in.Verb)
 	ev.Target, ev.Flags, ev.By = path(in.Target), in.Flags, in.By
-	return l.w.startIn(ctx, ev).State(ctx)
+	run := l.w.startIn(ctx, ev)
+	l.w.appendIn(ctx, run, l.then...)
+	return run.State(ctx)
 }
 
 // process records the openings it's asked to run.

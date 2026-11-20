@@ -1,0 +1,24 @@
+ terrace ─ apply acme-prod/production                                                      eu-west-1 · k7f2
+
+ approved 14:11 · round 1 of 2 · 24 units to apply · 16 unchanged
+
+ ✓ ops/sns            +1        + aws_sns_topic.oncall                                                 4.8s
+ ✓ platform/ecr       +1        + aws_ecr_repository.worker                                            6.2s
+ ✓ data/bucket        ~1 ←1     ~ aws_s3_bucket_policy.raw policy  ← aws_s3_bucket.logs                3.9s
+ ✓ auth/pool          ~1        ~ aws_cognito_user_pool.main password_policy                           5.1s
+ ✓ web/bucket         ~1        ~ aws_s3_bucket_lifecycle_configuration.assets rule                    2.2s
+ ✓ platform/cluster   ~1        ~ aws_eks_cluster.main enabled_cluster_log_types                      41.0s
+ ✓ data/stream        +3        + aws_kinesis_stream.events  + aws_iam_role.firehose  +1 more         48.3s
+ ✓ platform/nodes     ~2        ~ aws_eks_node_group.general scaling_config  +1 more                  34.6s
+ ✓ platform/endpoints +2        + aws_vpc_endpoint.ssm  + aws_vpc_endpoint.ssmmessages               1m 38s
+ ✓ api/queue          +2        + aws_sqs_queue.jobs  + aws_sqs_queue.jobs_dlq                         2.7s
+
+ 10 of 24 applied  ━━━━━━━━────────────  4 running · 9 queued · 1 for round 2        6m 41s · about 5m left
+ ⠋ api/database       ┃ aws_db_instance.main: Still creating... [4m30s elapsed]                      4m 50s
+ ⠋ web/cdn            ┃ aws_cloudfront_distribution.main: Still modifying... [id=E2Q4M8ZK1XW7PL, 2…  3m 02s
+ ⠋ data/warehouse   ◆ ┃ aws_redshift_cluster.main: Modifications complete after 2m3s [id=acme-prod…  2m 14s
+ ⠋ ops/iam          ◇ ┃ Acquiring state lock. This may take a few moments...                   quiet 1m 40s
+ ○ 9 queued             api/cache · auth/lambda · api/service · api/alb · api/dns · web/service · +3 more
+ ↻ data/etl             waits for round 2 · planned against mock outputs from data/stream
+
+ ctrl-c detach or cancel   l log   s show

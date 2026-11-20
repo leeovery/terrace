@@ -1,0 +1,35 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mapply[0m acme-prod/production                                                      [0;2meu-west-1 · [0;1mk7f2[0m
+
+ approved 14:11[0;2m · [0mround 1 of 2[0;2m · [0m24 units to apply[0;2m · 16 unchanged[0m
+
+ [0;32m✓[0m [0;1mops/sns[0m            [0;32m+1[0m        [0;32m+[0m [0;2maws_sns_topic.oncall[0m                                                 [0;2m4.8s[0m
+ [0;32m✓[0m [0;1mplatform/ecr[0m       [0;32m+1[0m        [0;32m+[0m [0;2maws_ecr_repository.worker[0m                                            [0;2m6.2s[0m
+ [0;32m✓[0m [0;1mdata/bucket[0m        ~1 [0;36m←1[0m     ~ [0;2maws_s3_bucket_policy.raw[0m policy  [0;36m←[0m [0;2maws_s3_bucket.logs[0m                [0;2m3.9s[0m
+ [0;32m✓[0m [0;1mauth/pool[0m          ~1        ~ [0;2maws_cognito_user_pool.main[0m password_policy                           [0;2m5.1s[0m
+ [0;32m✓[0m [0;1mweb/bucket[0m         ~1        ~ [0;2maws_s3_bucket_lifecycle_configuration.assets[0m rule                    [0;2m2.2s[0m
+ [0;32m✓[0m [0;1mplatform/cluster[0m   ~1        ~ [0;2maws_eks_cluster.main[0m enabled_cluster_log_types                      [0;2m41.0s[0m
+ [0;32m✓[0m [0;1mdata/stream[0m        [0;32m+3[0m        [0;32m+[0m [0;2maws_kinesis_stream.events[0m  [0;32m+[0m [0;2maws_iam_role.firehose[0m  [0;2m+1 more[0m         [0;2m48.3s[0m
+ [0;32m✓[0m [0;1mplatform/nodes[0m     ~2        ~ [0;2maws_eks_node_group.general[0m scaling_config  [0;2m+1 more[0m                  [0;2m34.6s[0m
+ [0;32m✓[0m [0;1mplatform/endpoints[0m [0;32m+2[0m        [0;32m+[0m [0;2maws_vpc_endpoint.ssm[0m  [0;32m+[0m [0;2maws_vpc_endpoint.ssmmessages[0m               [0;2m1m 38s[0m
+ [0;32m✓[0m [0;1mapi/queue[0m          [0;32m+2[0m        [0;32m+[0m [0;2maws_sqs_queue.jobs[0m  [0;32m+[0m [0;2maws_sqs_queue.jobs_dlq[0m                         [0;2m2.7s[0m
+ [0;32m✓[0m [0;1mdata/warehouse[0m     ~1        ~ [0;2maws_redshift_cluster.main[0m number_of_nodes                          [0;2m2m 31s[0m
+ [0;32m✓[0m [0;1mweb/cdn[0m            ~1        ~ [0;2maws_cloudfront_distribution.main[0m default_cache_behavior, …         [0;2m4m 47s[0m
+ [0;32m✓[0m [0;1mops/iam[0m            ~2        ~ [0;2maws_iam_role.deploy[0m max_session_duration  [0;2m+1 more[0m                  [0;2m2m 06s[0m
+ [0;32m✓[0m [0;1mapi/cache[0m          ~1        ~ [0;2maws_elasticache_replication_group.main[0m engine_version              [0;2m3m 12s[0m
+ [0;32m✓[0m [0;1mauth/lambda[0m        ~1        ~ [0;2maws_lambda_function.pre_signup[0m runtime, source_code_hash            [0;2m11.4s[0m
+ [0;32m✓[0m [0;1mapi/alb[0m            ~1 [0;31m-1[0m     [0;31m-[0m [0;2maws_lb_listener_rule.legacy_redirect[0m  [0;2m+1 more[0m                        [0;2m4.0s[0m
+ [0;32m✓[0m [0;1mweb/service[0m        ~1        ~ [0;2maws_ecs_service.web[0m task_definition                                [0;2m1m 21s[0m
+ [0;32m✓[0m [0;1mapi/dns[0m            [0;32m+1[0m [0;31m-1[0m     [0;31m-[0m [0;2maws_route53_record.old_api[0m  [0;32m+[0m [0;2maws_route53_record.api_v2[0m             [0;2m38.9s[0m
+ [0;32m✓[0m [0;1mweb/dns[0m            ~1        ~ [0;2maws_route53_record.www[0m alias                                        [0;2m36.2s[0m
+ [0;32m✓[0m [0;1mdata/alarms[0m        [0;32m+4[0m        [0;32m+[0m [0;2maws_cloudwatch_metric_alarm.stream_lag[0m  [0;2m+3 more[0m                      [0;2m3.3s[0m
+ [0;32m✓[0m [0;1mapi/database[0m       [0;32m+1[0m ~2 [0;31m±1[0m  [0;31m±[0m [0;2maws_db_instance.main[0m engine_version, …  [0;2m+3 more[0m                    [0;2m9m 52s[0m
+ [0;32m✓[0m [0;1mapi/service[0m        ~2        ~ [0;2maws_ecs_service.api[0m desired_count  [0;2m+1 more[0m                         [0;2m1m 05s[0m
+ [0;32m✓[0m [0;1mops/alarms[0m         ~1        ~ [0;2maws_cloudwatch_metric_alarm.api_5xx[0m threshold                        [0;2m2.9s[0m
+ [0;36m↻[0m [0;1mdata/etl[0m             waits for round 2[0;2m · planned against mock outputs from data/stream[0m
+
+ [0;32m✓[0m [0;1mround 1 of 2 done[0;2m · [0m23 units applied  [0;32m+15[0m ~20 [0;31m±1[0m [0;31m-2[0m [0;36m←1[0m                                           [0;2m13m 26s[0m
+
+ [0;1m0 of 1[0m planned  [0;2m────────────────────[0m  1 planning                                  13m 41s[0;2m · about 30s left[0m
+ [0;38;2;98;163;251m⠋[0m [0;1mdata/etl[0m         [0;38;2;98;163;251m◆[0m [0;2m┃[0m data.aws_iam_policy_document.glue_assume: Reading...                           [0;2m9.2s[0m
+
+ [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m   [0;1;38;2;98;163;251ml[0m [0;2mlog[0m   [0;1;38;2;98;163;251ms[0m [0;2mshow[0m

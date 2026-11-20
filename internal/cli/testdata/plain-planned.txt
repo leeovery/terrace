@@ -1,0 +1,7 @@
+ terrace ─ plan acme-prod/production                                                                               k7f2
+
+ started 14:00 by the agent · tier production · 2 units
+
+ ● api/database     ~1        ~ aws_db_instance.main instance_class                                                4.0s
+
+ ✓ k7f2 planned                                                                                                    9.0s

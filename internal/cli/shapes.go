@@ -10,6 +10,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -413,7 +414,7 @@ func (sh shapes) steps(st record.RunState) []stepJSON {
 	out := make([]stepJSON, len(st.Finished.Next))
 	for i, s := range st.Finished.Next {
 		out[i] = stepJSON{
-			Lead:    lead(st.Finished.End, s.Kind),
+			Lead:    flow.Lead(st.Finished.End, s.Kind),
 			Command: seam.StepCommand(s.Kind, run, sh.repo.Target(st.Target)),
 		}
 	}

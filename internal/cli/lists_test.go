@@ -143,7 +143,8 @@ func TestAnEmptyTargetIsAUsageError(t *testing.T) {
 }
 
 // A list stops as the process is sent SIGTERM or SIGHUP, exiting as an
-// interrupt; a start doesn't take them, as its run outlives it.
+// interrupt; a start's view takes them as a detach, exiting 0 with its run
+// going on (4.8.7).
 func TestAListStopsOnSIGTERMAndSIGHUP(t *testing.T) {
 	w := newWorld(t)
 	var terminated []string
@@ -155,13 +156,16 @@ func TestAListStopsOnSIGTERMAndSIGHUP(t *testing.T) {
 	}
 
 	code, _, _ := w.terrace("output", ".")
-	planCode, _, planErr := w.terrace("plan", "acme-prod/production")
+	planCode, planOut, planErr := w.terrace("plan", "acme-prod/production")
 
 	if code != 130 {
 		t.Errorf("terrace output . as SIGTERM comes = %d, want 130, as an interrupt", code)
 	}
-	if planCode != 0 || len(terminated) != 1 {
-		t.Errorf("terrace plan = %d, %q, with SIGTERM taken by %d commands; want it started, the list alone taking it", planCode, planErr, len(terminated))
+	if planCode != 0 || planErr != "" || !strings.Contains(planOut, "k7f2 still running · detached") {
+		t.Errorf("terrace plan as SIGTERM comes = %d, %q, stderr %q; want 0, its view detached from the run", planCode, planOut, planErr)
+	}
+	if len(terminated) != 2 {
+		t.Errorf("SIGTERM taken by %d commands, want the list and the view", len(terminated))
 	}
 }
 
