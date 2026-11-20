@@ -17,16 +17,22 @@ const (
 	textExt = ".txt"
 )
 
+// Disagreement is a frame known to disagree with what draws it: a finding,
+// never a frame to rewrite. Why says what it is, and Held is the frame as
+// it's held meanwhile, everything but what Why names.
+type Disagreement struct {
+	Why  string
+	Held func(Grid) Grid
+}
+
 // Check holds each frame drawn, by its name, to the one dir keeps by that name,
 // cell for cell, and fails on a frame dir keeps that nothing draws. Run with
 // -update, it writes the frames drawn there instead, and deletes the rest.
 //
-// disagreeing are the frames known to disagree with what draws them, each
-// with why: a frame that disagrees with the spec or with another frame is a
-// finding, never a frame to rewrite. Each must still differ from what
-// draws it, its differences logged, and fails once it matches, so the list
-// never outlives its reason; -update leaves them as they are.
-func Check(t *testing.T, dir string, drawn, disagreeing map[string]string) {
+// A frame in disagreeing is held, as its Held gives it, cell for cell, and
+// must still differ from what draws it in full, so the list never outlives
+// its reason; -update leaves it as it is.
+func Check(t *testing.T, dir string, drawn map[string]string, disagreeing map[string]Disagreement) {
 	t.Helper()
 	for name := range disagreeing {
 		if _, ok := drawn[name]; !ok {
@@ -45,26 +51,29 @@ func Check(t *testing.T, dir string, drawn, disagreeing map[string]string) {
 	for name, frame := range drawn {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			differs := held(t, dir, name, frame)
-			why, listed := disagreeing[name]
-			switch {
-			case listed && differs == "":
-				t.Errorf("%s now draws as its frame: take it off the disagreeing list (%s)", name, why)
-			case listed:
-				t.Logf("%s disagrees, as listed: %s\n%s", name, why, differs)
-			case differs != "":
-				t.Error(differs)
+			want, got := held(t, dir, name, frame)
+			d, listed := disagreeing[name]
+			if !listed {
+				if differs := differ(name, want, got); differs != "" {
+					t.Error(differs)
+				}
+				return
+			}
+			if differ(name, want, got) == "" {
+				t.Errorf("%s now draws as its frame: take it off the disagreeing list (%s)", name, d.Why)
+			}
+			if differs := differ(name+", held as listed", d.Held(want), got); differs != "" {
+				t.Errorf("%s (%s)", differs, d.Why)
 			}
 		})
 	}
 }
 
-// held is how frame, drawn as name, differs from the frame dir keeps by that
-// name, empty where it doesn't: its ANSI read as its text says, and every
-// cell as drawn.
-func held(t *testing.T, dir, name, frame string) string {
+// held is the frame dir keeps by name, its ANSI read as its text says, and
+// frame, which draws it, read as a terminal shows it.
+func held(t *testing.T, dir, name, frame string) (want, got Grid) {
 	t.Helper()
-	want := read(t, dir, name)
+	want = read(t, dir, name)
 	if text := lines(t, dir, name); !slices.Equal(want.Text(), text) {
 		t.Fatalf("%s%s reads\n%s\nwant its %s\n%s", name, ansiExt, strings.Join(want.Text(), "\n"), textExt, strings.Join(text, "\n"))
 	}
@@ -72,6 +81,12 @@ func held(t *testing.T, dir, name, frame string) string {
 	if err != nil {
 		t.Fatalf("parsing what draws %s: %v", name, err)
 	}
+	return want, got
+}
+
+// differ is how got differs from want, cell for cell, empty where it
+// doesn't.
+func differ(name string, want, got Grid) string {
 	diffs, err := Compare(want, got)
 	switch {
 	case err != nil:
@@ -124,7 +139,7 @@ func kept(t *testing.T, dir string) []string {
 // write keeps each frame drawn in dir as its ANSI, as drawn, and its text, a line a
 // row, and deletes the frames nothing draws; it leaves the disagreeing
 // frames as they are.
-func write(t *testing.T, dir string, drawn, disagreeing map[string]string) {
+func write(t *testing.T, dir string, drawn map[string]string, disagreeing map[string]Disagreement) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package seamtest
 
 import (
+	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -117,5 +118,40 @@ func H3W8() Run {
 		End: seam.StateExpired, Round: 1, Rounds: 1, Duration: time.Hour + time.Minute,
 		Next: seam.Steps(run, seam.EndKinds(seam.StateExpired, config.VerbApply)...),
 	})
+	return s.run()
+}
+
+// LongNamesRunning is 40s into l9n2, its long-named unit still applying.
+var LongNamesRunning = At(15, 0, 40)
+
+// longName is a unit name longer than any row has room for, beside its
+// counts and time: 83 cells.
+var longName = strings.Repeat("services/", 8) + "api-gateway"
+
+// LongNames is l9n2, an apply in staging of two units, one with a name
+// longer than a row's room: the short one applied with a change, the long
+// one applying, its output the latest line.
+func LongNames() Run {
+	s := &script{}
+	started := At(15, 0, 0)
+	names := []string{"api/db", longName}
+	units := make([]seam.Unit, len(names))
+	for i, n := range names {
+		units[i] = seam.Unit{Path: p2g7Path(n), Name: n}
+	}
+	s.at(started, seam.RunStarted{
+		Code: "l9n2", Verb: config.VerbApply, Target: path("acme-staging/staging/" + region), By: seam.ByYou,
+		Tier: "staging", Levels: seam.TierLevels{Apply: config.LevelAllow, Destroy: config.LevelHuman},
+		Units: units, Region: region, Count: len(units), Host: seam.Host{Name: "acme-mac", Boot: "boot-1"},
+	})
+	s.at(started, seam.ApplyStarted{Round: 1})
+	db, long := units[0].Path, units[1].Path
+	s.at(started.Add(time.Second), seam.UnitStarted{Unit: db, Phase: seam.PhaseApply, Round: 1})
+	s.at(started.Add(time.Second), seam.UnitStarted{Unit: long, Phase: seam.PhaseApply, Round: 1})
+	s.at(started.Add(20*time.Second), seam.UnitApplied{
+		Unit: db, Round: 1, Changes: []seam.Change{update("aws_db_instance.main", "instance_class")}, Duration: 19 * time.Second,
+	})
+	s.at(LongNamesRunning.Add(-time.Second), seam.UnitOutput{Unit: long, Line: "aws_api_gateway_rest_api.main: Modifying..."})
+	s.at(LongNamesRunning.Add(-time.Millisecond), seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 1, Total: 2, Running: 1})
 	return s.run()
 }

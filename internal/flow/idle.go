@@ -44,7 +44,7 @@ func (i Idle) Header(width int) []ink.Row {
 	if i.Below {
 		s.gap(1)
 	}
-	s.header([]ink.Span{ink.S("watch", ink.Bold)}, []ink.Span{ink.S(i.Repo, ink.Faint)})
+	s.header([]ink.Span{ink.S("watch", ink.Bold)}, []ink.Span{ink.S(ink.Verbatim(i.Repo), ink.Faint)})
 	return s.done()
 }
 
@@ -56,14 +56,14 @@ func (i Idle) Block(screen Screen, t Tick) []ink.Row {
 	row := s.line()
 	sp := spin(t.Frame)
 	row.Put(1, sp.Text, sp.Pen)
-	row.Put(3, "waiting for the next run in "+i.Repo, ink.Plain)
+	row.Put(3, "waiting for the next run in "+ink.Verbatim(i.Repo), ink.Plain)
 	row.Right(s.f.end(), ink.S(Duration(t.Now.Sub(i.Since)), ink.Faint))
 	s.next()
 	if l := i.Last; l != nil {
 		m, word := runMark(l.State)
 		s.groups(3, []group{
 			{ink.S("last run", ink.Faint), ink.S(" ", ink.Plain), ink.S(string(l.Code), ink.Bold)},
-			{ink.S(string(l.Verb)+" "+l.Target, ink.Plain)},
+			{ink.S(string(l.Verb)+" "+ink.Verbatim(l.Target), ink.Plain)},
 			{ink.S(m.Text+" ", m.Pen), ink.S(word+" "+Clock(l.At, i.zone()), ink.Plain)},
 		})
 	}
@@ -109,11 +109,11 @@ const pollEvery = time.Second
 // Waiter draws watch waiting for the next run, until Next finds one, the
 // person presses Ctrl-C, or ctx ends.
 type Waiter struct {
-	Idle   Idle
-	Out    Output
-	Screen func() Screen
-	Now    func() time.Time
-	Keys   <-chan terminal.Key
+	Idle     Idle
+	Out      Output
+	Screen   func() Screen
+	Now      func() time.Time
+	Keyboard Keyboard
 	// Next is the next run to follow, false where there's none yet.
 	Next func(ctx context.Context) (seam.Code, bool, error)
 }
@@ -137,9 +137,13 @@ func (w *Waiter) Run(ctx context.Context) (code seam.Code, found bool, err error
 		select {
 		case <-ctx.Done():
 			return "", false, nil
-		case k := <-w.Keys:
+		case k := <-w.Keyboard.Keys:
 			if k.Kind == terminal.KeyCtrlC {
 				return "", false, nil
+			}
+		case <-w.Keyboard.Stops:
+			if err := suspend(w.Out, w.Keyboard); err != nil {
+				return "", false, err
 			}
 		case <-poll.C:
 			code, ok, err := w.Next(ctx)
@@ -147,16 +151,21 @@ func (w *Waiter) Run(ctx context.Context) (code seam.Code, found bool, err error
 				return code, ok, err
 			}
 		case <-tick.C:
-			if err := w.Out.Draw(nil, w.block()); err != nil {
-				return "", false, err
-			}
+		}
+		if err := w.Out.Draw(nil, w.block()); err != nil {
+			return "", false, err
 		}
 	}
 }
 
+// block is watch's block now, none where the terminal has no room for one.
 func (w *Waiter) block() []ink.Row {
+	screen := w.Screen()
+	if !w.Out.Live() || !screen.Roomy() {
+		return nil
+	}
 	now := w.Now()
-	return w.Idle.Block(w.Screen(), Tick{Now: now, Frame: frameAt(now)})
+	return w.Idle.Block(screen, Tick{Now: now, Frame: frameAt(now)})
 }
 
 // frameAt is the spinner's frame at now: every spinner on screen, in every

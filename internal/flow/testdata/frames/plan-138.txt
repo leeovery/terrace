@@ -20,9 +20,9 @@
  ↻ data/etl           +2        waits for round 2 · planned against mock outputs from data/stream                  9.8s
 
  31 of 40 planned  ━━━━━━━━━━━━━━━━────  3 planning · 6 queued · 15 no changes                  1m 22s · about 25s left
- ⠋ api/service        ┃ data.aws_iam_policy_document.task_execution: Reading...                                    7.4s
- ⠋ data/warehouse   ◆ ┃ aws_redshift_cluster.main: Refreshing state... [id=acme-prod-warehouse]                    9.1s
  ⠋ web/cdn          ◇ ┃ aws_cloudfront_distribution.main: Refreshing state... [id=E2Q4M8ZK1XW7PL]             quiet 38s
+ ⠋ data/warehouse   ◆ ┃ aws_redshift_cluster.main: Refreshing state... [id=acme-prod-warehouse]                    9.1s
+ ⠋ api/service        ┃ data.aws_iam_policy_document.task_execution: Reading...                                    7.4s
  = 15 no changes        platform/vpc · platform/kms · ops/budgets · auth/secrets · platform/logs · +10 more
  ○ 6 queued             api/dns · web/service · web/dns · data/alarms · ops/alarms · ops/dashboards
 

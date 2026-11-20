@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"maps"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,35 +18,48 @@ import (
 )
 
 // screen is a terminal for a run's view: its size, its background, and keys
-// that never come.
+// that never come. A background job's screen gives no keys.
 type screen struct {
 	cols, rows int
 	bg         *ink.RGB
+	background bool
 	keys       *keys
 }
 
 func (s *screen) Size() (int, int) { return s.cols, s.rows }
 
-func (s *screen) Background() (ink.RGB, bool) {
-	if s.bg == nil {
-		return ink.RGB{}, false
+func (s *screen) OpenKeys(ask terminal.Ask) (terminal.KeySource, error) {
+	if s.background {
+		return nil, terminal.ErrBackground
 	}
-	return *s.bg, true
-}
-
-func (s *screen) OpenKeys() (terminal.KeySource, error) {
-	s.keys = &keys{c: make(chan terminal.Key)}
+	s.keys = &keys{c: make(chan terminal.Key), asked: ask == terminal.AskBackground}
+	if s.keys.asked {
+		s.keys.bg = s.bg
+	}
 	return s.keys, nil
 }
 
-// keys are a terminal's keys, none typed, that know whether they were put
-// back.
+// keys are a terminal's keys, none typed, that know whether the background
+// was asked and whether they were put back.
 type keys struct {
 	c      chan terminal.Key
+	bg     *ink.RGB
+	asked  bool
 	closed atomic.Bool
 }
 
 func (k *keys) C() <-chan terminal.Key { return k.c }
+
+func (k *keys) Stops() <-chan os.Signal { return nil }
+
+func (k *keys) Suspend() error { return nil }
+
+func (k *keys) Background() (ink.RGB, bool) {
+	if k.bg == nil {
+		return ink.RGB{}, false
+	}
+	return *k.bg, true
+}
 
 func (k *keys) Close() error {
 	k.closed.Store(true)
@@ -138,23 +152,32 @@ func TestAStartInATerminalShowsItsRunLive(t *testing.T) {
 }
 
 // Without room for a block, or in a dumb terminal, rows settle as plain
-// output has them, in colour, and Ctrl-C stays an interrupt; NO_COLOR draws
-// the live block with no colour at all (design/terminal-ui.md, "Narrow,
-// short or dumb terminals", "NO_COLOR").
+// output has them, in colour, with no block; the keys are still read, so
+// Ctrl-C asks its question below the rows, but a dumb terminal is never
+// asked its background. Where stdin is no terminal, or the process is in
+// its background, no key is read, and the view goes on without
+// (design/terminal-ui.md, "Narrow, short or dumb terminals", "NO_COLOR";
+// spec 4.8.1).
 func TestATerminalsViewKeepsToItsRoomAndSettings(t *testing.T) {
+	const xterm = "xterm-256color"
 	tests := []struct {
-		name string
-		scr  *screen
-		env  map[string]string
+		name      string
+		scr       *screen
+		term      string
+		stdin     bool
+		wantKeys  bool
+		wantAsked bool
 	}{
-		{"too narrow", &screen{cols: 51, rows: 40}, map[string]string{"TERM": "xterm-256color"}},
-		{"too short", &screen{cols: 108, rows: 9}, map[string]string{"TERM": "xterm-256color"}},
-		{"dumb", &screen{cols: 108, rows: 40}, map[string]string{"TERM": "dumb"}},
+		{"too narrow", &screen{cols: 51, rows: 40}, xterm, true, true, true},
+		{"too short", &screen{cols: 108, rows: 9}, xterm, true, true, true},
+		{"dumb", &screen{cols: 108, rows: 40}, "dumb", true, true, false},
+		{"stdin no terminal", &screen{cols: 51, rows: 40}, xterm, false, false, false},
+		{"a background job", &screen{cols: 51, rows: 40, background: true}, xterm, true, false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newWorld(t)
-			w.screen, w.env, w.terminals = tt.scr, tt.env, cli.Terminals{Stdin: true, Stdout: true}
+			w.screen, w.env, w.terminals = tt.scr, map[string]string{"TERM": tt.term}, cli.Terminals{Stdin: tt.stdin, Stdout: true}
 			w.launcher.then = planned(seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 9 * time.Second})
 
 			code, out, _ := w.terrace("plan", "acme-prod/production")
@@ -162,8 +185,11 @@ func TestATerminalsViewKeepsToItsRoomAndSettings(t *testing.T) {
 			if code != 0 || strings.Contains(out, hideCursor) || strings.Contains(out, "\x1b[J") || !strings.Contains(out, "\x1b[0;1m") {
 				t.Errorf("terrace plan = %d, %q; want its rows settled in colour, with no block", code, out)
 			}
-			if tt.scr.keys != nil {
-				t.Error("the terminal's keys were read where there's no block, want Ctrl-C left an interrupt")
+			if got := tt.scr.keys != nil; got != tt.wantKeys {
+				t.Errorf("the terminal's keys read = %t, want %t", got, tt.wantKeys)
+			}
+			if tt.scr.keys != nil && tt.scr.keys.asked != tt.wantAsked {
+				t.Errorf("the terminal's background asked = %t, want %t", tt.scr.keys.asked, tt.wantAsked)
 			}
 		})
 	}

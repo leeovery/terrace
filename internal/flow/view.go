@@ -31,6 +31,12 @@ type Options struct {
 	// Run is the run as the view knows it before its record's first event
 	// comes: what a detach names, where the person detaches that soon.
 	Run seam.RunStarted
+	// Below is whether the view draws below another run's, as watch does
+	// once the run it followed ends: a blank row comes between.
+	Below bool
+	// KeysUnread is whether no key is read from the terminal, its stdin
+	// being none: Ctrl-C is never asked about, so the key line leaves it out.
+	KeysUnread bool
 }
 
 // Tick is the moment a block is drawn at: the clock, and the spinner's
@@ -167,8 +173,9 @@ func (v *View) take(s *sheet, e seam.Entry) {
 func (v *View) start(s *sheet, ev seam.RunStarted, at time.Time) {
 	v.run = ev
 	for _, u := range ev.Units {
-		v.names[u.Path] = u.Name
-		v.nameWidth = max(v.nameWidth, ink.Width(u.Name))
+		name := ink.Verbatim(u.Name)
+		v.names[u.Path] = name
+		v.nameWidth = max(v.nameWidth, ink.Width(name))
 	}
 	s.f = v.form(s.f.width)
 	kind := seam.PhasePlan
@@ -176,6 +183,9 @@ func (v *View) start(s *sheet, ev seam.RunStarted, at time.Time) {
 		kind = seam.PhaseApply
 	}
 	v.begin(kind, 1, at, v.paths())
+	if v.opt.Below {
+		s.gap(1)
+	}
 	rest := v.runHeader(s)
 	s.gap(1)
 	started := []group{
@@ -212,22 +222,23 @@ func flagWords(f seam.Flags) []string {
 func (v *View) runHeader(s *sheet) []group {
 	left := []ink.Span{ink.S(string(v.run.Verb), ink.Bold), ink.S(" ", ink.Plain), ink.S(v.target(v.run.Target), ink.Plain)}
 	code := ink.S(string(v.run.Code), ink.Bold)
-	if v.run.Region == "" {
+	region := ink.Verbatim(v.run.Region)
+	if region == "" {
 		s.header(left, []ink.Span{code})
 		return nil
 	}
-	if s.header(left, []ink.Span{ink.S(v.run.Region+" · ", ink.Faint), code}, []ink.Span{code}) == 0 {
+	if s.header(left, []ink.Span{ink.S(region+" · ", ink.Faint), code}, []ink.Span{code}) == 0 {
 		return nil
 	}
-	return []group{{ink.S(v.run.Region, ink.Faint)}}
+	return []group{{ink.S(region, ink.Faint)}}
 }
 
 // target is p as commands and the header write it.
 func (v *View) target(p unit.Path) string {
 	if v.opt.Target != nil {
-		return v.opt.Target(p)
+		return ink.Verbatim(v.opt.Target(p))
 	}
-	return p.String()
+	return ink.Verbatim(p.String())
 }
 
 // paths are the run's units in run order.
@@ -244,7 +255,7 @@ func (v *View) name(p unit.Path) string {
 	if n, ok := v.names[p]; ok {
 		return n
 	}
-	return p.String()
+	return ink.Verbatim(p.String())
 }
 
 // begin starts the live block's phase: a round's plan or apply of units,
@@ -325,7 +336,7 @@ func (v *View) unitFailed(s *sheet, ev seam.UnitFailed) {
 		words = append(words, group{ink.S(appliedOf(ev.Applied, ev.Planned), ink.Plain)})
 	}
 	for _, c := range ev.NotApplied {
-		words = append(words, group{ink.S(c.Address+" "+notDone(c.Kind), ink.Plain)})
+		words = append(words, group{ink.S(ink.Verbatim(c.Address)+" "+notDone(c.Kind), ink.Plain)})
 	}
 	unitRow{mark: markFailed, name: v.name(ev.Unit), pen: ink.RedBold, counts: countSpans(v.plannedTotals(ev.Unit)),
 		groups: words, time: Duration(ev.Duration)}.write(s)

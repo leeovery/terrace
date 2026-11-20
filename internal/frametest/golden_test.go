@@ -42,6 +42,9 @@ func TestAFrameWrittenIsKeptAsItsANSIAndItsTextAndHeldToWhatDrewIt(t *testing.T)
 	frametest.Check(t, dir, drawn, nil)
 }
 
+// firstRow holds a frame by its first row alone.
+func firstRow(g frametest.Grid) frametest.Grid { return g[:1] }
+
 // A frame listed as disagreeing is a finding, never a frame to rewrite: a
 // write leaves it as it is, however it's drawn.
 func TestAWriteLeavesADisagreeingFrameAsItIs(t *testing.T) {
@@ -50,7 +53,8 @@ func TestAWriteLeavesADisagreeingFrameAsItIs(t *testing.T) {
 	kept := map[string]string{"plan-52": " kept\n"}
 	frametest.Write(t, dir, kept, nil)
 
-	frametest.Write(t, dir, map[string]string{"plan-52": " drawn otherwise\n"}, map[string]string{"plan-52": "a finding"})
+	frametest.Write(t, dir, map[string]string{"plan-52": " drawn otherwise\n"},
+		map[string]frametest.Disagreement{"plan-52": {Why: "a finding", Held: firstRow}})
 
 	got, err := os.ReadFile(filepath.Join(dir, "plan-52.ansi"))
 	if err != nil {
@@ -61,12 +65,14 @@ func TestAWriteLeavesADisagreeingFrameAsItIs(t *testing.T) {
 	}
 }
 
-// A frame listed as disagreeing passes while it still differs from what
-// draws it, so the list never outlives its reason.
-func TestADisagreeingFrameMustStillDiffer(t *testing.T) {
+// A frame listed as disagreeing is held to all but what it names, and
+// passes while it still differs from what draws it in full, so the list
+// never outlives its reason.
+func TestADisagreeingFrameIsHeldToAllButWhatItNames(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	frametest.Write(t, dir, map[string]string{"plan-52": " kept\n"}, nil)
+	frametest.Write(t, dir, map[string]string{"plan-52": " kept\n second\n"}, nil)
 
-	frametest.Check(t, dir, map[string]string{"plan-52": " drawn otherwise\n"}, map[string]string{"plan-52": "a finding"})
+	frametest.Check(t, dir, map[string]string{"plan-52": " kept"},
+		map[string]frametest.Disagreement{"plan-52": {Why: "a finding", Held: firstRow}})
 }

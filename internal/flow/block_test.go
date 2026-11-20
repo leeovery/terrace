@@ -34,8 +34,9 @@ func k7f2Applying(t *testing.T) *flow.View {
 // The block is never taller than the terminal less one row, 24 rows where
 // it gives none; short of rows it gives way in order, the progress line
 // and the key line kept: the blank row above the keys, then the running
-// units folded, then the rollups joined into one line (design/terminal-ui.md,
-// "Its height"). The short-* frames hold the first three steps; no frame
+// units folded, then the rollups joined into one line, which gives the
+// rows it frees back to running units (design/terminal-ui.md, "Its
+// height"). The short-* frames hold the first three steps; no frame
 // reaches the fourth.
 func TestTheBlockGivesWayInOrder(t *testing.T) {
 	t.Parallel()
@@ -51,6 +52,7 @@ func TestTheBlockGivesWayInOrder(t *testing.T) {
 		{"the blank row above the keys gone", 11, []string{" ⠋ ops/iam", " ○ 9 queued"}, []string{""}},
 		{"the running units folded", 9, []string{" ⠋ 3 more running", " ○ 9 queued"}, []string{" ⠋ ops/iam", ""}},
 		{"the rollups joined", 6, []string{" ○ 9 queued · ↻ 1 for round 2"}, []string{" ↻ data/etl"}},
+		{"a running unit given back a row the join freed", 7, []string{" ⠋ api/database", " ⠋ 3 more running", " ○ 9 queued · ↻ 1 for round 2"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,38 +94,42 @@ func hasRow(rows []string, prefix string) bool {
 	return false
 }
 
-// A running unit's name is cut only where its mark needs the room: the
-// longest name reaches the column ◆ and ◇ take.
-func TestARunningUnitsNameIsCutOnlyForItsMark(t *testing.T) {
-	t.Parallel()
-	vpc, err := unit.ParsePath("acme-staging/staging/platform/vpc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	began := seamtest.At(14, 0, 0)
+// runningView is a view of an apply of units named names, each started at
+// began, laid out at width.
+func runningView(t *testing.T, width int, began time.Time, names ...string) *flow.View {
+	t.Helper()
 	v := flow.NewView(flow.Options{Zone: seamtest.Zone})
-	for _, ev := range []seam.Event{
-		seam.RunStarted{Verb: config.VerbApply, Target: vpc, Tier: "staging", Levels: seam.TierLevels{Apply: config.LevelAllow},
-			Units: []seam.Unit{{Path: vpc, Name: "platform/vpc"}}, Count: 1},
-		seam.UnitStarted{Unit: vpc, Phase: seam.PhaseApply, Round: 1},
-	} {
-		v.Settle(seam.Entry{Time: began, Event: ev}, 108)
+	var units []seam.Unit
+	for _, n := range names {
+		p, err := unit.ParsePath("acme-staging/staging/" + n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		units = append(units, seam.Unit{Path: p, Name: n})
 	}
-	tests := []struct {
-		name  string
-		after time.Duration
-		want  string
-	}{
-		{"no mark", 5 * time.Second, " ⠋ platform/vpc ┃"},
-		{"quiet", 40 * time.Second, " ⠋ …/vpc      ◇ ┃"},
+	events := []seam.Event{seam.RunStarted{Verb: config.VerbApply, Target: units[0].Path, Tier: "staging",
+		Levels: seam.TierLevels{Apply: config.LevelAllow}, Units: units, Count: len(units)}}
+	for _, u := range units {
+		events = append(events, seam.UnitStarted{Unit: u.Path, Phase: seam.PhaseApply, Round: 1})
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rows := texts(v.Block(flow.Screen{Width: 108, Height: 40}, flow.Tick{Now: began.Add(tt.after)}))
-			if !hasRow(rows, tt.want) {
-				t.Errorf("the block reads\n%s\nwant a row starting %q", strings.Join(rows, "\n"), tt.want)
-			}
-		})
+	for _, ev := range events {
+		v.Settle(seam.Entry{Time: began, Event: ev}, width)
+	}
+	return v
+}
+
+// A running unit's name that would reach the column ◆ and ◇ take is cut
+// from the start, keeping its end, whether a mark is set there or not; a
+// shorter one is whole (design/terminal-ui.md, "Running units").
+func TestARunningUnitsNameThatReachesItsMarkIsCut(t *testing.T) {
+	t.Parallel()
+	began := seamtest.At(14, 0, 0)
+	v := runningView(t, 108, began, "platform/endpoints", "api/db")
+	for _, after := range []time.Duration{5 * time.Second, 40 * time.Second} {
+		rows := texts(v.Block(flow.Screen{Width: 108, Height: 40}, flow.Tick{Now: began.Add(after)}))
+		if !hasRow(rows, " ⠋ …/endpoints") || !hasRow(rows, " ⠋ api/db ") {
+			t.Errorf("%s in, the block reads\n%s\nwant …/endpoints cut and api/db whole", after, strings.Join(rows, "\n"))
+		}
 	}
 }
 
@@ -131,19 +137,8 @@ func TestARunningUnitsNameIsCutOnlyForItsMark(t *testing.T) {
 // unit that has said nothing yet has no such line.
 func TestANarrowRunningUnitWithNoOutputTakesOneRow(t *testing.T) {
 	t.Parallel()
-	vpc, err := unit.ParsePath("acme-staging/staging/platform/vpc")
-	if err != nil {
-		t.Fatal(err)
-	}
 	began := seamtest.At(14, 0, 0)
-	v := flow.NewView(flow.Options{Zone: seamtest.Zone})
-	for _, ev := range []seam.Event{
-		seam.RunStarted{Verb: config.VerbApply, Target: vpc, Tier: "staging", Levels: seam.TierLevels{Apply: config.LevelAllow},
-			Units: []seam.Unit{{Path: vpc, Name: "platform/vpc"}}, Count: 1},
-		seam.UnitStarted{Unit: vpc, Phase: seam.PhaseApply, Round: 1},
-	} {
-		v.Settle(seam.Entry{Time: began, Event: ev}, 52)
-	}
+	v := runningView(t, 52, began, "platform/endpoints", "platform/vpc")
 	rows := texts(v.Block(flow.Screen{Width: 52, Height: 40}, flow.Tick{Now: began.Add(time.Second)}))
 	for i, r := range rows {
 		if strings.HasPrefix(r, " ⠋ platform/vpc") && i+1 < len(rows) && strings.TrimSpace(rows[i+1]) == "┃" {
@@ -152,5 +147,68 @@ func TestANarrowRunningUnitWithNoOutputTakesOneRow(t *testing.T) {
 	}
 	if !hasRow(rows, " ⠋ platform/vpc") {
 		t.Errorf("the block reads\n%s\nwant the running unit", strings.Join(rows, "\n"))
+	}
+}
+
+// A name longer than its row has room for is cut to the name column, which
+// stops short of the counts, the changes and the time; no row of the view
+// reaches past its width (design/terminal-ui.md, "What's cut").
+func TestALongNameIsCutToItsColumn(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("services/", 8) + "api-gateway"
+	for _, w := range []int{52, 73, 108, 138} {
+		v := runningView(t, w, seamtest.At(14, 0, 0), long, "api/db")
+		limit := min(w, flow.MostWidth) - 1
+		for _, r := range v.Block(flow.Screen{Width: w, Height: 40}, flow.Tick{Now: seamtest.At(14, 0, 5)}) {
+			if r.Width() > limit {
+				t.Errorf("at %d a block row is %d wide, past %d: %q", w, r.Width(), limit, r.Text())
+			}
+		}
+	}
+}
+
+// Where stdin is no terminal, no key is read, so the key line leaves Ctrl-C
+// out: it can't be asked.
+func TestTheKeyLineLeavesCtrlCOutWhereNoKeyIsRead(t *testing.T) {
+	t.Parallel()
+	v := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
+	for _, e := range seamtest.K7F2().Until(seamtest.K7F2Applying) {
+		v.Settle(e, 108)
+	}
+	rows := texts(v.Block(flow.Screen{Width: 108, Height: 40}, flow.Tick{Now: seamtest.K7F2Applying}))
+	if got := rows[len(rows)-1]; got != " l log   s show" {
+		t.Errorf("the key line reads %q, want it without ctrl-c", got)
+	}
+}
+
+// Names, targets, regions and addresses reach the terminal as text alone:
+// an escape sequence in one is removed whole, and no control character is
+// written.
+func TestWhatARunNamesIsDrawnAsTextAlone(t *testing.T) {
+	t.Parallel()
+	vpc, err := unit.ParsePath("acme-staging/staging/platform/vpc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const evil = "\x1b]0;pwned\x07\x1b[2J\u009b31m\r"
+	began := seamtest.At(14, 0, 0)
+	v := flow.NewView(flow.Options{Zone: seamtest.Zone, Target: func(unit.Path) string { return "acme/" + evil }})
+	var settled []ink.Row
+	for _, ev := range []seam.Event{
+		seam.RunStarted{Code: "k7f2", Verb: config.VerbApply, Target: vpc, Tier: "staging", Region: "eu" + evil,
+			Levels: seam.TierLevels{Apply: config.LevelAllow}, Units: []seam.Unit{{Path: vpc, Name: "platform/vpc" + evil}}, Count: 1},
+		seam.ApplyStarted{Round: 1},
+		seam.UnitStarted{Unit: vpc, Phase: seam.PhaseApply, Round: 1},
+		seam.UnitFailed{Unit: vpc, Phase: seam.PhaseApply, Round: 1, Planned: 1,
+			NotApplied: []seam.Change{{Kind: seam.ChangeKindAdd, Address: "aws_vpc.main" + evil}}},
+	} {
+		settled = append(settled, v.Settle(seam.Entry{Time: began, Event: ev}, 108)...)
+	}
+	for i := range settled {
+		text := settled[i].Encode(ink.None)
+		if strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r == 0x7f || r >= 0x80 && r <= 0x9f }) ||
+			strings.Contains(text, "pwned") || strings.Contains(text, "[2J") {
+			t.Errorf("a row writes an escape, or what's left of one: %q", text)
+		}
 	}
 }

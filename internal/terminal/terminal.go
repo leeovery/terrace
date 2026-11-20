@@ -29,7 +29,8 @@ func Size(f *os.File) (cols, rows int) {
 }
 
 // Foreground reports whether the process is in f's foreground process
-// group: a process in the background never asks the terminal anything.
+// group: a process in the background never asks the terminal anything,
+// nor changes its settings, which would stop it.
 func Foreground(f *os.File) bool {
 	pgrp, err := unix.IoctlGetInt(int(f.Fd()), unix.TIOCGPGRP)
 	return err == nil && pgrp == syscall.Getpgrp()
@@ -42,10 +43,16 @@ const vdisable = 0xff
 // ErrNotTerminal is returned for keys asked of a file that's no terminal.
 var ErrNotTerminal = errors.New("not a terminal")
 
+// ErrBackground is returned for keys asked of a terminal whose foreground
+// the process isn't in.
+var ErrBackground = errors.New("the process is in the terminal's background")
+
 // keysMode sets f to take keys one at a time as they're typed: no echo, no
-// line editing, and Ctrl-C a key rather than an interrupt, Ctrl-Z still
-// suspending; a read waits a tenth of a second at most, so the one that
-// reads keys can be stopped. It's the function that puts f back.
+// line editing, and Ctrl-C a key rather than an interrupt. Ctrl-\, and the
+// extended keys Ctrl-T, Ctrl-O and Ctrl-V, are switched off, so none can
+// end the view or write over it; Ctrl-Z still suspends. A read waits a
+// tenth of a second at most, so the one that reads keys can be stopped.
+// It's the function that puts f back.
 func keysMode(f *os.File) (func() error, error) {
 	fd := int(f.Fd())
 	was, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
@@ -53,8 +60,9 @@ func keysMode(f *os.File) (func() error, error) {
 		return nil, ErrNotTerminal
 	}
 	t := *was
-	t.Lflag &^= unix.ICANON | unix.ECHO
+	t.Lflag &^= unix.ICANON | unix.ECHO | unix.IEXTEN
 	t.Cc[unix.VINTR] = vdisable
+	t.Cc[unix.VQUIT] = vdisable
 	t.Cc[unix.VMIN] = 0
 	t.Cc[unix.VTIME] = 1
 	if err := unix.IoctlSetTermios(fd, unix.TIOCSETA, &t); err != nil {

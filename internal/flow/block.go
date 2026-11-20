@@ -19,6 +19,17 @@ type Screen struct {
 // noHeight is the height taken where the terminal gives none.
 const noHeight = 24
 
+// leastBlockRows is the least height a terminal draws a live block at;
+// below it, or below the flow's least width, rows settle with no block
+// (design/terminal-ui.md, "Narrow, short or dumb terminals").
+const leastBlockRows = 10
+
+// Roomy reports whether a terminal of s has room for a live block: a size
+// of zero is one the terminal didn't give.
+func (s Screen) Roomy() bool {
+	return (s.Width == 0 || s.Width >= LeastWidth) && (s.Height == 0 || s.Height >= leastBlockRows)
+}
+
 // cap is the most rows the live block may take: the terminal's height less
 // one, since the cursor can't go back into rows scrolled away.
 func (s Screen) cap() int {
@@ -83,6 +94,14 @@ func (v *View) Block(screen Screen, t Tick) []ink.Row {
 			keep--
 			rows = v.block(f, t, gave, keep)
 		}
+	}
+	// The joined line frees rows: running units folded give them back.
+	for gave&giveRollups != 0 && keep < len(v.phase.running) {
+		more := v.block(f, t, gave, keep+1)
+		if len(more) > limit {
+			break
+		}
+		keep, rows = keep+1, more
 	}
 	if len(rows) > limit {
 		rows = append(slices.Clone(rows[:max(limit-1, 0)]), rows[len(rows)-1])
@@ -260,10 +279,19 @@ func (v *View) joinedRollups(s *sheet) {
 // foot is the block's last lines: the key line, or the Ctrl-C question in
 // its place.
 func (v *View) foot(s *sheet) {
-	if !v.detaching {
+	switch {
+	case v.detaching:
+		v.ask(s)
+	case v.opt.KeysUnread:
+		s.keyLine(runKeys[1:])
+	default:
 		s.keyLine(runKeys)
-		return
 	}
+}
+
+// ask is Ctrl-C's question: whether to detach or cancel, what each does,
+// and the keys that answer.
+func (v *View) ask(s *sheet) {
 	s.line().Put(1, "Detach from "+string(v.run.Code)+", or cancel it?", ink.Bold)
 	s.next()
 	for _, line := range ink.Wrap(v.detachWhy(), s.f.end()-1) {
@@ -271,6 +299,18 @@ func (v *View) foot(s *sheet) {
 		s.next()
 	}
 	s.keyLine(detachKeys)
+}
+
+// Ask is the rows Ctrl-C's question settles where no live block can hold
+// it: a terminal too narrow, too short or too dumb for one asks it once,
+// and it's answered below.
+func (v *View) Ask(width int) []ink.Row {
+	s := newSheet(v.form(width))
+	if !v.blankAbove {
+		s.gap(1)
+	}
+	v.ask(s)
+	return v.settled(s)
 }
 
 // detachWhy is what detaching and cancelling each do, with the units

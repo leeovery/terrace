@@ -35,12 +35,26 @@ type form struct {
 	xc, xi int
 }
 
+// What a unit's row keeps room for beside its name: its time, "1h 05m"
+// and the two spaces before it, and where its changes share the row, a
+// few cells of them.
+const (
+	timeRoom = 8
+	itemRoom = 20
+)
+
 // formAt is the form at a terminal w columns wide, for a run whose longest
-// unit name is names cells.
+// unit name is names cells. The name column is as wide as the longest
+// name, but for the room the row keeps: a name past it is cut.
 func formAt(w, names int) form {
 	l := min(max(w, LeastWidth), MostWidth)
-	xc := 3 + names + 1
-	return form{width: l, short: l < shortWidth, narrow: l < narrowWidth, xc: xc, xi: xc + counts}
+	narrow := l < narrowWidth
+	most := l - 1 - 3 - 1 - counts - timeRoom
+	if !narrow {
+		most -= itemRoom
+	}
+	xc := 3 + min(names, most) + 1
+	return form{width: l, short: l < shortWidth, narrow: narrow, xc: xc, xi: xc + counts}
 }
 
 // end is the column what's set on the right ends before: every line leaves
@@ -144,7 +158,7 @@ func (s *sheet) groups(x int, gs []group, opts ...groupsOption) {
 		}
 		more = append(more, it.parts...)
 		if len(line) > 0 && at+ink.SpansWidth(more) > limit() {
-			s.line().Run(at, line...)
+			s.line().Run(at, ink.CutSpans(line, limit()-at)...)
 			s.next()
 			at, line, first = o.indent, append([]ink.Span{}, it.parts...), false
 			continue

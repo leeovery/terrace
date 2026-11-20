@@ -14,12 +14,12 @@ import (
 
 func waiter(out flow.Output, keys <-chan terminal.Key, next func(context.Context) (seam.Code, bool, error)) *flow.Waiter {
 	return &flow.Waiter{
-		Idle:   flow.Idle{Repo: "~/infra", Since: seamtest.At(14, 26, 48), Zone: seamtest.Zone},
-		Out:    out,
-		Screen: func() flow.Screen { return flow.Screen{Width: 108, Height: 40} },
-		Now:    func() time.Time { return seamtest.At(14, 31, 0) },
-		Keys:   keys,
-		Next:   next,
+		Idle:     flow.Idle{Repo: "~/infra", Since: seamtest.At(14, 26, 48), Zone: seamtest.Zone},
+		Out:      out,
+		Screen:   func() flow.Screen { return flow.Screen{Width: 108, Height: 40} },
+		Now:      func() time.Time { return seamtest.At(14, 31, 0) },
+		Keyboard: flow.Keyboard{Keys: keys},
+		Next:     next,
 	}
 }
 

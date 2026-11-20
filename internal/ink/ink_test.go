@@ -81,3 +81,27 @@ func TestARowIsWrittenAsRunsOfOnePen(t *testing.T) {
 		t.Errorf("Encode(None) = %q, want its text alone, %q", got, r.Text())
 	}
 }
+
+// A row cut keeps its first n cells, and leaves a wide glyph that would
+// straddle the edge out whole.
+func TestARowCutKeepsItsFirstCells(t *testing.T) {
+	t.Parallel()
+	var r ink.Row
+	r.Put(0, "ab✨cd", ink.Bold)
+	tests := []struct {
+		n    int
+		want string
+	}{{0, ""}, {2, "ab"}, {3, "ab"}, {4, "ab✨"}, {6, "ab✨cd"}, {10, "ab✨cd"}}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			t.Parallel()
+			cut := r.Cut(tt.n)
+			if got := cut.Text(); got != tt.want {
+				t.Errorf("Cut(%d) = %q, want %q", tt.n, got, tt.want)
+			}
+		})
+	}
+	if got := r.Text(); got != "ab✨cd" {
+		t.Errorf("the row cut reads %q after, want it as it was", got)
+	}
+}

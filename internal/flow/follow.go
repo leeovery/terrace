@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/leeovery/terrace/internal/ink"
@@ -31,6 +32,17 @@ const (
 	EndGone
 )
 
+// Keyboard is the person's terminal as a view reads it: the keys typed,
+// and Ctrl-Z, which Suspend answers. Its zero value reads nothing, as where
+// stdin is no terminal.
+type Keyboard struct {
+	Keys  <-chan terminal.Key
+	Stops <-chan os.Signal
+	// Suspend puts the terminal back, stops the process until it's
+	// continued, then sets the terminal to take keys again.
+	Suspend func() error
+}
+
 // Follower draws a run as it happens: every row settled so far, then, once
 // caught up, the live block, redrawn on every event and every spinner
 // frame, until the run closes, waits on a person, or the person detaches.
@@ -38,10 +50,9 @@ type Follower struct {
 	View *View
 	Out  Output
 	// Screen is the terminal's size now, read again at every draw.
-	Screen func() Screen
-	Now    func() time.Time
-	// Keys are the keys typed at the terminal, nil where stdin isn't one.
-	Keys <-chan terminal.Key
+	Screen   func() Screen
+	Now      func() time.Time
+	Keyboard Keyboard
 	// Cancel lands a cancel on the run.
 	Cancel func(ctx context.Context) error
 
@@ -52,11 +63,12 @@ type Follower struct {
 
 // Run follows events until the view ends, and is how it ended. A hangup, a
 // terminate signal or an interrupt the terminal didn't give as a key ends
-// ctx, which detaches, never cancels. The terminal is left as it was
+// ctx, which detaches, never cancels, and exits cleanly whether or not the
+// terminal is still there to say so. The terminal is left as it was
 // however it ends.
 func (f *Follower) Run(ctx context.Context, events <-chan Event) (end Ending, err error) {
 	defer func() {
-		if cerr := f.Out.Close(); err == nil {
+		if cerr := f.Out.Close(); err == nil && end != EndDetached {
 			err = cerr
 		}
 	}()
@@ -65,8 +77,11 @@ func (f *Follower) Run(ctx context.Context, events <-chan Event) (end Ending, er
 	for {
 		select {
 		case <-ctx.Done():
-			return f.detach()
+			return f.hungUp()
 		case ev, ok := <-events:
+			if !ok && ctx.Err() != nil {
+				return f.hungUp()
+			}
 			if !ok {
 				return EndGone, nil
 			}
@@ -82,12 +97,29 @@ func (f *Follower) Run(ctx context.Context, events <-chan Event) (end Ending, er
 					return EndGone, err
 				}
 			}
-		case k := <-f.Keys:
+		case k := <-f.Keyboard.Keys:
 			if done, end, err := f.key(ctx, k); done {
 				return end, err
 			}
+		case <-f.Keyboard.Stops:
+			if err := suspend(f.Out, f.Keyboard); err != nil {
+				return EndGone, err
+			}
+			if err := f.draw(nil); err != nil {
+				return EndGone, err
+			}
 		}
 	}
+}
+
+// suspend answers a Ctrl-Z: the block erased and the cursor shown, the
+// process stopped with the terminal as it was, and once continued, the
+// terminal set again; the view then draws its block from nothing.
+func suspend(out Output, kb Keyboard) error {
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return kb.Suspend()
 }
 
 // take settles ev, draws, and reports whether the view has ended, and how.
@@ -112,15 +144,21 @@ func (f *Follower) take(ev Event) (bool, Ending, error) {
 
 // key takes a key: Ctrl-C asks whether to detach or cancel, and at that
 // question d detaches, c cancels and Esc goes back. Enter answers nothing.
-// With no live block, Ctrl-C detaches at once.
+// With no live block, Ctrl-C detaches at once. Where no block can hold the
+// question, it settles once as rows, and is answered below them.
 func (f *Follower) key(ctx context.Context, k terminal.Key) (bool, Ending, error) {
 	v := f.View
 	switch {
 	case k.Kind == terminal.KeyCtrlC && !v.Live():
 		end, err := f.detach()
 		return true, end, err
+	case k.Kind == terminal.KeyCtrlC && v.Detaching():
+		return false, 0, nil
 	case k.Kind == terminal.KeyCtrlC:
 		v.SetDetaching(true)
+		if !f.blocks() {
+			return false, 0, f.Out.Draw(v.Ask(f.Screen().Width), nil)
+		}
 	case !v.Detaching():
 		return false, 0, nil
 	case k.Kind == terminal.KeyEsc:
@@ -145,11 +183,24 @@ func (f *Follower) detach() (Ending, error) {
 	return EndDetached, f.Out.Draw(f.View.Detach(f.Now(), f.Screen().Width), nil)
 }
 
+// hungUp detaches as a signal asks: the terminal may be gone, so what it
+// can't be told doesn't fail the command.
+func (f *Follower) hungUp() (Ending, error) {
+	_, _ = f.detach() // a terminal that's hung up takes no more
+	return EndDetached, nil
+}
+
+// blocks reports whether the view draws a live block now: on a terminal
+// that holds one, with room for it.
+func (f *Follower) blocks() bool { return f.Out.Live() && f.Screen().Roomy() }
+
 // draw writes rows that settle, and the block as it stands where the view
-// has caught up: replaying a run, rows settle with no block between them.
+// has caught up and the terminal has room for it: replaying a run, rows
+// settle with no block between them, and a terminal narrowed or shortened
+// past the room has its block erased until there's room again.
 func (f *Follower) draw(rows []ink.Row) error {
 	var block []ink.Row
-	if f.caughtUp {
+	if f.caughtUp && f.blocks() {
 		now := f.Now()
 		block = f.View.Block(f.Screen(), Tick{Now: now, Frame: frameAt(now)})
 	}

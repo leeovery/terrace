@@ -110,7 +110,7 @@ Below 70 columns, the changes go to the line under the name: at column 5 in a ru
 
 **What's live.** In a run's view, a block at the foot redraws in place, and everything above it is settled and never changes. The block holds, top to bottom (`plan-108`, `apply-108`):
 1. the progress line
-2. a line per running unit
+2. a line per running unit, in the order they started
 3. in a plan, the no-changes rollup, then the queued rollup; in an apply, the queued rollup, then the units waiting for round 2
 4. a blank row, then the key line: `ctrl-c detach or cancel   l log   s show`
 

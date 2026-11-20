@@ -161,6 +161,7 @@ func TestCompareHoldsEachCellToItsFrame(t *testing.T) {
 		{name: "faint dropped", change: func(g frametest.Grid) frametest.Grid { g[1][0].Faint = false; return g }, want: [][2]int{{2, 1}}},
 		{name: "a background painted", change: func(g frametest.Grid) frametest.Grid { g[0][3].BG = cyan; return g }, want: [][2]int{{1, 4}}},
 		{name: "a blank's foreground and weight", change: func(g frametest.Grid) frametest.Grid { g[0][2].FG = accent; g[0][2].Bold = true; return g }},
+		{name: "a blank reversed, as the cursor's band is", change: func(g frametest.Grid) frametest.Grid { g[0][2].Reverse = true; return g }, want: [][2]int{{1, 3}}},
 		{name: "a row cut short of a glyph", change: func(g frametest.Grid) frametest.Grid { g[0] = g[0][:3]; return g }, want: [][2]int{{1, 4}}},
 		{name: "a wide glyph made narrow", change: func(g frametest.Grid) frametest.Grid { g[1] = g[1][:2]; g[1][1].Glyph = "*"; return g }, want: [][2]int{{2, 2}, {2, 3}}},
 	}

@@ -39,12 +39,12 @@
 
  31 of 40 planned  ━━━━━──  1m 22s · about 25s left
  3 planning · 6 queued · 15 no changes
- ⠋ api/service                                 7.4s
-   ┃ data.aws_iam_policy_document.task_execution: …
- ⠋ data/warehouse   ◆                          9.1s
-   ┃ aws_redshift_cluster.main: Refreshing state..…
  ⠋ web/cdn          ◇                     quiet 38s
    ┃ aws_cloudfront_distribution.main: Refreshing …
+ ⠋ data/warehouse   ◆                          9.1s
+   ┃ aws_redshift_cluster.main: Refreshing state..…
+ ⠋ api/service                                 7.4s
+   ┃ data.aws_iam_policy_document.task_execution: …
  = 15 no changes
      platform/vpc · platform/kms · +13 more
  ○ 6 queued

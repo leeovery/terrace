@@ -15,7 +15,7 @@ type Difference struct {
 // Compare lists the cells drawn differs from frame in. A drawn row shorter than the
 // frame's is filled with blank, unpainted cells, as a terminal shows what wasn't
 // written; a blank's foreground, bold and faint aren't compared, as nothing shows
-// them. The grids must have as many rows, and no drawn row may be wider than the
+// them, but whether it's reversed is. The grids must have as many rows, and no drawn row may be wider than the
 // frame's, blanks included, as it could take a row more on the terminal.
 func Compare(frame, drawn Grid) ([]Difference, error) {
 	if len(drawn) != len(frame) {
@@ -45,8 +45,10 @@ func at(row []Cell, c int) Cell {
 	return blank
 }
 
+// alike reports whether two cells show the same: a blank's foreground,
+// bold and faint show nothing, but its ground and whether it's reversed do.
 func alike(a, b Cell) bool {
-	if a.Glyph != b.Glyph || a.BG != b.BG {
+	if a.Glyph != b.Glyph || a.BG != b.BG || a.Reverse != b.Reverse {
 		return false
 	}
 	return a.Glyph == " " || a.Pen == b.Pen

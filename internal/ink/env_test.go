@@ -28,6 +28,7 @@ func TestDepthOfReadsTheEnvironment(t *testing.T) {
 		{"output no terminal", map[string]string{"COLORTERM": "truecolor"}, false, ink.DepthNone},
 		{"FORCE_COLOR where output's no terminal", map[string]string{"FORCE_COLOR": "1", "COLORTERM": "truecolor"}, false, ink.DepthTrue},
 		{"NO_COLOR over FORCE_COLOR", map[string]string{"FORCE_COLOR": "1", "NO_COLOR": "1"}, false, ink.DepthNone},
+		{"FORCE_COLOR=0 in a terminal", map[string]string{"FORCE_COLOR": "0", "COLORTERM": "truecolor"}, true, ink.DepthNone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

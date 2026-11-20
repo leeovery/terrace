@@ -3,9 +3,11 @@ package flow_test
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,13 +20,15 @@ import (
 )
 
 // recorder is an Output that keeps what's drawn on it: every row that
-// settles, and the block as it last stood.
+// settles, and the block as it last stood. A recorder of rows alone draws
+// no block.
 type recorder struct {
-	mu      sync.Mutex
-	settled []string
-	block   []string
-	blocks  int
-	closed  bool
+	rowsAlone bool
+	mu        sync.Mutex
+	settled   []string
+	block     []string
+	blocks    int
+	closed    bool
 }
 
 func (r *recorder) Draw(settled, block []ink.Row) error {
@@ -42,6 +46,8 @@ func (r *recorder) Draw(settled, block []ink.Row) error {
 	}
 	return nil
 }
+
+func (r *recorder) Live() bool { return !r.rowsAlone }
 
 func (r *recorder) Close() error {
 	r.mu.Lock()
@@ -84,21 +90,28 @@ type following struct {
 	out     *recorder
 	events  chan flow.Event
 	keys    chan terminal.Key
+	size    atomic.Pointer[flow.Screen]
 	cancels atomic.Int32
 	f       *flow.Follower
 }
 
 func newFollowing(now time.Time) *following {
 	fw := &following{out: &recorder{}, events: make(chan flow.Event, 512), keys: make(chan terminal.Key)}
+	fw.resize(108, 40)
 	fw.f = &flow.Follower{
-		View:   flow.NewView(flow.Options{Zone: seamtest.Zone}),
-		Out:    fw.out,
-		Screen: func() flow.Screen { return flow.Screen{Width: 108, Height: 40} },
-		Now:    func() time.Time { return now },
-		Keys:   fw.keys,
-		Cancel: func(context.Context) error { fw.cancels.Add(1); return nil },
+		View:     flow.NewView(flow.Options{Zone: seamtest.Zone}),
+		Out:      fw.out,
+		Screen:   func() flow.Screen { return *fw.size.Load() },
+		Now:      func() time.Time { return now },
+		Keyboard: flow.Keyboard{Keys: fw.keys},
+		Cancel:   func(context.Context) error { fw.cancels.Add(1); return nil },
 	}
 	return fw
+}
+
+// resize sizes the follower's terminal width columns by height rows.
+func (fw *following) resize(width, height int) {
+	fw.size.Store(&flow.Screen{Width: width, Height: height})
 }
 
 // replay queues entries, then word that the follower has caught up.
@@ -246,6 +259,167 @@ func TestAFollowerEndsOnTheRecordsError(t *testing.T) {
 		fw.events <- flow.Event{Err: gone}
 		if _, err := fw.run(t.Context())(); !errors.Is(err, gone) {
 			t.Errorf("Run() error = %v, want %v", err, gone)
+		}
+	})
+}
+
+// A terminal narrowed below the flow's least width, or shortened below ten
+// rows, mid-run has its block erased, rows still settling; once there's
+// room again the block is drawn again (design/terminal-ui.md, "Narrow,
+// short or dumb terminals").
+func TestABlockGoesWhileItsTerminalHasNoRoom(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fw := newFollowing(seamtest.K7F2Applying)
+		fw.replay(seamtest.K7F2().Until(seamtest.K7F2Applying))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ended := fw.run(ctx)
+		synctest.Wait()
+		steps := []struct {
+			name          string
+			width, height int
+			block         bool
+		}{
+			{"roomy", 108, 40, true},
+			{"narrowed to 51", 51, 40, false},
+			{"widened to 52", 52, 40, true},
+			{"shortened to 9", 108, 9, false},
+			{"heightened to 10", 108, 10, true},
+		}
+		for _, step := range steps {
+			fw.resize(step.width, step.height)
+			time.Sleep(flow.SpinnerFrame)
+			synctest.Wait()
+			if got := fw.out.shows("applied"); got != step.block {
+				t.Errorf("%s, a block shows: %t, want %t; it reads %q", step.name, got, step.block, fw.out.block)
+			}
+		}
+		cancel()
+		if _, err := ended(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Ctrl-Z erases the block and puts the terminal back before the process
+// stops, and once it's continued the block is drawn again from nothing.
+func TestCtrlZPutsTheTerminalBackAndRedrawsOnceContinued(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fw := newFollowing(seamtest.K7F2Applying)
+		stops := make(chan os.Signal)
+		var suspends, closedFirst atomic.Int32
+		fw.f.Keyboard.Stops = stops
+		fw.f.Keyboard.Suspend = func() error {
+			suspends.Add(1)
+			if fw.out.isClosed() {
+				closedFirst.Add(1)
+			}
+			return nil
+		}
+		fw.replay(seamtest.K7F2().Until(seamtest.K7F2Applying))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ended := fw.run(ctx)
+		synctest.Wait()
+		drawn := fw.out.drawnBlocks()
+
+		stops <- syscall.SIGTSTP
+		synctest.Wait()
+
+		if suspends.Load() != 1 || closedFirst.Load() != 1 {
+			t.Errorf("%d suspends, %d with the block erased first; want one, after the erase", suspends.Load(), closedFirst.Load())
+		}
+		if fw.out.drawnBlocks() <= drawn || !fw.out.shows("ctrl-c detach or cancel") {
+			t.Errorf("continued, the block reads %q, want it drawn again", fw.out.block)
+		}
+		cancel()
+		if _, err := ended(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Where no block can hold it, on a terminal of rows alone or one too
+// narrow for a block, Ctrl-C's question settles once as rows, and is
+// answered below them: Esc goes back, d detaches (spec 4.8.1).
+func TestWithNoBlockCtrlCAsksItsQuestionOnceBelowTheRows(t *testing.T) {
+	tests := []struct {
+		name      string
+		rowsAlone bool
+		width     int
+	}{
+		{"rows alone", true, 108},
+		{"too narrow", false, 51},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fw := newFollowing(seamtest.K7F2Applying)
+				fw.out.rowsAlone = tt.rowsAlone
+				fw.resize(tt.width, 40)
+				fw.replay(seamtest.K7F2().Until(seamtest.K7F2Applying))
+				ended := fw.run(t.Context())
+				synctest.Wait()
+				const asked = "Detach from k7f2, or cancel it?"
+				for _, k := range []terminal.Key{{Kind: terminal.KeyCtrlC}, {Kind: terminal.KeyCtrlC}, {Kind: terminal.KeyEnter}} {
+					fw.keys <- k
+					synctest.Wait()
+				}
+				if n := strings.Count(fw.out.settledText(), asked); n != 1 {
+					t.Errorf("the question settled %d times, want once:\n%s", n, fw.out.settledText())
+				}
+				if !strings.Contains(fw.out.settledText(), "d detach   c cancel   esc back") {
+					t.Errorf("the rows settled\n%s\nwant the keys that answer", fw.out.settledText())
+				}
+				fw.keys <- terminal.Key{Rune: 'd'}
+				if end, err := ended(); end != flow.EndDetached || err != nil {
+					t.Errorf("Run() = %d, %v; want a detach", end, err)
+				}
+				if fw.out.drawnBlocks() != 0 {
+					t.Errorf("%d blocks drawn, want none", fw.out.drawnBlocks())
+				}
+			})
+		})
+	}
+}
+
+// A context that ends as the record's events stop is a detach, every time,
+// never a view gone with nothing said.
+func TestAContextEndingAsTheEventsStopDetaches(t *testing.T) {
+	t.Parallel()
+	for range 100 {
+		fw := newFollowing(seamtest.K7F2Applying)
+		fw.f.View = flow.NewView(flow.Options{Zone: seamtest.Zone, Run: seam.RunStarted{Code: "k7f2"}})
+		close(fw.events)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if end, err := fw.f.Run(ctx, fw.events); end != flow.EndDetached || err != nil {
+			t.Fatalf("Run() = %d, %v; want a detach", end, err)
+		}
+	}
+}
+
+// broken is an Output on a terminal that's gone: every write fails.
+type broken struct{}
+
+func (broken) Draw(_, _ []ink.Row) error { return errHungUp }
+func (broken) Live() bool                { return true }
+func (broken) Close() error              { return errHungUp }
+
+var errHungUp = errors.New("write /dev/ttys001: input/output error")
+
+// A hangup's detach is a clean end even where the terminal, gone, takes no
+// more writes (4.8.7).
+func TestAHangupDetachesCleanlyWithTheTerminalGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fw := newFollowing(seamtest.K7F2Applying)
+		fw.f.Out = broken{}
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := fw.run(ctx)
+		synctest.Wait()
+		cancel()
+		if end, err := ended(); end != flow.EndDetached || err != nil {
+			t.Errorf("Run() = %d, %v; want a clean detach", end, err)
 		}
 	})
 }

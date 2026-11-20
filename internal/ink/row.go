@@ -97,6 +97,16 @@ func (r *Row) Width() int {
 	return end
 }
 
+// Cut is the row in its first n cells, a wide glyph that would straddle
+// the edge left out whole.
+func (r *Row) Cut(n int) Row {
+	n = max(min(n, len(r.cells)), 0)
+	if n > 0 && n < len(r.cells) && r.cells[n].rest {
+		n--
+	}
+	return Row{cells: r.cells[:n:n]}
+}
+
 // Text is the row's glyphs, its trailing blanks left off.
 func (r *Row) Text() string {
 	var b strings.Builder

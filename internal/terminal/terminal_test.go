@@ -1,6 +1,7 @@
 package terminal_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,32 +14,48 @@ import (
 
 func TestMain(m *testing.M) { testguard.Main(m) }
 
-// Ctrl-C arrives as a key, as the view sets the terminal; Esc alone is a
-// key, and an escape sequence, as an arrow sends or a late answer to the
-// background query, is dropped whole.
-func TestDecodeReadsTheKeysAViewTakes(t *testing.T) {
+// Ctrl-C arrives as a key, as the view sets the terminal; an escape
+// sequence, as an arrow sends or a late answer to the background query,
+// is dropped whole, however the reads split it, so none of its bytes is
+// taken for a key; Esc is a lone ESC with nothing after it.
+func TestADecoderReadsTheKeysAViewTakes(t *testing.T) {
 	t.Parallel()
 	ctrlC, esc, enter := terminal.Key{Kind: terminal.KeyCtrlC}, terminal.Key{Kind: terminal.KeyEsc}, terminal.Key{Kind: terminal.KeyEnter}
 	r := func(c rune) terminal.Key { return terminal.Key{Rune: c} }
+	const pause = ""
 	tests := []struct {
-		name string
-		in   string
-		want []terminal.Key
+		name  string
+		reads []string
+		want  []terminal.Key
 	}{
-		{"Ctrl-C", "\x03", []terminal.Key{ctrlC}},
-		{"Esc alone", "\x1b", []terminal.Key{esc}},
-		{"Enter", "\r", []terminal.Key{enter}},
-		{"characters", "dé", []terminal.Key{r('d'), r('é')}},
-		{"an arrow dropped", "\x1b[Ad", []terminal.Key{r('d')}},
-		{"a late answer to OSC 11 dropped", "\x1b]11;rgb:2e2e/3434/4040\x07c", []terminal.Key{r('c')}},
-		{"a late answer to DA1 dropped", "\x1b[?62;22c", nil},
-		{"other controls dropped", "\x01\x7fd", []terminal.Key{r('d')}},
+		{"Ctrl-C", []string{"\x03"}, []terminal.Key{ctrlC}},
+		{"Esc with nothing after it", []string{"\x1b", pause}, []terminal.Key{esc}},
+		{"Esc not yet followed", []string{"\x1b"}, nil},
+		{"Enter", []string{"\r"}, []terminal.Key{enter}},
+		{"characters", []string{"dé"}, []terminal.Key{r('d'), r('é')}},
+		{"a character split across reads", []string{"\xc3", "\xa9"}, []terminal.Key{r('é')}},
+		{"an arrow dropped", []string{"\x1b[Ad"}, []terminal.Key{r('d')}},
+		{"an arrow split after its ESC", []string{"\x1b", "[A", pause}, nil},
+		{"a late answer to OSC 11 dropped", []string{"\x1b]11;rgb:2e2e/3434/4040\x07c"}, []terminal.Key{r('c')}},
+		{"a late answer to OSC 11 split before its d", []string{"\x1b]11;rgb:", "dddd/cccc/cccc\x07"}, nil},
+		{"a late answer to DA1 dropped", []string{"\x1b[?62;22c"}, nil},
+		{"a late answer to DA1 split before its c", []string{"\x1b[?62;22", "c", pause}, nil},
+		{"other controls dropped", []string{"\x01\x7fd"}, []terminal.Key{r('d')}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := terminal.Decode([]byte(tt.in)); !slices.Equal(got, tt.want) {
-				t.Errorf("Decode(%q) = %v, want %v", tt.in, got, tt.want)
+			var d terminal.Decoder
+			var got []terminal.Key
+			for _, read := range tt.reads {
+				if read == pause {
+					got = append(got, d.Idle()...)
+					continue
+				}
+				got = append(got, d.Feed([]byte(read))...)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("reads %q gave %v, want %v", tt.reads, got, tt.want)
 			}
 		})
 	}
@@ -91,11 +108,8 @@ func TestAFileThatsNoTerminalIsAskedNothing(t *testing.T) {
 	if cols, rows := terminal.Size(f); cols != 0 || rows != 0 {
 		t.Errorf("Size(a file) = %d, %d; want none", cols, rows)
 	}
-	if bg, ok := terminal.Background(f, f, terminal.AskWithin); ok {
-		t.Errorf("Background(a file) = %v, true; want none, and nothing written", bg)
-	}
-	if _, err := terminal.OpenKeys(f); err == nil {
-		t.Error("OpenKeys(a file) gave keys, want an error")
+	if _, err := terminal.OpenKeys(f, f, terminal.AskBackground); !errors.Is(err, terminal.ErrNotTerminal) {
+		t.Errorf("OpenKeys(a file) = %v, want %v, and no background asked", err, terminal.ErrNotTerminal)
 	}
 	if info, err := f.Stat(); err != nil || info.Size() != 0 {
 		t.Errorf("the file holds %d bytes (%v), want none written to it", info.Size(), err)

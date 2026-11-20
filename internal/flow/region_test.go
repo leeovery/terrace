@@ -21,7 +21,8 @@ func rows(texts ...string) []ink.Row {
 // "The redraw"): the cursor hidden before the first block; each redraw up
 // the block's height, erased below, and drawn again under the rows that
 // settle; a terminal narrowed between redraws counted as it wrapped the
-// block; and Close erasing the block and showing the cursor.
+// block; and the cursor shown again once no block is drawn, as a terminal
+// too narrow for one has none, leaving Close nothing to put back.
 func TestTheLiveRegionWritesItsRedrawsByTheirBytes(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
@@ -38,7 +39,7 @@ func TestTheLiveRegionWritesItsRedrawsByTheirBytes(t *testing.T) {
 		{"a row settled, the block drawn again below it", rows(" ✓ vpc"), rows(" 2 of 2", " keys"), 20, "\r\x1b[2A\x1b[J ✓ vpc\n 2 of 2\n keys\n"},
 		{"a wide block", nil, rows(" "+strings.Repeat("x", 18), " keys"), 20, "\r\x1b[2A\x1b[J " + strings.Repeat("x", 18) + "\n keys\n"},
 		{"the terminal narrowed, its wide row wrapped onto two", nil, rows(" keys"), 10, "\r\x1b[3A\x1b[J keys\n"},
-		{"the block cleared to the rows that settle", rows(" detached"), nil, 10, "\r\x1b[1A\x1b[J detached\n"},
+		{"the block cleared to the rows that settle, the cursor shown", rows(" detached"), nil, 10, "\r\x1b[1A\x1b[J\x1b[?25h detached\n"},
 	}
 	for _, step := range steps {
 		out.Reset()
@@ -54,8 +55,8 @@ func TestTheLiveRegionWritesItsRedrawsByTheirBytes(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := out.String(), "\x1b[?25h"; got != want {
-		t.Errorf("Close wrote %q, want %q: the cursor shown again", got, want)
+	if got := out.String(); got != "" {
+		t.Errorf("Close wrote %q, want nothing: no block up, the cursor shown", got)
 	}
 }
 
@@ -78,6 +79,27 @@ func TestClosingTheLiveRegionErasesItsBlock(t *testing.T) {
 	out.Reset()
 	if err := r.Close(); err != nil || out.Len() > 0 {
 		t.Errorf("a second Close wrote %q (%v), want nothing", out.String(), err)
+	}
+}
+
+// A block row wider than the terminal is cut short of its last column, so
+// it never wraps and the block's height stays its line count.
+func TestTheLiveRegionCutsABlockRowToTheTerminal(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	r := flow.NewRegion(&out, ink.None, fixed(10))
+	if err := r.Draw(nil, rows(" "+strings.Repeat("x", 15), " keys")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "\x1b[?25l "+strings.Repeat("x", 8)+"\n keys\n"; got != want {
+		t.Errorf("Draw wrote %q, want %q", got, want)
+	}
+	out.Reset()
+	if err := r.Draw(nil, rows(" keys")); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.HasPrefix(got, "\r\x1b[2A") {
+		t.Errorf("the redraw wrote %q, want it up the block's two rows", got)
 	}
 }
 

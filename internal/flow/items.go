@@ -136,9 +136,9 @@ func itemSpans(ch seam.Change, f form, attrs string) []ink.Span {
 // shown is the address a change's item names at f: a move's, where it
 // comes from. Short of room, the provider's prefix goes from it.
 func shown(ch seam.Change, f form) string {
-	addr := ch.Address
+	addr := ink.Verbatim(ch.Address)
 	if ch.Kind == seam.ChangeKindMove && ch.From != "" {
-		addr = ch.From
+		addr = ink.Verbatim(ch.From)
 	}
 	if f.short {
 		return withoutProvider(addr)
@@ -163,12 +163,12 @@ func withoutProvider(addr string) string {
 // goes.
 func attributes(ch seam.Change) string {
 	if ch.Kind == seam.ChangeKindMove && ch.From != "" {
-		return "to " + moveTarget(ch.From, ch.Address)
+		return "to " + ink.Verbatim(moveTarget(ch.From, ch.Address))
 	}
 	var names []string
 	for _, a := range ch.Attributes {
 		if !a.KnownAfterApply {
-			names = append(names, a.Name)
+			names = append(names, ink.Verbatim(a.Name))
 		}
 	}
 	return strings.Join(names, ", ")

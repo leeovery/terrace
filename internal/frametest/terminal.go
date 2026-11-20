@@ -27,7 +27,16 @@ type Terminal struct {
 	row, col      int
 	pen           Pen
 	hidden        bool
+	wraps         int
 	err           error
+}
+
+// Wraps is how many times a glyph that didn't fit its row wrapped onto the
+// next: a view that keeps to its width never wraps.
+func (t *Terminal) Wraps() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.wraps
 }
 
 // CursorHidden reports whether the cursor is hidden now.
@@ -114,14 +123,18 @@ func (t *Terminal) ANSI() string { return t.Grid().ANSI() }
 
 // ScreenANSI is the screen alone drawn as the ANSI that draws it, every row of it,
 // blank ones at its foot included, as a frame of a short terminal keeps it.
-func (t *Terminal) ScreenANSI() string {
+func (t *Terminal) ScreenANSI() string { return t.ScreenGrid().ANSI() }
+
+// ScreenGrid is the screen alone, every row of it, blank ones at its foot
+// included: what a reader sees without scrolling back.
+func (t *Terminal) ScreenGrid() Grid {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	var g Grid
 	for _, row := range t.screen {
 		g = append(g, trimmed(row))
 	}
-	t.mu.Unlock()
-	return g.ANSI()
+	return g
 }
 
 // ANSI is g as the ANSI that draws it, its rows joined by newlines: Parse reads
@@ -152,7 +165,7 @@ func (g Grid) ANSI() string {
 
 func trimmed(row []Cell) []Cell {
 	end := len(row)
-	for end > 0 && row[end-1].Glyph == " " && row[end-1].BG == Default {
+	for end > 0 && row[end-1].Glyph == " " && row[end-1].BG == Default && !row[end-1].Reverse {
 		end--
 	}
 	return append([]Cell(nil), row[:end]...)
@@ -322,6 +335,7 @@ func (t *Terminal) put(cluster string, width int) error {
 	if t.col+width > t.width {
 		t.col = 0
 		t.lineFeed()
+		t.wraps++
 	}
 	t.screen[t.row][t.col] = Cell{Glyph: cluster, Pen: t.pen}
 	if width == 2 {

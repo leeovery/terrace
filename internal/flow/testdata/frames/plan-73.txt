@@ -22,9 +22,9 @@
 
  31 of 40 planned  ━━━━━━━━━━━━━━━━────          1m 22s · about 25s left
  3 planning · 6 queued · 15 no changes
- ⠋ api/service        ┃ data.aws_iam_policy_document.task_executi…  7.4s
- ⠋ data/warehouse   ◆ ┃ aws_redshift_cluster.main: Refreshing sta…  9.1s
  ⠋ web/cdn          ◇ ┃ aws_cloudfront_distribution.main: Re…  quiet 38s
+ ⠋ data/warehouse   ◆ ┃ aws_redshift_cluster.main: Refreshing sta…  9.1s
+ ⠋ api/service        ┃ data.aws_iam_policy_document.task_executi…  7.4s
  = 15 no changes        platform/vpc · platform/kms · +13 more
  ○ 6 queued             api/dns · web/service · web/dns · +3 more
 

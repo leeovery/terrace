@@ -81,11 +81,12 @@ PLAN_DONE = [
     ('platform/nodes', '14.8s'), ('api/database', '18.2s'), ('data/catalog', '5.1s'), ('auth/alarms', '4.0s'),
     ('api/alb', '8.4s'), ('data/backups', '6.6s'), ('data/etl', '9.8s'),
 ]
+# In the order they started, as the apply's running units are.
 PLANNING = [
-    ('api/service', '7.4s', 'data.aws_iam_policy_document.task_execution: Reading...', None),
-    ('data/warehouse', '9.1s', 'aws_redshift_cluster.main: Refreshing state... [id=acme-prod-warehouse]', 'new'),
     ('web/cdn', '41.6s', 'aws_cloudfront_distribution.main: Refreshing state... [id=E2Q4M8ZK1XW7PL]',
      'quiet 38s'),
+    ('data/warehouse', '9.1s', 'aws_redshift_cluster.main: Refreshing state... [id=acme-prod-warehouse]', 'new'),
+    ('api/service', '7.4s', 'data.aws_iam_policy_document.task_execution: Reading...', None),
 ]
 PLAN_QUEUED = list(r1.WAVES[4])
 PLAN_ELAPSED, PLAN_ESTIMATE = '1m 22s', 'about 25s left'

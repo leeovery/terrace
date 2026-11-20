@@ -19,42 +19,57 @@ const backgroundQuery = "\x1b]11;?\x07\x1b[c"
 // AskWithin is how long terrace waits for a terminal's answer.
 const AskWithin = 150 * time.Millisecond
 
-// Background asks the terminal in and out are its background colour,
-// waiting up to within, with in set to take the answer unechoed. It's false
-// where the terminal gave none, where in or out isn't a terminal, and where
-// the process is in the background. An answer that comes late is read by
-// whatever reads keys next, which drops it.
-func Background(in, out *os.File, within time.Duration) (ink.RGB, bool) {
-	if !IsTerminal(out) || !Foreground(in) {
-		return ink.RGB{}, false
-	}
-	restore, err := keysMode(in)
-	if err != nil {
-		return ink.RGB{}, false
-	}
-	defer func() { _ = restore() }() // a terminal that can't be put back has no better place to say so
+// askBackground asks the terminal out is its background colour and reads
+// its answers from fd, set to take keys, until it answers DA1 or AskWithin
+// passes, each read waiting no longer than the time left. It's the colour,
+// false where the terminal gave none, and what came after DA1's answer:
+// keys typed meanwhile.
+func askBackground(fd int, out *os.File) (ink.RGB, bool, []byte) {
 	if _, err := out.WriteString(backgroundQuery); err != nil {
-		return ink.RGB{}, false
+		return ink.RGB{}, false, nil
 	}
-	return readBackground(int(in.Fd()), time.Now().Add(within))
+	got := readAnswers(fd, time.Now().Add(AskWithin))
+	bg, ok := ParseAnswer(got)
+	return bg, ok, afterDA1(got)
 }
 
-// readBackground reads the terminal's answers from fd until it answers
-// DA1 or deadline passes, and is the colour its OSC 11 answer gives.
-func readBackground(fd int, deadline time.Time) (ink.RGB, bool) {
+// readAnswers reads from fd until DA1's answer is in or deadline passes.
+func readAnswers(fd int, deadline time.Time) []byte {
 	var got []byte
 	buf := make([]byte, 256)
-	for time.Now().Before(deadline) {
+	for afterDA1(got) == nil {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
+		ready, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(left.Milliseconds())+1)
+		if err != nil && !errors.Is(err, unix.EINTR) {
+			break
+		}
+		if ready == 0 {
+			continue
+		}
 		n, err := unix.Read(fd, buf)
 		if err != nil && !errors.Is(err, unix.EINTR) && !errors.Is(err, unix.EAGAIN) {
 			break
 		}
 		got = append(got, buf[:max(n, 0)]...)
-		if bytes.Contains(got, []byte("\x1b[?")) && bytes.HasSuffix(bytes.TrimRight(got, "\x00"), []byte("c")) {
-			break
-		}
 	}
-	return ParseAnswer(got)
+	return got
+}
+
+// afterDA1 is what follows DA1's answer, "\x1b[?…c", in b; nil where b
+// holds no whole answer.
+func afterDA1(b []byte) []byte {
+	_, rest, ok := bytes.Cut(b, []byte("\x1b[?"))
+	if !ok {
+		return nil
+	}
+	_, after, ok := bytes.Cut(rest, []byte("c"))
+	if !ok {
+		return nil
+	}
+	return append([]byte{}, after...)
 }
 
 // ParseAnswer reads the background colour from a terminal's answers to

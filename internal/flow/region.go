@@ -14,6 +14,8 @@ import (
 type Output interface {
 	// Draw writes rows that settle, then the block in place of the last.
 	Draw(settled, block []ink.Row) error
+	// Live reports whether it draws a live block at all.
+	Live() bool
 	// Close leaves the terminal as it was: the block erased, the cursor
 	// shown.
 	Close() error
@@ -31,7 +33,7 @@ const (
 // settle print once into the terminal's flow, and the block at the foot
 // redraws in place, the cursor moved up its height, the screen erased
 // below, and the block drawn again. That's the only movement up. The
-// cursor is hidden while a block is live and shown again on Close. A
+// cursor is hidden while a block is drawn and shown again once none is. A
 // draw is one write, the record of the block it drew kept with it under
 // one lock.
 type Region struct {
@@ -57,11 +59,15 @@ func (r *Region) Draw(settled, block []ink.Row) error {
 	var b strings.Builder
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(block) > 0 && !r.hidden {
-		b.WriteString(hideCursor)
-	}
 	b.WriteString(erase(r.height()))
+	switch {
+	case len(block) > 0 && !r.hidden:
+		b.WriteString(hideCursor)
+	case len(block) == 0 && r.hidden:
+		b.WriteString(showCursor)
+	}
 	writeRows(&b, settled, r.pal)
+	block = r.fitted(block)
 	writeRows(&b, block, r.pal)
 	if _, err := io.WriteString(r.out, b.String()); err != nil {
 		return err
@@ -70,9 +76,12 @@ func (r *Region) Draw(settled, block []ink.Row) error {
 	for i := range block {
 		r.drawn = append(r.drawn, block[i].Width())
 	}
-	r.hidden = r.hidden || len(block) > 0
+	r.hidden = len(block) > 0
 	return nil
 }
+
+// Live reports that a region draws a live block.
+func (*Region) Live() bool { return true }
 
 // Close erases the block and shows the cursor where it hid it.
 func (r *Region) Close() error {
@@ -88,6 +97,21 @@ func (r *Region) Close() error {
 	}
 	_, err := io.WriteString(r.out, out)
 	return err
+}
+
+// fitted is block with each row cut short of the terminal's last column,
+// so the block takes a row of the terminal a row, and its height is its
+// line count; the layout already keeps every row to it.
+func (r *Region) fitted(block []ink.Row) []ink.Row {
+	cols := r.cols()
+	if cols <= 0 {
+		return block
+	}
+	out := make([]ink.Row, len(block))
+	for i := range block {
+		out[i] = block[i].Cut(cols - 1)
+	}
+	return out
 }
 
 // height is how many of the terminal's rows the last block takes now: a
@@ -145,6 +169,9 @@ func (l *Lines) Draw(settled, _ []ink.Row) error {
 	_, err := io.WriteString(l.out, b.String())
 	return err
 }
+
+// Live reports that rows alone draw no block.
+func (*Lines) Live() bool { return false }
 
 // Close has nothing to put back.
 func (*Lines) Close() error { return nil }

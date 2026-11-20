@@ -51,7 +51,7 @@ func (u unitRow) write(s *sheet) {
 	f := s.f
 	row := s.line()
 	row.Put(1, u.mark.Text, u.mark.Pen)
-	row.Put(3, u.name, u.pen)
+	row.Put(3, ink.CutPath(u.name, f.xc-4), u.pen)
 	row.Run(f.xc, u.counts...)
 	tail := 0
 	if u.time != "" {
@@ -82,7 +82,7 @@ func round2Row(s *sheet, name string, counts []ink.Span, time, why string) {
 	f := s.f
 	row := s.line()
 	row.Put(1, markRound2.Text, markRound2.Pen)
-	row.Put(3, name, ink.Bold)
+	row.Put(3, ink.CutPath(name, f.xc-4), ink.Bold)
 	row.Run(f.xc, counts...)
 	tail := 0
 	if time != "" {
@@ -136,13 +136,7 @@ func (u liveUnit) write(s *sheet, frame int) {
 	row := s.line()
 	sp := spin(frame)
 	row.Put(1, sp.Text, sp.Pen)
-	// The longest name reaches the mark's column, so it's cut only where a
-	// mark is set there.
-	nameRoom := act + 1 - 3
-	if u.fresh || u.quiet > 0 {
-		nameRoom = act - 1 - 3
-	}
-	row.Put(3, ink.CutPath(u.name, nameRoom), ink.Bold)
+	row.Put(3, ink.CutPath(u.name, act-1-3), ink.Bold)
 	switch {
 	case u.fresh:
 		row.Put(act, "◆", ink.AccentPen)

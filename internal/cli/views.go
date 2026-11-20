@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"iter"
 	"slices"
 	"strings"
 	"sync"
@@ -19,77 +21,78 @@ import (
 )
 
 // Screen is the terminal a run's view draws on, as terminal.Screen gives
-// it: its size, its background, and the keys typed at it.
+// it: its size, and the keys typed at it, the terminal asked what ask says
+// as they're opened.
 type Screen interface {
 	Size() (cols, rows int)
-	Background() (ink.RGB, bool)
-	OpenKeys() (terminal.KeySource, error)
+	OpenKeys(ask terminal.Ask) (terminal.KeySource, error)
 }
 
-// leastBlockRows is the least height a terminal draws a live block at;
-// below it, or below the flow's least width, or where TERM is dumb, the
-// rows settle with no block (design/terminal-ui.md, "The live region").
-const leastBlockRows = 10
-
 // display is where a command's views of runs draw: a terminal with the
-// live block, a terminal without one, or plain text. It's chosen once a
-// command, and every view the command draws shares it.
+// live block, a dumb terminal, which takes rows alone, or plain text. It's
+// chosen once a command, and every view the command draws shares it.
 type display struct {
 	out    flow.Output
 	screen func() flow.Screen
 	// keys are the keys typed at the terminal, nil where they aren't read:
-	// where there's no live block, Ctrl-C stays an interrupt.
+	// where stdin is no terminal in the foreground, Ctrl-C stays an
+	// interrupt.
 	keys terminal.KeySource
 }
 
 // display is the display a view draws on to w: the live region where
-// stdout is a terminal that has room for it, the rows alone in colour where
-// it's one that hasn't, and plain text at the flow's widest where it's
-// none.
-func (c commands) display(w io.Writer) (display, error) {
+// stdout is a terminal, which draws its block only while the terminal has
+// room for one; the rows alone in colour where it's a dumb one; and plain
+// text at the flow's widest where it's none. The keys are read where stdin
+// is a terminal too, and the process is in its foreground.
+func (c commands) display(w io.Writer) display {
 	getenv := c.getenv()
 	screen := c.deps.Screen
 	tty := c.deps.Terminals.Stdout && screen != nil
 	pal := ink.Palette{Depth: ink.DepthOf(getenv, tty)}
 	if !tty {
-		return display{out: flow.NewLines(w, pal), screen: func() flow.Screen { return flow.Screen{Width: flow.MostWidth} }}, nil
+		return display{out: flow.NewLines(w, pal), screen: func() flow.Screen { return flow.Screen{Width: flow.MostWidth} }}
 	}
-	if pal.Depth != ink.DepthNone {
-		pal.Shade = shade(getenv, screen)
-	}
-	size := func() flow.Screen {
+	dumb := getenv("TERM") == "dumb"
+	d := display{screen: func() flow.Screen {
 		cols, rows := screen.Size()
 		return flow.Screen{Width: cols, Height: rows}
+	}}
+	if c.deps.Terminals.Stdin {
+		ask := terminal.AskNothing
+		if !dumb && pal.Depth != ink.DepthNone {
+			ask = terminal.AskBackground
+		}
+		d.keys = openKeys(screen, ask)
 	}
-	if !roomForBlock(getenv, size()) {
-		return display{out: flow.NewLines(w, pal), screen: size}, nil
+	if pal.Depth != ink.DepthNone {
+		pal.Shade = shade(getenv, d.keys)
 	}
-	d := display{out: flow.NewRegion(w, pal, func() int { return size().Width }), screen: size}
-	if !c.deps.Terminals.Stdin {
-		return d, nil
+	if dumb {
+		d.out = flow.NewLines(w, pal)
+	} else {
+		d.out = flow.NewRegion(w, pal, func() int { return d.screen().Width })
 	}
-	keys, err := screen.OpenKeys()
+	return d
+}
+
+// openKeys is the keys typed at screen, nil where they can't be read, as in
+// a background job: the view goes on without them.
+func openKeys(screen Screen, ask terminal.Ask) terminal.KeySource {
+	keys, err := screen.OpenKeys(ask)
 	if err != nil {
-		return display{}, err
+		return nil
 	}
-	d.keys = keys
-	return d, nil
+	return keys
 }
 
-// roomForBlock reports whether a terminal of s has room for a live block:
-// a size of zero is one the terminal didn't give.
-func roomForBlock(getenv func(string) string, s flow.Screen) bool {
-	if getenv("TERM") == "dumb" {
-		return false
-	}
-	return (s.Width == 0 || s.Width >= flow.LeastWidth) && (s.Height == 0 || s.Height >= leastBlockRows)
-}
-
-// shade is the terminal's shade: as its background answers, else as
+// shade is the terminal's shade: as its background answered, else as
 // COLORFGBG says, else dark.
-func shade(getenv func(string) string, screen Screen) ink.Shade {
-	if bg, ok := screen.Background(); ok {
-		return ink.ShadeOf(bg)
+func shade(getenv func(string) string, keys terminal.KeySource) ink.Shade {
+	if keys != nil {
+		if bg, ok := keys.Background(); ok {
+			return ink.ShadeOf(bg)
+		}
 	}
 	if s, ok := ink.ShadeOfColorFGBG(getenv("COLORFGBG")); ok {
 		return s
@@ -104,13 +107,13 @@ func (c commands) getenv() func(string) string {
 	return c.deps.Getenv
 }
 
-// keyC is the keys' channel, nil where none are read: a nil channel never
-// gives one.
-func (d display) keyC() <-chan terminal.Key {
+// keyboard is the keys and Ctrl-Z as a view reads them, none where the
+// keys aren't read.
+func (d display) keyboard() flow.Keyboard {
 	if d.keys == nil {
-		return nil
+		return flow.Keyboard{}
 	}
-	return d.keys.C()
+	return flow.Keyboard{Keys: d.keys.C(), Stops: d.keys.Stops(), Suspend: d.keys.Suspend}
 }
 
 // close puts the terminal back as the display found it.
@@ -121,47 +124,56 @@ func (d display) close() error {
 	return d.keys.Close()
 }
 
-// view draws run in a display of its own, as the command that started it
-// or watch with its code does, and is the command's exit.
-func (c commands) view(cmd *cobra.Command, r runs.Repo, run *record.Run) (err error) {
-	d, err := c.display(cmd.OutOrStdout())
-	if err != nil {
-		return err
-	}
+// onDisplay runs show on d, a display opened to w, with ctx ended too by a
+// hangup or a terminate signal for the display's whole life, which
+// detaches whatever view is up (4.8.7); the terminal is put back after.
+// Where a signal ended it, a terminal hung up takes nothing back, which is
+// no failure of the command.
+func (c commands) onDisplay(ctx context.Context, w io.Writer, show func(ctx context.Context, d display) error) (err error) {
+	ctx, stop := c.terminable(ctx)
+	defer stop()
+	d := c.display(w)
 	defer func() {
-		if cerr := d.close(); err == nil {
+		if cerr := d.close(); err == nil && ctx.Err() == nil {
 			err = cerr
 		}
 	}()
-	end, err := c.follow(cmd.Context(), r, run, d)
-	if err != nil {
-		return err
-	}
-	return c.ended(cmd.Context(), r, run, end)
+	return show(ctx, d)
 }
 
-// follow draws run on d from its first event until its view ends: a
-// hangup, a terminate signal, or an interrupt that isn't a key typed at
-// the view detaches it (4.8.7).
-func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d display) (flow.Ending, error) {
+// view draws run in a display of its own, as the command that started it
+// or watch with its code does, and is the command's exit.
+func (c commands) view(cmd *cobra.Command, r runs.Repo, run *record.Run) error {
+	return c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
+		end, err := c.follow(ctx, r, run, d, false)
+		if err != nil {
+			return err
+		}
+		return c.ended(context.WithoutCancel(ctx), r, run, end)
+	})
+}
+
+// follow draws run on d from its first event until its view ends, below
+// another run's view where below is set.
+func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d display, below bool) (flow.Ending, error) {
 	st, err := runs.State(ctx, run)
 	if err != nil {
 		return flow.EndGone, within(r, err)
 	}
-	ctx, stop := c.terminable(ctx)
-	defer stop()
+	ctx, stop := context.WithCancel(ctx)
 	events, done := followed(ctx, run)
+	defer done()
+	defer stop()
 	f := flow.Follower{
-		View:   flow.NewView(flow.Options{Zone: c.deps.Now().Location(), Target: r.Target, Run: st.RunStarted}),
-		Out:    d.out,
-		Screen: d.screen,
-		Now:    c.deps.Now,
-		Keys:   d.keyC(),
-		Cancel: c.cancelling(run),
+		View: flow.NewView(flow.Options{Zone: c.deps.Now().Location(), Target: r.Target, Run: st.RunStarted,
+			Below: below, KeysUnread: d.keys == nil}),
+		Out:      d.out,
+		Screen:   d.screen,
+		Now:      c.deps.Now,
+		Keyboard: d.keyboard(),
+		Cancel:   c.cancelling(run),
 	}
 	end, err := f.Run(ctx, events)
-	stop()
-	done()
 	if err != nil {
 		return end, within(r, err)
 	}
@@ -199,13 +211,30 @@ func (c commands) cancelling(run *record.Run) func(context.Context) error {
 	}
 }
 
+// followable is a run whose record a view follows, as *record.Run is.
+type followable interface {
+	Code() seam.Code
+	Dir() string
+	Follow(ctx context.Context) iter.Seq2[record.Followed, error]
+}
+
 // followed gives run's events on a channel until ctx ends, and done waits
-// for the goroutine reading them once ctx has.
-func followed(ctx context.Context, run *record.Run) (<-chan flow.Event, func()) {
+// for the goroutine reading them once ctx has. A panic reading the record
+// comes as its error, so the view still puts the terminal back.
+func followed(ctx context.Context, run followable) (<-chan flow.Event, func()) {
 	c := make(chan flow.Event)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		defer close(c)
+		defer func() {
+			if p := recover(); p != nil {
+				err := &record.UnreadableError{Code: run.Code(), Dir: run.Dir(), Err: fmt.Errorf("%v", p)}
+				select {
+				case c <- flow.Event{Err: err}:
+				case <-ctx.Done():
+				}
+			}
+		}()
 		for f, err := range run.Follow(ctx) {
 			select {
 			case c <- flow.Event{Entry: f.Entry, CaughtUp: f.CaughtUp, Err: err}:
@@ -245,40 +274,32 @@ func (c commands) watchCommand() *cobra.Command {
 
 // watchRepo follows the repo's runs one after another, waiting between
 // them, until Ctrl-C, a detach, or a run that waits on a person.
-func (c commands) watchRepo(cmd *cobra.Command, r runs.Repo) (err error) {
-	ctx := cmd.Context()
-	d, err := c.display(cmd.OutOrStdout())
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if cerr := d.close(); err == nil {
-			err = cerr
-		}
-	}()
-	for followed := false; ctx.Err() == nil; followed = true {
-		code, found, err := watched(ctx, r.Store)
-		if err != nil {
-			return within(r, err)
-		}
-		if !found {
-			if code, found, err = c.idle(ctx, r, d, followed); err != nil || !found {
+func (c commands) watchRepo(cmd *cobra.Command, r runs.Repo) error {
+	return c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
+		for followed := false; ctx.Err() == nil; followed = true {
+			code, found, err := watched(ctx, r.Store)
+			if err != nil {
+				return within(r, err)
+			}
+			if !found {
+				if code, found, err = c.idle(ctx, r, d, followed); err != nil || !found {
+					return err
+				}
+			}
+			run, err := r.Store.Run(code)
+			if err != nil {
+				return within(r, err)
+			}
+			end, err := c.follow(ctx, r, run, d, followed)
+			if err != nil {
 				return err
 			}
+			if end != flow.EndClosed {
+				return c.ended(context.WithoutCancel(ctx), r, run, end)
+			}
 		}
-		run, err := r.Store.Run(code)
-		if err != nil {
-			return within(r, err)
-		}
-		end, err := c.follow(ctx, r, run, d)
-		if err != nil {
-			return err
-		}
-		if end != flow.EndClosed {
-			return c.ended(ctx, r, run, end)
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // idle waits for the repo's next run, below the view of the one it
@@ -289,15 +310,13 @@ func (c commands) idle(ctx context.Context, r runs.Repo, d display, below bool) 
 	if err != nil {
 		return "", false, within(r, err)
 	}
-	ctx, stop := c.terminable(ctx)
-	defer stop()
 	w := flow.Waiter{
-		Idle:   flow.Idle{Repo: c.homed(r.Root), Since: c.deps.Now(), Last: lastRun(all, r), Zone: c.deps.Now().Location(), Below: below},
-		Out:    d.out,
-		Screen: d.screen,
-		Now:    c.deps.Now,
-		Keys:   d.keyC(),
-		Next:   func(ctx context.Context) (seam.Code, bool, error) { return watched(ctx, r.Store) },
+		Idle:     flow.Idle{Repo: c.homed(r.Root), Since: c.deps.Now(), Last: lastRun(all, r), Zone: c.deps.Now().Location(), Below: below},
+		Out:      d.out,
+		Screen:   d.screen,
+		Now:      c.deps.Now,
+		Keyboard: d.keyboard(),
+		Next:     func(ctx context.Context) (seam.Code, bool, error) { return watched(ctx, r.Store) },
 	}
 	code, found, err := w.Run(ctx)
 	if err != nil {

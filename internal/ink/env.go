@@ -6,12 +6,12 @@ import (
 )
 
 // DepthOf is the depth a terminal shows, as its environment says: none
-// under NO_COLOR, and none where output isn't a terminal unless
-// FORCE_COLOR turns it on; then 24-bit where COLORTERM says truecolor or
+// under NO_COLOR or FORCE_COLOR=0, and none where output isn't a terminal
+// unless FORCE_COLOR turns it on; then 24-bit where COLORTERM says truecolor or
 // 24bit, 256 where TERM names 256 colours, and 16 otherwise.
 func DepthOf(getenv func(string) string, terminal bool) Depth {
 	switch {
-	case getenv("NO_COLOR") != "":
+	case getenv("NO_COLOR") != "", getenv("FORCE_COLOR") == "0":
 		return DepthNone
 	case !terminal && getenv("FORCE_COLOR") == "":
 		return DepthNone

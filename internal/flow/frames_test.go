@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,20 +86,25 @@ func (d *drawing) fromLastHeader() string {
 	return g[from:].ANSI()
 }
 
-// runningOrder is why the plan frames disagree: they list the running units
-// newest first, where every apply frame lists them oldest first, and no one
-// order draws both. The view takes the apply frames' order, start order.
-const runningOrder = "plan-* lists its running units newest first, apply-* oldest first; the view keeps apply's"
+// summarised holds watch-join-* by all but the next slice's part of it:
+// joining at the apply, it replays the summary, the question's answer and
+// the sign-in, from the round's header to the blank row after signed in.
+var summarised = frametest.Disagreement{
+	Why: "watch-join-* replays the summary, the answer and the sign-in, which the next slice draws",
+	Held: func(g frametest.Grid) frametest.Grid {
+		text := g.Text()
+		from := slices.IndexFunc(text[1:], func(r string) bool { return strings.HasPrefix(r, " terrace ─ ") }) + 1
+		to := slices.IndexFunc(text, func(r string) bool { return strings.HasPrefix(r, " ✓ signed in") }) + 2
+		if from < 1 || to < from {
+			return g
+		}
+		return slices.Concat(g[:from], g[to:])
+	},
+}
 
-// summarised is why watch-join disagrees: it joins at the apply, so it
-// replays the summary, the question's answer and the sign-in, which are
-// the next slice's to draw.
-const summarised = "watch-join-* replays the summary, the answer and the sign-in, which the next slice draws"
-
-// disagreeing are the frames known to disagree with what draws them, and
-// why: each a finding reported, never a frame rewritten.
-var disagreeing = map[string]string{
-	"plan-52": runningOrder, "plan-73": runningOrder, "plan-108": runningOrder, "plan-138": runningOrder,
+// disagreeing are the frames known to disagree with what draws them: each
+// a finding reported, never a frame rewritten.
+var disagreeing = map[string]frametest.Disagreement{
 	"watch-join-52": summarised, "watch-join-73": summarised, "watch-join-108": summarised,
 }
 

@@ -221,7 +221,7 @@ func (v *View) failedValues(failed []seam.Result) [][]group {
 	for _, r := range failed {
 		var said []string
 		for _, c := range r.NotApplied {
-			words := c.Address + " " + notDone(c.Kind)
+			words := ink.Verbatim(c.Address) + " " + notDone(c.Kind)
 			if c.Kind == seam.ChangeKindReplace && slices.Contains(r.Standing, c.Address) {
 				words += "; the old one is in place"
 			}

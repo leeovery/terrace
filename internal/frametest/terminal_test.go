@@ -145,6 +145,29 @@ func TestTheTerminalKeepsWhetherTheCursorIsHidden(t *testing.T) {
 	}
 }
 
+// A reversed blank at a row's end shows, as the cursor's band does, so the
+// terminal's ANSI keeps it.
+func TestAReversedBlankAtARowsEndIsKept(t *testing.T) {
+	t.Parallel()
+	g, err := frametest.Parse(written(t, 6, 3, "ab\x1b[7m \x1b[27m\n").ANSI())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g[0]) != 3 || !g[0][2].Reverse {
+		t.Errorf("the row reads back as %v, want its reversed blank kept", g[0])
+	}
+}
+
+func TestTheTerminalCountsItsWraps(t *testing.T) {
+	t.Parallel()
+	if got := written(t, 6, 3, "abcdef\n").Wraps(); got != 0 {
+		t.Errorf("a row filled to its last column wrapped %d times, want none", got)
+	}
+	if got := written(t, 6, 3, "abcdefgh\n").Wraps(); got != 1 {
+		t.Errorf("a row two too long wrapped %d times, want once", got)
+	}
+}
+
 func TestATerminalGoneWrongStaysWrong(t *testing.T) {
 	t.Parallel()
 	term := frametest.NewTerminal(10, 3)
