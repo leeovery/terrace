@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -41,9 +42,13 @@ type gitRepo struct {
 	err                              error
 	// placed are the folders, from the top, in another work tree, by that
 	// work tree's top from the top: TopLevel of a folder at or below one
-	// is that top, of any other the repo's own.
-	placed map[string]string
-	topErr error
+	// is that top, of any other the repo's own. refused are the folders
+	// whose checkout git exits refusing to read.
+	placed  map[string]string
+	refused []string
+	topErr  error
+	// asked are the folders TopLevel is asked of, from the top.
+	asked *[]string
 }
 
 func (c gitRepo) WorkTrees(_ context.Context, dir string) ([]string, error) {
@@ -83,13 +88,21 @@ func (c gitRepo) TopLevel(_ context.Context, dir string) (string, error) {
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("top level asked of %s, outside the top %s", dir, c.top)
 	}
+	r := filepath.ToSlash(rel)
+	*c.asked = append(*c.asked, r)
+	if slices.ContainsFunc(c.refused, func(folder string) bool { return within(folder, r) }) {
+		return "", &git.Error{Dir: dir, Args: []string{"rev-parse", "--show-toplevel"}, Stderr: "fatal: not a git repository: .git", Err: &runner.ExitError{Code: 128}}
+	}
 	for folder, top := range c.placed {
-		if r := filepath.ToSlash(rel); r == folder || strings.HasPrefix(r, folder+"/") {
+		if within(folder, r) {
 			return filepath.Join(c.top, filepath.FromSlash(top)), c.topErr
 		}
 	}
 	return c.top, c.topErr
 }
+
+// within reports whether the slash path p is folder or below it.
+func within(folder, p string) bool { return p == folder || strings.HasPrefix(p, folder+"/") }
 
 func (c gitRepo) absolute(rel []string) []string {
 	var out []string
@@ -126,11 +139,16 @@ type discovery struct {
 	// trees and links are the repo's other work trees and the other repos
 	// its index records, from the top; untracked the folders git lists
 	// untracked, and repos those of them holding a .git; ignored those git
-	// lists ignored, and placed those of their folders git places in
-	// another work tree, by its top. Each is made, but where gone names it.
+	// lists ignored, placed those of their folders git places in another
+	// work tree, by its top, and refused those whose checkout git refuses
+	// to read; each of placed and refused holds a .git. Each is made, but
+	// where gone names it.
 	trees, links, untracked, repos, ignored, gone []string
 	placed                                        map[string]string
+	refused                                       []string
 	topErr                                        error
+	// asked gathers the folders git is asked to place, where it's set.
+	asked *[]string
 	// typed spells the top as git spells the checkouts it gives; nil, as
 	// the disk holds it.
 	typed  func(top string) string
@@ -167,7 +185,7 @@ func (d discovery) client(t *testing.T) (terragrunt.Client, *runnertest.Fake, te
 			mkdir(t, filepath.Join(top, filepath.FromSlash(dir)))
 		}
 	}
-	for _, dir := range d.repos {
+	for _, dir := range slices.Concat(d.repos, slices.Collect(maps.Keys(d.placed)), d.refused) {
 		mkdir(t, filepath.Join(top, filepath.FromSlash(dir), ".git"))
 	}
 	typed := top
@@ -197,7 +215,10 @@ func (d discovery) client(t *testing.T) (terragrunt.Client, *runnertest.Fake, te
 		exclusions := strings.TrimPrefix(d.filters, "--filter-affected")
 		fake.Seed(top, findArgs+filtersOf(changed, d.below, d.flags)+exclusions, runner.Result{Stdout: there}, nil)
 	}
-	g := gitRepo{top: top, typed: typed, trees: d.trees, links: d.links, untracked: untracked, ignored: d.ignored, err: d.gitErr, placed: d.placed, topErr: d.topErr}
+	g := gitRepo{
+		top: top, typed: typed, trees: d.trees, links: d.links, untracked: untracked, ignored: d.ignored, err: d.gitErr,
+		placed: d.placed, refused: d.refused, topErr: d.topErr, asked: cmp.Or(d.asked, new([]string)),
+	}
 	in := terragrunt.DiscoverInput{Repo: repo.Repo{Root: root, GitTop: top}, Target: mustPath(t, d.target), Flags: d.flags}
 	return terragrunt.Client{Runner: fake, Git: g, Environ: []string{"PATH=/bin", "AWS_PROFILE=acme-shared"}}, fake, in
 }
@@ -616,10 +637,12 @@ func TestDiscoverLeavesOutTheCheckoutsGitNames(t *testing.T) {
 }
 
 // 2.6.9: a unit inside a folder git ignores is left out where git places
-// it in another work tree, as a clone's there; every other unit there is
-// the repo's, as a stack's generated units are. No filter names an ignored
-// folder, so none whose name no filter holds refuses the run, and git is
-// asked of the units inside one alone.
+// it in another work tree, as a clone's there, or in a checkout git exits
+// refusing to read, as a work tree whose repo is gone; every other unit
+// there is the repo's, as a stack's generated units are. git is asked
+// only of a unit with a .git between it and its ignored folder, and once
+// of each other work tree. No filter names an ignored folder, so none
+// whose name no filter holds refuses the run.
 func TestDiscoverLeavesOutTheUnitsGitPlacesInAnotherWorkTree(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -632,33 +655,44 @@ func TestDiscoverLeavesOutTheUnitsGitPlacesInAnotherWorkTree(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out := []byte(`[{"type": "unit", "path": "acme-prod/a"}, {"type": "unit", "path": "tmp/clone/acme-prod/a"},
-				{"type": "unit", "path": "acme-staging/stack/.terragrunt-stack/b"}]`)
+			out := findOf(t, "", []string{
+				"acme-prod/a", "tmp/clone/acme-prod/a", "tmp/clone/acme-prod/b", "tmp/local/c", "tmp/gone/d",
+				"acme-staging/stack/.terragrunt-stack/b",
+			})
+			var asked []string
 			d := discovery{
 				target: ".", flags: tt.flags, filters: tt.filters, out: out, there: out,
 				ignored: []string{"tmp", "acme-staging/stack/.terragrunt-stack", "notes (old)"},
 				placed:  map[string]string{"tmp/clone": "tmp/clone"},
+				refused: []string{"tmp/gone"},
+				asked:   &asked,
 			}
 
 			got, _, _, err := d.discover(t)
 
-			want := mustPaths(t, "acme-prod/a", "acme-staging/stack/.terragrunt-stack/b")
+			want := mustPaths(t, "acme-prod/a", "tmp/local/c", "acme-staging/stack/.terragrunt-stack/b")
 			if err != nil || !slices.Equal(unitPaths(got.Units), want) {
-				t.Errorf("Discover(., %+v) = %v, %v, want %v, the clone's unit left out", tt.flags, unitPaths(got.Units), err, want)
+				t.Errorf("Discover(., %+v) = %v, %v, want %v, the clone's and the unreadable checkout's units left out", tt.flags, unitPaths(got.Units), err, want)
+			}
+			if wantAsked := []string{"tmp/clone/acme-prod/a", "tmp/gone/d"}; !slices.Equal(asked, wantAsked) {
+				t.Errorf("git asked to place %v, want %v alone", asked, wantAsked)
 			}
 		})
 	}
 }
 
-// git failing to place a unit inside a folder it ignores fails the
-// discovery, as its other answers do.
+// git failing to run as it places a unit inside a folder it ignores fails
+// the discovery, as its other answers do.
 func TestDiscoverReturnsGitsFailureToPlaceAUnit(t *testing.T) {
-	failed := errors.New("git failed")
-	d := discovery{target: ".", out: []byte(`[{"type": "unit", "path": "tmp/a"}]`), ignored: []string{"tmp"}, topErr: failed}
+	failed := &git.Error{Dir: "tmp/clone", Args: []string{"rev-parse", "--show-toplevel"}, Err: runner.ErrNotFound}
+	d := discovery{
+		target: ".", out: []byte(`[{"type": "unit", "path": "tmp/clone/a"}]`), ignored: []string{"tmp"},
+		placed: map[string]string{"tmp/clone": "tmp/clone"}, topErr: failed,
+	}
 
 	_, _, _, err := d.discover(t)
 
-	if _, ok := errors.AsType[*terragrunt.GitError](err); !ok || !errors.Is(err, failed) {
+	if _, ok := errors.AsType[*terragrunt.GitError](err); !ok || !errors.Is(err, runner.ErrNotFound) {
 		t.Errorf("Discover() error = %v, want git's, as a *GitError", err)
 	}
 	wantKind(t, err, errkind.KindConfig)

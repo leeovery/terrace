@@ -295,6 +295,33 @@ func TestAnOverlapNamesTheRunInTheWay(t *testing.T) {
 	golden(t, "error-overlap.txt", stderr)
 }
 
+// 3.4.23: a run in the way whose click is held for its login carries the
+// command that signs it in, as the AWS config says, as show gives it.
+func TestAnOverlapsHeldRunCarriesItsLogin(t *testing.T) {
+	w := newWorld(t)
+	w.cloud.SetProfile(identityCenter("acme-prod-apply", "acme-prod"))
+	st, err := heldFor(t, w, "acme-prod-apply").State(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.launcher.err = &record.OverlapError{Run: st}
+
+	_, stdout, _ := w.terrace("apply", "acme-prod/production", "--json")
+
+	var got struct {
+		Error struct {
+			Run struct {
+				Held struct {
+					Login string `json:"login"`
+				} `json:"held"`
+			} `json:"run"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil || got.Error.Run.Held.Login != "aws sso login --profile acme-prod" {
+		t.Errorf("terrace apply --json overlapping a held run = %s, %v; want its held login the chain's root's", stdout, err)
+	}
+}
+
 // 4.8.2, 4.8.3: the overlap's cancel step says when cancelling the run in
 // the way ends it: at once for one that waits on a person, as nothing is
 // running, else once its running units finish.
@@ -601,7 +628,7 @@ func TestAnErrorDocumentGoesWithoutARunItCantWrite(t *testing.T) {
 	var stdout, stderr strings.Builder
 	shower := cli.Shower{Stderr: &stderr, Zone: zone}
 
-	shower.JSON(&stdout, &record.NotWaitingError{Run: record.RunState{State: seam.StateDone}})
+	shower.JSON(t.Context(), &stdout, &record.NotWaitingError{Run: record.RunState{State: seam.StateDone}})
 
 	var got struct {
 		Error map[string]any `json:"error"`
@@ -622,7 +649,7 @@ func TestAnErrorDocumentThatCantBeWrittenGoesToStderr(t *testing.T) {
 	var stderr strings.Builder
 	shower := cli.Shower{Stderr: &stderr, Zone: zone}
 
-	shower.JSON(failingWriter{}, &terragrunt.NoUnitsError{Target: path("acme-prod/empty")})
+	shower.JSON(t.Context(), failingWriter{}, &terragrunt.NoUnitsError{Target: path("acme-prod/empty")})
 
 	want := "terrace: there's no unit under acme-prod/empty\n" +
 		"terrace: and its error document couldn't be written: broken pipe\n"

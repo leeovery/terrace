@@ -55,5 +55,5 @@ func run(ctx context.Context, p process) int {
 	})
 	root.SetOut(p.stdout)
 	root.SetErr(p.stderr)
-	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr))
+	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr, a))
 }

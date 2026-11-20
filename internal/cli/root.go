@@ -242,7 +242,7 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 	}
 	if _, shown := errors.AsType[*statusError](err); !shown {
 		if asksJSON(cmd, args) {
-			show.JSON(cmd.OutOrStdout(), err)
+			show.JSON(ctx, cmd.OutOrStdout(), err)
 		} else {
 			show.Text(err)
 		}
