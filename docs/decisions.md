@@ -1078,3 +1078,39 @@ Ignoring the signal doesn't help: Go programs die of it on a broken stdout whate
 - Closing a dead cancelling run `cancelled`: rejected, because it claims the interrupt landed.
 - A grace that starts at the stop: rejected, because Terragrunt winds down for up to a minute and the grace ran out first.
 - Retrying failed writes of a unit's result: rejected, because those events aren't de-duplicated.
+
+
+---
+
+## 60. What the CLI shows, and how it words what went wrong
+
+**Date:** 2026-11-20 · **Status:** Claude's calls, under Lee's handover of the build. Spec 2.1.8, 3.4.22–3.4.28, 3.5.8–3.5.9, 4.4.11, 4.6.7, 9.3.5 and 10.3.6 hold them.
+
+**Context.** Seven review rounds of the `--json` commands and the glue left shapes and words that the spec had left to the builder (3.4.17) or hadn't met. Each follows from what the agent needs to act on a run without guessing.
+
+**Decision.**
+1. **New fields on the run object:**
+   - **`notes`,** on every run, so a note on a run with no summary shows.
+   - **`held: {profile}`** while a click is held, so the agent tells a login from an approval.
+   - **`unreadable: {kind, folder}`,** as facts rather than words.
+   - **`stopped_said`,** for a run whose process stopped without closing it: the first `panic:` or `fatal error:` line, then the last 20 lines of its own stderr, made valid UTF-8. Go prints a crash's cause first and the stack after, so the last lines alone are frames.
+   - **`unchanged` and `excluded: [{unit, reason}]`,** from the close, so every unit of an applied run appears exactly once.
+2. **Next steps** write their targets from the folder the command ran in, as targets are read. A target starting with `-` is written `./-x`.
+3. **Exit statuses:**
+   - `cancel` exits 0 when it cancelled;
+   - a record a later terrace wrote exits 1 when read, and so does `not_waiting`;
+   - exit 3 stays for refusals before a run starts.
+4. **`approve` in M1** refuses with exit 3: the terminal's question comes in M2 and the agent's in M3.
+5. **A click on a plan's offer takes it,** sign-in or not. The record owns the rule (`Rerun`, `Applies`), and the engine and the CLI both read it, so the stored next steps and what `show` prints never differ.
+6. **A note that was recorded, but whose aftermath failed,** reads as attached, with a warning, and exits 0. Otherwise the agent would retry and attach it twice.
+7. **The record's close of a dead run** carries a failure's next steps. A run an answer had already ended is closed with that end.
+8. **Wording.** An error the CLI knows is worded from its facts. Any other prints whole, as `err.Error()`, never cut. Each package's errors carry every fact in their own text: Terragrunt's error prints its words, then each error beside them.
+
+**Why.**
+- **Wording:** the rule took four rounds to settle. "The first error with a kind" cut facts, and splitting joins while dropping prefixes cut others: a Ctrl-C during find read as two "context canceled" lines with nothing saying what was interrupted. The bound that holds is exact where terrace knows the error, and the whole text where it doesn't.
+- **The rest:** each follows from the agent needing facts, not prose (3.4.17), and from the spec's own lines.
+
+**Accepted.**
+- A failed close written in the instant a click lands carries no results for the taken offer; `show`'s next step is right.
+- The record's close of a dead, answer-ended run carries no results.
+- A refusal the engine can close on drops anything else beside it, such as a journal close failing in the same call.

@@ -123,6 +123,8 @@ Examples use the frames' world: a repo at `~/infra` with the accounts acme-prod,
 
 2.1.7 A run's root and each of its targets sit in one git work tree and under one `terrace.hcl`. A target in a nested work tree (a worktree, a submodule or a nested clone), or below another `terrace.hcl`, is refused, and a target git can't place is a config error. Work trees are compared by file identity, never by spelling. [decision 53; Claude's call]
 
+2.1.8 A next step's command writes its target from the folder the command ran in, as targets are read (2.1.3): `.`, `api`, `../acme-prod/x`. A target or unit that starts with `-` is written `./-x`, so it never reads as a flag. [decision 60; Claude's call]
+
 ### 2.2 Zero config
 
 2.2.1 With no `terrace.hcl`, plan and output run anywhere, from any surface. [decision 10]
@@ -416,6 +418,20 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.4.21 The time an account is signed in until (3.4.13) is unknown for an Identity Center sign-in through an `sso-session`, which renews itself, and `accounts` says so rather than give a time. [Claude's derivation]
 
+3.4.22 Every run carries `notes`, whether it has a summary or not, so a note on an allow-tier apply shows for all its life. The summary keeps its own `notes` (3.4.7). [decision 60; Claude's call]
+
+3.4.23 A run whose click is held (4.4.7, 4.4.9) carries `held`, with the profile to log in to, so the agent tells a login from an approval. [decision 60; Claude's call]
+
+3.4.24 A run whose record terrace can't read carries `unreadable`: its `kind` (`version` for one a later terrace wrote, `state` for one terrace is denied) and its `folder`. [decision 60; Claude's call]
+
+3.4.25 A run whose process stopped without closing it carries `stopped_said`: the last 20 lines its process wrote to stderr, led by the first `panic:` or `fatal error:` line where that falls outside them. [decision 60; Claude's call]
+
+3.4.26 A run's close carries `unchanged` and `excluded`, each excluded unit with Terragrunt's reason. Once a run has applied, each of its units is in exactly one of `results`, `unchanged` and `excluded`; a plan whose offer wasn't taken has no `results` (3.4.10). [decisions 59, 60; Claude's call]
+
+3.4.27 A unit that reads `unknown`, or reads failed where the run's log was read short, carries its plan's count and what OpenTofu's lines say applied, but no changes not applied and no resources standing. A unit never reached carries the count of its plan in the round the run was in, and none where it had no plan there. [decision 59; Claude's call]
+
+3.4.28 An error is worded from its facts where terrace knows its kind. Any other error prints whole, never cut. [decision 60; Claude's call]
+
 ### 3.5 Exit statuses
 
 3.5.1 Exit 0: the command did what it was asked. A run started with `--json`, a run done, a plan with or without changes, a list printed, an approval recorded, a detach. [Claude's proposal]
@@ -431,6 +447,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 3.5.6 Exit 5: the run ended without applying, as rejected, cancelled or expired. [Claude's proposal]
 
 3.5.7 The exit status doesn't change with the mode: a terminal, plain output and `--json` exit the same for the same outcome. [design/terminal-ui.md, "Scope"]
+
+3.5.8 `cancel` exits 0 when it cancelled the run. Reading a record a later terrace wrote, in `wait`, `cancel`, `show` or `note`, exits 1, and so does `not_waiting`: 3.5.4's exit 3 is for refusals before a run starts. [decision 60; Claude's call]
+
+3.5.9 Until terrace can ask in a terminal (M2) and the agent's `approve` is built (M3), `approve` refuses with exit 3 and says it isn't built yet. [decision 60; Claude's call]
 
 ## 3-S. Scenarios for §3
 
@@ -542,6 +562,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.4.10 A reject while the delete sign-in is under way is refused, since the click was the first answer (4.4.8). Cancel still stops the run (4.8.3). [Claude's derivation]
 
+4.4.11 A click on a plan's offer takes it, whether the delete sign-in has come or not. From then the run is an apply: its close carries results, and its next steps run it again as `apply`. [decision 60; Claude's call]
+
 ### 4.5 Applying and rounds
 
 4.5.1 After approval, terrace applies exactly the plan files the summary came from, never a fresh plan. With a saved plan, the summary the person approves and the apply come from the same file. [decision 12; docs/design.md §7]
@@ -577,6 +599,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 4.6.5 Next after a failure: the whole log with `terrace show <code> --log`, and, once it's fixed, plan what's left and ask again, with the run's own target and flags. [design/terminal-ui.md, "Next"]
 
 4.6.6 A run whose process ended without closing it, after a crash or a reboot, is closed as failed by the next terrace command that reads it. Its close says the run's process stopped and what it was doing; its plan files are deleted, and it holds no units. [Claude's proposal]
+
+4.6.7 4.6.6's close carries a failure's next steps (4.6.5), with `apply` for a plan whose offer was taken. A run whose cancel landed while it applied still closes failed, since nobody knows whether the interrupt reached Terragrunt. A run that had already ended while it waited (rejected, expired or cancelled), but whose process died before writing its close, is closed with that end. It amends 4.6.6. [decisions 59, 60; Claude's call]
+
+4.6.8 Once an apply's Terragrunt has started, a run whose own process is told to stop still writes what applied and its close. It has 5 seconds from the later of the stop and Terragrunt's exit, and ends at most the runner's grace plus 10 seconds after the stop. It closes failed, saying what it was doing, unless Terragrunt had finished cleanly. [decision 59; Claude's call]
 
 ### 4.7 A plan's offer
 
@@ -1142,6 +1168,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 9.3.4 A note can go on any kept run, whether it has ended or not. [Claude's proposal]
 
+9.3.5 A note that was recorded, but whose aftermath failed, still prints its line and exits 0, with a warning on stderr of what failed beside it, so the agent never attaches it twice. [decision 60; Claude's call]
+
 ### 9.4 Setting up a repo
 
 9.4.1 A setup command writes into the repo's `.claude/settings.json` the ask rule on `terrace approve`, the PreToolUse hook, and an ask rule on edits to `terrace.hcl`, so the agent can't loosen a tier without the person's click. [decision 21]
@@ -1207,6 +1235,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 10.3.4 Left to the builder: the file modes, the layout inside a run's folder, and when old records are pruned, provided only the user can read the folder and no live run's record goes. [docs/design.md §4.5; decision 41]
 
 10.3.5 A run record terrace can't read and whose lease it's denied, such as one a `sudo terrace` left owned by root, holds its units only while its folder is younger than the longest plan expiry plus a day. The message names the folder and the likely cause. [Claude's proposal]
+
+10.3.6 `runs` lists a run record terrace can't read, whatever its start. `wait`, `cancel` and `note` on it refuse at once, and `show` prints what it can and words the cause; each exits 1. [decision 60; Claude's call]
 
 ## 10-S. Scenarios for §10
 
