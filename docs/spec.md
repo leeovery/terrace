@@ -125,6 +125,8 @@ Examples use the frames' world: a repo at `~/infra` with the accounts acme-prod,
 
 2.1.8 A next step's command writes its target from the folder the command ran in, as targets are read (2.1.3): `.`, `api`, `../acme-prod/x`. A target or unit that starts with `-` is written `./-x`, so it never reads as a flag. [decision 60; Claude's call]
 
+2.1.9 An explicit empty target names no folder. terrace refuses it as a usage error, exit 2, before anything runs, so an unset variable never widens a run to the whole repo. [decision 61; Claude's call]
+
 ### 2.2 Zero config
 
 2.2.1 With no `terrace.hcl`, plan and output run anywhere, from any surface. [decision 10]
@@ -218,6 +220,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.3.21 `{account}` in a profile's name with no `account_guard` block is a config error at its file and line. [Claude's derivation, from 2.5.6 and 2.3.19]
 
+2.3.22 A config terrace can't read stops every command that starts a run or reads the estate. `show`, `wait`, `cancel`, `note` and `runs` read past it, so a run under way can still be followed and cancelled (4.8.8). It amends 2.3.19 and 2.S5. [decision 61; Claude's call]
+
 ### 2.4 Tiers across a run
 
 2.4.1 Tiers match units, not targets. A run over a folder takes, for each verb, the strictest setting across its units: `never` over `human` over `allow`. A target above the environment level takes the strictest tier beneath it. [decision 9; docs/design.md §5]
@@ -233,6 +237,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 2.4.6 The tier a run shows, in its header, in `runs` and in `--json`, is the tier of its strictest unit for its verb; between tiers equally strict, the first in the file. [design/terminal-ui.md, "The output seam"; Claude's proposal]
 
 2.4.7 A tier that names no profile for a phase sets no requirement for it. A run's profile for a phase is the one its units' tiers name; where none names one, the run uses the environment's own credentials (6.1.3). A conflict (2.4.5) is two units naming different profiles. [Claude's derivation, so a plan of an account folder works under 2.3.20's example]
+
+2.4.8 Under `--with-deps`, 2.4.5's refusal says the run's units, with their dependencies, cross accounts, and gives each account's units of the run, by their shared folder, without `--with-deps`, in the order Terragrunt's find lists them. [decision 61; Claude's call]
 
 ### 2.5 The account guard
 
@@ -269,6 +275,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 2.6.8 Every unit under the target counts toward the run's tier policy (2.4.1), whether or not its exclude block leaves it out. Exclusions come from Terragrunt's own report as the run goes, and the summary lists them with their reasons (2.6.4). [decision 50]
 
 2.6.9 Discovery leaves out the units of checkouts nested in the repo: a submodule, an agent's worktree, or a clone git doesn't track. git names them, and Terragrunt's own filter leaves them out. [decision 53; Claude's call]
+
+2.6.10 A unit Terragrunt finds inside a folder git ignores, with a `.git` between it and that folder, is placed by git. In another work tree, or in a checkout git can't read, it's that checkout's and is left out. In the repo's own work tree it's kept, as a stack's generated units are. It refines 2.6.9. [decision 61; Claude's call]
 
 ### 2.7 Unit names
 
@@ -364,6 +372,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.2.6 `--log` works on `show` alone. With `--json` it's refused: `--json` never carries the log, and plain `show <code> --log` prints it. [decision 17; Claude's proposal]
 
+3.2.7 `--affected` takes the units Terragrunt's own `--filter-affected` lists, within the target. Terragrunt picks the default branch it compares with, so 3.2.3's "main" is whatever branch that is. [decision 61; Claude's call]
+
 ### 3.3 Terminal, plain and JSON
 
 3.3.1 What a command draws depends on where its output goes. A terminal gets the views of §8, output that isn't a terminal gets plain text, and `--json` gets one JSON document. The run, its record, its exit status and its words don't change with the mode. [design/terminal-ui.md, "Scope"]
@@ -432,6 +442,20 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.4.28 An error is worded from its facts where terrace knows its kind. Any other error prints whole, never cut. [decision 60; Claude's call]
 
+3.4.29 An `unknown` outcome carries `why: "killed"` where terrace killed Terragrunt at the end of its grace (4.8.11), and no `why` where terrace knows nothing more. [decision 61; Claude's call]
+
+3.4.30 A closed run keeps the need of the last round that asked, through its close, so `needs` is on every run once its first plan has asked. It amends 3.4.3. [decision 61; Claude's call]
+
+3.4.31 `summary` also holds `not_planned`: each unit the round didn't plan, with `needs`, the unit whose failure stopped it, where Terragrunt names one. Every unit of a round is in exactly one of `units`, `unchanged`, `excluded` and `not_planned`. [decision 61; Claude's call]
+
+3.4.32 `held` also carries `login`, the command that signs the profile in, read from the AWS config when the run is shown. For a role chained from an Identity Center profile, it names that profile. It amends 3.4.23. [decision 61; Claude's call]
+
+3.4.33 `output --json` gives each unit of the target as a row: its `result` as Terragrunt reported it, with its reason and cause where it didn't run, OpenTofu's diagnostic where it failed, and its `outputs` by name where it read. A unit's failure stays on its row. [decision 61; Claude's call]
+
+3.4.34 In `ls --json`, a unit's `excluded` is what Terragrunt's report said in the newest kept run that covered it, with the reason and that run's code, and null where no kept run did. Its last apply counts a unit an applied run listed as unchanged (4.3.3). The runs that hold it are those the record says hold it (4.2). [decision 61; Claude's call]
+
+3.4.35 `accounts --json` lists every plan and apply profile an account's tiers name, each with its login and write check. A login or check terrace couldn't make is a fact on its row, `unchecked` with its reason, and never fails the command. [decision 61; Claude's call]
+
 ### 3.5 Exit statuses
 
 3.5.1 Exit 0: the command did what it was asked. A run started with `--json`, a run done, a plan with or without changes, a list printed, an approval recorded, a detach. [Claude's proposal]
@@ -451,6 +475,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 3.5.8 `cancel` exits 0 when it cancelled the run. Reading a record a later terrace wrote, in `wait`, `cancel`, `show` or `note`, exits 1, and so does `not_waiting`: 3.5.4's exit 3 is for refusals before a run starts. [decision 60; Claude's call]
 
 3.5.9 Until terrace can ask in a terminal (M2) and the agent's `approve` is built (M3), `approve` refuses with exit 3 and says it isn't built yet. [decision 60; Claude's call]
+
+3.5.10 The lists' refusals before they read (a tool below its minimum, config, no units, profiles, signed out) exit 3, as a start's do; a read's own failure exits 1. `no_repo` exits 3. It amends 3.5.4. [decision 61; Claude's call]
 
 ## 3-S. Scenarios for §3
 
@@ -604,6 +630,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.6.8 Once an apply's Terragrunt has started, a run whose own process is told to stop still writes what applied and its close. It has 5 seconds from the later of the stop and Terragrunt's exit, and ends at most the runner's grace plus 10 seconds after the stop. It closes failed, saying what it was doing, unless Terragrunt had finished cleanly. [decision 59; Claude's call]
 
+4.6.9 The run's process takes SIGTERM as it takes an interrupt, so a `kill` or a logout reaches 4.6.8's stop path. [decision 61; Claude's call]
+
+4.6.10 Where the record closes a dead run (4.6.6), it builds the close from the run's own events, as the engine would: what applied, failed or was skipped, the units never reached, and `unknown` for a unit of a begun round that no event settled. [decision 61; Claude's call]
+
 ### 4.7 A plan's offer
 
 4.7.1 `terrace plan` saves its plan files, as an apply does. [decision 34]
@@ -649,6 +679,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 4.8.10 A unit an interrupt stopped reads as failed where its own words give a reason before any of them says the interrupt; as unknown, "may have applied", where its OpenTofu ran the run's command; and as cancelled otherwise. [decision 56; Claude's call]
 
 4.8.11 A run that didn't end cleanly reads its unreported units as unknown. A run whose Terragrunt hasn't exited by the end of terrace's grace is killed and has no report, so its units read "unknown: the run was killed", never "not run". [decision 56; Claude's call]
+
+4.8.12 Where a run's process has gone and its Terragrunt runs on, a cancel sends Terragrunt's leader one interrupt itself, checked by its recorded pid and start time. Whoever sends Terragrunt its interrupt records it, so it never gets two (decision 52), and a cancel tries again until one is sent. [decision 61; Claude's call]
 
 ### 4.9 The end of a run
 
@@ -913,6 +945,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 6.3.4 The surfaces show, per account, whether its session is live or expired, with the login command. It costs one call per account. [docs/design.md §6]
 
 6.3.5 For a profile set up for Identity Center, the login command is `aws sso login --profile <profile>`. For any other, terrace names the profile and says its credentials don't work. [design/terminal-ui.md, "The lists"; Claude's proposal]
+
+6.3.6 With no account guard, a phase whose tier names no profile, in an environment where the SDK finds no credentials, passes the login check: the estate's own config chooses its credentials (6.1.4), and the record says the environment held none. With the guard set, it's refused. It amends 6.3.3. [decision 61; Claude's call]
 
 ### 6.4 The recommended setup (Setup 1)
 
@@ -1323,6 +1357,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 13.2.3 In parallel: slice 2, the demo world and its tapes, which is also the fixture estate (11.1.3). [design/terminal-ui.md, "Build"; Claude's proposal]
 
 13.2.4 Until M2, `--json`'s summary has no `compact`, which joins it with slice 4. Until M3, `approve` run with no terminal refuses and approves nothing, since without the hook and the settings check (5.4.5) nothing would stop the agent approving its own runs. M1's tests drive the engine's approve and reject answers directly, and on a real estate M1 runs only plans, which need no approval. [design/terminal-ui.md, "Build"; Claude's proposal]
+
+13.2.5 A scenario whose behaviour rests on Terragrunt, OpenTofu or git passes end to end against the fixture estate with the real binaries; one that is terrace's alone may pass at package level. "In CI" in 13.2.1, 13.2.2, 11.1.2 and 11.1.4 reads as the local gates (decision 48), and the integration tests fail, never skip, without the pinned tools. [decision 61; Claude's call]
 
 ### 13.3 M2: runs in the terminal
 
