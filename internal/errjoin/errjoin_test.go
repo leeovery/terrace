@@ -7,7 +7,10 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/errjoin"
+	"github.com/leeovery/terrace/internal/testguard"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 // severalError wraps several errors in words of its own.
 type severalError struct{ errs []error }
