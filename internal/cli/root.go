@@ -42,6 +42,10 @@ type Deps struct {
 	// Profiles reads the AWS config, for the login command a held click
 	// gives; nil gives none.
 	Profiles Profiles
+	// Terminated is ctx, ended too as the process is sent SIGTERM or
+	// SIGHUP, which the lists take as an interrupt; nil ends it no more.
+	// A start and a run's process don't: a run outlives what started it.
+	Terminated func(ctx context.Context) (context.Context, context.CancelFunc)
 }
 
 // Profiles reads what the AWS config says of a profile, as the cloud

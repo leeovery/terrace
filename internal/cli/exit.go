@@ -41,7 +41,8 @@ const (
 
 // statusOf is the exit status of a command that ended with err, which isn't
 // nil: interrupted where ctx ended, and else by err's kind. A run that was
-// recorded before its launch failed has started, as far as its exit goes.
+// recorded before its launch failed has started, as far as its exit goes,
+// as has a read of outputs that failed once its checks passed.
 // What this terrace can't read is a refusal before a start (3.5.4) where a
 // start meets it, or approve, which a later terrace has; anywhere else it's
 // a failure to read it (3.5.2).
@@ -49,10 +50,13 @@ func statusOf(ctx context.Context, err error) int {
 	if s, ok := errors.AsType[*statusError](err); ok {
 		return s.status
 	}
-	if ctx.Err() != nil {
+	if _, ok := errors.AsType[*signalledError](err); ok || ctx.Err() != nil {
 		return statusInterrupted
 	}
 	if _, ok := errors.AsType[*launch.RunError](err); ok {
+		return statusFailed
+	}
+	if _, ok := errors.AsType[*lists.ReadError](err); ok {
 		return statusFailed
 	}
 	kind, _ := errkind.Of(err)
@@ -114,6 +118,15 @@ func exit(status int) error {
 	}
 	return &statusError{status: status}
 }
+
+// signalledError is a list's error once SIGTERM or SIGHUP ended it, which
+// exits as an interrupt does.
+type signalledError struct {
+	err error
+}
+
+func (e *signalledError) Error() string { return e.err.Error() }
+func (e *signalledError) Unwrap() error { return e.err }
 
 // startError is a run's start refused or failed, with the command line that
 // asked for it, which a refusal's next steps run again in part.

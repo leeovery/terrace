@@ -63,6 +63,10 @@ type Login struct {
 	// Reaches is the account the credentials reach where it isn't the one
 	// the guard expects (2.5.3); empty where it is, or isn't known.
 	Reaches account.ID
+	// Unchecked is why the login couldn't be told, SignedIn false: the
+	// cloud out of reach, or any failure but the AWS config's, its reason
+	// UncheckedOutOfReach and its error the detail (5.7.5).
+	Unchecked Unchecked
 }
 
 // DeleteSignin is the profile of an account's delete sign-in, and whether
@@ -136,13 +140,15 @@ func (a Account) CanDelete() cloud.CanDelete {
 // them, each with the login of every everyday profile its tiers name,
 // asking whose credentials each holds once (6.3.4); its delete sign-ins,
 // read from the AWS config; and with each profile a tier where a human
-// approves names, whether it can delete (5.7.2, 5.7.4). A login signed out
-// or in the wrong account is a fact of its account's, never a refusal; the
-// write-access check informs and never blocks (5.7.5). Profiles the
+// approves names, whether it can delete (5.7.2, 5.7.4). A login signed out,
+// in the wrong account or that couldn't be told is a fact of its
+// account's, never a refusal, as an AWS config that can't be read alone
+// fails the list; the write-access check informs and never blocks (5.7.5).
+// Profiles the
 // config can't make are refused as a run's are, with a *config.ProfilesError,
 // and a check that refuses the list is a *RefusedError.
 func (l Lister) Accounts(ctx context.Context, cwd string) ([]Account, error) {
-	sv, err := l.Surveyor.Survey(ctx, start.SurveyInput{Cwd: cwd})
+	sv, err := l.Surveyor.Survey(ctx, start.SurveyInput{Cwd: cwd, Whole: true})
 	if _, none := errors.AsType[*terragrunt.NoUnitsError](err); none {
 		return []Account{}, nil
 	}
@@ -336,11 +342,8 @@ func (a asking) login(ctx context.Context, profile config.ProfileName) (login, e
 
 func (a asking) ask(ctx context.Context, profile config.ProfileName, creds cloud.Credentials) (login, error) {
 	id, err := a.lister.Cloud.Identity(ctx, creds)
-	if out, ok := errors.AsType[*cloud.SignedOutError](err); ok {
-		return login{login: Login{Command: out.Login, ExpiredAt: out.ExpiredAt}}, nil
-	}
 	if err != nil {
-		return login{}, err
+		return failedLogin(ctx, err)
 	}
 	l := login{login: Login{SignedIn: true, Until: id.SignedInUntil}, id: &id}
 	if profile == "" {
@@ -357,6 +360,19 @@ func (a asking) ask(ctx context.Context, profile config.ProfileName, creds cloud
 	return l, nil
 }
 
+// failedLogin is the login whose question failed with err: signed out, or
+// unchecked, err its detail. An error of ctx's own, where it ended, and an
+// AWS config that can't be read, end the list.
+func failedLogin(ctx context.Context, err error) (login, error) {
+	if out, ok := errors.AsType[*cloud.SignedOutError](err); ok {
+		return login{login: Login{Command: out.Login, ExpiredAt: out.ExpiredAt}}, nil
+	}
+	if ctx.Err() != nil || errors.Is(err, cloud.ErrBadProfile) {
+		return login{}, err
+	}
+	return login{login: Login{Unchecked: Unchecked{Reason: UncheckedOutOfReach, Detail: err.Error()}}}, nil
+}
+
 // deleteSignin is the delete sign-in profile names: set up where the AWS
 // config gives it an Identity Center setup that names all a sign-in needs
 // (6.4.6).
@@ -370,12 +386,15 @@ func (a asking) deleteSignin(ctx context.Context, profile config.ProfileName) (D
 
 // write is the write-access check of e in the account with id, asked where
 // a tier where a human approves names it and its login, l, works there,
+// unasked for the reason l couldn't be told where it couldn't,
 // whose identity, where it's known, the check takes. Any error but ctx's
 // is the check's fact (5.7.5).
 func (a asking) write(ctx context.Context, e everyday, id account.ID, l Login, known *cloud.Identity) (Write, error) {
 	switch {
 	case !e.gated:
 		return Write{Unchecked: Unchecked{Reason: UncheckedNoGate}}, nil
+	case l.Unchecked.Reason != "":
+		return Write{Unchecked: l.Unchecked}, nil
 	case !l.SignedIn:
 		return Write{Unchecked: Unchecked{Reason: UncheckedSignedOut}}, nil
 	case l.Reaches != "":

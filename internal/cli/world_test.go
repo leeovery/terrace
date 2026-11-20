@@ -55,6 +55,8 @@ type world struct {
 	cwd       string
 	// cloud holds the AWS config's profiles.
 	cloud *cloudtest.Fake
+	// terminated is Deps.Terminated; nil, none.
+	terminated func(context.Context) (context.Context, context.CancelFunc)
 }
 
 func newWorld(t *testing.T) *world {
@@ -87,15 +89,16 @@ func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
 
 func (w *world) deps() cli.Deps {
 	return cli.Deps{
-		Version:   "1.2.3",
-		Launcher:  w.launcher,
-		Records:   w,
-		Process:   w.process,
-		Lists:     w.lists,
-		Getwd:     func() (string, error) { return w.cwd, nil },
-		Now:       func() time.Time { return w.clock.Now().In(zone) },
-		Terminals: w.terminals,
-		Profiles:  w.cloud,
+		Version:    "1.2.3",
+		Launcher:   w.launcher,
+		Records:    w,
+		Process:    w.process,
+		Lists:      w.lists,
+		Getwd:      func() (string, error) { return w.cwd, nil },
+		Now:        func() time.Time { return w.clock.Now().In(zone) },
+		Terminals:  w.terminals,
+		Profiles:   w.cloud,
+		Terminated: w.terminated,
 	}
 }
 

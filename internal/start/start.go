@@ -69,12 +69,15 @@ type Starter struct {
 type Input struct {
 	Verb config.Verb
 	// Target is the target as given: a path read from Cwd, an absolute
-	// path, as any path is; empty, the repo's root.
+	// path, as any path is. Empty, it's ErrNoTarget.
 	Target string
 	Cwd    string
 	Flags  seam.Flags
 	// By is who starts the run, as the caller tells it (spec 4.1.7).
 	By seam.By
+	// whole is a survey of the whole repo, from its root, whatever Target
+	// says (SurveyInput.Whole).
+	whole bool
 }
 
 // Started is a run started, and what its process needs to run it.
@@ -123,6 +126,17 @@ func (notARunError) Error() string { return "not a verb that starts a run" }
 
 // Kind is errkind.KindUsage.
 func (notARunError) Kind() errkind.Kind { return errkind.KindUsage }
+
+// ErrNoTarget is returned for a run or a read given an empty target: the
+// repo's root is named by a path, as any folder is, never by nothing.
+var ErrNoTarget error = noTargetError{}
+
+type noTargetError struct{}
+
+func (noTargetError) Error() string { return "an empty target" }
+
+// Kind is errkind.KindUsage.
+func (noTargetError) Kind() errkind.Kind { return errkind.KindUsage }
 
 // Start starts in's run, checking in this order and refusing it at the
 // first check that fails, before anything later runs: Terragrunt's own
@@ -184,9 +198,13 @@ type surveyed struct {
 }
 
 // survey makes a start's first checks of in, in order, refusing it at the
-// first that fails: Terragrunt's own version; the root, the target and the
-// config; and the units under the target, with their accounts.
+// first that fails: a target given; Terragrunt's own version; the root,
+// the target and the config; and the units under the target, with their
+// accounts.
 func (s Starter) survey(ctx context.Context, in Input) (surveyed, error) {
+	if in.Target == "" && !in.whole {
+		return surveyed{}, ErrNoTarget
+	}
 	version, err := s.Terragrunt.TerragruntVersion(ctx, in.Cwd)
 	if err != nil {
 		return surveyed{}, err
@@ -293,7 +311,7 @@ func (s Starter) locate(ctx context.Context, in Input) (where, error) {
 		return where{}, err
 	}
 	target := unit.Root()
-	if in.Target != "" {
+	if !in.whole {
 		if target, err = s.Finder.Target(ctx, r, repo.TargetInput{Cwd: in.Cwd, Target: in.Target}); err != nil {
 			return where{}, err
 		}

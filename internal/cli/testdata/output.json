@@ -42,7 +42,17 @@
     {
       "unit": "acme-prod/production/ops/alarms",
       "result": "succeeded",
-      "unreadable": true
+      "unreadable": "json"
+    },
+    {
+      "unit": "acme-prod/production/ops/logs",
+      "result": "succeeded",
+      "unreadable": "cut"
+    },
+    {
+      "unit": "acme-prod/production/ops/quiet",
+      "result": "succeeded",
+      "unreadable": "empty"
     }
   ]
 }

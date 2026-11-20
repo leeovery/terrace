@@ -26,7 +26,8 @@ type History struct {
 	// unit since has put it back (7.3.7).
 	Drift *Drift
 	// Excluded is Terragrunt's leaving the unit out of the newest kept run
-	// over it, nil where that run took it, or no kept run is over it.
+	// whose report spoke of it, nil where that run took it, or no kept
+	// run's report spoke of it.
 	Excluded *Excluded
 	// Holding are the runs that hold the unit against other applies and
 	// destroys (4.2.3), newest first.
@@ -60,20 +61,23 @@ type Excluded struct {
 
 // Holding is a run that holds a unit: its verb and where it stands, and
 // the unit's changes in its latest plan, nil where that plan doesn't
-// change the unit or it hasn't planned yet.
+// change the unit or it hasn't planned yet. Unreadable is why its record
+// can't be read in full, as record.RunState's is: one whose start can't be
+// read has no verb or state, and holds every unit.
 type Holding struct {
-	Run    seam.Code
-	Verb   config.Verb
-	State  seam.State
-	Totals *seam.Totals
+	Run        seam.Code
+	Verb       config.Verb
+	State      seam.State
+	Totals     *seam.Totals
+	Unreadable error
 }
 
 // Histories are what the repo's kept runs in store say of each of units,
 // read from their events, never a new plan, and passing over their output
 // lines. A run whose record can't be read whole says nothing of them but
-// the units it's known to hold, as the record holds them; one pruned as
-// it's read says nothing. A record this terrace can't read past its start
-// is an error: a *record.UnreadableError.
+// which it holds (record.RunState.HoldsUnit); one pruned as it's read says
+// nothing. A record this terrace can't read past its start is an error: a
+// *record.UnreadableError.
 func Histories(ctx context.Context, store *record.Store, units []unit.Path) (map[unit.Path]History, error) {
 	states, err := store.List(ctx)
 	if err != nil {
@@ -118,8 +122,11 @@ type histories struct {
 	applied map[unit.Path]Apply
 	// planned is each unit's newest plan, and what it found drifted.
 	planned map[unit.Path]Drift
-	// covered are the units a newer run read was over, whose exclusion
-	// that run said.
+	// covered are the units a newer run read spoke of, whose exclusion
+	// that run said: by an event of the unit's own, as a run still
+	// planning records them, or in its summary's or close's unchanged or
+	// excluded units. A run that has said nothing of a unit, as one that
+	// failed before Terragrunt reported on it, leaves it uncovered.
 	covered  map[unit.Path]bool
 	excluded map[unit.Path]Excluded
 	holding  map[unit.Path][]Holding
@@ -130,43 +137,72 @@ type histories struct {
 func (h histories) hold(st record.RunState) {
 	for _, u := range h.units {
 		if st.HoldsUnit(u) {
-			h.holding[u] = append(h.holding[u], Holding{Run: st.Code, Verb: st.Verb, State: st.State, Totals: totalsOf(st.Summary, u)})
+			h.holding[u] = append(h.holding[u], Holding{Run: st.Code, Verb: st.Verb, State: st.State, Totals: totalsOf(st.Summary, u), Unreadable: st.Unreadable})
 		}
 	}
 }
 
 // read reads the run at st, whose events are entries.
 func (h histories) read(st record.RunState, entries []seam.Entry) {
-	excluded := map[unit.Path]string{}
+	r := runRead{spoke: map[unit.Path]bool{}, excluded: map[unit.Path]string{}}
 	for _, e := range entries {
 		switch ev := e.Event.(type) {
 		case seam.UnitApplied:
 			h.apply(ev.Unit, Apply{At: e.Time, Run: st.Code, Verb: st.Verb, State: st.State})
+			r.spoke[ev.Unit] = true
+		case seam.UnitPlanned:
+			r.spoke[ev.Unit] = true
+		case seam.UnitFailed:
+			r.spoke[ev.Unit] = true
+		case seam.UnitSkipped:
+			r.spoke[ev.Unit] = true
+		case seam.UnitExcluded:
+			r.hear(nil, []seam.UnitExcluded{ev})
 		case seam.Summary:
 			h.plan(ev, st.Code, e.Time)
-			addExcluded(excluded, ev.Excluded)
+			r.hear(ev.Unchanged, ev.Excluded)
+		case seam.ApplyStarted:
+			r.applying = true
 		case seam.RunFinished:
-			// A unit an applied run found unchanged counts as applied (4.3.3).
-			for _, u := range ev.Unchanged {
-				h.apply(u, Apply{At: e.Time, Run: st.Code, Verb: st.Verb, State: st.State})
+			if r.applying {
+				// A unit an applied run found unchanged counts as applied (4.3.3).
+				for _, u := range ev.Unchanged {
+					h.apply(u, Apply{At: e.Time, Run: st.Code, Verb: st.Verb, State: st.State})
+				}
 			}
-			addExcluded(excluded, ev.Excluded)
+			r.hear(ev.Unchanged, ev.Excluded)
 		}
 	}
-	for _, u := range st.UnitPaths() {
+	for u := range r.spoke {
 		if h.covered[u] {
 			continue
 		}
 		h.covered[u] = true
-		if reason, ok := excluded[u]; ok {
+		if reason, ok := r.excluded[u]; ok {
 			h.excluded[u] = Excluded{Reason: reason, Run: st.Code}
 		}
 	}
 }
 
-func addExcluded(excluded map[unit.Path]string, units []seam.UnitExcluded) {
-	for _, x := range units {
-		excluded[x.Unit] = x.Reason
+// runRead is what a run's events say as they're read: the units its
+// report spoke of, which it planned, applied, failed or skipped, found
+// unchanged or left out, those it left out with their reasons, and whether
+// it began to apply. A close's results speak of no unit of their own: one
+// not reached is in them, which the report never named.
+type runRead struct {
+	spoke    map[unit.Path]bool
+	excluded map[unit.Path]string
+	applying bool
+}
+
+// hear hears a report's unchanged units and those it left out.
+func (r runRead) hear(unchanged []unit.Path, excluded []seam.UnitExcluded) {
+	for _, u := range unchanged {
+		r.spoke[u] = true
+	}
+	for _, x := range excluded {
+		r.spoke[x.Unit] = true
+		r.excluded[x.Unit] = x.Reason
 	}
 }
 

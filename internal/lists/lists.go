@@ -56,3 +56,13 @@ func (e *RefusedError) Unwrap() error { return e.Err }
 func refused(err error, accounts map[unit.Path]account.Account) error {
 	return &RefusedError{Err: err, Accounts: accounts}
 }
+
+// ReadError is a read Terragrunt failed once every check passed, before
+// any unit. It started, so it's a failure, never a refusal (spec 3.5.2),
+// whatever its kind.
+type ReadError struct {
+	Err error
+}
+
+func (e *ReadError) Error() string { return e.Err.Error() }
+func (e *ReadError) Unwrap() error { return e.Err }

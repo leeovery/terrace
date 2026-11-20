@@ -20,6 +20,7 @@ import (
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/shellword"
+	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -163,6 +164,7 @@ func as[E error](word func(E) string) wording {
 // wordings are the errors the CLI words from their facts, the first to take
 // an error wording it.
 var wordings = []wording{
+	emptyTarget,
 	as(overlap),
 	as(unreadable),
 	as(runFailed),
@@ -190,6 +192,14 @@ var wordings = []wording{
 	as(changedUnits),
 	as(outside),
 	as(namedAlike),
+}
+
+// emptyTarget words a target given empty, which names no folder.
+func emptyTarget(err error) (string, bool) {
+	if !errors.Is(err, start.ErrNoTarget) {
+		return "", false
+	}
+	return `an empty target names no folder: give one, "." for the folder you're in`, true
 }
 
 func unreadable(e *record.UnreadableError) string {

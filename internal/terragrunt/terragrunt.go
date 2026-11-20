@@ -10,8 +10,16 @@
 // and leaves units out of as it does any run. -json reaches the tool
 // through TF_CLI_ARGS_output, set by terrace for its own call alone, which
 // the clean environment takes out of the user's: so given, the tool's JSON
-// comes through the log in a line naming its unit, where given among the
-// arguments, Terragrunt passes it through raw, naming none.
+// comes through the log in lines naming its unit, where given among the
+// arguments, Terragrunt passes it through raw, naming none. Terragrunt
+// logs a tool's output in messages of at most 32 KiB, cut anywhere, so a
+// unit's JSON is joined from them as written; a character cut between two
+// comes through as U+FFFD at each side, its bytes gone, so a unit whose
+// output holds one at a cut reads none (ErrCutOutputs). It holds secrets
+// in clear, so it reaches no event, and streams through a file as a plan's
+// output does, where a pipe would splice the log's lines with a hook's
+// writes. Raw output that ends without a newline, as a hook's printf, has
+// the log's next line glued on, which is parted from it where it begins.
 //
 // Terragrunt's version is checked before it runs anything else. find, as
 // it reads the units' dependencies, evaluates their config, which may read
@@ -57,12 +65,13 @@
 // would run one an exclude block leaves out of plans alone, or one whose
 // plan failed.
 //
-// A plan or an apply has Terragrunt write its output to the run's log, a
-// file read as it grows, never a pipe: should terrace die, a pipe would
+// A plan, an apply or a read of outputs has Terragrunt write its output to
+// a log, a file read as it grows, never a pipe: should terrace die, a pipe would
 // end Terragrunt at its next line, and OpenTofu, whose output goes through
 // Terragrunt, at its own, mid-apply, its state's lock held. A file never
 // loses its reader, so both run on whatever happens to terrace. The checks
-// before a run, which change nothing, read Terragrunt through pipes.
+// before a run, which print no unit's output, read Terragrunt through
+// pipes.
 //
 // A run's reading of its units follows how it ended. One that ended
 // cleanly, Terragrunt exiting by itself with a report and nothing left

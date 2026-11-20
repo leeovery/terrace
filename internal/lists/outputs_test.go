@@ -4,13 +4,19 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
@@ -61,14 +67,79 @@ func TestOutputsRefusesWhatThePlansChecksRefuse(t *testing.T) {
 	}
 }
 
-// A read Terragrunt fails is its error, no refusal: the checks passed.
+// A read Terragrunt fails is its error, a *lists.ReadError, no refusal:
+// the checks passed.
 func TestOutputsFailsWithTerragrunt(t *testing.T) {
 	failed := &cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-prod"), Err: cloud.ErrExpired}
 	s := &surveyor{read: start.Read{Input: terragrunt.RunInput{Root: root, Units: []terragrunt.Unit{{Path: prodAPI}}}}}
 
 	_, err := lister(s, &tg{err: failed}, nil, records(t, nil)).Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
 
-	if _, refused := errors.AsType[*lists.RefusedError](err); !errors.Is(err, failed) || refused {
-		t.Errorf("Outputs() = %v, want Terragrunt's error, no refusal", err)
+	_, read := errors.AsType[*lists.ReadError](err)
+	if _, refused := errors.AsType[*lists.RefusedError](err); !errors.Is(err, failed) || !read || refused {
+		t.Errorf("Outputs() = %v, want Terragrunt's error as a *lists.ReadError, no refusal", err)
+	}
+}
+
+// The read streams through a log in a folder of its own in the state
+// folder, the user's alone: the log's name goes as soon as Terragrunt
+// starts, holding it open, and the folder once the read ends, whether it
+// failed or not. Terragrunt's output holds the outputs in clear.
+func TestOutputsStreamThroughAFolderTheyRemove(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{"of a read that succeeds", nil},
+		{"of a read that fails", errors.New("terragrunt failed")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &surveyor{read: start.Read{Input: terragrunt.RunInput{Root: root, Units: []terragrunt.Unit{{Path: prodAPI}}}}}
+			rec := records(t, nil)
+			f := &tg{err: tt.err, during: func(in terragrunt.OutputsInput) {
+				info, err := os.Stat(in.Dir)
+				if err != nil || info.Mode() != fs.ModeDir|0o700 || filepath.Dir(filepath.Dir(in.Dir)) != rec.Dir {
+					t.Errorf("the read's folder = %s, %v; want one of its own in %s, the user's alone", in.Dir, err, rec.Dir)
+				}
+				if in.LogFile == nil || filepath.Dir(in.LogFile.Name()) != in.Dir {
+					t.Fatalf("the read's log = %v, want a file in its folder", in.LogFile)
+				}
+				if _, err := os.Stat(in.LogFile.Name()); err != nil {
+					t.Errorf("the read's log before Terragrunt starts: %v, want it named", err)
+				}
+				in.OnStart(runner.Started{Pid: 4242})
+				if _, err := os.Stat(in.LogFile.Name()); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the read's log once Terragrunt started: %v, want its name gone", err)
+				}
+			}}
+
+			_, err := lister(s, f, nil, rec).Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
+
+			if !errors.Is(err, tt.err) || len(f.read) != 1 {
+				t.Fatalf("Outputs() error = %v, reading %d; want %v, read once", err, len(f.read), tt.err)
+			}
+			if _, err := os.Stat(f.read[0].Dir); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the read's folder once it ended: %v, want it gone", err)
+			}
+		})
+	}
+}
+
+// A state folder the read can't make its folder in fails it as it would a
+// start, before Terragrunt runs: no *lists.ReadError.
+func TestOutputsFailWithAStateFolderTheyCantUse(t *testing.T) {
+	s := &surveyor{read: start.Read{Input: terragrunt.RunInput{Root: root, Units: []terragrunt.Unit{{Path: prodAPI}}}}}
+	notAFolder := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(notAFolder, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &tg{}
+
+	_, err := lister(s, f, nil, record.Config{Dir: notAFolder}).Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
+
+	_, read := errors.AsType[*lists.ReadError](err)
+	if kind, _ := errkind.Of(err); err == nil || read || kind != errkind.KindState || len(f.read) != 0 {
+		t.Errorf("Outputs() = %v, kind %q, reading %d; want the state folder's error, no *lists.ReadError, reading nothing", err, kind, len(f.read))
 	}
 }

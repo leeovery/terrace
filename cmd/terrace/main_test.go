@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/signal"
 	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/launch"
 )
@@ -54,6 +56,63 @@ func TestStopSignals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := stopSignals(tt.args); !slices.Equal(got, tt.want) {
 				t.Errorf("stopSignals(%q) = %v, want %v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
+// A SIGHUP the process started with ignored, as under nohup, stays ignored
+// and ends nothing; SIGTERM still ends the context.
+func TestTerminatedLeavesAnIgnoredSIGHUPIgnored(t *testing.T) {
+	signal.Ignore(syscall.SIGHUP)
+	t.Cleanup(func() {
+		// Reset alone leaves Go taking SIGHUP as ignored; a Notify takes
+		// that back, and Stop then gives the signal its default.
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, syscall.SIGHUP)
+		signal.Stop(c)
+	})
+	ctx, stop := terminated(t.Context())
+	defer stop()
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-ctx.Done():
+		t.Fatal("an ignored SIGHUP ended the context")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if !signal.Ignored(syscall.SIGHUP) {
+		t.Error("SIGHUP is no longer ignored")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("SIGTERM left the context going")
+	}
+}
+
+// SIGTERM and SIGHUP end the context the lists run under, as an interrupt
+// ends every command's, so a list stops Terragrunt and cleans up.
+func TestTerminatedEndsOnSIGTERMAndSIGHUP(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			ctx, stop := terminated(t.Context())
+			defer stop()
+
+			if err := syscall.Kill(os.Getpid(), sig); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+				t.Errorf("%s left the context going", sig)
 			}
 		})
 	}
