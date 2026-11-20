@@ -1114,3 +1114,59 @@ Ignoring the signal doesn't help: Go programs die of it on a broken stdout whate
 - A failed close written in the instant a click lands carries no results for the taken offer; `show`'s next step is right.
 - The record's close of a dead, answer-ended run carries no results.
 - A refusal the engine can close on drops anything else beside it, such as a journal close failing in the same call.
+
+
+---
+
+## 61. What M1's phase review and its run on a real estate changed
+
+**Date:** 2026-11-20 · **Status:** Claude's calls, under Lee's handover of the build. Each follows from a spec line, a decision of Lee's, or "don't reinvent the tools". The spec lines that hold them are marked "[decision 61; Claude's call]".
+
+**Context.** Two reviewers read all of M1 as one change. Read-only plans then ran on a real multi-account estate: five accounts and 138 units, against real AWS, with no state locked. Every unit's counts matched OpenTofu's own "Plan:" line, and the stored plan JSON held only OpenTofu's masks. The review and the run between them found the gaps below.
+
+**Decision.**
+1. **The stop and the close:**
+   - **SIGTERM:** the run's process takes it as a stop, as it takes an interrupt, so `kill` and a logout reach 4.6.8's stop path.
+   - **A dead run's close:** where the record closes a dead run, it builds the close from the run's own events. A unit of a round that began, whose outcome no event gives, reads `unknown`.
+   - **One owner:** the engine and the record share one owner of what a close says of units.
+2. **The cancel's interrupt is a fact of the record.**
+   - **Who sends it:** where the run's process has gone and its Terragrunt runs on, a cancel sends Terragrunt's leader the interrupt itself. The leader is checked by pid and start time, so a reused pid is never signalled.
+   - **Once:** whoever sends the interrupt marks it, so Terragrunt never gets two (decision 52).
+   - **Retried:** a cancel follows the run and tries again until it has sent.
+   - **Fresh for each Terragrunt:** the mark is cleared before each Terragrunt starts.
+3. **What a close says:**
+   - an `unknown` outcome carries `why: killed` where terrace killed Terragrunt;
+   - a closed run keeps the need of the last round that asked;
+   - a plan's summary carries `not_planned`, each unit it didn't plan, with the unit whose failure stopped it, so every unit of a round appears once (4.6.4);
+   - progress lines carry no next-round or remaining counts, which nothing could fill truthfully.
+4. **Credentials an estate chooses itself.** With no account guard, a phase whose tier names no profile, in an environment where the SDK finds no credentials, passes the login check (amends 6.3.3). The estate's own config chooses its credentials (6.1.4), and the record says the environment held none. With the guard set, it's still refused.
+5. **Nested checkouts in ignored folders** (2.6.9).
+   - Each unit Terragrunt finds in a folder git ignores, with a `.git` between it and that folder, is placed by git:
+     - in another work tree, or in a checkout git can't read: left out;
+     - in the repo's own work tree: kept.
+   - Backed out: leaving out every unit under an ignored folder. It dropped stacks' generated units and hid removed units whose caches stayed on disk.
+6. **`--affected`.** Terragrunt's own `--filter-affected` decides what changed. terrace intersects its units with the target's by path, and no longer works out the default branch.
+7. **Refusals and facts:**
+   - `held` carries the login command, derived from the AWS config when shown, so a chained profile names its root;
+   - under `--with-deps`, the profiles refusal gives each account's units without `--with-deps`, in find's order;
+   - an explicit empty target is a usage error (exit 2), never the root;
+   - commands on runs under way read past a config terrace can't read, so a run stays cancellable (amends 2.3.19);
+   - `no_repo` exits 3.
+8. **`output`, `accounts` and `ls` are built in M1,** as 13.2.1 says.
+   - **`output`:** one `terragrunt run --all`, its log streamed through an append-only file in a private folder that is removed once read. `TF_CLI_ARGS_output=-json` makes Terragrunt tag each unit's JSON with its folder, so Terragrunt decides exclusions, order and parallelism.
+   - **`ls`:** its exclusions come from the newest run whose report named the unit, and its holds from the record's own rule.
+   - **`accounts`:** it lists every plan and apply profile, and checks each gated profile's write access at most once a day. A check or login it can't make is a fact on that row, never a failure of the command.
+   - **Exits:** the lists' refusals exit 3, and a read's own failure exits 1.
+9. **The done-when.** A scenario whose behaviour rests on Terragrunt, OpenTofu or git is proven end to end against the demo world with the real binaries. A scenario that is terrace's alone may pass at package level. "In CI" reads as the local gates (decision 48). The integration tests fail, never skip, without the pinned tools.
+
+**Why.**
+- **What the review found:** a run killed mid-apply lost what applied, and a cancel couldn't stop a Terragrunt whose terrace had died.
+- **What the real estate found:** an estate whose provider blocks pick their own profiles couldn't be planned without a profile, and a failed plan hid the units it skipped.
+- **Where terrace had reinvented the tools,** in ignored folders and in predicting exclusions, it gave way to git and Terragrunt.
+
+**Accepted.**
+- After a round has finished, outcomes no event carries (cancelled, error-ignored, not run, stale) read `unknown` in the record's close of a dead run. A round that never finished takes its totals from its units' changes.
+- An apply recorded as begun but never handed to Terragrunt reads `unknown` in that close.
+- A run's process that dies in the instant between Terragrunt starting and its tools being recorded reads gone.
+- `output` reads each unit with its dependencies' outputs mocked (`--no-dependency-outputs`). So a unit whose backend config uses a dependency's output reads state where the mocks point. The alternative read every dependency under one plan profile, which fails across accounts.
+- A `terraform_data` whose sensitive `input` OpenTofu copies, unmarked, into its `output` shows that copy (decision 54).
