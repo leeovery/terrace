@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 
 	"github.com/leeovery/terrace/internal/runner"
 )
@@ -92,7 +93,13 @@ func (f *Fake) Stream(ctx context.Context, cmd runner.Command, out runner.Output
 	if err := ctx.Err(); err != nil {
 		return runner.Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
 	}
-	return f.stream(cmd, out.OnStart, out.Stdout, out.Stderr)
+	return f.stream(cmd, hooks{out.OnStart, out.OnInterrupt}, out.Stdout, out.Stderr)
+}
+
+// hooks are what a run calls as it goes: Output's OnStart and OnInterrupt.
+type hooks struct {
+	onStart     func(runner.Started)
+	onInterrupt func()
 }
 
 // StreamFile runs cmd as Stream does, but for the seeded stdout and
@@ -111,7 +118,7 @@ func (f *Fake) StreamFile(ctx context.Context, cmd runner.Command, out runner.Fi
 		return runner.Ending{}, fmt.Errorf("%s: %w: %w", cmd.Name, runner.ErrNotStarted, err)
 	}
 	logged := &fileTee{file: out.File, out: out.Out}
-	ending, err := f.stream(cmd, out.OnStart, logged, logged)
+	ending, err := f.stream(cmd, hooks{out.OnStart, out.OnInterrupt}, logged, logged)
 	return ending, errors.Join(err, logged.err)
 }
 
@@ -134,10 +141,11 @@ func (t *fileTee) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// stream records cmd, and runs it as seeded: it hands onStart the seeded
-// ids, writes the seeded files, then the seeded stdout to stdout and
-// stderr to stderr, and returns the seeded ending and error.
-func (f *Fake) stream(cmd runner.Command, onStart func(runner.Started), stdout, stderr io.Writer) (runner.Ending, error) {
+// stream records cmd, and runs it as seeded: it hands h's onStart the
+// seeded ids, writes the seeded files, then the seeded stdout to stdout
+// and stderr to stderr, calls h's onInterrupt where the seeded ending was
+// interrupted, and returns the seeded ending and error.
+func (f *Fake) stream(cmd runner.Command, h hooks, stdout, stderr io.Writer) (runner.Ending, error) {
 	f.mu.Lock()
 	f.ran = append(f.ran, cmd)
 	s, ok := f.streamed[key(cmd.Dir, cmd.String())]
@@ -145,14 +153,17 @@ func (f *Fake) stream(cmd runner.Command, onStart func(runner.Started), stdout, 
 	if !ok {
 		return runner.Ending{}, fmt.Errorf("runnertest: no stream seeded for %q in %s", cmd.String(), cmd.Dir)
 	}
-	if onStart != nil {
-		onStart(s.Started)
+	if h.onStart != nil {
+		h.onStart(s.Started)
 	}
 	if err := writeFiles(s.Files); err != nil {
 		return runner.Ending{}, err
 	}
 	if err := errors.Join(write(stdout, s.Stdout), write(stderr, s.Stderr)); err != nil {
 		return runner.Ending{}, err
+	}
+	if h.onInterrupt != nil && slices.Contains(s.Ending.Signals, syscall.SIGINT) {
+		h.onInterrupt()
 	}
 	return s.Ending, s.Err
 }

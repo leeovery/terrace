@@ -2,7 +2,9 @@ package engine_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -147,6 +150,61 @@ func TestTheRunRecordsTheToolsGroupWhileTheyRun(t *testing.T) {
 			t.Errorf("the tools' group once they exit: %v, want it cleared", err)
 		}
 	})
+}
+
+// 4.8.9, decision 52: the interrupt a cancel has the run send its
+// Terragrunt is on the record of its tools before it's sent, so nothing
+// sends a second should the run's process die; Terragrunt that runs to its
+// end is sent none.
+func TestTheInterruptTheRunSendsItsToolsIsRecorded(t *testing.T) {
+	for _, cancelled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cancelled %v", cancelled), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)})
+				hold := make(chan struct{})
+				self := os.Getpid()
+				w.tg.QueuePlan(terragrunttest.Run{
+					Started: runner.Started{Pid: self, Group: self},
+					Hold:    hold,
+					Plans:   plans{database: unchangedPlan(t)},
+					Results: succeeded(database),
+				})
+				var recorded bool
+				w.engine.Terragrunt = toolsRead{Fake: w.tg, run: w.run, interrupted: &recorded}
+				done := w.start()
+				settle(time.Second)
+
+				if cancelled {
+					cancelRun(t, w)
+				} else {
+					close(hold)
+				}
+				w.finish(done)
+
+				if recorded != cancelled {
+					t.Errorf("the tools' interrupt on record as Terragrunt exits: %v, want %v", recorded, cancelled)
+				}
+			})
+		})
+	}
+}
+
+// toolsRead is Terragrunt whose plan, once it returns, reads whether the
+// record holds the interrupt of the run's tools, before the run's process
+// clears it.
+type toolsRead struct {
+	*terragrunttest.Fake
+	run         *record.Run
+	interrupted *bool
+}
+
+func (r toolsRead) Plan(ctx context.Context, in terragrunt.PlanInput) (terragrunt.Outcome, error) {
+	o, err := r.Fake.Plan(ctx, in)
+	// interrupted is the record's file of the interrupt, which a cancel of
+	// the run once its process has gone reads.
+	_, statErr := os.Stat(filepath.Join(r.run.Dir(), "interrupted"))
+	*r.interrupted = statErr == nil
+	return o, err
 }
 
 // 4.8.3: a run cancelled before its process lives it closes cancelled,

@@ -406,7 +406,8 @@ var errOwnInterrupt = errors.New("interrupted by the run")
 // recorded on the run while it runs. Where a cancel has landed, or the run
 // has ended, by the time it's to start, it starts nothing. A cancel
 // landing ends do's context, which has the runner interrupt Terragrunt
-// alone and wait for it to exit and report (decision 52), as does a
+// alone, the interrupt recorded first so nothing sends a second, and wait
+// for it to exit and report (decision 52), as does a
 // process group that can't be recorded, which would leave the run's tools
 // unseen were its process to stop: the record's error is kept for Run to
 // give. Where ctx ends, Terragrunt is interrupted alike, and its report is
@@ -435,6 +436,7 @@ func (l *life) terragrunt(ctx, lines context.Context, c call, do func(context.Co
 		}
 	})
 	s := newStream(l.run, c.phase, c.round, len(c.units))
+	var marked error // the interrupt's record, done with, as s is, once do returns
 	l.grace.terragrunt(true)
 	o, err := do(runCtx, terragrunt.RunInput{
 		Root:        l.spec.Root,
@@ -451,11 +453,12 @@ func (l *life) terragrunt(ctx, lines context.Context, c call, do func(context.Co
 				interrupt(errOwnInterrupt)
 			}
 		},
+		OnInterrupt: func() { marked = l.run.ToolsInterrupted() },
 	})
 	l.grace.terragrunt(false)
 	interrupt(errOwnInterrupt)
 	wg.Wait()
-	l.keep(errors.Join(l.run.ToolsExited(), s.err))
+	l.keep(errors.Join(l.run.ToolsExited(), s.err, marked))
 	r := ran{outcome: o, tofu: s.tofu, cancelled: l.watch.isCancelled(), short: errors.Is(err, runner.ErrFollowFailed), err: err}
 	if o.Signalled {
 		r.err = beyondInterrupt(err)

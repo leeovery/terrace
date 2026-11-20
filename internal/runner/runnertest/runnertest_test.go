@@ -58,6 +58,35 @@ func TestStreamHandsOverTheSeededIDsFirst(t *testing.T) {
 	}
 }
 
+// A run seeded as interrupted calls its OnInterrupt, as the real one does
+// as it interrupts; one seeded as ending by itself, or killed with no
+// interrupt, doesn't.
+func TestStreamCallsOnInterruptForARunSeededInterrupted(t *testing.T) {
+	tests := []struct {
+		name   string
+		ending runner.Ending
+		want   int
+	}{
+		{"interrupted", runner.Ending{Signals: []syscall.Signal{syscall.SIGINT}}, 1},
+		{"interrupted, then killed", runner.Ending{Signals: []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}}, 1},
+		{"ending by itself", runner.Ending{}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := runnertest.New()
+			fake.SeedStream("/srv/infra", "terragrunt run", runnertest.Streamed{Ending: tt.ending})
+			var calls int
+
+			_, err := fake.Stream(t.Context(), runner.Command{Dir: "/srv/infra", Name: "terragrunt", Args: []string{"run"}},
+				runner.Output{OnInterrupt: func() { calls++ }})
+
+			if err != nil || calls != tt.want {
+				t.Errorf("Stream() called OnInterrupt %d times, %v, want %d", calls, err, tt.want)
+			}
+		})
+	}
+}
+
 // openLog is a file of the test's own holding held, open to append as a
 // run's log is.
 func openLog(t *testing.T, held string) *os.File {

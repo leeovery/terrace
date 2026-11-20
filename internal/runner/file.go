@@ -37,8 +37,9 @@ type FileOutput struct {
 	// first error stops it being written, and is the run's, an
 	// ErrFollowFailed.
 	Out io.Writer
-	// OnStart is as Output's.
-	OnStart func(Started)
+	// OnStart and OnInterrupt are as Output's.
+	OnStart     func(Started)
+	OnInterrupt func()
 }
 
 // StreamFile runs cmd as Stream does, but for its output, which the child
@@ -66,7 +67,7 @@ func (x Exec) StreamFile(ctx context.Context, cmd Command, out FileOutput) (Endi
 	if to == nil {
 		to = io.Discard
 	}
-	return x.run(ctx, cmd, tail{file: out.File, from: from, to: to, wait: written.wait}, out.OnStart, Grace)
+	return x.run(ctx, cmd, tail{file: out.File, from: from, to: to, wait: written.wait}, hooks{out.OnStart, out.OnInterrupt}, Grace)
 }
 
 // Followable is nil where a run can stream through f: a regular file, open

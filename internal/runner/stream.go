@@ -40,6 +40,12 @@ type Output struct {
 	// writes of the run's output, and must not block: the run is already
 	// going, and its interrupt doesn't wait on it.
 	OnStart func(Started)
+	// OnInterrupt, where it's set, is called as ctx's end has the run
+	// interrupted, just before its interrupt is sent: what records that
+	// it's sent, so that nothing sends it a second (decision 52). It's
+	// called on a goroutine of the run's own, and the interrupt waits on
+	// it.
+	OnInterrupt func()
 }
 
 // Started is a started run's process ids: its leader's, and the group's
@@ -82,7 +88,13 @@ func (e Ending) Killed() bool { return slices.Contains(e.Signals, syscall.SIGKIL
 // its next write, and so does a child of its own writing to it. A run that
 // must outlive terrace streams through a file (StreamFile).
 func (x Exec) Stream(ctx context.Context, cmd Command, out Output) (Ending, error) {
-	return x.run(ctx, cmd, pipes{stdout: out.Stdout, stderr: out.Stderr}, out.OnStart, Grace)
+	return x.run(ctx, cmd, pipes{stdout: out.Stdout, stderr: out.Stderr}, hooks{out.OnStart, out.OnInterrupt}, Grace)
+}
+
+// hooks are what a run calls as it goes: Output's OnStart and OnInterrupt.
+type hooks struct {
+	onStart     func(Started)
+	onInterrupt func()
 }
 
 // output is how a run's output reaches its caller.
@@ -110,10 +122,10 @@ func (p pipes) wire(c *exec.Cmd) {
 // after outputGrace, before Wait returns.
 func (pipes) follow(<-chan struct{}) error { return nil }
 
-// run runs cmd as Stream does, its output as out wires it, onStart handed
-// its ids, and grace the time an interrupted run, and what a run leaves,
-// has to end before it's killed.
-func (x Exec) run(ctx context.Context, cmd Command, out output, onStart func(Started), grace time.Duration) (Ending, error) {
+// run runs cmd as Stream does, its output as out wires it, h called as it
+// goes, and grace the time an interrupted run, and what a run leaves, has
+// to end before it's killed.
+func (x Exec) run(ctx context.Context, cmd Command, out output, h hooks, grace time.Duration) (Ending, error) {
 	if err := startable(ctx, cmd); err != nil {
 		return Ending{}, err
 	}
@@ -133,10 +145,14 @@ func (x Exec) run(ctx context.Context, cmd Command, out output, onStart func(Sta
 	var ending Ending
 	var followErr error
 	var stopping, following sync.WaitGroup
-	stopping.Go(func() { ending.Signals = stop(ctx, leader{c.Process}, group, done, grace) })
+	var lead signaller = leader{c.Process}
+	if h.onInterrupt != nil {
+		lead = heralded{lead, h.onInterrupt}
+	}
+	stopping.Go(func() { ending.Signals = stop(ctx, lead, group, done, grace) })
 	following.Go(func() { followErr = out.follow(gone) })
-	if onStart != nil {
-		onStart(Started{Pid: c.Process.Pid, Group: int(group)})
+	if h.onStart != nil {
+		h.onStart(Started{Pid: c.Process.Pid, Group: int(group)})
 	}
 	err := c.Wait()
 	close(done)
@@ -200,6 +216,21 @@ type leader struct {
 // Signal sends sig to the leader alone.
 func (l leader) Signal(sig syscall.Signal) error {
 	return l.p.Signal(sig)
+}
+
+// heralded is a run's leader whose interrupt is heralded: onInterrupt is
+// called just before one is sent it.
+type heralded struct {
+	signaller
+	onInterrupt func()
+}
+
+// Signal sends sig, an interrupt heralded first.
+func (h heralded) Signal(sig syscall.Signal) error {
+	if sig == syscall.SIGINT {
+		h.onInterrupt()
+	}
+	return h.signaller.Signal(sig)
 }
 
 // processGroup is the process group whose leader's id it is.

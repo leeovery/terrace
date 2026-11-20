@@ -1,6 +1,7 @@
 package record
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/leeovery/terrace/internal/errkind"
 )
 
 // tools is the process group a run's tools run in, by its leader: its pid,
@@ -28,8 +31,9 @@ type tools struct {
 // starts them. Terragrunt runs in a session of its own and outlives the
 // run's process, so while the group is alive a run whose process has gone
 // is taken as live, holding its units, and it's closed only once the group
-// has gone (4.6.6). Nothing ever signals the group, and only a cancel its
-// leader (Leader): stopping OpenTofu mid-apply can leave a lock held and a
+// has gone (4.6.6). Nothing ever signals the group, and its leader is sent
+// its interrupt once at most, as ToolsInterrupted and InterruptOrphaned
+// record it: stopping OpenTofu mid-apply can leave a lock held and a
 // resource half made. A leader already gone records nothing. Where the
 // state folder fails, its error is a *StateError.
 func (r *Run) ToolsStarted(pid int) error {
@@ -37,21 +41,96 @@ func (r *Run) ToolsStarted(pid int) error {
 	if err != nil || !alive {
 		return err
 	}
-	b, err := json.Marshal(tools{Pid: pid, Started: started, Boot: r.store.host.Boot})
-	if err == nil {
-		err = writeFile(r.path(toolsFile), b)
-	}
-	if err != nil {
+	if err := r.writeTools(tools{Pid: pid, Started: started, Boot: r.store.host.Boot}); err != nil {
 		return stateFailed(fmt.Errorf("record the tools of run %s: %w", r.code, err))
 	}
 	return nil
 }
 
-// ToolsExited clears what ToolsStarted recorded, once the tools have
-// exited. Where the state folder fails, its error is a *StateError.
+// ToolsInterrupted records that the leader of the run's tools is sent its
+// interrupt, as the run's process sends it when its context ends, just
+// before it's sent: so nothing sends it a second, as InterruptOrphaned
+// would once the run's process has gone, since OpenTofu takes a second as
+// a call to stop at once (decision 52). It's recorded apart from the
+// tools, whose start the runner may interrupt before ToolsStarted records
+// it, until ToolsExited clears both. Its error is a *StateError where it
+// knows no kind of its own.
+//
+// It takes no lock, so a busy record never holds the interrupt up: only
+// the run's process calls it, which holds the lease, and InterruptOrphaned
+// sends nothing while the lease is held, so the two never race.
+func (r *Run) ToolsInterrupted() error {
+	if err := writeFile(r.path(interruptedFile), nil); err != nil {
+		return interruptFailed(fmt.Errorf("record the interrupt of run %s's tools: %w", r.code, err))
+	}
+	return nil
+}
+
+// InterruptOrphaned sends the leader of the run's tools, Terragrunt, its
+// interrupt through send, where the run's process has gone and they run on
+// (decision 58), not yet sent it: nothing else would send it, and a cancel
+// is Terragrunt's own interrupt (decision 52). Under the run's lock, it
+// records the interrupt, then sends it, so it's sent once at most, whoever
+// sends it; where send fails, it clears the record again, for a later try
+// to send it. It reports whether it sent it. Its error, a *StateError
+// where it knows no kind of its own, is for a lease, a record of the tools
+// or a process that can't be read or asked about, or send's.
+func (r *Run) InterruptOrphaned(ctx context.Context, send func(pid int) error) (bool, error) {
+	var sent bool
+	_, err := r.locked(ctx, func(*tx) error {
+		t, ok, err := r.orphaned()
+		if !ok || err != nil {
+			return err
+		}
+		if err := writeFile(r.path(interruptedFile), nil); err != nil {
+			return err
+		}
+		if err := send(t.Pid); err != nil {
+			return errors.Join(err, removeIfThere(r.path(interruptedFile)))
+		}
+		sent = true
+		return nil
+	})
+	if err != nil {
+		return false, interruptFailed(fmt.Errorf("interrupt run %s's tools: %w", r.code, err))
+	}
+	return sent, nil
+}
+
+// interruptFailed is err, a failure to interrupt a run's tools or record
+// it, as a *StateError where it knows no kind of its own: what failed is
+// terrace's own state folder, or a call to the system.
+func interruptFailed(err error) error {
+	if _, kinded := errkind.Of(err); kinded {
+		return err
+	}
+	return &StateError{Err: err}
+}
+
+// writeTools writes t as the run's tools, readable by the user alone.
+func (r *Run) writeTools(t tools) error {
+	b, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	return writeFile(r.path(toolsFile), b)
+}
+
+// ToolsExited clears what ToolsStarted and ToolsInterrupted recorded, once
+// the tools have exited: the tools first, so a run's process that dies
+// between leaves no tools for an interrupt to go to. Where the state
+// folder fails, its error is a *StateError.
 func (r *Run) ToolsExited() error {
-	if err := os.Remove(r.path(toolsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := errors.Join(removeIfThere(r.path(toolsFile)), removeIfThere(r.path(interruptedFile))); err != nil {
 		return stateFailed(fmt.Errorf("clear the tools of run %s: %w", r.code, err))
+	}
+	return nil
+}
+
+// removeIfThere removes the file at path, which needn't be there.
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -98,29 +177,31 @@ func (r *Run) tools() (tools, bool, error) {
 	return t, true, nil
 }
 
-// Leader is the pid of the leader of the run's tools, Terragrunt, where the
-// run's process has gone and they run on (decision 58), so that a cancel,
-// which nothing else would hand them, can interrupt Terragrunt itself
-// (decision 52). It's the leader the record names only while that pid is
-// still the process that started when the leader did, so a pid the system
-// has given another process since is never named. ok is false where the
-// run's process holds its lease, or its leader isn't alive. Its error is
-// for a lease or a record of the tools that can't be read, or a process
-// that can't be asked about.
-func (r *Run) Leader() (pid int, ok bool, err error) {
+// orphaned is the run's tools as recorded, where the run's process has gone
+// and their leader runs on, not yet sent its interrupt: false where the
+// run's process holds its lease, the leader has been sent it, or isn't
+// alive. The leader is the one recorded only while its pid is still the
+// process that started when it did, so a pid the system has given another
+// process since is never taken for it. Its error is for a lease or a
+// record of the tools that can't be read, or a process that can't be
+// asked about.
+func (r *Run) orphaned() (tools, bool, error) {
 	held, err := r.leaseHeld()
 	if held || err != nil {
-		return 0, false, err
+		return tools{}, false, err
 	}
 	t, recorded, err := r.tools()
 	if !recorded || err != nil {
-		return 0, false, err
+		return tools{}, false, err
+	}
+	if _, err := os.Stat(r.path(interruptedFile)); !errors.Is(err, fs.ErrNotExist) {
+		return tools{}, false, err
 	}
 	started, alive, err := processStart(t.Pid)
 	if !alive || err != nil || !started.Equal(t.Started) {
-		return 0, false, err
+		return tools{}, false, err
 	}
-	return t.Pid, true, nil
+	return t, true, nil
 }
 
 // groupAlive reports whether the process group pgid is still a run's tools,

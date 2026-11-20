@@ -2,13 +2,16 @@ package record_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 )
@@ -66,13 +69,41 @@ func killGroup(t *testing.T, cmd *exec.Cmd) {
 // tools run as tool, started; then its process dies, its lease given up.
 func appliedDeadRun(t *testing.T, s *record.Store, tool *exec.Cmd) *record.Run {
 	t.Helper()
+	run, lease := applyingRun(t, s, tool)
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+// applyingRun starts an apply of api on s, approved and applying, whose
+// tools run as tool, started, and is the run and the lease its process
+// holds.
+func applyingRun(t *testing.T, s *record.Store, tool *exec.Cmd) (*record.Run, *record.Lease) {
+	t.Helper()
+	run, lease := applying(t, s)
+	startTools(t, run, tool)
+	return run, lease
+}
+
+// applying starts an apply of api on s, approved and applying, its tools
+// yet to start, and is the run and the lease its process holds.
+func applying(t *testing.T, s *record.Store) (*record.Run, *record.Lease) {
+	t.Helper()
 	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = lease.Close() })
 	appendAll(t, run, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
 	approve(t, run, q1)
 	appendAll(t, run, seam.ApplyStarted{Round: 1})
+	return run, lease
+}
+
+// startTools starts tool as the run's tools, and records them.
+func startTools(t *testing.T, run *record.Run, tool *exec.Cmd) {
+	t.Helper()
 	if err := tool.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -80,10 +111,18 @@ func appliedDeadRun(t *testing.T, s *record.Store, tool *exec.Cmd) *record.Run {
 	if err := run.ToolsStarted(tool.Process.Pid); err != nil {
 		t.Fatalf("ToolsStarted(%d) error = %v", tool.Process.Pid, err)
 	}
-	if err := lease.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return run
+}
+
+// sender is a send of InterruptOrphaned's that sends nothing: it records
+// each pid it's given, and fails with err where it's set.
+type sender struct {
+	pids []int
+	err  error
+}
+
+func (s *sender) send(pid int) error {
+	s.pids = append(s.pids, pid)
+	return s.err
 }
 
 // 4.6.6, 4.S18: a run whose process died while its tools still apply stays
@@ -140,40 +179,82 @@ func TestAToolWritingOnceItsLeaderHasGoneKeepsTheRunLive(t *testing.T) {
 }
 
 // Decisions 52, 58: a run whose process lives interrupts its own
-// Terragrunt, so the record names no leader for a cancel to; once its
-// process has gone, it names the leader its tools run under, until that
-// has gone too.
-func TestLeaderIsNamedOnlyWhileTheToolsOutliveTheRunsProcess(t *testing.T) {
-	s := openStore(t, newClock())
+// Terragrunt, so nothing else does; once its process has gone, its tools'
+// leader is sent the interrupt, once only, whoever tries, and never once
+// they've gone.
+func TestInterruptOrphanedSendsTheInterruptOnceTheRunsProcessHasGone(t *testing.T) {
 	tool := terragrunt(t, writes)
-	run, lease, err := s.Start(t.Context(), apply(api), record.Facts{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	appendAll(t, run, summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick))
-	approve(t, run, q1)
-	appendAll(t, run, seam.ApplyStarted{Round: 1})
-	if err := tool.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { killGroup(t, tool) })
-	if err := run.ToolsStarted(tool.Process.Pid); err != nil {
-		t.Fatal(err)
-	}
-	if pid, ok, err := run.Leader(); ok || err != nil {
-		t.Errorf("Leader() while the run's process lives = %d, %t, %v, want none", pid, ok, err)
+	run, lease := applyingRun(t, openStore(t, newClock()), tool)
+	var s sender
+	if sent, err := run.InterruptOrphaned(t.Context(), s.send); sent || err != nil || s.pids != nil {
+		t.Errorf("InterruptOrphaned() while the run's process lives = %t, %v, sending to %v, want nothing sent", sent, err, s.pids)
 	}
 
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	if pid, ok, err := run.Leader(); !ok || err != nil || pid != tool.Process.Pid {
-		t.Errorf("Leader() once the run's process has gone = %d, %t, %v, want %d", pid, ok, err, tool.Process.Pid)
+	if sent, err := run.InterruptOrphaned(t.Context(), s.send); !sent || err != nil || !slices.Equal(s.pids, []int{tool.Process.Pid}) {
+		t.Errorf("InterruptOrphaned() once the run's process has gone = %t, %v, sending to %v, want it sent to %d", sent, err, s.pids, tool.Process.Pid)
+	}
+	if sent, err := run.InterruptOrphaned(t.Context(), s.send); sent || err != nil || len(s.pids) != 1 {
+		t.Errorf("InterruptOrphaned() again = %t, %v, sending to %v, want nothing more sent", sent, err, s.pids)
 	}
 	killGroup(t, tool)
-	if pid, ok, err := run.Leader(); ok || err != nil {
-		t.Errorf("Leader() once its tools have gone = %d, %t, %v, want none", pid, ok, err)
+	if sent, err := run.InterruptOrphaned(t.Context(), s.send); sent || err != nil || len(s.pids) != 1 {
+		t.Errorf("InterruptOrphaned() once its tools have gone = %t, %v, sending to %v, want nothing more sent", sent, err, s.pids)
+	}
+}
+
+// Decision 52: tools the run's process sent their interrupt, as its
+// context ended, are never sent a second once it has gone, whether it
+// recorded the interrupt once it had recorded their start, or before, as
+// the runner may interrupt them first.
+func TestAnInterruptTheRunsProcessSentIsNeverSentAgain(t *testing.T) {
+	for _, beforeStart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recorded before their start %v", beforeStart), func(t *testing.T) {
+			run, lease := applying(t, openStore(t, newClock()))
+			interrupted := func() {
+				if err := run.ToolsInterrupted(); err != nil {
+					t.Fatalf("ToolsInterrupted() error = %v", err)
+				}
+			}
+			if beforeStart {
+				interrupted()
+			}
+			startTools(t, run, terragrunt(t, writes))
+			if !beforeStart {
+				interrupted()
+			}
+			if err := lease.Close(); err != nil {
+				t.Fatal(err)
+			}
+			var send sender
+
+			sent, err := run.InterruptOrphaned(t.Context(), send.send)
+
+			if sent || err != nil || send.pids != nil {
+				t.Errorf("InterruptOrphaned() of tools sent their interrupt = %t, %v, sending to %v, want nothing sent", sent, err, send.pids)
+			}
+		})
+	}
+}
+
+// An interrupt that fails to send is the state's error, and on record as
+// never sent, so a later try sends it.
+func TestAnInterruptThatFailsIsTriedAgain(t *testing.T) {
+	tool := terragrunt(t, writes)
+	run := appliedDeadRun(t, openStore(t, newClock()), tool)
+	refused := sender{err: syscall.EPERM}
+
+	sent, err := run.InterruptOrphaned(t.Context(), refused.send)
+
+	if kind, _ := errkind.Of(err); sent || !errors.Is(err, syscall.EPERM) || kind != errkind.KindState {
+		t.Errorf("InterruptOrphaned(refused) = %t, %v of kind %q, want it unsent, the refusal, of kind state", sent, err, kind)
+	}
+	var again sender
+	if sent, err := run.InterruptOrphaned(t.Context(), again.send); !sent || err != nil || !slices.Equal(again.pids, []int{tool.Process.Pid}) {
+		t.Errorf("InterruptOrphaned() after a refusal = %t, %v, sending to %v, want it sent to %d", sent, err, again.pids, tool.Process.Pid)
 	}
 }
 
@@ -208,11 +289,16 @@ func TestTheToolsGroupIsTheUsersAloneUntilItsCleared(t *testing.T) {
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Errorf("the recorded tools' mode = %v, want 0600", mode)
 	}
+	if err := run.ToolsInterrupted(); err != nil {
+		t.Fatal(err)
+	}
 	if err := run.ToolsExited(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the recorded tools once they exited: %v, want none", err)
+	for _, f := range []string{path, filepath.Join(run.Dir(), "interrupted")} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s once the tools exited: %v, want none", f, err)
+		}
 	}
 	if err := run.ToolsExited(); err != nil {
 		t.Errorf("ToolsExited() again error = %v, want none", err)

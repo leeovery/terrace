@@ -32,6 +32,7 @@ import (
 //	  state.jsonl        the events its state folds from, and the length of events.jsonl they cover
 //	  live.lock          the run's lease, held by its process for its whole life
 //	  tools              the process group its tools run in, while they run
+//	  interrupted        that its tools' leader was sent its interrupt, while they run
 //	  log                the tools' output, as written
 //	  facts.json         the facts beside its events
 //	  input              what the run's process runs with, as its starter encoded it
@@ -39,19 +40,20 @@ import (
 //	  rounds/<round>/    a round's Terragrunt runs: their plan files and report
 //	  plan-json/<round>/ each unit's plan JSON, masked, at the unit's path
 const (
-	repoLockFile = "lock"
-	identityFile = "identity"
-	runsDir      = "runs"
-	eventsFile   = "events.jsonl"
-	stateFile    = "state.jsonl"
-	leaseFile    = "live.lock"
-	toolsFile    = "tools"
-	logFile      = "log"
-	factsFile    = "facts.json"
-	inputFile    = "input"
-	stderrFile   = "stderr"
-	roundsDir    = "rounds"
-	planJSONDir  = "plan-json"
+	repoLockFile    = "lock"
+	identityFile    = "identity"
+	runsDir         = "runs"
+	eventsFile      = "events.jsonl"
+	stateFile       = "state.jsonl"
+	leaseFile       = "live.lock"
+	toolsFile       = "tools"
+	interruptedFile = "interrupted"
+	logFile         = "log"
+	factsFile       = "facts.json"
+	inputFile       = "input"
+	stderrFile      = "stderr"
+	roundsDir       = "rounds"
+	planJSONDir     = "plan-json"
 	// makingPrefix begins the name of a run's folder while its start writes
 	// it: a dot folder, which no reader reads.
 	makingPrefix = ".making-"

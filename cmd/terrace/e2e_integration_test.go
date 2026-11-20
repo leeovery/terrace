@@ -197,6 +197,23 @@ func physicalTempDir(t *testing.T) string {
 // as the agent, and is its exit status and stdout, its stderr in the log.
 func (w *world) terrace(args ...string) (int, string) {
 	w.t.Helper()
+	return w.ran(w.invoke(args...))
+}
+
+// invoked is what a run of terrace's command line gave: its arguments,
+// exit status, stdout and stderr, and the error of one that couldn't be
+// run.
+type invoked struct {
+	args           []string
+	code           int
+	stdout, stderr string
+	err            error
+}
+
+// invoke runs terrace's command line args as terrace does, but for a run
+// that can't be run, which is its error. It touches nothing of the test's
+// but its context, so it runs off the test's goroutine.
+func (w *world) invoke(args ...string) invoked {
 	command := append([]string{"terrace"}, args...)
 	if w.cwd != "" {
 		command = append([]string{"/bin/sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", w.cwd}, command...)
@@ -205,17 +222,36 @@ func (w *world) terrace(args ...string) (int, string) {
 	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, w.switches...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	got := invoked{args: args}
 	err := cmd.Run()
-	code := 0
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		code = exit.ExitCode()
-	} else if err != nil {
-		w.t.Fatalf("terrace %q: %v", args, err)
+		got.code = exit.ExitCode()
+	} else {
+		got.err = err
 	}
-	if stderr.Len() > 0 {
-		w.t.Logf("terrace %q stderr:\n%s", args, stderr.String())
+	got.stdout, got.stderr = stdout.String(), stderr.String()
+	return got
+}
+
+// background runs terrace's command line args off the test's goroutine,
+// and gives what the run gave once it's done.
+func (w *world) background(args ...string) <-chan invoked {
+	done := make(chan invoked, 1)
+	go func() { done <- w.invoke(args...) }()
+	return done
+}
+
+// ran is got's exit status and stdout, its stderr in the log, failing the
+// test where terrace couldn't be run.
+func (w *world) ran(got invoked) (int, string) {
+	w.t.Helper()
+	if got.err != nil {
+		w.t.Fatalf("terrace %q: %v", got.args, got.err)
 	}
-	return code, stdout.String()
+	if got.stderr != "" {
+		w.t.Logf("terrace %q stderr:\n%s", got.args, got.stderr)
+	}
+	return got.code, got.stdout
 }
 
 // runJSON is a run as --json gives it, as far as the tests read it, and
@@ -642,20 +678,12 @@ func TestE2ECancelWhileApplying(t *testing.T) {
 	w.approve(r.Code)
 	w.holding()
 
-	var (
-		code int
-		out  string
-		done = make(chan struct{})
-	)
-	go func() {
-		defer close(done)
-		code, out = w.terrace("cancel", string(r.Code), "--json")
-	}()
+	cancelling := w.background("cancel", string(r.Code), "--json")
 	w.logged(r.Code, "Interrupt signal received")
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
-	<-done
+	code, out := w.ran(<-cancelling)
 
 	cancelled := decode[runJSON](t, out)
 	want := []string{prodVPC + " cancelled"}
@@ -908,8 +936,8 @@ func TestE2ECrashClosedAsFailed(t *testing.T) {
 }
 
 // signal sends sig to the run's own process, as a person or the system
-// would.
-func (w *world) signal(code seam.Code, sig syscall.Signal) {
+// would, and is its pid.
+func (w *world) signal(code seam.Code, sig syscall.Signal) int {
 	w.t.Helper()
 	out, err := exec.CommandContext(w.t.Context(), "pgrep", "-f", regexp.QuoteMeta(launch.ProcessCommand+" "+string(code)+" "+w.dir)).Output()
 	if err != nil {
@@ -922,6 +950,20 @@ func (w *world) signal(code seam.Code, sig syscall.Signal) {
 	if err := syscall.Kill(pid, sig); err != nil {
 		w.t.Fatal(err)
 	}
+	return pid
+}
+
+// gone waits until the process pid has gone, and been reaped, for up to a
+// minute: a run's process gives up its lease as it dies.
+func (w *world) gone(pid int) {
+	w.t.Helper()
+	for range 600 {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	w.t.Fatalf("process %d never went", pid)
 }
 
 // 4.6.8: a run's process told to stop with SIGTERM, as launchd or a
@@ -973,22 +1015,14 @@ func TestE2ECancelOfARunWhoseProcessHasGone(t *testing.T) {
 	}
 	w.approve(r.Code)
 	w.holding()
-	w.signal(r.Code, syscall.SIGKILL)
+	w.gone(w.signal(r.Code, syscall.SIGKILL))
 
-	var (
-		code int
-		out  string
-		done = make(chan struct{})
-	)
-	go func() {
-		defer close(done)
-		code, out = w.terrace("cancel", string(r.Code), "--json")
-	}()
+	cancelling := w.background("cancel", string(r.Code), "--json")
 	w.logged(r.Code, "Interrupt signal received")
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
-	<-done
+	code, out := w.ran(<-cancelling)
 
 	closed := decode[runJSON](t, out)
 	want := []string{prodVPC + " unknown"}
