@@ -1,0 +1,77 @@
+[
+  {
+    "Started": "2026-11-20T03:26:45.875185Z",
+    "Ended": "2026-11-20T03:26:45.875186Z",
+    "Reason": "exclude block",
+    "Name": "scratch/a",
+    "Result": "excluded",
+    "Cmd": "output",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T03:26:45.875187Z",
+    "Ended": "2026-11-20T03:26:45.875187Z",
+    "Reason": "exclude block",
+    "Name": "scratch/command",
+    "Result": "excluded",
+    "Cmd": "output",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T03:26:45.875188Z",
+    "Ended": "2026-11-20T03:26:45.875188Z",
+    "Reason": "exclude block",
+    "Name": "scratch/b",
+    "Result": "excluded",
+    "Cmd": "output",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T03:26:45.875576Z",
+    "Ended": "2026-11-20T03:26:45.976543Z",
+    "Name": "scratch/secret",
+    "Result": "succeeded",
+    "Cmd": "output",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T03:26:45.875649Z",
+    "Ended": "2026-11-20T03:26:45.986721Z",
+    "Reason": "run error",
+    "Cause": "downloading source url file:///no/such/module\nerror occurred:\n\n* stat /no/such/module: no such file or directory\n",
+    "Name": "scratch/broken",
+    "Result": "failed",
+    "Cmd": "output",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T03:26:45.87619Z",
+    "Ended": "2026-11-20T03:26:45.982602Z",
+    "Name": "scratch/planned",
+    "Result": "succeeded",
+    "Cmd": "output",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T03:26:45.880246Z",
+    "Ended": "2026-11-20T03:26:45.986681Z",
+    "Name": "acme-prod/production/api/eu-west-1/database",
+    "Result": "succeeded",
+    "Cmd": "output",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

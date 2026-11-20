@@ -39,6 +39,13 @@ tier "production" {
   delete_signin = "{account}-delete"
 }
 
+tier "queue" {
+  match         = ["*/staging/queue/.terragrunt-stack/**"]
+  apply         = "allow"
+  destroy       = "allow"
+  plan_profile  = "{account}"
+}
+
 tier "staging" {
   match         = ["*/staging/**"]
   apply         = "allow"
@@ -99,7 +106,7 @@ func surveyOf(t *testing.T, conf string, units map[unit.Path]account.Account, or
 // surveyor gives its survey, or its read, or refuses with err.
 type surveyor struct {
 	survey start.Survey
-	policy config.Policy
+	read   start.Read
 	err    error
 	asked  []start.SurveyInput
 }
@@ -111,26 +118,20 @@ func (s *surveyor) Survey(_ context.Context, in start.SurveyInput) (start.Survey
 
 func (s *surveyor) Read(_ context.Context, in start.SurveyInput) (start.Read, error) {
 	s.asked = append(s.asked, in)
-	return start.Read{Survey: s.survey, Policy: s.policy}, s.err
+	return s.read, s.err
 }
 
-// tg answers outputs and exclusions as the test sets them, keeping what it
-// was asked.
+// tg answers outputs as the test sets them, or fails with err, keeping
+// what it was asked.
 type tg struct {
-	outputs  map[unit.Path][]terragrunt.Output
-	excluded []unit.Path
-	read     []terragrunt.OutputsInput
-	excludes []terragrunt.ExcludedInput
+	outputs []terragrunt.UnitOutputs
+	err     error
+	read    []terragrunt.OutputsInput
 }
 
-func (f *tg) Outputs(_ context.Context, in terragrunt.OutputsInput) (map[unit.Path][]terragrunt.Output, error) {
+func (f *tg) Outputs(_ context.Context, in terragrunt.OutputsInput) ([]terragrunt.UnitOutputs, error) {
 	f.read = append(f.read, in)
-	return f.outputs, nil
-}
-
-func (f *tg) Excluded(_ context.Context, in terragrunt.ExcludedInput) ([]unit.Path, error) {
-	f.excludes = append(f.excludes, in)
-	return f.excluded, nil
+	return f.outputs, f.err
 }
 
 // records are where the tests' runs are recorded, in a state folder of the

@@ -7,10 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
+	"strings"
 
-	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -23,53 +22,93 @@ type Output struct {
 	Value jsontext.Value
 }
 
-// OutputsInput is a read of units' outputs.
+// OutputsInput is a read of units' outputs: a run of output over them,
+// under the plan profile (spec 6.1.2).
 type OutputsInput struct {
-	// Root is the repo's root, a physical path, which each read runs in.
-	Root  string
-	Units []unit.Path
-	// Profile is the AWS profile the reads use, the plan's (spec 6.1.2);
-	// the empty one keeps the credentials the environment holds.
-	Profile config.ProfileName
+	RunInput
 	// Args are output's own arguments: the tiers' output_args (spec 2.3.9).
 	Args []string
+}
+
+// UnitOutputs is one unit's read: how it ended, as Terragrunt's report says,
+// left out with its reason among them, and its outputs, sorted by name,
+// where it succeeded.
+type UnitOutputs struct {
+	Result
+	Outputs []Output
+	// Err is ErrUnreadableOutputs where a unit that succeeded printed JSON
+	// terrace can't read, which holds no output.
+	Err error
 }
 
 // ErrUnreadableOutputs is returned, wrapped, for output -json's JSON in a
 // shape terrace doesn't know.
 var ErrUnreadableOutputs error = unexpected("terragrunt output's JSON unreadable")
 
-// Outputs are each of in's units' outputs, sorted by name, read one unit
-// at a time, in in's order, under in's clean environment. Terragrunt passes
-// output -json through raw, without its log's prefix, so a read of several
-// units at once can't say which unit printed what: each unit is a call of
-// its own. Its dependencies' outputs are unread, as for the tools' version
-// check, so a unit reads whatever its dependencies' state. A unit whose
-// read fails is an *Error in Terragrunt's and the tool's own words, of kind
-// version where Terragrunt refuses the experiment it's read under, and the
-// reads stop there.
-func (c Client) Outputs(ctx context.Context, in OutputsInput) (map[unit.Path][]Output, error) {
-	env := CleanEnvironment(c.Environ, in.Profile).Vars
-	outputs := make(map[unit.Path][]Output, len(in.Units))
-	for _, u := range in.Units {
-		args := slices.Concat([]string{
-			"run", "--no-filters-file", "--non-interactive", "--no-color", "--log-format", "json",
-			"--working-dir", filepath.Join(in.Root, filepath.FromSlash(u.String())),
-			"--experiment", "optional-dependency-outputs", "--no-dependency-outputs",
-			"--", "output", "-json",
-		}, in.Args)
-		out, err := c.run(ctx, call{Dir: in.Root, Env: env, Args: args})
-		if e, ok := errors.AsType[*Error](err); ok && e.class == nil {
-			e.class = experimentRefused(e.Said)
+// outputJSON is the variable that makes the tool's output command print
+// JSON. Set in the environment, not among the arguments, the command's
+// stdout reaches Terragrunt's log, each unit's lines in a line of its own
+// that names the unit's folder; given as an argument, Terragrunt passes it
+// through raw, and no line says which unit printed it.
+const outputJSON = "TF_CLI_ARGS_output=-json"
+
+// Outputs are each of in's units' reads, in in's order: one run of output
+// over them, its report in in.Dir, Terragrunt deciding which units it
+// leaves out, their order and how many run at once (spec 2.3.18), and the
+// report saying how each ended. Their dependencies' outputs are unread, as
+// for the tools' version check, so a unit reads whatever its dependencies'
+// state. A unit whose read fails says so in its Result, its diagnostics
+// among it; a run Terragrunt fails before any unit is an error, as every
+// run's is, of kind version where it refuses the experiment it's read
+// under.
+func (c Client) Outputs(ctx context.Context, in OutputsInput) ([]UnitOutputs, error) {
+	said := map[unit.Path]*strings.Builder{}
+	events := in.Events
+	in.Events = func(e Event) {
+		switch {
+		case e.Kind == EventRetry:
+			delete(said, e.Unit)
+		case e.Kind == EventOutput && e.Command == "output":
+			builder(said, e.Unit).WriteString(e.Text + "\n")
 		}
-		if err != nil {
-			return nil, fmt.Errorf("%s's outputs: %w", u, err)
-		}
-		if outputs[u], err = readOutputs(out); err != nil {
-			return nil, fmt.Errorf("%s's outputs: %w", u, err)
+		if events != nil {
+			events(e)
 		}
 	}
-	return outputs, nil
+	o, err := c.stream(ctx, in.RunInput, runArgs{
+		Flags: []string{"--experiment", "optional-dependency-outputs", "--no-dependency-outputs"},
+		Tool:  slices.Concat([]string{"output"}, in.Args),
+		Env:   []string{outputJSON},
+	})
+	if e, ok := errors.AsType[*Error](err); ok && e.class == nil {
+		e.class = experimentRefused(e.Said)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the units' outputs: %w", err)
+	}
+	return unitOutputs(in.Units, o.Results, said), nil
+}
+
+// unitOutputs are each of units' reads, from its result and what its
+// output command said.
+func unitOutputs(units []Unit, results []Result, said map[unit.Path]*strings.Builder) []UnitOutputs {
+	byUnit := make(map[unit.Path]Result, len(results))
+	for _, r := range results {
+		byUnit[r.Unit] = r
+	}
+	out := make([]UnitOutputs, len(units))
+	for i, u := range units {
+		out[i] = UnitOutputs{Result: byUnit[u.Path]}
+		if out[i].Status != StatusSucceeded {
+			continue
+		}
+		var text string
+		if b, ok := said[u.Path]; ok {
+			text = b.String()
+		}
+		out[i].Outputs, out[i].Err = readOutputs([]byte(text))
+	}
+	return out
 }
 
 // readOutputs reads output -json's JSON, dropping every sensitive value as

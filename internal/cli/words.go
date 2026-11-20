@@ -13,6 +13,7 @@ import (
 	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
+	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/regularfile"
 	"github.com/leeovery/terrace/internal/repo"
@@ -175,6 +176,7 @@ var wordings = []wording{
 	as(folderFailed),
 	as(noAccount),
 	crossingProfiles,
+	listProfiles,
 	as(profiles),
 	as(noRepo),
 	as(signedOut),
@@ -486,6 +488,9 @@ func next(err error, r runs.Repo) []stepJSON {
 	if e, ok := errors.AsType[*config.ProfilesError](err); ok {
 		if s, ok := errors.AsType[*startError](err); ok {
 			return apart(e, s, r)
+		}
+		if l, ok := errors.AsType[*lists.RefusedError](err); ok {
+			return readApart(e, l, r)
 		}
 	}
 	if e, ok := errors.AsType[*runs.AmbiguousError](err); ok {

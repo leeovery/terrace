@@ -3,7 +3,7 @@ package lists_test
 import (
 	"encoding/json/jsontext"
 	"errors"
-	"reflect"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -16,48 +16,59 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// 3.1.7, 6.1.2, 2.3.9, 2.6.4: output reads each unit the read's checks
-// found, with the plan profile and the tiers' output_args, in run order,
-// but those whose exclude blocks leave them out of output, which it names.
-func TestOutputsReadsEachUnitButTheExcluded(t *testing.T) {
-	s := &surveyor{
-		survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: prod, prodDB: prod, sandboxApp: prod}, prodAPI, prodDB, sandboxApp),
-		policy: config.Policy{Profiles: map[config.Phase]config.ProfileName{config.PhasePlan: "acme-prod"}, OutputArgs: []string{"-no-color"}},
-	}
+// 3.1.7, 6.1.2, 2.3.9: output reads, in one call, the units a plan's checks
+// found, with the plan profile and the tiers' output_args, each unit's read
+// as Terragrunt gave it, one it left out among them.
+func TestOutputsReadsWhatThePlansChecksFound(t *testing.T) {
+	units := []terragrunt.Unit{{Path: prodDB}, {Path: prodAPI, Dependencies: []unit.Path{prodDB}}}
+	s := &surveyor{read: start.Read{
+		Input:  terragrunt.RunInput{Root: root, Units: units, Profile: "acme-prod", Parallelism: 4},
+		Policy: config.Policy{Profiles: map[config.Phase]config.ProfileName{config.PhasePlan: "acme-prod"}, OutputArgs: []string{"-no-color"}},
+	}}
 	endpoint := terragrunt.Output{Name: "endpoint", Value: jsontext.Value(`"db.acme.internal:5432"`)}
-	f := &tg{excluded: []unit.Path{prodDB}, outputs: map[unit.Path][]terragrunt.Output{prodAPI: {endpoint}, sandboxApp: {}}}
+	f := &tg{outputs: []terragrunt.UnitOutputs{
+		{Unit: prodDB, Status: terragrunt.StatusExcluded, Reason: terragrunt.ReasonExcludeBlock},
+		{Unit: prodAPI, Status: terragrunt.StatusSucceeded, Outputs: []terragrunt.Output{endpoint}},
+	}}
 
 	got, err := lister(s, f, nil, records(t, nil)).Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: "acme-prod"})
 
-	if err != nil {
-		t.Fatalf("Outputs() error = %v", err)
+	if err != nil || fmt.Sprint(got) != fmt.Sprint(f.outputs) {
+		t.Errorf("Outputs() = %+v, %v; want Terragrunt's reads", got, err)
 	}
-	want := lists.Outputs{
-		Units:    []lists.UnitOutputs{{Unit: prodAPI, Outputs: []terragrunt.Output{endpoint}}, {Unit: sandboxApp, Outputs: []terragrunt.Output{}}},
-		Excluded: []unit.Path{prodDB},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Outputs() = %+v, want %+v", got, want)
-	}
-	if ex := f.excludes; len(ex) != 1 || ex[0].Command != "output" || ex[0].Profile != "acme-prod" || ex[0].Root != root {
-		t.Errorf("Outputs() asked for the excluded units with %+v, want output's, under acme-prod", ex)
-	}
-	if r := f.read; len(r) != 1 || !slices.Equal(r[0].Units, []unit.Path{prodAPI, sandboxApp}) || r[0].Profile != "acme-prod" || !slices.Equal(r[0].Args, []string{"-no-color"}) {
-		t.Errorf("Outputs() read %+v, want api and the sandbox under acme-prod, with -no-color", r)
+	if r := f.read; len(r) != 1 || fmt.Sprint(r[0].Units) != fmt.Sprint(units) || r[0].Profile != "acme-prod" || r[0].Parallelism != 4 ||
+		!slices.Equal(r[0].Args, []string{"-no-color"}) || r[0].Dir == "" {
+		t.Errorf("Outputs() read %+v, want the checked units under acme-prod, with -no-color, in a folder of its own", r)
 	}
 	if len(s.asked) != 1 || s.asked[0].Target != "acme-prod" {
-		t.Errorf("Outputs() surveyed %+v, want acme-prod", s.asked)
+		t.Errorf("Outputs() read %+v, want acme-prod", s.asked)
 	}
 }
 
-// What a read's checks refuse, output refuses, reading nothing.
-func TestOutputsRefusesWhatTheReadRefuses(t *testing.T) {
-	refused := &cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-prod"), Err: cloud.ErrExpired}
+// What a plan's checks refuse, output refuses, reading nothing: a
+// *lists.RefusedError, with the accounts the checks found.
+func TestOutputsRefusesWhatThePlansChecksRefuse(t *testing.T) {
+	refusal := &config.ProfilesError{}
+	accounts := map[unit.Path]account.Account{prodAPI: prod, stagingAPI: staging}
 	f := &tg{}
 
-	_, err := lister(&surveyor{err: refused}, f, nil, records(t, nil)).Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
+	_, err := lister(&surveyor{read: start.Read{Accounts: accounts}, err: refusal}, f, nil, records(t, nil)).
+		Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
 
-	if !errors.Is(err, refused) || len(f.read) != 0 || len(f.excludes) != 0 {
-		t.Errorf("Outputs() = %v, reading %d and finding %d; want the refusal, reading nothing", err, len(f.read), len(f.excludes))
+	r, ok := errors.AsType[*lists.RefusedError](err)
+	if !ok || !errors.Is(err, refusal) || len(r.Accounts) != 2 || len(f.read) != 0 {
+		t.Errorf("Outputs() = %v, reading %d; want the refusal, with its accounts, reading nothing", err, len(f.read))
+	}
+}
+
+// A read Terragrunt fails is its error, no refusal: the checks passed.
+func TestOutputsFailsWithTerragrunt(t *testing.T) {
+	failed := &cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-prod"), Err: cloud.ErrExpired}
+	s := &surveyor{read: start.Read{Input: terragrunt.RunInput{Root: root, Units: []terragrunt.Unit{{Path: prodAPI}}}}}
+
+	_, err := lister(s, &tg{err: failed}, nil, records(t, nil)).Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
+
+	if _, refused := errors.AsType[*lists.RefusedError](err); !errors.Is(err, failed) || refused {
+		t.Errorf("Outputs() = %v, want Terragrunt's error, no refusal", err)
 	}
 }

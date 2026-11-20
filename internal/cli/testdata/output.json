@@ -2,6 +2,7 @@
   "units": [
     {
       "unit": "acme-prod/production/api/database",
+      "result": "succeeded",
       "outputs": {
         "endpoint": {
           "sensitive": false,
@@ -21,10 +22,27 @@
     },
     {
       "unit": "acme-prod/production/api/service",
+      "result": "succeeded",
       "outputs": {}
+    },
+    {
+      "unit": "acme-prod/production/web/cdn",
+      "result": "excluded",
+      "reason": "exclude block"
+    },
+    {
+      "unit": "acme-prod/production/api/broken",
+      "result": "failed",
+      "reason": "run error",
+      "cause": "downloading source url file:///no/such/module\n",
+      "diagnostic": [
+        "Error: Module not found"
+      ]
+    },
+    {
+      "unit": "acme-prod/production/ops/alarms",
+      "result": "succeeded",
+      "unreadable": true
     }
-  ],
-  "excluded": [
-    "acme-prod/production/web/cdn"
   ]
 }

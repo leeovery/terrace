@@ -54,9 +54,11 @@ func (r *Run) path(name ...string) string {
 	return r.store.path(append([]string{runsDir, r.folder}, name...)...)
 }
 
-// Entries are the run's events, in the order they were recorded.
-func (r *Run) Entries() ([]seam.Entry, error) {
-	entries, err := readEntries(r.path(eventsFile))
+// Entries are the run's events, in the order they were recorded, but for
+// those of the types skip names, which are passed over undecoded, as a
+// reader that needs none of a run's output lines passes them.
+func (r *Run) Entries(skip ...seam.Type) ([]seam.Entry, error) {
+	entries, err := readEntries(r.path(eventsFile), skip...)
 	return entries, r.failed(err)
 }
 

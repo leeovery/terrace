@@ -266,6 +266,10 @@ type WriteAccessQuery struct {
 	// permission set a cached Identity Center sign-in reaches in Account
 	// counts too (spec 5.7.4).
 	Credentials Credentials
+	// Identity is whose Credentials are, where the asker has just asked,
+	// so Daily keeps its answer by it rather than ask again (spec 6.3.4);
+	// nil, or another credentials', Daily asks.
+	Identity *Identity
 }
 
 // CanDelete is the write-access check's answer. It's stored, so each value

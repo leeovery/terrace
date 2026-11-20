@@ -494,6 +494,43 @@ func TestPolicyRefusesAProfileAnAccountsNameMakesInvalid(t *testing.T) {
 	}
 }
 
+// 2.5.6: each unit's profiles are those its tier names for each phase,
+// made from its account's name, profiles that differ between units each
+// kept, and a phase its tier names none for missing.
+func TestUnitProfilesAreEachUnitsOwn(t *testing.T) {
+	us := []config.Unit{
+		prodUnit(t, "acme-prod/production/api"),
+		{Path: path(t, "acme-staging/production/api"), Account: "acme-staging"},
+		prodUnit(t, "acme-prod/tools"),
+	}
+
+	got, err := example(t).UnitProfiles(us)
+
+	want := []map[config.Phase]config.ProfileName{
+		{config.PhasePlan: "acme-prod", config.PhaseApply: "acme-prod-apply", config.PhaseDeleteSignin: "acme-prod-delete"},
+		{config.PhasePlan: "acme-staging", config.PhaseApply: "acme-staging-apply", config.PhaseDeleteSignin: "acme-staging-delete"},
+		{},
+	}
+	if err != nil || !slices.EqualFunc(got, want, maps.Equal) {
+		t.Errorf("UnitProfiles() = %v, %v; want %v", got, err, want)
+	}
+}
+
+// A unit's profiles are refused as a policy's are: one made from the
+// account of a unit with none, or from an account's name no AWS config
+// could name.
+func TestUnitProfilesRefuseAsAPolicyDoes(t *testing.T) {
+	invalid := config.Unit{Path: path(t, "acme-prod/production/api"), Account: "acme{prod}"}
+	accountless := config.Unit{Path: path(t, "acme-prod/production/db")}
+
+	_, err := example(t).UnitProfiles([]config.Unit{invalid, accountless})
+
+	refusal, ok := errors.AsType[*config.ProfilesError](err)
+	if !ok || len(refusal.Invalid) != 3 || refusal.Invalid[0].Unit != invalid.Path || len(refusal.Accountless) != 3 || refusal.Accountless[0].Unit != accountless.Path {
+		t.Errorf("UnitProfiles() error = %+v, want each phase of each unit refused", err)
+	}
+}
+
 // Level is a policy's level for any units, those a policy would refuse
 // included.
 func TestLevelIsTheStrictestAcrossTheUnits(t *testing.T) {

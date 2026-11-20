@@ -2,8 +2,16 @@
 // line, its environment and its output are known. It checks the tools'
 // versions, discovers a run's units, validates their config, plans them
 // with each unit's plan saved to a file, applies those plans or applies
-// with no plan phase, and reads what Terragrunt reports: its JSON log as
-// events naming their units, and its report as a result per unit.
+// with no plan phase, reads the units' outputs, and reads what Terragrunt
+// reports: its JSON log as events naming their units, and its report as a
+// result per unit.
+//
+// Outputs are one run of output over the units, which Terragrunt orders
+// and leaves units out of as it does any run. -json reaches the tool
+// through TF_CLI_ARGS_output, set by terrace for its own call alone, which
+// the clean environment takes out of the user's: so given, the tool's JSON
+// comes through the log in a line naming its unit, where given among the
+// arguments, Terragrunt passes it through raw, naming none.
 //
 // Terragrunt's version is checked before it runs anything else. find, as
 // it reads the units' dependencies, evaluates their config, which may read

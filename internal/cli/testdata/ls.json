@@ -3,7 +3,7 @@
     {
       "unit": "acme-prod/production/platform/vpc",
       "tier": "production",
-      "excluded": false,
+      "excluded": null,
       "last_apply": {
         "at": "2026-11-14T14:00:00+01:00",
         "run": "n4p8",
@@ -37,7 +37,7 @@
     {
       "unit": "acme-prod/production/api/database",
       "tier": "production",
-      "excluded": false,
+      "excluded": null,
       "runs": [
         {
           "code": "k7f2",
@@ -49,7 +49,10 @@
     {
       "unit": "acme-prod/production/web/cdn",
       "tier": "default",
-      "excluded": true,
+      "excluded": {
+        "reason": "exclude block",
+        "run": "b6m3"
+      },
       "runs": []
     }
   ]

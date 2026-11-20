@@ -8,10 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
@@ -22,14 +24,14 @@ import (
 // fakeLists gives the lists the test sets, or refuses with err, keeping
 // what it was asked.
 type fakeLists struct {
-	outputs  lists.Outputs
+	outputs  []terragrunt.UnitOutputs
 	units    []lists.Unit
 	accounts []lists.Account
 	err      error
 	asked    []start.SurveyInput
 }
 
-func (f *fakeLists) Outputs(_ context.Context, in start.SurveyInput) (lists.Outputs, error) {
+func (f *fakeLists) Outputs(_ context.Context, in start.SurveyInput) ([]terragrunt.UnitOutputs, error) {
 	f.asked = append(f.asked, in)
 	return f.outputs, f.err
 }
@@ -44,27 +46,32 @@ func (f *fakeLists) Accounts(_ context.Context, cwd string) ([]lists.Account, er
 	return f.accounts, f.err
 }
 
-// someOutputs are database's outputs, a password among them, service's
-// none, and cdn left out.
-func someOutputs() lists.Outputs {
-	return lists.Outputs{
-		Units: []lists.UnitOutputs{
-			{Unit: database, Outputs: []terragrunt.Output{
-				{Name: "endpoint", Value: jsontext.Value(`"acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"`)},
-				{Name: "password", Sensitive: true},
-				{Name: "ports", Value: jsontext.Value("[\n  5432,\n  5433\n]")},
-			}},
-			{Unit: service, Outputs: []terragrunt.Output{}},
-		},
-		Excluded: []unit.Path{cdn},
+var broken = path("acme-prod/production/api/broken")
+
+// someReads are database's outputs, a password among them; service's none;
+// cdn left out by its exclude block; broken's read failed; and alarms',
+// which printed JSON terrace can't read.
+func someReads() []terragrunt.UnitOutputs {
+	return []terragrunt.UnitOutputs{
+		{Unit: database, Status: terragrunt.StatusSucceeded, Outputs: []terragrunt.Output{
+			{Name: "endpoint", Value: jsontext.Value(`"acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"`)},
+			{Name: "password", Sensitive: true},
+			{Name: "ports", Value: jsontext.Value("[\n  5432,\n  5433\n]")},
+		}},
+		{Unit: service, Status: terragrunt.StatusSucceeded, Outputs: []terragrunt.Output{}},
+		{Unit: cdn, Status: terragrunt.StatusExcluded, Reason: terragrunt.ReasonExcludeBlock},
+		{Unit: broken, Status: terragrunt.StatusFailed, Reason: terragrunt.ReasonRunError,
+			Cause: "downloading source url file:///no/such/module\n", Diagnostic: []string{"Error: Module not found"}},
+		{Unit: alarms, Status: terragrunt.StatusSucceeded, Err: terragrunt.ErrUnreadableOutputs},
 	}
 }
 
-// 3.4.15: output --json gives each unit's outputs by name, a sensitive one
-// with "sensitive": true and no value, and the units left out.
-func TestOutputGivesEachUnitsOutputsByName(t *testing.T) {
+// 3.4.15: output --json gives each unit's read: its outputs by name, a
+// sensitive one with "sensitive": true and no value; and where it didn't
+// succeed, Terragrunt's result, reason and words.
+func TestOutputGivesEachUnitsRead(t *testing.T) {
 	w := newWorld(t)
-	w.lists.outputs = someOutputs()
+	w.lists.outputs = someReads()
 
 	code, stdout, stderr := w.terrace("output", "acme-prod/production", "--json")
 
@@ -78,10 +85,11 @@ func TestOutputGivesEachUnitsOutputsByName(t *testing.T) {
 }
 
 // 13.2.4: without --json, until the lists' views come, output prints a
-// line for each output, a sensitive one without its value.
+// line for each output, a sensitive one without its value, and one for
+// each unit with none, or whose read didn't succeed.
 func TestOutputPrintsALineForEachOutput(t *testing.T) {
 	w := newWorld(t)
-	w.lists.outputs = someOutputs()
+	w.lists.outputs = someReads()
 
 	code, stdout, _ := w.terrace("output", ".")
 
@@ -89,7 +97,9 @@ func TestOutputPrintsALineForEachOutput(t *testing.T) {
 		"acme-prod/production/api/database · password (sensitive)\n" +
 		"acme-prod/production/api/database · ports = [5432,5433]\n" +
 		"acme-prod/production/api/service · no outputs\n" +
-		"acme-prod/production/web/cdn · excluded\n"
+		"acme-prod/production/web/cdn · excluded, exclude block\n" +
+		"acme-prod/production/api/broken · failed, run error: downloading source url file:///no/such/module\n" +
+		"acme-prod/production/ops/alarms · its outputs printed JSON terrace can't read\n"
 	if code != 0 || stdout != want {
 		t.Errorf("terrace output = %d,\n%s\nwant 0 and\n%s", code, stdout, want)
 	}
@@ -104,33 +114,103 @@ func TestOutputNeedsATarget(t *testing.T) {
 	}
 }
 
-// 3.4.16, 3.5.4, 6.3.5: output refuses as a plan would before it starts,
-// by the refusal's kind, with the login as its next step.
+// refusalDoc is an error document, as far as the tests read it.
+type refusalDoc struct {
+	Error struct {
+		Kind    errkind.Kind `json:"kind"`
+		Message string       `json:"message"`
+		Next    []struct {
+			Command string `json:"command"`
+		} `json:"next"`
+	} `json:"error"`
+}
+
+func refusalOf(t *testing.T, stdout string) refusalDoc {
+	t.Helper()
+	var doc refusalDoc
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("--json printed %q: %v", stdout, err)
+	}
+	return doc
+}
+
+// 3.4.16, 3.5.4, 6.3.5: output refuses as a plan would before it reads, by
+// the refusal's kind, exiting 3, with the login as its next step.
 func TestOutputIsRefusedAsAPlanWouldBe(t *testing.T) {
 	w := newWorld(t)
-	w.lists.err = &cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-prod"), Login: "aws sso login --profile acme-prod", Err: cloud.ErrExpired}
+	w.lists.err = &lists.RefusedError{Err: &cloud.SignedOutError{
+		Credentials: cloud.ProfileCredentials("acme-prod"), Login: "aws sso login --profile acme-prod", Err: cloud.ErrExpired,
+	}}
 
 	code, stdout, _ := w.terrace("output", "acme-prod/production", "--json")
 
-	var doc struct {
-		Error struct {
-			Kind errkind.Kind `json:"kind"`
-			Next []struct {
-				Command string `json:"command"`
-			} `json:"next"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
-		t.Fatalf("terrace output --json printed %q: %v", stdout, err)
-	}
+	doc := refusalOf(t, stdout)
 	if code != 3 || doc.Error.Kind != errkind.KindSignedOut || len(doc.Error.Next) != 1 || doc.Error.Next[0].Command != "aws sso login --profile acme-prod" {
 		t.Errorf("terrace output --json = %d, %s; want 3, signed_out, with the login next", code, stdout)
 	}
 }
 
+// 2.4.5: output reads its units in one Terragrunt call, so units that need
+// different plan profiles refuse it, as a read: its next steps read each
+// account's folder on its own.
+func TestOutputOfProfilesThatDifferReadsEachAccountApart(t *testing.T) {
+	prodAPI, stagingAPI := path("acme-prod/production/api/service"), path("acme-staging/staging/api/service")
+	w := newWorld(t)
+	w.lists.err = &lists.RefusedError{
+		Err: &config.ProfilesError{Conflicts: []config.ProfileConflict{{Phase: config.PhasePlan, Needs: []config.ProfileNeed{
+			{Account: "acme-prod", Profile: "acme-prod", Units: []unit.Path{prodAPI}},
+			{Account: "acme-staging", Profile: "acme-staging", Units: []unit.Path{stagingAPI}},
+		}}}},
+		Accounts: map[unit.Path]account.Account{
+			prodAPI:    {Name: "acme-prod", Dir: path("acme-prod"), ID: "111122223333"},
+			stagingAPI: {Name: "acme-staging", Dir: path("acme-staging"), ID: "444455556666"},
+		},
+	}
+
+	code, stdout, _ := w.terrace("output", ".", "--json")
+
+	doc := refusalOf(t, stdout)
+	next := make([]string, len(doc.Error.Next))
+	for i, n := range doc.Error.Next {
+		next[i] = n.Command
+	}
+	if code != 3 || doc.Error.Kind != errkind.KindProfiles || !strings.HasPrefix(doc.Error.Message, "this read takes one Terragrunt call") ||
+		strings.Join(next, "\n") != "terrace output acme-prod\nterrace output acme-staging" {
+		t.Errorf("terrace output . --json = %d, %s; want 3, profiles, worded as a read, reading each account's folder next", code, stdout)
+	}
+}
+
+// 3.5.4, 3.5.8: a list refused before it reads anything, as for a tool
+// below its minimum, exits 3, as a start's refusal does; a record a later
+// terrace wrote, met as ls reads the kept runs, exits 1.
+func TestListsExitAsTheirErrorsAre(t *testing.T) {
+	later := &record.UnreadableError{Code: "k7f2", Dir: "/state/runs/k7f2", Err: record.ErrNoStart}
+	tests := []struct {
+		name string
+		args []string
+		err  error
+		code int
+	}{
+		{"output of a Terragrunt below its minimum", []string{"output", "."},
+			&lists.RefusedError{Err: &terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Found: "0.50.0", Minimum: terragrunt.ToolTerragrunt.Minimum()}}, 3},
+		{"ls of config terrace can't read", []string{"ls"}, &lists.RefusedError{Err: &config.ProfilesError{}}, 3},
+		{"ls meeting a later terrace's record", []string{"ls"}, later, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.lists.err = tt.err
+
+			if code, _, stderr := w.terrace(tt.args...); code != tt.code {
+				t.Errorf("terrace %q = %d, %q; want %d", tt.args, code, stderr, tt.code)
+			}
+		})
+	}
+}
+
 // someUnits are vpc, applied by n4p8 and drifted since, held by k7f2;
 // database, never applied, held by k7f2 with no changes; and cdn, left out
-// of plans.
+// of plan b6m3 by its exclude block.
 func someUnits() []lists.Unit {
 	totals := seam.Totals{Change: 1}
 	return []lists.Unit{
@@ -141,13 +221,13 @@ func someUnits() []lists.Unit {
 			Holding:   []runs.Holding{{Run: "k7f2", Verb: config.VerbApply, State: seam.StateWaiting, Totals: &totals}},
 		},
 		{Path: database, Tier: "production", Holding: []runs.Holding{{Run: "k7f2", Verb: config.VerbApply, State: seam.StateWaiting}}},
-		{Path: cdn, Tier: config.DefaultTier, Excluded: true},
+		{Path: cdn, Tier: config.DefaultTier, Excluded: &runs.Excluded{Reason: "exclude block", Run: "b6m3"}},
 	}
 }
 
 // 3.4.14, 3.1.17: ls --json gives each unit with its tier, last apply,
-// drift, whether it's excluded and the runs that hold it; with no path, it
-// lists the current folder.
+// drift, Terragrunt's leaving it out and the runs that hold it; with no
+// path, it lists the current folder.
 func TestLsGivesEachUnitWithWhatTheRunsSay(t *testing.T) {
 	w := newWorld(t)
 	w.lists.units = someUnits()
@@ -171,37 +251,47 @@ func TestLsPrintsALineForEachUnit(t *testing.T) {
 	code, stdout, _ := w.terrace("ls", "acme-prod")
 
 	want := "acme-prod/production/platform/vpc · production · applied 2026-11-14T14:00:00+01:00 by n4p8, done · " +
-		"▲ drift: aws_security_group.db, found by b6m3 · in k7f2, waiting\n" +
-		"acme-prod/production/api/database · production · in k7f2, waiting\n" +
-		"acme-prod/production/web/cdn · default · excluded\n"
+		"▲ drift: aws_security_group.db, found by b6m3 · held by k7f2, waiting\n" +
+		"acme-prod/production/api/database · production · held by k7f2, waiting\n" +
+		"acme-prod/production/web/cdn · default · left out of b6m3: exclude block\n"
 	if code != 0 || stdout != want || w.lists.asked[0].Target != "acme-prod" {
 		t.Errorf("terrace ls acme-prod = %d,\n%s\nasking %+v; want 0 and\n%s", code, stdout, w.lists.asked, want)
 	}
 }
 
-// someAccounts are acme-prod, signed in through a sign-in that renews
-// itself, whose everyday credentials can delete; and acme-shared, signed
-// out, its delete sign-in not set up.
+// someAccounts are acme-prod, its plan profile signed in through a sign-in
+// that renews itself, which can delete, and its apply profile signed out;
+// and acme-shared, whose environment credentials reach another account,
+// its delete sign-in not set up.
 func someAccounts() []lists.Account {
 	return []lists.Account{
 		{
-			Name: "acme-prod", ID: "111122223333", Profile: "acme-prod", Tiers: []config.TierName{"production"},
-			Login:        lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"},
-			DeleteSignin: &lists.DeleteSignin{Profile: "acme-prod-delete", SetUp: true},
-			Write:        lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch},
+			Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"},
+			Profiles: []lists.Profile{
+				{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan},
+					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"},
+					Write: lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch}},
+				{Profile: "acme-prod-apply", Phases: []config.Phase{config.PhaseApply},
+					Login: lists.Login{ExpiredAt: epoch.Add(-time.Hour), Command: "aws sso login --profile acme-prod-apply"},
+					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}},
+			},
+			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete", SetUp: true}},
 		},
 		{
-			Name: "acme-shared", ID: "777788889999", Profile: "acme-shared", Tiers: []config.TierName{"shared"},
-			Login:        lists.Login{ExpiredAt: epoch.Add(-time.Hour), Command: "aws sso login --profile acme-shared"},
-			DeleteSignin: &lists.DeleteSignin{Profile: "acme-shared-delete"},
-			Write:        lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}},
+			Name: "acme-shared", ID: "777788889999", Tiers: []config.TierName{"shared"},
+			Profiles: []lists.Profile{
+				{Phases: []config.Phase{config.PhasePlan, config.PhaseApply}, Login: lists.Login{SignedIn: true, Reaches: "444455556666"},
+					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: "444455556666"}}},
+			},
+			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete"}},
 		},
 	}
 }
 
-// 3.4.13, 3.4.21, 5.7: accounts --json gives each account with its login,
-// its delete sign-in and can_delete; a signed-out account is a fact on its
-// row, and the command did what it was asked.
+// 3.4.13, 3.4.21, 5.7: accounts --json gives each account with every
+// everyday profile's login and write-access check, its delete sign-ins and
+// can_delete; a signed-out profile is a fact on its row, and the command
+// did what it was asked.
 func TestAccountsGivesEachAccount(t *testing.T) {
 	w := newWorld(t)
 	w.lists.accounts = someAccounts()
@@ -221,10 +311,11 @@ func TestAccountsPrintsALineForEachAccount(t *testing.T) {
 
 	code, stdout, _ := w.terrace("accounts")
 
-	want := "acme-prod 111122223333 · signed in · delete sign-in acme-prod-delete set up · " +
-		"▲ your everyday credentials can delete here, so the agent could delete without your sign-in\n" +
-		"acme-shared 777788889999 · signed out; to sign in: aws sso login --profile acme-shared · " +
-		"delete sign-in acme-shared-delete not set up · can't check whether your everyday credentials can delete: signed_out\n"
+	want := "acme-prod 111122223333 · acme-prod (plan) signed in; " +
+		"▲ these everyday credentials can delete here, so the agent could delete without your sign-in · " +
+		"acme-prod-apply (apply) signed out; to sign in: aws sso login --profile acme-prod-apply · delete sign-in acme-prod-delete set up\n" +
+		"acme-shared 777788889999 · the environment's credentials (plan, apply) signed in to account 444455556666, not this one · " +
+		"delete sign-in acme-shared-delete not set up\n"
 	if code != 0 || stdout != want {
 		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and\n%s", code, stdout, want)
 	}

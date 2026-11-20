@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"slices"
 	"syscall"
 
 	"github.com/leeovery/terrace/internal/seam"
@@ -98,13 +99,14 @@ func readFrom(f *os.File, offset int64) ([]byte, error) {
 	return io.ReadAll(io.NewSectionReader(f, offset, math.MaxInt64-offset))
 }
 
-// readEntries are the entries of the events file at path.
-func readEntries(path string) ([]seam.Entry, error) {
+// readEntries are the entries of the events file at path, but for those
+// of the types skip names, passed over undecoded.
+func readEntries(path string, skip ...seam.Type) ([]seam.Entry, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	entries, _, err := readLines(b)
+	entries, _, err := readLines(b, skip...)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -115,8 +117,9 @@ func readEntries(path string) ([]seam.Entry, error) {
 // line with no newline is still being written, and waits. A line that isn't
 // whole JSON, which a writer that died mid-line leaves, and one of an event
 // type this terrace doesn't know, are passed over; a line of a type it
-// knows, holding a value it doesn't, is refused.
-func readLines(b []byte) ([]seam.Entry, int, error) {
+// knows, holding a value it doesn't, is refused. A line of a type skip
+// names is passed over by the type that leads it, undecoded.
+func readLines(b []byte, skip ...seam.Type) ([]seam.Entry, int, error) {
 	var (
 		entries []seam.Entry
 		read    int
@@ -125,6 +128,10 @@ func readLines(b []byte) ([]seam.Entry, int, error) {
 		i := bytes.IndexByte(b[read:], '\n')
 		if i < 0 {
 			return entries, read, nil
+		}
+		if skipped(b[read:read+i], skip) {
+			read += i + 1
+			continue
 		}
 		e, ok, err := readLine(b[read : read+i])
 		if err != nil {
@@ -135,6 +142,15 @@ func readLines(b []byte) ([]seam.Entry, int, error) {
 		}
 		read += i + 1
 	}
+}
+
+// skipped reports whether line leads with a type skip names.
+func skipped(line []byte, skip []seam.Type) bool {
+	if len(skip) == 0 {
+		return false
+	}
+	t, ok := leadingType(line)
+	return ok && slices.Contains(skip, t)
 }
 
 // readLine decodes one whole line, and reports false for one passed over:

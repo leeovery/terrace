@@ -1,6 +1,8 @@
 package start_test
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -89,12 +91,17 @@ tier "reports" {
 }
 `
 
-// Output reads with the plan profile (6.1.2) and every output_args of the
-// tiers its units take (2.3.9), once its login is checked (6.3.2).
-func TestReadGivesThePlanProfileAndTheOutputArgs(t *testing.T) {
+// 4.1.10: output makes a plan's every check before it reads, as a start
+// makes them: its units are those the plan profile's environment finds
+// again, in their order with their dependencies, read with the plan profile
+// (6.1.2) and every output_args of the tiers its units take (2.3.9), once
+// its login is checked (6.3.2). It records no run.
+func TestReadMakesAPlansChecks(t *testing.T) {
 	w := newWorld(t, withOutputArgs)
 	reports := path("acme-prod/reports/eu-west-1/daily")
 	w.discover(prodAPI, reports)
+	again := []terragrunt.Unit{{Path: reports}, {Path: prodAPI, Dependencies: []unit.Path{reports}}}
+	w.tg.SetRediscovery(again, nil)
 
 	got, err := w.starter().Read(t.Context(), start.SurveyInput{Cwd: w.root, Target: "acme-prod"})
 
@@ -104,26 +111,42 @@ func TestReadGivesThePlanProfileAndTheOutputArgs(t *testing.T) {
 	if got.Policy.Profiles[config.PhasePlan] != "acme-prod" || !slices.Equal(got.Policy.OutputArgs, []string{"-no-color"}) {
 		t.Errorf("Read() policy = %+v, want acme-prod's plan profile and -no-color", got.Policy)
 	}
-	if n := w.cloud.IdentityCalls(profile("acme-prod")); n != 1 || w.logins() != 1 {
-		t.Errorf("Read() asked acme-prod's login %d times, and %d logins in all; want one", n, w.logins())
+	if got.Input.Profile != "acme-prod" || got.Input.Root != w.root || fmt.Sprint(got.Input.Units) != fmt.Sprint(again) {
+		t.Errorf("Read() input = %+v, want the units found again, under acme-prod, from %s", got.Input, w.root)
+	}
+	if calls := w.tg.Calls(); !slices.Equal(calls, toRefind) || w.tg.Validated()[0].Profile != "acme-prod" {
+		t.Errorf("Read() called %v, validating %+v; want %v, under acme-prod", calls, w.tg.Validated(), toRefind)
+	}
+	if n := w.cloud.IdentityCalls(profile("acme-prod")); n != 1 || w.logins() != 1 || len(w.runs(t)) != 0 {
+		t.Errorf("Read() asked acme-prod's login %d times, %d logins in all, and recorded %d runs; want one, one and none",
+			n, w.logins(), len(w.runs(t)))
 	}
 }
 
-// Output refuses what a plan of its units would refuse before they run:
-// profiles that differ, a login signed out, and credentials in another
-// account than the guard expects.
+// Output refuses what a plan of its units would refuse before it plans,
+// at the check that refuses it: profiles that differ, which one Terragrunt
+// call can't read with; a login signed out; credentials in another account
+// than the guard expects; config Terragrunt can't validate; and a unit's
+// tool below its minimum.
 func TestReadRefusesWhatAPlanWould(t *testing.T) {
 	tests := []struct {
-		name     string
-		arrange  func(*world)
-		units    []unit.Path
-		wantKind errkind.Kind
+		name      string
+		arrange   func(*world)
+		units     []unit.Path
+		wantKind  errkind.Kind
+		wantCalls []string
 	}{
-		{"2.4.5 of profiles that differ", func(*world) {}, []unit.Path{prodAPI, stagingAPI}, errkind.KindProfiles},
-		{"6.3.2 of a login signed out", func(w *world) { w.cloud.SignOut(profile("acme-prod")) }, []unit.Path{prodAPI}, errkind.KindSignedOut},
+		{"2.4.5 of profiles that differ", func(*world) {}, []unit.Path{prodAPI, stagingAPI}, errkind.KindProfiles, toFind},
+		{"6.3.2 of a login signed out", func(w *world) { w.cloud.SignOut(profile("acme-prod")) }, []unit.Path{prodAPI}, errkind.KindSignedOut, toFind},
 		{"2.5.3 of another account", func(w *world) {
 			w.cloud.SetIdentity(cloud.Identity{Credentials: profile("acme-prod"), Account: accountIDs["acme-staging"]})
-		}, []unit.Path{prodAPI}, errkind.KindAccountMismatch},
+		}, []unit.Path{prodAPI}, errkind.KindAccountMismatch, toFind},
+		{"4.1.10 of config Terragrunt can't validate", func(w *world) {
+			w.tg.SetValidation(&terragrunt.Error{Dir: w.root, Said: "Unsupported argument", Err: errors.New("exit status 1")})
+		}, []unit.Path{prodAPI}, errkind.KindConfig, toValidate},
+		{"1.3.4 of a unit's tool below its minimum", func(w *world) {
+			w.tg.SetToolVersions(nil, &terragrunt.VersionError{Tool: terragrunt.ToolOpenTofu, Found: "1.6.2", Unit: prodAPI})
+		}, []unit.Path{prodAPI}, errkind.KindVersion, toTools},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -131,10 +154,13 @@ func TestReadRefusesWhatAPlanWould(t *testing.T) {
 			w.discover(tt.units...)
 			tt.arrange(w)
 
-			_, err := w.starter().Read(t.Context(), start.SurveyInput{Cwd: w.root, Target: "."})
+			got, err := w.starter().Read(t.Context(), start.SurveyInput{Cwd: w.root, Target: "."})
 
-			if kind, _ := errkind.Of(err); kind != tt.wantKind {
-				t.Errorf("Read() = %v (kind %q), want kind %q", err, kind, tt.wantKind)
+			if kind, _ := errkind.Of(err); kind != tt.wantKind || !slices.Equal(w.tg.Calls(), tt.wantCalls) {
+				t.Errorf("Read() = %v (kind %q), calling %v; want kind %q, calling %v", err, kind, w.tg.Calls(), tt.wantKind, tt.wantCalls)
+			}
+			if len(got.Accounts) != len(tt.units) {
+				t.Errorf("Read() refused gives accounts %v, want each of %v's, for the refusal's next steps", got.Accounts, tt.units)
 			}
 		})
 	}

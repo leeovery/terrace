@@ -1,7 +1,10 @@
 package runs_test
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -14,7 +17,8 @@ import (
 )
 
 // appliedAt is an apply of vpc and database, approved and closed done, its
-// events recorded at at: vpc applies, database plans no change.
+// events recorded at at: vpc applies, database plans no change, which its
+// close says.
 func appliedAt(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.Run {
 	t.Helper()
 	clk.set(at)
@@ -24,7 +28,10 @@ func appliedAt(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.
 	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 		t.Fatal(err)
 	}
-	appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: vpc, Round: 1}, finished(seam.StateDone))
+	closed := finished(seam.StateDone)
+	closed.Results = []seam.Result{{Unit: vpc, Outcome: seam.OutcomeApplied}}
+	closed.Unchanged = []unit.Path{database}
+	appendAll(t, run, seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: vpc, Round: 1}, closed)
 	return run
 }
 
@@ -49,23 +56,28 @@ func histories(t *testing.T, s *record.Store, units ...unit.Path) map[unit.Path]
 	return got
 }
 
-// 3.4.14: a unit's last apply is the newest kept run's that applied it:
-// when, by which run, and how that run ended. A unit no kept run applied
-// has none.
+// 3.4.14, 4.3.3: a unit's last apply is the newest kept run's that applied
+// it, or found it unchanged as it applied: when, by which run, and how that
+// run ended. A unit no kept run applied has none.
 func TestAUnitsLastApplyIsTheNewest(t *testing.T) {
 	clk := &clock{now: epoch}
 	s := openStore(t, clk)
 	appliedAt(t, s, clk, epoch)
 	newest := appliedAt(t, s, clk, epoch.Add(time.Hour))
+	other := path("acme-prod/production/web/cdn")
 
-	got := histories(t, s, vpc, database)
+	got := histories(t, s, vpc, database, other)
 
-	want := runs.Apply{At: epoch.Add(time.Hour), Run: newest.Code(), Verb: config.VerbApply, State: seam.StateDone}
-	if a := got[vpc].LastApply; a == nil || *a != want {
-		t.Errorf("vpc's last apply = %+v, want %+v", a, want)
+	for _, u := range []unit.Path{vpc, database} {
+		if a := got[u].LastApply; a == nil || a.Run != newest.Code() || a.State != seam.StateDone || a.Verb != config.VerbApply {
+			t.Errorf("%s's last apply = %+v, want %s's, done", u, a, newest.Code())
+		}
 	}
-	if a := got[database].LastApply; a != nil {
-		t.Errorf("database's last apply = %+v, want none: it planned no change", a)
+	if a := got[vpc].LastApply; a == nil || !a.At.Equal(epoch.Add(time.Hour)) {
+		t.Errorf("vpc's last apply = %+v, want at %s", a, epoch.Add(time.Hour))
+	}
+	if a := got[other].LastApply; a != nil {
+		t.Errorf("cdn's last apply = %+v, want none: no run applied it", a)
 	}
 }
 
@@ -115,13 +127,75 @@ func driftOf(d *runs.Drift) []string {
 	return d.Resources
 }
 
-// 3.4.14: the runs that hold a unit are those under way over it, each with
-// where it stands and the unit's changes in its plan; a run that has ended
-// holds nothing.
-func TestTheRunsThatHoldAUnitAreThoseUnderWay(t *testing.T) {
+// excludedAt is a plan of vpc and database, closed, recorded at at, whose
+// summary says Terragrunt left vpc out by its exclude block.
+func excludedAt(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.Run {
+	t.Helper()
+	clk.set(at)
+	sum := planned(seam.NeedNone)
+	sum.Units = nil
+	sum.Excluded = []seam.UnitExcluded{{Unit: vpc, Reason: "exclude block"}}
+	return startRun(t, s, started(config.VerbPlan), sum, finished(seam.StateDone))
+}
+
+// planAt is a run recorded at at, as driftAt or excludedAt records it.
+type planAt func(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.Run
+
+// takenAt is a plan of vpc and database, closed, recorded at at, that
+// planned them both.
+func takenAt(t *testing.T, s *record.Store, clk *clock, at time.Time) *record.Run {
+	t.Helper()
+	return driftAt(t, s, clk, at)
+}
+
+// 3.4.14: whether a unit is excluded is what Terragrunt's report said in
+// the newest kept run over it, with its reason and that run; where no kept
+// run is over it, there's nothing to say.
+func TestAUnitIsExcludedAsTheNewestRunOverItSaid(t *testing.T) {
+	tests := []struct {
+		name         string
+		older, newer planAt
+		excluded     bool
+	}{
+		{"left out by the newest run", takenAt, excludedAt, true},
+		{"taken by the newest run since one left it out", excludedAt, takenAt, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clk := &clock{now: epoch}
+			s := openStore(t, clk)
+			tt.older(t, s, clk, epoch)
+			newest := tt.newer(t, s, clk, epoch.Add(time.Hour))
+
+			got := histories(t, s, vpc)[vpc].Excluded
+
+			want := &runs.Excluded{Reason: "exclude block", Run: newest.Code()}
+			if !tt.excluded {
+				want = nil
+			}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("vpc's exclusion = %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	t.Run("no run over it", func(t *testing.T) {
+		if got := histories(t, openStore(t, &clock{now: epoch}), vpc)[vpc].Excluded; got != nil {
+			t.Errorf("vpc's exclusion with no run = %+v, want none", got)
+		}
+	})
+}
+
+// 4.2.3, 4.2.5: the runs that hold a unit are those the record says hold
+// it, each with where it stands and the unit's changes in its plan: an
+// apply from its start, never a plan or its open offer, nor a run that has
+// ended.
+func TestTheRunsThatHoldAUnitAreThoseTheRecordSays(t *testing.T) {
 	clk := &clock{now: epoch}
 	s := openStore(t, clk)
 	appliedAt(t, s, clk, epoch)
+	startRun(t, s, started(config.VerbPlan))
+	waiting(t, s, config.VerbPlan, seam.NeedClick)
 	w := waiting(t, s, config.VerbApply, seam.NeedClick)
 
 	got := histories(t, s, vpc, database)
@@ -134,5 +208,28 @@ func TestTheRunsThatHoldAUnitAreThoseUnderWay(t *testing.T) {
 		return a.Run == b.Run && a.Verb == b.Verb && a.State == b.State && a.Totals == nil
 	}) {
 		t.Errorf("the runs holding database = %+v, want %s, waiting, changing nothing", databaseRuns, w.Code())
+	}
+}
+
+// 4.2.3: a run whose record can't be read whole, its lease held, still
+// holds the units it's known to hold, and says nothing more of them.
+func TestARunThatCantBeReadHoldsWhatItsKnownTo(t *testing.T) {
+	clk := &clock{now: epoch}
+	s := openStore(t, clk)
+	w := waiting(t, s, config.VerbApply, seam.NeedClick)
+	later := `{"type":"CancelRequested","time":"2026-11-17T14:01:00Z","payload":{"by":"someone","via":"terminal"}}` + "\n"
+	f, err := os.OpenFile(filepath.Join(w.Dir(), "events.jsonl"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(later)
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	got := histories(t, s, vpc)[vpc]
+
+	if len(got.Holding) != 1 || got.Holding[0].Run != w.Code() || got.LastApply != nil {
+		t.Errorf("vpc's history beside an unreadable run = %+v, want it held by %s alone", got, w.Code())
 	}
 }

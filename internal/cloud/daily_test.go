@@ -182,6 +182,36 @@ func TestDailyKeepsAnAnswerByTheCredentialsFingerprint(t *testing.T) {
 	}
 }
 
+// 6.3.4: an asker that has just asked whose the credentials are gives
+// Daily the identity, which keeps its answer by it without asking again;
+// one of other credentials is asked about again.
+func TestDailyTakesTheIdentityItsGiven(t *testing.T) {
+	tests := []struct {
+		name      string
+		id        cloud.Identity
+		wantCalls int
+	}{
+		{"the credentials' own", cloud.Identity{Credentials: prodCreds, Account: prodID, Fingerprint: "fp-prod"}, 0},
+		{"another credentials'", cloud.Identity{Credentials: cloud.EnvironmentCredentials(), Account: prodID, Fingerprint: "fp-env"}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFake()
+			d, _, _ := newDaily(t, fake)
+			q := prodQuery
+			q.Identity = &tt.id
+
+			ask(t, d, q)
+			ask(t, d, q)
+
+			if n := fake.IdentityCalls(prodCreds); n != 2*tt.wantCalls || fake.WriteAccessCalls(prodID) != 1 {
+				t.Errorf("Daily asked whose the credentials are %d times, and the check %d; want %d and once",
+					n, fake.WriteAccessCalls(prodID), 2*tt.wantCalls)
+			}
+		})
+	}
+}
+
 // unprinted is a cloud whose identities carry no fingerprint.
 type unprinted struct{ *cloudtest.Fake }
 

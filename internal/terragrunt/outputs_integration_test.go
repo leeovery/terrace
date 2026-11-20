@@ -4,108 +4,108 @@ package terragrunt_test
 
 import (
 	"errors"
-	"slices"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/git/gittest"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// Each unit's outputs are its own, a sensitive one without its value, and
-// a unit with none has none (spec 3.4.15).
-func TestOutputsReadEachUnitsOwn(t *testing.T) {
+// excludingOutput are scratch units an exclude block takes out of output,
+// or doesn't: b's takes it and its dependency a out; command's if reads
+// the command, which is output; planned's reads it too, and holds for a
+// plan alone.
+func excludingOutput() map[string]string {
+	return map[string]string{
+		"a": "",
+		"b": "dependency \"a\" {\n  config_path  = \"../a\"\n  mock_outputs = { o = \"m\" }\n}\n" +
+			"exclude {\n  if                   = true\n  actions              = [\"output\"]\n  exclude_dependencies = true\n}\n",
+		"command": "exclude {\n  if      = get_terraform_command() == \"output\"\n  actions = [\"all\"]\n}\n",
+		"planned": "exclude {\n  if      = get_terraform_command() == \"plan\"\n  actions = [\"all\"]\n}\n",
+		"secret":  "",
+	}
+}
+
+// One run of output reads every unit: each unit's outputs are its own, read
+// from the line of the log that names it, a sensitive one without its
+// value (spec 3.4.15). Terragrunt alone says which units it leaves out,
+// with its reason: those an exclude block takes out, a dependent's
+// exclude_dependencies among them, and one whose if reads the command. A
+// unit whose read fails says so on its row, and fails no other.
+func TestOutputsReadEveryUnitInOneRun(t *testing.T) {
 	d := newDemo(t, "applied")
 	c := d.client()
-	applyScratch(t, d, c, map[string]string{"secret": ""}, map[string]string{
+	applyScratch(t, d, c, excludingOutput(), map[string]string{
 		"secret": "output \"password\" {\n  value     = \"hunter2\"\n  sensitive = true\n}\n\noutput \"port\" {\n  value = 5432\n}\n",
 	})
-	database, service, secret := mustPath(t, "acme-prod/production/api/eu-west-1/database"),
-		mustPath(t, "acme-prod/production/api/eu-west-1/service"), mustPath(t, "scratch/secret")
+	writeScratch(t, d, map[string]string{"broken": "terraform {\n  source = \"file:///no/such/module\"\n}\n"})
+	units := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "scratch")})
+	database := d.discover(t, c, terragrunt.DiscoverInput{Target: mustPath(t, "acme-prod/production/api/eu-west-1/database")})
+	runDir := gittest.TempDir(t)
 
-	got, err := c.Outputs(t.Context(), terragrunt.OutputsInput{Root: d.root, Units: []unit.Path{database, service, secret}})
+	got, err := c.Outputs(t.Context(), terragrunt.OutputsInput{
+		Root: d.root, Units: append(units, database...), Dir: runDir,
+	})
 
 	if err != nil {
 		t.Fatalf("Outputs() error = %v", err)
 	}
-	if o := got[database]; len(o) != 1 || o[0].Name != "endpoint" || !strings.Contains(string(o[0].Value), "rds.amazonaws.com") {
-		t.Errorf("Outputs() of %s = %+v, want its endpoint", database, o)
+	read := map[unit.Path]terragrunt.UnitOutputs{}
+	for _, r := range got {
+		read[r.Unit] = r
 	}
-	if o := got[service]; o == nil || len(o) != 0 {
-		t.Errorf("Outputs() of %s = %#v, want none", service, o)
+	for _, name := range []string{"a", "b", "command"} {
+		if r := read[mustPath(t, "scratch/"+name)]; r.Status != terragrunt.StatusExcluded || r.Reason != terragrunt.ReasonExcludeBlock || r.Outputs != nil {
+			t.Errorf("Outputs() of scratch/%s = %+v, want it excluded by its exclude block, with no outputs", name, r)
+		}
 	}
-	if o := got[secret]; len(o) != 2 || !o[0].Sensitive || o[0].Value != nil || string(o[1].Value) != "5432" {
-		t.Errorf("Outputs() of %s = %+v, want the password without its value, and the port", secret, o)
+	if r := read[mustPath(t, "scratch/planned")]; r.Status != terragrunt.StatusSucceeded || len(r.Outputs) != 1 || string(r.Outputs[0].Value) != `"v"` {
+		t.Errorf("Outputs() of scratch/planned = %+v, want its o", r)
+	}
+	if r := read[mustPath(t, "scratch/secret")]; len(r.Outputs) != 2 || !r.Outputs[0].Sensitive || r.Outputs[0].Value != nil || string(r.Outputs[1].Value) != "5432" {
+		t.Errorf("Outputs() of scratch/secret = %+v, want the password without its value, and the port", r)
+	}
+	if r := read[database[0].Path]; len(r.Outputs) != 1 || r.Outputs[0].Name != "endpoint" || !strings.Contains(string(r.Outputs[0].Value), "rds.amazonaws.com") {
+		t.Errorf("Outputs() of %s = %+v, want its endpoint", database[0].Path, r)
+	}
+	if r := read[mustPath(t, "scratch/broken")]; r.Status != terragrunt.StatusFailed || r.Outputs != nil {
+		t.Errorf("Outputs() of scratch/broken = %+v, want it failed, with no outputs", r)
+	}
+	if row := fmt.Sprintf("%+v", got); strings.Contains(row, "hunter2") {
+		t.Errorf("Outputs() = %s, which quotes a sensitive value", row)
 	}
 	rec := c.Runner.(*recording)
-	d.sample(t, "output/database.stdout", rec.output(t, outputArgs(d, database)...).Stdout)
-	d.sample(t, "output/sensitive.stdout", rec.output(t, outputArgs(d, secret)...).Stdout)
-	d.sample(t, "output/none.stdout", rec.output(t, outputArgs(d, service)...).Stdout)
+	d.sample(t, "output/read.log", rec.streamedOutput(), runDir, sampleRun)
+	d.sampleReport(t, "output/read.report.json", runDir, runDir, sampleRun)
+	d.sample(t, "output/units.txt", []byte(unitList(append(units, database...))))
 }
 
-// outputArgs are the command line Outputs reads u's outputs with in d.
-func outputArgs(d demo, u unit.Path) []string {
-	return []string{
-		"run", "--no-filters-file", "--non-interactive", "--no-color", "--log-format", "json",
-		"--working-dir", d.root + "/" + u.String(),
-		"--experiment", "optional-dependency-outputs", "--no-dependency-outputs",
-		"--", "output", "-json",
+// unitList is units' paths, a line each, in their order.
+func unitList(units []terragrunt.Unit) string {
+	var b strings.Builder
+	for _, u := range units {
+		b.WriteString(u.Path.String() + "\n")
 	}
+	return b.String()
 }
 
-// A unit whose config fails is refused in Terragrunt's words, of kind
-// config.
-func TestOutputsRefuseAUnitWhoseConfigFails(t *testing.T) {
+// A run of output Terragrunt fails before any unit runs is an error in
+// Terragrunt's words, as for a unit's config it can't parse.
+func TestOutputsRefuseARunTerragruntFails(t *testing.T) {
 	d := newDemo(t, "fresh")
-	writeScratch(t, d, map[string]string{"u": "terraform {\n  source = \"file:///no/such/module\"\n}\n"})
+	writeScratch(t, d, map[string]string{"u": "terraform {\n"})
+	path := filepath.Join(d.root, "scratch", "u")
 
-	_, err := d.client().Outputs(t.Context(), terragrunt.OutputsInput{Root: d.root, Units: mustPaths(t, "scratch/u")})
+	_, err := d.client().Outputs(t.Context(), terragrunt.OutputsInput{
+		Root: d.root, Units: []terragrunt.Unit{{Path: mustPath(t, "scratch/u")}}, Dir: gittest.TempDir(t),
+	})
 
 	if e, ok := errors.AsType[*terragrunt.Error](err); !ok || e.Said == "" {
-		t.Errorf("Outputs(scratch/u) = %v, want a *terragrunt.Error in Terragrunt's words", err)
+		t.Errorf("Outputs() of %s = %v, want a *terragrunt.Error in Terragrunt's words", path, err)
 	}
 	wantKind(t, err, errkind.KindConfig)
-}
-
-// The units an exclude block leaves out of a command are Terragrunt's to
-// name: transit's leaves it out of everything, a block's actions say which
-// commands it leaves a unit out of, and one whose if doesn't hold leaves
-// out none, though Terragrunt's queue alone would.
-func TestExcludedNamesTheUnitsTerragruntLeavesOut(t *testing.T) {
-	d := newDemo(t, "fresh")
-	writeScratch(t, d, map[string]string{
-		"plan-only": "exclude {\n  if      = true\n  actions = [\"plan\"]\n}\n",
-		"never":     "exclude {\n  if      = false\n  actions = [\"all\"]\n}\n",
-	})
-	c := d.client()
-	units := d.discover(t, c, terragrunt.DiscoverInput{Target: unit.Root()})
-	all := make([]unit.Path, len(units))
-	for i, u := range units {
-		all[i] = u.Path
-	}
-
-	plan, planErr := c.Excluded(t.Context(), terragrunt.ExcludedInput{Root: d.root, Units: all, Command: "plan"})
-	output, outputErr := c.Excluded(t.Context(), terragrunt.ExcludedInput{Root: d.root, Units: all, Command: "output"})
-
-	transit, planOnly := mustPath(t, "acme-shared/shared/network/eu-west-1/transit"), mustPath(t, "scratch/plan-only")
-	if planErr != nil || !slices.Equal(plan, []unit.Path{transit, planOnly}) && !slices.Equal(plan, []unit.Path{planOnly, transit}) {
-		t.Errorf("Excluded(plan) = %v, %v; want %s and %s", plan, planErr, transit, planOnly)
-	}
-	if outputErr != nil || !slices.Equal(output, []unit.Path{transit}) {
-		t.Errorf("Excluded(output) = %v, %v; want %s alone", output, outputErr, transit)
-	}
-	rec := c.Runner.(*recording)
-	d.sample(t, "find/exclude-blocks.json", rec.output(t, blockFind(all, "--exclude")...).Stdout)
-	d.sample(t, "find/queued-plan.json", rec.output(t, blockFind(plan, "--queue-construct-as", "plan")...).Stdout)
-}
-
-// blockFind is the command line of a find of units with flags, as Excluded
-// asks Terragrunt.
-func blockFind(units []unit.Path, flags ...string) []string {
-	args := append([]string{"find", "--no-filters-file", "--non-interactive", "--no-color", "--json"}, flags...)
-	for _, u := range units {
-		args = append(args, "--filter", "./"+u.String())
-	}
-	return args
 }

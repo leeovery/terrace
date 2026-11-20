@@ -1,44 +1,59 @@
 package lists_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
+	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// applied records, in the repo's records under r, an apply of u in tier
-// production, approved and closed done, u applied.
-func applied(t *testing.T, r record.Config, conf *config.Config, u unit.Path) seam.Code {
+// over is a run of verb over u in tier.
+func over(verb config.Verb, tier config.TierName, u unit.Path) seam.RunStarted {
+	return seam.RunStarted{
+		Verb: verb, Target: u, By: seam.ByAgent, Tier: tier,
+		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
+		Units:  []seam.Unit{{Path: u, Name: u.Base()}}, Count: 1,
+	}
+}
+
+// recorded starts, in the repo's records under r, the run ev starts, then
+// appends events to it.
+func recorded(t *testing.T, r record.Config, conf *config.Config, ev seam.RunStarted, events ...seam.Event) *record.Run {
 	t.Helper()
 	s, err := record.Open(r.For(identity, conf))
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, lease, err := s.Start(t.Context(), seam.RunStarted{
-		Verb: config.VerbApply, Target: u, By: seam.ByAgent, Tier: "production",
-		Levels: seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever},
-		Units:  []seam.Unit{{Path: u, Name: u.Base()}}, Count: 1,
-	}, record.Facts{Root: root}, nil)
+	run, lease, err := s.Start(t.Context(), ev, record.Facts{Root: root}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lease.Close() })
-	expires := epoch.Add(time.Hour)
-	for _, ev := range []seam.Event{
-		seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: expires, Needs: seam.NeedClick,
-			Units: []seam.UnitChanges{{Unit: u, Changes: []seam.Change{{Kind: seam.ChangeKindChange, Address: "terraform_data.main"}}}}},
-		seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: expires},
-	} {
+	for _, ev := range events {
 		if _, _, err := run.Append(t.Context(), ev); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return run
+}
+
+// applied records, in the repo's records under r, an apply of u in tier
+// production, approved and closed done, u applied.
+func applied(t *testing.T, r record.Config, conf *config.Config, u unit.Path) seam.Code {
+	t.Helper()
+	expires := epoch.Add(time.Hour)
+	run := recorded(t, r, conf, over(config.VerbApply, "production", u),
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: expires, Needs: seam.NeedClick,
+			Units: []seam.UnitChanges{{Unit: u, Changes: []seam.Change{{Kind: seam.ChangeKindChange, Address: "terraform_data.main"}}}}},
+		seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: expires})
 	if _, err := run.Approve(t.Context(), seam.Question{Round: 1, Seq: 1}, seam.ByYou, seam.ViaTerminal); err != nil {
 		t.Fatal(err)
 	}
@@ -52,41 +67,61 @@ func applied(t *testing.T, r record.Config, conf *config.Config, u unit.Path) se
 	return run.Code()
 }
 
+// excludedBy records, in the repo's records under r, a plan of u whose
+// summary says Terragrunt left it out by its exclude block.
+func excludedBy(t *testing.T, r record.Config, conf *config.Config, u unit.Path) seam.Code {
+	t.Helper()
+	return recorded(t, r, conf, over(config.VerbPlan, config.DefaultTier, u),
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, Needs: seam.NeedNone, Excluded: []seam.UnitExcluded{{Unit: u, Reason: "exclude block"}}},
+		seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1}).Code()
+}
+
 // 3.1.17, 3.4.14, 2.S9: ls lists each unit the survey found, a stack's
-// generated unit among them, with the tier its path takes, whether its
-// exclude block leaves it out of a plan, and what the kept runs say of it.
+// generated unit among them, matched to a tier by its generated path alone,
+// with what the kept runs say of it: its last apply, and Terragrunt's
+// leaving it out, which no new find predicts.
 func TestUnitsListsEachUnitWithItsTierAndHistory(t *testing.T) {
 	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: prod, stagingAPI: staging, stackWorker: staging},
 		prodAPI, stagingAPI, stackWorker, toolsCI)}
-	f := &tg{excluded: []unit.Path{toolsCI}}
 	r := records(t, func() time.Time { return epoch })
 	code := applied(t, r, s.survey.Config, prodAPI)
+	excluding := excludedBy(t, r, s.survey.Config, toolsCI)
 
-	got, err := lister(s, f, nil, r).Units(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
+	got, err := lister(s, &tg{}, nil, r).Units(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
 
 	if err != nil {
 		t.Fatalf("Units() error = %v", err)
 	}
 	want := []struct {
-		path     unit.Path
-		tier     config.TierName
-		excluded bool
+		path unit.Path
+		tier config.TierName
 	}{
-		{prodAPI, "production", false}, {stagingAPI, "staging", false}, {stackWorker, "staging", false}, {toolsCI, config.DefaultTier, true},
+		{prodAPI, "production"}, {stagingAPI, "staging"}, {stackWorker, "queue"}, {toolsCI, config.DefaultTier},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Units() = %+v, want %d units", got, len(want))
 	}
 	for i, w := range want {
-		if got[i].Path != w.path || got[i].Tier != w.tier || got[i].Excluded != w.excluded {
-			t.Errorf("Units()[%d] = %s in %s, excluded %t; want %s in %s, excluded %t",
-				i, got[i].Path, got[i].Tier, got[i].Excluded, w.path, w.tier, w.excluded)
+		if got[i].Path != w.path || got[i].Tier != w.tier {
+			t.Errorf("Units()[%d] = %s in %s; want %s in %s", i, got[i].Path, got[i].Tier, w.path, w.tier)
 		}
 	}
 	if a := got[0].LastApply; a == nil || a.Run != code || a.State != seam.StateDone {
 		t.Errorf("api's last apply = %+v, want %s's, done", a, code)
 	}
-	if ex := f.excludes; len(ex) != 1 || ex[0].Command != "plan" || ex[0].Profile != "" || len(ex[0].Units) != len(want) {
-		t.Errorf("Units() asked for the excluded units with %+v, want a plan's of every unit, under no profile", ex)
+	if x := got[3].Excluded; x == nil || x.Run != excluding || x.Reason != "exclude block" || got[0].Excluded != nil {
+		t.Errorf("tools/ci's exclusion = %+v, api's %+v; want tools/ci's by %s's exclude block, api's none", x, got[0].Excluded, excluding)
+	}
+}
+
+// What a start's first checks refuse, ls refuses, reading no run: a
+// *lists.RefusedError.
+func TestUnitsRefusesWhatTheSurveyRefuses(t *testing.T) {
+	refusal := &terragrunt.NoUnitsError{Target: prodAPI}
+
+	_, err := lister(&surveyor{err: refusal}, &tg{}, nil, records(t, nil)).Units(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
+
+	if _, ok := errors.AsType[*lists.RefusedError](err); !ok || !errors.Is(err, refusal) {
+		t.Errorf("Units() = %v, want the refusal, a *lists.RefusedError", err)
 	}
 }

@@ -1,12 +1,15 @@
 package lists_test
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -22,6 +25,22 @@ func guarded(t *testing.T) *surveyor {
 		prodAPI, stagingAPI, prodDB, sandboxApp, toolsCI)}
 }
 
+// everyday is guarded's cloud: signedIn's, with acme-prod's apply and
+// sandbox profiles signed in to acme-prod, and the environment's own
+// credentials there too; acme-prod's everyday credentials can delete, and
+// acme-staging's can't.
+func everyday() *cloudtest.Fake {
+	c := signedIn()
+	for _, creds := range []cloud.Credentials{
+		cloud.ProfileCredentials("acme-prod-apply"), cloud.ProfileCredentials("acme-prod-sandbox"), cloud.EnvironmentCredentials(),
+	} {
+		c.SetIdentity(cloud.Identity{Credentials: creds, Account: prod.ID})
+	}
+	c.SetWriteAccess(cloud.WriteAccess{Account: prod.ID, CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch})
+	c.SetWriteAccess(cloud.WriteAccess{Account: staging.ID, CanDelete: cloud.CanDeleteNo, CheckedAt: epoch})
+	return c
+}
+
 func accounts(t *testing.T, s *surveyor, c cloud.Cloud) []lists.Account {
 	t.Helper()
 	got, err := lister(s, &tg{}, c, records(t, nil)).Accounts(t.Context(), root)
@@ -31,101 +50,169 @@ func accounts(t *testing.T, s *surveyor, c cloud.Cloud) []lists.Account {
 	return got
 }
 
-// 2.5.6, 3.4.13, 5.7: with the guard set, each account is listed once for
-// each profile its units plan with, in the order its units come, with its
-// login, its delete sign-in and whether that's set up, and the write-access
-// check's answer where a human approves in one of its tiers. A unit with no
-// guard file above it is no account's.
-func TestAccountsListsEachAccountWithItsLoginAndChecks(t *testing.T) {
-	c := signedIn()
-	c.SetIdentity(cloud.Identity{Credentials: cloud.ProfileCredentials("acme-prod-sandbox"), Account: prod.ID})
-	c.SetWriteAccess(cloud.WriteAccess{Account: prod.ID, CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch})
-	c.SetWriteAccess(cloud.WriteAccess{Account: staging.ID, CanDelete: cloud.CanDeleteNo, CheckedAt: epoch})
+var (
+	canDelete = lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch}
+	noGate    = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}
+)
 
-	got := accounts(t, guarded(t), c)
+// 2.5.6, 3.4.13, 5.7: with the guard set, each account is listed once, in
+// the order its units come, with every everyday profile its tiers plan and
+// apply with, the environment's own credentials where a tier names none,
+// each with its login and, where a tier where a human approves names it,
+// the write-access check of it; and its delete sign-ins, and whether each
+// is set up. A unit with no guard file above it is no account's, and
+// credentials that reach another account than the guard expects say so.
+func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
+	got := accounts(t, guarded(t), everyday())
 
 	until := epoch.Add(8 * time.Hour)
 	want := []lists.Account{
 		{
-			Name: "acme-prod", ID: prod.ID, Profile: "acme-prod", Tiers: []config.TierName{"production"},
-			Login:        lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"},
-			DeleteSignin: &lists.DeleteSignin{Profile: "acme-prod-delete", SetUp: true},
-			Write:        lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch},
+			Name: "acme-prod", ID: prod.ID, Tiers: []config.TierName{"production", "sandbox"},
+			Profiles: []lists.Profile{
+				{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan},
+					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"}, Write: canDelete},
+				{Profile: "acme-prod-apply", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true}, Write: canDelete},
+				{Profile: "acme-prod-sandbox", Phases: []config.Phase{config.PhasePlan}, Login: lists.Login{SignedIn: true}, Write: noGate},
+				{Profile: "", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true}, Write: noGate},
+			},
+			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete", SetUp: true}},
 		},
 		{
-			Name: "acme-staging", ID: staging.ID, Profile: "acme-staging", Tiers: []config.TierName{"staging"},
-			Login:        lists.Login{SignedIn: true, Until: until, Command: "aws sso login --profile acme-staging"},
-			DeleteSignin: &lists.DeleteSignin{Profile: "acme-staging-delete"},
-			Write:        lists.Write{CanDelete: cloud.CanDeleteNo, CheckedAt: epoch},
-		},
-		{
-			Name: "acme-prod", ID: prod.ID, Profile: "acme-prod-sandbox", Tiers: []config.TierName{"sandbox"},
-			Login: lists.Login{SignedIn: true},
-			Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}},
+			Name: "acme-staging", ID: staging.ID, Tiers: []config.TierName{"staging"},
+			Profiles: []lists.Profile{
+				{Profile: "acme-staging", Phases: []config.Phase{config.PhasePlan},
+					Login: lists.Login{SignedIn: true, Until: until, Command: "aws sso login --profile acme-staging"},
+					Write: lists.Write{CanDelete: cloud.CanDeleteNo, CheckedAt: epoch}},
+				{Profile: "", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true, Reaches: prod.ID},
+					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: string(prod.ID)}}},
+			},
+			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-staging-delete"}},
 		},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Accounts() =\n%+v\nwant\n%+v", got, want)
 	}
+	if got[0].CanDelete() != cloud.CanDeleteYes || got[1].CanDelete() != cloud.CanDeleteUnknown {
+		t.Errorf("can delete = %q and %q, want yes for acme-prod, unknown for acme-staging", got[0].CanDelete(), got[1].CanDelete())
+	}
 }
 
-// 6.3.4: an account's login costs one question of whose its credentials
-// are; an account where no human approves asks no write-access check.
-func TestAccountsAsksEachLoginOnce(t *testing.T) {
-	c := signedIn()
-	c.SetIdentity(cloud.Identity{Credentials: cloud.ProfileCredentials("acme-prod-sandbox"), Account: prod.ID})
+// 5.7.4, 5.S17: the write-access check is asked with each distinct
+// everyday profile a tier where a human approves names, plan and apply,
+// and never one no such tier names.
+func TestAccountsChecksEachProfileAGatedTierNames(t *testing.T) {
+	c := everyday()
 
 	accounts(t, guarded(t), c)
 
-	if n := c.IdentityCalls(cloud.ProfileCredentials("acme-prod")); n != 1 {
-		t.Errorf("acme-prod's login was asked %d times, want once", n)
-	}
-	if n := c.WriteAccessCalls(prod.ID); n != 1 {
-		t.Errorf("acme-prod's write access was asked %d times, want once, for production alone", n)
+	if n := c.WriteAccessCalls(prod.ID); n != 2 {
+		t.Errorf("acme-prod's write access was asked %d times, want twice, for acme-prod and acme-prod-apply", n)
 	}
 }
 
-// 3.4.13, 6.3.5: a login signed out is a fact of its account's, with the
-// command that signs it in, never a refusal; its write access can't be
-// asked.
-func TestAccountsGivesASignedOutLoginOnItsAccount(t *testing.T) {
-	c := signedIn()
-	c.SignOut(cloud.ProfileCredentials("acme-staging"))
-	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{stagingAPI: staging}, stagingAPI)}
-
-	got := accounts(t, s, c)
-
-	want := lists.Account{
-		Name: "acme-staging", ID: staging.ID, Profile: "acme-staging", Tiers: []config.TierName{"staging"},
-		Login:        lists.Login{Command: "aws sso login --profile acme-staging"},
-		DeleteSignin: &lists.DeleteSignin{Profile: "acme-staging-delete"},
-		Write:        lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}},
+// 6.3.4: each credentials' login costs one question of whose they are,
+// which the write-access check, through Daily, asks no more.
+func TestAccountsAsksEachLoginOnceThroughDaily(t *testing.T) {
+	c := everyday()
+	d, err := cloud.NewDaily(cloud.DailyInput{Cloud: c, Dir: t.TempDir(), Now: func() time.Time { return epoch }})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
-		t.Errorf("Accounts() = %+v, want %+v", got, want)
-	}
-	if n := c.WriteAccessCalls(staging.ID); n != 0 {
-		t.Errorf("a signed-out account's write access was asked %d times, want never", n)
+
+	accounts(t, guarded(t), d)
+
+	for _, creds := range []cloud.Credentials{
+		cloud.ProfileCredentials("acme-prod"), cloud.ProfileCredentials("acme-prod-apply"),
+		cloud.ProfileCredentials("acme-staging"), cloud.EnvironmentCredentials(),
+	} {
+		if n := c.IdentityCalls(creds); n != 1 {
+			t.Errorf("%s's login was asked %d times, want once", creds, n)
+		}
 	}
 }
 
-// 5.7.3: where the check couldn't tell, the account says why.
-func TestAccountsSaysWhyTheWriteAccessCheckCouldntTell(t *testing.T) {
-	c := signedIn()
-	c.SetWriteAccess(cloud.WriteAccess{Account: prod.ID, CanDelete: cloud.CanDeleteUnknown,
-		Unchecked: cloud.Unchecked{Reason: cloud.UncheckedDenied, Detail: "iam:SimulatePrincipalPolicy"}})
+// 3.4.13, 6.3.5: a login signed out is a fact of its profile's, with the
+// command that signs it in, never a refusal, an apply profile's as much as
+// a plan profile's; its write access can't be asked.
+func TestAccountsGivesASignedOutLoginOnItsProfile(t *testing.T) {
+	c := everyday()
+	c.SetProfile(cloud.Profile{Name: "acme-prod-apply", IdentityCenter: &cloud.IdentityCenter{
+		Profile: "acme-prod-apply", StartURL: "https://my-sso-portal.awsapps.com/start", Region: "eu-west-1",
+		AccountID: prod.ID, RoleName: "ApplyAccess",
+	}})
+	c.SignOut(cloud.ProfileCredentials("acme-prod-apply"))
 	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: prod}, prodAPI)}
 
 	got := accounts(t, s, c)
 
-	want := lists.Write{CanDelete: cloud.CanDeleteUnknown, Unchecked: lists.Unchecked{Reason: "denied", Detail: "iam:SimulatePrincipalPolicy"}}
-	if len(got) != 1 || !reflect.DeepEqual(got[0].Write, want) {
-		t.Errorf("Accounts() write access = %+v, want %+v", got, want)
+	want := lists.Profile{Profile: "acme-prod-apply", Phases: []config.Phase{config.PhaseApply},
+		Login: lists.Login{Command: "aws sso login --profile acme-prod-apply"},
+		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}}
+	if len(got) != 1 || len(got[0].Profiles) != 2 || !reflect.DeepEqual(got[0].Profiles[1], want) {
+		t.Errorf("Accounts() = %+v, want acme-prod-apply signed out: %+v", got, want)
+	}
+	if n := c.WriteAccessCalls(prod.ID); n != 1 {
+		t.Errorf("acme-prod's write access was asked %d times, want once, for acme-prod alone", n)
 	}
 }
 
-// 2.5.6: with no guard, accounts lists the profiles the units' tiers plan
-// with, each with the account it reaches; the environment's own
+// failingCheck is a cloud whose write-access check fails with err, ending
+// cancel's context first where it's set.
+type failingCheck struct {
+	*cloudtest.Fake
+	err    error
+	cancel context.CancelFunc
+}
+
+func (f failingCheck) WriteAccess(context.Context, cloud.WriteAccessQuery) (cloud.WriteAccess, error) {
+	if f.cancel != nil {
+		f.cancel()
+	}
+	return cloud.WriteAccess{}, f.err
+}
+
+// 5.7.3, 5.7.5: where the check couldn't tell, or failed, the profile says
+// why, and the list goes on; only the command's own end ends it.
+func TestAccountsSaysWhyTheWriteAccessCheckCouldntTell(t *testing.T) {
+	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: prod}, prodAPI)}
+
+	t.Run("couldn't tell", func(t *testing.T) {
+		c := everyday()
+		c.SetWriteAccess(cloud.WriteAccess{Account: prod.ID, CanDelete: cloud.CanDeleteUnknown,
+			Unchecked: cloud.Unchecked{Reason: cloud.UncheckedDenied, Detail: "iam:SimulatePrincipalPolicy"}})
+
+		got := accounts(t, s, c)
+
+		want := lists.Write{CanDelete: cloud.CanDeleteUnknown, Unchecked: lists.Unchecked{Reason: "denied", Detail: "iam:SimulatePrincipalPolicy"}}
+		if len(got) != 1 || !reflect.DeepEqual(got[0].Profiles[0].Write, want) {
+			t.Errorf("Accounts() write access = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("failed", func(t *testing.T) {
+		got := accounts(t, s, failingCheck{Fake: everyday(), err: errors.New("throttled")})
+
+		want := lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "throttled"}}
+		if len(got) != 1 || !reflect.DeepEqual(got[0].Profiles[0].Write, want) || got[0].CanDelete() != cloud.CanDeleteUnknown {
+			t.Errorf("Accounts() write access = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("its command ended", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		c := failingCheck{Fake: everyday(), err: context.Canceled, cancel: cancel}
+
+		_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(ctx, root)
+
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Accounts() as its command ends = %v, want its context's error", err)
+		}
+	})
+}
+
+// 2.5.6: with no guard, accounts lists the everyday profiles the units'
+// tiers name, each with the account it reaches; the environment's own
 // credentials where a tier names none.
 func TestAccountsWithNoGuardListsTheProfiles(t *testing.T) {
 	const unguarded = `
@@ -141,9 +228,25 @@ tier "production" {
 
 	got := accounts(t, s, c)
 
-	if len(got) != 2 || got[0].Profile != "acme-prod" || got[0].ID != prod.ID || got[0].Name != "" ||
-		got[1].Profile != "" || got[1].ID != staging.ID || got[1].Tiers[0] != config.DefaultTier {
+	if len(got) != 2 || got[0].Name != "" || got[0].ID != prod.ID || len(got[0].Profiles) != 1 || got[0].Profiles[0].Profile != "acme-prod" ||
+		got[1].ID != staging.ID || len(got[1].Profiles) != 1 || got[1].Profiles[0].Profile != "" ||
+		!reflect.DeepEqual(got[1].Tiers, []config.TierName{"production", config.DefaultTier}) {
 		t.Errorf("Accounts() = %+v, want acme-prod in %s, then the environment's credentials in %s", got, prod.ID, staging.ID)
+	}
+}
+
+// A profile made from an account's name that no AWS config could name is
+// refused as a run's is, asking the cloud nothing.
+func TestAccountsRefusesAProfileTheConfigCantMake(t *testing.T) {
+	odd := account.Account{Name: "acme{prod}", Dir: path("acme-prod"), ID: prod.ID}
+	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: odd}, prodAPI)}
+	c := everyday()
+
+	_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(t.Context(), root)
+
+	_, refused := errors.AsType[*lists.RefusedError](err)
+	if _, ok := errors.AsType[*config.ProfilesError](err); !ok || !refused || c.IdentityCalls(cloud.ProfileCredentials("acme{prod}")) != 0 {
+		t.Errorf("Accounts() = %v, want a refused *config.ProfilesError, asking the cloud nothing", err)
 	}
 }
 

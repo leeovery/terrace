@@ -68,6 +68,20 @@ func (c *Config) LongestPlanExpiry() time.Duration {
 	return longest
 }
 
+// TierFor is the tier of u: the first whose match it fits, else the default.
+func (c *Config) TierFor(u unit.Path) Tier {
+	return c.tier(c.tierIndex(u)).clone()
+}
+
+// clone is t with slices and maps of its own.
+func (t Tier) clone() Tier {
+	t.Match = slices.Clone(t.Match)
+	t.PlanArgs = slices.Clone(t.PlanArgs)
+	t.OutputArgs = slices.Clone(t.OutputArgs)
+	t.Profiles = maps.Clone(t.Profiles)
+	return t
+}
+
 // tierIndex is the place of u's tier in file order, the default's coming
 // after every tier.
 func (c *Config) tierIndex(u unit.Path) int {

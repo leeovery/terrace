@@ -10,6 +10,7 @@ import (
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -19,18 +20,33 @@ import (
 
 // outputsJSON is output --json (3.4.15).
 type outputsJSON struct {
-	// Units are the units read, in the order a run takes them.
+	// Units are each unit under the target, in the order its find gave
+	// them, with its read.
 	Units []unitOutputsJSON `json:"units"`
-	// Excluded are the units whose exclude blocks leave them out of output,
-	// which aren't read.
-	Excluded []unit.Path `json:"excluded"`
 }
 
-// unitOutputsJSON is a unit's outputs.
+// unitOutputsJSON is a unit's read.
 type unitOutputsJSON struct {
 	Unit unit.Path `json:"unit"`
-	// Outputs are its outputs by name, {} where it has none.
-	Outputs map[string]outputJSON `json:"outputs"`
+	// Result is how its read ended, in Terragrunt's report's words:
+	// "succeeded", "failed", "excluded" (Terragrunt left it out, as its
+	// exclude block or a dependent's says), or another the report gives.
+	Result terragrunt.Status `json:"result"`
+	// Reason is why, in the report's words, as "exclude block" or "run
+	// error". Optional.
+	Reason terragrunt.Reason `json:"reason,omitzero"`
+	// Cause is Terragrunt's own account of a failure. Optional.
+	Cause string `json:"cause,omitzero"`
+	// Diagnostic are the lines OpenTofu or Terraform wrote to its stderr,
+	// verbatim. Optional.
+	Diagnostic []string `json:"diagnostic,omitzero"`
+	// Outputs are its outputs by name, {} where it has none. Optional:
+	// absent where its read didn't succeed, or printed what terrace can't
+	// read.
+	Outputs map[string]outputJSON `json:"outputs,omitzero"`
+	// Unreadable is true where its read succeeded but printed JSON terrace
+	// can't read. Optional.
+	Unreadable bool `json:"unreadable,omitzero"`
 }
 
 // outputJSON is an output.
@@ -43,7 +59,7 @@ type outputJSON struct {
 
 // unitsJSON is ls --json (3.4.14).
 type unitsJSON struct {
-	// Units are the units under the path, in the order a run takes them.
+	// Units are the units under the path, in the order its find gave them.
 	Units []listedUnitJSON `json:"units"`
 }
 
@@ -52,18 +68,26 @@ type listedUnitJSON struct {
 	Unit unit.Path `json:"unit"`
 	// Tier is the tier its path takes (2.3.5).
 	Tier config.TierName `json:"tier"`
-	// Excluded is true where its exclude block leaves it out of a plan
-	// (2.6.4).
-	Excluded bool `json:"excluded"`
-	// LastApply is the newest kept run's apply of it. Optional: absent
-	// where no kept run applied it; runs are kept 30 days (10.3.3).
+	// Excluded is Terragrunt's leaving it out of the newest kept run over
+	// it: reason, in its report's words, and run, that run's code; null
+	// where that run took it, or no kept run is over it.
+	Excluded *excludedJSON `json:"excluded"`
+	// LastApply is the newest kept run's apply of it, a run that found it
+	// unchanged as it applied among them (4.3.3). Optional: absent where no
+	// kept run applied it; runs are kept 30 days (10.3.3).
 	LastApply *lastApplyJSON `json:"last_apply,omitzero"`
 	// Drift is what its newest plan found changed outside its management,
 	// which an apply would put back (7.3.7). Optional: absent where that
 	// plan found none, or an apply of it since has put it back.
 	Drift *driftJSON `json:"drift,omitzero"`
-	// Runs are the runs under way over it, newest first.
+	// Runs are the runs that hold it against other applies and destroys
+	// (4.2.3), newest first.
 	Runs []holdingJSON `json:"runs"`
+}
+
+type excludedJSON struct {
+	Reason string    `json:"reason"`
+	Run    seam.Code `json:"run"`
 }
 
 // lastApplyJSON is a unit's apply: when, by which run and its verb, and
@@ -83,7 +107,7 @@ type driftJSON struct {
 	At        time.Time `json:"at"`
 }
 
-// holdingJSON is a run under way over a unit.
+// holdingJSON is a run that holds a unit.
 type holdingJSON struct {
 	Code  seam.Code   `json:"code"`
 	Verb  config.Verb `json:"verb"`
@@ -97,9 +121,8 @@ type holdingJSON struct {
 // accountsJSON is accounts --json (3.4.13).
 type accountsJSON struct {
 	// Accounts are the repo's accounts, in the order their units come:
-	// with the account guard set, each folder that holds its file, once for
-	// each profile its units plan with; without it, each profile the units'
-	// tiers plan with (2.5.6).
+	// with the account guard set, each folder that holds its file; without
+	// it, each everyday profile the units' tiers name (2.5.6).
 	Accounts []accountJSON `json:"accounts"`
 }
 
@@ -111,12 +134,30 @@ type accountJSON struct {
 	// its profile reaches. Optional: absent without the guard where it's
 	// signed out.
 	ID account.ID `json:"id,omitzero"`
-	// Profile is the profile its units plan with, its everyday one.
-	// Optional: absent where they use the environment's own credentials
-	// (6.1.3).
-	Profile config.ProfileName `json:"profile,omitzero"`
 	// Tiers are the tiers its units take.
 	Tiers []config.TierName `json:"tiers"`
+	// SignedIn is whether every one of its profiles' credentials works.
+	SignedIn bool `json:"signed_in"`
+	// CanDelete is whether its everyday credentials can delete, so the
+	// agent could delete without the person's sign-in (5.7.2): true where
+	// any of its profiles' can, false where every one checked can't, null
+	// where one couldn't be checked, or no tier of its has a human approve.
+	CanDelete *bool `json:"can_delete"`
+	// Profiles are the everyday profiles its tiers plan and apply with.
+	Profiles []profileJSON `json:"profiles"`
+	// DeleteSignins are the delete sign-ins its tiers name: profile, and
+	// set_up, whether the AWS config sets it up (5.7.1, 6.4.6).
+	DeleteSignins []deleteSigninJSON `json:"delete_sign_ins"`
+}
+
+// profileJSON is an everyday profile, its login and its write-access
+// check.
+type profileJSON struct {
+	// Profile is the profile. Optional: absent for the environment's own
+	// credentials, where a tier names none (6.1.3).
+	Profile config.ProfileName `json:"profile,omitzero"`
+	// Phases are the phases its tiers name it for: "plan", "apply".
+	Phases []config.Phase `json:"phases"`
 	// SignedIn is whether its credentials work.
 	SignedIn bool `json:"signed_in"`
 	// SignedInUntil is when its sign-in ends. Optional: absent where it
@@ -131,20 +172,19 @@ type accountJSON struct {
 	// Login is the command that signs it in (6.3.5). Optional: absent where
 	// no sign-in terrace knows of gives its credentials.
 	Login string `json:"login,omitzero"`
-	// DeleteSignin is its delete sign-in: profile, and set_up, whether the
-	// AWS config sets it up (5.7.1, 6.4.6). Optional: absent where its
-	// tiers name none.
-	DeleteSignin *deleteSigninJSON `json:"delete_signin,omitzero"`
-	// CanDelete is whether its everyday credentials can delete, so the
-	// agent could delete without the person's sign-in (5.7.2): true, false,
-	// or null where terrace couldn't check.
+	// Reaches is the account its credentials reach, where it isn't the one
+	// the account guard expects (2.5.3). Optional.
+	Reaches account.ID `json:"reaches,omitzero"`
+	// CanDelete is whether it can delete: true, false, or null where
+	// terrace couldn't check.
 	CanDelete *bool `json:"can_delete"`
 	// Unchecked is why can_delete is null: reason, one of "no_gate" (no
-	// tier of its has a human approve, so it isn't asked), "signed_out",
-	// "account_mismatch" (detail: the account its credentials reach),
-	// "denied" (AWS refused terrace a question; detail: the action or
-	// code), "missing_context", "no_role", "principal" or "sign_in"; and
-	// detail, what about. Optional.
+	// tier that names it has a human approve, so it isn't asked),
+	// "signed_out", "account_mismatch" (detail: the account its credentials
+	// reach), "out_of_reach" (the check failed; detail: its error), "denied"
+	// (AWS refused terrace a question; detail: the action or code),
+	// "missing_context", "no_role", "principal" or "sign_in"; and detail,
+	// what about. Optional.
 	Unchecked *uncheckedJSON `json:"unchecked,omitzero"`
 	// Deleters are what can delete, where can_delete is true: permission
 	// sets, or a role or user. Optional.
@@ -164,18 +204,20 @@ type uncheckedJSON struct {
 	Detail string                `json:"detail,omitzero"`
 }
 
-// outputs is o as output --json gives it.
-func (shapes) outputs(o lists.Outputs) outputsJSON {
-	j := outputsJSON{Units: make([]unitOutputsJSON, len(o.Units)), Excluded: o.Excluded}
-	if j.Excluded == nil {
-		j.Excluded = []unit.Path{}
-	}
-	for i, u := range o.Units {
-		outs := make(map[string]outputJSON, len(u.Outputs))
-		for _, out := range u.Outputs {
-			outs[out.Name] = outputJSON{Sensitive: out.Sensitive, Value: out.Value}
+// outputs is reads as output --json gives them.
+func (shapes) outputs(reads []terragrunt.UnitOutputs) outputsJSON {
+	j := outputsJSON{Units: make([]unitOutputsJSON, len(reads))}
+	for i, r := range reads {
+		u := unitOutputsJSON{
+			Unit: r.Unit, Result: r.Status, Reason: r.Reason, Cause: r.Cause, Diagnostic: r.Diagnostic, Unreadable: r.Err != nil,
 		}
-		j.Units[i] = unitOutputsJSON{Unit: u.Unit, Outputs: outs}
+		if r.Outputs != nil {
+			u.Outputs = make(map[string]outputJSON, len(r.Outputs))
+			for _, out := range r.Outputs {
+				u.Outputs[out.Name] = outputJSON{Sensitive: out.Sensitive, Value: out.Value}
+			}
+		}
+		j.Units[i] = u
 	}
 	return j
 }
@@ -184,7 +226,10 @@ func (shapes) outputs(o lists.Outputs) outputsJSON {
 func (sh shapes) units(units []lists.Unit) unitsJSON {
 	j := unitsJSON{Units: make([]listedUnitJSON, len(units))}
 	for i, u := range units {
-		l := listedUnitJSON{Unit: u.Path, Tier: u.Tier, Excluded: u.Excluded, Runs: make([]holdingJSON, len(u.Holding))}
+		l := listedUnitJSON{Unit: u.Path, Tier: u.Tier, Runs: make([]holdingJSON, len(u.Holding))}
+		if x := u.Excluded; x != nil {
+			l.Excluded = &excludedJSON{Reason: x.Reason, Run: x.Run}
+		}
 		if a := u.LastApply; a != nil {
 			l.LastApply = &lastApplyJSON{At: sh.at(a.At), Run: a.Run, Verb: a.Verb, State: a.State}
 		}
@@ -208,18 +253,30 @@ func (sh shapes) accounts(accounts []lists.Account) accountsJSON {
 	j := accountsJSON{Accounts: make([]accountJSON, len(accounts))}
 	for i, a := range accounts {
 		l := accountJSON{
-			Name: a.Name, ID: a.ID, Profile: a.Profile, Tiers: a.Tiers,
-			SignedIn: a.Login.SignedIn, SignedInUntil: sh.at(a.Login.Until), SignInRenews: a.Login.Renews,
-			ExpiredAt: sh.at(a.Login.ExpiredAt), Login: a.Login.Command,
-			CanDelete: canDelete(a.Write.CanDelete), Deleters: a.Write.Deleters, CheckedAt: sh.at(a.Write.CheckedAt),
+			Name: a.Name, ID: a.ID, Tiers: a.Tiers, SignedIn: true, CanDelete: canDelete(a.CanDelete()),
+			Profiles: make([]profileJSON, len(a.Profiles)), DeleteSignins: make([]deleteSigninJSON, len(a.DeleteSignins)),
 		}
-		if a.DeleteSignin != nil {
-			l.DeleteSignin = &deleteSigninJSON{Profile: a.DeleteSignin.Profile, SetUp: a.DeleteSignin.SetUp}
+		for k, p := range a.Profiles {
+			l.Profiles[k] = sh.profile(p)
+			l.SignedIn = l.SignedIn && p.Login.SignedIn
 		}
-		if a.Write.Unchecked.Reason != "" {
-			l.Unchecked = &uncheckedJSON{Reason: a.Write.Unchecked.Reason, Detail: a.Write.Unchecked.Detail}
+		for k, d := range a.DeleteSignins {
+			l.DeleteSignins[k] = deleteSigninJSON{Profile: d.Profile, SetUp: d.SetUp}
 		}
 		j.Accounts[i] = l
+	}
+	return j
+}
+
+func (sh shapes) profile(p lists.Profile) profileJSON {
+	j := profileJSON{
+		Profile: p.Profile, Phases: p.Phases,
+		SignedIn: p.Login.SignedIn, SignedInUntil: sh.at(p.Login.Until), SignInRenews: p.Login.Renews,
+		ExpiredAt: sh.at(p.Login.ExpiredAt), Login: p.Login.Command, Reaches: p.Login.Reaches,
+		CanDelete: canDelete(p.Write.CanDelete), Deleters: p.Write.Deleters, CheckedAt: sh.at(p.Write.CheckedAt),
+	}
+	if p.Write.Unchecked.Reason != "" {
+		j.Unchecked = &uncheckedJSON{Reason: p.Write.Unchecked.Reason, Detail: p.Write.Unchecked.Detail}
 	}
 	return j
 }

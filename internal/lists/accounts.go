@@ -11,30 +11,40 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/terragrunt"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Account is an account as accounts lists it (spec 3.4.13): with the
-// account guard set, a folder holding its file (2.5.6), the profile its
-// units plan with and their delete sign-in; without it, a profile the
-// units' tiers plan with. An account whose units' tiers name different
-// profiles is listed once for each.
+// account guard set, a folder holding its file, with every everyday
+// profile its units' tiers name; without it, a profile the tiers name
+// (2.5.6).
 type Account struct {
 	// Name is the account's, empty without the account guard.
 	Name account.Name
 	// ID is the account its guard file names, or without the guard, the
-	// one the profile reaches; empty where it's signed out.
+	// one its profile reaches; empty where that's unknown.
 	ID account.ID
-	// Profile is the profile its units plan with, the everyday one; empty
-	// where they use the environment's own credentials (6.1.3).
-	Profile config.ProfileName
 	// Tiers are the tiers its units take, in the order its units come.
-	Tiers        []config.TierName
-	Login        Login
-	DeleteSignin *DeleteSignin
-	Write        Write
+	Tiers []config.TierName
+	// Profiles are the everyday profiles its tiers plan and apply with,
+	// each once, in the order its units come.
+	Profiles []Profile
+	// DeleteSignins are the delete sign-ins its tiers name, each once.
+	DeleteSignins []DeleteSignin
 }
 
-// Login is whether a profile's credentials work, and until when.
+// Profile is an everyday profile, the empty one the environment's own
+// credentials (6.1.3): the phases it's named for, its login, and the
+// write-access check of it.
+type Profile struct {
+	Profile config.ProfileName
+	Phases  []config.Phase
+	Login   Login
+	Write   Write
+}
+
+// Login is whether a profile's credentials work, until when, and whether
+// they reach the account the guard expects.
 type Login struct {
 	SignedIn bool
 	// Until is when the sign-in ends, zero where that isn't known: for
@@ -50,6 +60,9 @@ type Login struct {
 	// Command is the command that signs the profile in, empty where no
 	// sign-in terrace knows of gives its credentials (6.3.5).
 	Command string
+	// Reaches is the account the credentials reach where it isn't the one
+	// the guard expects (2.5.3); empty where it is, or isn't known.
+	Reaches account.ID
 }
 
 // DeleteSignin is the profile of an account's delete sign-in, and whether
@@ -60,8 +73,8 @@ type DeleteSignin struct {
 	SetUp   bool
 }
 
-// Write is the write-access check's answer for an account (5.7): whether
-// its everyday credentials can delete, or why that wasn't told.
+// Write is the write-access check's answer for an everyday profile (5.7):
+// whether it can delete, or why that wasn't told.
 type Write struct {
 	// CanDelete is the answer; empty where the check wasn't asked.
 	CanDelete cloud.CanDelete
@@ -81,82 +94,163 @@ type Unchecked struct {
 }
 
 // UncheckedReason is why the write-access check couldn't tell: one of
-// cloud.UncheckedReason's, or one of the reasons below, for a check not
-// asked.
+// cloud.UncheckedReason's, or one of the reasons below.
 type UncheckedReason string
 
-// The reasons a check isn't asked.
+// The reasons a check isn't asked, or isn't answered.
 const (
-	// UncheckedNoGate is an account in no tier where a human approves, where
-	// the gate doesn't hold and the check isn't asked (5.7.2).
+	// UncheckedNoGate is a profile no tier where a human approves names,
+	// where the gate doesn't hold and the check isn't asked (5.7.2).
 	UncheckedNoGate UncheckedReason = "no_gate"
 	// UncheckedSignedOut is everyday credentials that don't work.
 	UncheckedSignedOut UncheckedReason = "signed_out"
 	// UncheckedAccountMismatch is everyday credentials that reach another
 	// account; Detail names it.
 	UncheckedAccountMismatch UncheckedReason = "account_mismatch"
+	// UncheckedOutOfReach is a check that failed for any other reason, as
+	// the cloud out of reach; Detail is its error (5.7.5).
+	UncheckedOutOfReach UncheckedReason = "out_of_reach"
 )
 
+// CanDelete is whether a's everyday credentials can delete: yes where any
+// profile's check says so, no where every profile a gated tier names was
+// checked and can't, unknown where one couldn't be told, and empty where
+// no tier where a human approves names one (5.7.2).
+func (a Account) CanDelete() cloud.CanDelete {
+	var got cloud.CanDelete
+	for _, p := range a.Profiles {
+		switch {
+		case p.Write.Unchecked.Reason == UncheckedNoGate:
+		case p.Write.CanDelete == cloud.CanDeleteYes:
+			return cloud.CanDeleteYes
+		case p.Write.CanDelete == cloud.CanDeleteNo && got != cloud.CanDeleteUnknown:
+			got = cloud.CanDeleteNo
+		default:
+			got = cloud.CanDeleteUnknown
+		}
+	}
+	return got
+}
+
 // Accounts lists the repo's accounts, as its units under the root find
-// them, each with its login, asking whose credentials its profile holds
-// once (6.3.4); its delete sign-in, read from the AWS config; and, in a
-// tier where a human approves, whether its everyday credentials can delete
-// (5.7.2, 5.7.4). A login signed out is a fact of its account's, never a
-// refusal; the write-access check informs and never blocks (5.7.5).
+// them, each with the login of every everyday profile its tiers name,
+// asking whose credentials each holds once (6.3.4); its delete sign-ins,
+// read from the AWS config; and with each profile a tier where a human
+// approves names, whether it can delete (5.7.2, 5.7.4). A login signed out
+// or in the wrong account is a fact of its account's, never a refusal; the
+// write-access check informs and never blocks (5.7.5). Profiles the
+// config can't make are refused as a run's are, with a *config.ProfilesError,
+// and a check that refuses the list is a *RefusedError.
 func (l Lister) Accounts(ctx context.Context, cwd string) ([]Account, error) {
 	sv, err := l.Surveyor.Survey(ctx, start.SurveyInput{Cwd: cwd})
 	if _, none := errors.AsType[*terragrunt.NoUnitsError](err); none {
 		return []Account{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, refused(err, nil)
 	}
-	groups := groupsOf(sv)
+	groups, err := groupsOf(sv)
+	if err != nil {
+		return nil, refused(err, sv.Accounts)
+	}
+	a := asking{lister: l, ids: map[cloud.Credentials]login{}}
 	out := make([]Account, len(groups))
 	for i, g := range groups {
-		if out[i], err = l.account(ctx, g); err != nil {
+		if out[i], err = a.account(ctx, g); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-// group is the units of an account that plan with one profile and share a
-// delete sign-in.
+// group is what of the units of an account, or without the guard of a
+// profile, its row lists.
 type group struct {
-	account      account.Account
-	plan, signin config.ProfileName
-	tiers        []config.TierName
-	gated        bool
+	key      rowKey
+	account  account.Account
+	tiers    []config.TierName
+	everyday []everyday
+	deletes  []config.ProfileName
 }
 
-// groupsOf are the survey's units grouped by account and profiles, in the
-// order their units come. With the account guard set, a unit with no guard
-// file above it is no account's (2.5.6).
-func groupsOf(sv start.Survey) []group {
-	guards := sv.Config.Guard() != nil
-	var groups []group
+// rowKey is what a row is of: an account's folder, or without the guard,
+// an everyday profile.
+type rowKey struct {
+	account unit.Path
+	profile config.ProfileName
+}
+
+// everyday is an everyday profile of a group's, the phases its tiers name
+// it for, and whether a tier where a human approves does.
+type everyday struct {
+	profile config.ProfileName
+	phases  []config.Phase
+	gated   bool
+}
+
+// groupsOf are the survey's units' rows, in the order their units come:
+// with the account guard set, one for each account, a unit with no guard
+// file above it no account's (2.5.6); without it, one for each everyday
+// profile the tiers name. Its profiles are made as a run's are, and refused
+// as theirs are.
+func groupsOf(sv start.Survey) ([]group, error) {
+	guarded := sv.Config.Guard() != nil
+	var units []config.Unit
 	for _, u := range sv.Paths() {
 		a, ok := sv.Accounts[u]
-		if guards && !ok {
+		if guarded && !ok {
 			continue
 		}
-		tier := sv.Config.TierFor(u)
-		g := group{
-			account: a,
-			plan:    tier.Profiles[config.PhasePlan].Resolve(a.Name),
-			signin:  tier.Profiles[config.PhaseDeleteSignin].Resolve(a.Name),
-		}
-		i := slices.IndexFunc(groups, func(o group) bool { return o.account == g.account && o.plan == g.plan && o.signin == g.signin })
-		if i < 0 {
-			groups, i = append(groups, g), len(groups)
-		}
-		if !slices.Contains(groups[i].tiers, tier.Name) {
-			groups[i].tiers = append(groups[i].tiers, tier.Name)
-		}
-		groups[i].gated = groups[i].gated || gates(tier)
+		units = append(units, config.Unit{Path: u, Account: a.Name})
 	}
-	return groups
+	profiles, err := sv.Config.UnitProfiles(units)
+	if err != nil {
+		return nil, err
+	}
+	var groups []*group
+	rowOf := func(key rowKey, a account.Account) *group {
+		if i := slices.IndexFunc(groups, func(g *group) bool { return g.key == key }); i >= 0 {
+			return groups[i]
+		}
+		groups = append(groups, &group{key: key, account: a})
+		return groups[len(groups)-1]
+	}
+	for i, u := range units {
+		tier := sv.Config.TierFor(u.Path)
+		for _, phase := range []config.Phase{config.PhasePlan, config.PhaseApply} {
+			a := sv.Accounts[u.Path]
+			key := rowKey{account: a.Dir}
+			if !guarded {
+				key = rowKey{profile: profiles[i][phase]}
+			}
+			rowOf(key, a).add(tier, phase, profiles[i])
+		}
+	}
+	out := make([]group, len(groups))
+	for i, g := range groups {
+		out[i] = *g
+	}
+	return out, nil
+}
+
+// add adds to g tier's naming of profiles[phase] for phase, and its delete
+// sign-in.
+func (g *group) add(tier config.Tier, phase config.Phase, profiles map[config.Phase]config.ProfileName) {
+	if !slices.Contains(g.tiers, tier.Name) {
+		g.tiers = append(g.tiers, tier.Name)
+	}
+	if s, ok := profiles[config.PhaseDeleteSignin]; ok && !slices.Contains(g.deletes, s) {
+		g.deletes = append(g.deletes, s)
+	}
+	profile := profiles[phase]
+	i := slices.IndexFunc(g.everyday, func(e everyday) bool { return e.profile == profile })
+	if i < 0 {
+		g.everyday, i = append(g.everyday, everyday{profile: profile}), len(g.everyday)
+	}
+	if !slices.Contains(g.everyday[i].phases, phase) {
+		g.everyday[i].phases = append(g.everyday[i].phases, phase)
+	}
+	g.everyday[i].gated = g.everyday[i].gated || gates(tier)
 }
 
 // gates reports whether a human approves anything in tier, where the gate
@@ -165,91 +259,124 @@ func gates(tier config.Tier) bool {
 	return tier.Apply == config.LevelHuman || tier.Destroy == config.LevelHuman
 }
 
+// asking asks the cloud of each group, each credentials' login once.
+type asking struct {
+	lister Lister
+	ids    map[cloud.Credentials]login
+}
+
+// login is what asking whose credentials they are found.
+type login struct {
+	login Login
+	id    *cloud.Identity
+}
+
 // account is g's account, asked of the cloud.
-func (l Lister) account(ctx context.Context, g group) (Account, error) {
-	a := Account{Name: g.account.Name, ID: g.account.ID, Profile: g.plan, Tiers: g.tiers}
-	login, id, err := l.login(ctx, g.plan)
+func (a asking) account(ctx context.Context, g group) (Account, error) {
+	out := Account{Name: g.account.Name, ID: g.account.ID, Tiers: g.tiers}
+	for _, e := range g.everyday {
+		l, err := a.login(ctx, e.profile)
+		if err != nil {
+			return Account{}, err
+		}
+		if out.ID == "" && l.id != nil {
+			out.ID = l.id.Account
+		}
+		p := Profile{Profile: e.profile, Phases: e.phases, Login: l.login}
+		p.Login.Reaches = reaches(l.id, g.account.ID)
+		if p.Write, err = a.write(ctx, e, out.ID, p.Login, l.id); err != nil {
+			return Account{}, err
+		}
+		out.Profiles = append(out.Profiles, p)
+	}
+	for _, s := range g.deletes {
+		d, err := a.deleteSignin(ctx, s)
+		if err != nil {
+			return Account{}, err
+		}
+		out.DeleteSignins = append(out.DeleteSignins, d)
+	}
+	return out, nil
+}
+
+// reaches is the account id, credentials that work, reach where the guard
+// expects another, expected (2.5.3): empty where it's that, or there's no
+// guard or id.
+func reaches(id *cloud.Identity, expected account.ID) account.ID {
+	if id == nil || expected == "" {
+		return ""
+	}
+	if mismatch, ok := errors.AsType[*cloud.AccountMismatchError](id.CheckAccount(unit.Path{}, expected)); ok {
+		return mismatch.Found
+	}
+	return ""
+}
+
+// login is whether profile's credentials work, and whose they are, asked
+// once for each credentials.
+func (a asking) login(ctx context.Context, profile config.ProfileName) (login, error) {
+	creds := cloud.CredentialsFor(profile)
+	if l, ok := a.ids[creds]; ok {
+		return l, nil
+	}
+	l, err := a.ask(ctx, profile, creds)
 	if err != nil {
-		return Account{}, err
+		return login{}, err
 	}
-	a.Login = login
-	if a.ID == "" && login.SignedIn {
-		a.ID = id.Account
-	}
-	if a.DeleteSignin, err = l.deleteSignin(ctx, g.signin); err != nil {
-		return Account{}, err
-	}
-	if a.Write, err = l.write(ctx, g, a); err != nil {
-		return Account{}, err
-	}
-	return a, nil
+	a.ids[creds] = l
+	return l, nil
 }
 
-// credentialsFor are profile's credentials, or the environment's own where
-// it's empty (6.1.3).
-func credentialsFor(profile config.ProfileName) cloud.Credentials {
-	if profile == "" {
-		return cloud.EnvironmentCredentials()
-	}
-	return cloud.ProfileCredentials(profile)
-}
-
-// login is whether profile's credentials work, and whose they are.
-func (l Lister) login(ctx context.Context, profile config.ProfileName) (Login, cloud.Identity, error) {
-	id, err := l.Cloud.Identity(ctx, credentialsFor(profile))
+func (a asking) ask(ctx context.Context, profile config.ProfileName, creds cloud.Credentials) (login, error) {
+	id, err := a.lister.Cloud.Identity(ctx, creds)
 	if out, ok := errors.AsType[*cloud.SignedOutError](err); ok {
-		return Login{Command: out.Login, ExpiredAt: out.ExpiredAt}, cloud.Identity{}, nil
+		return login{login: Login{Command: out.Login, ExpiredAt: out.ExpiredAt}}, nil
 	}
 	if err != nil {
-		return Login{}, cloud.Identity{}, err
+		return login{}, err
 	}
-	login := Login{SignedIn: true, Until: id.SignedInUntil}
+	l := login{login: Login{SignedIn: true, Until: id.SignedInUntil}, id: &id}
 	if profile == "" {
-		return login, id, nil
+		return l, nil
 	}
-	p, _, err := l.Cloud.Profile(ctx, profile)
+	p, _, err := a.lister.Cloud.Profile(ctx, profile)
 	if err != nil {
-		return Login{}, cloud.Identity{}, err
+		return login{}, err
 	}
-	login.Command = p.LoginCommand()
+	l.login.Command = p.LoginCommand()
 	if p.IdentityCenter != nil && p.IdentityCenter.Session != "" {
-		login.Renews, login.Until = true, time.Time{}
+		l.login.Renews, l.login.Until = true, time.Time{}
 	}
-	return login, id, nil
+	return l, nil
 }
 
-// deleteSignin is the delete sign-in profile names, nil where it names
-// none: set up where the AWS config gives it an Identity Center setup that
-// names all a sign-in needs (6.4.6).
-func (l Lister) deleteSignin(ctx context.Context, profile config.ProfileName) (*DeleteSignin, error) {
-	if profile == "" {
-		return nil, nil
-	}
-	p, ok, err := l.Cloud.Profile(ctx, profile)
+// deleteSignin is the delete sign-in profile names: set up where the AWS
+// config gives it an Identity Center setup that names all a sign-in needs
+// (6.4.6).
+func (a asking) deleteSignin(ctx context.Context, profile config.ProfileName) (DeleteSignin, error) {
+	p, ok, err := a.lister.Cloud.Profile(ctx, profile)
 	if err != nil {
-		return nil, err
+		return DeleteSignin{}, err
 	}
-	return &DeleteSignin{Profile: profile, SetUp: ok && p.IdentityCenter != nil && p.IdentityCenter.Complete()}, nil
+	return DeleteSignin{Profile: profile, SetUp: ok && p.IdentityCenter != nil && p.IdentityCenter.Complete()}, nil
 }
 
-// write is the write-access check of a, g's account, asked where a human
-// approves in one of its tiers and its everyday credentials work.
-func (l Lister) write(ctx context.Context, g group, a Account) (Write, error) {
+// write is the write-access check of e in the account with id, asked where
+// a tier where a human approves names it and its login, l, works there,
+// whose identity, where it's known, the check takes. Any error but ctx's
+// is the check's fact (5.7.5).
+func (a asking) write(ctx context.Context, e everyday, id account.ID, l Login, known *cloud.Identity) (Write, error) {
 	switch {
-	case !g.gated:
+	case !e.gated:
 		return Write{Unchecked: Unchecked{Reason: UncheckedNoGate}}, nil
-	case !a.Login.SignedIn:
+	case !l.SignedIn:
 		return Write{Unchecked: Unchecked{Reason: UncheckedSignedOut}}, nil
+	case l.Reaches != "":
+		return Write{Unchecked: Unchecked{Reason: UncheckedAccountMismatch, Detail: string(l.Reaches)}}, nil
 	}
-	answer, err := l.Cloud.WriteAccess(ctx, cloud.WriteAccessQuery{Account: a.ID, Credentials: credentialsFor(g.plan)})
-	if _, ok := errors.AsType[*cloud.SignedOutError](err); ok {
-		return Write{Unchecked: Unchecked{Reason: UncheckedSignedOut}}, nil
-	}
-	if mismatch, ok := errors.AsType[*cloud.AccountMismatchError](err); ok {
-		return Write{Unchecked: Unchecked{Reason: UncheckedAccountMismatch, Detail: string(mismatch.Found)}}, nil
-	}
+	answer, err := a.lister.Cloud.WriteAccess(ctx, cloud.WriteAccessQuery{Account: id, Credentials: cloud.CredentialsFor(e.profile), Identity: known})
 	if err != nil {
-		return Write{}, err
+		return unanswered(ctx, err)
 	}
 	return Write{
 		CanDelete: answer.CanDelete,
@@ -257,4 +384,19 @@ func (l Lister) write(ctx context.Context, g group, a Account) (Write, error) {
 		Deleters:  answer.Deleters,
 		CheckedAt: answer.CheckedAt,
 	}, nil
+}
+
+// unanswered is the check that failed for err: an error of ctx's own, where
+// it ended, and else why it wasn't answered.
+func unanswered(ctx context.Context, err error) (Write, error) {
+	if ctx.Err() != nil {
+		return Write{}, err
+	}
+	if _, ok := errors.AsType[*cloud.SignedOutError](err); ok {
+		return Write{Unchecked: Unchecked{Reason: UncheckedSignedOut}}, nil
+	}
+	if mismatch, ok := errors.AsType[*cloud.AccountMismatchError](err); ok {
+		return Write{Unchecked: Unchecked{Reason: UncheckedAccountMismatch, Detail: string(mismatch.Found)}}, nil
+	}
+	return Write{Unchecked: Unchecked{Reason: UncheckedOutOfReach, Detail: err.Error()}}, nil
 }

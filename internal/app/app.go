@@ -71,10 +71,10 @@ func (a App) Launch(ctx context.Context, in start.Input) (record.RunState, error
 }
 
 // Outputs reads each output of the units under in's folder (spec 3.1.7).
-func (a App) Outputs(ctx context.Context, in start.SurveyInput) (lists.Outputs, error) {
+func (a App) Outputs(ctx context.Context, in start.SurveyInput) ([]terragrunt.UnitOutputs, error) {
 	l, err := a.lister()
 	if err != nil {
-		return lists.Outputs{}, err
+		return nil, err
 	}
 	return l.Outputs(ctx, in)
 }
