@@ -14,9 +14,12 @@ import (
 // the estate without starting a run give it: output, ls and accounts.
 type SurveyInput struct {
 	Cwd string
-	// Target is the folder, a path read from Cwd as a run's target is; empty,
-	// the repo's root.
+	// Target is the folder, a path read from Cwd as a run's target is.
+	// Empty, it's ErrNoTarget, but where Whole is set.
 	Target string
+	// Whole reads the whole repo, from its root, as accounts does, and is
+	// for a survey alone: Target is unread.
+	Whole bool
 }
 
 func (in SurveyInput) input(verb config.Verb) Input {
@@ -46,7 +49,9 @@ func (s Survey) Paths() []unit.Path { return paths(s.Units) }
 // accounts. It evaluates none of the estate's config, and asks the cloud
 // nothing.
 func (s Starter) Survey(ctx context.Context, in SurveyInput) (Survey, error) {
-	sv, err := s.survey(ctx, in.input(""))
+	i := in.input("")
+	i.whole = in.Whole
+	sv, err := s.survey(ctx, i)
 	if err != nil {
 		return Survey{}, err
 	}

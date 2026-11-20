@@ -75,6 +75,36 @@
           "set_up": false
         }
       ]
+    },
+    {
+      "name": "acme-staging",
+      "id": "444455556666",
+      "tiers": [
+        "staging"
+      ],
+      "signed_in": false,
+      "can_delete": null,
+      "profiles": [
+        {
+          "profile": "acme-staging",
+          "phases": [
+            "plan",
+            "apply"
+          ],
+          "signed_in": false,
+          "sign_in_renews": false,
+          "login_unchecked": {
+            "reason": "out_of_reach",
+            "detail": "profile acme-staging: the cloud is out of reach"
+          },
+          "can_delete": null,
+          "unchecked": {
+            "reason": "out_of_reach",
+            "detail": "profile acme-staging: the cloud is out of reach"
+          }
+        }
+      ],
+      "delete_sign_ins": []
     }
   ]
 }

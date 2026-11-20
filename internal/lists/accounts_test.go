@@ -3,6 +3,7 @@ package lists_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -60,10 +61,12 @@ var (
 // apply with, the environment's own credentials where a tier names none,
 // each with its login and, where a tier where a human approves names it,
 // the write-access check of it; and its delete sign-ins, and whether each
-// is set up. A unit with no guard file above it is no account's, and
-// credentials that reach another account than the guard expects say so.
+// is set up, the whole repo surveyed. A unit with no guard file above it is
+// no account's, and credentials that reach another account than the guard
+// expects say so.
 func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
-	got := accounts(t, guarded(t), everyday())
+	s := guarded(t)
+	got := accounts(t, s, everyday())
 
 	until := epoch.Add(8 * time.Hour)
 	want := []lists.Account{
@@ -92,6 +95,9 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Accounts() =\n%+v\nwant\n%+v", got, want)
+	}
+	if len(s.asked) != 1 || !s.asked[0].Whole || s.asked[0].Cwd != root {
+		t.Errorf("Accounts() surveyed %+v, want the whole repo, from %s", s.asked, root)
 	}
 	if got[0].CanDelete() != cloud.CanDeleteYes || got[1].CanDelete() != cloud.CanDeleteUnknown {
 		t.Errorf("can delete = %q and %q, want yes for acme-prod, unknown for acme-staging", got[0].CanDelete(), got[1].CanDelete())
@@ -211,6 +217,63 @@ func TestAccountsSaysWhyTheWriteAccessCheckCouldntTell(t *testing.T) {
 	})
 }
 
+// failingLogin is a cloud whose question of whose credentials they are
+// fails with err, ending cancel's context first where it's set.
+type failingLogin struct {
+	*cloudtest.Fake
+	err    error
+	cancel context.CancelFunc
+}
+
+func (f failingLogin) Identity(context.Context, cloud.Credentials) (cloud.Identity, error) {
+	if f.cancel != nil {
+		f.cancel()
+	}
+	return cloud.Identity{}, f.err
+}
+
+// 5.7.5, 3.4.13: a login that couldn't be told, as with the cloud out of
+// reach, is a fact of its profile's, unchecked with its error, as is its
+// write-access check, and the list goes on; only an AWS config that can't
+// be read and the command's own end end it.
+func TestAccountsSaysWhyALoginCouldntBeTold(t *testing.T) {
+	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: prod}, prodAPI)}
+
+	t.Run("out of reach", func(t *testing.T) {
+		c := everyday()
+		c.OutOfReach(cloud.ProfileCredentials("acme-prod"))
+
+		got := accounts(t, s, c)
+
+		unchecked := lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-prod: the cloud is out of reach"}
+		if len(got) != 1 || len(got[0].Profiles) == 0 || got[0].Profiles[0].Login != (lists.Login{Unchecked: unchecked}) ||
+			!reflect.DeepEqual(got[0].Profiles[0].Write, lists.Write{Unchecked: unchecked}) {
+			t.Errorf("Accounts() = %+v, want acme-prod's login and write access unchecked, %+v", got, unchecked)
+		}
+	})
+
+	t.Run("an AWS config that can't be read", func(t *testing.T) {
+		bad := fmt.Errorf("profile acme-prod: %w", cloud.ErrBadProfile)
+
+		_, err := lister(s, &tg{}, failingLogin{Fake: everyday(), err: bad}, records(t, nil)).Accounts(t.Context(), root)
+
+		if !errors.Is(err, cloud.ErrBadProfile) {
+			t.Errorf("Accounts() with an AWS config that can't be read = %v, want its error", err)
+		}
+	})
+
+	t.Run("its command ended", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		c := failingLogin{Fake: everyday(), err: context.Canceled, cancel: cancel}
+
+		_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(ctx, root)
+
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Accounts() as its command ends = %v, want its context's error", err)
+		}
+	})
+}
+
 // 2.5.6: with no guard, accounts lists the everyday profiles the units'
 // tiers name, each with the account it reaches; the environment's own
 // credentials where a tier names none.
@@ -258,5 +321,46 @@ func TestAccountsOfNoUnitsIsNone(t *testing.T) {
 
 	if got == nil || len(got) != 0 {
 		t.Errorf("Accounts() = %#v, want none", got)
+	}
+}
+
+// 5.7.2: an account's everyday credentials can delete where any profile's
+// check says so; can't where every profile a gated tier names was checked
+// and can't; are unknown where one couldn't be told, as for one signed out;
+// and are never asked where no tier where a human approves names one.
+func TestAnAccountCanDeleteAsItsProfilesSay(t *testing.T) {
+	var (
+		yes     = lists.Write{CanDelete: cloud.CanDeleteYes}
+		no      = lists.Write{CanDelete: cloud.CanDeleteNo}
+		unknown = lists.Write{CanDelete: cloud.CanDeleteUnknown, Unchecked: lists.Unchecked{Reason: "denied"}}
+		out     = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}
+		ungated = noGate
+	)
+	tests := []struct {
+		name   string
+		writes []lists.Write
+		want   cloud.CanDelete
+	}{
+		{"no profile", nil, ""},
+		{"none gated", []lists.Write{ungated, ungated}, ""},
+		{"one that can", []lists.Write{yes}, cloud.CanDeleteYes},
+		{"one that can beside one unknown", []lists.Write{unknown, yes}, cloud.CanDeleteYes},
+		{"one that can beside one that can't", []lists.Write{no, yes}, cloud.CanDeleteYes},
+		{"every one gated can't", []lists.Write{no, ungated, no}, cloud.CanDeleteNo},
+		{"one that can't, then one unknown", []lists.Write{no, unknown}, cloud.CanDeleteUnknown},
+		{"one unknown, then one that can't", []lists.Write{unknown, no}, cloud.CanDeleteUnknown},
+		{"one signed out beside one that can't", []lists.Write{no, out}, cloud.CanDeleteUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var a lists.Account
+			for _, w := range tt.writes {
+				a.Profiles = append(a.Profiles, lists.Profile{Write: w})
+			}
+
+			if got := a.CanDelete(); got != tt.want {
+				t.Errorf("CanDelete() of %+v = %q, want %q", tt.writes, got, tt.want)
+			}
+		})
 	}
 }

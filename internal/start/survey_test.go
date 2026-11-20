@@ -39,11 +39,11 @@ func TestSurveyFindsTheUnitsAsAStartDoes(t *testing.T) {
 	}
 }
 
-// A survey with no folder surveys the repo's root, wherever it runs from.
-func TestSurveyWithNoFolderSurveysTheRoot(t *testing.T) {
+// A survey of the whole repo surveys its root, wherever it runs from.
+func TestSurveyOfTheWholeRepoSurveysTheRoot(t *testing.T) {
 	w := newWorld(t, estate)
 
-	_, err := w.starter().Survey(t.Context(), start.SurveyInput{Cwd: filepath.Join(w.root, "acme-prod")})
+	_, err := w.starter().Survey(t.Context(), start.SurveyInput{Cwd: filepath.Join(w.root, "acme-prod"), Whole: true})
 
 	if d := w.tg.Discovered(); err != nil || len(d) != 1 || !d[0].Target.IsRoot() {
 		t.Errorf("Survey() = %v, discovering %+v; want the root", err, d)
@@ -177,5 +177,53 @@ func TestReadOfAUnitWithNoAccountChecksNoAccount(t *testing.T) {
 
 	if err != nil {
 		t.Errorf("Read() of %s = %v, want no account check", toolsCI, err)
+	}
+}
+
+// An empty target is a usage error, before anything is checked, for a run
+// of any verb, a read and a survey alike: the root is named by a path, as
+// any folder is, never by nothing.
+func TestAnEmptyTargetIsAUsageError(t *testing.T) {
+	tests := []struct {
+		name string
+		ask  func(*testing.T, *world, string) error
+	}{
+		{"a plan", startOf(config.VerbPlan)},
+		{"an apply", startOf(config.VerbApply)},
+		{"a destroy", startOf(config.VerbDestroy)},
+		{"a read", func(t *testing.T, w *world, cwd string) error {
+			t.Helper()
+			_, err := w.starter().Read(t.Context(), start.SurveyInput{Cwd: cwd})
+			return err
+		}},
+		{"a survey", func(t *testing.T, w *world, cwd string) error {
+			t.Helper()
+			_, err := w.starter().Survey(t.Context(), start.SurveyInput{Cwd: cwd})
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, estate)
+			w.discover(prodAPI)
+
+			err := tt.ask(t, w, filepath.Join(w.root, "acme-prod"))
+
+			if kind, _ := errkind.Of(err); !errors.Is(err, start.ErrNoTarget) || kind != errkind.KindUsage {
+				t.Errorf("error = %v, kind %q; want ErrNoTarget, of kind usage", err, kind)
+			}
+			if calls := w.tg.Calls(); len(calls) != 0 || w.logins() != 0 || len(w.runs(t)) != 0 {
+				t.Errorf("called %v, asked %d logins and recorded %d runs; want nothing", calls, w.logins(), len(w.runs(t)))
+			}
+		})
+	}
+}
+
+// startOf starts a run of verb with an empty target from cwd.
+func startOf(verb config.Verb) func(*testing.T, *world, string) error {
+	return func(t *testing.T, w *world, cwd string) error {
+		t.Helper()
+		_, err := w.startIn(t, cwd, verb, "")
+		return err
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/lists"
@@ -231,14 +232,15 @@ func profileName(p config.ProfileName) string {
 }
 
 // profileWords are p's login and write-access check, named by the profile
-// and the phases it's for.
+// and the phases it's for: the check unworded where the login couldn't be
+// told, which says why.
 func (sh shapes) profileWords(p lists.Profile) string {
 	phases := make([]string, len(p.Phases))
 	for i, ph := range p.Phases {
 		phases[i] = string(ph)
 	}
 	words := fmt.Sprintf("%s (%s) %s", profileName(p.Profile), strings.Join(phases, ", "), sh.loginWords(p.Login))
-	if w := writeWords(p.Write); w != "" {
+	if w := writeWords(p.Write); w != "" && p.Login.Unchecked.Reason == "" {
 		words += "; " + w
 	}
 	return words
@@ -246,6 +248,8 @@ func (sh shapes) profileWords(p lists.Profile) string {
 
 func (sh shapes) loginWords(l lists.Login) string {
 	switch {
+	case l.Unchecked.Reason != "":
+		return uncheckedWords("can't check the login", l.Unchecked)
 	case l.SignedIn && l.Reaches != "":
 		return "signed in to account " + string(l.Reaches) + ", not this one"
 	case l.SignedIn && !l.Until.IsZero():
@@ -276,9 +280,14 @@ func writeWords(w lists.Write) string {
 	case slices.Contains([]lists.UncheckedReason{lists.UncheckedNoGate, lists.UncheckedSignedOut, lists.UncheckedAccountMismatch}, w.Unchecked.Reason):
 		return ""
 	}
-	words := "can't check whether they can delete: " + string(w.Unchecked.Reason)
-	if w.Unchecked.Detail != "" {
-		words += " (" + w.Unchecked.Detail + ")"
+	return uncheckedWords("can't check whether they can delete", w.Unchecked)
+}
+
+// uncheckedWords are what couldn't be checked, lead, and why, u.
+func uncheckedWords(lead string, u lists.Unchecked) string {
+	words := lead + ": " + string(u.Reason)
+	if u.Detail != "" {
+		words += " (" + u.Detail + ")"
 	}
 	return words
 }
@@ -303,18 +312,24 @@ func listProfiles(err error) (string, bool) {
 
 // readApart are the reads that read each account's units of a read
 // refused, r, for profiles that differ on their own: one of each account's
-// folder, or of the shared folder of the units with no account.
+// folder, but where the account's own units need more than one profile, as
+// they do the shared folder of each need's units, as apart's do, and the
+// shared folder of the units with no account.
 func readApart(e *config.ProfilesError, r *lists.RefusedError, repo runs.Repo) []stepJSON {
-	folders := map[string]unit.Path{}
+	folders := map[account.Name]unit.Path{}
 	for _, a := range r.Accounts {
-		folders[string(a.Name)] = a.Dir
+		folders[a.Name] = a.Dir
 	}
 	var out []stepJSON
 	seen := map[unit.Path]bool{}
 	for _, c := range e.Conflicts {
+		needs := map[account.Name]int{}
 		for _, n := range c.Needs {
-			target, ok := folders[string(n.Account)]
-			if !ok || n.Account == "" {
+			needs[n.Account]++
+		}
+		for _, n := range c.Needs {
+			target, ok := folders[n.Account]
+			if !ok || n.Account == "" || needs[n.Account] > 1 {
 				target = unit.Shared(n.Units)
 			}
 			if seen[target] {

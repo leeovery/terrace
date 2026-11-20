@@ -48,7 +48,7 @@ func TestOutputsReadEveryUnitInOneRun(t *testing.T) {
 	runDir := gittest.TempDir(t)
 
 	got, err := c.Outputs(t.Context(), terragrunt.OutputsInput{
-		Root: d.root, Units: append(units, database...), Dir: runDir,
+		Root: d.root, Units: append(units, database...), Dir: runDir, LogFile: logFile(t),
 	})
 
 	if err != nil {
@@ -84,6 +84,43 @@ func TestOutputsReadEveryUnitInOneRun(t *testing.T) {
 	d.sample(t, "output/units.txt", []byte(unitList(append(units, database...))))
 }
 
+// sized is a module whose output o is a string of rows times columns of
+// sixteen bytes, and whose output secret is sensitive.
+func sized(rows, columns int) string {
+	return fmt.Sprintf("resource \"terraform_data\" \"x\" {\n  input = \"x\"\n}\n\n"+
+		"output \"o\" {\n  value = join(\"\", [for i in range(%d) : join(\"\", [for j in range(%d) : \"0123456789abcdef\"])])\n}\n\n"+
+		"output \"secret\" {\n  value     = \"hunter2\"\n  sensitive = true\n}\n", rows, columns)
+}
+
+// A unit's outputs are read whole whatever their size, though Terragrunt
+// logs a tool's output in messages of at most 32 KiB: one over 32 KiB, one
+// over a megabyte, each read beside units whose hooks print to stdout and
+// stderr as they run, which the log keeps apart (spec 3.4.15).
+func TestOutputsReadOutputsOfAnySize(t *testing.T) {
+	d := newDemo(t, "applied")
+	c := d.client()
+	hook := "terraform {\n  before_hook \"pre\" {\n    commands = [\"output\"]\n" +
+		"    execute  = [\"sh\", \"-c\", \"for i in 1 2 3 4 5 6 7 8; do echo hook-$i; echo hook-$i >&2; done\"]\n  }\n}\n"
+	hcl := map[string]string{"kib": "", "mib": "", "hooked-a": hook, "hooked-b": hook}
+	modules := map[string]string{"kib": sized(100, 25), "mib": sized(1000, 70), "hooked-a": sized(200, 25), "hooked-b": sized(200, 25)}
+	units := applyScratch(t, d, c, hcl, modules)
+
+	got, err := c.Outputs(t.Context(), terragrunt.OutputsInput{
+		Root: d.root, Units: units, Dir: gittest.TempDir(t), LogFile: logFile(t),
+	})
+
+	if err != nil {
+		t.Fatalf("Outputs() error = %v", err)
+	}
+	want := map[string]int{"kib": 100 * 25, "mib": 1000 * 70, "hooked-a": 200 * 25, "hooked-b": 200 * 25}
+	for _, r := range got {
+		name := strings.TrimPrefix(r.Unit.String(), "scratch/")
+		if r.Err != nil || len(r.Outputs) != 2 || string(r.Outputs[0].Value) != `"`+strings.Repeat("0123456789abcdef", want[name])+`"` {
+			t.Errorf("Outputs() of %s = %d outputs, %v; want o whole, of %d bytes", r.Unit, len(r.Outputs), r.Err, 16*want[name])
+		}
+	}
+}
+
 // unitList is units' paths, a line each, in their order.
 func unitList(units []terragrunt.Unit) string {
 	var b strings.Builder
@@ -101,7 +138,7 @@ func TestOutputsRefuseARunTerragruntFails(t *testing.T) {
 	path := filepath.Join(d.root, "scratch", "u")
 
 	_, err := d.client().Outputs(t.Context(), terragrunt.OutputsInput{
-		Root: d.root, Units: []terragrunt.Unit{{Path: mustPath(t, "scratch/u")}}, Dir: gittest.TempDir(t),
+		Root: d.root, Units: []terragrunt.Unit{{Path: mustPath(t, "scratch/u")}}, Dir: gittest.TempDir(t), LogFile: logFile(t),
 	})
 
 	if e, ok := errors.AsType[*terragrunt.Error](err); !ok || e.Said == "" {

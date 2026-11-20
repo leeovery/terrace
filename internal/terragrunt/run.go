@@ -41,11 +41,12 @@ type RunInput struct {
 	// on, and must not block: what follows in the log waits on it.
 	Events func(Event)
 	// LogFile is the run's raw log, a regular file open to append, as a
-	// run's record opens it (spec 10.2.4). A plan and an apply need it:
-	// Terragrunt writes its output there, which is read as the file
-	// grows, so the log holds its bytes as written. The checks before a
-	// run, which change nothing, read Terragrunt through a pipe, and write
-	// nothing here.
+	// run's record opens it (spec 10.2.4). A plan, an apply and a read of
+	// outputs need it: Terragrunt writes its output there, which is read
+	// as the file grows, so the log holds its bytes as written, each
+	// write whole, where a pipe splices writes above PIPE_BUF. The checks
+	// before a run, which print no output of a unit's, read Terragrunt
+	// through a pipe, and write nothing here.
 	LogFile *os.File
 	// OnStart, where it's set, gets Terragrunt's process ids as soon as it
 	// starts, before it runs a unit: the group to end should terrace die
@@ -113,6 +114,9 @@ type Outcome struct {
 	// whole, in its words, whatever the run's error: its failure of the
 	// run, which may say why a unit failed where nothing else does.
 	Said string
+	// stdout is, in a secret run, each unit's stdout of the run's command
+	// in its last attempt, as the tool wrote it.
+	stdout map[unit.Path]string
 }
 
 // reportFile is the name of a run's report in its Dir.
@@ -131,8 +135,9 @@ func SavedPlanOf(planDir string, u unit.Path) SavedPlan {
 // ErrNothingToRun is returned, wrapped, for a run given no units.
 var ErrNothingToRun = errors.New("a run of no units")
 
-// ErrNoLogFile is returned for a plan or an apply given no LogFile.
-var ErrNoLogFile = errors.New("a plan or an apply with no log file")
+// ErrNoLogFile is returned for a plan, an apply or a read of outputs
+// given no LogFile.
+var ErrNoLogFile = errors.New("a run with no log file")
 
 // ErrNotAVerbToApply is returned, wrapped, for an apply of a verb other
 // than apply or destroy.
@@ -357,13 +362,19 @@ type runArgs struct {
 	// user's, whose like the cleaning takes out.
 	Env []string
 	// Log is the file Terragrunt writes its output to, read as it grows: a
-	// plan's or an apply's log. A file never loses its reader, as a pipe
-	// does when terrace dies, so Terragrunt and the OpenTofu it runs, whose
-	// output goes through Terragrunt, run on whatever happens to terrace,
-	// where through a pipe each would die at its next line, OpenTofu
-	// mid-apply, its state's lock held. Nil reads the output through a
-	// pipe, as the tools' version check does, which changes nothing.
+	// plan's, an apply's or a read of outputs' log. A file never loses its
+	// reader, as a pipe does when terrace dies, so Terragrunt and the
+	// OpenTofu it runs, whose output goes through Terragrunt, run on
+	// whatever happens to terrace, where through a pipe each would die at
+	// its next line, OpenTofu mid-apply, its state's lock held. Nil reads
+	// the output through a pipe, as the tools' version check does, which
+	// changes nothing.
 	Log *os.File
+	// Secret reports whether the run's command prints secrets in clear, as
+	// output does. Its stdout is kept for the run alone (Outcome.stdout),
+	// never handed to Events, and no line that isn't the log's, which may
+	// be a piece of it, becomes the run's words.
+	Secret bool
 }
 
 // command is the OpenTofu or Terraform command the run runs in each unit.
@@ -420,6 +431,9 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	}
 	env := CleanEnvironment(c.Environ, in.Profile)
 	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events)
+	if extra.Secret {
+		l.stdout = map[unit.Path]*strings.Builder{}
+	}
 	cmd := runner.Command{Dir: in.Root, Env: slices.Concat(env.Vars, extra.Env), Name: binary, Args: args}
 	ending, runErr := c.output(ctx, cmd, extra.Log, l, in.OnStart)
 	if errors.Is(runErr, runner.ErrUnfollowable) {
@@ -430,7 +444,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	// A context that ends once Terragrunt has exited by itself changes
 	// nothing it did, so the runner's word alone says it was signalled.
 	signalled := ending.Signalled() || errors.Is(runErr, runner.ErrNotStarted) && errors.Is(runErr, ctx.Err())
-	o := Outcome{Removed: env.Removed, Signalled: signalled, Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n")}
+	o := Outcome{Removed: env.Removed, Signalled: signalled, Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n"), stdout: texts(l.stdout)}
 	results, readErr := readReportFile(report, in.Root, in.Units)
 	end := Ended{Dir: in.Root, Args: args, Said: l.said(), RunErr: runErr, Crashed: l.crash.Crashed(readErr)}
 	switch {
@@ -740,6 +754,9 @@ type logCollector struct {
 	// own error lines about the unit. tool is OpenTofu's stderr alone, of
 	// the unit's last attempt.
 	diag, tool map[unit.Path]*strings.Builder
+	// stdout is, in a secret run alone, OpenTofu's stdout of the run's
+	// command, as written, of the unit's last attempt.
+	stdout map[unit.Path]*strings.Builder
 	// ran are the units whose OpenTofu ran the run's command, as its
 	// output says, in any attempt.
 	ran map[unit.Path]bool
@@ -843,10 +860,16 @@ func (l *logCollector) line(line []byte) {
 	l.keep(m)
 	for _, e := range m.events() {
 		l.crash.See(e)
-		if l.events != nil {
+		if l.events != nil && !l.secretOutput(e) {
 			l.events(e)
 		}
 	}
+}
+
+// secretOutput reports whether e is a line of a secret run's stdout of its
+// command.
+func (l *logCollector) secretOutput(e Event) bool {
+	return l.stdout != nil && e.Kind == EventOutput && e.Command == l.command
 }
 
 // keep keeps what the results need of m.
@@ -854,6 +877,9 @@ func (l *logCollector) keep(m message) {
 	e := m.Event
 	if (e.Kind == EventOutput || e.Kind == EventDiagnostic) && e.Command == l.command {
 		l.ran[e.Unit] = true
+	}
+	if l.secretOutput(e) {
+		builder(l.stdout, e.Unit).WriteString(m.msg)
 	}
 	switch {
 	case e.Kind == EventOutput && saysInterrupted(m.msg):
@@ -864,6 +890,7 @@ func (l *logCollector) keep(m message) {
 		l.hear(e.Unit, m.msg)
 	case e.Kind == EventRetry:
 		delete(l.tool, e.Unit)
+		delete(l.stdout, e.Unit)
 		delete(l.words, e.Unit)
 	case e.Kind == EventMockOutputs && e.MockFrom.IsZero():
 		if !slices.Contains(l.mockOutside[e.Unit], e.MockOutside) {
@@ -1014,6 +1041,18 @@ func builder(m map[unit.Path]*strings.Builder, u unit.Path) *strings.Builder {
 	return b
 }
 
+// texts are each of m's builders' text; nil for a nil m.
+func texts(m map[unit.Path]*strings.Builder) map[unit.Path]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[unit.Path]string, len(m))
+	for u, b := range m {
+		out[u] = b.String()
+	}
+	return out
+}
+
 // staleSaid is how OpenTofu and Terraform refuse a saved plan the state
 // changed after.
 const staleSaid = "Error: Saved plan is stale"
@@ -1092,9 +1131,9 @@ func (l *logCollector) interruptedAs(u unit.Path) Status {
 
 // said is what Terragrunt's own error lines said of the run, or where it
 // wrote none, what it wrote that isn't its log, as it does failing before
-// its log begins.
+// its log begins, but in a secret run.
 func (l *logCollector) said() string {
-	if len(l.failures) == 0 {
+	if len(l.failures) == 0 && l.stdout == nil {
 		return strings.Join(l.text, "\n")
 	}
 	return strings.Join(l.failures, "\n")

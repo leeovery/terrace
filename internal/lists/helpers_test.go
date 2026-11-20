@@ -127,10 +127,15 @@ type tg struct {
 	outputs []terragrunt.UnitOutputs
 	err     error
 	read    []terragrunt.OutputsInput
+	// during, where it's set, is called with each read as it runs.
+	during func(terragrunt.OutputsInput)
 }
 
 func (f *tg) Outputs(_ context.Context, in terragrunt.OutputsInput) ([]terragrunt.UnitOutputs, error) {
 	f.read = append(f.read, in)
+	if f.during != nil {
+		f.during(in)
+	}
 	return f.outputs, f.err
 }
 

@@ -175,6 +175,9 @@ type profileJSON struct {
 	// Reaches is the account its credentials reach, where it isn't the one
 	// the account guard expects (2.5.3). Optional.
 	Reaches account.ID `json:"reaches,omitzero"`
+	// LoginUnchecked is why its login couldn't be told, signed_in false:
+	// reason "out_of_reach", and detail, the question's error. Optional.
+	LoginUnchecked *uncheckedJSON `json:"login_unchecked,omitzero"`
 	// CanDelete is whether it can delete: true, false, or null where
 	// terrace couldn't check.
 	CanDelete *bool `json:"can_delete"`
@@ -275,10 +278,17 @@ func (sh shapes) profile(p lists.Profile) profileJSON {
 		ExpiredAt: sh.at(p.Login.ExpiredAt), Login: p.Login.Command, Reaches: p.Login.Reaches,
 		CanDelete: canDelete(p.Write.CanDelete), Deleters: p.Write.Deleters, CheckedAt: sh.at(p.Write.CheckedAt),
 	}
-	if p.Write.Unchecked.Reason != "" {
-		j.Unchecked = &uncheckedJSON{Reason: p.Write.Unchecked.Reason, Detail: p.Write.Unchecked.Detail}
-	}
+	j.LoginUnchecked = uncheckedOf(p.Login.Unchecked)
+	j.Unchecked = uncheckedOf(p.Write.Unchecked)
 	return j
+}
+
+// uncheckedOf is u as JSON's, nil where there's no reason.
+func uncheckedOf(u lists.Unchecked) *uncheckedJSON {
+	if u.Reason == "" {
+		return nil
+	}
+	return &uncheckedJSON{Reason: u.Reason, Detail: u.Detail}
 }
 
 // canDelete is the check's answer as JSON's: nil where it couldn't tell,

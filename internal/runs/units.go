@@ -26,7 +26,8 @@ type History struct {
 	// unit since has put it back (7.3.7).
 	Drift *Drift
 	// Excluded is Terragrunt's leaving the unit out of the newest kept run
-	// over it, nil where that run took it, or no kept run is over it.
+	// whose report spoke of it, nil where that run took it, or no kept
+	// run's report spoke of it.
 	Excluded *Excluded
 	// Holding are the runs that hold the unit against other applies and
 	// destroys (4.2.3), newest first.
@@ -71,9 +72,9 @@ type Holding struct {
 // Histories are what the repo's kept runs in store say of each of units,
 // read from their events, never a new plan, and passing over their output
 // lines. A run whose record can't be read whole says nothing of them but
-// the units it's known to hold, as the record holds them; one pruned as
-// it's read says nothing. A record this terrace can't read past its start
-// is an error: a *record.UnreadableError.
+// which it holds (record.RunState.HoldsUnit); one pruned as it's read says
+// nothing. A record this terrace can't read past its start is an error: a
+// *record.UnreadableError.
 func Histories(ctx context.Context, store *record.Store, units []unit.Path) (map[unit.Path]History, error) {
 	states, err := store.List(ctx)
 	if err != nil {
@@ -118,8 +119,9 @@ type histories struct {
 	applied map[unit.Path]Apply
 	// planned is each unit's newest plan, and what it found drifted.
 	planned map[unit.Path]Drift
-	// covered are the units a newer run read was over, whose exclusion
-	// that run said.
+	// covered are the units a newer run read's report spoke of, whose
+	// exclusion that run said: a run still planning, or one that failed
+	// before its report, says nothing of one.
 	covered  map[unit.Path]bool
 	excluded map[unit.Path]Excluded
 	holding  map[unit.Path][]Holding
@@ -137,36 +139,60 @@ func (h histories) hold(st record.RunState) {
 
 // read reads the run at st, whose events are entries.
 func (h histories) read(st record.RunState, entries []seam.Entry) {
-	excluded := map[unit.Path]string{}
+	r := runRead{spoke: map[unit.Path]bool{}, excluded: map[unit.Path]string{}}
 	for _, e := range entries {
 		switch ev := e.Event.(type) {
 		case seam.UnitApplied:
 			h.apply(ev.Unit, Apply{At: e.Time, Run: st.Code, Verb: st.Verb, State: st.State})
 		case seam.Summary:
 			h.plan(ev, st.Code, e.Time)
-			addExcluded(excluded, ev.Excluded)
-		case seam.RunFinished:
-			// A unit an applied run found unchanged counts as applied (4.3.3).
-			for _, u := range ev.Unchanged {
-				h.apply(u, Apply{At: e.Time, Run: st.Code, Verb: st.Verb, State: st.State})
+			r.hear(ev.Unchanged, ev.Excluded)
+			for _, u := range ev.Units {
+				r.spoke[u.Unit] = true
 			}
-			addExcluded(excluded, ev.Excluded)
+		case seam.ApplyStarted:
+			r.applying = true
+		case seam.RunFinished:
+			if r.applying {
+				// A unit an applied run found unchanged counts as applied (4.3.3).
+				for _, u := range ev.Unchanged {
+					h.apply(u, Apply{At: e.Time, Run: st.Code, Verb: st.Verb, State: st.State})
+				}
+			}
+			r.hear(ev.Unchanged, ev.Excluded)
+			for _, res := range ev.Results {
+				r.spoke[res.Unit] = true
+			}
 		}
 	}
-	for _, u := range st.UnitPaths() {
+	for u := range r.spoke {
 		if h.covered[u] {
 			continue
 		}
 		h.covered[u] = true
-		if reason, ok := excluded[u]; ok {
+		if reason, ok := r.excluded[u]; ok {
 			h.excluded[u] = Excluded{Reason: reason, Run: st.Code}
 		}
 	}
 }
 
-func addExcluded(excluded map[unit.Path]string, units []seam.UnitExcluded) {
-	for _, x := range units {
-		excluded[x.Unit] = x.Reason
+// runRead is what a run's events say as they're read: the units its
+// report spoke of, which it ran, found unchanged or left out, those it
+// left out with their reasons, and whether it began to apply.
+type runRead struct {
+	spoke    map[unit.Path]bool
+	excluded map[unit.Path]string
+	applying bool
+}
+
+// hear hears a report's unchanged units and those it left out.
+func (r runRead) hear(unchanged []unit.Path, excluded []seam.UnitExcluded) {
+	for _, u := range unchanged {
+		r.spoke[u] = true
+	}
+	for _, x := range excluded {
+		r.spoke[x.Unit] = true
+		r.excluded[x.Unit] = x.Reason
 	}
 }
 

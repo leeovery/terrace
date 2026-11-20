@@ -101,6 +101,23 @@ func TestTheStateFoldersFailuresCarryTheirKind(t *testing.T) {
 			_, err := run.LogFile()
 			return err
 		}},
+		{"NewScratch, the state folder unmakeable", func(t *testing.T, _ *record.Store) error {
+			t.Helper()
+			root := t.TempDir()
+			closed(t, root, 0o500)
+			_, err := record.NewScratch(filepath.Join(root, "state"))
+			return err
+		}},
+		{"Scratch's LogFile, its folder unwritable", func(t *testing.T, _ *record.Store) error {
+			t.Helper()
+			s, err := record.NewScratch(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			closed(t, s.Dir(), 0o500)
+			_, err = s.LogFile()
+			return err
+		}},
 		{"Adopt, the run's folder closed", func(t *testing.T, s *record.Store) error {
 			t.Helper()
 			run := startRun(t, s, apply(api))
