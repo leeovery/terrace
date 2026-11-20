@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/signal"
 	"syscall"
 	"testing"
 	"time"
@@ -32,6 +33,42 @@ func TestRunRefusesAnUnknownCommand(t *testing.T) {
 
 	if want := "terrace: unknown command \"frobnicate\" for \"terrace\"\n"; code != 2 || stdout != "" || stderr != want {
 		t.Errorf("run(frobnicate) = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
+	}
+}
+
+// A SIGHUP the process started with ignored, as under nohup, stays ignored
+// and ends nothing; SIGTERM still ends the context.
+func TestTerminatedLeavesAnIgnoredSIGHUPIgnored(t *testing.T) {
+	signal.Ignore(syscall.SIGHUP)
+	t.Cleanup(func() {
+		// Reset alone leaves Go taking SIGHUP as ignored; a Notify takes
+		// that back, and Stop then gives the signal its default.
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, syscall.SIGHUP)
+		signal.Stop(c)
+	})
+	ctx, stop := terminated(t.Context())
+	defer stop()
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-ctx.Done():
+		t.Fatal("an ignored SIGHUP ended the context")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if !signal.Ignored(syscall.SIGHUP) {
+		t.Error("SIGHUP is no longer ignored")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("SIGTERM left the context going")
 	}
 }
 

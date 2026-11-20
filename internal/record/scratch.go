@@ -51,9 +51,7 @@ func newScratch(stateDir string) (*Scratch, error) {
 	if err := checkFolder(reads, fileSystemOf); err != nil {
 		return nil, fmt.Errorf("make a read's folder: %w", err)
 	}
-	if err := sweepReads(reads); err != nil {
-		return nil, fmt.Errorf("sweep the reads gone: %w", err)
-	}
+	sweepReads(reads)
 	s, err := makeScratch(reads)
 	if err != nil {
 		return nil, fmt.Errorf("make a read's folder: %w", err)
@@ -81,44 +79,51 @@ func makeScratch(reads string) (*Scratch, error) {
 	return s, nil
 }
 
-// lockScratch sets dir to the user alone and takes its lock.
+// lockScratch sets dir to the user alone and makes its lock file, locked
+// as it's made, so no sweep can take it first.
 func lockScratch(dir string) (*Scratch, error) {
 	if err := os.Chmod(dir, dirMode); err != nil {
 		return nil, err
 	}
-	f, err := openFile(filepath.Join(dir, readLockFile), os.O_RDWR|os.O_CREATE)
+	f, err := openFile(filepath.Join(dir, readLockFile), os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_EXLOCK|syscall.O_NONBLOCK)
 	if err != nil {
 		return nil, err
-	}
-	free, err := tryLock(f.Fd(), syscall.LOCK_EX)
-	if err == nil && !free {
-		err = errors.New("another process holds its lock")
-	}
-	if err != nil {
-		return nil, errors.Join(err, f.Close())
 	}
 	return &Scratch{dir: dir, lock: f}, nil
 }
 
-// sweepReads removes each read's folder in reads whose lock no read holds,
-// as one whose process died leaves it.
-func sweepReads(reads string) error {
+// sweepReads removes, as far as it can, each read's folder in reads whose
+// lock no read holds, as one whose process died leaves it, and each one
+// still being made whose lock is made and free. A folder it can't open,
+// lock or remove, as one a killed `sudo terrace` left, is passed over: the
+// sweep never fails a read.
+func sweepReads(reads string) {
 	entries, err := os.ReadDir(reads)
 	if err != nil {
-		return err
+		return
 	}
-	var errs []error
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), readPrefix) {
-			continue
+		dir := filepath.Join(reads, e.Name())
+		switch {
+		case !e.IsDir():
+		case strings.HasPrefix(e.Name(), readPrefix):
+			_ = sweepRead(dir) // best effort
+		case strings.HasPrefix(e.Name(), makingRead) && hasLock(dir):
+			_ = sweepRead(dir) // best effort
 		}
-		errs = append(errs, sweepRead(filepath.Join(reads, e.Name())))
 	}
-	return errors.Join(errs...)
+}
+
+// hasLock reports whether dir, a read's folder still being made, has its
+// lock file yet, which is locked as it's made: one without may be about to.
+func hasLock(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, readLockFile))
+	return err == nil
 }
 
 // sweepRead removes dir, a read's folder, where its lock is free, taking
-// the lock as it does so no new read takes the folder for its own.
+// the lock as it does so no new read takes the folder for its own, or
+// where it has no lock file, which a read's always has.
 func sweepRead(dir string) error {
 	f, err := os.OpenFile(filepath.Join(dir, readLockFile), os.O_RDWR, 0)
 	if errors.Is(err, os.ErrNotExist) {

@@ -49,12 +49,12 @@ var ErrUnreadableOutputs error = unexpected("terragrunt output's JSON unreadable
 // Terragrunt's log didn't keep whole: it logs a tool's output in messages
 // of at most 32 KiB, and writes the bytes of a character it cuts between
 // two as U+FFFD, so the character is gone.
-var ErrCutOutputs error = unexpected("terragrunt's log cut a character of the unit's outputs")
+var ErrCutOutputs = errors.New("terragrunt's log cut a character of the unit's outputs")
 
 // ErrNoOutputsPrinted is returned, wrapped, for a unit whose output
 // command succeeded and printed nothing, where output -json prints {} for
 // a unit with no outputs.
-var ErrNoOutputsPrinted error = unexpected("terragrunt output printed nothing")
+var ErrNoOutputsPrinted = errors.New("terragrunt output printed nothing")
 
 // outputJSON is the variable that makes the tool's output command print
 // JSON. Set in the environment, not among the arguments, the command's

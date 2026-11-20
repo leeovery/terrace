@@ -91,8 +91,12 @@ func TestAScratchsLogOutlivesItsNameWhileItsOpen(t *testing.T) {
 }
 
 // A new read sweeps the folders of reads whose process died, their lock
-// free, and leaves a live read's, and one still being made.
+// free, a read's or one still being made, and leaves a live read's, and
+// one still being made with no lock yet. The sweep is best effort: a
+// folder it can't open, as one a killed `sudo terrace` left, is passed
+// over, and fails no read.
 func TestANewScratchSweepsTheReadsGone(t *testing.T) {
+	asUser(t)
 	state := t.TempDir()
 	live, err := record.NewScratch(state)
 	if err != nil {
@@ -100,18 +104,24 @@ func TestANewScratchSweepsTheReadsGone(t *testing.T) {
 	}
 	defer func() { _ = live.Remove() }() // a folder of the test's own
 	reads := filepath.Dir(live.Dir())
-	gone := filepath.Join(reads, "read-gone")
-	making := filepath.Join(reads, "making-now")
-	for _, dir := range []string{gone, making} {
+	folder := func(name string, files ...string) string {
+		t.Helper()
+		dir := filepath.Join(reads, name)
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"live.lock", "log"} {
-			if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+		for _, f := range files {
+			if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
+		return dir
 	}
+	gone := folder("read-gone", "live.lock", "log")
+	madeGone := folder("making-gone", "live.lock")
+	making := folder("making-now")
+	sealed := folder("read-sealed", "live.lock", "log")
+	closed(t, sealed, 0)
 
 	s, err := record.NewScratch(state)
 	if err != nil {
@@ -119,10 +129,12 @@ func TestANewScratchSweepsTheReadsGone(t *testing.T) {
 	}
 	defer func() { _ = s.Remove() }() // a folder of the test's own
 
-	if _, err := os.Stat(gone); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the gone read's folder after NewScratch(): %v, want it swept", err)
+	for _, dir := range []string{gone, madeGone} {
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s after NewScratch(): %v, want it swept", dir, err)
+		}
 	}
-	for _, dir := range []string{live.Dir(), making, s.Dir()} {
+	for _, dir := range []string{live.Dir(), making, sealed, s.Dir()} {
 		if _, err := os.Stat(dir); err != nil {
 			t.Errorf("%s after NewScratch(): %v, want it kept", dir, err)
 		}

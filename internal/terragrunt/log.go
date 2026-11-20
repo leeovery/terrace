@@ -123,7 +123,8 @@ const lineStart = `{"time":"`
 // run_cmd's, writes. Terragrunt writes each line of its log in one write,
 // so a glued line ends in a whole one. Each place in line one could begin
 // is tried, from the first, and the first whose rest is the log's JSON
-// parts it there: the raw output before it is text of its own.
+// parts it there: the raw output before it is text of its own, whatever
+// it holds.
 func (r logReader) messages(line []byte) []message {
 	m := r.read(line)
 	if m.Kind != EventText {
@@ -137,7 +138,7 @@ func (r logReader) messages(line []byte) []message {
 		}
 		at := from + i
 		if rest := r.read(line[at:]); rest.Kind != EventText {
-			return []message{r.read(line[:at]), rest}
+			return []message{{Kind: EventText, msg: string(line[:at])}, rest}
 		}
 		from = at + 1
 	}

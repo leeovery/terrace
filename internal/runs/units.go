@@ -122,9 +122,11 @@ type histories struct {
 	applied map[unit.Path]Apply
 	// planned is each unit's newest plan, and what it found drifted.
 	planned map[unit.Path]Drift
-	// covered are the units a newer run read's report spoke of, whose
-	// exclusion that run said: a run still planning, or one that failed
-	// before its report, says nothing of one.
+	// covered are the units a newer run read spoke of, whose exclusion
+	// that run said: by an event of the unit's own, as a run still
+	// planning records them, or in its summary's or close's unchanged or
+	// excluded units. A run that has said nothing of a unit, as one that
+	// failed before Terragrunt reported on it, leaves it uncovered.
 	covered  map[unit.Path]bool
 	excluded map[unit.Path]Excluded
 	holding  map[unit.Path][]Holding

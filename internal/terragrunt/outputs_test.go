@@ -377,16 +377,18 @@ func timedLine(level, u string, args []string, msg string) string {
 // run_cmd's writes, glues the log's next line onto it: the line is parted
 // where the log's line begins, the first place whose rest is whole JSON,
 // so a decoy before it changes nothing, and the raw output is text of its
-// own.
+// own, though it be JSON.
 func TestOutputsPartALogLineGluedToRawOutput(t *testing.T) {
-	a, b, c := mustPath(t, "scratch/a"), mustPath(t, "scratch/b"), mustPath(t, "scratch/c")
+	units := []unit.Path{mustPath(t, "scratch/a"), mustPath(t, "scratch/b"), mustPath(t, "scratch/c"), mustPath(t, "scratch/d")}
 	o := `{"o": {"sensitive": false, "value": "v"}}` + "\n"
-	prefixes := []string{"no-newline", `decoy {"time":"half a line`, "v1.2.3"}
+	prefixes := []string{"no-newline", `decoy {"time":"half a line`, "v1.2.3", `{"level":"error","msg":"raw JSON"}`}
 	var log strings.Builder
-	for i, u := range []unit.Path{a, b, c} {
+	var ran []terragrunt.Unit
+	for i, u := range units {
 		log.WriteString(prefixes[i] + timedLine("stdout", u.String(), []string{"output"}, o))
+		ran = append(ran, terragrunt.Unit{Path: u})
 	}
-	r := outputRun{units: []unit.Path{a, b, c}, log: []byte(log.String()), report: succeeded([]terragrunt.Unit{{Path: a}, {Path: b}, {Path: c}})}
+	r := outputRun{units: units, log: []byte(log.String()), report: succeeded(ran)}
 	var texts []string
 
 	got, _, err := r.readWith(t, "", func(e terragrunt.Event) {
