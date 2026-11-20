@@ -103,6 +103,7 @@ func (r *reader) env(s statement, depth int) (statement, bool) {
 		var splits bool
 		switch {
 		case assignment.MatchString(a.head):
+			r.gitAway = r.gitAway || gitVariable.MatchString(a.head)
 		case !a.option():
 			return statement{words: ws[i:], in: s.in}, true
 		case a.lit == "--":
@@ -180,6 +181,7 @@ func (r *reader) sudo(s statement, depth int) (statement, bool) {
 		a := s.words[i]
 		switch {
 		case assignment.MatchString(a.head):
+			r.gitAway = r.gitAway || gitVariable.MatchString(a.head)
 		case !a.option():
 			return s.from(i), true
 		case a.lit == "--":
@@ -391,9 +393,21 @@ func readsStdin(w word) bool { return w.named("/dev/stdin") || w.named("/dev/fd/
 
 // gitRuns reads the commands git runs from its words: bisect run's, and
 // the scripts of submodule foreach, rebase --exec, filter-branch's
-// filters and difftool's --extcmd.
+// filters and difftool's --extcmd; and, keeping only the refusals told
+// for certain, the value of each setting -c gives, which may be a command
+// git runs, as a pager's, or an alias's past its !.
 func (r *reader) gitRuns(args statement, depth int) {
 	sub, rest := gitCommand(args.words)
+	ws := args.words
+	for i := 0; i+1 < len(ws) && ws[i].option(); i++ {
+		if !takesValue(ws[i].lit, "Cc", gitValuedOptions) {
+			continue
+		}
+		i++
+		if _, value, ok := strings.Cut(ws[i].lit, "="); ok && ws[i].ok && ws[i-1].named("-c") {
+			r.speculate(strings.TrimPrefix(value, "!"), args.in, depth)
+		}
+	}
 	switch sub {
 	case "bisect":
 		if len(rest) > 0 && rest[0].named("run") {
@@ -462,7 +476,7 @@ func gitScriptOption(sub, name string) bool {
 }
 
 // fdRuns reads the command fd runs on what it finds, after -x or -X, its
-// placeholders any file found.
+// placeholders any file found; with none, fd puts the file at its end.
 func (r *reader) fdRuns(args statement, depth int) {
 	i := slices.IndexFunc(args.words, func(a word) bool {
 		return a.named("-x") || a.named("--exec") || a.named("-X") || a.named("--exec-batch")
@@ -471,10 +485,14 @@ func (r *reader) fdRuns(args statement, depth int) {
 		return
 	}
 	command := slices.Clone(args.words[i+1:])
+	placed := false
 	for j, w := range command {
 		if w.ok && strings.HasPrefix(w.lit, "{") && strings.HasSuffix(w.lit, "}") {
-			command[j] = anyFile
+			command[j], placed = anyFile, true
 		}
+	}
+	if !placed {
+		command = append(command, anyFile)
 	}
 	r.run(statement{words: command, in: args.in}, depth)
 }

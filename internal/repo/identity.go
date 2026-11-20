@@ -127,7 +127,14 @@ func (f Finder) MainWorktree(ctx context.Context, top string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	common, err = realpath(common)
+	return mainOf(common)
+}
+
+// mainOf is the root of the main worktree whose common git folder is
+// common: the folder holding it, or that folder itself where it isn't a
+// .git.
+func mainOf(common string) (string, error) {
+	common, err := realpath(common)
 	if err != nil {
 		return "", err
 	}

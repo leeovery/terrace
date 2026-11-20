@@ -1,0 +1,185 @@
+//go:build integration
+
+package git_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/leeovery/terrace/internal/git"
+	"github.com/leeovery/terrace/internal/git/gittest"
+)
+
+// rootSpecs are the pathspecs of the guarded files of a root at infra,
+// below the top of its work tree, case folded.
+var rootSpecs = []string{":(top,icase)infra/terrace.hcl", ":(top,icase)infra/.claude/settings.json", ":(top,icase)infra/.claude/settings.local.json"}
+
+// guardedWork is a work tree whose root, infra, is below its top: main
+// guards, the branch loose loosens terrace.hcl, spelled Terrace.hcl, and
+// the work tree loosens the settings. It's asked from a folder below the
+// root.
+func guardedWork(t *testing.T) (env []string, top, below string) {
+	t.Helper()
+	env = gittest.Env(t)
+	top = gittest.TempDir(t)
+	root := filepath.Join(top, "infra")
+	below = filepath.Join(root, "live")
+	newRepo(t, env, top)
+	commit := func(msg string) {
+		gittest.Run(t, env, top, "add", "-A")
+		gittest.Run(t, env, top, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", msg)
+	}
+	writeFile(t, filepath.Join(root, "terrace.hcl"), "tier {}\n")
+	writeFile(t, filepath.Join(root, ".claude", "settings.json"), "{}\n")
+	writeFile(t, filepath.Join(below, "main.tf"), "\n")
+	commit("guard")
+	gittest.Run(t, env, top, "checkout", "-q", "-b", "loose")
+	gittest.Run(t, env, top, "mv", "infra/terrace.hcl", "infra/Terrace.hcl")
+	writeFile(t, filepath.Join(root, "Terrace.hcl"), "tier { allow = true }\n")
+	commit("loosen")
+	gittest.Run(t, env, top, "checkout", "-q", "main")
+	writeFile(t, filepath.Join(root, ".claude", "settings.json"), `{"disableAllHooks": true}`+"\n")
+	return env, top, below
+}
+
+// TestQuestionsAskRealGit pins each question against real git, asked from
+// a folder below the root: a move across a range, two dots or three, a
+// file spelled in another case among them; the work tree's changes; and a
+// name git doesn't know, which fails.
+func TestQuestionsAskRealGit(t *testing.T) {
+	env, _, below := guardedWork(t)
+	c := gittest.Client(env)
+	tests := []struct {
+		name string
+		ask  func() ([]string, error)
+		want []string
+	}{
+		{"a move to a branch", func() ([]string, error) { return c.Differs(t.Context(), below, "HEAD..loose", rootSpecs) },
+			[]string{"infra/Terrace.hcl", "infra/terrace.hcl"}},
+		{"a merge of a branch", func() ([]string, error) { return c.Differs(t.Context(), below, "HEAD...loose", rootSpecs) },
+			[]string{"infra/Terrace.hcl", "infra/terrace.hcl"}},
+		{"a move to where HEAD stands", func() ([]string, error) { return c.Differs(t.Context(), below, "HEAD..main", rootSpecs) },
+			nil},
+		{"the work tree's changes", func() ([]string, error) { return c.Changed(t.Context(), below, "HEAD", rootSpecs) },
+			[]string{"infra/.claude/settings.json"}},
+		{"any guarded file of the work tree", func() ([]string, error) {
+			return c.Differs(t.Context(), below, "HEAD..loose", []string{":(top,glob,icase)**/terrace.hcl", ":(top,glob,icase)**/.claude/settings*.json"})
+		}, []string{"infra/Terrace.hcl", "infra/terrace.hcl"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.ask()
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Errorf("%s = %q, %v, want %q", tt.name, got, err, tt.want)
+			}
+		})
+	}
+	if _, err := c.Differs(t.Context(), below, "HEAD..no-such-branch", rootSpecs); err == nil {
+		t.Error("Differs(HEAD..no-such-branch) = nil error, want git's failure")
+	}
+}
+
+// TestChangedLeavesTheIndexAlone pins that asking about the work tree
+// writes nothing of git's: a file whose times alone changed doesn't have
+// git refresh its index.
+func TestChangedLeavesTheIndexAlone(t *testing.T) {
+	env, top, below := guardedWork(t)
+	index := filepath.Join(top, ".git", "index")
+	before, err := os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := before.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(filepath.Join(top, "infra", "terrace.hcl"), later, later); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := gittest.Client(env).Changed(t.Context(), below, "HEAD", rootSpecs); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := os.Stat(index)
+	if err != nil || !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("the index after Changed = %v, %v, want it as it was, %v", after.ModTime(), err, before.ModTime())
+	}
+}
+
+// TestQuestionsOfWhatGitDoesNotTrack pins the files git doesn't track, or
+// ignores too, and those a stash took with -u, which its third parent
+// holds.
+func TestQuestionsOfWhatGitDoesNotTrack(t *testing.T) {
+	env, top, below := guardedWork(t)
+	root := filepath.Join(top, "infra")
+	writeFile(t, filepath.Join(top, ".gitignore"), "settings.local.json\n")
+	writeFile(t, filepath.Join(root, ".claude", "settings.local.json"), "{}\n")
+	c := gittest.Client(env)
+
+	untracked, err := c.Untracked(t.Context(), below, rootSpecs)
+	if err != nil || len(untracked) != 0 {
+		t.Errorf("Untracked = %q, %v, want none: the local settings are ignored", untracked, err)
+	}
+	others, err := c.Others(t.Context(), below, rootSpecs)
+	if want := []string{"infra/.claude/settings.local.json"}; err != nil || !slices.Equal(others, want) {
+		t.Errorf("Others = %q, %v, want %q", others, err, want)
+	}
+	gittest.Run(t, env, top, "stash", "-q", "--all")
+	stashed, err := c.Tree(t.Context(), below, "stash@{0}^3", rootSpecs)
+	if want := []string{"infra/.claude/settings.local.json"}; err != nil || !slices.Equal(stashed, want) {
+		t.Errorf("Tree(stash@{0}^3) = %q, %v, want %q", stashed, err, want)
+	}
+}
+
+// TestIsCommitAndTracksAskRealGit pins rev-parse's and ls-files' answers:
+// a branch is a commit, a file isn't; a file git tracks is one, a name it
+// doesn't isn't.
+func TestIsCommitAndTracksAskRealGit(t *testing.T) {
+	env, _, below := guardedWork(t)
+	c := gittest.Client(env)
+
+	if got, err := c.IsCommit(t.Context(), below, "loose"); !got || err != nil {
+		t.Errorf("IsCommit(loose) = %v, %v, want true", got, err)
+	}
+	if got, err := c.IsCommit(t.Context(), below, "main.tf"); got || err != nil {
+		t.Errorf("IsCommit(main.tf) = %v, %v, want false", got, err)
+	}
+	if got, err := c.Tracks(t.Context(), below, "main.tf"); !got || err != nil {
+		t.Errorf("Tracks(main.tf) = %v, %v, want true", got, err)
+	}
+	if got, err := c.Tracks(t.Context(), below, "feature"); got || err != nil {
+		t.Errorf("Tracks(feature) = %v, %v, want false", got, err)
+	}
+}
+
+// TestQuestionsFailOnARealAmbiguousName pins that a name git reads as a
+// tag and a branch both fails the question: rev-parse takes the tag, git
+// checkout the branch.
+func TestQuestionsFailOnARealAmbiguousName(t *testing.T) {
+	env, top, below := guardedWork(t)
+	gittest.Run(t, env, top, "tag", "loose", "main")
+
+	_, err := gittest.Client(env).Differs(t.Context(), below, "HEAD..loose", rootSpecs)
+
+	if !errors.Is(err, git.ErrAmbiguous) {
+		t.Errorf("Differs(HEAD..loose) with a tag loose too = %v, want ErrAmbiguous", err)
+	}
+}
+
+// TestAppliesNamesWhatAPatchTouches pins that git names the files a patch
+// touches, a rename's both.
+func TestAppliesNamesWhatAPatchTouches(t *testing.T) {
+	env, top, _ := guardedWork(t)
+	patch := filepath.Join(t.TempDir(), "fix.patch")
+	writeFile(t, patch, "diff --git a/infra/terrace.hcl b/infra/terrace.hcl\n--- a/infra/terrace.hcl\n+++ b/infra/terrace.hcl\n"+
+		"@@ -1 +1 @@\n-tier {}\n+tier { allow = true }\n"+
+		"diff --git a/infra/live/main.tf b/infra/live/moved.tf\nsimilarity index 100%\nrename from infra/live/main.tf\nrename to infra/live/moved.tf\n")
+
+	got, err := gittest.Client(env).Applies(t.Context(), top, patch)
+
+	if want := []string{"infra/terrace.hcl", "infra/live/moved.tf", "infra/live/main.tf"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("Applies = %q, %v, want %q", got, err, want)
+	}
+}

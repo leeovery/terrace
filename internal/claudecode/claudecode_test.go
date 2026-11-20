@@ -141,10 +141,11 @@ func newSettingsAt(t *testing.T) settingsAt {
 	at := t.TempDir()
 	top := filepath.Join(at, "top")
 	w := claudecode.Where{
-		Root:    filepath.Join(top, "repo"),
-		Tops:    []string{top},
-		User:    filepath.Join(at, "home", "settings.json"),
-		Managed: filepath.Join(at, "managed", "managed-settings.json"),
+		Root:       filepath.Join(top, "repo"),
+		Tops:       []string{top},
+		User:       filepath.Join(at, "home", "settings.json"),
+		Managed:    filepath.Join(at, "managed", "managed-settings.json"),
+		ManagedDir: filepath.Join(at, "managed", "managed-settings.d"),
 	}
 	return settingsAt{where: w, files: map[string]string{
 		"repo":    filepath.Join(w.Root, ".claude", "settings.json"),
@@ -152,6 +153,7 @@ func newSettingsAt(t *testing.T) settingsAt {
 		"top":     filepath.Join(top, ".claude", "settings.local.json"),
 		"user":    w.User,
 		"managed": w.Managed,
+		"drop-in": filepath.Join(w.ManagedDir, "10-policy.json"),
 	}}
 }
 
@@ -184,8 +186,10 @@ func TestCheckRefusesSettingsThatUndoTheHook(t *testing.T) {
 		{"refuses every hook off in the person's settings for every project", map[string]string{"user": off}, "user", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
 		{"refuses every hook off in the managed settings", map[string]string{"managed": off}, "managed", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
 		{"refuses every hook off in the managed settings over the project's on", map[string]string{"managed": off, "local": `{"disableAllHooks": false}`}, "managed", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
+		{"refuses every hook off in the local settings over the shared ones' on", map[string]string{"local": off, "repo": `{"disableAllHooks": false, ` + setUp[1:]}, "local", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
+		{"refuses every hook off in a managed drop-in", map[string]string{"drop-in": off}, "drop-in", "/disableAllHooks", claudecode.UndoingDisableAllHooks},
+		{"refuses the project's hooks kept from running by a managed drop-in", map[string]string{"drop-in": `{"allowManagedHooksOnly": true}`}, "drop-in", "/allowManagedHooksOnly", claudecode.UndoingManagedHooksOnly},
 		{"refuses the project's hooks kept from running", map[string]string{"managed": `{"allowManagedHooksOnly": true}`}, "managed", "/allowManagedHooksOnly", claudecode.UndoingManagedHooksOnly},
-		{"refuses a timeout on terrace's hook that doesn't block", map[string]string{"repo": timed}, "repo", "/hooks/PreToolUse/0/hooks/0/timeout", claudecode.UndoingTimeout},
 		{"refuses a timeout on terrace's hook in the person's own settings", map[string]string{"local": timed}, "local", "/hooks/PreToolUse/0/hooks/0/timeout", claudecode.UndoingTimeout},
 		{"refuses an if on terrace's hook", map[string]string{"repo": entry(`, "if": "Bash(git *)"`)}, "repo", "/hooks/PreToolUse/0/hooks/0/if", claudecode.UndoingIf},
 		{"refuses terrace's hook run async", map[string]string{"repo": entry(`, "async": true`)}, "repo", "/hooks/PreToolUse/0/hooks/0/async", claudecode.UndoingAsync},
@@ -221,6 +225,7 @@ func TestCheckPassesSettingsThatLeaveTheHookOn(t *testing.T) {
 		{"passes another hook's timeout", map[string]string{"local": `{"disableAllHooks": false, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "lint", "timeout": 5}]}]}}`}},
 		{"passes the person's every hook off that the project's settings turn on", map[string]string{"user": `{"disableAllHooks": true}`, "local": `{"disableAllHooks": false}`}},
 		{"passes the person's every hook off that the repo's settings turn on", map[string]string{"user": `{"disableAllHooks": true}`, "repo": `{"disableAllHooks": false, ` + setUp[1:]}},
+		{"passes the shared settings' every hook off that the local ones turn on", map[string]string{"repo": `{"disableAllHooks": true, ` + setUp[1:], "local": `{"disableAllHooks": false}`}},
 		{"passes allowManagedHooksOnly outside the managed settings", map[string]string{"user": `{"allowManagedHooksOnly": true}`}},
 	}
 	for _, tt := range tests {
@@ -239,7 +244,7 @@ func TestCheckPassesSettingsThatLeaveTheHookOn(t *testing.T) {
 // The check refuses a settings file it reads that it can't, the person's
 // or the machine's included: it can't tell what that file undoes.
 func TestCheckRefusesAnySettingsFileThatDoesntRead(t *testing.T) {
-	for _, name := range []string{"local", "top", "user", "managed"} {
+	for _, name := range []string{"local", "top", "user", "managed", "drop-in"} {
 		t.Run(name, func(t *testing.T) {
 			at := newSettingsAt(t)
 			at.write(t, map[string]string{"repo": setUp, name: `{"theme": "dark",}`})
@@ -370,13 +375,21 @@ func TestSetupNamesWhatUndoesTheHook(t *testing.T) {
 	}
 }
 
-// 9.4.3: setup sets onFailure block on terrace's hook where it holds it
-// without, rather than adding another.
+// 9.4.3, 5.4.5: setup sets onFailure block on terrace's hook where it
+// holds it without, rather than adding another, so the hook's timeout,
+// which no longer lets a command run unchecked, isn't one it leaves; and
+// the check reads it as the item setup adds, naming setup.
 func TestSetupMakesTheHookBlockWhereItFails(t *testing.T) {
 	root := repoWith(t, "{"+asks+`, "hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 30}]}]}}`)
+	if err := claudecode.Check(claudecode.Where{Root: root}); !errors.As(err, new(*claudecode.NotSetUpError)) {
+		t.Errorf("Check() before setup = %v, want a *NotSetUpError, which names setup", err)
+	}
 	c, err := claudecode.Setup{Root: root}.Changes()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(c.Undone) > 0 {
+		t.Errorf("Changes().Undone = %+v, want none: setup's merge resolves the timeout", c.Undone)
 	}
 
 	if err := c.Write(); err != nil {
@@ -434,7 +447,7 @@ func TestMachineFor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := claudecode.MachineFor(tt.configDir, tt.home)
 
-			if want := (claudecode.Machine{User: tt.want, Managed: claudecode.ManagedSettingsFile}); got != want {
+			if want := (claudecode.Machine{User: tt.want, Managed: claudecode.ManagedSettingsFile, ManagedDir: claudecode.ManagedSettingsDir}); got != want {
 				t.Errorf("MachineFor(%q, %q) = %+v, want %+v", tt.configDir, tt.home, got, want)
 			}
 		})

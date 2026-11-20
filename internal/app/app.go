@@ -131,17 +131,8 @@ func (a App) Locate(ctx context.Context, cwd string) (runs.Repo, error) {
 	return runs.Opener{Finder: a.finder()}.Locate(ctx, cwd)
 }
 
-// MainWorktree is the main checkout of the repo whose work tree's top is
-// top.
-func (a App) MainWorktree(ctx context.Context, top string) (string, error) {
-	return runs.Opener{Finder: a.finder()}.MainWorktree(ctx, top)
-}
-
-// Differs are which of paths, from dir, differ between the commits from
-// and to, or the work tree where to is empty, as git tells them.
-func (a App) Differs(ctx context.Context, dir, from, to string, paths []string) ([]string, error) {
-	return a.git().Differs(ctx, dir, from, to, paths)
-}
+// Git is git, as terrace runs it.
+func (a App) Git() git.Client { return a.git() }
 
 func (a App) opener() (runs.Opener, error) {
 	records, err := a.records()

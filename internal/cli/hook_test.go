@@ -3,7 +3,9 @@ package cli_test
 import (
 	"encoding/json/v2"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -284,7 +286,7 @@ func TestHookReadsPathsFromTheFolderItRunsIn(t *testing.T) {
 		{"asks for the root's from a folder below it", "/srv/infra/acme-prod", "cp /tmp/x.hcl ../terrace.hcl", true},
 		{"lets a folder's own pass", "/srv/infra/acme-prod", "cp /tmp/x.hcl terrace.hcl", false},
 		{"lets a copy into another of the repo's folders pass", "/srv/infra", "cp terrace.hcl live/terrace.hcl", false},
-		{"asks for a path out of the root by its name", "/srv/infra", "cp x /tmp/infra/terrace.hcl", true},
+		{"lets a path out of the root pass", "/srv/infra", "cp x /tmp/infra/terrace.hcl", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -300,39 +302,110 @@ func TestHookReadsPathsFromTheFolderItRunsIn(t *testing.T) {
 	}
 }
 
-// 5.6.8: the hook asks git what a move of the work tree writes, from the
-// root, and asks the person only where git names a guarded file, or
-// can't tell.
-func TestHookAsksGitWhatABranchSwitchWrites(t *testing.T) {
+// mayWrite is the reason of the hook's ask about writes to names.
+func mayWrite(names string) string {
+	return "This command may write " + names + ", which guards terrace's approval gate: terrace asks you first."
+}
+
+// 5.6.8: the hook asks git what a git command writes, from the folder the
+// line runs in, each question as git answers it, and asks the person only
+// where git names a guarded file, or can't tell.
+func TestHookAsksGitWhatAGitCommandWrites(t *testing.T) {
 	tests := []struct {
-		name   string
-		differ map[[2]string][]string
-		err    error
-		want   string
+		name, line string
+		git        fakeGit
+		want       string
 	}{
-		{"asks where git names one", map[[2]string][]string{{"HEAD", "main"}: {"terrace.hcl"}}, nil,
-			"This command may write terrace.hcl, which guards terrace's approval gate: terrace asks you first."},
-		{"asks where the work tree's changes would go", map[[2]string][]string{{"HEAD", ""}: {".claude/settings.json"}}, nil,
-			"This command may write .claude/settings.json, which guards terrace's approval gate: terrace asks you first."},
-		{"leaves it be where git names none", nil, nil, ""},
-		{"asks about every guarded file where git can't tell", nil, errors.New("git diff: bad revision"),
-			"This command may write terrace.hcl and .claude/settings.json and .claude/settings.local.json, which guards terrace's approval gate: terrace asks you first."},
+		{"asks where a switch's move names one", "git switch main",
+			fakeGit{named: map[string][]string{"diff HEAD..main": {"terrace.hcl"}}}, mayWrite("terrace.hcl")},
+		{"leaves it be where git names none", "git switch main", fakeGit{}, ""},
+		{"asks where the changes a hard reset discards name one", "git reset --hard",
+			fakeGit{named: map[string][]string{"changed HEAD": {".claude/settings.json"}}}, mayWrite(".claude/settings.json")},
+		{"asks where a checkout's operand is a commit whose move names one", "git checkout main",
+			fakeGit{commits: map[string]bool{"main": true}, named: map[string][]string{"diff HEAD..main": {"terrace.hcl"}}}, mayWrite("terrace.hcl")},
+		{"leaves a checkout of a file git tracks be", "git checkout README.md",
+			fakeGit{tracked: map[string]bool{"README.md": true}}, ""},
+		{"asks about every tracked guarded file where a checkout's operand is neither", "git checkout feature",
+			fakeGit{}, mayWrite("terrace.hcl and .claude/settings.json")},
+		{"asks where a stash -u takes an untracked one", "git stash -u",
+			fakeGit{named: map[string][]string{"untracked": {".claude/settings.local.json"}}}, mayWrite(".claude/settings.local.json")},
+		{"asks where a stash pop puts an untracked one back", "git stash pop",
+			fakeGit{commits: map[string]bool{"stash@{0}^3": true}, named: map[string][]string{"tree stash@{0}^3": {".claude/settings.local.json"}}},
+			mayWrite(".claude/settings.local.json")},
+		{"leaves a stash pop be where the stash took no untracked file", "git stash pop",
+			fakeGit{named: map[string][]string{"tree stash@{0}^3": {".claude/settings.local.json"}}}, ""},
+		{"asks where a patch touches one", "git apply fix.patch",
+			fakeGit{named: map[string][]string{"applies fix.patch": {"live/main.tf", "terrace.hcl"}}}, mayWrite("terrace.hcl")},
+		{"asks about every guarded file a question may name where git can't tell", "git stash -u",
+			fakeGit{err: errors.New("git ls-files: exit status 128")},
+			mayWrite("terrace.hcl and .claude/settings.json and .claude/settings.local.json")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newWorld(t)
 			w.cwd = "/srv/infra/acme-prod"
-			w.git = &fakeGit{differ: tt.differ, err: tt.err}
+			w.git = &tt.git
 
-			got := w.hook(w.toolCall("git checkout main"))
+			got := w.hook(w.toolCall(tt.line))
 
 			switch {
 			case tt.want == "" && got != nil, tt.want != "" && (got == nil || got.Decision.Permission != "ask" || got.Decision.Reason != tt.want):
 				t.Errorf("the hook's decision = %+v; want %q", got, tt.want)
-			case len(w.git.asked) == 0 || w.git.asked[0] != "/srv/infra":
-				t.Errorf("git was asked from %q, want the root", w.git.asked)
+			case len(w.git.asked) == 0 || !strings.HasPrefix(w.git.asked[0], "/srv/infra/acme-prod: "):
+				t.Errorf("git was asked %q, want it asked from the folder the line runs in", w.git.asked)
 			}
 		})
+	}
+}
+
+// 5.6.8: the hook reads a path as the file system resolves it: through a
+// link into the root, a guarded file is the root's; a glob of a folder
+// outside it reaches none.
+func TestHookResolvesPathsThroughLinks(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	away, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(away, "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, line string
+		wantAsk    bool
+	}{
+		{"asks for the root's through a link", "cp /tmp/x " + link + "/terrace.hcl", true},
+		{"asks for a glob through a link", "rm -rf " + link + "/.claude/*", true},
+		{"lets a glob of a folder outside the root pass", "rm -rf " + away + "/build/*", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.root, w.cwd = root, root
+
+			got := w.hook(w.toolCall(tt.line))
+
+			if asked := got != nil && got.Decision.Permission == "ask"; asked != tt.wantAsk || !tt.wantAsk && got != nil {
+				t.Errorf("the hook's decision = %+v; want an ask %v", got, tt.wantAsk)
+			}
+		})
+	}
+}
+
+// 5.6.8: after a cd to a folder it names, the hook asks git from there
+// too: the cd may fail, leaving the line where it was.
+func TestHookAsksGitFromTheFolderALineMovesTo(t *testing.T) {
+	w := newWorld(t)
+	w.cwd = "/srv/infra/acme-prod"
+
+	w.hook(w.toolCall("cd /srv/infra && git switch main"))
+
+	if want := []string{"/srv/infra/acme-prod: diff HEAD..main", "/srv/infra: diff HEAD..main"}; !slices.Equal(w.git.asked, want) {
+		t.Errorf("git was asked %q, want %q", w.git.asked, want)
 	}
 }
 

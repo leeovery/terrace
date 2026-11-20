@@ -96,6 +96,21 @@ func (c Client) TopLevel(ctx context.Context, dir string) (string, error) {
 	return c.line(ctx, dir, "rev-parse", "--show-toplevel")
 }
 
+// Tops are the top of the work tree holding dir, and the git folder every
+// worktree of its repo shares, as an absolute path, both from one call. A
+// dir in no work tree is ErrNotRepository.
+func (c Client) Tops(ctx context.Context, dir string) (top, common string, err error) {
+	out, err := c.line(ctx, dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	if err != nil {
+		return "", "", err
+	}
+	top, common, ok := strings.Cut(out, "\n")
+	if !ok {
+		return "", "", &Error{Dir: dir, Args: []string{"rev-parse"}, Err: fmt.Errorf("git printed %q, not a top and a git folder", out)}
+	}
+	return top, common, nil
+}
+
 // CommonDir is the git folder every worktree of dir's repo shares, as an
 // absolute path.
 func (c Client) CommonDir(ctx context.Context, dir string) (string, error) {
@@ -152,27 +167,6 @@ func parseWorkTrees(out []byte) []string {
 		}
 	}
 	return trees
-}
-
-// Differs are which of paths, read from dir, differ between the commits
-// from and to, or from and the work tree where to is empty, as paths from
-// dir. git compares them itself: no diff driver of the person's runs.
-func (c Client) Differs(ctx context.Context, dir, from, to string, paths []string) ([]string, error) {
-	args := []string{"diff", "--name-only", "--relative", "-z", "--no-ext-diff", "--no-textconv", "--end-of-options", from}
-	if to != "" {
-		args = append(args, to)
-	}
-	out, err := c.run(ctx, dir, slices.Concat(args, []string{"--"}, paths)...)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for name := range strings.SplitSeq(string(out), "\x00") {
-		if name != "" {
-			names = append(names, name)
-		}
-	}
-	return names, nil
 }
 
 // Gitlinks are the other repos dir's work tree holds, by their absolute

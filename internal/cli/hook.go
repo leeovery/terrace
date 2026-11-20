@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -106,7 +107,7 @@ func (c commands) decide(ctx context.Context, stdin io.Reader) *hookDecision {
 	if len(v.Refusals) > 0 {
 		return deny(refusals(v.Refusals))
 	}
-	written := c.gitWrites(ctx, at.Root, v)
+	written := c.gitWrites(ctx, v)
 	switch {
 	case len(written) > 0:
 		return ask(writes(written), nil)
@@ -158,24 +159,39 @@ func (c commands) place(ctx context.Context, cwd string) hook.Place {
 	if err != nil {
 		return hook.Place{}
 	}
-	at := hook.Place{Cwd: r.Cwd}
+	at := hook.Place{Cwd: r.Cwd, Top: r.GitTop, Home: c.deps.Home, Resolve: resolved}
 	if r.Configured {
 		at.Root = r.Root
 	}
-	where, _ := c.claudeWhere(ctx, r) // what it couldn't find, the hook tells by name
+	where := c.claudeWhere(r)
 	at.Settings = where.Files()
 	return at
 }
 
+// resolved is p, an absolute path, as the file system resolves it: the
+// links of its longest prefix that exists followed, the rest as written.
+func resolved(p string) string {
+	rest := ""
+	for d := p; ; d = filepath.Dir(d) {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if filepath.Dir(d) == d {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+	}
+}
+
 // gitWrites are the guarded files v's line writes: those it names, and
-// those git names in answer to its questions, asked from root; where git
-// can't answer, every file a question asks about.
-func (c commands) gitWrites(ctx context.Context, root string, v hook.Verdict) []string {
+// those git names in answer to its questions; where git can't answer, the
+// files a question says the line may write.
+func (c commands) gitWrites(ctx context.Context, v hook.Verdict) []string {
 	written := v.Writes
 	for _, q := range v.Git {
-		named, err := c.deps.Git.Differs(ctx, root, q.From, q.To, q.Paths)
+		named, err := c.answer(ctx, q)
 		if err != nil {
-			named = q.Paths
+			named = q.Files
 		}
 		for _, f := range named {
 			if !slices.Contains(written, f) {
@@ -184,6 +200,52 @@ func (c commands) gitWrites(ctx context.Context, root string, v hook.Verdict) []
 		}
 	}
 	return written
+}
+
+// answer is the guarded files git names in answer to q.
+func (c commands) answer(ctx context.Context, q hook.GitQuestion) ([]string, error) {
+	g := c.deps.Git
+	switch q.Kind {
+	case hook.GitDiffers:
+		return g.Differs(ctx, q.Dir, q.Rev, q.Specs)
+	case hook.GitChanged:
+		return g.Changed(ctx, q.Dir, q.Rev, q.Specs)
+	case hook.GitUntracked:
+		return g.Untracked(ctx, q.Dir, q.Specs)
+	case hook.GitOthers:
+		return g.Others(ctx, q.Dir, q.Specs)
+	case hook.GitTree:
+		if commit, err := g.IsCommit(ctx, q.Dir, q.Rev); err != nil || !commit {
+			return nil, err
+		}
+		return g.Tree(ctx, q.Dir, q.Rev, q.Specs)
+	case hook.GitCheckout:
+		return c.checkedOut(ctx, q)
+	case hook.GitApplies:
+		paths, err := g.Applies(ctx, q.Dir, q.Rev)
+		return slices.DeleteFunc(paths, func(p string) bool { return !hook.Guarded(p) }), err
+	}
+	return q.Files, nil
+}
+
+// checkedOut is what git checkout's lone operand writes, as git tells it:
+// the move to it where it's a commit; nothing where it's a path git
+// tracks; and where it's neither, the files q says the line may write,
+// as git may make a branch of a remote's of that name.
+func (c commands) checkedOut(ctx context.Context, q hook.GitQuestion) ([]string, error) {
+	g := c.deps.Git
+	commit, err := g.IsCommit(ctx, q.Dir, q.Rev)
+	switch {
+	case err != nil:
+		return nil, err
+	case commit:
+		return g.Differs(ctx, q.Dir, q.Move(), q.Specs)
+	}
+	tracked, err := g.Tracks(ctx, q.Dir, q.Rev)
+	if err != nil || tracked {
+		return nil, err
+	}
+	return q.Files, nil
 }
 
 // cwd is the folder Claude Code names, or the command's own where it

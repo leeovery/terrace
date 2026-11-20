@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -34,11 +33,7 @@ func (c commands) setupCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			where, err := c.claudeWhere(cmd.Context(), r)
-			if err != nil {
-				return err
-			}
-			changes, err := claudecode.Setup{Where: where, Skill: guide.Skill()}.Changes()
+			changes, err := claudecode.Setup{Where: c.claudeWhere(r), Skill: guide.Skill()}.Changes()
 			if err != nil {
 				return within(r, err)
 			}
@@ -81,17 +76,12 @@ func apartFromGitTop(w io.Writer, r runs.Repo) error {
 // claudeWhere are the settings files Claude Code reads in r: its root's,
 // the local settings of its git work tree's top and main checkout, and
 // the person's and the machine's.
-func (c commands) claudeWhere(ctx context.Context, r runs.Repo) (claudecode.Where, error) {
+func (c commands) claudeWhere(r runs.Repo) claudecode.Where {
 	w := claudecode.Where{Root: r.Root, Machine: c.deps.Claude}
-	if r.GitTop == "" {
-		return w, nil
+	if r.GitTop != "" {
+		w.Tops = []string{r.GitTop, r.MainWorktree}
 	}
-	main, err := c.deps.Records.MainWorktree(ctx, r.GitTop)
-	if err != nil {
-		return w, fmt.Errorf("find the main checkout of %s: %w", r.GitTop, err)
-	}
-	w.Tops = []string{r.GitTop, main}
-	return w, nil
+	return w
 }
 
 // undoneApart says what of changes' settings undoes the hook, and what

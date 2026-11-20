@@ -7,9 +7,13 @@ import (
 	"slices"
 )
 
-// ManagedSettingsFile is the machine's managed settings on macOS, which
-// outrank every other settings file.
-const ManagedSettingsFile = "/Library/Application Support/ClaudeCode/managed-settings.json"
+// The machine's managed settings on macOS, which outrank every other
+// settings file: the file, and the folder of drop-ins Claude Code reads
+// after it, in the order of their names.
+const (
+	ManagedSettingsFile = "/Library/Application Support/ClaudeCode/managed-settings.json"
+	ManagedSettingsDir  = "/Library/Application Support/ClaudeCode/managed-settings.d"
+)
 
 // Where are the settings files Claude Code reads in a repo, those that
 // bear on terrace's hook.
@@ -26,16 +30,16 @@ type Where struct {
 
 // Machine are the settings files of the person and of the machine, each
 // empty where it isn't known: User the person's for every project, and
-// Managed the machine's.
+// Managed the machine's, and ManagedDir its folder of drop-ins.
 type Machine struct {
-	User, Managed string
+	User, Managed, ManagedDir string
 }
 
 // MachineFor are the settings files of the person whose Claude Code
 // folder is configDir, CLAUDE_CONFIG_DIR, or else .claude in home, and of
 // this machine.
 func MachineFor(configDir, home string) Machine {
-	m := Machine{Managed: ManagedSettingsFile}
+	m := Machine{Managed: ManagedSettingsFile, ManagedDir: ManagedSettingsDir}
 	switch {
 	case configDir != "":
 		m.User = filepath.Join(configDir, "settings.json")
@@ -58,11 +62,13 @@ func (w Where) Files() []string {
 }
 
 // level is a settings file's precedence: the managed outrank the
-// project's, its local ones included, which outrank the person's own.
+// project's local ones, which outrank its shared ones, which outrank the
+// person's own.
 type level int
 
 const (
 	levelManaged level = iota
+	levelLocal
 	levelProject
 	levelUser
 )
@@ -72,14 +78,15 @@ type spec struct {
 	level level
 }
 
-// specs are the settings files there, the repo's own first.
+// specs are the settings files there, the repo's own first. A drop-in
+// folder that can't be read holds none it can tell.
 func (w Where) specs() []spec {
 	specs := []spec{
 		{filepath.Join(w.Root, filepath.FromSlash(SettingsFile)), levelProject},
-		{filepath.Join(w.Root, filepath.FromSlash(LocalSettingsFile)), levelProject},
+		{filepath.Join(w.Root, filepath.FromSlash(LocalSettingsFile)), levelLocal},
 	}
 	for _, top := range w.Tops {
-		local := spec{filepath.Join(top, filepath.FromSlash(LocalSettingsFile)), levelProject}
+		local := spec{filepath.Join(top, filepath.FromSlash(LocalSettingsFile)), levelLocal}
 		if !slices.Contains(specs, local) {
 			specs = append(specs, local)
 		}
@@ -89,6 +96,12 @@ func (w Where) specs() []spec {
 	}
 	if w.Managed != "" {
 		specs = append(specs, spec{w.Managed, levelManaged})
+	}
+	if w.ManagedDir != "" {
+		dropIns, _ := filepath.Glob(filepath.Join(w.ManagedDir, "*.json")) // the pattern is well formed
+		for _, f := range dropIns {
+			specs = append(specs, spec{f, levelManaged})
+		}
 	}
 	return specs
 }
@@ -155,7 +168,7 @@ func undoings(files []settingsFile) []UndoneError {
 // the first of the highest precedence that sets disableAllHooks at all,
 // where any of that precedence sets it true.
 func hooksOff(files []settingsFile) (UndoneError, bool) {
-	for _, lv := range []level{levelManaged, levelProject, levelUser} {
+	for _, lv := range []level{levelManaged, levelLocal, levelProject, levelUser} {
 		set := false
 		for _, f := range files {
 			if f.level != lv || f.DisableAllHooks == nil {

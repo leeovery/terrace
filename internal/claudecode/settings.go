@@ -168,8 +168,10 @@ func (e *ShapeError) Error() string {
 
 // Check is nil where the repo's settings, w.Root's, hold every item the
 // gate needs and no settings Claude Code reads there undo the hook: an
-// *UndoneError where any does, a *NotSetUpError where the repo's lack an
-// item, the file missing included, and a *SettingsError where any can't be
+// *UndoneError where any does, as setup would leave them; a
+// *NotSetUpError where the repo's lack an item, the file missing included,
+// so a setting setup's merge resolves, as a timeout on a hook that doesn't
+// block, reads as one setup adds; and a *SettingsError where any can't be
 // read.
 func Check(w Where) error {
 	files, unread, err := readAllSettings(w)
@@ -179,10 +181,14 @@ func Check(w Where) error {
 	case len(unread) > 0:
 		return &unread[0]
 	}
+	missing := files[0].missing()
+	if after, err := afterSetup(files, missing); err == nil {
+		files = after
+	}
 	if undone := undoings(files); len(undone) > 0 {
 		return &undone[0]
 	}
-	if missing := files[0].missing(); len(missing) > 0 {
+	if len(missing) > 0 {
 		return &NotSetUpError{Path: files[0].path, Missing: missing}
 	}
 	return nil

@@ -13,12 +13,11 @@ import (
 
 // The files whose writes the hook asks about (5.6.8), as paths from the
 // repo's root: terrace.hcl, and Claude Code's settings, which hold the
-// rules and hook that guard it, and the folder that holds them. restorable
-// are those git tracks, which its restores write.
+// rules and hook that guard it. restorable are those git tracks, which
+// its restores write.
 var (
 	guardedFiles = []string{repo.ConfigFile, claudecode.SettingsFile, claudecode.LocalSettingsFile}
 	restorable   = []string{repo.ConfigFile, claudecode.SettingsFile}
-	settingsDir  = path.Dir(claudecode.SettingsFile)
 )
 
 // redirect notes a redirect that writes a guarded file. A duplication of
@@ -267,8 +266,9 @@ func folder(text string) bool {
 	return strings.HasSuffix(text, "/") || clean == "." || clean == ".."
 }
 
-// removed notes the settings' folder, or a folder that holds it, among
-// words removed or moved away.
+// removed notes the settings' folder, or a folder that holds terrace's
+// root or one of the other settings files Claude Code reads, among words
+// removed or moved away.
 func (r *reader) removed(words []word) {
 	for _, w := range words {
 		switch {
@@ -277,32 +277,19 @@ func (r *reader) removed(words []word) {
 				r.write(settingsDir)
 			}
 		case w.glob:
-			if r.globReaches(w.text, settingsDir) {
+			if slices.ContainsFunc(r.here(), func(d string) bool {
+				abs := r.joined(d, w.text)
+				if abs == "" || r.at.Root == "" {
+					return globByName(w.text, settingsDir)
+				}
+				return r.globReaches(abs, r.at.Root+"/"+settingsDir)
+			}) {
 				r.write(w.text)
 			}
-		case r.settingsFolder(w) || r.holdsRoot(w):
+		case r.settingsFolder(w) || r.holdsGuarded(w):
 			r.write(w.text)
 		}
 	}
-}
-
-// holdsRoot reports whether w names terrace's root or a folder above it,
-// resolved where the hook can, and else for certain only where it climbs
-// folders alone.
-func (r *reader) holdsRoot(w word) bool {
-	if abs, ok := r.absolute(w); ok && r.at.Root != "" {
-		return strings.EqualFold(abs, r.at.Root) || hasFoldedPrefix(r.at.Root, abs+"/")
-	}
-	clean := path.Clean(w.text)
-	return w.text != "" && (clean == "." || allParents(clean))
-}
-
-// abs is text, a path, made absolute from the folder the line runs in.
-func (r *reader) abs(text string) string {
-	if path.IsAbs(text) {
-		return path.Clean(text)
-	}
-	return path.Join(r.at.Cwd, text)
 }
 
 func (r *reader) targets(words []word) {
@@ -317,169 +304,39 @@ func (r *reader) targets(words []word) {
 func (r *reader) target(w word) {
 	switch {
 	case w.found:
-		for _, f := range guardedFiles {
+		for _, f := range slices.Concat(guardedFiles, r.at.Settings) {
 			if w.finds(f) {
 				r.write(f)
 			}
 		}
 	case w.glob:
-		for _, f := range guardedFiles {
-			if r.globReaches(w.text, f) {
-				r.write(f)
-			}
-		}
+		r.writeAll(r.globMatches(w.text))
 	case r.guarded(w):
 		r.write(w.text)
 	}
 }
 
+// operandChecked is an operand of an unknown command checked by
+// operandWrites in the folders of gen: a suffix of a statement's words
+// checks only what's left of them.
+type operandChecked struct {
+	w   *word
+	gen int
+}
+
 // operandWrites notes each operand of an unknown command that's exactly a
-// guarded file's path.
+// guarded file's path. An option is none: no guarded file's name begins
+// with -.
 func (r *reader) operandWrites(args []word) {
-	for _, a := range operands(args) {
-		if a.ok && !a.glob && r.guarded(a) {
+	for i := range args {
+		a := &args[i]
+		if !r.note(operandChecked{a, r.gen}) {
+			return
+		}
+		if a.ok && !a.glob && !a.option() && r.guarded(*a) {
 			r.write(a.lit)
 		}
 	}
-}
-
-// placed reports whether the hook knows the folder the line's paths are
-// read from: it knows where the line runs, and the line hasn't moved from
-// there, nor does the command run in a folder of its own.
-func (r *reader) placed() bool { return r.at.Cwd != "" && !r.moved && r.ownFolder == 0 }
-
-// absolute is w, a literal path, made absolute, where the hook is placed
-// and w names no home folder.
-func (r *reader) absolute(w word) (string, bool) {
-	if !w.ok || !r.placed() || w.text == "" || strings.HasPrefix(w.text, "~") {
-		return "", false
-	}
-	return r.abs(w.text), true
-}
-
-// resolved is w, a literal path, as a path from terrace's root, "." for the
-// root itself; false where the hook can't resolve it, or it leads outside
-// the root, which may be the root by another of its names. macOS's file
-// system folds case.
-func (r *reader) resolved(w word) (string, bool) {
-	abs, ok := r.absolute(w)
-	root := r.at.Root
-	switch {
-	case !ok || root == "":
-		return "", false
-	case strings.EqualFold(abs, root):
-		return ".", true
-	case hasFoldedPrefix(abs, root+"/"):
-		return abs[len(root)+1:], true
-	}
-	return "", false
-}
-
-// hasFoldedPrefix reports whether s begins with prefix, case folded.
-func hasFoldedPrefix(s, prefix string) bool {
-	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
-}
-
-// hasFoldedSuffix reports whether s ends with suffix, case folded.
-func hasFoldedSuffix(s, suffix string) bool {
-	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
-}
-
-// watched reports whether w names, by its full path, one of the other
-// settings files Claude Code reads where the line runs.
-func (r *reader) watched(w word) bool {
-	abs, ok := r.absolute(w)
-	return ok && slices.ContainsFunc(r.at.Settings, func(f string) bool { return strings.EqualFold(f, abs) })
-}
-
-// guarded reports whether w names a guarded file: one of the other
-// settings files Claude Code reads, or resolved against the folder the
-// line runs in, where the hook can, and else by its name: terrace.hcl in
-// any folder, or the settings of a folder named as Claude Code's.
-func (r *reader) guarded(w word) bool {
-	if r.watched(w) {
-		return true
-	}
-	if rel, ok := r.resolved(w); ok {
-		return slices.ContainsFunc(guardedFiles, func(f string) bool { return strings.EqualFold(f, rel) })
-	}
-	if w.text == "" {
-		return false
-	}
-	clean := path.Clean(w.text)
-	if strings.EqualFold(path.Base(clean), repo.ConfigFile) {
-		return true
-	}
-	return slices.ContainsFunc(guardedFiles[1:], func(f string) bool {
-		return strings.EqualFold(clean, f) || hasFoldedSuffix(clean, "/"+f)
-	})
-}
-
-// settingsFolder reports whether w names the settings' folder, as guarded
-// tells a guarded file.
-func (r *reader) settingsFolder(w word) bool {
-	if rel, ok := r.resolved(w); ok {
-		return strings.EqualFold(rel, settingsDir)
-	}
-	return w.text != "" && strings.EqualFold(path.Base(path.Clean(w.text)), settingsDir)
-}
-
-// globReaches reports whether pattern, a glob, may match f, a path from the
-// root: resolved against the folder the line runs in, where the hook can
-// and the folders the glob names before its first pattern lead to the root
-// or within it, and else from it or any folder above it.
-func (r *reader) globReaches(pattern, f string) bool {
-	if r.placed() && r.at.Root != "" {
-		ps := strings.Split(strings.ToLower(r.abs(pattern)), "/")
-		fixed := ps
-		if i := slices.IndexFunc(ps, isPattern); i >= 0 {
-			fixed = ps[:i]
-		}
-		prefix := strings.Join(fixed, "/")
-		root := strings.ToLower(r.at.Root)
-		if prefix == root || strings.HasPrefix(prefix, root+"/") || strings.HasPrefix(root, prefix+"/") {
-			return globPath(ps, strings.Split(root+"/"+strings.ToLower(f), "/"))
-		}
-	}
-	ps, fs := strings.Split(path.Clean(pattern), "/"), strings.Split(f, "/")
-	for len(ps) > 1 && ps[0] == ".." {
-		ps = ps[1:]
-	}
-	if ps[0] == "" && len(ps) > len(fs) {
-		ps = ps[len(ps)-len(fs):]
-	}
-	return globPath(ps, fs)
-}
-
-// globPath reports whether the glob's elements ps match the path's fs, a
-// ** matching any elements, none included, that a dot doesn't lead.
-func globPath(ps, fs []string) bool {
-	if len(ps) == 0 {
-		return len(fs) == 0
-	}
-	if ps[0] == "**" {
-		for k := 0; k <= len(fs); k++ {
-			if globPath(ps[1:], fs[k:]) {
-				return true
-			}
-			if k < len(fs) && strings.HasPrefix(fs[k], ".") {
-				return false
-			}
-		}
-		return false
-	}
-	return len(fs) > 0 && globElement(ps[0], fs[0]) && globPath(ps[1:], fs[1:])
-}
-
-// globElement reports whether a glob's element matches name, as a shell
-// matches it: a name led by a dot only where the element is, and [!…] as
-// a set it excludes.
-func globElement(element, name string) bool {
-	if strings.HasPrefix(name, ".") && !strings.HasPrefix(element, ".") {
-		return false
-	}
-	ok, err := path.Match(strings.ReplaceAll(element, "[!", "[^"), name)
-	return ok || err != nil
 }
 
 func (r *reader) writeAll(files []string) {
@@ -487,6 +344,3 @@ func (r *reader) writeAll(files []string) {
 		r.write(f)
 	}
 }
-
-// isPattern reports whether a path element is a pattern, not a name.
-func isPattern(element string) bool { return strings.ContainsAny(element, "*?[") }

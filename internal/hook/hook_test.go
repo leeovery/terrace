@@ -28,7 +28,7 @@ func unreadable(reason hook.Reason, command string) hook.Unreadable {
 // root's (5.6.8): a path the line names is read from the folder it runs
 // in, below the root here, and one the hook can't resolve by its name.
 func TestReadsPathsFromWhereTheLineRuns(t *testing.T) {
-	at := hook.Place{Cwd: "/srv/infra/acme-prod", Root: "/srv/infra"}
+	at := hook.Place{Cwd: "/srv/infra/acme-prod", Root: "/srv/infra", Top: "/srv/infra"}
 	tests := []struct {
 		name string
 		line string
@@ -52,26 +52,26 @@ func TestReadsPathsFromWhereTheLineRuns(t *testing.T) {
 		{"asks for a folder copied as the root's settings' folder", "cp -R backup/.claude ..", writes("../.claude")},
 		{"asks for a computed path by its name", `rm -rf "$D/.claude"`, writes("/.claude")},
 		{"asks for a home folder's path by its name", "cp x ~/terrace.hcl", writes("~/terrace.hcl")},
-		{"asks for a path out of the root by its name", "cp x /tmp/infra/terrace.hcl", writes("/tmp/infra/terrace.hcl")},
+		{"lets a path out of the root pass", "cp x /tmp/infra/terrace.hcl", hook.Verdict{}},
 		{"asks for the root's by its name in another case", "cp x ../Terrace.hcl", writes("../Terrace.hcl")},
-		{"asks for a path by its name after a cd", "cd .. && sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
-		{"asks for a path by its name after a pushd", "pushd ..; rm .claude/settings.local.json", writes(".claude/settings.local.json")},
-		{"asks for a path by its name in a subshell's cd", "(cd .. && rm -rf .claude)", writes(".claude")},
-		{"asks for git -C's path by its name", "git -C .. checkout -- terrace.hcl", writes("terrace.hcl")},
-		{"asks for env -C's path by its name", "env -C .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
-		{"asks for sudo -D's path by its name", "sudo -D .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
-		{"asks for mise -C's path by its name", "mise -C .. exec -- sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
-		{"asks git what a branch switch writes", "git checkout main", asksGit(differ("HEAD", "main"), differ("HEAD", ""))},
-		{"asks git what a switch back writes", "git checkout -", asksGit(differ("HEAD", "@{-1}"), differ("HEAD", ""))},
-		{"asks git what a stash pop writes", "git stash pop stash@{2}", asksGit(differ("stash@{2}^1", "stash@{2}"))},
-		{"asks git what a hard reset writes", "git reset --hard origin/main", asksGit(differ("HEAD", "origin/main"), differ("HEAD", ""))},
+		{"asks for a path from the folder a cd moves to", "cd .. && sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
+		{"asks for a path from the folder a pushd moves to", "pushd ..; rm .claude/settings.local.json", writes(".claude/settings.local.json")},
+		{"asks for a path from the folder a subshell's cd moves to", "(cd .. && rm -rf .claude)", writes(".claude")},
+		{"asks for a path from git -C's folder", "git -C .. checkout -- terrace.hcl", writes("terrace.hcl")},
+		{"asks for a path from env -C's folder", "env -C .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
+		{"asks for a path from sudo -D's folder", "sudo -D .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
+		{"asks for a path from mise -C's folder", "mise -C .. exec -- sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
+		{"asks git what a branch switch writes", "git checkout main", asksGit(ask(hook.GitCheckout, "main"))},
+		{"asks git what a switch back writes", "git checkout -", asksGit(ask(hook.GitDiffers, "HEAD..@{-1}"))},
+		{"asks git what a stash pop writes", "git stash pop stash@{2}", asksGit(ask(hook.GitDiffers, "stash@{2}^1..stash@{2}"), ask(hook.GitTree, "stash@{2}^3"))},
+		{"asks git what a hard reset writes", "git reset --hard origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"), ask(hook.GitChanged, "HEAD"))},
 		{"asks about every file git tracks for a computed branch", `git checkout "$BRANCH"`, writes("terrace.hcl", ".claude/settings.json")},
-		{"asks about every file git tracks for git -C's switch", "git -C .. switch main", writes("terrace.hcl", ".claude/settings.json")},
-		{"asks about every file git tracks for a switch after a cd", "cd .. && git switch main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks git from git -C's folder", "git -C .. switch main", asksGit(askedFrom("/srv/infra", hook.GitDiffers, "HEAD..main"))},
+		{"asks git from each folder a cd may leave the line in", "cd .. && git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"), askedFrom("/srv/infra", hook.GitDiffers, "HEAD..main"))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hook.Read(tt.line, at); !reflect.DeepEqual(got, tt.want) {
+			if got := read(tt.line, at); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Read(%q) = %#v, want %#v", tt.line, got, tt.want)
 			}
 		})
@@ -94,7 +94,7 @@ func TestReadGuardsTheOtherSettingsFiles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hook.Read(tt.line, at); !reflect.DeepEqual(got, tt.want) {
+			if got := read(tt.line, at); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Read(%q) = %#v, want %#v", tt.line, got, tt.want)
 			}
 		})
@@ -404,7 +404,7 @@ func TestRead(t *testing.T) {
 		{"asks for git restore from the top", "git restore :/", writes("terrace.hcl", ".claude/settings.json")},
 		{"asks for git reset --hard", "git reset --hard HEAD~1", writes("terrace.hcl", ".claude/settings.json")},
 		{"asks for git stash", "git stash", writes("terrace.hcl", ".claude/settings.json")},
-		{"asks for git stash pop", "git stash pop", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks for git stash pop", "git stash pop", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"asks for git switch", "git switch main", writes("terrace.hcl", ".claude/settings.json")},
 		{"asks for a heredoc into it", "cat > terrace.hcl <<'EOF'\ntier {}\nEOF", writes("terrace.hcl")},
 		{"asks for a write to a descriptor's file", "echo x >& terrace.hcl", writes("terrace.hcl")},
@@ -512,16 +512,16 @@ func TestRead(t *testing.T) {
 		{"lets a script that doesn't parse pass", `awk '/terraform/ && $2 == "apply"' log.txt`, hook.Verdict{}},
 		{"refuses a tool fd runs", "fd -e hcl -x terragrunt apply", refused(tool("terragrunt", "apply"))},
 		{"lets fd find a file pass", "fd terrace.hcl", hook.Verdict{}},
-		{"refuses a script git rebase -x gives in a cluster", "git rebase -ix 'terraform apply' main", refused(tool("terraform", "apply"))},
-		{"refuses a script git rebase -x gives attached", "git rebase -x'terraform apply' main", refused(tool("terraform", "apply"))},
-		{"refuses a script git filter-branch --setup gives", "git filter-branch --setup 'terraform apply' HEAD", refused(tool("terraform", "apply"))},
+		{"refuses a script git rebase -x gives in a cluster", "git rebase -ix 'terraform apply' main", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"refuses a script git rebase -x gives attached", "git rebase -x'terraform apply' main", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"refuses a script git filter-branch --setup gives", "git filter-branch --setup 'terraform apply' HEAD", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
 		{"lets init's state moves set false pass", "tofu init -migrate-state=false", hook.Verdict{}},
 		{"asks for git apply as it does patch", "git apply fix.patch", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"lets git apply --check pass", "git apply --check fix.patch", hook.Verdict{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hook.Read(tt.line, hook.Place{}); !reflect.DeepEqual(got, tt.want) {
+			if got := read(tt.line, hook.Place{}); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Read(%q) = %#v, want %#v", tt.line, got, tt.want)
 			}
 		})

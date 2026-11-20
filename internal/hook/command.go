@@ -2,6 +2,7 @@ package hook
 
 import (
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -23,7 +24,9 @@ var (
 	readOnly = set("echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "git", "gh", "which", "type", "whence", "where",
 		"man", "cat", "less", "more", "bat", "head", "tail", "ls", "tree", "jq", "wc", "file", "stat", "cd", "pwd", "test", "[",
 		"true", "false", "diff", "cmp", "du", "basename", "dirname", "realpath", "readlink", "ps", "pgrep", "pkill", "kill",
-		"date", "sleep", "uniq", "cut", "tr", "column", "fd", "shasum", "md5", "xxd", "od", "nl", "pushd", "popd")
+		"date", "sleep", "uniq", "cut", "tr", "column", "fd", "shasum", "md5", "od", "nl", "pushd", "popd")
+	// dataWriters write the files their words name, and run none of them.
+	dataWriters = set("rm", "cp", "mv", "ln", "mkdir", "touch", "chmod", "install", "ditto", "truncate", "tee", "dd")
 	// movers change the folder the rest of the line runs in.
 	movers = set("cd", "pushd", "popd")
 	// codeBuiltins are the shell's own commands that run code from their
@@ -47,8 +50,8 @@ func set(names ...string) map[string]bool {
 // operands.
 func (r *reader) run(s statement, depth int) {
 	fed := false
-	defer func(n int) { r.ownFolder = n }(r.ownFolder)
-	for len(s.words) > 0 && r.note(suffix{&s.words[0], len(s.words)}) {
+	defer func(cmd []string) { r.cmd = cmd }(r.cmd)
+	for len(s.words) > 0 && r.note(suffix{&s.words[0], len(s.words), r.told > 0}) {
 		r.pin(s.words)
 		w := s.words[0]
 		if !w.ok || w.glob || w.brace {
@@ -60,14 +63,19 @@ func (r *reader) run(s statement, depth int) {
 			r.refuse(Unreadable{Reason: ReasonXargs, Command: name})
 			return
 		}
-		if i := slices.IndexFunc(args.words, namesCode); fed && !readOnly[name] && i >= 0 {
-			r.refuse(Unreadable{Reason: ReasonXargs, Command: commandName(args.words[i].lit)})
-			return
+		if fed && !readOnly[name] {
+			if i := slices.IndexFunc(args.words, namesCode); i >= 0 {
+				r.refuse(Unreadable{Reason: ReasonXargs, Command: commandName(args.words[i].lit)})
+				return
+			}
 		}
 		switch {
 		case guardedTools[name]:
-			r.tool(name, args.words)
-			next, ok := terragruntExec(name, args)
+			exec := r.tool(name, args.words)
+			if exec < 0 {
+				return
+			}
+			next, ok := afterOptions(args.from(exec+1), "", nil)
 			if !ok {
 				return
 			}
@@ -83,9 +91,11 @@ func (r *reader) run(s statement, depth int) {
 			r.builtin(name, args, depth)
 			return
 		}
-		r.moved = r.moved || movers[name]
-		if ownFolder(name, args.words) {
-			r.ownFolder++
+		if movers[name] {
+			r.move(name, args.words)
+		}
+		if folders, ok := ownFolder(name, args.words); ok {
+			r.runIn(folders)
 		}
 		written := args.words
 		if fed {
@@ -106,13 +116,19 @@ func (r *reader) run(s statement, depth int) {
 	}
 }
 
-// suffix is a statement's words from one on, as noted once read: an
-// unknown command's words are read from each word that may start a
-// command, and a command among them may be another such.
+// suffix is a statement's words from one on, as noted once read, and
+// whether under a told read: an unknown command's words are read from
+// each word that may start a command, and a command among them may be
+// another such.
 type suffix struct {
 	first *word
 	n     int
+	told  bool
 }
+
+// gitVariable matches an assignment that sets where git finds its repo or
+// work tree: its head, as env takes it.
+var gitVariable = regexp.MustCompile(`^(GIT_DIR|GIT_WORK_TREE)=`)
 
 // next is the command name, a command neither guarded nor a shell, runs
 // from args, its words, and false where it runs none the hook reads, or
@@ -126,85 +142,77 @@ func (r *reader) next(name string, args statement, depth int) (statement, bool) 
 		r.gitRuns(args, depth)
 	case name == "fd":
 		r.fdRuns(args, depth)
-	case !readOnly[name]:
-		r.scan(name, args, depth)
+	case !readOnly[name] && !dataWriters[name]:
+		r.scan(args, depth)
 	}
 	return statement{}, false
 }
 
-// scan reads an unknown command's words as commands it may run: from
-// every word naming a guarded tool, terrace or a shell, and every word
-// after a --, each its own command. A word of several that a guarded
-// tool, terrace or a shell leads is read as a script it may run, but only
-// for a refused tool or approve it tells for certain: it may be no script
-// at all, as awk's.
-func (r *reader) scan(name string, args statement, depth int) {
-	for i, a := range args.words {
+// scanned is a word an unknown command's words were read from, and
+// whether under a told read: a command among them reads the words after
+// it, so a read of them stops at a word read before.
+type scanned struct {
+	w    *word
+	told bool
+}
+
+// scan reads an unknown command's words as commands it may run: from the
+// word after its first -- that may start one, read as its own command,
+// whose words after a later -- are its own; and, keeping only the
+// refusals told for certain, from every word naming a guarded tool,
+// terrace or a shell, and every word of several, read as a script it may
+// run: either may be no command at all, as an installer's name for a
+// tool, or awk's script.
+func (r *reader) scan(args statement, depth int) {
+	started := false
+	for i := range args.words {
+		a := &args.words[i]
+		if !r.note(scanned{a, r.told > 0}) {
+			return
+		}
 		switch {
-		case i > 0 && args.words[i-1].named("--"), namesCode(a):
+		case !started && i > 0 && args.words[i-1].named("--") && startsCommand(args.words, i):
+			started = true
 			r.run(args.from(i), depth)
-		case !a.ok:
-		case strings.ContainsAny(a.lit, " \t\n"):
-			if f := strings.Fields(a.lit); len(f) > 0 && runsCode(commandName(f[0])) {
-				r.speculate(a.lit, args.in, depth)
-			}
+		case namesCode(*a):
+			r.told++
+			r.run(args.from(i), depth)
+			r.told--
+		case a.ok && strings.ContainsAny(a.lit, " \t\n"):
+			r.speculate(a.lit, args.in, depth)
 		}
 	}
+}
+
+// startsCommand reports whether ws[i], a word after --, may start a
+// command: not an option, nor a computed word alone at the end, as a file
+// a test runner is handed.
+func startsCommand(ws []word, i int) bool {
+	a := ws[i]
+	return !strings.HasPrefix(a.head, "-") && (a.ok && !a.glob && !a.brace || i+1 < len(ws))
 }
 
 // speculate reads src as a script some command may run, its stdin in,
-// keeping only the refused tools and approves it tells.
+// keeping only the refusals it tells for certain.
 func (r *reader) speculate(src string, in input, depth int) {
-	sub := reader{at: r.at, moved: r.moved, ownFolder: r.ownFolder}
-	sub.script(src, in, depth+1)
-	for _, f := range sub.refusals {
-		switch f.(type) {
-		case ToolCommand, ApproveForm:
-			r.refuse(f)
-		}
-	}
-}
-
-// ownFolder reports whether the command name runs in a folder its words
-// name, as git -C, env -C, sudo -D and mise -C do, among the options
-// before its command.
-func ownFolder(name string, args []word) bool {
-	var short string
-	var long []string
-	switch name {
-	case "git":
-		short, long = "C", []string{"work-tree", "git-dir"}
-	case "env":
-		short, long = "C", []string{"chdir"}
-	case "sudo":
-		short, long = "D", []string{"chdir"}
-	case "mise":
-		short, long = "C", []string{"cd"}
-	default:
-		return false
-	}
-	for i, a := range args {
-		if !a.option() && (i == 0 || !args[i-1].option()) {
-			return false
-		}
-		opt, _, _ := strings.Cut(strings.TrimPrefix(a.text, "--"), "=")
-		if strings.HasPrefix(a.text, "--") && slices.Contains(long, opt) ||
-			!strings.HasPrefix(a.text, "--") && strings.HasPrefix(a.text, "-"+short) {
-			return true
-		}
-	}
-	return false
+	r.told++
+	r.script(src, in, depth+1)
+	r.told--
 }
 
 // commandName is the command a word names: its last path element, past
 // zsh's = expansion, which runs a command by its path, and an image's tag
 // or digest, as a container runs it, in lower case, as macOS's file
-// system finds it.
+// system finds it; OpenTofu's image runs tofu.
 func commandName(lit string) string {
 	name := path.Base(strings.TrimPrefix(lit, "="))
 	name, _, _ = strings.Cut(name, "@")
 	name, _, _ = strings.Cut(name, ":")
-	return strings.ToLower(name)
+	name = strings.ToLower(name)
+	if name == "opentofu" {
+		return "tofu"
+	}
+	return name
 }
 
 // namesCode reports whether w names a command runsCode reads, which past
@@ -220,7 +228,11 @@ func runsCode(name string) bool { return guardedTools[name] || name == "terrace"
 // word naming terrace, or the program go run builds, with approve or a
 // word led by --question after it.
 func (r *reader) pin(ws []word) {
+	if !r.note(pinned{&ws[0]}) {
+		return
+	}
 	for i := range ws {
+		r.note(pinned{&ws[i]})
 		if !names(ws[i], "terrace") && !goProgram(ws, i) {
 			continue
 		}
@@ -233,6 +245,10 @@ func (r *reader) pin(ws []word) {
 		return
 	}
 }
+
+// pinned is a word pin has read, as among a statement's words: what's
+// left of them from it holds nothing pin hasn't read.
+type pinned struct{ w *word }
 
 // names reports whether w names the command name: as its last path
 // element, or as a glob that may match it.
@@ -258,18 +274,4 @@ func goProgram(ws []word, i int) bool {
 		}
 	}
 	return false
-}
-
-// terragruntExec is the command `terragrunt exec` runs from args, the
-// tool's words, past exec's options and its --; false where they run
-// none.
-func terragruntExec(name string, args statement) (statement, bool) {
-	if name != "terragrunt" {
-		return statement{}, false
-	}
-	i := slices.IndexFunc(args.words, func(a word) bool { return a.named("exec") })
-	if i < 0 {
-		return statement{}, false
-	}
-	return afterOptions(args.from(i+1), "", nil)
 }

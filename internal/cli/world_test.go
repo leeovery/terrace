@@ -108,29 +108,62 @@ func (w *world) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 
 // Locate is the world's repo, from cwd.
 func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
-	return runs.Repo{Root: w.root, Cwd: cwd, GitTop: w.gitTop, Configured: !w.unconfigured}, nil
-}
-
-// MainWorktree is the world's main checkout.
-func (w *world) MainWorktree(_ context.Context, top string) (string, error) {
-	if w.mainTop == "" {
-		return top, nil
+	main := w.mainTop
+	if main == "" {
+		main = w.gitTop
 	}
-	return w.mainTop, nil
+	return runs.Repo{Root: w.root, Cwd: cwd, GitTop: w.gitTop, MainWorktree: main, Configured: !w.unconfigured}, nil
 }
 
-// fakeGit answers which files differ between two commits from what it's
-// given, each asked from the folder it's asked in, and fails where err is
-// set.
+// fakeGit answers the hook's questions from what it's given: the files
+// each names, by its question, as "diff HEAD..main"; the names that are
+// commits; and the paths git tracks. It fails every question where err is
+// set, and keeps each it's asked, with the folder it's asked in.
 type fakeGit struct {
-	differ map[[2]string][]string
-	err    error
-	asked  []string
+	named   map[string][]string
+	commits map[string]bool
+	tracked map[string]bool
+	err     error
+	asked   []string
 }
 
-func (g *fakeGit) Differs(_ context.Context, dir, from, to string, _ []string) ([]string, error) {
-	g.asked = append(g.asked, dir)
-	return g.differ[[2]string{from, to}], g.err
+func (g *fakeGit) answer(dir, question string) ([]string, error) {
+	g.asked = append(g.asked, dir+": "+question)
+	return g.named[question], g.err
+}
+
+func (g *fakeGit) Differs(_ context.Context, dir, rng string, _ []string) ([]string, error) {
+	return g.answer(dir, "diff "+rng)
+}
+
+func (g *fakeGit) Changed(_ context.Context, dir, rev string, _ []string) ([]string, error) {
+	return g.answer(dir, "changed "+rev)
+}
+
+func (g *fakeGit) Untracked(_ context.Context, dir string, _ []string) ([]string, error) {
+	return g.answer(dir, "untracked")
+}
+
+func (g *fakeGit) Others(_ context.Context, dir string, _ []string) ([]string, error) {
+	return g.answer(dir, "others")
+}
+
+func (g *fakeGit) Tree(_ context.Context, dir, rev string, _ []string) ([]string, error) {
+	return g.answer(dir, "tree "+rev)
+}
+
+func (g *fakeGit) IsCommit(_ context.Context, dir, rev string) (bool, error) {
+	_, err := g.answer(dir, "commit "+rev)
+	return g.commits[rev], err
+}
+
+func (g *fakeGit) Tracks(_ context.Context, dir, spec string) (bool, error) {
+	_, err := g.answer(dir, "tracks "+spec)
+	return g.tracked[spec], err
+}
+
+func (g *fakeGit) Applies(_ context.Context, dir, patch string) ([]string, error) {
+	return g.answer(dir, "applies "+patch)
 }
 
 func (w *world) deps() cli.Deps {

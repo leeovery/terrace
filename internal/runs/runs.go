@@ -35,8 +35,8 @@ type Repo struct {
 	// physical.
 	Root, Cwd string
 	// GitTop is the top of the git work tree holding Root, empty where it
-	// isn't in one.
-	GitTop string
+	// isn't in one, and MainWorktree the root of its repo's main worktree.
+	GitTop, MainWorktree string
 	// Configured is whether Root holds a terrace.hcl.
 	Configured bool
 }
@@ -78,13 +78,7 @@ func (o Opener) locate(ctx context.Context, cwd string) (Repo, repo.Repo, error)
 	if err != nil {
 		return Repo{}, repo.Repo{}, err
 	}
-	return Repo{Root: r.Root, Cwd: physical, GitTop: r.GitTop, Configured: r.Config != ""}, r, nil
-}
-
-// MainWorktree is the main checkout of the repo whose work tree's top is
-// top, physical: top itself, but in a linked worktree.
-func (o Opener) MainWorktree(ctx context.Context, top string) (string, error) {
-	return o.Finder.MainWorktree(ctx, top)
+	return Repo{Root: r.Root, Cwd: physical, GitTop: r.GitTop, MainWorktree: r.Main, Configured: r.Config != ""}, r, nil
 }
 
 // Target is p, a folder from the repo's root, as written from the folder

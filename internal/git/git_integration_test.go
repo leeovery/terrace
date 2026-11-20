@@ -121,6 +121,10 @@ func TestTopLevelAndCommonDirOfALinkedWorktree(t *testing.T) {
 	if want := filepath.Join(main, ".git"); err != nil || common != want {
 		t.Errorf("CommonDir(%s) = %q, %v, want %q", sub, common, err, want)
 	}
+	top, common, err = c.Tops(t.Context(), sub)
+	if want := filepath.Join(main, ".git"); err != nil || top != worktree || common != want {
+		t.Errorf("Tops(%s) = %q, %q, %v, want %q and %q", sub, top, common, err, worktree, want)
+	}
 }
 
 func TestRemotesListsFetchURLsRewrittenInGitsOrder(t *testing.T) {
@@ -268,41 +272,5 @@ func TestIgnoredFoldersNameTheFoldersGitIgnores(t *testing.T) {
 	slices.Sort(want)
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("IgnoredFolders(%s) = %q, %v, want %q", top, got, err, want)
-	}
-}
-
-// Differs names, from a folder below the top, the files that differ
-// between two commits and between a commit and the work tree, as paths
-// from that folder, and fails on a commit git doesn't know.
-func TestDiffersNamesTheFilesThatDiffer(t *testing.T) {
-	env := gittest.Env(t)
-	top := gittest.TempDir(t)
-	root := filepath.Join(top, "infra")
-	newRepo(t, env, top)
-	writeFile(t, filepath.Join(root, "terrace.hcl"), "tier {}\n")
-	writeFile(t, filepath.Join(root, ".claude", "settings.json"), "{}\n")
-	commit := func(msg string) {
-		gittest.Run(t, env, top, "add", "-A")
-		gittest.Run(t, env, top, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", msg)
-	}
-	commit("guard")
-	gittest.Run(t, env, top, "checkout", "-q", "-b", "loose")
-	writeFile(t, filepath.Join(root, "terrace.hcl"), "tier { allow = true }\n")
-	commit("loosen")
-	gittest.Run(t, env, top, "checkout", "-q", "main")
-	writeFile(t, filepath.Join(root, ".claude", "settings.json"), `{"disableAllHooks": true}`+"\n")
-	paths := []string{"terrace.hcl", ".claude/settings.json", ".claude/settings.local.json"}
-	c := gittest.Client(env)
-
-	branch, err := c.Differs(t.Context(), root, "HEAD", "loose", paths)
-	if want := []string{"terrace.hcl"}; err != nil || !slices.Equal(branch, want) {
-		t.Errorf("Differs(HEAD, loose) = %q, %v, want %q", branch, err, want)
-	}
-	tree, err := c.Differs(t.Context(), root, "HEAD", "", paths)
-	if want := []string{".claude/settings.json"}; err != nil || !slices.Equal(tree, want) {
-		t.Errorf("Differs(HEAD, the work tree) = %q, %v, want %q", tree, err, want)
-	}
-	if _, err := c.Differs(t.Context(), root, "HEAD", "no-such-branch", paths); err == nil {
-		t.Error("Differs(HEAD, no-such-branch) = nil error, want git's failure")
 	}
 }

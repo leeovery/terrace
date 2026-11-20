@@ -56,7 +56,7 @@ func TestRealGitCloneOfARemoteLessRepoSharesItsIdentity(t *testing.T) {
 }
 
 // D1, with real git: a worktree nested in a checkout that has a config file
-// reads none of the checkout's.
+// reads none of the checkout's, though the checkout is its main worktree.
 func TestRealGitNestedWorktreeReadsNoConfigAboveItsTop(t *testing.T) {
 	env := gittest.Env(t)
 	g := gittest.Client(env)
@@ -68,7 +68,7 @@ func TestRealGitNestedWorktreeReadsNoConfigAboveItsTop(t *testing.T) {
 
 	got := find(t, repo.Finder{Git: g, Stop: checkout}, worktree)
 
-	if want := (repo.Repo{Root: worktree, GitTop: worktree}); got != want {
+	if want := (repo.Repo{Root: worktree, GitTop: worktree, Main: checkout}); got != want {
 		t.Errorf("Find(%s) = %+v, want %+v", worktree, got, want)
 	}
 }
@@ -91,7 +91,7 @@ func TestRealGitWronglyCasedPathAgreesWithGit(t *testing.T) {
 	r := find(t, f, typed)
 	id := identity(t, f, typed)
 
-	if want := (repo.Repo{Root: estate, GitTop: top, Config: filepath.Join(estate, repo.ConfigFile)}); r != want {
+	if want := (repo.Repo{Root: estate, GitTop: top, Main: top, Config: filepath.Join(estate, repo.ConfigFile)}); r != want {
 		t.Errorf("Find(%s) = %+v, want %+v", typed, r, want)
 	}
 	if want := (repo.Identity{Origin: "github.com/acme/infra", Sub: subPath(t, "estates/east")}); id != want {

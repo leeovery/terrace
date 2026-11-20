@@ -8,13 +8,17 @@
 // subshells, substitutions, the scripts given to a shell, to eval or on a
 // shell's stdin, and the command a wrapper such as env, command, exec,
 // sudo, timeout, `mise exec` or `find -exec` runs. A command it doesn't
-// know is read from every word that may start one; a command that only
-// reads, as echo or grep, runs nothing among its words. What git alone can
-// tell a git command writes, it leaves a question for git.
+// know is read from every word that may start one, but for the refusals
+// it tells for certain, from a word that may be no command at all; a
+// command that only reads, as echo or grep, runs nothing among its words.
+// It reads each path from every folder the line may be in, as cd leaves
+// it. What git alone can tell a git command writes, it leaves a question
+// for git.
 package hook
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -41,13 +45,54 @@ type Verdict struct {
 	Git []GitQuestion
 }
 
-// GitQuestion asks git which of Paths, files from terrace's root, differ
-// between the commits From and To, To empty for the work tree: those a
-// git command moving the work tree from From to To writes.
+// GitQuestion asks git, run in the folder Dir, which guarded files a git
+// command the line runs writes, as its Kind asks.
 type GitQuestion struct {
-	From, To string
-	Paths    []string
+	Kind GitKind
+	Dir  string
+	// Rev is what Kind asks about: a revision range, a commit, or a patch
+	// file.
+	Rev string
+	// Specs are the pathspecs of the guarded files git is asked about, each
+	// read from the top of Dir's work tree.
+	Specs []string
+	// Files are the guarded files the line may write where git can't
+	// answer.
+	Files []string
 }
+
+// Move is the revision range a GitCheckout's checkout of a commit moves
+// the work tree across.
+func (q GitQuestion) Move() string { return "HEAD.." + q.Rev }
+
+// GitKind is what a GitQuestion asks of git.
+type GitKind int
+
+// The questions the hook asks of git.
+const (
+	// GitDiffers: the files that differ across the revision range Rev,
+	// which a move across it writes.
+	GitDiffers GitKind = iota
+	// GitChanged: the files the work tree changes from the commit Rev,
+	// which a move that discards its changes writes.
+	GitChanged
+	// GitUntracked: the files git neither tracks nor ignores, which a
+	// stash -u takes away.
+	GitUntracked
+	// GitOthers: the files git doesn't track, ignored ones too, which a
+	// stash -a takes away.
+	GitOthers
+	// GitTree: the files of the commit Rev, where it exists, as a stash's
+	// untracked files, which its apply puts back.
+	GitTree
+	// GitCheckout: git checkout's lone operand Rev. Where it's a commit,
+	// the checkout moves the work tree there from HEAD, as GitDiffers
+	// asks; where it's neither a commit nor a path git tracks, git may make
+	// a branch of a remote's of that name, which writes Files.
+	GitCheckout
+	// GitApplies: the files the patch file Rev touches that Guarded tells.
+	GitApplies
+)
 
 // Refusal is one thing a command line runs that the hook refuses: a
 // ToolCommand, an ApproveForm or an Unreadable.
@@ -121,14 +166,21 @@ const maxDepth = 8
 // looked up as a code, and refused as no run's where it isn't one.
 var approveAlone = regexp.MustCompile(`^terrace approve ([A-Za-z0-9]+)$`)
 
-// Place is where a command line runs: the folder it runs in and terrace's
-// root, each a physical path, Root empty where it holds no terrace.hcl;
-// and Settings, the other settings files Claude Code reads there, by their
-// full paths. A path the line names is resolved against them; one the
-// hook can't resolve, or that leads outside the root, is told by its name.
+// Place is where a command line runs: the folder it runs in, terrace's
+// root, empty where it holds no terrace.hcl, and the top of the git work
+// tree it runs in, each a physical path; Home, the person's home folder,
+// which ~ names; and Settings, the other settings files Claude Code reads
+// there, by their full paths. A path the line names is resolved against
+// them, through Resolve where it's given; one the hook can't resolve is
+// told by its name.
 type Place struct {
-	Cwd, Root string
-	Settings  []string
+	Cwd, Root, Top string
+	Home           string
+	Settings       []string
+	// Resolve is an absolute path as the file system resolves it: the
+	// links of its longest prefix that exists followed. Nil takes a path as
+	// it's written.
+	Resolve func(string) string
 }
 
 // Read is what the hook makes of the command line line, run at at.
@@ -136,7 +188,10 @@ func Read(line string, at Place) Verdict {
 	if m := approveAlone.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 		return Verdict{Approve: seam.Code(m[1])}
 	}
-	r := reader{at: at}
+	at.Settings = slices.DeleteFunc(slices.Clone(at.Settings), func(f string) bool {
+		return at.Root != "" && slices.ContainsFunc(guardedFiles, func(g string) bool { return strings.EqualFold(f, at.Root+"/"+g) })
+	})
+	r := reader{at: at, line: []string{at.Cwd}}
 	r.script(line, input{}, 0)
 	return Verdict{Refusals: r.refusals, Writes: r.writes, Git: r.questions}
 }
@@ -152,23 +207,41 @@ type reader struct {
 	// noted once: a command may be read twice, as a wrapper's words and as
 	// the script it runs, or as a word of another's.
 	noted map[any]bool
-	// moved is whether the line has changed folder, as cd does, and
-	// ownFolder how many commands being read run in a folder of their own,
-	// as git -C does: either leaves paths told by their names.
-	moved     bool
-	ownFolder int
+	// line are the folders the line may be in, as cd leaves it, and cmd
+	// the folders the command being read runs in, as git -C names, nil for
+	// the line's: each a physical path, or empty where it's computed. gen
+	// counts their changes.
+	line, cmd []string
+	gen       int
+	// told is how many reads are under way that keep only the refusals
+	// told for certain: of a command an unknown command's word may start,
+	// or of a word that may be a script.
+	told int
+	// gitMoved is whether a git command of the line has moved the work
+	// tree, or HEAD, so a later one's questions would be asked of a HEAD
+	// that's gone; gitStashed whether one has stashed the work tree's
+	// changes; gitAway whether the line sets where git finds its repo or
+	// work tree.
+	gitMoved, gitStashed, gitAway bool
 }
 
 // asked is a GitQuestion as noted.
-type asked struct{ from, to string }
+type asked struct {
+	kind     GitKind
+	dir, rev string
+}
 
 func (r *reader) ask(q GitQuestion) {
-	if r.note(asked{q.From, q.To}) {
+	if r.note(asked{q.Kind, q.Dir, q.Rev}) {
 		r.questions = append(r.questions, q)
 	}
 }
 
+// refuse notes f, but for what can't be told, under a told read.
 func (r *reader) refuse(f Refusal) {
+	if _, untold := f.(Unreadable); untold && r.told > 0 {
+		return
+	}
 	if r.note(f) {
 		r.refusals = append(r.refusals, f)
 	}
@@ -208,9 +281,16 @@ func (r *reader) script(src string, in input, depth int) {
 	syntax.Walk(f, func(n syntax.Node) bool {
 		switch n := n.(type) {
 		case *syntax.Stmt:
-			if call, ok := n.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+			call, ok := n.Cmd.(*syntax.CallExpr)
+			if !ok {
+				return true
+			}
+			r.assigns(call.Assigns)
+			if len(call.Args) > 0 {
 				r.run(statement{words: readWords(call.Args), in: ins[n]}, depth)
 			}
+		case *syntax.DeclClause:
+			r.assigns(n.Args)
 		case *syntax.CoprocClause:
 			// The parser reads `coproc cmd <<< x` as a coprocess named cmd
 			// running nothing; bash runs cmd.
@@ -224,6 +304,16 @@ func (r *reader) script(src string, in input, depth int) {
 		}
 		return true
 	})
+}
+
+// assigns notes an assignment among as that sets where git finds its repo
+// or work tree.
+func (r *reader) assigns(as []*syntax.Assign) {
+	for _, a := range as {
+		if a.Name != nil && (a.Name.Value == "GIT_DIR" || a.Name.Value == "GIT_WORK_TREE") {
+			r.gitAway = true
+		}
+	}
 }
 
 // statement is a simple command's words, as from a command a wrapper

@@ -37,6 +37,20 @@ func TestTopLevelReadsGitsAnswer(t *testing.T) {
 	}
 }
 
+// Tops reads the work tree's top and its common git folder from the one
+// call.
+func TestTopsReadsTheTopAndTheCommonFolder(t *testing.T) {
+	fake := runnertest.New()
+	fake.Seed("/srv/feature/acme-prod", "git rev-parse --path-format=absolute --show-toplevel --git-common-dir",
+		runner.Result{Stdout: []byte("/srv/feature\n/srv/infra/.git\n")}, nil)
+
+	top, common, err := git.Client{Runner: fake}.Tops(t.Context(), "/srv/feature/acme-prod")
+
+	if err != nil || top != "/srv/feature" || common != "/srv/infra/.git" {
+		t.Errorf("Tops(/srv/feature/acme-prod) = %q, %q, %v, want /srv/feature and /srv/infra/.git", top, common, err)
+	}
+}
+
 // git's environment is built whole: nothing inherited can point it at
 // another repo or change the language its stderr is read in.
 func TestEveryCallPinsGitsWholeEnvironment(t *testing.T) {
@@ -272,28 +286,5 @@ func TestIgnoredFoldersReadsTheFoldersGitListsIgnored(t *testing.T) {
 	want := []string{"/srv/infra/.terragrunt-cache", "/srv/infra/tmp"}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("IgnoredFolders(/srv/infra) = %q, %v, want %q", got, err, want)
-	}
-}
-
-// Differs asks git, from the folder, for the files that differ between
-// two commits, or a commit and the work tree, as paths from that folder.
-func TestDiffersReadsTheFilesGitNames(t *testing.T) {
-	tests := []struct {
-		name, to, call string
-	}{
-		{"between commits", "main", "git diff --name-only --relative -z --no-ext-diff --no-textconv --end-of-options HEAD main -- terrace.hcl .claude/settings.json"},
-		{"against the work tree", "", "git diff --name-only --relative -z --no-ext-diff --no-textconv --end-of-options HEAD -- terrace.hcl .claude/settings.json"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			fake := runnertest.New()
-			fake.Seed("/srv/infra", tt.call, runner.Result{Stdout: []byte("terrace.hcl\x00")}, nil)
-
-			got, err := git.Client{Runner: fake}.Differs(t.Context(), "/srv/infra", "HEAD", tt.to, []string{"terrace.hcl", ".claude/settings.json"})
-
-			if want := []string{"terrace.hcl"}; err != nil || !slices.Equal(got, want) {
-				t.Errorf("Differs() = %q, %v, want %q", got, err, want)
-			}
-		})
 	}
 }

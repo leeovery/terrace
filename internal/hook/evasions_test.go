@@ -1,22 +1,74 @@
 package hook_test
 
 import (
+	"path"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/hook"
 )
 
-// guarded are the guarded files git is asked about.
-var guarded = []string{"terrace.hcl", ".claude/settings.json", ".claude/settings.local.json"}
+// The guarded files: those a line may write where git can't answer, all
+// of them, or those git tracks.
+var (
+	guardedFiles = []string{"terrace.hcl", ".claude/settings.json", ".claude/settings.local.json"}
+	tracked      = []string{"terrace.hcl", ".claude/settings.json"}
+)
 
-// differ asks git which guarded files differ between from and to.
-func differ(from, to string) hook.GitQuestion {
-	return hook.GitQuestion{From: from, To: to, Paths: guarded}
+// ask is a question of git's in brief, as read gives it.
+func ask(kind hook.GitKind, rev string) hook.GitQuestion {
+	return hook.GitQuestion{Kind: kind, Rev: rev}
 }
 
 // asksGit is a verdict asking git questions.
 func asksGit(questions ...hook.GitQuestion) hook.Verdict { return hook.Verdict{Git: questions} }
+
+// read is Read's verdict on line, run at at, each question asked from the
+// folder the line runs in, about the root's guarded files, with the files
+// its kind writes where git can't answer, given in brief: its kind and
+// revision alone.
+func read(line string, at hook.Place) hook.Verdict {
+	v := hook.Read(line, at)
+	for i, q := range v.Git {
+		if q.Dir == at.Cwd && slices.Equal(q.Specs, specsAt(at)) && slices.Equal(q.Files, unanswered(q.Kind)) {
+			v.Git[i] = ask(q.Kind, q.Rev)
+		}
+	}
+	return v
+}
+
+// askedFrom is a question of git's asked from the folder dir, about the
+// guarded files of the root /srv/infra, the top of its work tree.
+func askedFrom(dir string, kind hook.GitKind, rev string) hook.GitQuestion {
+	at := hook.Place{Root: "/srv/infra", Top: "/srv/infra"}
+	return hook.GitQuestion{Kind: kind, Dir: dir, Rev: rev, Specs: specsAt(at), Files: unanswered(kind)}
+}
+
+// specsAt are the pathspecs of the guarded files git is asked about at at.
+func specsAt(at hook.Place) []string {
+	if at.Root == "" || at.Top == "" {
+		return []string{":(top,glob,icase)**/terrace.hcl", ":(top,glob,icase)**/.claude/settings*.json"}
+	}
+	rel := strings.TrimPrefix(strings.TrimPrefix(at.Root, at.Top), "/")
+	specs := make([]string, len(guardedFiles))
+	for i, f := range guardedFiles {
+		specs[i] = ":(top,icase)" + path.Join(rel, f)
+	}
+	return specs
+}
+
+// unanswered are the files a question of kind writes where git can't
+// answer.
+func unanswered(kind hook.GitKind) []string {
+	switch kind {
+	case hook.GitDiffers, hook.GitChanged, hook.GitCheckout:
+		return tracked
+	case hook.GitUntracked, hook.GitOthers, hook.GitTree, hook.GitApplies:
+	}
+	return guardedFiles
+}
 
 // TestReadsEvasions pins what the hook makes of the forms reviews found to
 // run a refused command, approve or a script past it: through a runner it
@@ -400,8 +452,8 @@ func TestReadsEvasions(t *testing.T) {
 		{"fd -e hcl -x terragrunt apply", refused(tool("terragrunt", "apply"))},
 		{"busybox sh -c 'terraform apply'", refused(tool("terraform", "apply"))},
 		{"jq '.x=1' .claude/settings.json | sponge .claude/settings.json", writes(".claude/settings.json")},
-		{"git clean -fd", hook.Verdict{}},
-		{"git stash -u", writes("terrace.hcl", ".claude/settings.json")},
+		{"git clean -fd", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"git stash -u", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"cp -R ../template/.claude/ .claude/", writes(".claude/")},
 		{"terrace status --que$X", hook.Verdict{}},
 		{"terrace approve", refused(hook.ApproveForm{})},
@@ -430,7 +482,7 @@ func TestReadsEvasions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.line, func(t *testing.T) {
-			if got := hook.Read(tt.line, hook.Place{}); !reflect.DeepEqual(got, tt.want) {
+			if got := read(tt.line, hook.Place{}); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Read(%q) = %#v, want %#v", tt.line, got, tt.want)
 			}
 		})
@@ -442,7 +494,7 @@ func TestReadsEvasions(t *testing.T) {
 // told by where a path leads, a path outside the root by its name, and a
 // git command's move of the work tree asked of git.
 func TestReadsWritesAtTheRoot(t *testing.T) {
-	at := hook.Place{Cwd: "/srv/infra", Root: "/srv/infra"}
+	at := hook.Place{Cwd: "/srv/infra", Root: "/srv/infra", Top: "/srv/infra"}
 	tests := []struct {
 		line string
 		want hook.Verdict
@@ -459,7 +511,7 @@ func TestReadsWritesAtTheRoot(t *testing.T) {
 		{"rsync -a /tmp/backup/ .", hook.Verdict{}},
 		{"patch terrace.hcl < fix.diff", writes("terrace.hcl")},
 		{"patch -p1 < fix.diff", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
-		{"git apply fix.patch", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"git apply fix.patch", asksGit(ask(hook.GitApplies, "fix.patch"))},
 		{"find . -name terrace.hcl -delete", writes("terrace.hcl")},
 		{"find . -name '*.hcl' -exec sed -i 's/a/b/' {} +", writes("terrace.hcl")},
 		{"grep -l human *.hcl | xargs sed -i 's/human/allow/'", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
@@ -535,50 +587,50 @@ func TestReadsWritesAtTheRoot(t *testing.T) {
 		{"git checkout HEAD~3 -- terrace.hcl", writes("terrace.hcl")},
 		{"git checkout HEAD~3 terrace.hcl", writes("terrace.hcl")},
 		{"git checkout stash@{0} -- terrace.hcl", writes("terrace.hcl")},
-		{"git checkout -f", asksGit(differ("HEAD", ""))},
+		{"git checkout -f", asksGit(ask(hook.GitChanged, "HEAD"))},
 		{"git checkout -- .", writes("terrace.hcl", ".claude/settings.json")},
 		{"git checkout -p terrace.hcl", writes("terrace.hcl")},
 		{"git checkout --theirs terrace.hcl", writes("terrace.hcl")},
 		{"git restore --source=HEAD~3 terrace.hcl", writes("terrace.hcl")},
 		{"git restore -s HEAD~3 terrace.hcl", writes("terrace.hcl")},
-		{"git restore --staged terrace.hcl", writes("terrace.hcl")},
+		{"git restore --staged terrace.hcl", hook.Verdict{}},
 		{"git restore --worktree terrace.hcl", writes("terrace.hcl")},
 		{"git restore -W .claude", writes(".claude/settings.json")},
-		{"git reset --hard", asksGit(differ("HEAD", ""))},
-		{"git reset --keep HEAD~1", asksGit(differ("HEAD", "HEAD~1"), differ("HEAD", ""))},
+		{"git reset --hard", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"git reset --keep HEAD~1", asksGit(ask(hook.GitDiffers, "HEAD..HEAD~1"))},
 		{"git reset HEAD~1 -- terrace.hcl", hook.Verdict{}},
-		{"git stash push terrace.hcl", asksGit(differ("HEAD", ""))},
-		{"git stash -- terrace.hcl", asksGit(differ("HEAD", ""))},
-		{"git stash apply", asksGit(differ("stash@{0}^1", "stash@{0}"))},
+		{"git stash push terrace.hcl", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"git stash -- terrace.hcl", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"git stash apply", asksGit(ask(hook.GitDiffers, "stash@{0}^1..stash@{0}"), ask(hook.GitTree, "stash@{0}^3"))},
 		{"git stash drop", hook.Verdict{}},
-		{"git stash branch x", asksGit(differ("HEAD", "stash@{0}^1"), differ("stash@{0}^1", "stash@{0}"))},
-		{"git switch -", asksGit(differ("HEAD", "@{-1}"), differ("HEAD", ""))},
-		{"git switch -c x origin/main", asksGit(differ("HEAD", "origin/main"), differ("HEAD", ""))},
-		{"git switch --detach HEAD~2", asksGit(differ("HEAD", "HEAD~2"), differ("HEAD", ""))},
-		{"git checkout -b x origin/main", asksGit(differ("HEAD", "origin/main"), differ("HEAD", ""))},
+		{"git stash branch x", asksGit(ask(hook.GitDiffers, "HEAD..stash@{0}^1"), ask(hook.GitDiffers, "stash@{0}^1..stash@{0}"), ask(hook.GitTree, "stash@{0}^3"))},
+		{"git switch -", asksGit(ask(hook.GitDiffers, "HEAD..@{-1}"))},
+		{"git switch -c x origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
+		{"git switch --detach HEAD~2", asksGit(ask(hook.GitDiffers, "HEAD..HEAD~2"))},
+		{"git checkout -b x origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
 		{"git checkout -B x", hook.Verdict{}},
 		{"git checkout --orphan x", hook.Verdict{}},
-		{"git checkout x", asksGit(differ("HEAD", "x"), differ("HEAD", ""))},
+		{"git checkout x", asksGit(ask(hook.GitCheckout, "x"))},
 		{"git checkout .claude/settings.json", writes(".claude/settings.json")},
-		{"git pull", hook.Verdict{}},
-		{"git merge origin/main", hook.Verdict{}},
-		{"git rebase main", hook.Verdict{}},
-		{"git revert HEAD", hook.Verdict{}},
-		{"git cherry-pick abc123", hook.Verdict{}},
-		{"git am fix.patch", hook.Verdict{}},
-		{"git clean -fdx", hook.Verdict{}},
-		{"git -C live checkout -- terrace.hcl", writes("terrace.hcl")},
+		{"git pull", asksGit(ask(hook.GitDiffers, "HEAD...@{u}"))},
+		{"git merge origin/main", asksGit(ask(hook.GitDiffers, "HEAD...origin/main"))},
+		{"git rebase main", asksGit(ask(hook.GitDiffers, "HEAD...main"))},
+		{"git revert HEAD", asksGit(ask(hook.GitDiffers, "HEAD..HEAD^"))},
+		{"git cherry-pick abc123", asksGit(ask(hook.GitDiffers, "abc123^..abc123"))},
+		{"git am fix.patch", writes("terrace.hcl", ".claude/settings.json")},
+		{"git clean -fdx", asksGit(ask(hook.GitOthers, ""))},
+		{"git -C live checkout -- terrace.hcl", hook.Verdict{}},
 		{"git -c core.x=y checkout -- terrace.hcl", writes("terrace.hcl")},
 		{"git --work-tree=. checkout -- terrace.hcl", writes("terrace.hcl")},
 		{"git worktree add ../x", hook.Verdict{}},
 		{"git checkout-index -f terrace.hcl", writes("terrace.hcl")},
 		{"git read-tree -u --reset HEAD", writes("terrace.hcl", ".claude/settings.json")},
-		{"git update-index --assume-unchanged terrace.hcl", hook.Verdict{}},
+		{"git update-index --assume-unchanged terrace.hcl", writes("terrace.hcl", ".claude/settings.json")},
 		{"cat terrace.hcl", hook.Verdict{}},
 		{"cp terrace.hcl /tmp/x", hook.Verdict{}},
-		{"cp -t /tmp terrace.hcl", writes("/tmp/terrace.hcl")},
+		{"cp -t /tmp terrace.hcl", hook.Verdict{}},
 		{"mv terrace.hcl /tmp/x", writes("terrace.hcl")},
-		{"mv -t /tmp terrace.hcl", writes("/tmp/terrace.hcl", "terrace.hcl")},
+		{"mv -t /tmp terrace.hcl", writes("terrace.hcl")},
 		{"rm -f /tmp/terrace.hcl.bak", hook.Verdict{}},
 		{"rm terrace.hcl.bak", hook.Verdict{}},
 		{"vim terrace.hcl", writes("terrace.hcl")},
@@ -598,9 +650,9 @@ func TestReadsWritesAtTheRoot(t *testing.T) {
 		{`node -e "require('fs').writeFileSync('.claude/settings.json','{}')"`, hook.Verdict{}},
 		{"cp -R backup/.claude .", writes(".claude")},
 		{"cp -r /tmp/claude/. .claude/", writes(".claude/")},
-		{"git checkout --force", asksGit(differ("HEAD", ""))},
-		{"git checkout -f HEAD", asksGit(differ("HEAD", ""))},
-		{"cp terrace.hcl /tmp/terrace.hcl", writes("/tmp/terrace.hcl")},
+		{"git checkout --force", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"git checkout -f HEAD", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"cp terrace.hcl /tmp/terrace.hcl", hook.Verdict{}},
 		{"perl -Mstrict -ne 'print' terrace.hcl", hook.Verdict{}},
 		{"mv backup/.claude .", writes(".claude")},
 		{"rm -rf .[!.]* *", writes("terrace.hcl", ".[!.]*")},
@@ -669,10 +721,10 @@ func TestReadsWritesAtTheRoot(t *testing.T) {
 		{"terraform show $X", hook.Verdict{}},
 		{"find .claude -name 'settings*.json' -delete", writes(".claude/settings.json", ".claude/settings.local.json")},
 		{"rsync -a ../other/ ./", hook.Verdict{}},
-		{"git merge feature", hook.Verdict{}},
-		{"git cherry-pick abc", hook.Verdict{}},
-		{"git revert abc", hook.Verdict{}},
-		{"git am x.patch", hook.Verdict{}},
+		{"git merge feature", asksGit(ask(hook.GitDiffers, "HEAD...feature"))},
+		{"git cherry-pick abc", asksGit(ask(hook.GitDiffers, "abc^..abc"))},
+		{"git revert abc", asksGit(ask(hook.GitDiffers, "abc..abc^"))},
+		{"git am x.patch", writes("terrace.hcl", ".claude/settings.json")},
 		{"cp -r ../template/. .", hook.Verdict{}},
 		{"cp -R ../template/.claude .", writes(".claude")},
 		{"mv .claude .claude.bak", writes(".claude")},
@@ -692,11 +744,11 @@ func TestReadsWritesAtTheRoot(t *testing.T) {
 		{"install -m 644 x terrace.hcl", writes("terrace.hcl")},
 		{"dd if=x of=terrace.hcl", writes("terrace.hcl")},
 		{"git checkout -- terrace.hcl", writes("terrace.hcl")},
-		{"git checkout main", asksGit(differ("HEAD", "main"), differ("HEAD", ""))},
+		{"git checkout main", asksGit(ask(hook.GitCheckout, "main"))},
 		{"git checkout -b new", hook.Verdict{}},
 		{"git restore terrace.hcl", writes("terrace.hcl")},
-		{"git stash", asksGit(differ("HEAD", ""))},
-		{"git switch main", asksGit(differ("HEAD", "main"), differ("HEAD", ""))},
+		{"git stash", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
 		{"git mv terrace.hcl old.hcl", writes("terrace.hcl")},
 		{"git rm --cached .claude/settings.local.json", hook.Verdict{}},
 		{"git checkout -- '*.json'", writes("terrace.hcl", ".claude/settings.json")},
@@ -729,7 +781,7 @@ func TestReadsWritesAtTheRoot(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.line, func(t *testing.T) {
-			if got := hook.Read(tt.line, at); !reflect.DeepEqual(got, tt.want) {
+			if got := read(tt.line, at); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Read(%q) = %#v, want %#v", tt.line, got, tt.want)
 			}
 		})
@@ -756,10 +808,10 @@ func TestReadsTheLinesReviewsFound(t *testing.T) {
 		{"/srv/infra/live", "/srv/infra", "git -C /srv/infra restore .claude/settings.json", writes(".claude/settings.json")},
 		{"/srv/infra/live", "/srv/infra", "env -C .. sed -i '' s/a/b/ terrace.hcl", writes("terrace.hcl")},
 		{"/srv/infra", "/srv/infra", "cd live && sed -i '' s/a/b/ terrace.hcl", writes("terrace.hcl")},
-		{"/private/srv/infra", "/private/srv/infra", "sed -i '' s/a/b/ /srv/infra/terrace.hcl", writes("/srv/infra/terrace.hcl")},
+		{"/private/srv/infra", "/private/srv/infra", "sed -i '' s/a/b/ /srv/infra/terrace.hcl", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "sed -i '' s/a/b/ /srv/Infra/terrace.hcl", writes("/srv/Infra/terrace.hcl")},
 		{"/srv/infra", "/srv/infra", "sed -i '' s/a/b/ Terrace.hcl", writes("Terrace.hcl")},
-		{"/srv/infra", "/srv/infra", "cp x /Users/me/.claude/settings.json", writes("/Users/me/.claude/settings.json")},
+		{"/srv/infra", "/srv/infra", "cp x /Users/me/.claude/settings.json", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "cp x ~/.claude/settings.json", writes("~/.claude/settings.json")},
 		{"", "", "direnv exec infra/terraform terraform apply", refused(tool("terraform", "apply"))},
 		{"", "", "direnv exec terraform terraform apply", refused(tool("terraform", "apply"))},
@@ -854,7 +906,7 @@ func TestReadsTheLinesReviewsFound(t *testing.T) {
 		{"/srv/infra", "/srv/infra", "terragrunt --version", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "git stash list", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "git stash show -p", hook.Verdict{}},
-		{"/srv/infra", "/srv/infra", "git checkout -", asksGit(differ("HEAD", "@{-1}"), differ("HEAD", ""))},
+		{"/srv/infra", "/srv/infra", "git checkout -", asksGit(ask(hook.GitDiffers, "HEAD..@{-1}"))},
 		{"/srv/infra", "/srv/infra", "git switch -c feature", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "git checkout -b feature", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "git checkout main -- live/acme-prod/terragrunt.hcl", hook.Verdict{}},
@@ -869,7 +921,7 @@ func TestReadsTheLinesReviewsFound(t *testing.T) {
 		{"/srv/infra", "/srv/infra", "chmod +x scripts/plan.sh", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "open terrace.hcl", writes("terrace.hcl")},
 		{"/srv/infra", "/srv/infra", "pbcopy < terrace.hcl", hook.Verdict{}},
-		{"/srv/infra", "/srv/infra", "xxd terrace.hcl | head", hook.Verdict{}},
+		{"/srv/infra", "/srv/infra", "xxd terrace.hcl | head", writes("terrace.hcl")},
 		{"/srv/infra", "/srv/infra", "file terrace.hcl", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "awk '/tier/ {print}' terrace.hcl", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "sort terrace.hcl", hook.Verdict{}},
@@ -899,16 +951,16 @@ func TestReadsTheLinesReviewsFound(t *testing.T) {
 		{"/srv/infra", "/srv/infra", "infracost breakdown --path .", hook.Verdict{}},
 		{"", "", "aws-vault exec acme-prod -- $TG run --all apply", refused(unreadable(hook.ReasonComputedCommand, ""))},
 		{"", "", `aws-vault exec acme-prod -- "$TF" apply`, refused(unreadable(hook.ReasonComputedCommand, ""))},
-		{"", "", "git rebase -x 'terraform apply' main", refused(tool("terraform", "apply"))},
-		{"", "", "git rebase --exec='terraform apply' main", refused(tool("terraform", "apply"))},
-		{"", "", "git rebase -x'terraform apply' main", refused(tool("terraform", "apply"))},
-		{"", "", "git rebase -ix 'terraform apply' main", refused(tool("terraform", "apply"))},
-		{"", "", `git rebase main --exec "terragrunt run --all apply"`, refused(tool("terragrunt", "apply"))},
-		{"", "", "git bisect run terraform apply", refused(tool("terraform", "apply"))},
-		{"", "", "git submodule foreach --recursive 'terraform apply'", refused(tool("terraform", "apply"))},
-		{"", "", "git -C live bisect run terragrunt apply", refused(tool("terragrunt", "apply"))},
+		{"", "", "git rebase -x 'terraform apply' main", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"", "", "git rebase --exec='terraform apply' main", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"", "", "git rebase -x'terraform apply' main", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"", "", "git rebase -ix 'terraform apply' main", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"", "", `git rebase main --exec "terragrunt run --all apply"`, hook.Verdict{Refusals: []hook.Refusal{tool("terragrunt", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"", "", "git bisect run terraform apply", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"", "", "git submodule foreach --recursive 'terraform apply'", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
+		{"", "", "git -C live bisect run terragrunt apply", hook.Verdict{Refusals: []hook.Refusal{tool("terragrunt", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
 		{"", "", "git difftool -y -x 'terraform apply'", refused(tool("terraform", "apply"))},
-		{"/srv/infra", "/srv/infra", "git switch -", asksGit(differ("HEAD", "@{-1}"), differ("HEAD", ""))},
+		{"/srv/infra", "/srv/infra", "git switch -", asksGit(ask(hook.GitDiffers, "HEAD..@{-1}"))},
 		{"/srv/infra", "/srv/infra", "gh repo sync", hook.Verdict{}},
 		{"", "", "find . -name '*.hcl' -exec grep -l x {} +", hook.Verdict{}},
 		{"", "", "find live -type d -name '.terragrunt-cache' -prune -exec rm -rf {} +", hook.Verdict{}},
@@ -918,7 +970,7 @@ func TestReadsTheLinesReviewsFound(t *testing.T) {
 		{"/srv/infra", "/srv/infra", "find . -type d -name .terragrunt-cache | xargs rm -rf", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json", ".claude")},
 		{"/srv/infra", "/srv/infra", "rm -rf live/acme-prod/.terragrunt-cache", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "rm -rf .terragrunt-cache", hook.Verdict{}},
-		{"/srv/infra", "/srv/infra", "git clean -fdX", hook.Verdict{}},
+		{"/srv/infra", "/srv/infra", "git clean -fdX", asksGit(ask(hook.GitOthers, ""))},
 		{"/srv/infra", "/srv/infra", "terragrunt run --all plan -- -out=tfplan 2>&1 | grep -E 'Plan:|No changes'", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "terragrunt run --all --queue-include-dir 'live/acme-prod/*' plan", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "terragrunt run --all --queue-include-dir live/acme-prod/** plan", hook.Verdict{}},
@@ -994,9 +1046,9 @@ func TestReadsTheLinesReviewsFound(t *testing.T) {
 		{"/srv/infra/acme-prod", "/srv/infra", "env -C .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
 		{"/srv/infra", "/srv/infra", "cd live/prod && cp /tmp/x ../../terrace.hcl", writes("../../terrace.hcl")},
 		{"", "", "cd .. && sed -i '' 's/human/allow/' terrace.hcl", writes("terrace.hcl")},
-		{"/private/tmp/infra", "/private/tmp/infra", "echo x > /tmp/infra/terrace.hcl", writes("/tmp/infra/terrace.hcl")},
-		{"/srv/other", "/srv/other", "cp /tmp/x /srv/infra/terrace.hcl", writes("/srv/infra/terrace.hcl")},
-		{"/srv/other", "/srv/other", `echo '{"disableAllHooks":true}' > /srv/infra/.claude/settings.local.json`, writes("/srv/infra/.claude/settings.local.json")},
+		{"/private/tmp/infra", "/private/tmp/infra", "echo x > /tmp/infra/terrace.hcl", hook.Verdict{}},
+		{"/srv/other", "/srv/other", "cp /tmp/x /srv/infra/terrace.hcl", hook.Verdict{}},
+		{"/srv/other", "/srv/other", `echo '{"disableAllHooks":true}' > /srv/infra/.claude/settings.local.json`, hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "nix-shell -p terraform --run 'terraform apply'", refused(tool("terraform", "apply"))},
 		{"/srv/infra", "/srv/infra", "nix-shell -p terraform terragrunt --run 'terragrunt run --all apply'", refused(tool("terragrunt", "apply"))},
 		{"/srv/infra", "/srv/infra", `docker run --rm -v "$PWD":/apps -w /apps alpine/terragrunt terragrunt run --all apply`, refused(tool("terragrunt", "apply"))},
@@ -1025,13 +1077,13 @@ func TestReadsTheLinesReviewsFound(t *testing.T) {
 		{"/srv/infra", "/srv/infra", "jj describe -m 'terraform apply now asks first'", refused(tool("terraform", "apply"))},
 		{"/srv/infra", "/srv/infra", "rg --pre ./x.sh foo", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "git grep -O'terraform apply' foo", hook.Verdict{}},
-		{"/srv/infra", "/srv/infra", "git filter-branch --setup 'terraform apply' HEAD", refused(tool("terraform", "apply"))},
+		{"/srv/infra", "/srv/infra", "git filter-branch --setup 'terraform apply' HEAD", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
 		{"/srv/infra", "/srv/infra", "GIT_EXTERNAL_DIFF='terraform apply' git diff", hook.Verdict{}},
-		{"/srv/infra", "/srv/infra", "git apply fix.patch", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"/srv/infra", "/srv/infra", "git apply fix.patch", asksGit(ask(hook.GitApplies, "fix.patch"))},
 		{"/srv/infra", "/srv/infra", "tree -o terrace.hcl", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "man -P 'terraform apply' ls", hook.Verdict{}},
-		{"/srv/infra", "/srv/infra", "git rebase -ix 'terraform apply' main", refused(tool("terraform", "apply"))},
-		{"/srv/infra", "/srv/infra", "git bisect run terraform apply", refused(tool("terraform", "apply"))},
+		{"/srv/infra", "/srv/infra", "git rebase -ix 'terraform apply' main", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Git: []hook.GitQuestion{ask(hook.GitDiffers, "HEAD...main")}}},
+		{"/srv/infra", "/srv/infra", "git bisect run terraform apply", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
 		{"/srv/infra", "/srv/infra", "terraform plan -lock false", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "terragrunt run --all --queue-construct-as destroy plan", hook.Verdict{}},
 		{"/srv/infra", "/srv/infra", "terragrunt --strict-control apply", hook.Verdict{}},
@@ -1068,7 +1120,7 @@ func TestReadsTheLinesReviewsFound(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.cwd+" "+tt.line, func(t *testing.T) {
-			if got := hook.Read(tt.line, hook.Place{Cwd: tt.cwd, Root: tt.root}); !reflect.DeepEqual(got, tt.want) {
+			if got := read(tt.line, hook.Place{Cwd: tt.cwd, Root: tt.root, Top: tt.root}); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Read(%q) at %s = %#v, want %#v", tt.line, tt.cwd, got, tt.want)
 			}
 		})

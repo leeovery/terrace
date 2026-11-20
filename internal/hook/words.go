@@ -32,6 +32,9 @@ type word struct {
 	// head is its literal text before its first expansion: what its value
 	// begins with for certain.
 	head string
+	// tail is its literal text after its last expansion: what its value
+	// ends with for certain.
+	tail string
 	// text is its literal parts alone, every expansion left out: what it
 	// names for certain, as a path ending in terrace.hcl.
 	text string
@@ -99,13 +102,18 @@ func braced(w *syntax.Word) []word {
 // readWord reads w, its quotes removed.
 func readWord(w *syntax.Word) word {
 	out := word{ok: true}
-	var text, head strings.Builder
+	var text, head, tail strings.Builder
 	expanded := false
 	lit := func(s string) {
 		text.WriteString(s)
+		tail.WriteString(s)
 		if !expanded {
 			head.WriteString(s)
 		}
+	}
+	expand := func() {
+		expanded = true
+		tail.Reset()
 	}
 	for _, part := range w.Parts {
 		switch p := part.(type) {
@@ -116,7 +124,10 @@ func readWord(w *syntax.Word) word {
 		case *syntax.SglQuoted:
 			// $'…' reads its backslashes as escapes, which aren't read here.
 			if p.Dollar && strings.Contains(p.Value, `\`) {
-				out.ok, expanded = false, true
+				out.ok = false
+				text.WriteString(p.Value)
+				expand()
+				continue
 			}
 			lit(p.Value)
 		case *syntax.DblQuoted:
@@ -126,15 +137,15 @@ func readWord(w *syntax.Word) word {
 					continue
 				}
 				out.expansion(q)
-				expanded = true
+				expand()
 			}
 		default:
 			out.expansion(p)
 			out.split = true
-			expanded = true
+			expand()
 		}
 	}
-	out.text, out.head = text.String(), head.String()
+	out.text, out.head, out.tail = text.String(), head.String(), tail.String()
 	if out.ok {
 		out.lit = out.text
 	}

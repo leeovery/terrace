@@ -41,6 +41,8 @@ type Deps struct {
 	Claude claudecode.Machine
 	// Git tells the hook which guarded files a git command would change.
 	Git Git
+	// Home is the person's home folder, which ~ names.
+	Home string
 	// Now is the wall clock; its zone is the one times are given in.
 	Now func() time.Time
 	// Terminals are which of stdin and stdout are terminals.
@@ -84,17 +86,37 @@ type Launcher interface {
 }
 
 // Records opens a repo's kept runs from a folder in it, or locates the repo
-// alone, or the main checkout of its git work tree, as runs.Opener does.
+// alone, as runs.Opener does.
 type Records interface {
 	Open(ctx context.Context, cwd string) (runs.Repo, error)
 	Locate(ctx context.Context, cwd string) (runs.Repo, error)
-	MainWorktree(ctx context.Context, top string) (string, error)
 }
 
-// Git tells which of paths, from dir, differ between the commits from and
-// to, or the work tree where to is empty, as git.Client does.
+// Git answers the hook's questions of a work tree, as git.Client does: of
+// its commits, and of its files.
 type Git interface {
-	Differs(ctx context.Context, dir, from, to string, paths []string) ([]string, error)
+	GitCommits
+	GitFiles
+}
+
+// GitCommits answers the hook's questions of a work tree's commits: which
+// guarded files differ across a range, from a commit to the work tree, or
+// in a commit of its own, and whether a name is a commit.
+type GitCommits interface {
+	Differs(ctx context.Context, dir, rng string, specs []string) ([]string, error)
+	Changed(ctx context.Context, dir, rev string, specs []string) ([]string, error)
+	Tree(ctx context.Context, dir, rev string, specs []string) ([]string, error)
+	IsCommit(ctx context.Context, dir, rev string) (bool, error)
+}
+
+// GitFiles answers the hook's questions of a work tree's files: those git
+// doesn't track, or ignores too, whether it tracks a path, and those a
+// patch touches.
+type GitFiles interface {
+	Untracked(ctx context.Context, dir string, specs []string) ([]string, error)
+	Others(ctx context.Context, dir string, specs []string) ([]string, error)
+	Tracks(ctx context.Context, dir, spec string) (bool, error)
+	Applies(ctx context.Context, dir, patch string) ([]string, error)
 }
 
 // Process runs a run in the process launched for it, as launch.Process

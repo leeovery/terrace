@@ -94,6 +94,15 @@ type toolWords struct {
 	// inits is whether init may be the command; untold whether a word the
 	// shell computes or globs may stand at a command word.
 	inits, untold bool
+	// i is the index of the word being read, and exec that of Terragrunt's
+	// exec where it stands at a command word, -1 where it doesn't.
+	i, exec int
+}
+
+// told reports whether the words read so far tell all the rest can: past
+// its command, where no init's option may follow.
+func (t *toolWords) told() bool {
+	return !t.inits && !t.skip && !t.maybe && !slices.ContainsFunc(t.at, func(p position) bool { return p.kind != pastCommand })
 }
 
 // tool reads a guarded tool's words, refusing a command that writes: a
@@ -102,23 +111,28 @@ type toolWords struct {
 // lead such as state. A -- ends Terragrunt's options, not its command: run
 // -- apply runs apply, but plan -- apply runs plan, handing apply on. An
 // option of init's that moves state, or a word the shell computes or
-// globs after init that may be one, is refused too. Its help never writes. A word the shell
-// computes or globs that may stand at a command word, and may tell a
-// refused command, leaves its command untold, where no word tells it.
-func (r *reader) tool(name string, args []word) {
-	if helpAsked(name, args) {
-		return
+// globs after init that may be one, is refused too. Its help never
+// writes. A word the shell computes or globs that may stand at a command
+// word, and may tell a refused command, leaves its command untold, where
+// no word tells it. It's where Terragrunt's exec stands among args, -1
+// where it doesn't.
+func (r *reader) tool(name string, args []word) int {
+	t := &toolWords{name: name, args: args, at: []position{{kind: atCommand}}, exec: -1}
+	var f Refusal
+	for t.i = 0; t.i < len(args) && f == nil && !t.told(); t.i++ {
+		f = t.read(args[t.i])
 	}
-	t := &toolWords{name: name, args: args, at: []position{{kind: atCommand}}}
-	for _, a := range args {
-		if f := t.read(a); f != nil {
-			r.refuse(f)
-			return
-		}
+	if f == nil && t.untold {
+		f = Unreadable{Reason: ReasonComputedWords, Command: name}
 	}
-	if t.untold {
-		r.refuse(Unreadable{Reason: ReasonComputedWords, Command: name})
+	switch {
+	case f == nil && t.exec < 0, helpAsked(name, args):
+		return -1
+	case f != nil:
+		r.refuse(f)
+		return -1
 	}
+	return t.exec
 }
 
 // read reads the next of the tool's words, and is the refusal it tells.
@@ -199,6 +213,8 @@ func (t *toolWords) from(p position, a word) ([]position, Refusal) {
 			return []position{p}, nil
 		case t.name == "terragrunt" && w == "stack":
 			return []position{{kind: atStackRun}}, nil
+		case t.name == "terragrunt" && w == "exec" && t.exec < 0:
+			t.exec = t.i
 		}
 	case atLead:
 		if slices.Contains(refusedWithin[p.lead], w) {

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/leeovery/terrace/internal/errkind"
 )
@@ -70,18 +71,39 @@ func (s Setup) Changes() (Changes, error) {
 		return Changes{}, err
 	}
 	shared := files[0]
-	c := Changes{Missing: shared.missing(), Undone: undoings(files), Unread: unread, settings: file{path: shared.path, read: shared.doc}}
-	if len(c.Missing) > 0 {
-		if c.settings.data, err = merged(shared, c.Missing); err != nil {
-			return Changes{}, &SettingsError{Path: shared.path, Err: err}
-		}
+	c := Changes{Missing: shared.missing(), Unread: unread, settings: file{path: shared.path, read: shared.doc}}
+	after, err := afterSetup(files, c.Missing)
+	if err != nil {
+		return Changes{}, err
 	}
+	c.settings.data, c.Undone = after[0].doc, undoings(after)
 	c.skill = file{path: filepath.Join(s.Root, filepath.FromSlash(SkillFile)), data: s.Skill}
 	if c.skill.read, err = readFile(c.skill.path); err != nil {
 		return Changes{}, err
 	}
 	c.Skill = skillChange(c.skill)
 	return c, nil
+}
+
+// afterSetup are files as setup leaves them: the repo's own, the first,
+// with missing merged in. What the merge resolves, as a hook's timeout
+// once it blocks where it fails, no longer undoes the hook.
+func afterSetup(files []settingsFile, missing []Item) ([]settingsFile, error) {
+	if len(missing) == 0 {
+		return files, nil
+	}
+	shared := files[0]
+	doc, err := merged(shared, missing)
+	if err != nil {
+		return nil, &SettingsError{Path: shared.path, Err: err}
+	}
+	s, err := parseSettings(shared.path, doc)
+	if err != nil {
+		return nil, err
+	}
+	after := slices.Clone(files)
+	after[0].settings, after[0].doc = s, doc
+	return after, nil
 }
 
 // readFile is the file at path, nil where there's none.

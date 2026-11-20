@@ -149,6 +149,10 @@ func (noGit) TopLevel(_ context.Context, dir string) (string, error) {
 	return "", fmt.Errorf("git rev-parse in %s: %w", dir, git.ErrNotRepository)
 }
 
+func (noGit) Tops(_ context.Context, dir string) (top, common string, err error) {
+	return "", "", fmt.Errorf("git rev-parse in %s: %w", dir, git.ErrNotRepository)
+}
+
 func (noGit) CommonDir(_ context.Context, dir string) (string, error) {
 	return "", fmt.Errorf("git rev-parse in %s: %w", dir, git.ErrNotRepository)
 }
