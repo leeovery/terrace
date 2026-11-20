@@ -163,6 +163,17 @@ func (w *world) waiting(need seam.Need) *record.Run {
 	return run
 }
 
+// alongside runs f beside the test, which waits for it at its cleanup: a
+// bubble runs its cleanups before it waits for its goroutines, so a write
+// of f's the command didn't wait for would race the removal of the world's
+// folders.
+func alongside(t *testing.T, f func()) {
+	t.Helper()
+	var wg sync.WaitGroup
+	wg.Go(f)
+	t.Cleanup(wg.Wait)
+}
+
 // started is a run of verb on acme-prod/production over vpc and database,
 // in a tier where apply and destroy need a person.
 func started(verb config.Verb) seam.RunStarted {

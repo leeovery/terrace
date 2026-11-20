@@ -392,11 +392,11 @@ func TestWaitExitsFourAtAQuestion(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newWorld(t)
 				run := w.start(started(tt.verb))
-				go func() {
+				alongside(t, func() {
 					time.Sleep(200 * time.Millisecond)
 					asks := seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: epoch.Add(time.Hour)}
 					_, _, _ = run.Append(context.WithoutCancel(t.Context()), asks) // a failure shows as wait never returning
-				}()
+				})
 
 				code, stdout, _ := w.terrace("wait", "k7f2")
 
@@ -414,7 +414,7 @@ func TestCancelPrintsTheRunsClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
 		run := w.waiting(seam.NeedClick)
-		go closeOnceCancelled(t, run)
+		alongside(t, func() { closeOnceCancelled(t, run) })
 
 		code, stdout, _ := w.terrace("cancel", "k7f2", "--json")
 
