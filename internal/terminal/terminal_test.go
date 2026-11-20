@@ -17,7 +17,9 @@ func TestMain(m *testing.M) { testguard.Main(m) }
 // Ctrl-C arrives as a key, as the view sets the terminal; an escape
 // sequence, as an arrow sends or a late answer to the background query,
 // is dropped whole, however the reads split it, so none of its bytes is
-// taken for a key; Esc is a lone ESC with nothing after it.
+// taken for a key; a control character inside one ends it and is read as
+// its key; ESC ESC is Esc, then a sequence; and a pause ends a lone ESC as
+// Esc, and drops a sequence left unfinished.
 func TestADecoderReadsTheKeysAViewTakes(t *testing.T) {
 	t.Parallel()
 	ctrlC, esc, enter := terminal.Key{Kind: terminal.KeyCtrlC}, terminal.Key{Kind: terminal.KeyEsc}, terminal.Key{Kind: terminal.KeyEnter}
@@ -41,6 +43,15 @@ func TestADecoderReadsTheKeysAViewTakes(t *testing.T) {
 		{"a late answer to DA1 dropped", []string{"\x1b[?62;22c"}, nil},
 		{"a late answer to DA1 split before its c", []string{"\x1b[?62;22", "c", pause}, nil},
 		{"other controls dropped", []string{"\x01\x7fd"}, []terminal.Key{r('d')}},
+		{"Esc, then DA1's answer", []string{"\x1b\x1b[?62;22c"}, []terminal.Key{esc}},
+		{"Ctrl-C inside a CSI", []string{"\x1b[1\x03d"}, []terminal.Key{ctrlC, r('d')}},
+		{"Ctrl-C after Esc", []string{"\x1b\x03"}, []terminal.Key{esc, ctrlC}},
+		{"Ctrl-C after Esc and O", []string{"\x1bO\x03"}, []terminal.Key{ctrlC}},
+		{"an OSC left unfinished, dropped at a pause", []string{"\x1b]", pause, "\x03", pause, "d"}, []terminal.Key{ctrlC, r('d')}},
+		{"a CSI left unfinished, dropped at a pause", []string{"\x1b[", pause, "d"}, []terminal.Key{r('d')}},
+		{"Esc then P, a string cut short by Ctrl-C", []string{"\x1b", "P", "\x03d"}, []terminal.Key{ctrlC, r('d')}},
+		{"a string ended by ST", []string{"\x1bP1$r\x1b\\d"}, []terminal.Key{r('d')}},
+		{"a string cut short by ESC", []string{"\x1b]11;\x1b[Ad"}, []terminal.Key{r('d')}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

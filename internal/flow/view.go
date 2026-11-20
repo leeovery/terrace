@@ -71,8 +71,9 @@ type View struct {
 	// settled: blank rows never stack.
 	blankAbove bool
 	phase      phase
-	// detaching is the Ctrl-C question up in the key line's place.
-	detaching bool
+	// detaching is the Ctrl-C question up in the key line's place; asked
+	// as rows, that it has settled as rows, where no block could hold it.
+	detaching, askedAsRows bool
 	// finished is whether the run's close has settled.
 	finished bool
 }
@@ -220,8 +221,10 @@ func flagWords(f seam.Flags) []string {
 // allows. It's the groups the header had no room for, which join the
 // line under it.
 func (v *View) runHeader(s *sheet) []group {
-	left := []ink.Span{ink.S(string(v.run.Verb), ink.Bold), ink.S(" ", ink.Plain), ink.S(v.target(v.run.Target), ink.Plain)}
 	code := ink.S(string(v.run.Code), ink.Bold)
+	verb := string(v.run.Verb)
+	target := ink.CutPath(v.target(v.run.Target), s.titleRoom(code)-ink.Width(verb)-1)
+	left := []ink.Span{ink.S(verb, ink.Bold), ink.S(" ", ink.Plain), ink.S(target, ink.Plain)}
 	region := ink.Verbatim(v.run.Region)
 	if region == "" {
 		s.header(left, []ink.Span{code})

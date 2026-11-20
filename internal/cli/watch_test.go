@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -156,5 +157,32 @@ func TestAPanicReadingTheRecordComesAsItsError(t *testing.T) {
 	}
 	if _, open := <-events; open {
 		t.Error("the events went on after the panic, want them closed")
+	}
+}
+
+// Once watch has waited, the run it finds draws below its header, a blank
+// row between.
+func TestWatchDrawsTheRunItWaitedForBelowItsHeader(t *testing.T) {
+	w := newWorld(t)
+	out := &seenOut{text: "terrace ─ watch", seen: make(chan struct{})}
+	alongside(t, func() {
+		select {
+		case <-out.seen:
+		case <-t.Context().Done():
+			return
+		}
+		w.startAsked(startedOn(config.VerbApply, "acme-staging/staging"), epoch.Add(time.Hour))
+	})
+	root := cli.NewRootCommand(w.deps())
+	root.SetOut(out)
+	root.SetErr(io.Discard)
+
+	code := cli.Execute(t.Context(), root, []string{"watch"}, cli.Shower{Stderr: io.Discard, Zone: zone})
+
+	got := out.String()
+	lines := strings.Split(got, "\n")
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, " terrace ─ apply") })
+	if code != 4 || i < 1 || lines[i-1] != "" {
+		t.Errorf("terrace watch = %d,\n%s\nwant 4, the run found below watch's header, a blank row between", code, got)
 	}
 }

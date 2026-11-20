@@ -131,7 +131,7 @@ func TestRunFramesDrawAsTheirGoldenFrames(t *testing.T) {
 		drawn[name("round2-plan")] = draw(t, w, tall, nordfox).
 			play(k7f2.Until(seamtest.K7F2Round2Planning)).at(seamtest.K7F2Round2Planning).fromLastHeader()
 		ctrlc := draw(t, w, tall, nordfox).play(k7f2.Until(seamtest.K7F2Applying))
-		ctrlc.view.SetDetaching(true)
+		ctrlc.view.PutQuestion()
 		drawn[name("ctrlc")] = ctrlc.at(seamtest.K7F2Applying).fromLastHeader()
 		drawn[name("detached")] = detachedAt(t, w, tall, k7f2).fromLastHeader()
 		drawn[name("watch-join")] = draw(t, w, tall, nordfox).

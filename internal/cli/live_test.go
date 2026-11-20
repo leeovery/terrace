@@ -17,16 +17,36 @@ import (
 	"github.com/leeovery/terrace/internal/terminal"
 )
 
-// screen is a terminal for a run's view: its size, its background, and keys
-// that never come. A background job's screen gives no keys.
+// screen is a terminal for a run's view: its size, its background, keys
+// that never come, and Ctrl-Z, never pressed. A background job's screen
+// gives no keys.
 type screen struct {
 	cols, rows int
 	bg         *ink.RGB
 	background bool
 	keys       *keys
+	stops      *stops
 }
 
 func (s *screen) Size() (int, int) { return s.cols, s.rows }
+
+func (s *screen) Foreground() bool { return !s.background }
+
+func (s *screen) TakeStops() terminal.StopSource {
+	s.stops = &stops{}
+	return s.stops
+}
+
+// stops is Ctrl-Z, never pressed, that knows whether it was handed back.
+type stops struct {
+	released atomic.Bool
+}
+
+func (*stops) C() <-chan os.Signal { return nil }
+
+func (*stops) Suspend(terminal.Pauser) error { return nil }
+
+func (s *stops) Release() { s.released.Store(true) }
 
 func (s *screen) OpenKeys(ask terminal.Ask) (terminal.KeySource, error) {
 	if s.background {
@@ -50,9 +70,9 @@ type keys struct {
 
 func (k *keys) C() <-chan terminal.Key { return k.c }
 
-func (k *keys) Stops() <-chan os.Signal { return nil }
+func (k *keys) Pause() error { return nil }
 
-func (k *keys) Suspend() error { return nil }
+func (k *keys) Resume() error { return nil }
 
 func (k *keys) Background() (ink.RGB, bool) {
 	if k.bg == nil {
@@ -125,8 +145,8 @@ func live(t *testing.T, w *world) (int, string) {
 
 // 4.1.6, 8.2.1: in a terminal, the command that starts a run shows it live:
 // the cursor hidden and the block redrawn in place, then, as the run
-// closes, the block erased, the cursor shown again and the terminal's keys
-// put back.
+// closes, the block erased, the cursor shown again, the terminal's keys
+// put back and Ctrl-Z handed back.
 func TestAStartInATerminalShowsItsRunLive(t *testing.T) {
 	w := newWorld(t)
 	scr := &screen{cols: 108, rows: 40}
@@ -148,6 +168,9 @@ func TestAStartInATerminalShowsItsRunLive(t *testing.T) {
 	}
 	if scr.keys == nil || !scr.keys.closed.Load() {
 		t.Error("the terminal's keys weren't read and put back")
+	}
+	if scr.stops == nil || !scr.stops.released.Load() {
+		t.Error("Ctrl-Z wasn't taken for the view and handed back")
 	}
 }
 

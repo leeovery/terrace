@@ -264,9 +264,10 @@ func TestAFollowerEndsOnTheRecordsError(t *testing.T) {
 }
 
 // A terminal narrowed below the flow's least width, or shortened below ten
-// rows, mid-run has its block erased, rows still settling; once there's
-// room again the block is drawn again (design/terminal-ui.md, "Narrow,
-// short or dumb terminals").
+// rows, mid-run has its block erased, rows still settling, as has one the
+// process is in the background of, where a block would draw over the
+// shell; once there's room again the block is drawn again
+// (design/terminal-ui.md, "Narrow, short or dumb terminals").
 func TestABlockGoesWhileItsTerminalHasNoRoom(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fw := newFollowing(seamtest.K7F2Applying)
@@ -276,18 +277,20 @@ func TestABlockGoesWhileItsTerminalHasNoRoom(t *testing.T) {
 		ended := fw.run(ctx)
 		synctest.Wait()
 		steps := []struct {
-			name          string
-			width, height int
-			block         bool
+			name   string
+			screen flow.Screen
+			block  bool
 		}{
-			{"roomy", 108, 40, true},
-			{"narrowed to 51", 51, 40, false},
-			{"widened to 52", 52, 40, true},
-			{"shortened to 9", 108, 9, false},
-			{"heightened to 10", 108, 10, true},
+			{"roomy", flow.Screen{Width: 108, Height: 40}, true},
+			{"narrowed to 51", flow.Screen{Width: 51, Height: 40}, false},
+			{"widened to 52", flow.Screen{Width: 52, Height: 40}, true},
+			{"shortened to 9", flow.Screen{Width: 108, Height: 9}, false},
+			{"heightened to 10", flow.Screen{Width: 108, Height: 10}, true},
+			{"in the background", flow.Screen{Width: 108, Height: 40, Background: true}, false},
+			{"in the foreground again", flow.Screen{Width: 108, Height: 40}, true},
 		}
 		for _, step := range steps {
-			fw.resize(step.width, step.height)
+			fw.size.Store(&step.screen)
 			time.Sleep(flow.SpinnerFrame)
 			synctest.Wait()
 			if got := fw.out.shows("applied"); got != step.block {
@@ -418,6 +421,95 @@ func TestAHangupDetachesCleanlyWithTheTerminalGone(t *testing.T) {
 		ended := fw.run(ctx)
 		synctest.Wait()
 		cancel()
+		if end, err := ended(); end != flow.EndDetached || err != nil {
+			t.Errorf("Run() = %d, %v; want a clean detach", end, err)
+		}
+	})
+}
+
+// Ctrl-C's question stays in sight, once, as the room changes: asked in the
+// block and the block gone, it settles as rows; settled as rows and the
+// block back, the block draws only the keys that answer it; Esc takes it
+// down, and the next Ctrl-C asks it again.
+func TestCtrlCsQuestionStaysInSightOnceAsTheRoomChanges(t *testing.T) {
+	const asked = "Detach from k7f2, or cancel it?"
+	tests := []struct {
+		name  string
+		first int
+	}{
+		{"asked in the block", 108},
+		{"asked as rows", 51},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fw := newFollowing(seamtest.K7F2Applying)
+				fw.resize(tt.first, 40)
+				fw.replay(seamtest.K7F2().Until(seamtest.K7F2Applying))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ended := fw.run(ctx)
+				synctest.Wait()
+				step := func(width int, k *terminal.Key) {
+					fw.resize(width, 40)
+					if k != nil {
+						fw.keys <- *k
+					}
+					time.Sleep(flow.SpinnerFrame)
+					synctest.Wait()
+				}
+				shown := func() int {
+					n := strings.Count(fw.out.settledText(), asked)
+					if fw.out.shows(asked) {
+						n++
+					}
+					return n
+				}
+				ctrlC, escape := terminal.Key{Kind: terminal.KeyCtrlC}, terminal.Key{Kind: terminal.KeyEsc}
+
+				step(tt.first, &ctrlC)
+				for _, width := range []int{51, 108, 51, 108} {
+					step(width, nil)
+					if n := shown(); n != 1 {
+						t.Fatalf("at %d columns the question shows %d times, want once; rows\n%s\nblock %q", width, n, fw.out.settledText(), fw.out.block)
+					}
+				}
+				if !fw.out.shows("d detach   c cancel   esc back") {
+					t.Errorf("the block reads %q, want the keys that answer the question", fw.out.block)
+				}
+				step(108, &ctrlC)
+				if n := shown(); n != 1 {
+					t.Errorf("a second Ctrl-C shows the question %d times, want once", n)
+				}
+				step(108, &escape)
+				if !fw.out.shows("ctrl-c detach or cancel") {
+					t.Errorf("after Esc the block reads %q, want its key line back", fw.out.block)
+				}
+				step(51, &ctrlC)
+				if n := strings.Count(fw.out.settledText(), asked); n != 2 {
+					t.Errorf("asked again with no room, the question settled %d times in all, want twice", n)
+				}
+				cancel()
+				if _, err := ended(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+// A terminal that hung up while the process was stopped is a hangup's
+// clean detach once it's continued (4.8.7).
+func TestATerminalHungUpWhileStoppedDetachesCleanly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fw := newFollowing(seamtest.K7F2Applying)
+		stops := make(chan os.Signal)
+		fw.f.Keyboard.Stops = stops
+		fw.f.Keyboard.Suspend = func() error { return terminal.ErrHungUp }
+		fw.replay(seamtest.K7F2().Until(seamtest.K7F2Applying))
+		ended := fw.run(t.Context())
+		synctest.Wait()
+		stops <- syscall.SIGTSTP
 		if end, err := ended(); end != flow.EndDetached || err != nil {
 			t.Errorf("Run() = %d, %v; want a clean detach", end, err)
 		}

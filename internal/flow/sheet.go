@@ -37,15 +37,18 @@ type form struct {
 
 // What a unit's row keeps room for beside its name: its time, "1h 05m"
 // and the two spaces before it, and where its changes share the row, a
-// few cells of them.
+// few cells of them. The name column is never narrower than leastNames,
+// so a short name never reaches a running unit's mark.
 const (
-	timeRoom = 8
-	itemRoom = 20
+	timeRoom   = 8
+	itemRoom   = 20
+	leastNames = 16
 )
 
 // formAt is the form at a terminal w columns wide, for a run whose longest
 // unit name is names cells. The name column is as wide as the longest
-// name, but for the room the row keeps: a name past it is cut.
+// name, but for the room the row keeps, where a name past it is cut, and
+// never narrower than leastNames.
 func formAt(w, names int) form {
 	l := min(max(w, LeastWidth), MostWidth)
 	narrow := l < narrowWidth
@@ -53,7 +56,7 @@ func formAt(w, names int) form {
 	if !narrow {
 		most -= itemRoom
 	}
-	xc := 3 + min(names, most) + 1
+	xc := 3 + max(min(names, most), leastNames) + 1
 	return form{width: l, short: l < shortWidth, narrow: narrow, xc: xc, xi: xc + counts}
 }
 
@@ -208,6 +211,16 @@ func keySpans(keys []key) []ink.Span {
 		out = append(out, ink.S(k.key, ink.AccentBold), ink.S(" ", ink.Plain), ink.S(k.does, ink.Faint))
 	}
 	return out
+}
+
+// headerLead is the header's start, " terrace ─ ", before what the view
+// is.
+const headerLead = 11
+
+// titleRoom is the room a header's left side has beside right, the least
+// its right side draws.
+func (s *sheet) titleRoom(right ...ink.Span) int {
+	return s.f.end() - headerLead - 2 - ink.SpansWidth(right)
 }
 
 // header writes a view's header on the sheet's row: terrace's name and

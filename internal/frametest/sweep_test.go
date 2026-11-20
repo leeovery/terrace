@@ -54,3 +54,20 @@ func TestTheSweepsChecks(t *testing.T) {
 		})
 	}
 }
+
+// A view in the flow has its cuts and its reach judged on every row it
+// drew, scrolled away or not, and its folds on what's in sight.
+func TestAViewInTheFlowIsJudgedWholeAndInSight(t *testing.T) {
+	t.Parallel()
+	full := strings.Repeat("x", 30)
+	sweep := frametest.Sweep{Names: []string{"data/warehouse"}, Fold: regexp.MustCompile(`▼ \d+ more`)}
+	whole := grid(t, " data/ware…", full, " ▼ 3 more", "", "", "")
+	screen := grid(t, full, " ▼ 3 more")
+	var got []string
+	for _, b := range sweep.CheckView(whole, screen, 40) {
+		got = append(got, b.Rule)
+	}
+	if want := []string{frametest.CutWithRoom}; !slices.Equal(got, want) {
+		t.Errorf("CheckView() broke %q, want %q: the cut scrolled away found, and no fold where the screen has no rows spare", got, want)
+	}
+}

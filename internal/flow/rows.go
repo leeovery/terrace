@@ -136,7 +136,13 @@ func (u liveUnit) write(s *sheet, frame int) {
 	row := s.line()
 	sp := spin(frame)
 	row.Put(1, sp.Text, sp.Pen)
-	row.Put(3, ink.CutPath(u.name, act-1-3), ink.Bold)
+	// The longest name reaches the mark's column, so it's cut only where a
+	// mark is set there.
+	nameRoom := act + 1 - 3
+	if u.fresh || u.quiet > 0 {
+		nameRoom = act - 1 - 3
+	}
+	row.Put(3, ink.CutPath(u.name, nameRoom), ink.Bold)
 	switch {
 	case u.fresh:
 		row.Put(act, "◆", ink.AccentPen)
@@ -176,12 +182,12 @@ func rollup(s *sheet, m ink.Span, label string, labelPen ink.Pen, names []string
 	f := s.f
 	row := s.line()
 	row.Put(1, m.Text, m.Pen)
-	row.Put(3, label, labelPen)
+	labelEnd := row.Put(3, label, labelPen)
 	if names == nil {
 		s.next()
 		return
 	}
-	x := f.xc + 2
+	x := max(f.xc+2, labelEnd+2)
 	if f.narrow {
 		s.next()
 		row, x = s.line(), 5

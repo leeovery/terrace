@@ -48,15 +48,21 @@ type Break struct {
 // while three or more rows are blank at the view's foot; a view of six rows
 // or more that draws none of what it's for; and content that reaches less
 // than two thirds of the width.
-func (s Sweep) Check(g Grid, width int) []Break {
+func (s Sweep) Check(g Grid, width int) []Break { return s.CheckView(g, g, width) }
+
+// CheckView is Check for a view in the terminal's flow: the cut and reach
+// checks read whole, every row it drew, scrolled away or not, and the fold
+// and drawing checks read screen, what's in sight, its blank foot rows
+// kept.
+func (s Sweep) CheckView(whole, screen Grid, width int) []Break {
 	if s.Most > 0 && width > s.Most {
-		g, width = cropped(g, s.Most), s.Most
+		whole, screen, width = cropped(whole, s.Most), cropped(screen, s.Most), s.Most
 	}
-	texts := g.Text()
 	var breaks []Break
-	for _, t := range texts {
+	for _, t := range whole.Text() {
 		breaks = append(breaks, s.cuts(t, width)...)
 	}
+	texts := screen.Text()
 	foot := 0
 	for foot < len(texts) && strings.TrimSpace(texts[len(texts)-1-foot]) == "" {
 		foot++
@@ -72,7 +78,7 @@ func (s Sweep) Check(g Grid, width int) []Break {
 	if s.Draws != nil && len(texts) >= leastView && !s.Draws(texts) {
 		breaks = append(breaks, Break{NothingDrawn, fmt.Sprintf("none in %d rows of view", len(texts))})
 	}
-	if r := reach(g); r*3 < width*2 {
+	if r := reach(whole); r*3 < width*2 {
 		breaks = append(breaks, Break{WastedThird, fmt.Sprintf("content reaches %d of %d columns", r, width)})
 	}
 	return breaks

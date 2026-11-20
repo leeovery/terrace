@@ -128,24 +128,29 @@ var LongNamesRunning = At(15, 0, 40)
 // counts and time: 83 cells.
 var longName = strings.Repeat("services/", 8) + "api-gateway"
 
-// LongNames is l9n2, an apply in staging of two units, one with a name
-// longer than a row's room: the short one applied with a change, the long
-// one applying, its output the latest line.
-func LongNames() Run {
-	s := &script{}
-	started := At(15, 0, 0)
+// longNamesStarted is l9n2's start, as verb, over api/db and the long
+// unit.
+func longNamesStarted(s *script, verb config.Verb) (db, long unit.Path) {
 	names := []string{"api/db", longName}
 	units := make([]seam.Unit, len(names))
 	for i, n := range names {
 		units[i] = seam.Unit{Path: p2g7Path(n), Name: n}
 	}
-	s.at(started, seam.RunStarted{
-		Code: "l9n2", Verb: config.VerbApply, Target: path("acme-staging/staging/" + region), By: seam.ByYou,
+	s.at(At(15, 0, 0), seam.RunStarted{
+		Code: "l9n2", Verb: verb, Target: path("acme-staging/staging/" + region), By: seam.ByYou,
 		Tier: "staging", Levels: seam.TierLevels{Apply: config.LevelAllow, Destroy: config.LevelHuman},
 		Units: units, Region: region, Count: len(units), Host: seam.Host{Name: "acme-mac", Boot: "boot-1"},
 	})
+	return units[0].Path, units[1].Path
+}
+
+// longNamesApplying is l9n2's apply to 40s in: api/db applied with a
+// change, the long unit applying, its output the latest line.
+func longNamesApplying() (s *script, long unit.Path) {
+	s = &script{}
+	db, long := longNamesStarted(s, config.VerbApply)
+	started := At(15, 0, 0)
 	s.at(started, seam.ApplyStarted{Round: 1})
-	db, long := units[0].Path, units[1].Path
 	s.at(started.Add(time.Second), seam.UnitStarted{Unit: db, Phase: seam.PhaseApply, Round: 1})
 	s.at(started.Add(time.Second), seam.UnitStarted{Unit: long, Phase: seam.PhaseApply, Round: 1})
 	s.at(started.Add(20*time.Second), seam.UnitApplied{
@@ -153,5 +158,69 @@ func LongNames() Run {
 	})
 	s.at(LongNamesRunning.Add(-time.Second), seam.UnitOutput{Unit: long, Line: "aws_api_gateway_rest_api.main: Modifying..."})
 	s.at(LongNamesRunning.Add(-time.Millisecond), seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 1, Total: 2, Running: 1})
+	return s, long
+}
+
+// LongNames is l9n2, an apply in staging of two units, one with a name
+// longer than a row's room: the short one applied with a change, the long
+// one applying, its output the latest line.
+func LongNames() Run {
+	s, _ := longNamesApplying()
+	return s.run()
+}
+
+// LongNamesApplied is l9n2 run on: the long unit applied with a change,
+// and the run done.
+func LongNamesApplied() Run {
+	s, long := longNamesApplying()
+	s.at(At(15, 0, 50), seam.UnitApplied{
+		Unit: long, Round: 1, Changes: []seam.Change{update("aws_api_gateway_rest_api.main", "body")}, Duration: 49 * time.Second,
+	})
+	s.at(At(15, 0, 50), seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 50 * time.Second})
+	return s.run()
+}
+
+// LongNamesPlanned is l9n2 as a plan: api/db planned with a change, and
+// the long unit planned against its mock outputs, waiting for round 2.
+func LongNamesPlanned() Run {
+	s := &script{}
+	db, long := longNamesStarted(s, config.VerbPlan)
+	at := At(15, 0, 1)
+	s.at(at, seam.UnitStarted{Unit: db, Phase: seam.PhasePlan, Round: 1})
+	s.at(at, seam.UnitStarted{Unit: long, Phase: seam.PhasePlan, Round: 1})
+	s.at(at.Add(4*time.Second), seam.UnitPlanned{
+		Unit: db, Round: 1, Changes: []seam.Change{update("aws_db_instance.main", "instance_class")}, Duration: 4 * time.Second,
+	})
+	s.at(at.Add(6*time.Second), seam.UnitPlanned{
+		Unit: long, Round: 1, Changes: []seam.Change{update("aws_api_gateway_rest_api.main", "body")}, Duration: 6 * time.Second,
+		Wait: &seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{db}},
+	})
+	return s.run()
+}
+
+// ShortNamesRunning is 40s into s4n8, vpc quiet and db just written.
+var ShortNamesRunning = At(15, 10, 40)
+
+// ShortNames is s4n8, an apply in staging of four units with short names:
+// vpc and db running, db's output the latest line, dns and kms queued.
+func ShortNames() Run {
+	s := &script{}
+	started := At(15, 10, 0)
+	names := []string{"vpc", "db", "dns", "kms"}
+	units := make([]seam.Unit, len(names))
+	for i, n := range names {
+		units[i] = seam.Unit{Path: p2g7Path(n), Name: n}
+	}
+	s.at(started, seam.RunStarted{
+		Code: "s4n8", Verb: config.VerbApply, Target: path("acme-staging/staging/" + region), By: seam.ByYou,
+		Tier: "staging", Levels: seam.TierLevels{Apply: config.LevelAllow, Destroy: config.LevelHuman},
+		Units: units, Region: region, Count: len(units), Host: seam.Host{Name: "acme-mac", Boot: "boot-1"},
+	})
+	s.at(started, seam.ApplyStarted{Round: 1})
+	for _, u := range units[:2] {
+		s.at(started.Add(time.Second), seam.UnitStarted{Unit: u.Path, Phase: seam.PhaseApply, Round: 1})
+	}
+	s.at(ShortNamesRunning.Add(-time.Second), seam.UnitOutput{Unit: units[1].Path, Line: "aws_db_instance.main: Modifying..."})
+	s.at(ShortNamesRunning.Add(-time.Millisecond), seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 0, Total: 4, Running: 2})
 	return s.run()
 }

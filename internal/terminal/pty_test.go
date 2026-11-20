@@ -3,6 +3,7 @@ package terminal
 import (
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,7 +51,8 @@ func pty(t *testing.T) (tty, other *os.File) {
 
 // The keys' mode takes keys one at a time with no echo, Ctrl-C a key, and
 // Ctrl-\ and the extended keys (Ctrl-T, Ctrl-O, Ctrl-V) switched off, so
-// none can end the view or write over it; and it's put back as it was.
+// none can end the view or write over it, and Ctrl-Z flushing nothing; and
+// it's put back as it was.
 func TestKeysModeSwitchesOffWhatCouldBreakTheView(t *testing.T) {
 	t.Parallel()
 	tty, _ := pty(t)
@@ -67,8 +69,8 @@ func TestKeysModeSwitchesOffWhatCouldBreakTheView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if set.Lflag&(unix.ICANON|unix.ECHO|unix.IEXTEN) != 0 {
-		t.Errorf("lflag = %#x, want ICANON, ECHO and IEXTEN cleared", set.Lflag)
+	if set.Lflag&(unix.ICANON|unix.ECHO|unix.IEXTEN) != 0 || set.Lflag&unix.NOFLSH == 0 {
+		t.Errorf("lflag = %#x, want ICANON, ECHO and IEXTEN cleared, and NOFLSH set", set.Lflag)
 	}
 	if set.Cc[unix.VINTR] != vdisable || set.Cc[unix.VQUIT] != vdisable {
 		t.Errorf("VINTR = %#x, VQUIT = %#x; want both switched off", set.Cc[unix.VINTR], set.Cc[unix.VQUIT])
@@ -86,9 +88,10 @@ func TestKeysModeSwitchesOffWhatCouldBreakTheView(t *testing.T) {
 }
 
 // The background is asked with the terminal already set, and read until
-// the terminal answers DA1, every byte after it kept as keys typed: a late
-// answer never reaches the person's shell.
-func TestTheBackgroundIsReadToDA1AndWhatFollowsKept(t *testing.T) {
+// the terminal answers DA1, every byte kept for the keys' decoder, which
+// drops the answers and keeps the keys typed among them: an answer never
+// reaches the person's shell.
+func TestTheBackgroundIsReadToDA1AndEveryByteKept(t *testing.T) {
 	t.Parallel()
 	tty, other := pty(t)
 	restore, err := keysMode(tty)
@@ -96,19 +99,20 @@ func TestTheBackgroundIsReadToDA1AndWhatFollowsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = restore() }() // the test's own pty
-	if _, err := other.WriteString("\x1b]11;rgb:f6f6/f2f2/eeee\x07\x1b[?62;22cd"); err != nil {
+	if _, err := other.WriteString("a\x1b]11;rgb:f6f6/f2f2/eeee\x07b\x1b[?62;22cd"); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	bg, ok, early := askBackground(int(tty.Fd()), tty)
+	bg, ok, read := askBackground(int(tty.Fd()), tty)
 	if took := time.Since(began); took >= AskWithin {
 		t.Errorf("asking took %s, want it done as DA1 answered, well within %s", took, AskWithin)
 	}
 	if want := (ink.RGB{R: 0xf6, G: 0xf2, B: 0xee}); !ok || bg != want {
 		t.Errorf("askBackground() = %v, %t; want %v", bg, ok, want)
 	}
-	if string(early) != "d" {
-		t.Errorf("kept %q after DA1, want the key typed, d", early)
+	var d Decoder
+	if got, want := d.Feed(read), []Key{{Rune: 'a'}, {Rune: 'b'}, {Rune: 'd'}}; !slices.Equal(got, want) || !d.Answered() {
+		t.Errorf("what was read decodes to %v, DA1 answered %t; want %v, and answered", got, d.Answered(), want)
 	}
 }
 
@@ -138,7 +142,7 @@ func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := &Keys{in: tty, c: make(chan Key), restore: restore, early: []byte("a")}
+	k := &Keys{in: tty, c: make(chan Key), restore: restore, set: true, read: []byte("a\x1b]11;rgb:"), answered: make(chan struct{})}
 	k.start()
 	defer func() { _ = k.Close() }() // the test's own pty
 	next := func() Key {
@@ -154,19 +158,62 @@ func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 	if got := next(); got != (Key{Rune: 'a'}) {
 		t.Errorf("first came %v, want a, typed while the background was asked", got)
 	}
-	for _, write := range []string{"\x1b[?62;2", "2cd"} {
+	for _, write := range []string{"2e2e/3434/4040\x07\x1b[?62;2", "2cd"} {
 		if _, err := other.WriteString(write); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if got := next(); got != (Key{Rune: 'd'}) {
-		t.Errorf("after a split answer to DA1 came %v, want d alone", got)
+		t.Errorf("after the answers, split, came %v, want d alone", got)
+	}
+	select {
+	case <-k.answered:
+	default:
+		t.Error("the answer to DA1 read, it's not marked answered")
 	}
 	if _, err := other.WriteString("\x1b"); err != nil {
 		t.Fatal(err)
 	}
 	if got := next(); got != (Key{Kind: KeyEsc}) {
 		t.Errorf("after a lone ESC came %v, want Esc", got)
+	}
+}
+
+// Keys closed before the terminal has answered DA1 wait for its answer, no
+// longer than AskWithin, so it's read rather than echoed once the terminal
+// is put back.
+func TestClosingKeysWaitsForTheAnswerToDA1(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		answer bool
+		least  time.Duration
+		most   time.Duration
+	}{
+		{"answered while closing", true, 0, AskWithin},
+		{"never answered", false, AskWithin, AskWithin + 100*time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tty, other := pty(t)
+			restore, err := keysMode(tty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := &Keys{in: tty, c: make(chan Key), restore: restore, set: true, answered: make(chan struct{})}
+			k.start()
+			if tt.answer {
+				time.AfterFunc(20*time.Millisecond, func() { _, _ = other.WriteString("\x1b[?62;22c") }) // the terminal answering
+			}
+			began := time.Now()
+			if err := k.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(began); took < tt.least || took > tt.most {
+				t.Errorf("Close took %s, want between %s and %s", took, tt.least, tt.most)
+			}
+		})
 	}
 }

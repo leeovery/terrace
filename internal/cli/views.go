@@ -21,11 +21,14 @@ import (
 )
 
 // Screen is the terminal a run's view draws on, as terminal.Screen gives
-// it: its size, and the keys typed at it, the terminal asked what ask says
-// as they're opened.
+// it: its size and whether the process is in its foreground, the keys
+// typed at it, the terminal asked what ask says as they're opened, and the
+// person's Ctrl-Z, nil where the process started with it ignored.
 type Screen interface {
 	Size() (cols, rows int)
+	Foreground() bool
 	OpenKeys(ask terminal.Ask) (terminal.KeySource, error)
+	TakeStops() terminal.StopSource
 }
 
 // display is where a command's views of runs draw: a terminal with the
@@ -38,6 +41,8 @@ type display struct {
 	// where stdin is no terminal in the foreground, Ctrl-C stays an
 	// interrupt.
 	keys terminal.KeySource
+	// stops are the person's Ctrl-Z, nil where the view doesn't take them.
+	stops terminal.StopSource
 }
 
 // display is the display a view draws on to w: the live region where
@@ -56,8 +61,8 @@ func (c commands) display(w io.Writer) display {
 	dumb := getenv("TERM") == "dumb"
 	d := display{screen: func() flow.Screen {
 		cols, rows := screen.Size()
-		return flow.Screen{Width: cols, Height: rows}
-	}}
+		return flow.Screen{Width: cols, Height: rows, Background: !screen.Foreground()}
+	}, stops: screen.TakeStops()}
 	if c.deps.Terminals.Stdin {
 		ask := terminal.AskNothing
 		if !dumb && pal.Depth != ink.DepthNone {
@@ -107,17 +112,27 @@ func (c commands) getenv() func(string) string {
 	return c.deps.Getenv
 }
 
-// keyboard is the keys and Ctrl-Z as a view reads them, none where the
-// keys aren't read.
+// keyboard is the keys and Ctrl-Z as a view reads them, none of either
+// where it doesn't take them.
 func (d display) keyboard() flow.Keyboard {
-	if d.keys == nil {
-		return flow.Keyboard{}
+	var kb flow.Keyboard
+	var keys terminal.Pauser
+	if d.keys != nil {
+		kb.Keys, keys = d.keys.C(), d.keys
 	}
-	return flow.Keyboard{Keys: d.keys.C(), Stops: d.keys.Stops(), Suspend: d.keys.Suspend}
+	if d.stops != nil {
+		kb.Stops = d.stops.C()
+		kb.Suspend = func() error { return d.stops.Suspend(keys) }
+	}
+	return kb
 }
 
-// close puts the terminal back as the display found it.
+// close puts the terminal back as the display found it, and hands Ctrl-Z
+// back.
 func (d display) close() error {
+	if d.stops != nil {
+		defer d.stops.Release()
+	}
 	if d.keys == nil {
 		return nil
 	}
@@ -281,16 +296,18 @@ func (c commands) watchRepo(cmd *cobra.Command, r runs.Repo) error {
 			if err != nil {
 				return within(r, err)
 			}
+			below := followed
 			if !found {
 				if code, found, err = c.idle(ctx, r, d, followed); err != nil || !found {
 					return err
 				}
+				below = true
 			}
 			run, err := r.Store.Run(code)
 			if err != nil {
 				return within(r, err)
 			}
-			end, err := c.follow(ctx, r, run, d, followed)
+			end, err := c.follow(ctx, r, run, d, below)
 			if err != nil {
 				return err
 			}

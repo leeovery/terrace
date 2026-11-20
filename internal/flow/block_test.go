@@ -1,6 +1,8 @@
 package flow_test
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,18 +120,30 @@ func runningView(t *testing.T, width int, began time.Time, names ...string) *flo
 	return v
 }
 
-// A running unit's name that would reach the column ◆ and ◇ take is cut
-// from the start, keeping its end, whether a mark is set there or not; a
-// shorter one is whole (design/terminal-ui.md, "Running units").
-func TestARunningUnitsNameThatReachesItsMarkIsCut(t *testing.T) {
+// A running unit's name is cut from the start, keeping its end, only where
+// it would reach its mark: the longest name reaches the column ◆ and ◇
+// take, so it's cut once a mark is set there; a shorter one is whole
+// (design/terminal-ui.md, "Running units").
+func TestARunningUnitsNameIsCutOnlyWhereItWouldReachItsMark(t *testing.T) {
 	t.Parallel()
 	began := seamtest.At(14, 0, 0)
 	v := runningView(t, 108, began, "platform/endpoints", "api/db")
-	for _, after := range []time.Duration{5 * time.Second, 40 * time.Second} {
-		rows := texts(v.Block(flow.Screen{Width: 108, Height: 40}, flow.Tick{Now: began.Add(after)}))
-		if !hasRow(rows, " ⠋ …/endpoints") || !hasRow(rows, " ⠋ api/db ") {
-			t.Errorf("%s in, the block reads\n%s\nwant …/endpoints cut and api/db whole", after, strings.Join(rows, "\n"))
-		}
+	tests := []struct {
+		name  string
+		after time.Duration
+		want  string
+	}{
+		{"no mark", 5 * time.Second, " ⠋ platform/endpoints ┃"},
+		{"quiet", 40 * time.Second, " ⠋ …/endpoints      ◇ ┃"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rows := texts(v.Block(flow.Screen{Width: 108, Height: 40}, flow.Tick{Now: began.Add(tt.after)}))
+			if !hasRow(rows, tt.want) || !hasRow(rows, " ⠋ api/db ") {
+				t.Errorf("the block reads\n%s\nwant a row starting %q, and api/db whole", strings.Join(rows, "\n"), tt.want)
+			}
+		})
 	}
 }
 
@@ -167,17 +181,18 @@ func TestALongNameIsCutToItsColumn(t *testing.T) {
 	}
 }
 
-// Where stdin is no terminal, no key is read, so the key line leaves Ctrl-C
-// out: it can't be asked.
-func TestTheKeyLineLeavesCtrlCOutWhereNoKeyIsRead(t *testing.T) {
+// Where stdin is no terminal, no key is read, so the block draws no key
+// line, nor the blank row above it.
+func TestTheBlockDrawsNoKeyLineWhereNoKeyIsRead(t *testing.T) {
 	t.Parallel()
 	v := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
 	for _, e := range seamtest.K7F2().Until(seamtest.K7F2Applying) {
 		v.Settle(e, 108)
 	}
 	rows := texts(v.Block(flow.Screen{Width: 108, Height: 40}, flow.Tick{Now: seamtest.K7F2Applying}))
-	if got := rows[len(rows)-1]; got != " l log   s show" {
-		t.Errorf("the key line reads %q, want it without ctrl-c", got)
+	joined := strings.Join(rows, "\n")
+	if strings.Contains(joined, "ctrl-c") || strings.Contains(joined, "l log") || rows[len(rows)-1] == "" {
+		t.Errorf("the block reads\n%s\nwant no key line, and no blank row at its foot", joined)
 	}
 }
 
@@ -209,6 +224,52 @@ func TestWhatARunNamesIsDrawnAsTextAlone(t *testing.T) {
 		if strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r == 0x7f || r >= 0x80 && r <= 0x9f }) ||
 			strings.Contains(text, "pwned") || strings.Contains(text, "[2J") {
 			t.Errorf("a row writes an escape, or what's left of one: %q", text)
+		}
+	}
+}
+
+// wholeLabel is the queued rollup's row, its label whole, the names past
+// it or on the row below.
+var wholeLabel = regexp.MustCompile(`^ ○ 2 queued( {2,}dns|$)`)
+
+// The name column is never narrower than 16 cells, so a short name never
+// reaches its mark and is never cut, and a rollup's names start past its
+// label, at every width.
+func TestShortNamesAreNeverCut(t *testing.T) {
+	t.Parallel()
+	run := seamtest.ShortNames()
+	for w := flow.LeastWidth; w <= flow.MostWidth+20; w++ {
+		v := flow.NewView(flow.Options{Zone: seamtest.Zone})
+		for _, e := range run.Until(seamtest.ShortNamesRunning) {
+			v.Settle(e, w)
+		}
+		rows := texts(v.Block(flow.Screen{Width: w, Height: 40}, flow.Tick{Now: seamtest.ShortNamesRunning}))
+		for _, want := range []string{" ⠋ vpc ", " ⠋ db ", " ○ 2 queued"} {
+			if !hasRow(rows, want) {
+				t.Errorf("at %d the block reads\n%s\nwant a row starting %q", w, strings.Join(rows, "\n"), want)
+			}
+		}
+		if !slices.ContainsFunc(rows, wholeLabel.MatchString) {
+			t.Errorf("at %d the block reads\n%s\nwant the queued rollup's label whole, its names past it", w, strings.Join(rows, "\n"))
+		}
+	}
+}
+
+// A run's target too long for the header is cut from the start, keeping
+// its end, short of the run's code.
+func TestALongTargetIsCutInTheHeader(t *testing.T) {
+	t.Parallel()
+	long, err := unit.ParsePath("acme-staging/staging/" + strings.Repeat("services/", 12) + "api-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []int{52, 73, 108, 138} {
+		v := flow.NewView(flow.Options{Zone: seamtest.Zone})
+		rows := v.Settle(seam.Entry{Time: seamtest.At(15, 0, 0), Event: seam.RunStarted{Code: "l9n2", Verb: config.VerbApply, Target: long,
+			Tier: "staging", Units: []seam.Unit{{Path: long, Name: "api-gateway"}}, Count: 1}}, w)
+		header := rows[0].Text()
+		if !strings.Contains(header, "apply …/") || !strings.Contains(header, "/api-gateway") || !strings.HasSuffix(header, "l9n2") || rows[0].Width() > min(w, flow.MostWidth)-1 {
+			t.Errorf("at %d the header reads %q, want the target cut from its start, and the code", w, header)
 		}
 	}
 }

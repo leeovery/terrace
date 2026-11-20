@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -75,6 +76,24 @@ func TestWatchsWaitBelowARunLeavesABlankRow(t *testing.T) {
 		rows := texts(flow.Idle{Repo: "~/infra", Below: below}.Header(108))
 		if got := rows[0] == ""; got != below {
 			t.Errorf("below a run: %t, the header's rows are %q; want a blank first: %t", below, rows, below)
+		}
+	}
+}
+
+// watch's waiting line cuts a repo too long for it from the start, short
+// of the time it's waited.
+func TestTheWaitingLineCutsALongRepo(t *testing.T) {
+	t.Parallel()
+	idle := flow.Idle{Repo: "~/Code/acme/" + strings.Repeat("infrastructure-", 4) + "live", Since: seamtest.At(14, 26, 48), Zone: seamtest.Zone}
+	for _, w := range []int{52, 73, 108} {
+		for _, r := range idle.Block(flow.Screen{Width: w, Height: 30}, flow.Tick{Now: seamtest.At(14, 31, 0)}) {
+			text := r.Text()
+			if !strings.Contains(text, "waiting for the next run in") {
+				continue
+			}
+			if !strings.Contains(text, "in …") || !strings.Contains(text, "-live  ") || !strings.HasSuffix(text, "4m 12s") || r.Width() > w-1 {
+				t.Errorf("at %d the waiting line reads %q, want the repo cut from its start, then the time", w, text)
+			}
 		}
 	}
 }

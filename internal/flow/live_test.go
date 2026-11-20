@@ -18,7 +18,8 @@ import (
 func TestALiveRunEndsAsItsReplay(t *testing.T) {
 	t.Parallel()
 	runs := map[string]seamtest.Run{
-		"k7f2": seamtest.K7F2(), "k7f2-failure": seamtest.K7F2Failure(), "p2g7": seamtest.P2G7(), "l9n2": seamtest.LongNames(),
+		"k7f2": seamtest.K7F2(), "k7f2-failure": seamtest.K7F2Failure(), "p2g7": seamtest.P2G7(),
+		"l9n2": seamtest.LongNamesApplied(), "l9n2-plan": seamtest.LongNamesPlanned(), "s4n8": seamtest.ShortNames(),
 	}
 	for _, size := range [][2]int{{73, 12}, {52, 10}, {108, 24}, {138, 15}} {
 		w, h := size[0], size[1]

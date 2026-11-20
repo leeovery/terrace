@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -39,7 +40,8 @@ type Keyboard struct {
 	Keys  <-chan terminal.Key
 	Stops <-chan os.Signal
 	// Suspend puts the terminal back, stops the process until it's
-	// continued, then sets the terminal to take keys again.
+	// continued, then sets the terminal to take keys again. It's
+	// terminal.ErrHungUp where the terminal hung up meanwhile.
 	Suspend func() error
 }
 
@@ -102,7 +104,11 @@ func (f *Follower) Run(ctx context.Context, events <-chan Event) (end Ending, er
 				return end, err
 			}
 		case <-f.Keyboard.Stops:
-			if err := suspend(f.Out, f.Keyboard); err != nil {
+			err := suspend(f.Out, f.Keyboard)
+			switch {
+			case errors.Is(err, terminal.ErrHungUp) || ctx.Err() != nil:
+				return f.hungUp()
+			case err != nil:
 				return EndGone, err
 			}
 			if err := f.draw(nil); err != nil {
@@ -144,8 +150,7 @@ func (f *Follower) take(ev Event) (bool, Ending, error) {
 
 // key takes a key: Ctrl-C asks whether to detach or cancel, and at that
 // question d detaches, c cancels and Esc goes back. Enter answers nothing.
-// With no live block, Ctrl-C detaches at once. Where no block can hold the
-// question, it settles once as rows, and is answered below them.
+// With no live block, Ctrl-C detaches at once.
 func (f *Follower) key(ctx context.Context, k terminal.Key) (bool, Ending, error) {
 	v := f.View
 	switch {
@@ -155,19 +160,16 @@ func (f *Follower) key(ctx context.Context, k terminal.Key) (bool, Ending, error
 	case k.Kind == terminal.KeyCtrlC && v.Detaching():
 		return false, 0, nil
 	case k.Kind == terminal.KeyCtrlC:
-		v.SetDetaching(true)
-		if !f.blocks() {
-			return false, 0, f.Out.Draw(v.Ask(f.Screen().Width), nil)
-		}
+		v.PutQuestion()
 	case !v.Detaching():
 		return false, 0, nil
 	case k.Kind == terminal.KeyEsc:
-		v.SetDetaching(false)
+		v.TakeQuestionDown()
 	case k.Kind == terminal.KeyRune && k.Rune == 'd':
 		end, err := f.detach()
 		return true, end, err
 	case k.Kind == terminal.KeyRune && k.Rune == 'c':
-		v.SetDetaching(false)
+		v.TakeQuestionDown()
 		if err := f.Cancel(ctx); err != nil {
 			return true, EndGone, err
 		}
@@ -190,19 +192,23 @@ func (f *Follower) hungUp() (Ending, error) {
 	return EndDetached, nil
 }
 
-// blocks reports whether the view draws a live block now: on a terminal
-// that holds one, with room for it.
-func (f *Follower) blocks() bool { return f.Out.Live() && f.Screen().Roomy() }
-
 // draw writes rows that settle, and the block as it stands where the view
 // has caught up and the terminal has room for it: replaying a run, rows
 // settle with no block between them, and a terminal narrowed or shortened
-// past the room has its block erased until there's room again.
+// past the room, or left for its background, has its block erased until
+// there's room again. Ctrl-C's question, up where no block can hold it,
+// settles once as rows, to be answered below them.
 func (f *Follower) draw(rows []ink.Row) error {
+	screen := f.Screen()
+	blocks := f.Out.Live() && screen.Roomy()
+	v := f.View
+	if v.Detaching() && !v.Asked() && !blocks {
+		rows = append(rows, v.Ask(screen.Width)...)
+	}
 	var block []ink.Row
-	if f.caughtUp && f.blocks() {
+	if f.caughtUp && blocks {
 		now := f.Now()
-		block = f.View.Block(f.Screen(), Tick{Now: now, Frame: frameAt(now)})
+		block = v.Block(screen, Tick{Now: now, Frame: frameAt(now)})
 	}
 	return f.Out.Draw(rows, block)
 }

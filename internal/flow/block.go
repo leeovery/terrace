@@ -14,6 +14,8 @@ import (
 // where it gives none.
 type Screen struct {
 	Width, Height int
+	// Background is whether the process is in the terminal's background.
+	Background bool
 }
 
 // noHeight is the height taken where the terminal gives none.
@@ -25,9 +27,10 @@ const noHeight = 24
 const leastBlockRows = 10
 
 // Roomy reports whether a terminal of s has room for a live block: a size
-// of zero is one the terminal didn't give.
+// of zero is one the terminal didn't give, and a process in the
+// terminal's background has none, as its block would draw over the shell.
 func (s Screen) Roomy() bool {
-	return (s.Width == 0 || s.Width >= LeastWidth) && (s.Height == 0 || s.Height >= leastBlockRows)
+	return !s.Background && (s.Width == 0 || s.Width >= LeastWidth) && (s.Height == 0 || s.Height >= leastBlockRows)
 }
 
 // cap is the most rows the live block may take: the terminal's height less
@@ -64,9 +67,15 @@ func (v *View) Finished() bool { return v.finished }
 // Detaching reports whether the Ctrl-C question is up.
 func (v *View) Detaching() bool { return v.detaching }
 
-// SetDetaching puts the Ctrl-C question up in the key line's place, or
-// takes it down.
-func (v *View) SetDetaching(up bool) { v.detaching = up }
+// PutQuestion puts the Ctrl-C question up in the key line's place.
+func (v *View) PutQuestion() { v.detaching = true }
+
+// TakeQuestionDown takes the Ctrl-C question down, as an answer or Esc
+// does.
+func (v *View) TakeQuestionDown() { v.detaching, v.askedAsRows = false, false }
+
+// Asked reports whether the Ctrl-C question up has settled as rows.
+func (v *View) Asked() bool { return v.askedAsRows }
 
 // Block is the live block as it stands at t, for screen: never taller than
 // the terminal less one row, giving way where it must in the order the
@@ -149,6 +158,9 @@ func (v *View) block(f form, t Tick, gave giving, keep int) []ink.Row {
 		v.joinedRollups(s)
 	} else {
 		v.rollups(s, names)
+	}
+	if v.opt.KeysUnread {
+		return s.done()
 	}
 	if gave&giveBlank == 0 {
 		s.gap(1)
@@ -277,13 +289,14 @@ func (v *View) joinedRollups(s *sheet) {
 }
 
 // foot is the block's last lines: the key line, or the Ctrl-C question in
-// its place.
+// its place; where the question has settled as rows above, the keys that
+// answer it alone.
 func (v *View) foot(s *sheet) {
 	switch {
+	case v.detaching && v.askedAsRows:
+		s.keyLine(detachKeys)
 	case v.detaching:
 		v.ask(s)
-	case v.opt.KeysUnread:
-		s.keyLine(runKeys[1:])
 	default:
 		s.keyLine(runKeys)
 	}
@@ -303,8 +316,10 @@ func (v *View) ask(s *sheet) {
 
 // Ask is the rows Ctrl-C's question settles where no live block can hold
 // it: a terminal too narrow, too short or too dumb for one asks it once,
-// and it's answered below.
+// and it's answered below. A block drawn while it's up draws its keys
+// alone.
 func (v *View) Ask(width int) []ink.Row {
+	v.askedAsRows = true
 	s := newSheet(v.form(width))
 	if !v.blankAbove {
 		s.gap(1)

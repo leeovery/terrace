@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -56,8 +57,11 @@ func (i Idle) Block(screen Screen, t Tick) []ink.Row {
 	row := s.line()
 	sp := spin(t.Frame)
 	row.Put(1, sp.Text, sp.Pen)
-	row.Put(3, "waiting for the next run in "+ink.Verbatim(i.Repo), ink.Plain)
-	row.Right(s.f.end(), ink.S(Duration(t.Now.Sub(i.Since)), ink.Faint))
+	const waiting = "waiting for the next run in "
+	waited := Duration(t.Now.Sub(i.Since))
+	repo := ink.CutPath(ink.Verbatim(i.Repo), s.f.end()-ink.Width(waited)-2-3-ink.Width(waiting))
+	row.Put(3, waiting+repo, ink.Plain)
+	row.Right(s.f.end(), ink.S(waited, ink.Faint))
 	s.next()
 	if l := i.Last; l != nil {
 		m, word := runMark(l.State)
@@ -142,7 +146,11 @@ func (w *Waiter) Run(ctx context.Context) (code seam.Code, found bool, err error
 				return "", false, nil
 			}
 		case <-w.Keyboard.Stops:
-			if err := suspend(w.Out, w.Keyboard); err != nil {
+			err := suspend(w.Out, w.Keyboard)
+			switch {
+			case errors.Is(err, terminal.ErrHungUp) || ctx.Err() != nil:
+				return "", false, nil
+			case err != nil:
 				return "", false, err
 			}
 		case <-poll.C:

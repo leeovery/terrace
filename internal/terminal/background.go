@@ -22,22 +22,22 @@ const AskWithin = 150 * time.Millisecond
 // askBackground asks the terminal out is its background colour and reads
 // its answers from fd, set to take keys, until it answers DA1 or AskWithin
 // passes, each read waiting no longer than the time left. It's the colour,
-// false where the terminal gave none, and what came after DA1's answer:
-// keys typed meanwhile.
+// false where the terminal gave none, and every byte read, keys typed
+// meanwhile among the answers, for the keys' decoder to read.
 func askBackground(fd int, out *os.File) (ink.RGB, bool, []byte) {
 	if _, err := out.WriteString(backgroundQuery); err != nil {
 		return ink.RGB{}, false, nil
 	}
 	got := readAnswers(fd, time.Now().Add(AskWithin))
 	bg, ok := ParseAnswer(got)
-	return bg, ok, afterDA1(got)
+	return bg, ok, got
 }
 
 // readAnswers reads from fd until DA1's answer is in or deadline passes.
 func readAnswers(fd int, deadline time.Time) []byte {
 	var got []byte
 	buf := make([]byte, 256)
-	for afterDA1(got) == nil {
+	for !hasDA1(got) {
 		left := time.Until(deadline)
 		if left <= 0 {
 			break
@@ -58,18 +58,10 @@ func readAnswers(fd int, deadline time.Time) []byte {
 	return got
 }
 
-// afterDA1 is what follows DA1's answer, "\x1b[?…c", in b; nil where b
-// holds no whole answer.
-func afterDA1(b []byte) []byte {
+// hasDA1 reports whether b holds a whole answer to DA1, "\x1b[?…c".
+func hasDA1(b []byte) bool {
 	_, rest, ok := bytes.Cut(b, []byte("\x1b[?"))
-	if !ok {
-		return nil
-	}
-	_, after, ok := bytes.Cut(rest, []byte("c"))
-	if !ok {
-		return nil
-	}
-	return append([]byte{}, after...)
+	return ok && bytes.IndexByte(rest, 'c') >= 0
 }
 
 // ParseAnswer reads the background colour from a terminal's answers to

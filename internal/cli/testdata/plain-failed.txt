@@ -2,6 +2,6 @@
 
  started 14:00 by the agent · tier production · 2 units
 
- ● api/database ~1        ~ aws_db_instance.main instance_class                                                    4.0s
+ ● api/database     ~1        ~ aws_db_instance.main instance_class                                                4.0s
 
  ✗ k7f2 failed                                                                                                     9.0s

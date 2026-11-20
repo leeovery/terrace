@@ -50,9 +50,10 @@ var ErrBackground = errors.New("the process is in the terminal's background")
 // keysMode sets f to take keys one at a time as they're typed: no echo, no
 // line editing, and Ctrl-C a key rather than an interrupt. Ctrl-\, and the
 // extended keys Ctrl-T, Ctrl-O and Ctrl-V, are switched off, so none can
-// end the view or write over it; Ctrl-Z still suspends. A read waits a
-// tenth of a second at most, so the one that reads keys can be stopped.
-// It's the function that puts f back.
+// end the view or write over it; Ctrl-Z still suspends, and doesn't flush
+// what's waiting to be read. A read waits a tenth of a second at most, so
+// the one that reads keys can be stopped. It's the function that puts f
+// back.
 func keysMode(f *os.File) (func() error, error) {
 	fd := int(f.Fd())
 	was, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
@@ -61,6 +62,7 @@ func keysMode(f *os.File) (func() error, error) {
 	}
 	t := *was
 	t.Lflag &^= unix.ICANON | unix.ECHO | unix.IEXTEN
+	t.Lflag |= unix.NOFLSH
 	t.Cc[unix.VINTR] = vdisable
 	t.Cc[unix.VQUIT] = vdisable
 	t.Cc[unix.VMIN] = 0

@@ -2,9 +2,9 @@
 
  started 11:20 by the agent · tier shared · 5 units
 
- ● ecr/repos       +1 ~1     ~ aws_ecr_lifecycle_policy.default policy  + aws_ecr_repository.etl                   5.0s
- ● iam/sso         ~1 →1     ~ aws_ssoadmin_permission_set_inline_policy.read_only inline_policy  +1 more          5.0s
- ● logs/archive    ⊖1        ⊖ aws_s3_bucket.cloudtrail_2019                                                       5.0s
+ ● ecr/repos        +1 ~1     ~ aws_ecr_lifecycle_policy.default policy  + aws_ecr_repository.etl                  5.0s
+ ● iam/sso          ~1 →1     ~ aws_ssoadmin_permission_set_inline_policy.read_only inline_policy  +1 more         5.0s
+ ● logs/archive     ⊖1        ⊖ aws_s3_bucket.cloudtrail_2019                                                      5.0s
 
  ◷ h3w8 expired 12:21 · not approved
    not applied  3 units  +1 ~2 →1 ⊖1
