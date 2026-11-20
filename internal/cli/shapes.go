@@ -475,8 +475,10 @@ func (sh shapes) at(t time.Time) time.Time {
 }
 
 // codec writes the shapes' times as RFC 3339 with their offset, durations
-// as seconds, and unit paths as their slash paths.
+// as seconds, unit paths as their slash paths, and an object's names, as
+// output's by name, sorted.
 var codec = json.JoinOptions(
+	json.Deterministic(true),
 	json.WithMarshalers(json.JoinMarshalers(
 		json.MarshalToFunc(func(enc *jsontext.Encoder, t time.Time) error {
 			return enc.WriteToken(jsontext.String(t.Format(timeLayout)))

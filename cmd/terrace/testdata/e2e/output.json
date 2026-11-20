@@ -1,0 +1,39 @@
+{
+  "units": [
+    {
+      "unit": "acme-shared/shared/dns/eu-west-1/zones",
+      "result": "succeeded",
+      "outputs": {
+        "zone_id": {
+          "sensitive": false,
+          "value": "Z04812733KQ1V9F5XHC2R"
+        }
+      }
+    },
+    {
+      "unit": "acme-shared/shared/iam/eu-west-1/sso",
+      "result": "succeeded",
+      "outputs": {
+        "read_only_arn": {
+          "sensitive": false,
+          "value": "arn:aws:sso:::permissionSet/ssoins-7223e1c7f2a91d4b/ps-3f0c9a2b7d1e4c58"
+        }
+      }
+    },
+    {
+      "unit": "acme-shared/shared/logs/eu-west-1/archive",
+      "result": "succeeded",
+      "outputs": {}
+    },
+    {
+      "unit": "acme-shared/shared/ecr/eu-west-1/repos",
+      "result": "succeeded",
+      "outputs": {}
+    },
+    {
+      "unit": "acme-shared/shared/network/eu-west-1/transit",
+      "result": "excluded",
+      "reason": "exclude block"
+    }
+  ]
+}

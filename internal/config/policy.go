@@ -286,15 +286,7 @@ func (c *Config) profiles(v Verb, units []Unit, indexes []int) (map[Phase]Profil
 	for _, phase := range v.phases() {
 		var needs []ProfileNeed
 		for n, u := range units {
-			template := c.tier(indexes[n]).Profiles[phase]
-			profile := template.Resolve(u.Account)
-			switch {
-			case template == "":
-			case template.NeedsAccount() && u.Account == "":
-				refusal.Accountless = append(refusal.Accountless, AccountlessProfile{Unit: u.Path, Phase: phase, Profile: template})
-			case !profile.Valid():
-				refusal.Invalid = append(refusal.Invalid, InvalidProfile{Unit: u.Path, Phase: phase, Profile: profile})
-			default:
+			if profile, ok := c.resolve(u, indexes[n], phase, refusal); ok {
 				needs = addNeed(needs, u, profile)
 			}
 		}
@@ -304,10 +296,61 @@ func (c *Config) profiles(v Verb, units []Unit, indexes []int) (map[Phase]Profil
 			profiles[phase] = needs[0].Profile
 		}
 	}
-	if len(refusal.Conflicts) > 0 || len(refusal.Accountless) > 0 || len(refusal.Invalid) > 0 {
+	if refusal.refuses() {
 		return nil, refusal
 	}
 	return profiles, nil
+}
+
+// UnitProfiles are the profiles each of units' tiers names for each phase,
+// made from the unit's account's name as Policy makes them, units in their
+// order: a phase its tier names none for is missing. A profile made from
+// the account of a unit with none, or from an account's name that no AWS
+// config could name, is refused with a *ProfilesError, as Policy refuses
+// it; profiles that differ between units are each kept. A unit with a zero
+// path is unit.ErrInvalidPath.
+func (c *Config) UnitProfiles(units []Unit) ([]map[Phase]ProfileName, error) {
+	out := make([]map[Phase]ProfileName, len(units))
+	refusal := &ProfilesError{}
+	for i, u := range units {
+		if u.Path.IsZero() {
+			return nil, fmt.Errorf("profiles: unit %d has no path: %w", i, unit.ErrInvalidPath)
+		}
+		out[i] = map[Phase]ProfileName{}
+		for _, phase := range Phases() {
+			if profile, ok := c.resolve(u, c.tierIndex(u.Path), phase, refusal); ok {
+				out[i][phase] = profile
+			}
+		}
+	}
+	if refusal.refuses() {
+		return nil, refusal
+	}
+	return out, nil
+}
+
+// resolve is u's profile for phase, made from the template its tier, of
+// index, names, and false where it has none: a template it doesn't name,
+// or one refusal takes, needing the account of a unit with none, or making
+// no AWS profile's name.
+func (c *Config) resolve(u Unit, index int, phase Phase, refusal *ProfilesError) (ProfileName, bool) {
+	template := c.tier(index).Profiles[phase]
+	profile := template.Resolve(u.Account)
+	switch {
+	case template == "":
+	case template.NeedsAccount() && u.Account == "":
+		refusal.Accountless = append(refusal.Accountless, AccountlessProfile{Unit: u.Path, Phase: phase, Profile: template})
+	case !profile.Valid():
+		refusal.Invalid = append(refusal.Invalid, InvalidProfile{Unit: u.Path, Phase: phase, Profile: profile})
+	default:
+		return profile, true
+	}
+	return "", false
+}
+
+// refuses reports whether e refuses anything.
+func (e *ProfilesError) refuses() bool {
+	return len(e.Conflicts) > 0 || len(e.Accountless) > 0 || len(e.Invalid) > 0
 }
 
 // addNeed adds unit u, needing profile, to needs, joining the need of its

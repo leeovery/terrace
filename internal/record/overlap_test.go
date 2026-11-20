@@ -69,3 +69,30 @@ func TestOverlapRefusesARunInTheWayOfAnother(t *testing.T) {
 func k7f2(events ...seam.Event) []seam.Event {
 	return append([]seam.Event{apply(api, database)}, events...)
 }
+
+// 4.2.3, 4.2.5: a run is known to hold a unit where it holds its units and
+// the unit is among them: an apply from its start, never a plan or its open
+// offer, nor a run that has ended.
+func TestHoldsUnitIsTheHoldOfAUnitOfTheRun(t *testing.T) {
+	offer := []seam.Event{plan(api, database), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick)}
+	tests := []struct {
+		name   string
+		events []seam.Event
+		unit   unit.Path
+		holds  bool
+	}{
+		{"a planning apply holds its unit", k7f2(), api, true},
+		{"an apply holds none of other units", k7f2(), etl, false},
+		{"a planning plan holds nothing", []seam.Event{plan(api)}, api, false},
+		{"a plan's open offer holds nothing", offer, api, false},
+		{"a taken offer holds its unit", append(offer, approved), api, true},
+		{"an apply that's done holds nothing", k7f2(finished(seam.StateDone)), api, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fold(t, tt.events...).HoldsUnit(tt.unit); got != tt.holds {
+				t.Errorf("HoldsUnit(%s) = %t, want %t", tt.unit, got, tt.holds)
+			}
+		})
+	}
+}

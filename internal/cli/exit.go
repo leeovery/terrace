@@ -9,6 +9,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
+	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -71,12 +72,14 @@ func statusOf(ctx context.Context, err error) int {
 	return statusFailed
 }
 
-// refusedBeforeStart reports whether err refuses a run before it starts, or
-// approve, which doesn't start one.
+// refusedBeforeStart reports whether err refuses a run before it starts, a
+// list before it reads anything, as a start's checks do, or approve, which
+// doesn't start one.
 func refusedBeforeStart(err error) bool {
 	_, start := errors.AsType[*startError](err)
+	_, list := errors.AsType[*lists.RefusedError](err)
 	_, approve := errors.AsType[notBuiltError](err)
-	return start || approve
+	return start || list || approve
 }
 
 // endStatus is the exit status of a command that returns a run at st, as

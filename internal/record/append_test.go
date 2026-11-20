@@ -392,3 +392,19 @@ func TestReadersPassOverWhatLeavesTheStateAndRefuseWhatChangesIt(t *testing.T) {
 		t.Errorf("Entries() over a cancel by someone unknown error = %v, kind %q, want it unreadable for ErrUnknownValue, kind version", err, kind)
 	}
 }
+
+// A reader that needs none of a type's events passes over them by the type
+// that leads each line, undecoded: an output line it couldn't decode stops
+// it no more than one it could.
+func TestEntriesPassOverTheTypesSkipped(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	appendAll(t, run, outputLine("api", 0))
+	writeRaw(t, eventsFile(run), `{"type":"UnitOutput","time":"2026-11-17T14:01:00Z","payload":{"unit":"not a path"}}`+"\n")
+	appendAll(t, run, seam.NoteAttached{Text: "read"})
+
+	entries, err := run.Entries(seam.TypeUnitOutput)
+
+	if err != nil || len(entries) != 2 || entries[1].Event.Type() != seam.TypeNoteAttached {
+		t.Errorf("Entries(UnitOutput) = %v, %v; want the start and the note", entries, err)
+	}
+}

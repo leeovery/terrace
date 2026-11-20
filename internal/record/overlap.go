@@ -1,6 +1,8 @@
 package record
 
 import (
+	"slices"
+
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/unit"
 )
@@ -29,6 +31,15 @@ func (s RunState) refuses(verb config.Verb) bool {
 		return s.Changing()
 	}
 	return s.Holds()
+}
+
+// HoldsUnit reports whether the run is known to hold u against other
+// applies and destroys, as Holds says it holds its units: u is among them
+// as far as its record can be read. An unreadable run whose start can't be
+// read may hold any unit, which Overlap allows for, but is known to hold
+// none.
+func (s RunState) HoldsUnit(u unit.Path) bool {
+	return s.Holds() && slices.Contains(s.UnitPaths(), u)
 }
 
 // holdsAny reports whether the run holds any of units: an unreadable run

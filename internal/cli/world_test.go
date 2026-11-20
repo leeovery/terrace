@@ -50,6 +50,7 @@ type world struct {
 	store     *record.Store
 	launcher  *launcher
 	process   *process
+	lists     *fakeLists
 	terminals cli.Terminals
 	cwd       string
 	// cloud holds the AWS config's profiles.
@@ -67,7 +68,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, clock: clk, store: s, process: &process{}, cwd: root, cloud: cloudtest.New()}
+	w := &world{t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, cloud: cloudtest.New()}
 	w.launcher = &launcher{w: w}
 	return w
 }
@@ -90,6 +91,7 @@ func (w *world) deps() cli.Deps {
 		Launcher:  w.launcher,
 		Records:   w,
 		Process:   w.process,
+		Lists:     w.lists,
 		Getwd:     func() (string, error) { return w.cwd, nil },
 		Now:       func() time.Time { return w.clock.Now().In(zone) },
 		Terminals: w.terminals,

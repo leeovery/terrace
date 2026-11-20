@@ -31,6 +31,8 @@ type Deps struct {
 	Records Records
 	// Process runs a run in the process launched for it.
 	Process Process
+	// Lists gathers what output, ls and accounts print.
+	Lists Lists
 	// Getwd is the folder the command runs in.
 	Getwd func() (string, error)
 	// Now is the wall clock; its zone is the one times are given in.
@@ -102,7 +104,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		c.startCommand(config.VerbPlan, "Plan a target's units"),
 		c.startCommand(config.VerbApply, "Plan a target's units, then apply them once approved"),
 		c.startCommand(config.VerbDestroy, "Plan a destroy of a target's units, then destroy them once approved"),
+		c.outputCommand(),
 		c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
+		c.accountsCommand(), c.lsCommand(),
 		c.processCommand(),
 	)
 	return root

@@ -352,6 +352,10 @@ type runArgs struct {
 	// Down reports whether Terragrunt runs a unit's dependents before it,
 	// as it does a destroy and a destroy's plan.
 	Down bool
+	// Env are variables, NAME=value each, the run gets beyond its clean
+	// environment: terrace's own settings for its own call, never the
+	// user's, whose like the cleaning takes out.
+	Env []string
 	// Log is the file Terragrunt writes its output to, read as it grows: a
 	// plan's or an apply's log. A file never loses its reader, as a pipe
 	// does when terrace dies, so Terragrunt and the OpenTofu it runs, whose
@@ -416,7 +420,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	}
 	env := CleanEnvironment(c.Environ, in.Profile)
 	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events)
-	cmd := runner.Command{Dir: in.Root, Env: env.Vars, Name: binary, Args: args}
+	cmd := runner.Command{Dir: in.Root, Env: slices.Concat(env.Vars, extra.Env), Name: binary, Args: args}
 	ending, runErr := c.output(ctx, cmd, extra.Log, l, in.OnStart)
 	if errors.Is(runErr, runner.ErrUnfollowable) {
 		return Outcome{}, fmt.Errorf("stream terragrunt through its log: %w", &FolderError{Err: runErr})

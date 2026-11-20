@@ -48,6 +48,7 @@ func run(ctx context.Context, p process) int {
 		Launcher:  a,
 		Records:   a,
 		Process:   a,
+		Lists:     a,
 		Getwd:     os.Getwd,
 		Now:       time.Now,
 		Terminals: p.terminals,

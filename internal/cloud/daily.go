@@ -71,7 +71,7 @@ type answerKey struct {
 // WriteAccess is the answer kept for q where it's less than a day old, and
 // otherwise the cloud's, which it keeps. Errors are never kept.
 func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error) {
-	id, err := d.Identity(ctx, q.Credentials)
+	id, err := d.identity(ctx, q)
 	if err != nil {
 		return WriteAccess{}, err
 	}
@@ -92,6 +92,15 @@ func (d *Daily) WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAcces
 		return WriteAccess{}, err
 	}
 	return a, nil
+}
+
+// identity is whose q's credentials are: q's Identity where it's theirs,
+// else the cloud's answer.
+func (d *Daily) identity(ctx context.Context, q WriteAccessQuery) (Identity, error) {
+	if q.Identity != nil && q.Identity.Credentials == q.Credentials {
+		return *q.Identity, nil
+	}
+	return d.Identity(ctx, q.Credentials)
 }
 
 func (d *Daily) fresh(a keptAnswer, now time.Time) bool {
