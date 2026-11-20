@@ -54,9 +54,12 @@ type UnitOutput struct {
 
 // UnitPlanned is a unit's plan, saved.
 type UnitPlanned struct {
-	Unit     unit.Path     `json:"unit"`
-	Round    int           `json:"round"`
-	Changes  []Change      `json:"changes,omitempty"`
+	Unit    unit.Path `json:"unit"`
+	Round   int       `json:"round"`
+	Changes []Change  `json:"changes,omitempty"`
+	// Outputs are the names of the outputs the plan changes: a plan that
+	// changes outputs alone still has changes to apply.
+	Outputs  []string      `json:"outputs,omitempty"`
 	Duration time.Duration `json:"duration"`
 	// Wait is why the unit waits for the next round, nil where it doesn't:
 	// planned against mock outputs, and from which units.
@@ -94,6 +97,8 @@ type UnitSkipped struct {
 	Unit  unit.Path `json:"unit"`
 	Round int       `json:"round"`
 	Needs unit.Path `json:"needs"`
+	// Duration is how long Terragrunt took over it, as its report says.
+	Duration time.Duration `json:"duration,omitzero"`
 }
 
 // UnitExcluded is a unit the run leaves out, and why, in Terragrunt's words.
@@ -111,9 +116,6 @@ type Progress struct {
 	Running   int   `json:"running"`
 	Queued    int   `json:"queued"`
 	NoChanges int   `json:"no_changes"`
-	NextRound int   `json:"next_round"`
-	// Left is the estimate of the time left, 0 where there's none yet.
-	Left time.Duration `json:"left,omitzero"`
 }
 
 // Summary is a round's plan, summed up (7.2): a later round's covers that
@@ -131,6 +133,19 @@ type Summary struct {
 	Units     []UnitChanges  `json:"units,omitempty"`
 	Unchanged []unit.Path    `json:"unchanged,omitempty"`
 	Excluded  []UnitExcluded `json:"excluded,omitempty"`
+	// NotPlanned are the round's units that have no plan: those that
+	// failed to plan, whose error flags say why, and those Terragrunt
+	// didn't run, each needing the unit whose failure stopped it where
+	// Terragrunt names one (4.6.4). Each unit of the round is in Units,
+	// Unchanged, Excluded or NotPlanned.
+	NotPlanned []UnitNotPlanned `json:"not_planned,omitempty"`
+}
+
+// UnitNotPlanned is a unit a round's plan has no plan of, and the unit
+// whose failure kept it from planning, where Terragrunt names one.
+type UnitNotPlanned struct {
+	Unit  unit.Path `json:"unit"`
+	Needs unit.Path `json:"needs,omitzero"`
 }
 
 // Totals count the round's changes by kind.
@@ -262,11 +277,12 @@ type RoundFinished struct {
 
 // RunFinished is a run's close (4.9). The run's process writes it; where
 // the process stopped without closing the run, the record writes it as the
-// next terrace command reads the run (4.6.6), with its end, rounds,
-// duration, StoppedWhile and its end's next steps alone: no results,
-// totals, unchanged or excluded units. A run that was live then ends
-// failed; one an answer, an expiry or a cancel had ended as it asked ends
-// as it did, its duration to then.
+// next terrace command reads the run (4.6.6). A run that was live then ends
+// failed, its units as its events tell them, each unit of a round whose
+// apply began but never finished that they don't settle unknown (4.8.11);
+// one an answer, an expiry or a cancel had ended as it asked ends as it
+// did, its duration to then, with its end's next steps alone: no results,
+// totals, unchanged or excluded units.
 type RunFinished struct {
 	// End is how it ended: done, failed, cancelled, rejected or expired.
 	End State `json:"end"`

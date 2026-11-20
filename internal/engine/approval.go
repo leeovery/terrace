@@ -49,7 +49,7 @@ func (l *life) offers(r *round) bool { return l.st.Verb == config.VerbPlan && r.
 func (l *life) approved(r *round) func(context.Context, record.RunState) (bool, error) {
 	return func(_ context.Context, st record.RunState) (bool, error) {
 		signedIn := r.need != seam.NeedClickAndSignin || l.spec.DeleteSignIn
-		return st.State == l.applyState() && signedIn, nil
+		return st.State == st.ApplyState() && signedIn, nil
 	}
 }
 

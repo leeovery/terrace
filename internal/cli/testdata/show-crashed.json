@@ -32,5 +32,23 @@
     "",
     "goroutine 1 [running]:",
     "main.main()"
+  ],
+  "results": [
+    {
+      "unit": "acme-prod/production/platform/vpc",
+      "outcome": "not_reached",
+      "round": 1,
+      "applied": 0,
+      "planned": 0,
+      "unreached": "failed"
+    },
+    {
+      "unit": "acme-prod/production/api/database",
+      "outcome": "not_reached",
+      "round": 1,
+      "applied": 0,
+      "planned": 0,
+      "unreached": "failed"
+    }
   ]
 }

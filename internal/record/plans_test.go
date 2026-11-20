@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
@@ -136,22 +137,26 @@ func TestAClosedRunKeepsNoPlanFile(t *testing.T) {
 func TestARunEndedAtItsQuestionKeepsNoPlanFile(t *testing.T) {
 	tests := []struct {
 		name string
-		end  func(run *record.Run) (record.RunState, error)
+		end  func(run *record.Run, clk *clock) (record.RunState, error)
 	}{
-		{"rejected", func(run *record.Run) (record.RunState, error) {
+		{"rejected", func(run *record.Run, _ *clock) (record.RunState, error) {
 			return run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
 		}},
-		{"cancelled", func(run *record.Run) (record.RunState, error) {
+		{"cancelled", func(run *record.Run, _ *clock) (record.RunState, error) {
 			return run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal)
 		}},
-		{"expired", func(run *record.Run) (record.RunState, error) { return run.Expire(t.Context(), q1) }},
+		{"expired", func(run *record.Run, clk *clock) (record.RunState, error) {
+			clk.advance(2 * time.Hour)
+			return run.State(t.Context())
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run, _ := planned(t, openStore(t, newClock()))
+			clk := newClock()
+			run, _ := planned(t, openStore(t, clk))
 
-			if _, err := tt.end(run); err != nil {
-				t.Fatal(err)
+			if st, err := tt.end(run, clk); err != nil || st.State != seam.State(tt.name) {
+				t.Fatalf("the run once %s = %s, %v", tt.name, st.State, err)
 			}
 
 			if plansLeft(t, run) {

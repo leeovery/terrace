@@ -275,6 +275,10 @@ type Result struct {
 	// round, or its round's apply, failed, cancelled, rejected or expired
 	// (4.6.4, 4.8.4).
 	Unreached State `json:"unreached,omitzero"`
+	// Why is why a unit reads unknown, where terrace knows: its Terragrunt
+	// killed at the end of terrace's grace (4.8.11). Empty where terrace
+	// knows nothing more.
+	Why UnknownWhy `json:"why,omitzero"`
 	// Mocks are what kept a unit not reached from applying in any round:
 	// the mock outputs its plan read that are never real in the run, of a
 	// unit or folder outside it, or of a unit of it mocked itself. A unit

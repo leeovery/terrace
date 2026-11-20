@@ -189,6 +189,23 @@ func miseData(t *testing.T) string {
 // as the agent, and is its exit status and stdout, its stderr in the log.
 func (w *world) terrace(args ...string) (int, string) {
 	w.t.Helper()
+	return w.ran(w.invoke(args...))
+}
+
+// invoked is what a run of terrace's command line gave: its arguments,
+// exit status, stdout and stderr, and the error of one that couldn't be
+// run.
+type invoked struct {
+	args           []string
+	code           int
+	stdout, stderr string
+	err            error
+}
+
+// invoke runs terrace's command line args as terrace does, but for a run
+// that can't be run, which is its error. It touches nothing of the test's
+// but its context, so it runs off the test's goroutine.
+func (w *world) invoke(args ...string) invoked {
 	command := append([]string{"terrace"}, args...)
 	if w.cwd != "" {
 		command = append([]string{"/bin/sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", w.cwd}, command...)
@@ -197,17 +214,36 @@ func (w *world) terrace(args ...string) (int, string) {
 	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, w.switches...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	got := invoked{args: args}
 	err := cmd.Run()
-	code := 0
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		code = exit.ExitCode()
-	} else if err != nil {
-		w.t.Fatalf("terrace %q: %v", args, err)
+		got.code = exit.ExitCode()
+	} else {
+		got.err = err
 	}
-	if stderr.Len() > 0 {
-		w.t.Logf("terrace %q stderr:\n%s", args, stderr.String())
+	got.stdout, got.stderr = stdout.String(), stderr.String()
+	return got
+}
+
+// background runs terrace's command line args off the test's goroutine,
+// and gives what the run gave once it's done.
+func (w *world) background(args ...string) <-chan invoked {
+	done := make(chan invoked, 1)
+	go func() { done <- w.invoke(args...) }()
+	return done
+}
+
+// ran is got's exit status and stdout, its stderr in the log, failing the
+// test where terrace couldn't be run.
+func (w *world) ran(got invoked) (int, string) {
+	w.t.Helper()
+	if got.err != nil {
+		w.t.Fatalf("terrace %q: %v", got.args, got.err)
 	}
-	return code, stdout.String()
+	if got.stderr != "" {
+		w.t.Logf("terrace %q stderr:\n%s", got.args, got.stderr)
+	}
+	return got.code, got.stdout
 }
 
 // runJSON is a run as --json gives it, as far as the tests read it, and
@@ -236,12 +272,19 @@ type runJSON struct {
 		Units  []struct {
 			Unit string `json:"unit"`
 		} `json:"units"`
-		Notes []struct {
+		NotPlanned []notPlannedJSON `json:"not_planned"`
+		Notes      []struct {
 			Text string `json:"text"`
 		} `json:"notes"`
 	} `json:"summary"`
 	Results []result `json:"results"`
 	doc     string
+}
+
+// notPlannedJSON is a unit a summary has no plan of.
+type notPlannedJSON struct {
+	Unit  string `json:"unit"`
+	Needs string `json:"needs"`
 }
 
 // flagJSON is a flag, as far as the tests read it.
@@ -627,20 +670,12 @@ func TestE2ECancelWhileApplying(t *testing.T) {
 	w.approve(r.Code)
 	w.holding()
 
-	var (
-		code int
-		out  string
-		done = make(chan struct{})
-	)
-	go func() {
-		defer close(done)
-		code, out = w.terrace("cancel", string(r.Code), "--json")
-	}()
+	cancelling := w.background("cancel", string(r.Code), "--json")
 	w.logged(r.Code, "Interrupt signal received")
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
-	<-done
+	code, out := w.ran(<-cancelling)
 
 	cancelled := decode[runJSON](t, out)
 	want := []string{prodVPC + " cancelled"}
@@ -878,17 +913,7 @@ func TestE2ECrashClosedAsFailed(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
 	w.wait(r.Code, 4)
-	out, err := exec.CommandContext(t.Context(), "pgrep", "-f", regexp.QuoteMeta(launch.ProcessCommand+" "+string(r.Code)+" "+w.dir)).Output()
-	if err != nil {
-		t.Fatalf("pgrep: %v", err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		t.Fatalf("pgrep found %q", out)
-	}
-	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
+	w.signal(r.Code, syscall.SIGKILL)
 
 	failed := w.wait(r.Code, 1)
 
@@ -900,4 +925,124 @@ func TestE2ECrashClosedAsFailed(t *testing.T) {
 		t.Errorf("the crashed run's plan files are kept: %v", err)
 	}
 	w.start("apply", prodVPC)
+}
+
+// signal sends sig to the run's own process, as a person or the system
+// would, and is its pid.
+func (w *world) signal(code seam.Code, sig syscall.Signal) int {
+	w.t.Helper()
+	out, err := exec.CommandContext(w.t.Context(), "pgrep", "-f", regexp.QuoteMeta(launch.ProcessCommand+" "+string(code)+" "+w.dir)).Output()
+	if err != nil {
+		w.t.Fatalf("pgrep: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		w.t.Fatalf("pgrep found %q", out)
+	}
+	if err := syscall.Kill(pid, sig); err != nil {
+		w.t.Fatal(err)
+	}
+	return pid
+}
+
+// gone waits until the process pid has gone, and been reaped, for up to a
+// minute: a run's process gives up its lease as it dies.
+func (w *world) gone(pid int) {
+	w.t.Helper()
+	for range 600 {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	w.t.Fatalf("process %d never went", pid)
+}
+
+// 4.6.8: a run's process told to stop with SIGTERM, as launchd or a
+// shutdown tells it, stops as an interrupt stops it: it interrupts its
+// Terragrunt, and once that has exited, closes failed, saying what it was
+// doing, with what applied before the stop, and the unit it stopped, each
+// unit once.
+func TestE2EARunsProcessStoppedMidApplyClosesWithWhatApplied(t *testing.T) {
+	w := newWorld(t, "fresh")
+	hold := filepath.Join(w.dir, "tmp", "hold")
+	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
+	r := w.start("apply", prodDatabase, "--with-deps")
+	w.wait(r.Code, 4)
+	w.approve(r.Code)
+	w.wait(r.Code, 4)
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.approve(r.Code)
+	w.holding()
+
+	w.signal(r.Code, syscall.SIGTERM)
+	w.logged(r.Code, "Interrupt signal received")
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+
+	stopped := w.wait(r.Code, 1)
+	want := []string{prodVPC + " applied", prodDatabase + " cancelled"}
+	if stopped.State != seam.StateFailed || stopped.StoppedWhile != seam.StateApplying || !slices.Equal(stopped.outcomes(), want) {
+		t.Errorf("the run whose process was stopped = %s, stopped while %s, %v; want failed, stopped while applying, %v",
+			stopped.State, stopped.StoppedWhile, stopped.outcomes(), want)
+	}
+	w.golden("stopped", stopped.doc, r.Code)
+}
+
+// 4.8.9, decisions 52, 58, 59: a cancel of a run whose process has gone,
+// its Terragrunt applying on, interrupts that Terragrunt itself, then waits
+// for it to exit and returns the close: failed, saying what the run was
+// doing, the unit unknown, as no process was left to hear how it ended.
+func TestE2ECancelOfARunWhoseProcessHasGone(t *testing.T) {
+	w := newWorld(t, "fresh")
+	hold := filepath.Join(w.dir, "tmp", "hold")
+	w.switches = []string{"TERRACE_DEMO_HOLD=" + hold}
+	r := w.start("apply", prodVPC)
+	w.wait(r.Code, 4)
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.approve(r.Code)
+	w.holding()
+	w.gone(w.signal(r.Code, syscall.SIGKILL))
+
+	cancelling := w.background("cancel", string(r.Code), "--json")
+	w.logged(r.Code, "Interrupt signal received")
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	code, out := w.ran(<-cancelling)
+
+	closed := decode[runJSON](t, out)
+	want := []string{prodVPC + " unknown"}
+	if code != 1 || closed.State != seam.StateFailed || closed.StoppedWhile != seam.StateApplying || !slices.Equal(closed.outcomes(), want) {
+		t.Errorf("terrace cancel --json = %d, %s, stopped while %s, %v; want 1, failed, stopped while applying, %v",
+			code, closed.State, closed.StoppedWhile, closed.outcomes(), want)
+	}
+	w.golden("cancel-orphaned", closed.doc, r.Code)
+}
+
+// 4.6.4: a failed plan's summary accounts for every unit of its round: the
+// unit whose plan failed has no plan, its error flag saying why; the one
+// Terragrunt didn't run for it needs it; the one that planned has its
+// changes.
+func TestE2EAFailedPlanAccountsForEveryUnit(t *testing.T) {
+	w := newWorld(t, "fresh")
+	w.edit(filepath.Join("acme-prod", "production", "api", "eu-west-1", "database", "main.tf"),
+		"vpc_id               = var.vpc_id", "vpc_id               = var.vpc")
+	r := w.start("plan", prodAPI)
+
+	failed := w.wait(r.Code, 1)
+
+	if failed.State != seam.StateFailed || failed.Summary == nil {
+		t.Fatalf("the plan = %s, %+v; want failed, with its summary", failed.State, failed.Summary)
+	}
+	want := []notPlannedJSON{{Unit: prodDatabase}, {Unit: "acme-prod/production/api/eu-west-1/service", Needs: prodDatabase}}
+	if !slices.Equal(failed.Summary.NotPlanned, want) || !slices.Contains(failed.Summary.Flags, flagJSON{Kind: seam.FlagKindError, Unit: prodDatabase}) {
+		t.Errorf("the summary = not planned %+v, flags %+v; want %+v, the database's error flagged", failed.Summary.NotPlanned, failed.Summary.Flags, want)
+	}
+	w.golden("plan-failed", failed.doc, r.Code)
 }

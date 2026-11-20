@@ -54,7 +54,7 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 		if !ok {
 			continue
 		}
-		l.refused[u] = &seam.AccountMismatch{Expected: mismatch.Expected, Found: mismatch.Found, Profile: profile}
+		l.tally.Refuse(u, &seam.AccountMismatch{Expected: mismatch.Expected, Found: mismatch.Found, Profile: profile})
 		if first == nil {
 			first = mismatch
 		}

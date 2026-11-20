@@ -217,6 +217,7 @@
     ],
     "unchanged": [],
     "excluded": [],
+    "not_planned": [],
     "notes": [
       {
         "text": "two replacements, both expected",

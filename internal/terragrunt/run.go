@@ -53,6 +53,11 @@ type RunInput struct {
 	// alongside Events, and must not block: the run is already going, and
 	// ending ctx doesn't wait on it.
 	OnStart func(runner.Started)
+	// OnInterrupt, where it's set, is called as ctx's end has Terragrunt
+	// interrupted, just before its interrupt is sent, as the runner's
+	// OnInterrupt is: what records that it's sent, so that nothing sends it
+	// a second (spec 4.8.9).
+	OnInterrupt func()
 }
 
 // PlanInput is a plan of units, each saving its plan to a file.
@@ -106,6 +111,9 @@ type Outcome struct {
 	// started or as it ran: such a run is never a success, whatever
 	// Terragrunt reports.
 	Signalled bool
+	// Killed reports whether the run, signalled, was killed once its grace
+	// was over, with no chance to say how its units ended (spec 4.8.11).
+	Killed bool
 	// Left reports whether Terragrunt left processes running once it had
 	// exited, which were ended.
 	Left bool
@@ -421,7 +429,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	env := CleanEnvironment(c.Environ, in.Profile)
 	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events)
 	cmd := runner.Command{Dir: in.Root, Env: slices.Concat(env.Vars, extra.Env), Name: binary, Args: args}
-	ending, runErr := c.output(ctx, cmd, extra.Log, l, in.OnStart)
+	ending, runErr := c.output(ctx, cmd, extra.Log, l, in)
 	if errors.Is(runErr, runner.ErrUnfollowable) {
 		return Outcome{}, fmt.Errorf("stream terragrunt through its log: %w", &FolderError{Err: runErr})
 	}
@@ -430,7 +438,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	// A context that ends once Terragrunt has exited by itself changes
 	// nothing it did, so the runner's word alone says it was signalled.
 	signalled := ending.Signalled() || errors.Is(runErr, runner.ErrNotStarted) && errors.Is(runErr, ctx.Err())
-	o := Outcome{Removed: env.Removed, Signalled: signalled, Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n")}
+	o := Outcome{Removed: env.Removed, Signalled: signalled, Killed: ending.Killed(), Left: len(ending.Left) > 0, Said: strings.Join(l.failures, "\n")}
 	results, readErr := readReportFile(report, in.Root, in.Units)
 	end := Ended{Dir: in.Root, Args: args, Said: l.said(), RunErr: runErr, Crashed: l.crash.Crashed(readErr)}
 	switch {
@@ -453,12 +461,13 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 }
 
 // output runs cmd, handing Terragrunt's output to l as it's written:
-// through log where there's one, else through a pipe.
-func (c Client) output(ctx context.Context, cmd runner.Command, log *os.File, l *logCollector, onStart func(runner.Started)) (runner.Ending, error) {
+// through log where there's one, else through a pipe, with in's OnStart
+// and OnInterrupt.
+func (c Client) output(ctx context.Context, cmd runner.Command, log *os.File, l *logCollector, in RunInput) (runner.Ending, error) {
 	if log == nil {
-		return c.Runner.Stream(ctx, cmd, runner.Output{Stdout: l, Stderr: l, OnStart: onStart})
+		return c.Runner.Stream(ctx, cmd, runner.Output{Stdout: l, Stderr: l, OnStart: in.OnStart, OnInterrupt: in.OnInterrupt})
 	}
-	return c.Runner.StreamFile(ctx, cmd, runner.FileOutput{File: log, Out: l, OnStart: onStart})
+	return c.Runner.StreamFile(ctx, cmd, runner.FileOutput{File: log, Out: l, OnStart: in.OnStart, OnInterrupt: in.OnInterrupt})
 }
 
 // ErrUnreportedFailure is returned, wrapped, for a run Terragrunt failed

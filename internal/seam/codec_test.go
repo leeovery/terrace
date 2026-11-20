@@ -100,6 +100,7 @@ func sampleEntries() []seam.Entry {
 			Unit:     path("acme-prod/production/api/database"),
 			Round:    1,
 			Changes:  []seam.Change{replaceDatabase(), moveRole()},
+			Outputs:  []string{"endpoint"},
 			Duration: 4100 * time.Millisecond,
 			Wait:     &waits,
 			Mocks:    mocks(),
@@ -119,11 +120,12 @@ func sampleEntries() []seam.Entry {
 			Duration: 65 * time.Second,
 			Failure:  failure,
 		}},
-		{Time: at(4), Event: seam.UnitSkipped{Unit: path("acme-prod/production/api/service"), Round: 1, Needs: path("acme-prod/production/api/database")}},
+		{Time: at(4), Event: seam.UnitSkipped{
+			Unit: path("acme-prod/production/api/service"), Round: 1, Needs: path("acme-prod/production/api/database"), Duration: time.Second,
+		}},
 		{Time: at(0), Event: seam.UnitExcluded{Unit: path("acme-prod/production/network/transit"), Reason: "exclude block"}},
 		{Time: at(1), Event: seam.Progress{
-			Phase: seam.PhasePlan, Round: 1, Done: 31, Total: 40, Running: 3, Queued: 6, NoChanges: 15, NextRound: 1,
-			Left: 25 * time.Second,
+			Phase: seam.PhasePlan, Round: 1, Done: 31, Total: 40, Running: 3, Queued: 6, NoChanges: 15,
 		}},
 		{Time: at(2), Event: seam.Summary{
 			Round:     1,
@@ -170,6 +172,10 @@ func sampleEntries() []seam.Entry {
 			},
 			Unchanged: []unit.Path{path("acme-prod/production/api/cache")},
 			Excluded:  []seam.UnitExcluded{{Unit: path("acme-prod/production/network/transit"), Reason: "exclude block"}},
+			NotPlanned: []seam.UnitNotPlanned{
+				{Unit: path("acme-prod/production/ops/alarms")},
+				{Unit: path("acme-prod/production/ops/dashboards"), Needs: path("acme-prod/production/ops/alarms")},
+			},
 		}},
 		{Time: at(3), Event: seam.NoteAttached{Text: "The upgrade is why this replaces the database."}},
 		{Time: at(2), Event: seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: at(60)}},
@@ -199,7 +205,7 @@ func sampleEntries() []seam.Entry {
 				{
 					Unit: path("acme-prod/production/api/database"), Outcome: seam.OutcomeFailed, Round: 1,
 					Duration: 65 * time.Second, Applied: 3, Planned: 4, Needs: path("acme-prod/production/platform/vpc"),
-					Unreached: seam.StateCancelled, Mocks: mocks(), Failure: failure,
+					Unreached: seam.StateCancelled, Why: seam.UnknownWhyKilled, Mocks: mocks(), Failure: failure,
 					Mismatch: &seam.AccountMismatch{Expected: "111122223333", Found: "444455556666", Profile: "acme-prod"},
 				},
 			},

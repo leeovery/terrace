@@ -172,6 +172,7 @@
         "reason": "exclude block in its terragrunt.hcl"
       }
     ],
+    "not_planned": [],
     "notes": []
   },
   "results": [
@@ -180,7 +181,8 @@
       "outcome": "unknown",
       "round": 1,
       "applied": 0,
-      "planned": 2
+      "planned": 2,
+      "why": "killed"
     }
   ]
 }

@@ -262,8 +262,8 @@ func (t *tx) expire(after *aftermath, now time.Time) error {
 }
 
 // closeIfDead closes the run where its process has gone without closing
-// it, as goneFinish says. A lease that can't be probed is taken as held, so
-// nothing is closed.
+// it, as goneFinish says, from what its events tell of its units. A lease
+// that can't be probed is taken as held, so nothing is closed.
 func (t *tx) closeIfDead(now time.Time) error {
 	st := t.v.st
 	if !st.Live() && !st.unclosed() {
@@ -272,20 +272,50 @@ func (t *tx) closeIfDead(now time.Time) error {
 	if gone, _ := t.run.gone(st); !gone {
 		return nil
 	}
-	_, err := t.record(st.goneFinish(now), now)
+	tally := NewTally()
+	if st.Live() {
+		var err error
+		if tally, err = t.tally(); err != nil {
+			return err
+		}
+	}
+	_, err := t.record(st.goneFinish(now, tally), now)
 	return err
 }
 
+// tally is what the run's unit events say of its units, read from its
+// events file as far as t has read it.
+func (t *tx) tally() (*Tally, error) {
+	b, err := readFrom(t.j.f, 0)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", t.j.f.Name(), err)
+	}
+	return tallyOf(b[:min(int64(len(b)), t.v.read)]), nil
+}
+
 // goneFinish is the record's close at now of the run in s, whose process
-// has gone without closing it (4.6.6): a live run failed, saying what it
-// was doing, though a cancel had landed, as goneClose says; a run that
-// ended as it asked, by an answer, an expiry or a cancel, as it ended then.
-// Either way its next steps are its end's, of the run as it runs again.
-func (s RunState) goneFinish(now time.Time) seam.RunFinished {
+// has gone without closing it (4.6.6), its unit events taken in tally. A
+// live run fails, saying what it was doing, though a cancel had landed, as
+// goneClose says, and its close says of its units what tally does: every
+// unit of a round whose apply began that nothing settled may have applied,
+// so reads unknown (4.8.11), and a plan whose offer wasn't taken has no
+// results (3.4.26). A run that ended as it asked, by an answer, an expiry
+// or a cancel, closes as it ended then, saying nothing of its units
+// (decision 60). Either way its next steps are its end's, of the run as it
+// runs again.
+func (s RunState) goneFinish(now time.Time, tally *Tally) seam.RunFinished {
 	close := seam.RunFinished{End: seam.StateFailed, Round: s.Round, Rounds: s.Rounds, StoppedWhile: s.doing()}
 	until := now
 	if s.State.Ended() {
 		close.End, close.StoppedWhile, until = s.State, "", s.EndedAt
+	} else {
+		units := s.UnitPaths()
+		tally.unheard(units)
+		settled := tally.Settle(units, s.Round, close.End)
+		close.Totals, close.Unchanged, close.Excluded = settled.Totals, settled.Unchanged, settled.Excluded
+		if s.Applies() {
+			close.Results = settled.Results
+		}
 	}
 	close.Duration = min(max(until.Sub(s.StartedAt), 0), seam.MaxDuration)
 	rerun := s.Rerun()

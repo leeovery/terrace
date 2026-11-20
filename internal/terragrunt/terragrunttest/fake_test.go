@@ -572,6 +572,34 @@ func TestFakeRunEndsSignalledWhereItsContextEnded(t *testing.T) {
 	}
 }
 
+// A run whose context ends as it's held is interrupted, as the real one
+// is, its OnInterrupt called once; one that runs to its end isn't.
+func TestFakeRunCallsOnInterruptWhereItsContextEndsAsItsHeld(t *testing.T) {
+	for _, interrupted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("interrupted %v", interrupted), func(t *testing.T) {
+			fake := terragrunttest.New()
+			a := mustPath(t, "acme-prod/a")
+			hold := make(chan struct{})
+			fake.QueueApply(terragrunttest.Run{
+				Events: []terragrunt.Event{{Kind: terragrunt.EventLog, Text: "applying"}},
+				Hold:   hold, Results: []terragrunt.Result{succeeded(a)},
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			end := map[bool]func(){true: cancel, false: func() { close(hold) }}[interrupted]
+			var calls int
+
+			_, _ = fake.Apply(ctx, terragrunt.ApplyInput{
+				Units: unitsOf(a), Events: func(terragrunt.Event) { end() }, OnInterrupt: func() { calls++ },
+				Verb: config.VerbApply, LogFile: logFile(t)})
+
+			if want := map[bool]int{true: 1, false: 0}[interrupted]; calls != want {
+				t.Errorf("Apply() called OnInterrupt %d times, want %d", calls, want)
+			}
+		})
+	}
+}
+
 // A plan clears its folder before it checks its context, as the real one
 // does.
 func TestFakePlanClearsItsFolderBeforeCheckingItsContext(t *testing.T) {
