@@ -1235,3 +1235,20 @@ The spike (`spikes/setup2/`) ran real Claude Code sessions.
 **Why.** The spike didn't prove the condition decision 47 set. Lee doesn't want his Claude Code sessions sandboxed for a gate that would still leave both gaps open.
 
 **Considered.** Offering Setup 2 in the docs as optional hardening of the direct routes. Left out unless Lee asks for it.
+
+
+---
+
+## 64. The name column is never narrower than 16 cells
+
+**Date:** 2026-11-20 · **Status:** agreed with Lee.
+
+**Context.** The signed-off layout sets a run's name column as wide as its longest name plus one, and puts a running unit's ◆ or ◇ mark two cells before the gutter. So the longest names always reach the mark while they run, and are cut from the start. With long paths that reads well (`…/endpoints`). But unit names are relative to the target (decision 32), so a run in one account and region has short names, and the cut left them as `…rvice`, `…abase`, or nothing at all. The same narrow column let a rollup's names overwrite its label (`○ 2 queudns · kms`).
+
+**Decision.** The name column is never narrower than 16 cells. A running unit's name is cut only where it would reach its mark, so a short name never is. `design/terminal-ui.md` says so where it defines the name column.
+
+**Why.** No drawn frame's longest name is under 16 cells, so every signed-off view stays exactly as drawn, and runs with short names get room.
+
+**Considered.**
+- Widening the name column by two cells everywhere, so no running name is ever cut. It would have moved the gutter in every view, and meant regenerating the frames and redrawing them in Paper.
+- Keeping the signed-off cut as it was.

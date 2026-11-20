@@ -1,0 +1,31 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mapply[0m acme-prod/production          [0;1mk7f2[0m
+
+ approved 14:11[0;2m · [0mround 1 of 2[0;2m · [0m24 units to apply
+ [0;2m16 unchanged · eu-west-1[0m
+
+ [0;32m✓[0m [0;1mops/sns[0m            [0;32m+1[0m                       [0;2m4.8s[0m
+     [0;32m+[0m [0;2msns_topic.oncall[0m
+ [0;32m✓[0m [0;1mplatform/ecr[0m       [0;32m+1[0m                       [0;2m6.2s[0m
+     [0;32m+[0m [0;2mecr_repository.worker[0m
+ [0;32m✓[0m [0;1mdata/bucket[0m        ~1 [0;36m←1[0m                    [0;2m3.9s[0m
+     ~ [0;2ms3_bucket_policy.raw[0m policy  [0;2m+1[0m
+ [0;32m✓[0m [0;1mauth/pool[0m          ~1                       [0;2m5.1s[0m
+     ~ [0;2mcognito_user_pool.main[0m password_policy
+ [0;32m✓[0m [0;1mweb/bucket[0m         ~1                       [0;2m2.2s[0m
+     ~ [0;2ms3_bucket_lifecycle_configuration.assets[0m
+ [0;32m✓[0m [0;1mplatform/cluster[0m   ~1                      [0;2m41.0s[0m
+     ~ [0;2meks_cluster.main[0m enabled_cluster_log_types
+ [0;32m✓[0m [0;1mdata/stream[0m        [0;32m+3[0m                      [0;2m48.3s[0m
+     [0;32m+[0m [0;2mkinesis_stream.events[0m  [0;2m+2[0m
+ [0;32m✓[0m [0;1mplatform/nodes[0m     ~2                      [0;2m34.6s[0m
+     ~ [0;2meks_node_group.general[0m scaling_config  [0;2m+1[0m
+ [0;32m✓[0m [0;1mplatform/endpoints[0m [0;32m+2[0m                     [0;2m1m 38s[0m
+     [0;32m+[0m [0;2mvpc_endpoint.ssm[0m  [0;32m+[0m [0;2mvpc_endpoint.ssmmessages[0m
+ [0;32m✓[0m [0;1mapi/queue[0m          [0;32m+2[0m                       [0;2m2.7s[0m
+     [0;32m+[0m [0;2msqs_queue.jobs[0m  [0;32m+[0m [0;2msqs_queue.jobs_dlq[0m
+
+ [0;2mk7f2 still running · detached 14:17[0m
+
+ [0;1mnext[0m
+   follow the apply
+     [0;36mterrace watch k7f2[0m

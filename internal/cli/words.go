@@ -28,43 +28,6 @@ import (
 // The CLI owns every word terrace says: the packages below it give facts
 // and structured errors, and these word them, in every mode alike (3.3.1).
 
-// lead is what a next step of kind k is for, after a run that ended as end
-// (design/terminal-ui.md, "Next", "The close").
-func lead(end seam.State, k seam.StepKind) string {
-	switch k {
-	case seam.StepKindShow:
-		if end == seam.StateCancelled {
-			return "what applied, and its log"
-		}
-		return "every unit, its changes and its log"
-	case seam.StepKindLog:
-		return "the whole log"
-	case seam.StepKindWatch:
-		return "follow the run"
-	case seam.StepKindPlan:
-		return "plan again to apply it"
-	case seam.StepKindAgain:
-		return againLead(end)
-	}
-	return ""
-}
-
-func againLead(end seam.State) string {
-	switch end {
-	case seam.StateFailed:
-		return "once it's fixed, plan what's left and ask again"
-	case seam.StateCancelled:
-		return "plan what's left and ask again"
-	case seam.StateRejected:
-		return "once it's changed, plan and ask again"
-	case seam.StateExpired:
-		return "plan again and ask again"
-	case seam.StatePlanning, seam.StatePlanned, seam.StateWaiting, seam.StateSigningIn, seam.StateApplying,
-		seam.StateDestroying, seam.StateCancelling, seam.StateDone:
-	}
-	return "run it again"
-}
-
 // doing is what a run in state is doing, as a refusal names it.
 func doing(state seam.State) string {
 	switch state {
@@ -81,8 +44,8 @@ func doing(state seam.State) string {
 }
 
 // line is a run on one plain line: its code and state, and the command that
-// watches it. Until the terminal views and plain output come, it's what a
-// command without --json prints of a run (13.2.4).
+// watches it: what wait, cancel, show and runs print of a run without
+// --json, until their own views come (13.2.4).
 func line(st record.RunState) string {
 	state := string(st.State)
 	if st.Unreadable != nil {

@@ -46,6 +46,12 @@ type Deps struct {
 	// SIGHUP, which the lists take as an interrupt; nil ends it no more.
 	// A start and a run's process don't: a run outlives what started it.
 	Terminated func(ctx context.Context) (context.Context, context.CancelFunc)
+	// Screen is the terminal stdout is, for a run's view; nil where it's
+	// none.
+	Screen Screen
+	// Getenv reads the environment's colour and terminal settings: NO_COLOR,
+	// FORCE_COLOR, COLORTERM, TERM, COLORFGBG and HOME. nil reads none.
+	Getenv func(string) string
 }
 
 // Profiles reads what the AWS config says of a profile, as the cloud
@@ -109,7 +115,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		c.startCommand(config.VerbApply, "Plan a target's units, then apply them once approved"),
 		c.startCommand(config.VerbDestroy, "Plan a destroy of a target's units, then destroy them once approved"),
 		c.outputCommand(),
-		c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
+		c.watchCommand(), c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
 		c.accountsCommand(), c.lsCommand(),
 		c.processCommand(),
 	)

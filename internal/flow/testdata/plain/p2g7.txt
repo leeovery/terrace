@@ -1,0 +1,5 @@
+ terrace ─ apply acme-staging/staging/api                                                              eu-west-1 · p2g7
+
+ started 14:36 by you · tier staging · --with-deps · --local · --affected · 7 units
+
+ ✓ api/database     ~1        ~ aws_db_instance.main instance_class                                              4m 12s

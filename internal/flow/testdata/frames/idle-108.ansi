@@ -1,0 +1,6 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mwatch[0m                                                                                    [0;2m~/infra[0m
+
+ [0;38;2;98;163;251m⠋[0m waiting for the next run in ~/infra                                                               [0;2m4m 12s[0m
+   [0;2mlast run[0m [0;1mk7f2[0;2m · [0mapply acme-prod/production[0;2m · [0;32m✓ [0mdone 14:26
+
+ [0;1;38;2;98;163;251mctrl-c[0m [0;2mstop[0m

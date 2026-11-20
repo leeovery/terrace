@@ -55,6 +55,7 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  runs        List today's runs, newest first\n" +
 		"  show        Show a run, a unit's changes, one resource in full, or the log\n" +
 		"  wait        Wait until a run ends or needs approval\n" +
+		"  watch       Follow a run as it happens, or wait for the next one\n" +
 		"\n" +
 		"Flags:\n" +
 		"  -h, --help      help for terrace\n" +
