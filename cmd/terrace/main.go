@@ -24,6 +24,7 @@ func main() {
 		app: app.Process{
 			Getenv: os.Getenv, Environ: os.Environ(), Executable: os.Executable,
 		},
+		stdin:     os.Stdin,
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
 		terminals: cli.Terminals{Stdin: cli.IsTerminal(os.Stdin), Stdout: cli.IsTerminal(os.Stdout)},
@@ -34,6 +35,7 @@ func main() {
 type process struct {
 	args           []string
 	app            app.Process
+	stdin          io.Reader
 	stdout, stderr io.Writer
 	terminals      cli.Terminals
 }
@@ -73,6 +75,7 @@ func run(ctx context.Context, p process) int {
 		Profiles:   a,
 		Terminated: terminated,
 	})
+	root.SetIn(p.stdin)
 	root.SetOut(p.stdout)
 	root.SetErr(p.stderr)
 	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr, a))

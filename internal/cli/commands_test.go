@@ -268,32 +268,21 @@ func TestNoteRefusesNoText(t *testing.T) {
 	}
 }
 
-// 13.2.4: this terrace approves nothing, in a terminal or not: approve
-// refuses as a later terrace's, the same in both, and exits 3.
-func TestApproveApprovesNothing(t *testing.T) {
-	tests := []struct {
-		name      string
-		terminals cli.Terminals
-	}{
-		{"with no terminal", cli.Terminals{}},
-		{"in a terminal", cli.Terminals{Stdin: true, Stdout: true}},
+// 13.2.4: in a terminal, this terrace approves nothing: approve refuses
+// as a later terrace's, and exits 3.
+func TestApproveInATerminalApprovesNothing(t *testing.T) {
+	w := newWorld(t)
+	w.terminals = cli.Terminals{Stdin: true, Stdout: true}
+	run := w.waiting(seam.NeedClick)
+
+	code, _, stderr := w.terrace("approve", "k7f2")
+
+	const want = "terrace: approve in a terminal isn't built yet: nothing is approved\n"
+	if code != 3 || stderr != want {
+		t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			w := newWorld(t)
-			w.terminals = tt.terminals
-			run := w.waiting(seam.NeedClick)
-
-			code, _, stderr := w.terrace("approve", "k7f2")
-
-			const want = "terrace: approve isn't built yet, in a terminal or for the agent: nothing is approved\n"
-			if code != 3 || stderr != want {
-				t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
-			}
-			if st, err := run.State(t.Context()); err != nil || st.State != seam.StateWaiting {
-				t.Errorf("the run after approve = %s, %v, want still waiting", st.State, err)
-			}
-		})
+	if st, err := run.State(t.Context()); err != nil || st.State != seam.StateWaiting {
+		t.Errorf("the run after approve = %s, %v, want still waiting", st.State, err)
 	}
 }
 

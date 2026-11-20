@@ -1,0 +1,304 @@
+package cli
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/leeovery/terrace/internal/claudecode"
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/hook"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runs"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+// statusBlocked is the exit status that has Claude Code block the tool
+// call, with the hook's stderr as the reason. Any other failing status
+// lets the call run.
+const statusBlocked = 2
+
+// hookCommand is Claude Code's PreToolUse hook (5.6): it reads the tool
+// call Claude Code sends on stdin and writes one decision on stdout, or
+// none, which leaves the call to Claude Code's own rules. It exits 0, or
+// 2 where it can't write its decision; whatever else goes wrong in it ends
+// in a deny, since any other status would let the call run.
+func (c commands) hookCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "hook",
+		Short: "Claude Code's PreToolUse hook: Claude Code runs it, people don't",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			d := c.decide(cmd.Context(), cmd.InOrStdin())
+			if d == nil {
+				return nil
+			}
+			if err := writeJSON(cmd.OutOrStdout(), hookOutput{Decision: *d}); err != nil {
+				// A failed write to stderr has nowhere left to go.
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "terrace's hook couldn't give its decision, so it blocks the command: %v\n", err)
+				return exit(statusBlocked)
+			}
+			return nil
+		},
+	}
+}
+
+// hookInput is what the hook reads of the tool call Claude Code sends.
+type hookInput struct {
+	ToolName  string         `json:"tool_name"`
+	ToolInput jsontext.Value `json:"tool_input"`
+	// Cwd is the session's folder, which a run's code is looked up from.
+	Cwd string `json:"cwd"`
+}
+
+// bashInput is what the hook reads of the shell tool's input.
+type bashInput struct {
+	Command *string `json:"command"`
+}
+
+// hookOutput is the hook's decision, as Claude Code reads it.
+type hookOutput struct {
+	Decision hookDecision `json:"hookSpecificOutput"`
+}
+
+// hookDecision is a deny, whose reason the model sees, or an ask, whose
+// reason the person sees in the prompt, with the tool's input the prompt
+// shows and runs on a Yes, where it's changed.
+type hookDecision struct {
+	Event        string         `json:"hookEventName"`
+	Permission   string         `json:"permissionDecision"`
+	Reason       string         `json:"permissionDecisionReason"`
+	UpdatedInput jsontext.Value `json:"updatedInput,omitzero"`
+}
+
+func deny(reason string) *hookDecision {
+	return &hookDecision{Event: "PreToolUse", Permission: "deny", Reason: reason}
+}
+
+func ask(reason string, input jsontext.Value) *hookDecision {
+	return &hookDecision{Event: "PreToolUse", Permission: "ask", Reason: reason, UpdatedInput: input}
+}
+
+// decide is the hook's decision on the tool call stdin holds: a deny for
+// what the hook refuses (5.6.2–5.6.5, 5.6.10), an ask for a write to a
+// guarded file (5.6.8) or for `terrace approve <code>` alone (5.6.6), and
+// none for the rest.
+func (c commands) decide(ctx context.Context, stdin io.Reader) *hookDecision {
+	in, command, err := readHookInput(stdin)
+	switch {
+	case err != nil:
+		return deny("terrace's hook couldn't read the tool call Claude Code sent it, so it refuses it: " + err.Error())
+	case in.ToolName != claudecode.HookMatcher:
+		return nil
+	}
+	v := hook.Read(command)
+	switch {
+	case len(v.Refusals) > 0:
+		return deny(refusals(v.Refusals))
+	case len(v.Writes) > 0:
+		return ask(writes(v.Writes), nil)
+	case v.Approve != "":
+		return c.askApproval(ctx, in, v.Approve)
+	}
+	return nil
+}
+
+// readHookInput reads the tool call on stdin, and the shell's command
+// line where it's the shell's.
+func readHookInput(stdin io.Reader) (hookInput, string, error) {
+	var in hookInput
+	b, err := io.ReadAll(stdin)
+	if err != nil {
+		return in, "", err
+	}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return in, "", err
+	}
+	if in.ToolName != claudecode.HookMatcher {
+		return in, "", nil
+	}
+	var bash bashInput
+	if err := json.Unmarshal(in.ToolInput, &bash); err != nil {
+		return in, "", err
+	}
+	if bash.Command == nil {
+		return in, "", errors.New("its tool_input holds no command")
+	}
+	return in, *bash.Command, nil
+}
+
+// askApproval is the hook's decision on `terrace approve <code>` alone:
+// an ask, with the run's one-line summary as its reason, on the command
+// pinned to the question the run asks now (5.4.7, 5.6.6); a deny, in
+// approve's own words, for a run with nothing to approve (5.6.7), or one
+// that can't be read.
+func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code) *hookDecision {
+	zone := c.deps.Now().Location()
+	r, st, err := c.runState(ctx, in.Cwd, code)
+	if err != nil {
+		return deny(message(err, zone))
+	}
+	if !st.AwaitsApproval() {
+		return deny(message(&record.NotWaitingError{Run: st}, zone))
+	}
+	input, err := withCommand(in.ToolInput, approveLine(code, st.Question))
+	if err != nil {
+		return deny("terrace's hook couldn't pin the question to approve, so it refuses it: " + err.Error())
+	}
+	return ask(oneLine(r, st), input)
+}
+
+// runState is the run code names, as it stands, in the repo of the folder
+// cwd, or the folder the command runs in where Claude Code names none.
+func (c commands) runState(ctx context.Context, cwd string, code seam.Code) (runs.Repo, record.RunState, error) {
+	if cwd == "" {
+		wd, err := c.deps.Getwd()
+		if err != nil {
+			return runs.Repo{}, record.RunState{}, fmt.Errorf("read the current folder: %w", err)
+		}
+		cwd = wd
+	}
+	r, err := c.deps.Records.Open(ctx, cwd)
+	if err != nil {
+		return runs.Repo{}, record.RunState{}, err
+	}
+	run, err := r.Store.Run(code)
+	if err != nil {
+		return r, record.RunState{}, err
+	}
+	st, err := runs.State(ctx, run)
+	if err == nil {
+		err = st.Unreadable
+	}
+	return r, st, err
+}
+
+// withCommand is the tool's input with its command line command, every
+// other field kept: Claude Code replaces the input whole.
+func withCommand(input jsontext.Value, command string) (jsontext.Value, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(input, &fields); err != nil {
+		return nil, err
+	}
+	v, err := json.Marshal(command)
+	if err != nil {
+		return nil, err
+	}
+	fields["command"] = v
+	return json.Marshal(fields, json.Deterministic(true))
+}
+
+// oneLine is the run's one-line summary, the reason Claude Code's prompt
+// shows for its approve (5.3.4, 7.7.4): its code, verb, target and tier,
+// its counts, and what the approval leads to.
+func oneLine(r runs.Repo, st record.RunState) string {
+	line := fmt.Sprintf("terrace %s: %s %s (tier %s)", st.Code, st.Verb, r.Target(st.Target), st.Tier)
+	if st.Summary != nil {
+		line += " · " + counts(st.Summary.Totals())
+	}
+	return line + " · " + leadsTo(st)
+}
+
+// counts are totals as marks, zero counts left out.
+func counts(t seam.Totals) string {
+	var parts []string
+	for _, c := range []struct {
+		mark string
+		n    int
+	}{{"+", t.Add}, {"~", t.Change}, {"±", t.Replace}, {"-", t.Destroy}, {"←", t.Import}, {"→", t.Move}, {"⊖", t.Forget}} {
+		if c.n > 0 {
+			parts = append(parts, fmt.Sprintf("%s%d", c.mark, c.n))
+		}
+	}
+	if len(parts) == 0 {
+		return "no changes"
+	}
+	return strings.Join(parts, " ")
+}
+
+// leadsTo is what the run's approval leads to.
+func leadsTo(st record.RunState) string {
+	switch {
+	case st.Needs == seam.NeedClickAndSignin:
+		return "then the delete sign-in"
+	case st.State == seam.StatePlanned:
+		return "then the apply of this plan"
+	case st.Verb == config.VerbDestroy:
+		return "then the destroy"
+	}
+	return "then the apply"
+}
+
+// refusals words what the hook refuses, a sentence each, each saying what
+// to run instead (5.6.9).
+func refusals(rs []hook.Refusal) string {
+	words := make([]string, len(rs))
+	for i, f := range rs {
+		words[i] = refusal(f)
+	}
+	return strings.Join(words, " ")
+}
+
+func refusal(f hook.Refusal) string {
+	switch f := f.(type) {
+	case hook.ToolCommand:
+		return toolRefused(f)
+	case hook.ApproveForm:
+		code := "<code>"
+		if f.Code != "" {
+			code = string(f.Code)
+		}
+		return fmt.Sprintf("terrace refuses terrace approve in this form, which Claude Code's ask rule doesn't match: run `terrace approve %s` alone, as the whole command line.", code)
+	case hook.Unreadable:
+		return fmt.Sprintf("terrace's hook can't read this command line, so it refuses it: %s. Write it as plain commands.", unreadableWhy(f))
+	}
+	return fmt.Sprintf("terrace's hook refuses this command line: %v.", f)
+}
+
+// toolRefused words a raw tool command refused, and the way terrace
+// takes instead.
+func toolRefused(f hook.ToolCommand) string {
+	raw := fmt.Sprintf("terrace refuses raw `%s %s`", f.Tool, f.Command)
+	switch f.Command {
+	case "apply":
+		return raw + ": run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."
+	case "destroy", "apply -destroy":
+		return raw + ": run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."
+	case "import", "state mv", "state rm":
+		return raw + ": imports, moves and removals go through OpenTofu's import, moved and removed blocks, applied with `terrace apply <target> --json`."
+	}
+	return raw + ", which writes state: ask the user to run it in their own terminal."
+}
+
+// unreadableWhy words why the hook can't read a command.
+func unreadableWhy(f hook.Unreadable) string {
+	switch f.Reason {
+	case hook.ReasonParse:
+		return "it doesn't parse as a shell's: " + f.Detail
+	case hook.ReasonComputedCommand:
+		return "a command's name is computed, so what it runs can't be told"
+	case hook.ReasonComputedScript:
+		return fmt.Sprintf("the script %s runs is computed", f.Command)
+	case hook.ReasonPipedScript:
+		return fmt.Sprintf("%s reads its script from a pipe", f.Command)
+	case hook.ReasonComputedWords:
+		return fmt.Sprintf("%s's words are computed or globbed, so what it runs can't be told", f.Command)
+	case hook.ReasonXargs:
+		return fmt.Sprintf("%s takes words from xargs, so what it runs can't be told", f.Command)
+	case hook.ReasonNested:
+		return "it nests scripts within scripts deeper than the hook reads"
+	}
+	return string(f.Reason)
+}
+
+// writes words a command line's writes to guarded files, which the person
+// approves (5.6.8).
+func writes(names []string) string {
+	return fmt.Sprintf("This command may write %s, which guards terrace's approval gate: terrace asks you first.", strings.Join(names, " and "))
+}

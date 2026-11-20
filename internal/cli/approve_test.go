@@ -1,0 +1,299 @@
+package cli_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/leeovery/terrace/internal/claudecode"
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/guide"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
+)
+
+// setUp puts the world's repo on disk, its Claude Code settings holding
+// terrace's ask rules and hook, as terrace setup writes them.
+func (w *world) setUp() {
+	w.t.Helper()
+	w.root = w.t.TempDir()
+	w.cwd = w.root
+	c, err := claudecode.Setup{Root: w.root, Skill: guide.Skill()}.Changes()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := c.Write(); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// planned is a plan of vpc and database whose offer stands, at its first
+// question, for need.
+func (w *world) planned(need seam.Need) *record.Run {
+	w.t.Helper()
+	run := w.start(started(config.VerbPlan))
+	w.append(run,
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: need, Units: changes()},
+		seam.ApprovalWaiting{Round: 1, Needs: need, ExpiresAt: epoch.Add(time.Hour)},
+	)
+	return run
+}
+
+// changes are a change of each of vpc and database.
+func changes() []seam.UnitChanges {
+	return []seam.UnitChanges{
+		{Unit: vpc, Changes: []seam.Change{{Kind: seam.ChangeKindAdd, Address: "aws_vpc.main"}}},
+		{Unit: database, Changes: []seam.Change{{Kind: seam.ChangeKindChange, Address: "aws_db_instance.main"}}},
+	}
+}
+
+// atRoundTwo is an apply whose first question was approved in the person's
+// terminal, now at round 2's question.
+func (w *world) atRoundTwo() *record.Run {
+	w.t.Helper()
+	run := w.waiting(seam.NeedClick)
+	if _, err := run.Approve(w.t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+		w.t.Fatal(err)
+	}
+	w.append(run,
+		seam.ApplyStarted{Round: 1},
+		seam.RoundFinished{Round: 1, Applied: []unit.Path{vpc}, Waiting: []seam.UnitWait{{Unit: database, Reason: seam.WaitReasonOutputChange, From: []unit.Path{vpc}}}},
+		seam.Summary{Round: 2, Rounds: 2, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClick, Units: changes()[1:]},
+		seam.ApprovalWaiting{Round: 2, Needs: seam.NeedClick, ExpiresAt: epoch.Add(time.Hour)},
+	)
+	return run
+}
+
+// stateOf is the run as it stands.
+func stateOf(t *testing.T, run *record.Run) record.RunState {
+	t.Helper()
+	st, err := run.State(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// 5.4.2, 5.4.3, 5.S2: the agent's approve, after the person's Yes on
+// Claude Code's prompt, lands the click as the person's, through the
+// prompt, and tells the agent the run is applying.
+func TestApproveFromThePromptLandsTheClick(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := w.waiting(seam.NeedClick)
+
+	code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	if want := "approved; k7f2 is applying: terrace watch k7f2\n"; code != 0 || stdout != want || stderr != "" {
+		t.Errorf("terrace approve = %d, %q, %q; want 0 and %q", code, stdout, stderr, want)
+	}
+	st := stateOf(t, run)
+	want := seam.Answered{Question: q1, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}
+	if st.State != seam.StateApplying || st.Answer == nil || st.Answer.Answered != want {
+		t.Errorf("the run once approved = %s, %+v; want applying, answered %+v", st.State, st.Answer, want)
+	}
+}
+
+// 5.4.3, 5.5.3, 5.S10: approved, a run that needs the delete sign-in
+// waits for it in the user's terminal; approve says so, with no link or
+// code, and exits 4.
+func TestApproveFromThePromptLeavesTheSignInToTheUser(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := w.waiting(seam.NeedClickAndSignin)
+
+	code, stdout, _ := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	if want := "approved; waiting for the delete sign-in in the user's terminal: terrace watch k7f2\n"; code != 4 || stdout != want {
+		t.Errorf("terrace approve = %d, %q; want 4 and %q", code, stdout, want)
+	}
+	if st := stateOf(t, run); st.State != seam.StateSigningIn {
+		t.Errorf("the run once approved = %s, want signing_in", st.State)
+	}
+}
+
+// 4.7.9, 5.S21: approve takes a plan's offer that stands.
+func TestApproveFromThePromptTakesAPlansOffer(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := w.planned(seam.NeedClick)
+
+	code, stdout, _ := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	if want := "approved; k7f2 is applying: terrace watch k7f2\n"; code != 0 || stdout != want {
+		t.Errorf("terrace approve = %d, %q; want 0 and %q", code, stdout, want)
+	}
+	if st := stateOf(t, run); st.State != seam.StateApplying || !st.OfferTaken {
+		t.Errorf("the plan once approved = %s, offer taken %v; want applying, its offer taken", st.State, st.OfferTaken)
+	}
+}
+
+// 5.4.5, 5.S19: with no terminal, approve refuses in a repo whose
+// settings lack terrace's ask rules and hook, naming terrace setup, and
+// approves nothing.
+func TestApproveRefusesARepoNotSetUp(t *testing.T) {
+	w := newWorld(t)
+	w.root = t.TempDir()
+	run := w.waiting(seam.NeedClick)
+
+	code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	want := "terrace: " + w.root + "/.claude/settings.json lacks what stops the agent approving its own runs, " +
+		"the ask rule Bash(terrace approve *); the ask rule Edit(/terrace.hcl); the ask rule Edit(/.claude/settings.json); " +
+		"the hook PreToolUse on Bash: terrace hook || exit 2, so approve with no terminal is refused: terrace setup adds them\n" +
+		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace setup\n"
+	if code != 3 || stdout != "" || stderr != want {
+		t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
+	}
+	if st := stateOf(t, run); st.State != seam.StateWaiting {
+		t.Errorf("the run after approve = %s, want still waiting", st.State)
+	}
+}
+
+// 5.4.7: with no terminal, an approve names the question the hook pinned
+// on what passed Claude Code's prompt; one that names none didn't pass it,
+// and approves nothing.
+func TestApproveRefusesAnApproveThatNamesNoQuestion(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := w.waiting(seam.NeedClick)
+
+	code, _, stderr := w.terrace("approve", "k7f2")
+
+	want := "terrace: with no terminal, approve approves only the question Claude Code's prompt showed the user, which terrace's hook names, and nothing names one for k7f2\n" +
+		"\nnext\n  ask the user: run it alone through Claude Code, or in a terminal\n    terrace approve k7f2\n"
+	if code != 2 || stderr != want {
+		t.Errorf("terrace approve = %d, %q; want 2 and %q", code, stderr, want)
+	}
+	if st := stateOf(t, run); st.State != seam.StateWaiting {
+		t.Errorf("the run after approve = %s, want still waiting", st.State)
+	}
+}
+
+func TestApproveRefusesAQuestionNamedOtherwise(t *testing.T) {
+	for _, q := range []string{"1", "r1", "r0q1", "r1q0", "r1q1x", "r01q1", " r1q1"} {
+		t.Run(q, func(t *testing.T) {
+			w := newWorld(t)
+			w.setUp()
+			w.waiting(seam.NeedClick)
+
+			if code, _, _ := w.terrace("approve", "k7f2", "--question", q); code != 2 {
+				t.Errorf("terrace approve --question %q = %d, want 2", q, code)
+			}
+		})
+	}
+}
+
+// 5.4.7: a Yes given for a question that has gone approves nothing;
+// terrace says so, and its next step asks again.
+func TestApproveOfAGoneQuestionApprovesNothing(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := w.atRoundTwo()
+
+	code, _, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	want := "terrace: run k7f2's question was already approved at 14:00, and it asks round 2's question now\n" +
+		"\nnext\n  ask the user about the question it asks now\n    terrace approve k7f2\n"
+	if code != 1 || stderr != want {
+		t.Errorf("terrace approve = %d, %q; want 1 and %q", code, stderr, want)
+	}
+	if st := stateOf(t, run); st.State != seam.StateWaiting || st.Question != (seam.Question{Round: 2, Seq: 2}) {
+		t.Errorf("the run after approve = %s at %+v, want still waiting at round 2's question", st.State, st.Question)
+	}
+}
+
+// 5.4.6, 5.4.7, 4.4.8: approve on a run with nothing to approve says what
+// it's doing, or how and when it ended, or how the question it was given
+// against was answered; on one that asks another question now, its next
+// step asks again. It exits 1, as not_waiting does.
+func TestApproveSaysWhyItApprovesNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		// asked is the question the approve names.
+		asked   string
+		arrange func(t *testing.T, w *world)
+		want    string
+	}{
+		{name: "a question already approved", asked: "r1q1", arrange: func(t *testing.T, w *world) {
+			run := w.waiting(seam.NeedClick)
+			w.clock.set(epoch.Add(5 * time.Minute))
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "terrace: run k7f2's question was already approved at 14:05, and it's applying\n"},
+		{name: "a question already rejected", asked: "r1q1", arrange: func(t *testing.T, w *world) {
+			run := w.waiting(seam.NeedClick)
+			if _, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "terrace: run k7f2's question was already rejected at 14:00\n"},
+		{name: "a run that's planning", asked: "r1q1", arrange: func(t *testing.T, w *world) {
+			w.start(started(config.VerbApply))
+		}, want: "terrace: run k7f2 isn't waiting: it's planning\n"},
+		{name: "a question whose run has ended since", asked: "r1q1", arrange: func(t *testing.T, w *world) {
+			run := w.atRoundTwo()
+			if _, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaCancel); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "terrace: run k7f2's question was already approved at 14:00, and it has ended: cancelled at 14:00\n"},
+		{name: "a question the run never asked", asked: "r1q3", arrange: func(t *testing.T, w *world) {
+			w.atRoundTwo()
+		}, want: "terrace: the question of run k7f2 that the user was shown is gone, and nothing is approved: it asks round 2's question now\n" +
+			"\nnext\n  ask the user about the question it asks now\n    terrace approve k7f2\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.setUp()
+			tt.arrange(t, w)
+
+			code, _, stderr := w.terrace("approve", "k7f2", "--question", tt.asked)
+
+			if code != 1 || stderr != tt.want {
+				t.Errorf("terrace approve = %d, %q; want 1 and %q", code, stderr, tt.want)
+			}
+		})
+	}
+}
+
+// 4.4.5, 4.4.6: a Yes given after the plan expired approves nothing, and
+// starts a new run of the same verb, target and flags, by whoever started
+// the expired run, which plans and asks again. approve exits 5, as the
+// run ended.
+func TestApproveAfterTheExpiryPlansAgain(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := w.waiting(seam.NeedClick)
+	w.clock.set(epoch.Add(2 * time.Hour))
+
+	code, stdout, _ := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	want := "k7f2 expired 15:00, nothing approved; planning again as b6m3\n\nnext\n  follow the run\n    terrace watch b6m3\n"
+	if code != 5 || stdout != want {
+		t.Errorf("terrace approve = %d, %q; want 5 and %q", code, stdout, want)
+	}
+	if st := stateOf(t, run); st.State != seam.StateExpired {
+		t.Errorf("the run approved late = %s, want expired", st.State)
+	}
+	asked := w.launcher.asked
+	if len(asked) != 1 || asked[0].Verb != config.VerbApply || asked[0].Target != w.root+"/acme-prod/production" || asked[0].By != seam.ByAgent {
+		t.Errorf("the runs started = %+v; want an apply of acme-prod/production by the agent", asked)
+	}
+}
+
+func TestApproveAfterTheExpirySaysWhyItDidntPlanAgain(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	w.waiting(seam.NeedClick)
+	w.clock.set(epoch.Add(2 * time.Hour))
+	w.launcher.err = &record.OverlapError{Run: record.RunState{RunStarted: seam.RunStarted{Code: "u3k9"}, State: seam.StateApplying}}
+
+	code, _, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	want := "terrace: k7f2 expired 15:00, nothing approved, and planning it again didn't start: run u3k9 holds units this run needs: it's applying\n" +
+		"\nnext\n  follow it\n    terrace watch u3k9\n  cancel it, once its running units finish\n    terrace cancel u3k9\n"
+	if code != 3 || stderr != want {
+		t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
+	}
+}

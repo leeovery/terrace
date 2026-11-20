@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -53,6 +54,11 @@ type world struct {
 	lists     *fakeLists
 	terminals cli.Terminals
 	cwd       string
+	// root is the repo's root as the commands find it, the world's own
+	// root unless a test gives it a folder on disk.
+	root string
+	// stdin is what the commands read from stdin.
+	stdin string
 	// cloud holds the AWS config's profiles.
 	cloud *cloudtest.Fake
 	// terminated is Deps.Terminated; nil, none.
@@ -70,7 +76,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, cloud: cloudtest.New()}
+	w := &world{t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, root: root, cloud: cloudtest.New()}
 	w.launcher = &launcher{w: w}
 	return w
 }
@@ -84,7 +90,7 @@ func (w *world) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 
 // Locate is the world's repo, from cwd.
 func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
-	return runs.Repo{Root: root, Cwd: cwd}, nil
+	return runs.Repo{Root: w.root, Cwd: cwd}, nil
 }
 
 func (w *world) deps() cli.Deps {
@@ -107,6 +113,7 @@ func (w *world) terrace(args ...string) (code int, stdout, stderr string) {
 	w.t.Helper()
 	var out, errOut bytes.Buffer
 	root := cli.NewRootCommand(w.deps())
+	root.SetIn(strings.NewReader(w.stdin))
 	root.SetOut(&out)
 	root.SetErr(&errOut)
 	code = cli.Execute(w.t.Context(), root, args, cli.Shower{Stderr: &errOut, Zone: zone, Profiles: w.cloud})
@@ -216,8 +223,16 @@ func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState,
 		}
 		return st, l.failed(st)
 	}
+	target := in.Target
+	if filepath.IsAbs(target) {
+		rel, err := filepath.Rel(l.w.root, target)
+		if err != nil {
+			l.w.t.Fatal(err)
+		}
+		target = rel
+	}
 	ev := started(in.Verb)
-	ev.Target, ev.Flags, ev.By = path(in.Target), in.Flags, in.By
+	ev.Target, ev.Flags, ev.By = path(target), in.Flags, in.By
 	return l.w.startIn(ctx, ev).State(ctx)
 }
 

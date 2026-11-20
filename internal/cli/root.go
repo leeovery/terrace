@@ -68,6 +68,10 @@ func (t Terminals) by() seam.By {
 	return seam.ByYou
 }
 
+// asks reports whether a command run with these can ask a question, which
+// needs stdin and stdout both terminals (3.3.2).
+func (t Terminals) asks() bool { return t.Stdin && t.Stdout }
+
 // Launcher starts a run and its process, as launch.Launcher does.
 type Launcher interface {
 	Launch(ctx context.Context, in start.Input) (record.RunState, error)
@@ -111,6 +115,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		c.outputCommand(),
 		c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
 		c.accountsCommand(), c.lsCommand(),
+		c.setupCommand(), c.hookCommand(), c.guideCommand(),
 		c.processCommand(),
 	)
 	return root

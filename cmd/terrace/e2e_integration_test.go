@@ -206,7 +206,11 @@ type invoked struct {
 // invoke runs terrace's command line args as terrace does, but for a run
 // that can't be run, which is its error. It touches nothing of the test's
 // but its context, so it runs off the test's goroutine.
-func (w *world) invoke(args ...string) invoked {
+func (w *world) invoke(args ...string) invoked { return w.invokeOn("", args...) }
+
+// invokeOn runs terrace's command line args as invoke does, stdin on its
+// stdin, where it isn't empty.
+func (w *world) invokeOn(stdin string, args ...string) invoked {
 	command := append([]string{"terrace"}, args...)
 	if w.cwd != "" {
 		command = append([]string{"/bin/sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", w.cwd}, command...)
@@ -215,6 +219,9 @@ func (w *world) invoke(args ...string) invoked {
 	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, w.switches...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	got := invoked{args: args}
 	err := cmd.Run()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {

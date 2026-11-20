@@ -25,6 +25,14 @@ const (
 	KindState           Kind = "state"
 )
 
+// Kinds are the kinds, as 3.4.16 and its amendments list them.
+func Kinds() []Kind {
+	return []Kind{
+		KindUsage, KindConfig, KindNoRepo, KindNoUnits, KindNever, KindProfiles, KindOverlap, KindSignedOut,
+		KindAccountMismatch, KindNoAccount, KindVersion, KindNotFound, KindNotWaiting, KindState,
+	}
+}
+
 // Kinded is an error that knows its kind.
 type Kinded interface {
 	error

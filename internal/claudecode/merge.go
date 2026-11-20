@@ -1,0 +1,196 @@
+package claudecode
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+)
+
+// merged is doc, a settings file, with missing added: each ask rule at the
+// end of permissions.ask, and the hook as an entry of its own at the end
+// of hooks.PreToolUse, each made where it's absent. Every other member
+// keeps its place and its value as written; the document is indented
+// afresh.
+func merged(doc []byte, missing []Item) ([]byte, error) {
+	var asks, hooks []jsontext.Value
+	for _, it := range missing {
+		switch it.Kind {
+		case KindAsk:
+			v, err := json.Marshal(it.Value)
+			if err != nil {
+				return nil, err
+			}
+			asks = append(asks, v)
+		case KindHook:
+			v, err := json.Marshal(hookGroup{Matcher: HookMatcher, Hooks: []hookCommand{{Type: "command", Command: it.Value}}})
+			if err != nil {
+				return nil, err
+			}
+			hooks = append(hooks, v)
+		}
+	}
+	out := jsontext.Value(bytes.TrimSpace(doc))
+	var err error
+	if len(asks) > 0 {
+		if out, err = within(out, "", []string{"permissions", "ask"}, asks); err != nil {
+			return nil, err
+		}
+	}
+	if len(hooks) > 0 {
+		if out, err = within(out, "", []string{"hooks", "PreToolUse"}, hooks); err != nil {
+			return nil, err
+		}
+	}
+	if err := out.Indent(jsontext.WithIndent("  ")); err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// within is v, an object or nothing, at, a JSON pointer, with items
+// appended to the array at the end of path, a path of members from v;
+// what's absent along it is made. A value along it of another kind is a
+// *ShapeError.
+func within(v jsontext.Value, at string, path []string, items []jsontext.Value) (jsontext.Value, error) {
+	if len(path) == 0 {
+		out, err := appended(v, items)
+		return out, shaped(err, at)
+	}
+	o, err := readObject(v)
+	if err != nil {
+		return nil, shaped(err, at)
+	}
+	i := o.index(path[0])
+	var inner jsontext.Value
+	if i >= 0 {
+		inner = o[i].value
+	}
+	inner, err = within(inner, at+"/"+path[0], path[1:], items)
+	if err != nil {
+		return nil, err
+	}
+	if i >= 0 {
+		o[i].value = inner
+	} else {
+		o = append(o, member{name: path[0], value: inner})
+	}
+	return o.encode()
+}
+
+// errShape is a value that isn't the object or array its place needs.
+var errShape = errors.New("not the kind of value its place takes")
+
+// shaped is err as a *ShapeError at at, where it's errShape.
+func shaped(err error, at string) error {
+	if errors.Is(err, errShape) {
+		return &ShapeError{At: at}
+	}
+	return err
+}
+
+// object is a JSON object's members in order, each value as written.
+type object []member
+
+type member struct {
+	name  string
+	value jsontext.Value
+}
+
+// readObject reads v as an object, nothing or null as an empty one.
+func readObject(v jsontext.Value) (object, error) {
+	if absent(v) {
+		return object{}, nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(v))
+	if dec.PeekKind() != '{' {
+		return nil, errShape
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	var o object
+	for dec.PeekKind() != '}' {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		name := token.String() // the token lasts only until the next read
+		value, err := dec.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		o = append(o, member{name: name, value: value.Clone()})
+	}
+	return o, nil
+}
+
+// index is where the member named name is, -1 where there's none.
+func (o object) index(name string) int {
+	for i, m := range o {
+		if m.name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func (o object) encode() (jsontext.Value, error) {
+	var b bytes.Buffer
+	enc := jsontext.NewEncoder(&b)
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return nil, err
+	}
+	for _, m := range o {
+		if err := enc.WriteToken(jsontext.String(m.name)); err != nil {
+			return nil, err
+		}
+		if err := enc.WriteValue(m.value); err != nil {
+			return nil, err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndObject); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(b.Bytes()), nil
+}
+
+// absent reports whether v is nothing, or null, which Claude Code reads
+// as nothing.
+func absent(v jsontext.Value) bool { return len(v) == 0 || string(v) == "null" }
+
+// appended is v, an array, nothing or null, with items at its end.
+func appended(v jsontext.Value, items []jsontext.Value) (jsontext.Value, error) {
+	var b bytes.Buffer
+	enc := jsontext.NewEncoder(&b)
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return nil, err
+	}
+	if !absent(v) {
+		dec := jsontext.NewDecoder(bytes.NewReader(v))
+		if dec.PeekKind() != '[' {
+			return nil, errShape
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, err
+		}
+		for dec.PeekKind() != ']' {
+			item, err := dec.ReadValue()
+			if err != nil {
+				return nil, err
+			}
+			if err := enc.WriteValue(item); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, item := range items {
+		if err := enc.WriteValue(item); err != nil {
+			return nil, err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(b.Bytes()), nil
+}

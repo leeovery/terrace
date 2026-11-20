@@ -147,13 +147,13 @@ type stepsError struct {
 func (e *stepsError) Error() string { return e.err.Error() }
 func (e *stepsError) Unwrap() error { return e.err }
 
-// notBuiltError refuses approve, which this terrace doesn't have yet: the
-// terminal's question comes in M2, and the agent's approve in M3 (13.2.4).
-// It's a version refusal, as a later terrace approves.
+// notBuiltError refuses approve in a terminal, which this terrace doesn't
+// have yet: the terminal's question comes in M2 (13.2.4). It's a version
+// refusal, as a later terrace approves.
 type notBuiltError struct{}
 
 func (notBuiltError) Error() string {
-	return "approve isn't built yet, in a terminal or for the agent: nothing is approved"
+	return "approve in a terminal isn't built yet: nothing is approved"
 }
 
 // Kind is errkind.KindVersion.
@@ -223,14 +223,24 @@ func ShowError(w io.Writer, profiles Profiles) Shower {
 func (s Shower) Text(err error) {
 	// A failed write to stderr has nowhere left to go.
 	_, _ = fmt.Fprintf(s.Stderr, "terrace: %s\n", message(err, s.Zone))
-	steps := next(err, repoOf(err))
+	_ = writeNext(s.Stderr, next(err, repoOf(err)))
+}
+
+// writeNext writes steps to w as plain text's next, nothing where there
+// are none.
+func writeNext(w io.Writer, steps []stepJSON) error {
 	if len(steps) == 0 {
-		return
+		return nil
 	}
-	_, _ = fmt.Fprint(s.Stderr, "\nnext\n")
+	if _, err := fmt.Fprint(w, "\nnext\n"); err != nil {
+		return err
+	}
 	for _, st := range steps {
-		_, _ = fmt.Fprintf(s.Stderr, "  %s\n    %s\n", st.Lead, st.Command)
+		if _, err := fmt.Fprintf(w, "  %s\n    %s\n", st.Lead, st.Command); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // JSON shows err as its error document on w (3.4.1). Where the run in it
