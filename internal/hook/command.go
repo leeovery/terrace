@@ -9,7 +9,7 @@ import (
 // The kinds of command the hook tells apart, beside the guarded tools,
 // terrace, the shells and the shell's own commands that run code: the
 // runners it knows, which it reads exactly; the commands it knows only
-// read, whose words are data; and the rest, each read from its first word
+// read, whose words are data; and the rest, each read from every word
 // that names a guarded tool, terrace or a shell, failing closed.
 var (
 	// runners run another command, each read by wrapped.
@@ -23,7 +23,9 @@ var (
 	readOnly = set("echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "git", "gh", "which", "type", "whence", "where",
 		"man", "cat", "less", "more", "bat", "head", "tail", "ls", "tree", "jq", "wc", "file", "stat", "cd", "pwd", "test", "[",
 		"true", "false", "diff", "cmp", "du", "basename", "dirname", "realpath", "readlink", "ps", "pgrep", "pkill", "kill",
-		"date", "sleep", "uniq", "cut", "tr", "column")
+		"date", "sleep", "uniq", "cut", "tr", "column", "fd", "shasum", "md5", "xxd", "od", "nl", "pushd", "popd")
+	// movers change the folder the rest of the line runs in.
+	movers = set("cd", "pushd", "popd")
 	// codeBuiltins are the shell's own commands that run code from their
 	// words.
 	codeBuiltins = set("eval", "source", ".", "trap", "alias")
@@ -45,7 +47,8 @@ func set(names ...string) map[string]bool {
 // operands.
 func (r *reader) run(s statement, depth int) {
 	fed := false
-	for len(s.words) > 0 {
+	defer func(n int) { r.ownFolder = n }(r.ownFolder)
+	for len(s.words) > 0 && r.note(suffix{&s.words[0], len(s.words)}) {
 		r.pin(s.words)
 		w := s.words[0]
 		if !w.ok || w.glob || w.brace {
@@ -80,6 +83,10 @@ func (r *reader) run(s statement, depth int) {
 			r.builtin(name, args, depth)
 			return
 		}
+		r.moved = r.moved || movers[name]
+		if ownFolder(name, args.words) {
+			r.ownFolder++
+		}
 		written := args.words
 		if fed {
 			written = append(slices.Clone(written), anyFile)
@@ -99,50 +106,105 @@ func (r *reader) run(s statement, depth int) {
 	}
 }
 
+// suffix is a statement's words from one on, as noted once read: an
+// unknown command's words are read from each word that may start a
+// command, and a command among them may be another such.
+type suffix struct {
+	first *word
+	n     int
+}
+
 // next is the command name, a command neither guarded nor a shell, runs
-// from args, its words, and false where it runs none the hook reads: a
-// runner's as it reads it, none of a command that only reads, and for any
-// other, its first word that names a guarded tool, terrace or a shell, or
-// the word after its --.
+// from args, its words, and false where it runs none the hook reads, or
+// reads them here: a runner's as it reads it, none of a command that only
+// reads but those git and fd run, and for any other, as scan reads it.
 func (r *reader) next(name string, args statement, depth int) (statement, bool) {
 	switch {
 	case runners[name]:
 		return r.wrapped(name, args, depth)
-	case readOnly[name]:
-		if name == "git" {
-			r.gitRuns(args, depth)
-		}
-		return statement{}, false
-	}
-	return r.scan(name, args, depth)
-}
-
-// scan is where an unknown command's words run a command the hook reads:
-// its first word naming a guarded tool, terrace or a shell, or a literal
-// word after --, read as a command. A word of several that a guarded
-// tool, terrace or a shell leads is read as a script.
-func (r *reader) scan(name string, args statement, depth int) (statement, bool) {
-	for i, a := range args.words {
-		switch {
-		case !a.ok:
-		case i > 0 && args.words[i-1].named("--"):
-			return args.from(i), true
-		case namesCode(a):
-			return args.from(i), true
-		case strings.ContainsAny(a.lit, " \t\n"):
-			if f := strings.Fields(a.lit); len(f) > 0 && runsCode(commandName(f[0])) {
-				r.inline(name, a, args.in, depth)
-			}
-		}
+	case name == "git":
+		r.gitRuns(args, depth)
+	case name == "fd":
+		r.fdRuns(args, depth)
+	case !readOnly[name]:
+		r.scan(name, args, depth)
 	}
 	return statement{}, false
 }
 
+// scan reads an unknown command's words as commands it may run: from
+// every word naming a guarded tool, terrace or a shell, and every word
+// after a --, each its own command. A word of several that a guarded
+// tool, terrace or a shell leads is read as a script it may run, but only
+// for a refused tool or approve it tells for certain: it may be no script
+// at all, as awk's.
+func (r *reader) scan(name string, args statement, depth int) {
+	for i, a := range args.words {
+		switch {
+		case i > 0 && args.words[i-1].named("--"), namesCode(a):
+			r.run(args.from(i), depth)
+		case !a.ok:
+		case strings.ContainsAny(a.lit, " \t\n"):
+			if f := strings.Fields(a.lit); len(f) > 0 && runsCode(commandName(f[0])) {
+				r.speculate(a.lit, args.in, depth)
+			}
+		}
+	}
+}
+
+// speculate reads src as a script some command may run, its stdin in,
+// keeping only the refused tools and approves it tells.
+func (r *reader) speculate(src string, in input, depth int) {
+	sub := reader{at: r.at, moved: r.moved, ownFolder: r.ownFolder}
+	sub.script(src, in, depth+1)
+	for _, f := range sub.refusals {
+		switch f.(type) {
+		case ToolCommand, ApproveForm:
+			r.refuse(f)
+		}
+	}
+}
+
+// ownFolder reports whether the command name runs in a folder its words
+// name, as git -C, env -C, sudo -D and mise -C do, among the options
+// before its command.
+func ownFolder(name string, args []word) bool {
+	var short string
+	var long []string
+	switch name {
+	case "git":
+		short, long = "C", []string{"work-tree", "git-dir"}
+	case "env":
+		short, long = "C", []string{"chdir"}
+	case "sudo":
+		short, long = "D", []string{"chdir"}
+	case "mise":
+		short, long = "C", []string{"cd"}
+	default:
+		return false
+	}
+	for i, a := range args {
+		if !a.option() && (i == 0 || !args[i-1].option()) {
+			return false
+		}
+		opt, _, _ := strings.Cut(strings.TrimPrefix(a.text, "--"), "=")
+		if strings.HasPrefix(a.text, "--") && slices.Contains(long, opt) ||
+			!strings.HasPrefix(a.text, "--") && strings.HasPrefix(a.text, "-"+short) {
+			return true
+		}
+	}
+	return false
+}
+
 // commandName is the command a word names: its last path element, past
-// zsh's = expansion, which runs a command by its path, in lower case, as
-// macOS's file system finds it.
+// zsh's = expansion, which runs a command by its path, and an image's tag
+// or digest, as a container runs it, in lower case, as macOS's file
+// system finds it.
 func commandName(lit string) string {
-	return strings.ToLower(path.Base(strings.TrimPrefix(lit, "=")))
+	name := path.Base(strings.TrimPrefix(lit, "="))
+	name, _, _ = strings.Cut(name, "@")
+	name, _, _ = strings.Cut(name, ":")
+	return strings.ToLower(name)
 }
 
 // namesCode reports whether w names a command runsCode reads, which past

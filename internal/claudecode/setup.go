@@ -14,11 +14,11 @@ import (
 // Setup is what terrace setup writes into the repo at Root (9.4): the
 // items the gate needs, merged into its settings, adding what's missing and
 // changing nothing else (9.4.3), and Skill, the agent's guide, as Claude
-// Code's skill (9.1.2). Home is the person's home folder, whose settings
-// may undo the hook, empty where it isn't known.
+// Code's skill (9.1.2). The other settings files Where names it reads, for
+// what may undo the hook.
 type Setup struct {
-	Root, Home string
-	Skill      []byte
+	Where
+	Skill []byte
 }
 
 // SkillChange is what setup does to the skill file.
@@ -40,9 +40,10 @@ const (
 type Changes struct {
 	Missing []Item
 	Skill   SkillChange
-	// Undone are the settings that undo the hook, which setup doesn't
-	// change.
+	// Undone are the settings that undo the hook, and Unread the settings
+	// files that can't be read, so may: setup changes neither.
 	Undone []UndoneError
+	Unread []SettingsError
 	// settings is the settings file with Missing merged in, and skill the
 	// skill, each written where it changes.
 	settings, skill file
@@ -60,17 +61,18 @@ type file struct {
 func (c Changes) None() bool { return len(c.Missing) == 0 && c.Skill == SkillKept }
 
 // Changes reads the repo's settings and skill, and the settings that may
-// undo the hook, and is what the setup would change. Settings that can't be
-// read, or can't be merged into, are a *SettingsError.
+// undo the hook, and is what the setup would change. The repo's settings
+// where they can't be read, or can't be merged into, are a
+// *SettingsError.
 func (s Setup) Changes() (Changes, error) {
-	files, err := readAllSettings(s.Root, s.Home)
+	files, unread, err := readAllSettings(s.Where)
 	if err != nil {
 		return Changes{}, err
 	}
 	shared := files[0]
-	c := Changes{Missing: shared.missing(), Undone: undoings(files), settings: file{path: shared.path, read: shared.doc}}
+	c := Changes{Missing: shared.missing(), Undone: undoings(files), Unread: unread, settings: file{path: shared.path, read: shared.doc}}
 	if len(c.Missing) > 0 {
-		if c.settings.data, err = merged(shared.doc, c.Missing); err != nil {
+		if c.settings.data, err = merged(shared, c.Missing); err != nil {
 			return Changes{}, &SettingsError{Path: shared.path, Err: err}
 		}
 	}

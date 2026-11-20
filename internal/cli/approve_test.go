@@ -143,7 +143,7 @@ func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 	want := "terrace: " + w.root + "/.claude/settings.json lacks what stops the agent approving its own runs, " +
 		"the ask rule Bash(terrace approve *); the ask rule Edit(/terrace.hcl); the ask rule Edit(/.claude/settings.json); " +
 		"the ask rule Edit(/.claude/settings.local.json); " +
-		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, so approve with no terminal is refused: terrace setup adds them\n" +
+		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails, so approve with no terminal is refused: terrace setup adds them\n" +
 		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace setup\n"
 	if code != 3 || stdout != "" || stderr != want {
 		t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
@@ -164,11 +164,17 @@ func TestApproveRefusesARepoWhoseSettingsUndoTheHook(t *testing.T) {
 		want     string
 	}{
 		{"every hook off", (*world).localSettings, `{"disableAllHooks": true}`,
-			" sets disableAllHooks, which turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+			": its disableAllHooks turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+		{"every hook off in the git top's own settings", (*world).topSettings, `{"disableAllHooks": true}`,
+			": its disableAllHooks turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+		{"every hook off in the main checkout's own settings", (*world).mainSettings, `{"disableAllHooks": true}`,
+			": its disableAllHooks turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
 		{"every hook off for every project", (*world).userSettings, `{"disableAllHooks": true}`,
-			" sets disableAllHooks, which turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+			": its disableAllHooks turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+		{"the project's hooks kept from running", (*world).managedSettings, `{"allowManagedHooksOnly": true}`,
+			": its allowManagedHooksOnly runs the managed settings' hooks alone, not terrace's, so approve with no terminal is refused: remove it\n"},
 		{"a timeout on terrace's hook", (*world).localSettings, `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`,
-			" gives terrace's hook a timeout at /hooks/PreToolUse/0/hooks/0/timeout, past which Claude Code runs the command unchecked, so approve with no terminal is refused: remove it\n"},
+			": the timeout at /hooks/PreToolUse/0/hooks/0/timeout lets Claude Code run the command unchecked once it passes, so approve with no terminal is refused: remove it\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -343,7 +349,24 @@ func (w *world) localSettings() string {
 	return filepath.Join(w.root, ".claude", "settings.local.json")
 }
 
-func (w *world) userSettings() string { return filepath.Join(w.home, ".claude", "settings.json") }
+func (w *world) userSettings() string { return w.claude.User }
+
+// topSettings puts the repo below the top of its git work tree, and is
+// the top's own settings.
+func (w *world) topSettings() string {
+	w.gitTop = filepath.Dir(w.root)
+	return filepath.Join(w.gitTop, ".claude", "settings.local.json")
+}
+
+// mainSettings puts the repo in a linked worktree, and is its main
+// checkout's own settings.
+func (w *world) mainSettings() string {
+	w.gitTop = w.root
+	w.mainTop = filepath.Join(filepath.Dir(w.root), "main")
+	return filepath.Join(w.mainTop, ".claude", "settings.local.json")
+}
+
+func (w *world) managedSettings() string { return w.claude.Managed }
 
 func writeFile(t *testing.T, path, data string) {
 	t.Helper()

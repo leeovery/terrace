@@ -407,30 +407,74 @@ func (r *reader) gitRuns(args statement, depth int) {
 		}
 	case "rebase", "filter-branch", "difftool", "mergetool":
 		for i := 0; i < len(rest); i++ {
-			a := rest[i]
-			name, value, given := strings.Cut(a.lit, "=")
-			if !a.ok || !gitScriptOption(sub, name) {
-				continue
-			}
-			script := word{lit: value, ok: true}
-			if !given {
-				script, given = optionValue(rest, &i, "", "")
-			}
-			if given {
+			if script, ok := gitScript(sub, rest, &i); ok {
 				r.inline("git", script, args.in, depth)
 			}
 		}
 	}
 }
 
-// gitScriptOption reports whether the option name of git's command sub
-// takes a script it runs.
+// gitScript is the script the option at ws[*i] of git's command sub gives
+// to run, *i moved past a value it takes from the next word: the long
+// option's, after = or the next word, or -x's, in a cluster of options
+// that take no value, from the rest of the word or the next word.
+func gitScript(sub string, ws []word, i *int) (word, bool) {
+	a := ws[*i]
+	if !a.ok {
+		return word{}, false
+	}
+	if name, value, given := strings.Cut(a.lit, "="); strings.HasPrefix(name, "--") {
+		if !gitScriptOption(sub, name) {
+			return word{}, false
+		}
+		if given {
+			return word{lit: value, ok: true}, true
+		}
+		return optionValue(ws, i, "", "")
+	}
+	if sub == "filter-branch" || !strings.HasPrefix(a.lit, "-") {
+		return word{}, false
+	}
+	at := strings.IndexByte(a.lit, 'x')
+	if at < 1 || strings.ContainsAny(a.lit[1:at], gitValued[sub]) {
+		return word{}, false
+	}
+	if rest := a.lit[at+1:]; rest != "" {
+		return word{lit: rest, ok: true}, true
+	}
+	return optionValue(ws, i, "", "")
+}
+
+// gitValued are the short options of git's commands that run a script that
+// take a value, which ends a cluster of options.
+var gitValued = map[string]string{"rebase": "sXC", "difftool": "t", "mergetool": "tO"}
+
+// gitScriptOption reports whether the long option name of git's command
+// sub takes a script it runs.
 func gitScriptOption(sub, name string) bool {
 	switch sub {
 	case "rebase":
-		return name == "-x" || name == "--exec"
+		return name == "--exec"
 	case "filter-branch":
-		return strings.HasPrefix(name, "--") && strings.HasSuffix(name, "-filter")
+		return strings.HasSuffix(name, "-filter") || name == "--setup"
 	}
-	return name == "-x" || name == "--extcmd"
+	return name == "--extcmd"
+}
+
+// fdRuns reads the command fd runs on what it finds, after -x or -X, its
+// placeholders any file found.
+func (r *reader) fdRuns(args statement, depth int) {
+	i := slices.IndexFunc(args.words, func(a word) bool {
+		return a.named("-x") || a.named("--exec") || a.named("-X") || a.named("--exec-batch")
+	})
+	if i < 0 {
+		return
+	}
+	command := slices.Clone(args.words[i+1:])
+	for j, w := range command {
+		if w.ok && strings.HasPrefix(w.lit, "{") && strings.HasSuffix(w.lit, "}") {
+			command[j] = anyFile
+		}
+	}
+	r.run(statement{words: command, in: args.in}, depth)
 }

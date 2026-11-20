@@ -290,8 +290,8 @@ func (r *reader) removed(words []word) {
 // resolved where the hook can, and else for certain only where it climbs
 // folders alone.
 func (r *reader) holdsRoot(w word) bool {
-	if rel, ok := r.resolved(w); ok {
-		return rel == "." || rel == "" && strings.HasPrefix(r.at.Root, r.abs(w.text)+"/")
+	if abs, ok := r.absolute(w); ok && r.at.Root != "" {
+		return strings.EqualFold(abs, r.at.Root) || hasFoldedPrefix(r.at.Root, abs+"/")
 	}
 	clean := path.Clean(w.text)
 	return w.text != "" && (clean == "." || allParents(clean))
@@ -343,50 +343,75 @@ func (r *reader) operandWrites(args []word) {
 	}
 }
 
-// rootPath is text, a path, as a path from terrace's root, "." for the
-// root and "" for a path outside it; false where the hook can't resolve
-// it, not knowing where the line runs, or text naming a home folder.
-func (r *reader) rootPath(text string) (string, bool) {
-	if r.at.Cwd == "" || r.at.Root == "" || text == "" || strings.HasPrefix(text, "~") {
+// placed reports whether the hook knows the folder the line's paths are
+// read from: it knows where the line runs, and the line hasn't moved from
+// there, nor does the command run in a folder of its own.
+func (r *reader) placed() bool { return r.at.Cwd != "" && !r.moved && r.ownFolder == 0 }
+
+// absolute is w, a literal path, made absolute, where the hook is placed
+// and w names no home folder.
+func (r *reader) absolute(w word) (string, bool) {
+	if !w.ok || !r.placed() || w.text == "" || strings.HasPrefix(w.text, "~") {
 		return "", false
 	}
-	abs := r.abs(text)
-	if abs == r.at.Root {
-		return ".", true
-	}
-	rel, _ := strings.CutPrefix(abs, r.at.Root+"/")
-	if rel == abs {
-		return "", true
-	}
-	return rel, true
+	return r.abs(w.text), true
 }
 
-// resolved is w, a path, as a path from terrace's root, as rootPath gives
-// it, where it's literal and the hook can resolve it.
+// resolved is w, a literal path, as a path from terrace's root, "." for the
+// root itself; false where the hook can't resolve it, or it leads outside
+// the root, which may be the root by another of its names. macOS's file
+// system folds case.
 func (r *reader) resolved(w word) (string, bool) {
-	if !w.ok {
+	abs, ok := r.absolute(w)
+	root := r.at.Root
+	switch {
+	case !ok || root == "":
 		return "", false
+	case strings.EqualFold(abs, root):
+		return ".", true
+	case hasFoldedPrefix(abs, root+"/"):
+		return abs[len(root)+1:], true
 	}
-	return r.rootPath(w.text)
+	return "", false
 }
 
-// guarded reports whether w names a guarded file: resolved against the
-// folder the line runs in, where the hook can, and else by its name:
-// terrace.hcl in any folder, or the settings of a folder named as Claude
-// Code's.
+// hasFoldedPrefix reports whether s begins with prefix, case folded.
+func hasFoldedPrefix(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+// hasFoldedSuffix reports whether s ends with suffix, case folded.
+func hasFoldedSuffix(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
+}
+
+// watched reports whether w names, by its full path, one of the other
+// settings files Claude Code reads where the line runs.
+func (r *reader) watched(w word) bool {
+	abs, ok := r.absolute(w)
+	return ok && slices.ContainsFunc(r.at.Settings, func(f string) bool { return strings.EqualFold(f, abs) })
+}
+
+// guarded reports whether w names a guarded file: one of the other
+// settings files Claude Code reads, or resolved against the folder the
+// line runs in, where the hook can, and else by its name: terrace.hcl in
+// any folder, or the settings of a folder named as Claude Code's.
 func (r *reader) guarded(w word) bool {
+	if r.watched(w) {
+		return true
+	}
 	if rel, ok := r.resolved(w); ok {
-		return slices.Contains(guardedFiles, rel)
+		return slices.ContainsFunc(guardedFiles, func(f string) bool { return strings.EqualFold(f, rel) })
 	}
 	if w.text == "" {
 		return false
 	}
 	clean := path.Clean(w.text)
-	if path.Base(clean) == repo.ConfigFile {
+	if strings.EqualFold(path.Base(clean), repo.ConfigFile) {
 		return true
 	}
 	return slices.ContainsFunc(guardedFiles[1:], func(f string) bool {
-		return clean == f || strings.HasSuffix(clean, "/"+f)
+		return strings.EqualFold(clean, f) || hasFoldedSuffix(clean, "/"+f)
 	})
 }
 
@@ -394,17 +419,27 @@ func (r *reader) guarded(w word) bool {
 // tells a guarded file.
 func (r *reader) settingsFolder(w word) bool {
 	if rel, ok := r.resolved(w); ok {
-		return rel == settingsDir
+		return strings.EqualFold(rel, settingsDir)
 	}
-	return w.text != "" && path.Base(path.Clean(w.text)) == settingsDir
+	return w.text != "" && strings.EqualFold(path.Base(path.Clean(w.text)), settingsDir)
 }
 
 // globReaches reports whether pattern, a glob, may match f, a path from the
-// root: resolved against the folder the line runs in where the hook can,
-// and else from it or any folder above it.
+// root: resolved against the folder the line runs in, where the hook can
+// and the folders the glob names before its first pattern lead to the root
+// or within it, and else from it or any folder above it.
 func (r *reader) globReaches(pattern, f string) bool {
-	if _, ok := r.rootPath("."); ok {
-		return globPath(strings.Split(r.abs(pattern), "/"), strings.Split(r.at.Root+"/"+f, "/"))
+	if r.placed() && r.at.Root != "" {
+		ps := strings.Split(strings.ToLower(r.abs(pattern)), "/")
+		fixed := ps
+		if i := slices.IndexFunc(ps, isPattern); i >= 0 {
+			fixed = ps[:i]
+		}
+		prefix := strings.Join(fixed, "/")
+		root := strings.ToLower(r.at.Root)
+		if prefix == root || strings.HasPrefix(prefix, root+"/") || strings.HasPrefix(root, prefix+"/") {
+			return globPath(ps, strings.Split(root+"/"+strings.ToLower(f), "/"))
+		}
 	}
 	ps, fs := strings.Split(path.Clean(pattern), "/"), strings.Split(f, "/")
 	for len(ps) > 1 && ps[0] == ".." {
@@ -452,3 +487,6 @@ func (r *reader) writeAll(files []string) {
 		r.write(f)
 	}
 }
+
+// isPattern reports whether a path element is a pattern, not a name.
+func isPattern(element string) bool { return strings.ContainsAny(element, "*?[") }

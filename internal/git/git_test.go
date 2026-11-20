@@ -274,3 +274,26 @@ func TestIgnoredFoldersReadsTheFoldersGitListsIgnored(t *testing.T) {
 		t.Errorf("IgnoredFolders(/srv/infra) = %q, %v, want %q", got, err, want)
 	}
 }
+
+// Differs asks git, from the folder, for the files that differ between
+// two commits, or a commit and the work tree, as paths from that folder.
+func TestDiffersReadsTheFilesGitNames(t *testing.T) {
+	tests := []struct {
+		name, to, call string
+	}{
+		{"between commits", "main", "git diff --name-only --relative -z --no-ext-diff --no-textconv --end-of-options HEAD main -- terrace.hcl .claude/settings.json"},
+		{"against the work tree", "", "git diff --name-only --relative -z --no-ext-diff --no-textconv --end-of-options HEAD -- terrace.hcl .claude/settings.json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := runnertest.New()
+			fake.Seed("/srv/infra", tt.call, runner.Result{Stdout: []byte("terrace.hcl\x00")}, nil)
+
+			got, err := git.Client{Runner: fake}.Differs(t.Context(), "/srv/infra", "HEAD", tt.to, []string{"terrace.hcl", ".claude/settings.json"})
+
+			if want := []string{"terrace.hcl"}; err != nil || !slices.Equal(got, want) {
+				t.Errorf("Differs() = %q, %v, want %q", got, err, want)
+			}
+		})
+	}
+}

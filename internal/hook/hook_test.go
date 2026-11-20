@@ -52,6 +52,45 @@ func TestReadsPathsFromWhereTheLineRuns(t *testing.T) {
 		{"asks for a folder copied as the root's settings' folder", "cp -R backup/.claude ..", writes("../.claude")},
 		{"asks for a computed path by its name", `rm -rf "$D/.claude"`, writes("/.claude")},
 		{"asks for a home folder's path by its name", "cp x ~/terrace.hcl", writes("~/terrace.hcl")},
+		{"asks for a path out of the root by its name", "cp x /tmp/infra/terrace.hcl", writes("/tmp/infra/terrace.hcl")},
+		{"asks for the root's by its name in another case", "cp x ../Terrace.hcl", writes("../Terrace.hcl")},
+		{"asks for a path by its name after a cd", "cd .. && sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
+		{"asks for a path by its name after a pushd", "pushd ..; rm .claude/settings.local.json", writes(".claude/settings.local.json")},
+		{"asks for a path by its name in a subshell's cd", "(cd .. && rm -rf .claude)", writes(".claude")},
+		{"asks for git -C's path by its name", "git -C .. checkout -- terrace.hcl", writes("terrace.hcl")},
+		{"asks for env -C's path by its name", "env -C .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
+		{"asks for sudo -D's path by its name", "sudo -D .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
+		{"asks for mise -C's path by its name", "mise -C .. exec -- sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
+		{"asks git what a branch switch writes", "git checkout main", asksGit(differ("HEAD", "main"), differ("HEAD", ""))},
+		{"asks git what a switch back writes", "git checkout -", asksGit(differ("HEAD", "@{-1}"), differ("HEAD", ""))},
+		{"asks git what a stash pop writes", "git stash pop stash@{2}", asksGit(differ("stash@{2}^1", "stash@{2}"))},
+		{"asks git what a hard reset writes", "git reset --hard origin/main", asksGit(differ("HEAD", "origin/main"), differ("HEAD", ""))},
+		{"asks about every file git tracks for a computed branch", `git checkout "$BRANCH"`, writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about every file git tracks for git -C's switch", "git -C .. switch main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about every file git tracks for a switch after a cd", "cd .. && git switch main", writes("terrace.hcl", ".claude/settings.json")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hook.Read(tt.line, at); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Read(%q) = %#v, want %#v", tt.line, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestReadGuardsTheOtherSettingsFiles pins that the settings files Claude
+// Code reads beside the repo's are guarded by their full paths, as the
+// person's for every project is, wherever it lies (5.6.8).
+func TestReadGuardsTheOtherSettingsFiles(t *testing.T) {
+	at := hook.Place{Cwd: "/srv/infra", Root: "/srv/infra", Settings: []string{"/Users/acme/.config/claude/settings.json"}}
+	tests := []struct {
+		name string
+		line string
+		want hook.Verdict
+	}{
+		{"asks for the person's settings by their full path", "cp x /Users/acme/.config/claude/settings.json", writes("/Users/acme/.config/claude/settings.json")},
+		{"asks for them from another folder", "cp x ../../Users/acme/.config/claude/settings.json", writes("../../Users/acme/.config/claude/settings.json")},
+		{"lets another file beside them pass", "cp x /Users/acme/.config/claude/notes.json", hook.Verdict{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -290,7 +329,8 @@ func TestRead(t *testing.T) {
 		{"lets a state read of a variable pass", `tofu state show "$addr"`, hook.Verdict{}},
 		{"lets a quoted word whose head can't begin a refused one pass", `terraform -chdir="$DIR" plan`, hook.Verdict{}},
 		{"lets a brace that expands to nothing else pass", "terragrunt run --all plan -var=tags={}", hook.Verdict{}},
-		{"refuses an unquoted variable before the command", "tofu -chdir=$DIR plan", refused(unreadable(hook.ReasonComputedWords, "tofu"))},
+		{"lets an unquoted variable as an option's value after = pass", "tofu -chdir=$DIR plan", hook.Verdict{}},
+		{"refuses an unquoted variable before the command", "tofu $DIR plan", refused(unreadable(hook.ReasonComputedWords, "tofu"))},
 		{"lets a quoted variable as a known option's value pass", `terragrunt run --all --working-dir "$ROOT" plan`, hook.Verdict{}},
 		{"refuses a quoted variable before the command", `terragrunt run --all "$ROOT" plan`, refused(unreadable(hook.ReasonComputedWords, "terragrunt"))},
 		{"refuses a quoted word whose head may begin a refused one", `tofu "app$X"`, refused(unreadable(hook.ReasonComputedWords, "tofu"))},
@@ -458,6 +498,26 @@ func TestRead(t *testing.T) {
 		{"asks for a ** that matches no folder", "sed -i 's/a/b/' **/*.hcl", writes("terrace.hcl")},
 		{"asks for a set that a [! excludes from", "sed -i 's/a/b/' terrace.[!x]cl", writes("terrace.hcl")},
 		{"asks for a removal of the folder above", "rm -rf ..", writes("..")},
+
+		// 5.6.10: an unknown command is read from every word that names a
+		// tool, terrace or a shell, and every word after a --; a script
+		// among its words only for a refused tool it tells for certain.
+		{"refuses a tool a word named as another's argument hid", "direnv exec infra/terraform terraform apply", refused(tool("terraform", "apply"))},
+		{"refuses a tool after a -- a tool's name came before", "aws-vault exec terraform -- terragrunt run --all apply", refused(tool("terragrunt", "apply"))},
+		{"refuses a computed command after an unknown runner's --", `op run -- "$TF" apply`, refused(unreadable(hook.ReasonComputedCommand, ""))},
+		{"refuses a tool an image names with its tag", "docker run --rm -w /w hashicorp/terraform:1.9 apply", refused(tool("terraform", "apply"))},
+		{"refuses a tool an image names with its digest", "docker run --rm hashicorp/terraform@sha256:0123abcd apply", refused(tool("terraform", "apply"))},
+		{"refuses a script an unknown command runs", "hyperfine 'terraform apply'", refused(tool("terraform", "apply"))},
+		{"lets a script that tells no refused tool pass", "awk '/terraform/ { print $1; }' main.tf", hook.Verdict{}},
+		{"lets a script that doesn't parse pass", `awk '/terraform/ && $2 == "apply"' log.txt`, hook.Verdict{}},
+		{"refuses a tool fd runs", "fd -e hcl -x terragrunt apply", refused(tool("terragrunt", "apply"))},
+		{"lets fd find a file pass", "fd terrace.hcl", hook.Verdict{}},
+		{"refuses a script git rebase -x gives in a cluster", "git rebase -ix 'terraform apply' main", refused(tool("terraform", "apply"))},
+		{"refuses a script git rebase -x gives attached", "git rebase -x'terraform apply' main", refused(tool("terraform", "apply"))},
+		{"refuses a script git filter-branch --setup gives", "git filter-branch --setup 'terraform apply' HEAD", refused(tool("terraform", "apply"))},
+		{"lets init's state moves set false pass", "tofu init -migrate-state=false", hook.Verdict{}},
+		{"asks for git apply as it does patch", "git apply fix.patch", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"lets git apply --check pass", "git apply --check fix.patch", hook.Verdict{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -33,7 +34,11 @@ func (c commands) setupCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			changes, err := claudecode.Setup{Root: r.Root, Home: c.deps.Home, Skill: guide.Skill()}.Changes()
+			where, err := c.claudeWhere(cmd.Context(), r)
+			if err != nil {
+				return err
+			}
+			changes, err := claudecode.Setup{Where: where, Skill: guide.Skill()}.Changes()
 			if err != nil {
 				return within(r, err)
 			}
@@ -41,7 +46,7 @@ func (c commands) setupCommand() *cobra.Command {
 			if err := apartFromGitTop(w, r); err != nil {
 				return err
 			}
-			if err := undoneApart(w, changes.Undone); err != nil {
+			if err := undoneApart(w, changes); err != nil {
 				return err
 			}
 			if changes.None() {
@@ -73,11 +78,32 @@ func apartFromGitTop(w io.Writer, r runs.Repo) error {
 	return err
 }
 
-// undoneApart says what of undone undoes the hook, which setup can't
-// change.
-func undoneApart(w io.Writer, undone []claudecode.UndoneError) error {
-	for _, u := range undone {
-		if _, err := fmt.Fprintf(w, "%s %s, which terrace setup can't change: remove it\n", u.Path, undoing(u)); err != nil {
+// claudeWhere are the settings files Claude Code reads in r: its root's,
+// the local settings of its git work tree's top and main checkout, and
+// the person's and the machine's.
+func (c commands) claudeWhere(ctx context.Context, r runs.Repo) (claudecode.Where, error) {
+	w := claudecode.Where{Root: r.Root, Machine: c.deps.Claude}
+	if r.GitTop == "" {
+		return w, nil
+	}
+	main, err := c.deps.Records.MainWorktree(ctx, r.GitTop)
+	if err != nil {
+		return w, fmt.Errorf("find the main checkout of %s: %w", r.GitTop, err)
+	}
+	w.Tops = []string{r.GitTop, main}
+	return w, nil
+}
+
+// undoneApart says what of changes' settings undoes the hook, and what
+// can't be read, so may, neither of which setup changes.
+func undoneApart(w io.Writer, changes claudecode.Changes) error {
+	for _, u := range changes.Undone {
+		if _, err := fmt.Fprintf(w, "%s: %s. terrace setup leaves that setting as it is: remove it\n", u.Path, undoing(u)); err != nil {
+			return err
+		}
+	}
+	for _, u := range changes.Unread {
+		if _, err := fmt.Fprintf(w, "%s, so approve with no terminal is refused until it reads\n", settingsUnread(&u)); err != nil {
 			return err
 		}
 	}
@@ -129,7 +155,7 @@ func item(it claudecode.Item) (what, holds string) {
 	case claudecode.KindAsk:
 		return "ask rule", it.Value
 	case claudecode.KindHook:
-		return "hook", fmt.Sprintf("PreToolUse on %s: %s", strings.ReplaceAll(claudecode.HookMatcher, "|", " and "), it.Value)
+		return "hook", fmt.Sprintf("PreToolUse on %s: %s, blocking where it fails", strings.ReplaceAll(claudecode.HookMatcher, "|", " and "), it.Value)
 	}
 	return string(it.Kind), it.Value
 }
@@ -155,15 +181,28 @@ func notSetUp(e *claudecode.NotSetUpError) string {
 }
 
 func undone(e *claudecode.UndoneError) string {
-	return fmt.Sprintf("%s %s, so approve with no terminal is refused: remove it", e.Path, undoing(*e))
+	return fmt.Sprintf("%s: %s, so approve with no terminal is refused: remove it", e.Path, undoing(*e))
 }
 
 // undoing is what u's setting does to the hook.
 func undoing(u claudecode.UndoneError) string {
-	if u.By == claudecode.UndoingTimeout {
-		return fmt.Sprintf("gives terrace's hook a timeout at %s, past which Claude Code runs the command unchecked", u.At)
+	switch u.By {
+	case claudecode.UndoingDisableAllHooks:
+		return "its disableAllHooks turns off every hook, terrace's included"
+	case claudecode.UndoingManagedHooksOnly:
+		return "its allowManagedHooksOnly runs the managed settings' hooks alone, not terrace's"
+	case claudecode.UndoingTimeout:
+		return fmt.Sprintf("the timeout at %s lets Claude Code run the command unchecked once it passes", u.At)
+	case claudecode.UndoingIf:
+		return fmt.Sprintf("the if at %s runs terrace's hook only for the commands it matches", u.At)
+	case claudecode.UndoingAsync, claudecode.UndoingAsyncRewake:
+		return fmt.Sprintf("the %s at %s runs terrace's hook without waiting for its decision", u.By, u.At)
+	case claudecode.UndoingArgs:
+		return fmt.Sprintf("the args at %s run terrace's hook without the shell its command needs", u.At)
+	case claudecode.UndoingShell:
+		return fmt.Sprintf("the shell at %s runs terrace's hook in a shell other than bash", u.At)
 	}
-	return "sets disableAllHooks, which turns off every hook, terrace's included"
+	return fmt.Sprintf("the %s at %s undoes terrace's hook", u.By, u.At)
 }
 
 func changedMeanwhile(e *claudecode.ChangedError) string {

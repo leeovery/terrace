@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
@@ -58,11 +59,16 @@ type world struct {
 	// root is the repo's root as the commands find it, the world's own
 	// root unless a test gives it a folder on disk.
 	root string
-	// home is the person's home folder, a folder of the test's own.
-	home string
+	// claude are the person's and the machine's settings files, in a
+	// folder of the test's own.
+	claude claudecode.Machine
 	// gitTop is the top of the git work tree the repo is in, empty for
-	// none.
-	gitTop string
+	// none; and mainTop its main checkout, gitTop itself where empty.
+	gitTop, mainTop string
+	// unconfigured is whether the root holds no terrace.hcl.
+	unconfigured bool
+	// git answers which files differ between commits.
+	git *fakeGit
 	// stdin is what the commands read from stdin, and in, where set, what
 	// they read in its place.
 	stdin string
@@ -84,7 +90,11 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, root: root, home: t.TempDir(), cloud: cloudtest.New()}
+	machine := t.TempDir()
+	w := &world{
+		t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, root: root, cloud: cloudtest.New(), git: &fakeGit{},
+		claude: claudecode.Machine{User: filepath.Join(machine, "settings.json"), Managed: filepath.Join(machine, "managed-settings.json")},
+	}
 	w.launcher = &launcher{w: w}
 	return w
 }
@@ -98,7 +108,29 @@ func (w *world) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 
 // Locate is the world's repo, from cwd.
 func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
-	return runs.Repo{Root: w.root, Cwd: cwd, GitTop: w.gitTop}, nil
+	return runs.Repo{Root: w.root, Cwd: cwd, GitTop: w.gitTop, Configured: !w.unconfigured}, nil
+}
+
+// MainWorktree is the world's main checkout.
+func (w *world) MainWorktree(_ context.Context, top string) (string, error) {
+	if w.mainTop == "" {
+		return top, nil
+	}
+	return w.mainTop, nil
+}
+
+// fakeGit answers which files differ between two commits from what it's
+// given, each asked from the folder it's asked in, and fails where err is
+// set.
+type fakeGit struct {
+	differ map[[2]string][]string
+	err    error
+	asked  []string
+}
+
+func (g *fakeGit) Differs(_ context.Context, dir, from, to string, _ []string) ([]string, error) {
+	g.asked = append(g.asked, dir)
+	return g.differ[[2]string{from, to}], g.err
 }
 
 func (w *world) deps() cli.Deps {
@@ -109,7 +141,8 @@ func (w *world) deps() cli.Deps {
 		Process:    w.process,
 		Lists:      w.lists,
 		Getwd:      func() (string, error) { return w.cwd, nil },
-		Home:       w.home,
+		Claude:     w.claude,
+		Git:        w.git,
 		Now:        func() time.Time { return w.clock.Now().In(zone) },
 		Terminals:  w.terminals,
 		Profiles:   w.cloud,

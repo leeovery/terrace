@@ -7,12 +7,14 @@ import (
 	"errors"
 )
 
-// merged is doc, a settings file, with missing added: each ask rule at the
+// merged is f, a settings file, with missing added: each ask rule at the
 // end of permissions.ask, and the hook as an entry of its own at the end
-// of hooks.PreToolUse, each made where it's absent. Every other member
-// keeps its place, and its name and value as written, escapes included;
-// the document is indented afresh.
-func merged(doc []byte, missing []Item) ([]byte, error) {
+// of hooks.PreToolUse, each made where it's absent, or where f holds it
+// without onFailure block, that set on it. Every other member keeps its
+// place, and its name and value as written, escapes included; the
+// document is indented afresh.
+func merged(f settingsFile, missing []Item) ([]byte, error) {
+	out := jsontext.Value(bytes.TrimSpace(f.doc))
 	var asks, hooks []jsontext.Value
 	for _, it := range missing {
 		switch it.Kind {
@@ -23,6 +25,13 @@ func merged(doc []byte, missing []Item) ([]byte, error) {
 			}
 			asks = append(asks, v)
 		case KindHook:
+			if unblocked := f.unblocked(); len(unblocked) > 0 {
+				var err error
+				if out, err = blocking(out, unblocked); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			v, err := json.Marshal(hookGroup{Matcher: HookMatcher, Hooks: []hookCommand{{Type: "command", Command: it.Value, OnFailure: hookOnFailure}}})
 			if err != nil {
 				return nil, err
@@ -30,7 +39,6 @@ func merged(doc []byte, missing []Item) ([]byte, error) {
 			hooks = append(hooks, v)
 		}
 	}
-	out := jsontext.Value(bytes.TrimSpace(doc))
 	var err error
 	if len(asks) > 0 {
 		if out, err = within(out, "", []string{"permissions", "ask"}, asks); err != nil {
@@ -46,6 +54,76 @@ func merged(doc []byte, missing []Item) ([]byte, error) {
 		return nil, err
 	}
 	return append(out, '\n'), nil
+}
+
+// blocking is doc with onFailure block set on each hook at names, each its
+// entry's index in hooks.PreToolUse and its own within the entry's hooks.
+func blocking(doc jsontext.Value, at [][2]int) (jsontext.Value, error) {
+	block, err := json.Marshal(hookOnFailure)
+	if err != nil {
+		return nil, err
+	}
+	for _, ij := range at {
+		path := []any{"hooks", "PreToolUse", ij[0], "hooks", ij[1]}
+		if doc, err = edited(doc, path, func(v jsontext.Value) (jsontext.Value, error) { return withMember(v, "onFailure", block) }); err != nil {
+			return nil, err
+		}
+	}
+	return doc, nil
+}
+
+// edited is v with the value at path, member names and array indices from
+// v, each there, made what change makes of it.
+func edited(v jsontext.Value, path []any, change func(jsontext.Value) (jsontext.Value, error)) (jsontext.Value, error) {
+	if len(path) == 0 {
+		return change(v)
+	}
+	switch step := path[0].(type) {
+	case string:
+		o, err := readObject(v)
+		if err != nil {
+			return nil, err
+		}
+		i := o.index(step)
+		if i < 0 {
+			return nil, errShape
+		}
+		if o[i].value, err = edited(o[i].value, path[1:], change); err != nil {
+			return nil, err
+		}
+		return o.encode()
+	case int:
+		items, err := readArray(v)
+		if err != nil {
+			return nil, err
+		}
+		if step >= len(items) {
+			return nil, errShape
+		}
+		if items[step], err = edited(items[step], path[1:], change); err != nil {
+			return nil, err
+		}
+		return encodeArray(items)
+	}
+	return nil, errShape
+}
+
+// withMember is v, an object, with its member name's value value, the
+// member added at its end where it has none.
+func withMember(v jsontext.Value, name string, value jsontext.Value) (jsontext.Value, error) {
+	o, err := readObject(v)
+	if err != nil {
+		return nil, err
+	}
+	if i := o.index(name); i >= 0 {
+		o[i].value = value
+		return o.encode()
+	}
+	raw, err := json.Marshal(name)
+	if err != nil {
+		return nil, err
+	}
+	return append(o, member{name: name, raw: raw, value: value}).encode()
 }
 
 // within is v, an object or nothing, at, a JSON pointer, with items
@@ -174,28 +252,41 @@ func absent(v jsontext.Value) bool { return len(v) == 0 || string(v) == "null" }
 
 // appended is v, an array, nothing or null, with items at its end.
 func appended(v jsontext.Value, items []jsontext.Value) (jsontext.Value, error) {
+	held, err := readArray(v)
+	if err != nil {
+		return nil, err
+	}
+	return encodeArray(append(held, items...))
+}
+
+// readArray reads v as an array's items, nothing or null as none.
+func readArray(v jsontext.Value) ([]jsontext.Value, error) {
+	if absent(v) {
+		return nil, nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(v))
+	if dec.PeekKind() != '[' {
+		return nil, errShape
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	var items []jsontext.Value
+	for dec.PeekKind() != ']' {
+		item, err := dec.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item.Clone())
+	}
+	return items, nil
+}
+
+func encodeArray(items []jsontext.Value) (jsontext.Value, error) {
 	var b bytes.Buffer
 	enc := jsontext.NewEncoder(&b, asWritten)
 	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
 		return nil, err
-	}
-	if !absent(v) {
-		dec := jsontext.NewDecoder(bytes.NewReader(v))
-		if dec.PeekKind() != '[' {
-			return nil, errShape
-		}
-		if _, err := dec.ReadToken(); err != nil {
-			return nil, err
-		}
-		for dec.PeekKind() != ']' {
-			item, err := dec.ReadValue()
-			if err != nil {
-				return nil, err
-			}
-			if err := enc.WriteValue(item); err != nil {
-				return nil, err
-			}
-		}
 	}
 	for _, item := range items {
 		if err := enc.WriteValue(item); err != nil {

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -282,7 +283,8 @@ func TestHookReadsPathsFromTheFolderItRunsIn(t *testing.T) {
 	}{
 		{"asks for the root's from a folder below it", "/srv/infra/acme-prod", "cp /tmp/x.hcl ../terrace.hcl", true},
 		{"lets a folder's own pass", "/srv/infra/acme-prod", "cp /tmp/x.hcl terrace.hcl", false},
-		{"lets a copy out of the repo pass", "/srv/infra", "cp terrace.hcl /tmp/terrace.hcl", false},
+		{"lets a copy into another of the repo's folders pass", "/srv/infra", "cp terrace.hcl live/terrace.hcl", false},
+		{"asks for a path out of the root by its name", "/srv/infra", "cp x /tmp/infra/terrace.hcl", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -293,6 +295,72 @@ func TestHookReadsPathsFromTheFolderItRunsIn(t *testing.T) {
 
 			if asked := got != nil && got.Decision.Permission == "ask"; asked != tt.wantAsk || !tt.wantAsk && got != nil {
 				t.Errorf("the hook's decision = %+v; want an ask %v", got, tt.wantAsk)
+			}
+		})
+	}
+}
+
+// 5.6.8: the hook asks git what a move of the work tree writes, from the
+// root, and asks the person only where git names a guarded file, or
+// can't tell.
+func TestHookAsksGitWhatABranchSwitchWrites(t *testing.T) {
+	tests := []struct {
+		name   string
+		differ map[[2]string][]string
+		err    error
+		want   string
+	}{
+		{"asks where git names one", map[[2]string][]string{{"HEAD", "main"}: {"terrace.hcl"}}, nil,
+			"This command may write terrace.hcl, which guards terrace's approval gate: terrace asks you first."},
+		{"asks where the work tree's changes would go", map[[2]string][]string{{"HEAD", ""}: {".claude/settings.json"}}, nil,
+			"This command may write .claude/settings.json, which guards terrace's approval gate: terrace asks you first."},
+		{"leaves it be where git names none", nil, nil, ""},
+		{"asks about every guarded file where git can't tell", nil, errors.New("git diff: bad revision"),
+			"This command may write terrace.hcl and .claude/settings.json and .claude/settings.local.json, which guards terrace's approval gate: terrace asks you first."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.cwd = "/srv/infra/acme-prod"
+			w.git = &fakeGit{differ: tt.differ, err: tt.err}
+
+			got := w.hook(w.toolCall("git checkout main"))
+
+			switch {
+			case tt.want == "" && got != nil, tt.want != "" && (got == nil || got.Decision.Permission != "ask" || got.Decision.Reason != tt.want):
+				t.Errorf("the hook's decision = %+v; want %q", got, tt.want)
+			case len(w.git.asked) == 0 || w.git.asked[0] != "/srv/infra":
+				t.Errorf("git was asked from %q, want the root", w.git.asked)
+			}
+		})
+	}
+}
+
+// 5.6.8: the hook guards the settings files Claude Code reads beside the
+// repo's, the person's by their full path; and where the root holds no
+// terrace.hcl, it tells a guarded file by its name.
+func TestHookGuardsEverySettingsFileClaudeCodeReads(t *testing.T) {
+	tests := []struct {
+		name         string
+		line         func(w *world) string
+		unconfigured bool
+	}{
+		{"asks for the person's settings", func(w *world) string { return "cp /tmp/x " + w.claude.User }, false},
+		{"asks for the git top's own settings", func(w *world) string {
+			w.gitTop = "/srv"
+			return "cp /tmp/x /srv/.claude/settings.local.json"
+		}, false},
+		{"asks for a folder's terrace.hcl where the root holds none", func(*world) string { return "cp /tmp/x live/terrace.hcl" }, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.unconfigured = tt.unconfigured
+
+			got := w.hook(w.toolCall(tt.line(w)))
+
+			if got == nil || got.Decision.Permission != "ask" {
+				t.Errorf("the hook's decision = %+v; want an ask", got)
 			}
 		})
 	}

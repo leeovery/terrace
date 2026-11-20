@@ -28,7 +28,7 @@ const addsEverything = ".claude/settings.json\n" +
 	"  ask rule  Edit(/terrace.hcl)\n" +
 	"  ask rule  Edit(/.claude/settings.json)\n" +
 	"  ask rule  Edit(/.claude/settings.local.json)\n" +
-	"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2\n" +
+	"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails\n" +
 	".claude/skills/terrace/SKILL.md\n" +
 	"  the agent's guide, as a skill\n"
 
@@ -42,7 +42,7 @@ func TestSetupWritesThenChangesNothing(t *testing.T) {
 	if want := "terrace setup wrote:\n" + addsEverything; code != 0 || stdout != want {
 		t.Errorf("terrace setup = %d, %q; want 0 and %q", code, stdout, want)
 	}
-	if err := claudecode.Check(w.root, w.home); err != nil {
+	if err := claudecode.Check(claudecode.Where{Root: w.root, Machine: w.claude}); err != nil {
 		t.Errorf("the repo once set up: %v", err)
 	}
 	skill, err := os.ReadFile(filepath.Join(w.root, ".claude", "skills", "terrace", "SKILL.md"))
@@ -103,7 +103,7 @@ func TestSetupNamesItsFilesFromTheFolderItRunsIn(t *testing.T) {
 		"  ask rule  Edit(/terrace.hcl)\n" +
 		"  ask rule  Edit(/.claude/settings.json)\n" +
 		"  ask rule  Edit(/.claude/settings.local.json)\n" +
-		"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2\n" +
+		"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails\n" +
 		"../.claude/skills/terrace/SKILL.md\n" +
 		"  the agent's guide, as a skill\n"
 	if stdout != want {
@@ -116,11 +116,13 @@ func TestSetupNamesItsFilesFromTheFolderItRunsIn(t *testing.T) {
 func TestSetupSaysWhatUndoesTheHook(t *testing.T) {
 	w := newWorld(t)
 	w.onDisk()
-	writeFile(t, filepath.Join(w.home, ".claude", "settings.json"), `{"disableAllHooks": true}`)
+	writeFile(t, w.claude.User, `{"disableAllHooks": true}`)
+	writeFile(t, w.claude.Managed, `{"permissions": ["Bash(ls)"]}`)
 
 	code, stdout, _ := w.terrace("setup")
 
-	want := filepath.Join(w.home, ".claude", "settings.json") + " sets disableAllHooks, which turns off every hook, terrace's included, which terrace setup can't change: remove it\n" +
+	want := w.claude.User + ": its disableAllHooks turns off every hook, terrace's included. terrace setup leaves that setting as it is: remove it\n" +
+		w.claude.Managed + " can't be read as Claude Code's settings: what it holds at /permissions isn't what they take there, so approve with no terminal is refused until it reads\n" +
 		"terrace setup wrote:\n" + addsEverything
 	if code != 0 || stdout != want {
 		t.Errorf("terrace setup = %d, %q; want 0 and %q", code, stdout, want)

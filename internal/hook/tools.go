@@ -135,7 +135,7 @@ func (t *toolWords) read(a word) Refusal {
 		return t.option(a.lit)
 	case t.inits && (a.glob && matchesAny(a.text, telling) || !a.ok && (a.split || canBegin(a.head))):
 		t.untold = true
-	case !a.ok && !a.split && !a.glob && strings.HasPrefix(a.head, "-") && strings.Contains(a.head, "="):
+	case !a.ok && !a.glob && strings.HasPrefix(a.head, "-") && strings.Contains(a.head, "="):
 		return nil
 	}
 	var next []position
@@ -154,10 +154,10 @@ func (t *toolWords) read(a word) Refusal {
 }
 
 // option reads an option of the tool's: init's that move state are
-// refused, and the word after it is its value, or may be.
+// refused, but set false, and the word after it is its value, or may be.
 func (t *toolWords) option(opt string) Refusal {
 	name := optionName(opt)
-	if t.inits && slices.Contains(refusedInit, name) {
+	if t.inits && slices.Contains(refusedInit, name) && !strings.HasSuffix(opt, "=false") {
 		return ToolCommand{Tool: t.name, Command: "init -" + name}
 	}
 	switch {

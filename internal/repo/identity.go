@@ -79,7 +79,7 @@ func (f Finder) origin(ctx context.Context, top string) (string, error) {
 		return "", err
 	}
 	if len(remotes) == 0 {
-		return f.mainWorktree(ctx, top)
+		return f.MainWorktree(ctx, top)
 	}
 	raw := remotes[0].URL
 	if i := slices.IndexFunc(remotes, func(r git.Remote) bool { return r.Name == "origin" }); i >= 0 {
@@ -94,7 +94,7 @@ func (f Finder) origin(ctx context.Context, top string) (string, error) {
 	case !strings.HasPrefix(origin, "."):
 		return origin, nil
 	}
-	main, err := f.mainWorktree(ctx, top)
+	main, err := f.MainWorktree(ctx, top)
 	if err != nil {
 		return "", err
 	}
@@ -119,10 +119,10 @@ func localOrigin(p string) (string, error) {
 	return filepath.ToSlash(filepath.Join(resolved, rest)), nil
 }
 
-// mainWorktree is the root of the main worktree of the repo holding top,
+// MainWorktree is the root of the main worktree of the repo holding top,
 // which every linked worktree shares: the folder holding the common git
 // folder, or that folder itself where it isn't a .git.
-func (f Finder) mainWorktree(ctx context.Context, top string) (string, error) {
+func (f Finder) MainWorktree(ctx context.Context, top string) (string, error) {
 	common, err := f.Git.CommonDir(ctx, top)
 	if err != nil {
 		return "", err

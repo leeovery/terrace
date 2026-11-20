@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -100,12 +101,15 @@ func (c commands) decide(ctx context.Context, stdin io.Reader) *hookDecision {
 	case command == nil:
 		return nil
 	}
-	v := hook.Read(*command, c.place(ctx, in.Cwd))
-	switch {
-	case len(v.Refusals) > 0:
+	at := c.place(ctx, in.Cwd)
+	v := hook.Read(*command, at)
+	if len(v.Refusals) > 0 {
 		return deny(refusals(v.Refusals))
-	case len(v.Writes) > 0:
-		return ask(writes(v.Writes), nil)
+	}
+	written := c.gitWrites(ctx, at.Root, v)
+	switch {
+	case len(written) > 0:
+		return ask(writes(written), nil)
 	case v.Approve != "":
 		return c.askApproval(ctx, in, v.Approve)
 	}
@@ -141,8 +145,9 @@ func readHookInput(stdin io.Reader) (hookInput, *string, error) {
 }
 
 // place is where the command runs, from the folder cwd, or the command's
-// own where Claude Code names none, and its repo's root: nothing where
-// either can't be found, which leaves the hook telling a guarded file by
+// own where Claude Code names none: its repo's root, where it holds a
+// terrace.hcl, and the settings files Claude Code reads there. What can't
+// be found is left out, which leaves the hook telling a guarded file by
 // its name alone.
 func (c commands) place(ctx context.Context, cwd string) hook.Place {
 	cwd, err := c.cwd(cwd)
@@ -153,7 +158,32 @@ func (c commands) place(ctx context.Context, cwd string) hook.Place {
 	if err != nil {
 		return hook.Place{}
 	}
-	return hook.Place{Cwd: r.Cwd, Root: r.Root}
+	at := hook.Place{Cwd: r.Cwd}
+	if r.Configured {
+		at.Root = r.Root
+	}
+	where, _ := c.claudeWhere(ctx, r) // what it couldn't find, the hook tells by name
+	at.Settings = where.Files()
+	return at
+}
+
+// gitWrites are the guarded files v's line writes: those it names, and
+// those git names in answer to its questions, asked from root; where git
+// can't answer, every file a question asks about.
+func (c commands) gitWrites(ctx context.Context, root string, v hook.Verdict) []string {
+	written := v.Writes
+	for _, q := range v.Git {
+		named, err := c.deps.Git.Differs(ctx, root, q.From, q.To, q.Paths)
+		if err != nil {
+			named = q.Paths
+		}
+		for _, f := range named {
+			if !slices.Contains(written, f) {
+				written = append(written, f)
+			}
+		}
+	}
+	return written
 }
 
 // cwd is the folder Claude Code names, or the command's own where it

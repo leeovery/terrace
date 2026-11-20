@@ -93,7 +93,11 @@ func (c commands) approveFromPrompt(cmd *cobra.Command, code seam.Code, q seam.Q
 	if err != nil {
 		return err
 	}
-	if err := claudecode.Check(r.Root, c.deps.Home); err != nil {
+	where, err := c.claudeWhere(ctx, r)
+	if err != nil {
+		return err
+	}
+	if err := claudecode.Check(where); err != nil {
 		return within(r, err)
 	}
 	if q.IsZero() {

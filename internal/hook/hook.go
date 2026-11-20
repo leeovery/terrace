@@ -7,8 +7,10 @@
 // refuses. It reads every command the line would run: pipelines, lists,
 // subshells, substitutions, the scripts given to a shell, to eval or on a
 // shell's stdin, and the command a wrapper such as env, command, exec,
-// sudo, timeout, `mise exec` or `find -exec` runs. A tool's name elsewhere
-// among a command's words is only a word.
+// sudo, timeout, `mise exec` or `find -exec` runs. A command it doesn't
+// know is read from every word that may start one; a command that only
+// reads, as echo or grep, runs nothing among its words. What git alone can
+// tell a git command writes, it leaves a question for git.
 package hook
 
 import (
@@ -33,6 +35,18 @@ type Verdict struct {
 	// line names them, or for a glob or a git restore, the files it may
 	// reach (5.6.8).
 	Writes []string
+	// Git are what the line's git commands may write that only git can
+	// tell: each a question whose answer, the guarded files git names, the
+	// line may write too.
+	Git []GitQuestion
+}
+
+// GitQuestion asks git which of Paths, files from terrace's root, differ
+// between the commits From and To, To empty for the work tree: those a
+// git command moving the work tree from From to To writes.
+type GitQuestion struct {
+	From, To string
+	Paths    []string
 }
 
 // Refusal is one thing a command line runs that the hook refuses: a
@@ -108,10 +122,13 @@ const maxDepth = 8
 var approveAlone = regexp.MustCompile(`^terrace approve ([A-Za-z0-9]+)$`)
 
 // Place is where a command line runs: the folder it runs in and terrace's
-// root, each a physical path. A path the line names is resolved against
-// them; where either is unknown, a guarded file is told by its name alone.
+// root, each a physical path, Root empty where it holds no terrace.hcl;
+// and Settings, the other settings files Claude Code reads there, by their
+// full paths. A path the line names is resolved against them; one the
+// hook can't resolve, or that leads outside the root, is told by its name.
 type Place struct {
 	Cwd, Root string
+	Settings  []string
 }
 
 // Read is what the hook makes of the command line line, run at at.
@@ -121,19 +138,34 @@ func Read(line string, at Place) Verdict {
 	}
 	r := reader{at: at}
 	r.script(line, input{}, 0)
-	return Verdict{Refusals: r.refusals, Writes: r.writes}
+	return Verdict{Refusals: r.refusals, Writes: r.writes, Git: r.questions}
 }
 
 // reader gathers what a line's commands do that the hook refuses or asks
 // about.
 type reader struct {
-	at       Place
-	refusals []Refusal
-	writes   []string
-	// noted is each refusal and write noted, so each is noted once: a
-	// command may be read twice, as a wrapper's words and as the script it
-	// runs.
+	at        Place
+	refusals  []Refusal
+	writes    []string
+	questions []GitQuestion
+	// noted is each refusal, write, question and command read, so each is
+	// noted once: a command may be read twice, as a wrapper's words and as
+	// the script it runs, or as a word of another's.
 	noted map[any]bool
+	// moved is whether the line has changed folder, as cd does, and
+	// ownFolder how many commands being read run in a folder of their own,
+	// as git -C does: either leaves paths told by their names.
+	moved     bool
+	ownFolder int
+}
+
+// asked is a GitQuestion as noted.
+type asked struct{ from, to string }
+
+func (r *reader) ask(q GitQuestion) {
+	if r.note(asked{q.From, q.To}) {
+		r.questions = append(r.questions, q)
+	}
 }
 
 func (r *reader) refuse(f Refusal) {

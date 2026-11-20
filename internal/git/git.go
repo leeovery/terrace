@@ -1,6 +1,7 @@
 // Package git asks git about the work tree a folder is in: its top, its
 // common git folder, its remotes, the work trees and other repos it holds,
-// and the folders it doesn't track or ignores.
+// the folders it doesn't track or ignores, and the files that differ
+// between commits.
 package git
 
 import (
@@ -151,6 +152,27 @@ func parseWorkTrees(out []byte) []string {
 		}
 	}
 	return trees
+}
+
+// Differs are which of paths, read from dir, differ between the commits
+// from and to, or from and the work tree where to is empty, as paths from
+// dir. git compares them itself: no diff driver of the person's runs.
+func (c Client) Differs(ctx context.Context, dir, from, to string, paths []string) ([]string, error) {
+	args := []string{"diff", "--name-only", "--relative", "-z", "--no-ext-diff", "--no-textconv", "--end-of-options", from}
+	if to != "" {
+		args = append(args, to)
+	}
+	out, err := c.run(ctx, dir, slices.Concat(args, []string{"--"}, paths)...)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 // Gitlinks are the other repos dir's work tree holds, by their absolute

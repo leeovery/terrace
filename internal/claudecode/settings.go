@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -32,10 +31,6 @@ const (
 // setup doesn't write, but which may undo what it does (5.4.5).
 const LocalSettingsFile = ".claude/settings.local.json"
 
-// UserSettingsFile is Claude Code's settings for every project of the
-// person's, as a path from their home folder, which may undo the hook too.
-const UserSettingsFile = ".claude/settings.json"
-
 // HookMatcher is the tools the hook is matched on: Claude Code's shell,
 // and Monitor, which runs shell commands too.
 const HookMatcher = "Bash|Monitor"
@@ -52,8 +47,7 @@ func Hooked(tool string) bool { return slices.Contains(strings.Split(HookMatcher
 const HookCommand = "terrace hook || exit 2"
 
 // hookOnFailure has Claude Code block the call where the hook fails or
-// times out, beside HookCommand's ||, which a Claude Code too old for it
-// still has. The check takes the hook with it or without.
+// times out, as its hooks documentation gives it from v2.1.295.
 const hookOnFailure = "block"
 
 // Kind is a kind of item terrace keeps in the settings.
@@ -105,10 +99,9 @@ func (e *NotSetUpError) Error() string {
 func (e *NotSetUpError) Kind() errkind.Kind { return errkind.KindConfig }
 
 // UndoneError refuses an approve with no terminal in a repo whose
-// settings undo the hook, so nothing stops the agent approving (5.4.5):
-// one that turns every hook off, or gives terrace's a timeout, past which
-// Claude Code runs the command unchecked. Path is the settings file, At
-// the setting's JSON pointer within it.
+// settings undo the hook, so nothing stops the agent approving (5.4.5).
+// Path is the settings file, At the setting's JSON pointer within it, and
+// By the setting.
 type UndoneError struct {
 	Path string
 	At   string
@@ -122,8 +115,25 @@ type Undoing string
 const (
 	// UndoingDisableAllHooks: disableAllHooks, true, turns every hook off.
 	UndoingDisableAllHooks Undoing = "disableAllHooks"
-	// UndoingTimeout: a timeout on terrace's hook.
+	// UndoingManagedHooksOnly: allowManagedHooksOnly, true in the managed
+	// settings, runs none of the project's hooks.
+	UndoingManagedHooksOnly Undoing = "allowManagedHooksOnly"
+	// UndoingTimeout: a timeout on terrace's hook, past which Claude Code
+	// runs the command unchecked, but where it blocks on failure.
 	UndoingTimeout Undoing = "timeout"
+	// UndoingIf: an if on terrace's hook, which runs it only for the
+	// commands it matches.
+	UndoingIf Undoing = "if"
+	// UndoingAsync: async on terrace's hook, which doesn't wait for its
+	// decision.
+	UndoingAsync Undoing = "async"
+	// UndoingAsyncRewake: asyncRewake on terrace's hook, as async.
+	UndoingAsyncRewake Undoing = "asyncRewake"
+	// UndoingArgs: args on terrace's hook, which runs it with no shell, so
+	// not as its command line says.
+	UndoingArgs Undoing = "args"
+	// UndoingShell: a shell other than bash on terrace's hook.
+	UndoingShell Undoing = "shell"
 )
 
 func (e *UndoneError) Error() string {
@@ -156,16 +166,18 @@ func (e *ShapeError) Error() string {
 	return fmt.Sprintf("the value at %q isn't the kind Claude Code's settings take there", e.At)
 }
 
-// Check is nil where the settings of the repo at root hold every item the
-// gate needs and no settings undo the hook: the repo's, the person's own
-// for it, and theirs for every project, in their home folder home, read
-// where home is known. It's an *UndoneError where any does, a
-// *NotSetUpError where the repo's lack an item, the file missing included,
-// and a *SettingsError where any can't be read.
-func Check(root, home string) error {
-	files, err := readAllSettings(root, home)
-	if err != nil {
+// Check is nil where the repo's settings, w.Root's, hold every item the
+// gate needs and no settings Claude Code reads there undo the hook: an
+// *UndoneError where any does, a *NotSetUpError where the repo's lack an
+// item, the file missing included, and a *SettingsError where any can't be
+// read.
+func Check(w Where) error {
+	files, unread, err := readAllSettings(w)
+	switch {
+	case err != nil:
 		return err
+	case len(unread) > 0:
+		return &unread[0]
 	}
 	if undone := undoings(files); len(undone) > 0 {
 		return &undone[0]
@@ -174,48 +186,6 @@ func Check(root, home string) error {
 		return &NotSetUpError{Path: files[0].path, Missing: missing}
 	}
 	return nil
-}
-
-// settingsFile is a settings file as read: its path, what it held, nil
-// where there was none, and that as settings.
-type settingsFile struct {
-	settings
-	path string
-	doc  []byte
-}
-
-// readAllSettings reads the settings that bear on the hook in the repo at
-// root, the repo's own first, and the person's for every project where
-// home, their home folder, is known.
-func readAllSettings(root, home string) ([]settingsFile, error) {
-	paths := []string{filepath.Join(root, filepath.FromSlash(SettingsFile)), filepath.Join(root, filepath.FromSlash(LocalSettingsFile))}
-	if home != "" {
-		paths = append(paths, filepath.Join(home, filepath.FromSlash(UserSettingsFile)))
-	}
-	files := make([]settingsFile, len(paths))
-	for i, path := range paths {
-		doc, err := readSettings(path)
-		if err != nil {
-			return nil, err
-		}
-		s, err := parseSettings(path, doc)
-		if err != nil {
-			return nil, err
-		}
-		files[i] = settingsFile{settings: s, path: path, doc: doc}
-	}
-	return files, nil
-}
-
-// undoings are what of files undo the hook, one at most of each.
-func undoings(files []settingsFile) []UndoneError {
-	var undone []UndoneError
-	for _, f := range files {
-		if u, ok := f.undone(f.path); ok {
-			undone = append(undone, u)
-		}
-	}
-	return undone
 }
 
 // readSettings is the settings file at path, nil where there's none.
@@ -238,7 +208,10 @@ type settings struct {
 	Hooks struct {
 		PreToolUse []hookGroup `json:"PreToolUse"`
 	} `json:"hooks"`
-	DisableAllHooks bool `json:"disableAllHooks"`
+	// DisableAllHooks is nil where the file doesn't set it, as a file of
+	// higher precedence may set it false over another's true.
+	DisableAllHooks       *bool `json:"disableAllHooks"`
+	AllowManagedHooksOnly bool  `json:"allowManagedHooksOnly"`
 }
 
 // hookGroup is a PreToolUse entry: the tools it matches and its hooks.
@@ -247,12 +220,24 @@ type hookGroup struct {
 	Hooks   []hookCommand `json:"hooks"`
 }
 
+// hookCommand is a hook of a PreToolUse entry, each field that bears on
+// whether it runs as its command line says, and blocks.
 type hookCommand struct {
-	Type    string `json:"type"`
-	Command string `json:"command"`
-	// Timeout is the hook's timeout as written, absent where it has none.
-	Timeout   jsontext.Value `json:"timeout,omitzero"`
-	OnFailure string         `json:"onFailure,omitzero"`
+	Type        string         `json:"type"`
+	Command     string         `json:"command"`
+	OnFailure   string         `json:"onFailure,omitzero"`
+	Timeout     jsontext.Value `json:"timeout,omitzero"`
+	If          jsontext.Value `json:"if,omitzero"`
+	Args        jsontext.Value `json:"args,omitzero"`
+	Async       bool           `json:"async,omitzero"`
+	AsyncRewake bool           `json:"asyncRewake,omitzero"`
+	Shell       string         `json:"shell,omitzero"`
+}
+
+// terraces reports whether h is terrace's hook, in an entry matched as
+// terrace's needs, whatever else it sets.
+func (h hookCommand) terraces(g hookGroup) bool {
+	return g.Matcher == HookMatcher && h.Type == "command" && h.Command == HookCommand
 }
 
 // parseSettings reads doc, the settings file at path. An empty doc holds
@@ -272,7 +257,8 @@ func parseSettings(path string, doc []byte) (settings, error) {
 }
 
 // missing is what of Needed s lacks: an ask rule as written, and the hook
-// as an entry matching HookMatcher whose hooks run HookCommand.
+// as an entry matching HookMatcher whose hooks run HookCommand, blocking
+// where it fails.
 func (s settings) missing() []Item {
 	var missing []Item
 	for _, it := range Needed() {
@@ -283,22 +269,6 @@ func (s settings) missing() []Item {
 	return missing
 }
 
-// undone is what in s, the settings file at path, undoes the hook, and
-// whether anything does: all hooks off, or a timeout on terrace's.
-func (s settings) undone(path string) (UndoneError, bool) {
-	if s.DisableAllHooks {
-		return UndoneError{Path: path, At: "/disableAllHooks", By: UndoingDisableAllHooks}, true
-	}
-	for i, g := range s.Hooks.PreToolUse {
-		for j, h := range g.Hooks {
-			if h.Command == HookCommand && !absent(h.Timeout) {
-				return UndoneError{Path: path, At: fmt.Sprintf("/hooks/PreToolUse/%d/hooks/%d/timeout", i, j), By: UndoingTimeout}, true
-			}
-		}
-	}
-	return UndoneError{}, false
-}
-
 func (s settings) holds(it Item) bool {
 	switch it.Kind {
 	case KindAsk:
@@ -306,11 +276,25 @@ func (s settings) holds(it Item) bool {
 	case KindHook:
 		for _, g := range s.Hooks.PreToolUse {
 			for _, h := range g.Hooks {
-				if g.Matcher == HookMatcher && h.Type == "command" && h.Command == it.Value {
+				if h.terraces(g) && h.OnFailure == hookOnFailure {
 					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+// unblocked are where s holds terrace's hook without onFailure block, each
+// as its entry's index and its own within it.
+func (s settings) unblocked() [][2]int {
+	var at [][2]int
+	for i, g := range s.Hooks.PreToolUse {
+		for j, h := range g.Hooks {
+			if h.terraces(g) && h.OnFailure != hookOnFailure {
+				at = append(at, [2]int{i, j})
+			}
+		}
+	}
+	return at
 }

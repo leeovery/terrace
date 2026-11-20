@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
@@ -35,9 +36,11 @@ type Deps struct {
 	Lists Lists
 	// Getwd is the folder the command runs in.
 	Getwd func() (string, error)
-	// Home is the person's home folder, whose Claude Code settings may undo
-	// terrace's hook; empty where it isn't known.
-	Home string
+	// Claude are the person's and the machine's Claude Code settings files,
+	// which may undo terrace's hook.
+	Claude claudecode.Machine
+	// Git tells the hook which guarded files a git command would change.
+	Git Git
 	// Now is the wall clock; its zone is the one times are given in.
 	Now func() time.Time
 	// Terminals are which of stdin and stdout are terminals.
@@ -81,10 +84,17 @@ type Launcher interface {
 }
 
 // Records opens a repo's kept runs from a folder in it, or locates the repo
-// alone, as runs.Opener does.
+// alone, or the main checkout of its git work tree, as runs.Opener does.
 type Records interface {
 	Open(ctx context.Context, cwd string) (runs.Repo, error)
 	Locate(ctx context.Context, cwd string) (runs.Repo, error)
+	MainWorktree(ctx context.Context, top string) (string, error)
+}
+
+// Git tells which of paths, from dir, differ between the commits from and
+// to, or the work tree where to is empty, as git.Client does.
+type Git interface {
+	Differs(ctx context.Context, dir, from, to string, paths []string) ([]string, error)
 }
 
 // Process runs a run in the process launched for it, as launch.Process
