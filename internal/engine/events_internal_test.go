@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
@@ -38,6 +40,78 @@ func (w *scripted) Write(ctx context.Context, e seam.Event) (seam.Entry, error) 
 		return w.script[n](ctx, e)
 	}
 	return seam.Entry{Event: e}, nil
+}
+
+// clock is a wall clock a test moves.
+type clock struct{ at time.Time }
+
+func (c *clock) now() time.Time { return c.at }
+
+// timedLine is a line of OpenTofu's for the run's unit of index unit, a
+// time after the run's start.
+type timedLine struct {
+	after time.Duration
+	unit  int
+	text  string
+}
+
+// The estimate is the run's pace so far, for each unit still to settle: the
+// time it has run for each unit settled, as coarse as the design reads it,
+// whole seconds under a minute and whole minutes from one. It's none before
+// a unit has settled, however long the run has gone, and none once every
+// unit has.
+func TestTheEstimateIsTheRunsPaceSoFar(t *testing.T) {
+	const (
+		going = "terraform_data.main: Creating..."
+		done  = "Apply complete! Resources: 1 added, 0 changed, 0 destroyed."
+	)
+	tests := []struct {
+		name  string
+		units int
+		lines []timedLine
+		want  time.Duration
+	}{
+		{"none before a unit settles", 2, []timedLine{{0, 0, going}, {40 * time.Second, 1, going}}, 0},
+		{"the time each settled took, for each left", 4, []timedLine{{0, 0, going}, {10 * time.Second, 0, done}}, 30 * time.Second},
+		{"of every unit settled", 4, []timedLine{{0, 0, going}, {0, 1, going}, {10 * time.Second, 0, done}, {14 * time.Second, 1, done}}, 14 * time.Second},
+		{"to a whole second under a minute", 3, []timedLine{{0, 0, going}, {12300 * time.Millisecond, 0, done}}, 25 * time.Second},
+		{"a minute once it rounds to one", 2, []timedLine{{0, 0, going}, {59600 * time.Millisecond, 0, done}}, time.Minute},
+		{"to a whole minute from a minute", 5, []timedLine{{0, 0, going}, {25 * time.Second, 0, done}}, 2 * time.Minute},
+		{"none once every unit has settled", 2, []timedLine{{0, 0, going}, {0, 1, going}, {5 * time.Second, 0, done}, {9 * time.Second, 1, done}}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &clock{at: time.Date(2026, 11, 20, 14, 2, 0, 0, time.UTC)}
+			began := c.at
+			units := make([]terragrunt.Unit, tt.units)
+			for i := range units {
+				units[i] = terragrunt.Unit{Path: at(t, fmt.Sprintf("acme-prod/u%d", i))}
+			}
+			w := &scripted{}
+			s := newStream(w, call{phase: seam.PhaseApply, round: 1, units: units, planned: toldChanges{}}, c.now)
+
+			for _, l := range tt.lines {
+				c.at = began.Add(l.after)
+				s.see(t.Context(), terragrunt.Event{Unit: units[l.unit].Path, Kind: terragrunt.EventOutput, Text: l.text})
+			}
+
+			if got := lastProgress(t, w).Estimate; got != tt.want {
+				t.Errorf("the estimate = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// lastProgress is the last progress w was given.
+func lastProgress(t *testing.T, w *scripted) seam.Progress {
+	t.Helper()
+	for _, e := range slices.Backward(w.written) {
+		if p, ok := e.(seam.Progress); ok {
+			return p
+		}
+	}
+	t.Fatal("no progress written")
+	return seam.Progress{}
 }
 
 // A stream goes on where the record took its event, though an error came
@@ -77,9 +151,10 @@ func TestAStreamStopsOnlyWhereTheRecordDidntTakeItsEvent(t *testing.T) {
 			}
 			defer end()
 			w := &scripted{script: tt.script}
-			s := newStream(w, seam.PhasePlan, 1, 1)
+			vpc := at(t, "acme-prod/vpc")
+			s := newStream(w, call{phase: seam.PhasePlan, round: 1, units: []terragrunt.Unit{{Path: vpc}}}, time.Now)
 
-			s.see(ctx, terragrunt.Event{Unit: at(t, "acme-prod/vpc"), Kind: terragrunt.EventOutput, Text: "Refreshing state..."})
+			s.see(ctx, terragrunt.Event{Unit: vpc, Kind: terragrunt.EventOutput, Text: "Refreshing state..."})
 
 			if len(w.written) != tt.written || s.stopped != tt.stopped {
 				t.Errorf("the stream wrote %d of its 3 events, stopped %t; want %d, stopped %t", len(w.written), s.stopped, tt.written, tt.stopped)

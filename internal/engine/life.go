@@ -374,12 +374,20 @@ type call struct {
 	units   []terragrunt.Unit
 	dir     string
 	profile config.ProfileName
+	// mayWait is whether a plan's units may wait for the next round: every
+	// plan's but a destroy's (4.3.5).
+	mayWait bool
+	// planned is what an apply's units were to change.
+	planned changes
 }
 
 // ran is how a Terragrunt run went.
 type ran struct {
 	outcome terragrunt.Outcome
 	tofu    *tofuLines
+	// live are the units that settled as they finished, each with its
+	// event, which Terragrunt's report outranks at the round's end.
+	live map[unit.Path]seam.Event
 	// cancelled is whether a cancel had landed by the time Terragrunt was
 	// done, which interrupted it where it was still running, or by the time
 	// it was to start, which it then never did.
@@ -403,12 +411,14 @@ var errOwnInterrupt = errors.New("interrupted by the run")
 
 // terragrunt runs c through do, its events written to the run on lines, and
 // its output to the run's raw log, opened for it alone, its process group
-// recorded on the run while it runs. Where a cancel has landed, or the run
-// has ended, by the time it's to start, it starts nothing; nor where what
-// an earlier Terragrunt left on record can't be cleared. A cancel
-// landing ends do's context, which has the runner interrupt Terragrunt
-// alone, the interrupt recorded first so nothing sends a second, and wait
-// for it to exit and report (decision 52), as does a
+// recorded on the run while it runs. Each unit that settled as OpenTofu
+// said it was done is the tally's once do returns, and is the ran's live,
+// for the round's end to hold to Terragrunt's report. Where a cancel has
+// landed, or the run has ended, by the time it's to start, it starts
+// nothing; nor where what an earlier Terragrunt left on record can't be
+// cleared. A cancel landing ends do's context, which has the runner
+// interrupt Terragrunt alone, the interrupt recorded first so nothing sends
+// a second, and wait for it to exit and report (decision 52), as does a
 // process group that can't be recorded, which would leave the run's tools
 // unseen were its process to stop: the record's error is kept for Run to
 // give. Where ctx ends, Terragrunt is interrupted alike, and its report is
@@ -439,7 +449,7 @@ func (l *life) terragrunt(ctx, lines context.Context, c call, do func(context.Co
 		case <-runCtx.Done():
 		}
 	})
-	s := newStream(l.run, c.phase, c.round, len(c.units))
+	s := newStream(l.run, c, l.e.now)
 	var marked error // the interrupt's record, done with, as s is, once do returns
 	l.grace.terragrunt(true)
 	o, err := do(runCtx, terragrunt.RunInput{
@@ -463,7 +473,10 @@ func (l *life) terragrunt(ctx, lines context.Context, c call, do func(context.Co
 	interrupt(errOwnInterrupt)
 	wg.Wait()
 	l.keep(errors.Join(l.run.ToolsExited(), s.err, marked))
-	r := ran{outcome: o, tofu: s.tofu, cancelled: l.watch.isCancelled(), short: errors.Is(err, runner.ErrFollowFailed), err: err}
+	for _, ev := range s.order {
+		l.tally.Take(ev)
+	}
+	r := ran{outcome: o, tofu: s.tofu, live: s.settled, cancelled: l.watch.isCancelled(), short: errors.Is(err, runner.ErrFollowFailed), err: err}
 	if o.Signalled {
 		r.err = beyondInterrupt(err)
 		if cause := context.Cause(runCtx); !errors.Is(cause, errOwnInterrupt) {

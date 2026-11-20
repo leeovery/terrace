@@ -57,8 +57,8 @@ func TestTheRunTellsEachUnitsLinesAndProgressAndKeepsItsLog(t *testing.T) {
 		if len(progress) == 0 {
 			t.Fatal("the run told no progress")
 		}
-		if last := progress[len(progress)-1]; last.Done != 2 || last.Total != 2 || last.NoChanges != 1 {
-			t.Errorf("the last progress = %+v, want 2 of 2 done, 1 with no changes", last)
+		if last := progress[len(progress)-1]; last.Done != 1 || last.Total != 2 || last.Running != 1 || last.NoChanges != 1 {
+			t.Errorf("the last progress = %+v, want 1 of 2 done with no changes, api/database running until its plan's read", last)
 		}
 		log := readLog(t, w)
 		for _, line := range lines {

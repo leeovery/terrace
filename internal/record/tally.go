@@ -12,11 +12,14 @@ import (
 // left out. It takes the run's unit events in the order they're recorded:
 // the run's process takes each it writes, whether or not the record took
 // it, and the record those a run whose process has gone left in its events
-// file. What no event says, the run's process adds itself: a result
-// Terragrunt reported cancelled or unknown, a unit an apply with no plan
-// phase found unchanged, a plan read before its event is written, a unit
-// its stale plan sends on to a round the run may never reach, and the
-// account guard's refusals.
+// file. Each unit's latest word in a round stands: a unit settles as it
+// finishes, and where Terragrunt's report at the round's end says
+// otherwise, the report's word replaces it. What no event says, the run's
+// process adds itself: a result Terragrunt reported cancelled or unknown, a
+// unit OpenTofu's counts say changed nothing in an apply, a plan read
+// before its event is written, a unit its stale plan sends on to a round
+// the run may never reach, the account guard's refusals, and a report that
+// gives a unit that settled no word of its own.
 type Tally struct {
 	results   []seam.Result
 	unchanged map[unit.Path]bool
@@ -62,12 +65,16 @@ func NewTally() *Tally {
 
 // Take takes e, the run's next event: a unit's plan, apply, failure, skip
 // or exclusion, and a round's apply begun or finished. It passes over
-// every other.
+// every other. A unit's plan, apply, failure or skip replaces what an
+// earlier one said of its outcome in the round, and its exclusion its being
+// unchanged: a unit is in one of the close's lists alone (3.4.26).
 func (t *Tally) Take(e seam.Event) {
 	switch ev := e.(type) {
 	case seam.UnitPlanned:
+		t.Forget(ev.Unit, ev.Round)
 		t.planned(ev)
 	case seam.UnitApplied:
+		t.Forget(ev.Unit, ev.Round)
 		t.results = append(t.results, seam.Result{
 			Unit: ev.Unit, Outcome: seam.OutcomeApplied, Round: ev.Round, Duration: ev.Duration,
 			Applied: len(ev.Changes), Planned: len(ev.Changes),
@@ -76,15 +83,18 @@ func (t *Tally) Take(e seam.Event) {
 			r.totals = r.totals.Plus(seam.Count(ev.Changes))
 		}
 	case seam.UnitFailed:
+		t.Forget(ev.Unit, ev.Round)
 		t.results = append(t.results, seam.Result{
 			Unit: ev.Unit, Outcome: seam.OutcomeFailed, Round: ev.Round, Duration: ev.Duration,
 			Applied: ev.Applied, Planned: ev.Planned, Failure: ev.Failure,
 		})
 	case seam.UnitSkipped:
+		t.Forget(ev.Unit, ev.Round)
 		t.results = append(t.results, seam.Result{
 			Unit: ev.Unit, Outcome: seam.OutcomeSkipped, Round: ev.Round, Duration: ev.Duration, Needs: ev.Needs,
 		})
 	case seam.UnitExcluded:
+		delete(t.unchanged, ev.Unit)
 		t.excluded = append(t.excluded, ev)
 	case seam.ApplyStarted:
 		t.round(ev.Round).began = true
@@ -121,11 +131,29 @@ func (t *Tally) planned(ev seam.UnitPlanned) {
 
 // Add adds r, a unit's result no event of its own says: one Terragrunt
 // reported cancelled or unknown, its error ignored by its errors block
-// included.
-func (t *Tally) Add(r seam.Result) { t.results = append(t.results, r) }
+// included. It replaces what the tally held of the unit's outcome in r's
+// round, as a later event does.
+func (t *Tally) Add(r seam.Result) {
+	t.Forget(r.Unit, r.Round)
+	t.results = append(t.results, r)
+}
 
-// Unchanged marks u unchanged, as an apply with no plan phase found it.
-func (t *Tally) Unchanged(u unit.Path) { t.unchanged[u] = true }
+// Unchanged marks u unchanged in round, as OpenTofu's counts of its apply
+// say, in place of the result its apply's event gave, which can't say it
+// changed nothing (4.3.3).
+func (t *Tally) Unchanged(u unit.Path, round int) {
+	t.Forget(u, round)
+	t.unchanged[u] = true
+}
+
+// Forget drops what the tally holds of u's outcome in round: its result
+// there, and its being unchanged. Terragrunt's report at the round's end
+// outranks what settled as the unit finished, even where it gives the unit
+// no word of its own to take its place.
+func (t *Tally) Forget(u unit.Path, round int) {
+	delete(t.unchanged, u)
+	t.results = slices.DeleteFunc(t.results, func(r seam.Result) bool { return r.Unit == u && r.Round == round })
+}
 
 // Refuse marks u held back from its apply by the account guard, with the
 // mismatch it found (2.5.3).
