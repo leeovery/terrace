@@ -4,7 +4,7 @@
       "tiers": [
         "production"
       ],
-      "signed_in": false,
+      "signed_in": null,
       "can_delete": null,
       "profiles": [
         {

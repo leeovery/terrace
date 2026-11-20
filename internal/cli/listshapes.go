@@ -160,8 +160,10 @@ type accountJSON struct {
 	ID account.ID `json:"id,omitzero"`
 	// Tiers are the tiers its units take.
 	Tiers []config.TierName `json:"tiers"`
-	// SignedIn is whether every one of its profiles' credentials works.
-	SignedIn bool `json:"signed_in"`
+	// SignedIn is whether its profiles' credentials work: false where any
+	// profile's are signed out, true where every one's are signed in, and
+	// null where a login couldn't be told.
+	SignedIn *bool `json:"signed_in"`
 	// CanDelete is whether its everyday credentials can delete, so the
 	// agent could delete without the person's sign-in (5.7.2): true where
 	// any of its profiles' can, false where every one checked can't, null
@@ -182,9 +184,8 @@ type profileJSON struct {
 	Profile config.ProfileName `json:"profile,omitzero"`
 	// Phases are the phases its tiers name it for: "plan", "apply".
 	Phases []config.Phase `json:"phases"`
-	// SignedIn is whether its credentials work: null where, with no
-	// account guard, the environment holds none, which a start passes
-	// (6.3.6).
+	// SignedIn is whether its credentials work: null where its login
+	// couldn't be told, as login_unchecked says.
 	SignedIn *bool `json:"signed_in"`
 	// SignedInUntil is when its sign-in ends. Optional: absent where it
 	// isn't known, as for credentials of no sign-in, or a sign-in that
@@ -201,11 +202,11 @@ type profileJSON struct {
 	// Reaches is the account its credentials reach, where it isn't the one
 	// the account guard expects (2.5.3). Optional.
 	Reaches account.ID `json:"reaches,omitzero"`
-	// LoginUnchecked is why its login couldn't be told: reason
-	// "out_of_reach", signed_in false, and detail, the question's error; or
-	// "environment_empty", signed_in null, with no account guard an
-	// environment that holds no credentials, the estate's own config
-	// choosing them (6.3.6). Optional.
+	// LoginUnchecked is why its login couldn't be told, signed_in null:
+	// reason "out_of_reach", and detail, the question's error; or
+	// "environment_empty", with no account guard an environment that holds
+	// no credentials, the estate's own config choosing them (6.3.6).
+	// Optional.
 	LoginUnchecked *uncheckedJSON `json:"login_unchecked,omitzero"`
 	// CanDelete is whether it can delete: true, false, or null where
 	// terrace couldn't check.
@@ -286,12 +287,11 @@ func (sh shapes) accounts(accounts []lists.Account) accountsJSON {
 	j := accountsJSON{Accounts: make([]accountJSON, len(accounts))}
 	for i, a := range accounts {
 		l := accountJSON{
-			Name: a.Name, ID: a.ID, Tiers: a.Tiers, SignedIn: true, CanDelete: canDelete(a.CanDelete()),
+			Name: a.Name, ID: a.ID, Tiers: a.Tiers, SignedIn: accountSignedIn(a), CanDelete: canDelete(a.CanDelete()),
 			Profiles: make([]profileJSON, len(a.Profiles)), DeleteSignins: make([]deleteSigninJSON, len(a.DeleteSignins)),
 		}
 		for k, p := range a.Profiles {
 			l.Profiles[k] = sh.profile(p)
-			l.SignedIn = l.SignedIn && p.Login.SignedIn
 		}
 		for k, d := range a.DeleteSignins {
 			l.DeleteSignins[k] = deleteSigninJSON{Profile: d.Profile, SetUp: d.SetUp}
@@ -304,7 +304,7 @@ func (sh shapes) accounts(accounts []lists.Account) accountsJSON {
 func (sh shapes) profile(p lists.Profile) profileJSON {
 	j := profileJSON{
 		Profile: p.Profile, Phases: p.Phases,
-		SignedIn: signedIn(p.Login), SignedInUntil: sh.at(p.Login.Until), SignInRenews: p.Login.Renews,
+		SignedIn: loginSignedIn(p.Login), SignedInUntil: sh.at(p.Login.Until), SignInRenews: p.Login.Renews,
 		ExpiredAt: sh.at(p.Login.ExpiredAt), Login: p.Login.Command, Reaches: p.Login.Reaches,
 		CanDelete: canDelete(p.Write.CanDelete), Deleters: p.Write.Deleters, CheckedAt: sh.at(p.Write.CheckedAt),
 	}
@@ -313,10 +313,20 @@ func (sh shapes) profile(p lists.Profile) profileJSON {
 	return j
 }
 
-// signedIn is whether l's credentials work as JSON's: nil where the
-// environment holds none, which a start passes (6.3.6).
-func signedIn(l lists.Login) *bool {
-	if l.Unchecked.Reason == lists.UncheckedEnvironmentEmpty {
+// accountSignedIn is whether a is signed in as JSON's: nil where that
+// isn't told.
+func accountSignedIn(a lists.Account) *bool {
+	signedIn, told := a.SignedIn()
+	if !told {
+		return nil
+	}
+	return &signedIn
+}
+
+// loginSignedIn is whether l's credentials work as JSON's: nil where l
+// couldn't be told.
+func loginSignedIn(l lists.Login) *bool {
+	if !l.Told() {
 		return nil
 	}
 	return &l.SignedIn

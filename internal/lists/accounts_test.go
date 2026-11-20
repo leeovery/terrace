@@ -424,6 +424,42 @@ func TestAccountsOfNoUnitsIsNone(t *testing.T) {
 	}
 }
 
+// 3.4.13, 3.4.35: an account is signed out where any of its profiles is,
+// signed in where every one is, and untold where a login couldn't be told
+// and none is signed out.
+func TestAnAccountIsSignedInAsItsProfilesSay(t *testing.T) {
+	var (
+		in      = lists.Login{SignedIn: true}
+		out     = lists.Login{}
+		unknown = lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach}}
+		empty   = lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}
+	)
+	tests := []struct {
+		name         string
+		logins       []lists.Login
+		wantSignedIn bool
+		wantTold     bool
+	}{
+		{"every one signed in", []lists.Login{in, in}, true, true},
+		{"one signed out", []lists.Login{in, out}, false, true},
+		{"one unknown, then one signed out", []lists.Login{unknown, out}, false, true},
+		{"one unknown beside one signed in", []lists.Login{in, unknown}, false, false},
+		{"the environment empty", []lists.Login{empty}, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var a lists.Account
+			for _, l := range tt.logins {
+				a.Profiles = append(a.Profiles, lists.Profile{Login: l})
+			}
+
+			if signedIn, told := a.SignedIn(); signedIn != tt.wantSignedIn || told != tt.wantTold {
+				t.Errorf("SignedIn() of %+v = %t, %t; want %t, %t", tt.logins, signedIn, told, tt.wantSignedIn, tt.wantTold)
+			}
+		})
+	}
+}
+
 // 5.7.2: an account's everyday credentials can delete where any profile's
 // check says so; can't where every profile a gated tier names was checked
 // and can't; are unknown where one couldn't be told, as for one signed out;

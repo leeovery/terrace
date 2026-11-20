@@ -72,6 +72,12 @@ type Login struct {
 	Unchecked Unchecked
 }
 
+// Told reports whether l's login could be told: SignedIn says nothing
+// where it couldn't.
+func (l Login) Told() bool {
+	return l.Unchecked.Reason == ""
+}
+
 // DeleteSignin is the profile of an account's delete sign-in, and whether
 // the AWS config sets it up: read from the config, without starting a
 // sign-in (5.7.1).
@@ -141,6 +147,25 @@ func (a Account) CanDelete() cloud.CanDelete {
 		}
 	}
 	return got
+}
+
+// SignedIn is whether a's everyday credentials work, and whether that's
+// told: not signed in where any profile is signed out, signed in where
+// every one is, and else untold, where a login couldn't be told.
+func (a Account) SignedIn() (signedIn, told bool) {
+	told = true
+	for _, p := range a.Profiles {
+		switch {
+		case !p.Login.Told():
+			told = false
+		case !p.Login.SignedIn:
+			return false, true
+		}
+	}
+	if !told {
+		return false, false
+	}
+	return true, true
 }
 
 // Accounts lists the repo's accounts, as its units under the root find
@@ -405,7 +430,7 @@ func (a asking) write(ctx context.Context, e everyday, id account.ID, l Login, k
 	switch {
 	case !e.gated:
 		return Write{Unchecked: Unchecked{Reason: UncheckedNoGate}}, nil
-	case l.Unchecked.Reason != "":
+	case !l.Told():
 		return Write{Unchecked: l.Unchecked}, nil
 	case !l.SignedIn:
 		return Write{Unchecked: Unchecked{Reason: UncheckedSignedOut}}, nil

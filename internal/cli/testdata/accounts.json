@@ -82,7 +82,7 @@
       "tiers": [
         "staging"
       ],
-      "signed_in": false,
+      "signed_in": null,
       "can_delete": null,
       "profiles": [
         {
@@ -91,7 +91,7 @@
             "plan",
             "apply"
           ],
-          "signed_in": false,
+          "signed_in": null,
           "sign_in_renews": false,
           "login_unchecked": {
             "reason": "out_of_reach",
