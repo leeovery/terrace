@@ -428,10 +428,12 @@ func (d demo) ignoring(t *testing.T, pattern string) {
 }
 
 // 2.6.9: a unit inside a folder git ignores is left out where git places
-// it in another work tree, as a clone's there, and kept otherwise: a
-// stack's generated units, however the ignore names them, a unit of the
-// repo's own, and a new one not yet added. An ignored folder no filter
-// can name refuses nothing. A plan of the units found runs them all.
+// it in another work tree, as a clone's there, however the disk spells
+// the folder, or in a checkout git can't read, as a pruned work tree or a
+// .git pointing nowhere, and kept otherwise: a stack's generated units,
+// however the ignore names them, a unit of the repo's own, and a new one
+// not yet added. An ignored folder no filter can name refuses nothing. A
+// plan of the units found runs them all.
 func TestDiscoverPlacesTheUnitsInFoldersGitIgnores(t *testing.T) {
 	stack := []string{"acme-staging/staging/stack/first", "acme-staging/staging/stack/.terragrunt-stack/second"}
 	tests := []struct {
@@ -471,6 +473,25 @@ func TestDiscoverPlacesTheUnitsInFoldersGitIgnores(t *testing.T) {
 		{"an ignored folder no filter can name", ".terragrunt-cache/\n", func(t *testing.T, d demo) {
 			t.Helper()
 			writeFile(t, filepath.Join(d.root, "notes (old)", ".terragrunt-cache", "f"), "")
+		}, nil},
+		{"a clone in an ignored folder the disk holds in NFD", "caf*/\n", func(t *testing.T, d demo) {
+			t.Helper()
+			d.git(t, "clone", "-q", d.root, filepath.Join(d.root, "café", "clone"))
+		}, nil},
+		{"a work tree git pruned, moved into an ignored folder", "archive/\n", func(t *testing.T, d demo) {
+			t.Helper()
+			wt := filepath.Join(d.world, "wt")
+			d.git(t, "worktree", "add", "-q", wt)
+			mkdir(t, filepath.Join(d.root, "archive"))
+			if err := os.Rename(wt, filepath.Join(d.root, "archive", "wt")); err != nil {
+				t.Fatal(err)
+			}
+			d.git(t, "worktree", "prune")
+		}, nil},
+		{"a .git in an ignored folder pointing nowhere", "scratch/\n", func(t *testing.T, d demo) {
+			t.Helper()
+			writeScratch(t, d, map[string]string{"old/u": ""})
+			writeFile(t, filepath.Join(d.root, "scratch", "old", ".git"), "gitdir: "+filepath.Join(d.root, ".git", "worktrees", "gone")+"\n")
 		}, nil},
 	}
 	for _, tt := range tests {

@@ -28,25 +28,7 @@ type commands struct {
 
 // shapes builds the shapes for a command run in r.
 func (c commands) shapes(ctx context.Context, r runs.Repo) shapes {
-	return shapes{zone: c.deps.Now().Location(), repo: r, login: c.login(ctx)}
-}
-
-// login is the command that signs in the profile named, as the AWS config
-// says: the Identity Center profile at the root of its source_profile
-// chain, as the cloud's own refusal names it (6.3.5). Where the config
-// can't be read, or signing in can't help, it's none: a run is shown
-// whatever the config says.
-func (c commands) login(ctx context.Context) func(config.ProfileName) string {
-	return func(name config.ProfileName) string {
-		if c.deps.Profiles == nil {
-			return ""
-		}
-		p, ok, err := c.deps.Profiles.Profile(ctx, name)
-		if err != nil || !ok {
-			return ""
-		}
-		return p.LoginCommand()
-	}
+	return shapes{zone: c.deps.Now().Location(), repo: r, login: loginsFrom(ctx, c.deps.Profiles)}
 }
 
 // format is how a command writes its result: as one JSON document where

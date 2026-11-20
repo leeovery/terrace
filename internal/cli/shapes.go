@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -315,6 +316,25 @@ type shapes struct {
 	repo runs.Repo
 	// login is the command that signs a profile in; nil gives none.
 	login func(config.ProfileName) string
+}
+
+// loginsFrom gives the command that signs in the profile named, as the
+// AWS config profiles reads says: the Identity Center profile at the root
+// of its source_profile chain, as the cloud's own refusal names it
+// (6.3.5). Where the config can't be read, or signing in can't help, it's
+// none: a run is shown whatever the config says. Without profiles, it's
+// nil.
+func loginsFrom(ctx context.Context, profiles Profiles) func(config.ProfileName) string {
+	if profiles == nil {
+		return nil
+	}
+	return func(name config.ProfileName) string {
+		p, ok, err := profiles.Profile(ctx, name)
+		if err != nil || !ok {
+			return ""
+		}
+		return p.LoginCommand()
+	}
 }
 
 // loginOf is the command that signs name in, none where it can't say.

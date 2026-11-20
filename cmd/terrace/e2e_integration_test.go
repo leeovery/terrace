@@ -277,7 +277,8 @@ type runJSON struct {
 			Text string `json:"text"`
 		} `json:"notes"`
 	} `json:"summary"`
-	Results []result `json:"results"`
+	Results []result  `json:"results"`
+	Held    *heldJSON `json:"held"`
 	doc     string
 }
 
@@ -285,6 +286,12 @@ type runJSON struct {
 type notPlannedJSON struct {
 	Unit  string `json:"unit"`
 	Needs string `json:"needs"`
+}
+
+// heldJSON is a run's click held for its login.
+type heldJSON struct {
+	Profile string `json:"profile"`
+	Login   string `json:"login"`
 }
 
 // flagJSON is a flag, as far as the tests read it.
@@ -857,6 +864,48 @@ func TestE2EOverlapRefused(t *testing.T) {
 		t.Errorf("the overlap's next = %+v, want %v", got.Error.Next, want)
 	}
 	w.golden("overlap", got.doc, first.Code)
+}
+
+// 3.4.23, 4.4.7, 6.3.5: an approved apply whose profile's sign-in has
+// expired holds its click; show gives the command that signs it in, as
+// the world's AWS config says, and so does the overlap a plan of its units
+// is refused with, naming it.
+func TestE2EAHeldRunGivesItsLogin(t *testing.T) {
+	w := newWorld(t, "fresh")
+	r := w.start("apply", prodVPC)
+	w.wait(r.Code, 4)
+	signedOut := filepath.Join(w.dir, "home", ".aws", "terrace-demo.json")
+	if err := os.WriteFile(signedOut, []byte(`{"signed_out": ["acme-prod-apply"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.approve(r.Code)
+	held := w.held(r.Code)
+
+	_, out := w.terrace("plan", prodVPC, "--json")
+	overlap := decode[refusal](t, out)
+
+	want := heldJSON{Profile: "acme-prod-apply", Login: "aws sso login --profile acme-prod-apply"}
+	if *held.Held != want {
+		t.Errorf("show of the held run gives held %+v, want %+v", *held.Held, want)
+	}
+	if got := overlap.Error.Run; got == nil || got.Held == nil || *got.Held != want {
+		t.Errorf("the overlap naming the held run = %s, want its held %+v", out, want)
+	}
+}
+
+// held is the run as show gives it once its click is held, waited for up
+// to a minute: the run's process holds it once it sees the click.
+func (w *world) held(code seam.Code) runJSON {
+	w.t.Helper()
+	for range 600 {
+		_, out := w.terrace("show", string(code), "--json")
+		if r := decode[runJSON](w.t, out); r.Held != nil {
+			return r
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	w.t.Fatalf("run %s's click was never held", code)
+	return runJSON{}
 }
 
 // 3.4.16, 3.5.3, 3.5.4, 4.1.2: each refusal prints its error with its kind

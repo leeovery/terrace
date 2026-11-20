@@ -387,11 +387,9 @@ func notARepo(dir string) bool {
 }
 
 // own are units less those of a checkout nested in a folder git ignores,
-// which git lists as the folder alone, so no filter left them out: git
-// places each unit inside such a folder, and one in another work tree is
-// that checkout's (spec 2.6.9). Every other unit there is the repo's, as a
-// stack's generated units, a local unit, or a root in an outer repo's
-// ignored folder are.
+// which git lists as the folder alone, so no filter left them out (spec
+// 2.6.9). Every other unit there is the repo's, as a stack's generated
+// units, a local unit, or a root in an outer repo's ignored folder are.
 func (c Client) own(ctx context.Context, r repo.Repo, units []Unit) ([]Unit, error) {
 	if r.GitTop == "" || len(units) == 0 {
 		return units, nil
@@ -400,25 +398,93 @@ func (c Client) own(ctx context.Context, r repo.Repo, units []Unit) ([]Unit, err
 	if err != nil {
 		return nil, fmt.Errorf("list the folders git ignores: %w", &GitError{Err: err})
 	}
+	p := placer{git: c.Git, top: r.GitTop}
+	for _, folder := range ignored {
+		p.ignored = append(p.ignored, physicalOr(folder))
+	}
 	var kept []Unit
 	for _, u := range units {
-		dir := filepath.Join(r.Root, filepath.FromSlash(u.Path.String()))
-		if !slices.ContainsFunc(ignored, func(folder string) bool { return inside(folder, dir) }) {
-			kept = append(kept, u)
-			continue
-		}
-		top, err := c.Git.TopLevel(ctx, dir)
+		ours, err := p.ours(ctx, filepath.Join(r.Root, filepath.FromSlash(u.Path.String())))
 		if err != nil {
-			return nil, fmt.Errorf("find the git work tree of %s: %w", u.Path, &GitError{Err: err})
+			return nil, fmt.Errorf("find the git work tree of %s: %w", u.Path, err)
 		}
-		if p, err := repo.Physical(top); err == nil {
-			top = p
-		}
-		if top == r.GitTop {
+		if ours {
 			kept = append(kept, u)
 		}
 	}
 	return kept, nil
+}
+
+// placer tells the units of the repo whose work tree's top is top from
+// those of the checkouts nested in the folders git ignores.
+type placer struct {
+	git     Git
+	top     string
+	ignored []string
+	// others are the tops of the other work trees git has placed a unit
+	// in, whose units need no asking again.
+	others []string
+}
+
+// ours reports whether the unit in dir is the repo's. One outside the
+// folders git ignores is, and so is one with no .git between it and the
+// ignored folder holding it, which git listed from the repo's top. Where
+// there is a .git, git places the unit: in another work tree, or in a
+// checkout git ran and couldn't read, it's that checkout's. Only git
+// failing to run at all is an error, a *GitError.
+func (p *placer) ours(ctx context.Context, dir string) (bool, error) {
+	i := slices.IndexFunc(p.ignored, func(folder string) bool { return inside(folder, dir) })
+	switch {
+	case i < 0:
+		return true, nil
+	case slices.ContainsFunc(p.others, func(top string) bool { return inside(top, dir) }):
+		return false, nil
+	case !checkoutBetween(dir, p.ignored[i]):
+		return true, nil
+	}
+	top, err := p.git.TopLevel(ctx, dir)
+	switch {
+	case err != nil && ctx.Err() == nil && exited(err):
+		return false, nil
+	case err != nil:
+		return false, &GitError{Err: err}
+	}
+	top = physicalOr(top)
+	if top == p.top {
+		return true, nil
+	}
+	p.others = append(p.others, top)
+	return false, nil
+}
+
+// checkoutBetween reports whether a folder from dir up to folder, both
+// included, holds a .git, a repo's folder or the file a work tree's or a
+// submodule's is. dir is folder or below it.
+func checkoutBetween(dir, folder string) bool {
+	for {
+		if !notARepo(dir) {
+			return true
+		}
+		if dir == folder || filepath.Dir(dir) == dir {
+			return false
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
+// exited reports whether err is git's own refusal, from a run that exited.
+func exited(err error) bool {
+	gitErr, ok := errors.AsType[*git.Error](err)
+	return ok && gitErr.Exited()
+}
+
+// physicalOr is dir as the disk holds it, or as given where it can't be
+// read.
+func physicalOr(dir string) string {
+	if p, err := repo.Physical(dir); err == nil {
+		return p
+	}
+	return dir
 }
 
 // inside reports whether dir is folder or below it.

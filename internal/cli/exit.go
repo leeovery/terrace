@@ -196,10 +196,15 @@ type Shower struct {
 	Stderr io.Writer
 	// Zone is the zone the times of the run in the way are given in.
 	Zone *time.Location
+	// Profiles reads the AWS config, for the login command a held click in
+	// the run in the way gives; nil gives none.
+	Profiles Profiles
 }
 
-// ShowError is a Shower to w, in the local zone.
-func ShowError(w io.Writer) Shower { return Shower{Stderr: w, Zone: time.Local} }
+// ShowError is a Shower to w, in the local zone, reading profiles.
+func ShowError(w io.Writer, profiles Profiles) Shower {
+	return Shower{Stderr: w, Zone: time.Local, Profiles: profiles}
+}
 
 // Text shows err in text.
 func (s Shower) Text(err error) {
@@ -218,12 +223,12 @@ func (s Shower) Text(err error) {
 // JSON shows err as its error document on w (3.4.1). Where the run in it
 // can't be written, the document goes without it; where nothing can be
 // written, err goes to Stderr in text, and the write's error after it.
-func (s Shower) JSON(w io.Writer, err error) {
+func (s Shower) JSON(ctx context.Context, w io.Writer, err error) {
 	r := repoOf(err)
 	kind, _ := errkind.Of(err)
 	doc := errorJSON{Error: errorBody{Kind: kind, Message: message(err, s.Zone), Next: next(err, r)}}
 	if st, ok := runIn(err); ok {
-		run := shapes{zone: s.Zone, repo: r}.run(st)
+		run := shapes{zone: s.Zone, repo: r, login: loginsFrom(ctx, s.Profiles)}.run(st)
 		doc.Error.Run = &run
 		if writeJSON(w, doc) == nil {
 			return
