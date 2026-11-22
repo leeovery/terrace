@@ -14,12 +14,16 @@ import (
 
 // Brief is what the texts outside the terminal word: a run, its latest
 // round's summary, its target as commands write it, and the zone clock
-// times read in (design/terminal-ui.md, "Text outside the terminal").
+// times read in (design/terminal-ui.md, "Text outside the terminal");
+// whether the summary's question stands, unanswered, and whether nothing
+// can approve it, as its delete sign-in isn't set up (5.1.6).
 type Brief struct {
-	Run     seam.RunStarted
-	Summary seam.Summary
-	Target  string
-	Zone    *time.Location
+	Run           seam.RunStarted
+	Summary       seam.Summary
+	Target        string
+	Zone          *time.Location
+	Standing      bool
+	SignInMissing bool
 }
 
 // name is a unit of the brief's run as views show it.
@@ -48,7 +52,7 @@ func (b Brief) offer() bool { return b.Run.Verb == config.VerbPlan }
 func Compact(b Brief) string {
 	sum := b.Summary
 	var lines []string
-	lines = append(lines, "terrace "+string(b.Run.Code)+" · "+string(b.Run.Verb)+" "+ink.Verbatim(b.Target)+" · tier "+string(b.Run.Tier))
+	lines = append(lines, "terrace "+string(b.Run.Code)+" · "+string(b.Run.Verb)+" "+ink.Verbatim(b.Target)+" · tier "+b.tier())
 	when := []string{"planned " + Clock(sum.PlannedAt, b.zone())}
 	if !sum.ExpiresAt.IsZero() {
 		when = append(when, "expires "+Clock(sum.ExpiresAt, b.zone()))
@@ -68,14 +72,29 @@ func Compact(b Brief) string {
 	if n := len(sum.Unchanged); n > 0 {
 		change += ", " + strconv.Itoa(n) + " unchanged"
 	}
-	lines = append(lines, change, "")
-	lead := "to see it in full, and approve it there:"
-	if b.offer() {
-		lead = "to see it in full, and apply it there:"
-	}
-	lines = append(lines, lead, seam.StepCommand(seam.StepKindWatch, b.Run, ""))
+	lines = append(append(lines, change, ""), b.ending()...)
 	return strings.Join(lines, "\n") + "\n"
 }
+
+// ending is where the compact summary sends the reader: to approve the
+// question that stands, or take the offer, in watch; where nothing can
+// approve it, to see how to set the delete sign-in up; and where no
+// question stands, to see the run in full.
+func (b Brief) ending() []string {
+	watch := seam.StepCommand(seam.StepKindWatch, b.Run, "")
+	switch {
+	case !b.Standing:
+		return []string{"to see it in full:", seam.StepCommand(seam.StepKindShow, b.Run, "")}
+	case b.SignInMissing:
+		return []string{"nothing can approve it until the delete sign-in is set up; to see how:", accountsCommand}
+	case b.offer():
+		return []string{"to see it in full, and apply it there:", watch}
+	}
+	return []string{"to see it in full, and approve it there:", watch}
+}
+
+// tier is the run's tier as the texts name it.
+func (b Brief) tier() string { return ink.Verbatim(string(b.Run.Tier)) }
 
 // compactFlag is a flag on a line of its own: its mark, what it says, its
 // unit in brackets, or leading where what it says names no resource, and
@@ -120,7 +139,7 @@ func totalWords(t seam.Totals) []string {
 func OneLine(b Brief) string {
 	sum := b.Summary
 	parts := []string{"terrace " + string(b.Run.Code) + ": " + string(b.Run.Verb) + " " + ink.Verbatim(b.Target) +
-		" (tier " + string(b.Run.Tier) + ")"}
+		" (tier " + b.tier() + ")"}
 	var counted []string
 	for _, s := range countsIn(sum.Totals(), func(seam.ChangeKind) ink.Pen { return ink.Plain }) {
 		if s.Text != " " {
@@ -181,8 +200,12 @@ func amberWord(k seam.FlagKind, n int) string {
 }
 
 // leadsTo is what the approval leads to: the delete sign-in, or the run's
-// apply or destroy.
+// apply or destroy; or that nothing can approve it, its sign-in not set
+// up.
 func (b Brief) leadsTo() string {
+	if b.SignInMissing {
+		return "nothing can approve it until the delete sign-in is set up"
+	}
 	if b.Summary.Needs == seam.NeedClickAndSignin {
 		return "then the delete sign-in"
 	}

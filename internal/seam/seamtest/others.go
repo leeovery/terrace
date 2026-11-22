@@ -201,6 +201,40 @@ func LongNamesPlanned() Run {
 	return s.run(nil)
 }
 
+// LongNamesAsking is when l9n2's destroy draws its summary and asks.
+var LongNamesAsking = At(15, 1, 0)
+
+// LongNamesSummarised is l9n2 as a destroy, its summary up and its
+// question asked: the long unit destroys a stage that holds data and api/db
+// its instance, so the long name is in a flag, what's destroyed and the
+// units list, and a unit as long is excluded.
+func LongNamesSummarised() Run {
+	s := &script{}
+	db, long := longNamesStarted(s, config.VerbDestroy)
+	at := At(15, 0, 1)
+	s.at(at, seam.UnitStarted{Unit: db, Phase: seam.PhasePlan, Round: 1})
+	s.at(at, seam.UnitStarted{Unit: long, Phase: seam.PhasePlan, Round: 1})
+	dbGone, stageGone := destroy("aws_db_instance.main"), destroy("aws_api_gateway_stage.production_v1_legacy")
+	s.at(at.Add(4*time.Second), seam.UnitPlanned{Unit: db, Round: 1, Changes: []seam.Change{dbGone}, Duration: 4 * time.Second})
+	s.at(at.Add(6*time.Second), seam.UnitPlanned{Unit: long, Round: 1, Changes: []seam.Change{stageGone}, Duration: 6 * time.Second})
+	planned := at.Add(6 * time.Second)
+	sum := seam.Summary{
+		Round: 1, Rounds: 1, PlannedAt: planned, ExpiresAt: planned.Add(time.Hour), Needs: seam.NeedClickAndSignin,
+		Flags: []seam.Flag{
+			{Level: seam.FlagLevelRed, Kind: seam.FlagKindDestroy, Address: stageGone.Address, Unit: long, HoldsData: true},
+			{Level: seam.FlagLevelAmber, Kind: seam.FlagKindDestroy, Address: dbGone.Address, Unit: db},
+		},
+		Units: []seam.UnitChanges{
+			{Unit: db, Changes: []seam.Change{dbGone}},
+			{Unit: long, Changes: []seam.Change{stageGone}},
+		},
+		Excluded: []seam.UnitExcluded{{Unit: p2g7Path(longName + "-legacy"), Reason: "exclude block"}},
+	}
+	s.at(planned, sum)
+	s.at(planned, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: sum.ExpiresAt})
+	return s.run(map[int]time.Time{1: LongNamesAsking})
+}
+
 // ShortNamesRunning is 40s into s4n8, vpc quiet and db just written.
 var ShortNamesRunning = At(15, 10, 40)
 

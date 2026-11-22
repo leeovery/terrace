@@ -13,24 +13,31 @@ import (
 
 // summarise settles a round's summary as it prints when the round's plan
 // ends (design/terminal-ui.md, "The summary"): its header and line, its
-// flags, totals, what it destroys or replaces, and its units. A plan with
-// nothing to change prints none. now is when it prints, which its expiry
-// counts down from.
+// flags, totals, what it destroys or replaces, its units, and the agent's
+// notes attached before it (7.2.1). A plan with nothing to change prints
+// no summary, but the notes still. now is when it prints, which its
+// expiry counts down from.
 func (v *View) summarise(s *sheet, sum seam.Summary, now time.Time) {
-	if len(sum.Units) == 0 && len(sum.Flags) == 0 {
+	if len(sum.Units) > 0 || len(sum.Flags) > 0 {
+		if !v.blankAbove {
+			s.gap(1)
+		}
+		v.summaryHead(s, sum, now)
+		s.gap(1)
+		v.flagRows(s, sum)
+		totalsRow(s, sum)
+		s.gap(1)
+		v.deletionRows(s, sum)
+		s.gap(1)
+		v.unitRows(s, sum)
+	}
+	if v.holdsNotes() {
 		return
 	}
-	if !v.blankAbove {
-		s.gap(1)
+	for _, n := range v.notes {
+		v.noteRows(s, n.text, n.at)
 	}
-	v.summaryHead(s, sum, now)
-	s.gap(1)
-	v.flagRows(s, sum)
-	totalsRow(s, sum)
-	s.gap(1)
-	v.deletionRows(s, sum)
-	s.gap(1)
-	v.unitRows(s, sum)
+	v.notes = nil
 }
 
 // summaryHead is the run's header, or a later round's title in its place
@@ -52,7 +59,7 @@ func (v *View) summaryHead(s *sheet, sum seam.Summary, now time.Time) {
 		}
 		meta = append(meta, group{ink.S(expires, ink.Plain)})
 	}
-	meta = append(append(meta, group{ink.S("tier "+string(v.run.Tier), ink.Plain)}), rest...)
+	meta = append(append(meta, group{ink.S("tier "+ink.Verbatim(string(v.run.Tier)), ink.Plain)}), rest...)
 	if sum.Needs == seam.NeedNone || sum.Needs == "" {
 		s.groups(1, meta)
 		return
@@ -119,32 +126,39 @@ func (v *View) flagRow(s *sheet, f said) {
 	s.line().Put(1, f.mark.Text, f.mark.Pen)
 	if s.f.narrow {
 		for _, line := range ink.Wrap(f.what, e-3) {
-			s.line().Put(3, line, pen)
+			s.line().Put(3, ink.Cut(line, e-3), pen)
 			s.next()
 		}
-		under := strings.Join(slices.DeleteFunc([]string{f.unit, detail}, func(p string) bool { return p == "" }), " · ")
+		unit := ink.CutPath(f.unit, e-5)
+		under := strings.Join(slices.DeleteFunc([]string{unit, detail}, func(p string) bool { return p == "" }), " · ")
 		wrapped(s, 5, under, ink.Faint)
 	} else {
 		row := s.line()
 		room := e - 3
 		if f.unit != "" {
-			row.Right(e, ink.S(f.unit, ink.Faint))
-			room -= ink.Width(f.unit) + 2
+			unit := ink.CutPath(f.unit, max(room-2-ink.Width(f.what), min(ink.Width(f.unit), leastName)))
+			row.Right(e, ink.S(unit, ink.Faint))
+			room -= ink.Width(unit) + 2
 		}
-		row.Put(3, ink.Cut(f.what, room), pen)
+		row.Put(3, f.cut(room), pen)
 		s.next()
 		wrapped(s, 5, detail, ink.Faint)
 	}
 	diagnostic(s, f.diagnostic)
 }
 
-// wrapped writes text from column x in pen, wrapping within the line.
+// leastName is the fewest cells a unit's name is cut to beside what
+// shares its line: past it, the other gives way.
+const leastName = 16
+
+// wrapped writes text from column x in pen, wrapping within the line, a
+// word longer than the line cut at its end.
 func wrapped(s *sheet, x int, text string, pen ink.Pen) {
 	if text == "" {
 		return
 	}
 	for _, line := range ink.Wrap(text, s.f.end()-x) {
-		s.line().Put(x, line, pen)
+		s.line().Put(x, ink.Cut(line, s.f.end()-x), pen)
 		s.next()
 	}
 }
@@ -237,6 +251,7 @@ func (v *View) deletionRows(s *sheet, sum seam.Summary) {
 		row.Put(1, m.Text, m.Pen)
 		addr, name := ink.Verbatim(d.Change.Address), v.name(d.Unit)
 		if !aligned {
+			name = ink.CutPath(name, max(e-3-2-ink.Width(addr), min(ink.Width(name), leastName)))
 			row.Put(3, cutAddress(addr, e-3-ink.Width(name)-2), ink.Plain)
 			row.Right(e, ink.S(name, ink.Faint))
 			s.next()
@@ -270,29 +285,32 @@ func forcedWhy(c seam.Change) string {
 
 // unitRows are the round's units with changes, sorted by name: each its
 // name in a column two wider than the longest (one, short of room), its
-// counts, and its changes, which go under it below the narrow width. Then
-// how many units are unchanged, and each unit left out, with why.
+// counts, and its changes, which go under it below the narrow width, or
+// where the longest name leaves them too little room beside it. The name
+// column takes no more than the line leaves the counts, a longer name cut
+// from its start. Then how many units are unchanged, and each unit left
+// out, with why.
 func (v *View) unitRows(s *sheet, sum seam.Summary) {
 	s.line().Run(1, ink.S("units", ink.Bold), ink.S("  ", ink.Plain), ink.S(strconv.Itoa(len(sum.Units))+" change", ink.Faint))
 	s.next()
 	us := slices.Clone(sum.Units)
 	slices.SortStableFunc(us, func(a, b seam.UnitChanges) int { return cmp.Compare(v.name(a.Unit), v.name(b.Unit)) })
-	nameW, countW := 0, counts
+	nameW, countW, pad := 0, counts, 2
 	for _, u := range us {
 		nameW = max(nameW, ink.Width(v.name(u.Unit)))
 	}
 	if s.f.short {
-		nameW, countW = nameW+1, counts-1
-	} else {
-		nameW += 2
+		countW, pad = counts-1, 1
 	}
 	e := s.f.end()
+	under := s.f.narrow || 1+nameW+pad+countW+leastChanges > e
+	nameW = min(nameW+pad, max(e-1-countW, leastName))
 	for _, u := range us {
 		row := s.line()
-		row.Put(1, v.name(u.Unit), ink.Plain)
+		row.Put(1, ink.CutPath(v.name(u.Unit), nameW-pad), ink.Plain)
 		row.Run(1+nameW, countSpans(u.Totals())...)
 		x := 1 + nameW + countW
-		if s.f.narrow {
+		if under {
 			s.next()
 			row, x = s.line(), 3
 		}
@@ -306,11 +324,15 @@ func (v *View) unitRows(s *sheet, sum seam.Summary) {
 	for _, x := range sum.Excluded {
 		s.line().Put(1, "◌", ink.Faint)
 		s.groups(3, []group{
-			{ink.S(v.name(x.Unit), ink.Plain), ink.S("  ", ink.Plain), ink.S("excluded", ink.Plain)},
+			{ink.S(ink.CutPath(v.name(x.Unit), e-3-ink.Width("  excluded")), ink.Plain), ink.S("  ", ink.Plain), ink.S("excluded", ink.Plain)},
 			{ink.S(ink.Verbatim(x.Reason), ink.Faint)},
 		}, indent(5))
 	}
 }
+
+// leastChanges is the fewest cells the units list gives a unit's changes
+// beside its name: with less, they go under it.
+const leastChanges = 24
 
 // unitChanges are a unit's changes as items in room cells, or where it
 // changes its outputs alone, that.
@@ -321,9 +343,30 @@ func unitChanges(u seam.UnitChanges, room int, f form) []ink.Span {
 	return items(u.Changes, room, f)
 }
 
-// note settles the agent's note, attached at at: its title and time, then
-// its text behind a faint gutter, wrapped within the right edge.
+// note settles the agent's note, attached at at, where it lands, or holds
+// it for the summary where none has printed yet: approve's view prints
+// every note before the summary it opens at in that summary (9.3.1).
 func (v *View) note(s *sheet, text string, at time.Time) {
+	if v.holdsNotes() {
+		v.notes = append(v.notes, heldNote{text, at})
+		return
+	}
+	v.noteRows(s, text, at)
+}
+
+// holdsNotes reports whether a note attached now waits for the summary:
+// none has printed yet, or the view hasn't come to the one it opens at.
+func (v *View) holdsNotes() bool { return v.summary == nil || v.opt.From > 0 && !v.opened }
+
+// heldNote is a note held for the summary, and when it was attached.
+type heldNote struct {
+	text string
+	at   time.Time
+}
+
+// noteRows are the agent's note, attached at at: its title and time, then
+// its text behind a faint gutter, wrapped within the right edge.
+func (v *View) noteRows(s *sheet, text string, at time.Time) {
 	if !v.blankAbove {
 		s.gap(1)
 	}

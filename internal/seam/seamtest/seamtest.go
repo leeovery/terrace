@@ -35,6 +35,19 @@ func (r Run) ShownAt(e seam.Entry) time.Time {
 	return e.Time
 }
 
+// SignInMissing is the run where its tier names no delete sign-in: each
+// question that needs one says nothing can approve it (5.1.6).
+func (r Run) SignInMissing() Run {
+	out := Run{Entries: slices.Clone(r.Entries), Shown: r.Shown}
+	for i, e := range out.Entries {
+		if w, ok := e.Event.(seam.ApprovalWaiting); ok && w.Needs == seam.NeedClickAndSignin {
+			w.SignInMissing = true
+			out.Entries[i].Event = w
+		}
+	}
+	return out
+}
+
 // After is the run's events recorded after t.
 func (r Run) After(t time.Time) []seam.Entry {
 	for i, e := range r.Entries {

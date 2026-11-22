@@ -402,8 +402,11 @@ func (v *View) Detach(at time.Time, width int) []ink.Row {
 	code := string(v.run.Code)
 	s.groups(1, []group{{ink.S(code+" still running", ink.Faint)}, {ink.S("detached "+Clock(at, v.opt.Zone), ink.Faint)}})
 	what := string(v.run.Verb)
-	if v.phase.kind == seam.PhasePlan {
+	switch {
+	case v.phase.kind == seam.PhasePlan:
 		what = "plan"
+	case v.offer():
+		what = string(config.VerbApply)
 	}
 	writeSteps(s, []step{{"follow the " + what, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
 	v.detaching = false

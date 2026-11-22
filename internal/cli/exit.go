@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
@@ -95,7 +96,12 @@ func endStatus(st record.RunState) int {
 		return statusWaiting
 	case seam.StateFailed:
 		return statusFailed
-	case seam.StateRejected, seam.StateCancelled, seam.StateExpired:
+	case seam.StateExpired:
+		if st.Verb == config.VerbPlan && !st.OfferTaken {
+			return statusOK
+		}
+		return statusNotApplied
+	case seam.StateRejected, seam.StateCancelled:
 		return statusNotApplied
 	case seam.StatePlanning, seam.StatePlanned, seam.StateApplying, seam.StateDestroying, seam.StateCancelling,
 		seam.StateDone:
@@ -194,6 +200,9 @@ func runIn(err error) (record.RunState, bool) {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
+		return e.Run, true
+	}
+	if e, ok := errors.AsType[*record.SignInMissingError](err); ok {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*launch.RunError](err); ok {

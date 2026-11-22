@@ -14,6 +14,10 @@ type Key struct {
 	// At is when the key was read: a view throws away a key read before
 	// the question it would answer was drawn (decision 38).
 	At time.Time
+	// Burst is whether the key came in one read with others, as a paste
+	// the terminal doesn't bracket does: a key no one pressed alone, which
+	// answers nothing (decision 38).
+	Burst bool
 }
 
 // KeyKind is what a key is.
@@ -28,22 +32,39 @@ const (
 )
 
 // The bytes the decoder reads by, and the most it carries over for a
-// sequence: one longer is no answer a terminal gives, and is dropped.
+// sequence: one longer is no answer a terminal gives, and is dropped to
+// its end.
 const (
 	esc             = 0x1b
 	bel             = 0x07
 	longestSequence = 256
 )
 
+// The marks a terminal sets bracketed paste on and off with, and puts
+// around what's pasted (xterm's mode 2004).
+var (
+	pasteOn    = []byte("\x1b[?2004h")
+	pasteOff   = []byte("\x1b[?2004l")
+	pasteStart = []byte("\x1b[200~")
+	pasteEnd   = []byte("\x1b[201~")
+)
+
 // Decoder reads the keys a terminal sends, a read at a time: Ctrl-C, Esc,
 // Enter and characters. An escape sequence, as an arrow sends or an answer
 // to the background query, is dropped whole, carried over to the next read
-// where a read ends inside one, so none of its bytes is taken for a key.
-// A control character inside a sequence ends it, and is read as the key it
-// is; ESC ESC is Esc, then a sequence. A pause in what the terminal sends
-// ends a lone ESC as Esc, and drops a sequence left unfinished.
+// where a read ends inside one, so none of its bytes is taken for a key:
+// past longestSequence, the rest of it is dropped to its end. A control
+// character inside a sequence ends it, and is read as the key it is; ESC
+// ESC is Esc, then a sequence. A pause in what the terminal sends ends a
+// lone ESC as Esc; a sequence left unfinished waits for its end. What a
+// bracketed paste holds is dropped whole: no key is in it.
 type Decoder struct {
 	pending []byte
+	// skipping is the introducer of the sequence being dropped to its end,
+	// past longestSequence: '[' for a CSI, or a string's; zero for none.
+	skipping byte
+	// pasting is whether the bytes read are a bracketed paste's.
+	pasting bool
 	// answered is whether a device-attributes answer (DA1) has been read.
 	answered bool
 }
@@ -54,33 +75,75 @@ func (d *Decoder) Feed(b []byte) []Key {
 	d.pending = nil
 	var keys []Key
 	for len(buf) > 0 {
+		if d.pasting || d.skipping != 0 {
+			buf = d.drop(buf)
+			continue
+		}
 		n, whole := next(buf)
+		if !whole && len(buf) > longestSequence {
+			d.skipping, buf = buf[1], buf[2:]
+			continue
+		}
 		if !whole {
-			if len(buf) <= longestSequence {
-				d.pending = append([]byte(nil), buf...)
-			}
+			d.pending = append([]byte(nil), buf...)
 			break
 		}
-		if k, ok := keyOf(buf[:n]); ok {
+		seq := buf[:n]
+		if k, ok := keyOf(seq); ok {
 			keys = append(keys, k)
 		}
-		if isDA1(buf[:n]) {
-			d.answered = true
-		}
+		d.answered = d.answered || isDA1(seq)
+		d.pasting = bytes.Equal(seq, pasteStart)
 		buf = buf[n:]
 	}
 	return keys
 }
 
-// Idle is the keys a pause in what the terminal sends completes: a lone
-// ESC is Esc, and a sequence left unfinished is dropped.
-func (d *Decoder) Idle() []Key {
-	lone := len(d.pending) == 1 && d.pending[0] == esc
-	d.pending = nil
-	if lone {
-		return []Key{{Kind: KeyEsc}}
+// drop is buf past what a bracketed paste, or a sequence being dropped,
+// still holds: the bytes up to its end, which may come in a later read.
+func (d *Decoder) drop(buf []byte) []byte {
+	if d.pasting {
+		if _, rest, ended := bytes.Cut(buf, pasteEnd); ended {
+			d.pasting = false
+			return rest
+		}
+		keep := min(len(buf), len(pasteEnd)-1)
+		d.pending = append([]byte(nil), buf[len(buf)-keep:]...)
+		return nil
+	}
+	for i, c := range buf {
+		switch {
+		case d.skipping == '[' && c >= 0x40 && c <= 0x7e, d.skipping != '[' && c == bel:
+			d.skipping = 0
+			return buf[i+1:]
+		case d.skipping != '[' && c == esc && i+1 == len(buf):
+			d.pending = []byte{esc}
+			return nil
+		case d.skipping != '[' && c == esc && buf[i+1] == '\\':
+			d.skipping = 0
+			return buf[i+2:]
+		case c < 0x20:
+			d.skipping = 0
+			return buf[i:]
+		}
 	}
 	return nil
+}
+
+// Idle is the keys a pause in what the terminal sends completes: a lone
+// ESC is Esc. Anything else unfinished waits for the rest of it.
+func (d *Decoder) Idle() []Key {
+	if len(d.pending) != 1 || d.pending[0] != esc || d.pasting || d.skipping != 0 {
+		return nil
+	}
+	d.pending = nil
+	return []Key{{Kind: KeyEsc}}
+}
+
+// reset forgets what's carried over from the reads so far: a sequence or
+// a paste left unfinished, its end thrown away.
+func (d *Decoder) reset() {
+	d.pending, d.skipping, d.pasting = nil, 0, false
 }
 
 // Answered reports whether the terminal's answer to DA1 has been read.

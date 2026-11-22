@@ -365,15 +365,14 @@ func TestADeleteWaitsForTheSignInAfterItsClick(t *testing.T) {
 	})
 }
 
-// 5.1.6: where the delete sign-in isn't set up, no sign-in approves the
-// round: it waits until its plan expires.
+// 5.1.6: where the delete sign-in isn't set up, nothing approves the
+// round: its click is refused, and it waits until its plan expires.
 func TestARoundWithNoSignInSetUpIsNeverApproved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, done := waitingWorldOf(t, []resourceChange{destroy("aws_db_instance.main")})
-		w.approve()
-		settle(time.Second)
-		if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
-			t.Fatal(err)
+		_, err := w.run.Approve(t.Context(), w.state().Question, seam.ByYou, seam.ViaTerminal)
+		if _, ok := errors.AsType[*record.SignInMissingError](err); !ok {
+			t.Fatalf("Approve() error = %v, want a *SignInMissingError", err)
 		}
 		close := w.finish(done)
 

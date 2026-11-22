@@ -332,7 +332,7 @@ func TestAnOfferClickedAwaitingTheDeleteSignInIsAnApply(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)})
+				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)}, signInSetUp)
 				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{destroy("aws_db_instance.main")})}, Results: succeeded(database)})
 				done := w.start()
 				settle(time.Second)
@@ -378,7 +378,7 @@ func TestAnOfferClickedThenCancelledAtOnceIsAnApply(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)})
+				w := newWorld(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)}, signInSetUp)
 				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{tt.change})}, Results: succeeded(database)})
 				done := w.start()
 				settle(time.Second)

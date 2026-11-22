@@ -15,14 +15,29 @@ import (
 // mark, what it says, its unit, and the parts of its detail. The flow
 // parts the detail's parts with " · ", the compact summary with "; ".
 type said struct {
-	level  seam.FlagLevel
-	kind   seam.FlagKind
-	mark   ink.Span
-	what   string
-	unit   string
-	detail []string
+	level seam.FlagLevel
+	kind  seam.FlagKind
+	mark  ink.Span
+	what  string
+	// address is the resource what names, as it's written there, empty
+	// where it names none.
+	address string
+	unit    string
+	detail  []string
 	// diagnostic is an error flag's diagnostic from the tools, verbatim.
 	diagnostic []string
+}
+
+// cut is what the flag says in room cells: where it doesn't fit, its
+// resource's address is cut from its start first, as cutAddress keeps a
+// resource's name, and then the rest from its end.
+func (s said) cut(room int) string {
+	over := ink.Width(s.what) - room
+	if over <= 0 || s.address == "" {
+		return ink.Cut(s.what, room)
+	}
+	short := cutAddress(s.address, max(ink.Width(s.address)-over, 1))
+	return ink.Cut(strings.Replace(s.what, s.address, short, 1), room)
 }
 
 // unitLeads reports whether what the flag says names no resource, so the
@@ -75,7 +90,7 @@ func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
 		s.what = "drift: " + addr + " changed outside terrace"
 		s.detail = append(s.detail, "this apply puts it back")
 	case seam.FlagKindMove:
-		s.what = "moves " + ink.Verbatim(f.From) + " to " + ink.Verbatim(moveTarget(f.From, f.Address))
+		s.what, addr = "moves "+ink.Verbatim(f.From)+" to "+ink.Verbatim(moveTarget(f.From, f.Address)), ink.Verbatim(f.From)
 	case seam.FlagKindForget:
 		s.what = "removes " + addr + " from state"
 		s.detail = append(s.detail, forgotten(f.Address))
@@ -91,6 +106,9 @@ func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
 		}
 	case seam.FlagKindError:
 		s.what = "failed to plan"
+	}
+	if f.Count == 0 && strings.Contains(s.what, addr) {
+		s.address = addr
 	}
 	if f.HoldsData {
 		s.detail = append(s.detail, "it holds data")

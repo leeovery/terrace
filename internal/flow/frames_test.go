@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -118,7 +119,34 @@ func (d *drawing) fromLastHeader() string {
 
 // disagreeing are the frames known to disagree with what draws them: each
 // a finding reported, never a frame rewritten.
-var disagreeing = map[string]frametest.Disagreement{}
+var disagreeing = map[string]frametest.Disagreement{
+	"summary-52": noDetails, "summary-73": noDetails, "summary-108": noDetails, "summary-138": noDetails,
+	"summary-108-dayfox": noDetails,
+	"summary-click-52":   noDetails, "summary-click-73": noDetails, "summary-click-108": noDetails,
+	"summary-click-138": noDetails,
+	"destroy-52":        noDetails, "destroy-73": noDetails, "destroy-108": noDetails,
+}
+
+// noDetails holds a question's frame but for its key line's last hint,
+// d details, which the drill-down brings in the next slice: until then,
+// the key does nothing, so it isn't offered.
+var noDetails = frametest.Disagreement{
+	Why: "the question offers d details once the drill-down it opens is built",
+	Held: func(g frametest.Grid) frametest.Grid {
+		const hint = "   d details"
+		for i, text := range g.Text() {
+			if !strings.HasSuffix(text, hint) {
+				continue
+			}
+			row := slices.Clone(g[i])
+			for x := len(text) - len(hint); x < len(text); x++ {
+				row[x] = row[0]
+			}
+			g[i] = row
+		}
+		return g
+	},
+}
 
 // TestRunFramesDrawAsTheirGoldenFrames holds whole runs, driven by fixed
 // events through a view and a live region on a virtual terminal at each

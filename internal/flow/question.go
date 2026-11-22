@@ -62,8 +62,8 @@ func (v *View) questionWords() string {
 }
 
 // questionKeys are the question's keys: the offer's a and q, or the
-// approval's a, r and d. A run that needs the sign-in says so on its a,
-// and one whose sign-in isn't set up has no a at all (5.1.6).
+// approval's a and r. A run that needs the sign-in says so on its a, and
+// one whose sign-in isn't set up has no a at all (5.1.6).
 func (v *View) questionKeys() []key {
 	q := v.question
 	var keys []key
@@ -80,7 +80,7 @@ func (v *View) questionKeys() []key {
 	if v.offer() {
 		return append(keys, key{"q", "done"})
 	}
-	return append(keys, key{"r", "reject"}, key{"d", "details"})
+	return append(keys, key{"r", "reject"})
 }
 
 // AnswerOf is the answer key k gives at the question up, AnswerNone for a
@@ -107,8 +107,9 @@ func (v *View) AnswerOf(r rune) Answer {
 }
 
 // questionBlock lays out the question up: bold, then where the sign-in it
-// needs isn't set up, that and where to see how, then its keys, or the
-// Ctrl-C question in their place.
+// needs isn't set up, that and where to see how; where another run holds
+// the units its offer would apply, that; then its keys, or the Ctrl-C
+// question in their place.
 func (v *View) questionBlock(s *sheet) {
 	for _, line := range ink.Wrap(v.questionWords(), s.f.end()-1) {
 		s.line().Put(1, line, ink.Bold)
@@ -118,11 +119,21 @@ func (v *View) questionBlock(s *sheet) {
 		wrapped(s, 1, "it needs the delete sign-in, which isn't set up, so nothing can approve it", ink.YellowPen)
 		s.line().Put(3, "to see how to set it up:", ink.Faint)
 		s.next()
-		s.line().Put(5, "terrace accounts", ink.CyanPen)
+		s.line().Put(5, accountsCommand, ink.CyanPen)
 		s.next()
+	}
+	if v.heldBy != "" {
+		wrapped(s, 1, string(v.heldBy)+" holds these units: try again once it's done", ink.YellowPen)
 	}
 	v.questionFoot(s)
 }
+
+// accountsCommand is where a person sees how to set the delete sign-in up.
+const accountsCommand = "terrace accounts"
+
+// HeldBy says, under the question up, that run code holds the units its
+// offer would apply, so taking it waits until that run is done (4.2.5).
+func (v *View) HeldBy(code seam.Code) { v.heldBy = code }
 
 func (v *View) questionFoot(s *sheet) {
 	switch {
@@ -191,7 +202,7 @@ func answerWord(a seam.Answer) string {
 // sign-in goes on to wait for it.
 func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	q := v.question
-	v.question = nil
+	v.question, v.heldBy = nil, ""
 	if q == nil {
 		return
 	}
@@ -201,10 +212,10 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	}
 	v.asked = true
 	if q.Needs == seam.NeedClickAndSignin {
-		v.signingIn = true
+		v.signingIn, v.signInRound = true, q.Round
 		return
 	}
-	v.approvedHere(s)
+	v.approvedHere(s, q.Round)
 }
 
 // questionWordsOf is question q as it was put.
@@ -224,18 +235,28 @@ func (v *View) signedIn(s *sheet, user string, at time.Time) {
 	}
 	s.line().Put(1, markApplied.Text, markApplied.Pen)
 	s.groups(3, []group{{ink.S("signed in "+Clock(at, v.opt.Zone), ink.Plain)}, {ink.S(ink.Verbatim(user), ink.Plain)}})
-	v.approvedHere(s)
+	v.approvedHere(s, v.signInRound)
 }
 
-// approvedHere ends approve's view once the run is approved and needs no
-// more of the person: then next, how to follow it.
-func (v *View) approvedHere(s *sheet) {
-	if !v.opt.Approving {
+// approvedHere ends approve's view once the question of the round it
+// opened at is approved and needs no more of the person: then next, how
+// to follow the apply, which a plan's offer taken is too (4.4.11). An
+// earlier round's approval, replayed, ends nothing.
+func (v *View) approvedHere(s *sheet, round int) {
+	if !v.opt.Approving || round != v.opt.From {
 		return
 	}
-	v.finished = true
-	writeSteps(s, []step{{"follow the " + string(v.run.Verb), seam.StepCommand(seam.StepKindWatch, v.run, "")}})
+	v.finished, v.approved = true, true
+	verb := string(v.run.Verb)
+	if v.offer() {
+		verb = string(config.VerbApply)
+	}
+	writeSteps(s, []step{{"follow the " + verb, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
 }
+
+// Approved reports whether approve's view ended on the approval it asked
+// for, the run going on.
+func (v *View) Approved() bool { return v.approved }
 
 // signInBlock is the step after the click on a run that needs the delete
 // sign-in: what the run waits for now, and the key that leaves it.
@@ -269,23 +290,29 @@ func (v *View) waitsFor() string {
 }
 
 // waitsLine is the line saying what the run waits for and until when,
-// or that a plan's offer stands, with when the person detached where they
-// did, faint, wrapping as whole groups; then where to answer it.
+// that a plan's offer stands, or that nothing can approve it, its sign-in
+// not set up, with when the person detached where they did, faint,
+// wrapping as whole groups; then where to answer it, or to see how to set
+// the sign-in up.
 func (v *View) waitsLine(s *sheet, detached *time.Time) {
 	code := string(v.run.Code)
-	waits, lead := code+" waits for "+v.waitsFor(), "to see it in full, and approve it there"
+	watch := seam.StepCommand(seam.StepKindWatch, v.run, "")
+	waits, steps := code+" waits for "+v.waitsFor(), []step{{"to see it in full, and approve it there", watch}}
 	switch {
 	case v.signingIn:
-		lead = "to sign in there"
+		steps = []step{{"to sign in there", watch}}
+	case v.question != nil && v.question.SignInMissing:
+		waits = code + " can't be approved: its delete sign-in isn't set up"
+		steps = []step{{"to see how to set it up", accountsCommand}, {"to see it in full, and reject it there", watch}}
 	case v.offer():
-		waits, lead = code+"'s offer to apply its plan stands", "to see it in full, and apply it there"
+		waits, steps = code+"'s offer to apply its plan stands", []step{{"to see it in full, and apply it there", watch}}
 	}
 	groups := []group{{ink.S(waits, ink.Faint)}, {ink.S("expires "+Clock(v.expiresAt, v.opt.Zone), ink.Faint)}}
 	if detached != nil {
 		groups = append(groups, group{ink.S("detached "+Clock(*detached, v.opt.Zone), ink.Faint)})
 	}
 	s.groups(1, groups)
-	writeSteps(s, []step{{lead, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
+	writeSteps(s, steps)
 }
 
 // detachWaiting is the rows that settle as the person detaches from a run
@@ -323,7 +350,7 @@ func (v *View) cancelled(s *sheet, at time.Time) {
 	switch {
 	case v.question != nil:
 		v.answered(s, v.questionWords(), answer, v.questionAsRows == v.asks)
-		v.question = nil
+		v.question, v.heldBy = nil, ""
 	case v.cancelAsked:
 		v.answered(s, v.detachQuestion(), answer, v.askedAsRows)
 	}

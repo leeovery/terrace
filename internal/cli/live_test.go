@@ -70,6 +70,8 @@ type keys struct {
 
 func (k *keys) C() <-chan terminal.Key { return k.c }
 
+func (*keys) Flush() error { return nil }
+
 func (k *keys) Pause() error { return nil }
 
 func (k *keys) Resume() error { return nil }

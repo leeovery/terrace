@@ -69,6 +69,8 @@ type View struct {
 	// run's header.
 	asked   bool
 	summary *seam.Summary
+	// notes are the agent's notes held for the summary.
+	notes   []heldNote
 	planned map[unit.Path]seam.UnitPlanned
 	// question is the question put and not yet answered, nil where none
 	// is; answer is the last answer, and cancel the cancel that landed.
@@ -83,9 +85,14 @@ type View struct {
 	need      seam.Need
 	expiresAt time.Time
 	// signingIn is whether the run waits for the delete sign-in, its click
-	// given; cancelAsked whether the person cancelled at Ctrl-C's question,
-	// whose answer settles as the cancel lands.
+	// given, and signInRound the round it was given in; cancelAsked whether
+	// the person cancelled at Ctrl-C's question, whose answer settles as
+	// the cancel lands.
 	signingIn, cancelAsked bool
+	signInRound            int
+	// heldBy is the run that holds the units the offer up would apply, as
+	// taking it found, empty for none.
+	heldBy seam.Code
 	// nextRound are the units that wait for the round after the one that
 	// finished last, with why.
 	nextRound []seam.UnitWait
@@ -102,8 +109,9 @@ type View struct {
 	// detaching is the Ctrl-C question up in the key line's place; asked
 	// as rows, that it has settled as rows, where no block could hold it.
 	detaching, askedAsRows bool
-	// finished is whether the run's close has settled.
-	finished bool
+	// finished is whether the run's close has settled, or approve's view
+	// has ended; approved whether that's on the approval it asked for.
+	finished, approved bool
 }
 
 // phase is the part of the run the live block draws: a round's plan or
@@ -116,11 +124,14 @@ type phase struct {
 	// counts from.
 	began time.Time
 	// units are the phase's units, in run order.
-	units    []unit.Path
-	progress *seam.Progress
-	started  map[unit.Path]*runningUnit
-	running  []unit.Path
-	settled  map[unit.Path]bool
+	units []unit.Path
+	// progress is the engine's last word on the phase's progress, and
+	// progressAt when it came.
+	progress   *seam.Progress
+	progressAt time.Time
+	started    map[unit.Path]*runningUnit
+	running    []unit.Path
+	settled    map[unit.Path]bool
 	// noChanges are the units planned, or applied, with no changes, in
 	// the order they settled.
 	noChanges []unit.Path
@@ -193,7 +204,7 @@ func (v *View) take(s *sheet, e seam.Entry) {
 		v.unitSkipped(s, ev)
 	case seam.Progress:
 		if ev.Phase == v.phase.kind && ev.Round == v.phase.round {
-			v.phase.progress = &ev
+			v.phase.progress, v.phase.progressAt = &ev, e.Time
 		}
 	case seam.Summary:
 		v.summary = &ev
@@ -202,7 +213,7 @@ func (v *View) take(s *sheet, e seam.Entry) {
 	case seam.NoteAttached:
 		v.note(s, ev.Text, e.Time)
 	case seam.ApprovalWaiting:
-		v.question, v.need, v.expiresAt = &ev, ev.Needs, ev.ExpiresAt
+		v.question, v.need, v.expiresAt, v.heldBy = &ev, ev.Needs, ev.ExpiresAt, ""
 		v.asks++
 	case seam.Answered:
 		v.answer = &e
@@ -246,7 +257,7 @@ func (v *View) start(s *sheet, ev seam.RunStarted, at time.Time) {
 	s.gap(1)
 	started := []group{
 		{ink.S("started "+Clock(at, v.opt.Zone)+" by "+who(ev.By), ink.Plain)},
-		{ink.S("tier "+string(ev.Tier), ink.Plain)},
+		{ink.S("tier "+ink.Verbatim(string(ev.Tier)), ink.Plain)},
 	}
 	for _, flag := range flagWords(ev.Flags) {
 		started = append(started, group{ink.S(flag, ink.Plain)})
@@ -337,10 +348,18 @@ func (v *View) unitStarted(ev seam.UnitStarted, at time.Time) {
 	v.phase.running = append(v.phase.running, ev.Unit)
 }
 
-// settle takes a unit out of the units running.
+// settle takes a unit out of the units running. A unit settled already
+// in the phase has a later word, which replaces the earlier: it leaves the
+// no-changes and round-2 lines, and its row prints again below, as a
+// correction, since the scrollback can't be erased.
 func (v *View) settle(u unit.Path) {
+	is := func(p unit.Path) bool { return p == u }
+	if v.phase.settled[u] {
+		v.phase.noChanges = slices.DeleteFunc(v.phase.noChanges, is)
+		v.phase.waiting = slices.DeleteFunc(v.phase.waiting, is)
+	}
 	v.phase.settled[u] = true
-	v.phase.running = slices.DeleteFunc(v.phase.running, func(p unit.Path) bool { return p == u })
+	v.phase.running = slices.DeleteFunc(v.phase.running, is)
 }
 
 // unitPlanned settles a unit's plan in round 1: a unit with changes as ●,

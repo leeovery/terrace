@@ -99,6 +99,11 @@ type runJSON struct {
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	// EndedAt is when the run ended. Optional: present once it has.
 	EndedAt time.Time `json:"ended_at,omitzero"`
+	// SignInMissing is whether nothing can approve the run's question, as
+	// it needs the delete sign-in and that isn't set up (5.1.6): it waits
+	// until it's rejected, cancelled or expires. Optional: present, true,
+	// while that question waits.
+	SignInMissing bool `json:"signin_missing,omitzero"`
 	// Held is the click held for the apply profile's login (4.4.7, 4.4.9):
 	// profile, the profile to sign in to, and login, the command that signs
 	// it in as the AWS config says, absent where the config can't say.
@@ -390,6 +395,7 @@ func (sh shapes) run(st record.RunState) runJSON {
 	j.StartedAt, j.State, j.Needs = sh.at(st.StartedAt), st.State, st.Needs
 	j.Round, j.Rounds = st.Round, st.Rounds
 	j.OfferRefused = st.OfferRefused
+	j.SignInMissing = st.SignInMissing && asking(st)
 	if st.Held != nil {
 		j.Held = &heldJSON{Profile: st.Held.Profile, Login: sh.loginOf(st.Held.Profile)}
 	}
@@ -457,7 +463,10 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 		Round: s.Round, PlannedAt: sh.at(s.PlannedAt), ExpiresAt: sh.at(s.ExpiresAt), Needs: s.Needs,
 		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded, NotPlanned: s.NotPlanned,
 		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: sh.notes(st),
-		Compact: flow.Compact(flow.Brief{Run: st.RunStarted, Summary: *s, Target: sh.repo.Target(st.Target), Zone: sh.zone}),
+		Compact: flow.Compact(flow.Brief{
+			Run: st.RunStarted, Summary: *s, Target: sh.repo.Target(st.Target), Zone: sh.zone,
+			Standing: asking(st), SignInMissing: st.SignInMissing,
+		}),
 	}
 	for _, d := range s.Deletions() {
 		j.DestroyedOrReplaced = append(j.DestroyedOrReplaced, deletionJSON{

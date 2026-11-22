@@ -188,13 +188,20 @@ func (v *View) block(f form, t Tick, gave giving, keep int) []ink.Row {
 	return s.done()
 }
 
-// progress is the phase's progress line at t: its count from the engine's
-// progress where it has one, else from what has settled.
+// progress is the phase's progress line at t: its counts from the
+// engine's progress where it has one, which has the final word, else from
+// what has settled; and the engine's estimate of what's left, counted
+// down from when it came, gone once it's run out.
 func (v *View) progress(t Tick) progress {
 	ph := v.phase
 	p := progress{done: len(ph.settled), total: len(ph.units), verb: "planned", elapsed: t.Now.Sub(ph.began)}
-	if ph.progress != nil {
-		p.done, p.total, p.estimate = ph.progress.Done, ph.progress.Total, ph.progress.Estimate
+	running, queued, noChanges := len(ph.running), len(v.queued()), len(ph.noChanges)
+	if pr := ph.progress; pr != nil {
+		p.done, p.total = pr.Done, pr.Total
+		running, queued, noChanges = pr.Running, pr.Queued, pr.NoChanges
+		if left := pr.Estimate - t.Now.Sub(ph.progressAt); pr.Estimate > 0 && left.Round(time.Second) > 0 {
+			p.estimate = left
+		}
 	}
 	working := "planning"
 	if ph.kind == seam.PhaseApply {
@@ -204,9 +211,9 @@ func (v *View) progress(t Tick) progress {
 		n    int
 		word string
 	}{
-		{len(ph.running), working},
-		{len(v.queued()), "queued"},
-		{len(ph.noChanges), "no changes"},
+		{running, working},
+		{queued, "queued"},
+		{noChanges, "no changes"},
 		{len(v.blockWaiting()), "for round 2"},
 	}
 	for _, c := range counts {

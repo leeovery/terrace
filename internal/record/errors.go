@@ -85,6 +85,23 @@ func (e *NotWaitingError) Error() string {
 // Kind is errkind.KindNotWaiting.
 func (e *NotWaitingError) Kind() errkind.Kind { return errkind.KindNotWaiting }
 
+// SignInMissingError refuses an approval of a question that needs the
+// delete sign-in where none is set up: the tier names none, or the AWS
+// config has no such profile, so nothing can approve the run, which waits
+// until it's rejected, cancelled or expires (5.1.6). Run is the run as it
+// stands.
+type SignInMissingError struct {
+	Run RunState
+}
+
+func (e *SignInMissingError) Error() string {
+	return fmt.Sprintf("run %s needs the delete sign-in, which isn't set up", e.Run.Code)
+}
+
+// Kind is errkind.KindConfig: setting the sign-in up is what lets the run
+// be approved.
+func (e *SignInMissingError) Kind() errkind.Kind { return errkind.KindConfig }
+
 // RefusedError refuses an event a run's state doesn't take, or one only the
 // method that checks it records: Start, the answers, and SignIn. Run is the
 // run as it stands.

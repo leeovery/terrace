@@ -21,17 +21,23 @@ type answered struct {
 	a flow.Answer
 }
 
-// answers keeps the answers a follower lands.
+// answers keeps the answers a follower lands, and is what reply says each
+// recorded; with no reply, none records anything, and the run's own events
+// say what did.
 type answers struct {
-	mu  sync.Mutex
-	got []answered
+	mu    sync.Mutex
+	got   []answered
+	reply func(seam.Question, flow.Answer) (*seam.Entry, error)
 }
 
-func (a *answers) land(_ context.Context, q seam.Question, ans flow.Answer) error {
+func (a *answers) land(_ context.Context, q seam.Question, ans flow.Answer) (*seam.Entry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.got = append(a.got, answered{q, ans})
-	return nil
+	if a.reply == nil {
+		return nil, nil
+	}
+	return a.reply(q, ans)
 }
 
 func (a *answers) all() []answered {
@@ -79,7 +85,7 @@ func TestOneKeypressAnswersTheQuestion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fw, got, ended, cancel := asked(t, seamtest.K7F2(), at)
-				if !fw.out.shows("Apply k7f2 to acme-prod/production?") || !fw.out.shows("a approve, then sign in   r reject   d details") {
+				if !fw.out.shows("Apply k7f2 to acme-prod/production?") || !fw.out.shows("a approve, then sign in   r reject") {
 					t.Fatalf("the block reads %q, want the question and its keys", fw.out.block)
 				}
 				for _, k := range tt.keys {
@@ -212,16 +218,9 @@ func TestQLeavesAPlansOfferStanding(t *testing.T) {
 func TestAQuestionWhoseSignInIsntSetUpCantBeApproved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := seamtest.R6D9Asking
-		run := seamtest.R6D9()
-		for i, e := range run.Entries {
-			if w, ok := e.Event.(seam.ApprovalWaiting); ok {
-				w.SignInMissing = true
-				run.Entries[i].Event = w
-			}
-		}
-		fw, got, ended, cancel := asked(t, run, at)
+		fw, got, ended, cancel := asked(t, seamtest.R6D9().SignInMissing(), at)
 		defer cancel()
-		if fw.out.shows("a approve") || !fw.out.shows("isn't set up") || !fw.out.shows("terrace accounts") || !fw.out.shows("r reject   d details") {
+		if fw.out.shows("a approve") || !fw.out.shows("isn't set up") || !fw.out.shows("terrace accounts") || !fw.out.shows("r reject") {
 			t.Errorf("the block reads %q, want the sign-in not set up, how to see how, and no approve key", fw.out.block)
 		}
 		fw.keys <- typed('a', at, time.Second)
