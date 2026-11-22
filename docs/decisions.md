@@ -1252,3 +1252,41 @@ The spike (`spikes/setup2/`) ran real Claude Code sessions.
 **Considered.**
 - Widening the name column by two cells everywhere, so no running name is ever cut. It would have moved the gutter in every view, and meant regenerating the frames and redrawing them in Paper.
 - Keeping the signed-off cut as it was.
+
+
+---
+
+## 65. Units settle as OpenTofu says they're done, and Terragrunt's report has the last word
+
+**Date:** 2026-11-22 · **Status:** Claude's calls, under Lee's handover of the build.
+
+**Context.** The engine wrote each unit's result at its round's end, from Terragrunt's report. So the live view settled nothing until a round was over, and its "about 25s left" was never filled.
+
+**Decision.**
+1. **What settles a unit live** is OpenTofu's own last line, read from the info-level log terrace already reads:
+   - `Apply complete!` settles an apply, and `Destroy complete!` a destroy;
+   - `No changes.` settles a plan, but only where the unit can't wait for a later round (4.3.5–4.3.8): it read no mock outputs, and every dependency in the call has settled with no changes.
+
+   A unit starts at its first line of the run's own command, not at Terragrunt's `init` of a dependency it reads.
+2. **What settles at the round's end:**
+   - **A plan with changes.** Its changes come from the plan JSON, which Terragrunt writes after OpenTofu's last line. The only exact earlier signal is Terragrunt's debug log, which writes dependency outputs, sensitive ones included, in clear.
+   - **A failure,** since errors can be retried.
+3. **The report has the last word:**
+   - **An agreeing report:** nothing new is written, and the close keeps Terragrunt's durations.
+   - **A disagreeing word** (failed, skipped or excluded) replaces the live one. The seam says that a unit's later word in a round replaces its earlier one.
+   - **No word of its own** (not run, unknown, cancelled): the live word stands, since OpenTofu applied.
+   - **An error the estate's config ignores, after a live apply:** the live word stands too.
+4. **The estimate** is the round's own pace: time since the round began, over units settled, times units left. It's shown only once a unit has settled. The flow rounds it and counts it down between entries.
+
+**Why.** It's OpenTofu's and Terragrunt's own words, read as they come, so terrace derives nothing a tool already says. The report stays the authority it was.
+
+**Accepted.** A dead run's close, rebuilt from the events file, can differ from the live close in three rare cases:
+- a free apply that only imports or forgets;
+- a destroy that finds nothing left to destroy;
+- a unit applied live, then found stale, in a round that failed.
+
+**Considered.**
+- **Terragrunt's debug log,** ruled out for writing sensitive outputs in clear.
+- **Watching for Terragrunt's plan JSON files to appear,** to settle plans with changes live.
+- **Asking Terragrunt upstream** for an info-level per-unit finish line.
+- **Basing the estimate on earlier runs' durations,** which would need a history model of terrace's own.

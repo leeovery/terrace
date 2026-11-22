@@ -2,6 +2,7 @@ package record_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,6 +123,27 @@ func TestADeadRunsCloseCarriesWhatItsEventsHold(t *testing.T) {
 			},
 		},
 		{
+			name: "an apply that settled as it finished, which the report failed",
+			ev:   allowed(apply(vpc)),
+			after: []seam.Event{
+				seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: vpc, Round: 1, Changes: changes(1)},
+				seam.UnitFailed{Unit: vpc, Phase: seam.PhaseApply, Round: 1, Applied: 1, Planned: 1, Failure: failure},
+			},
+			want: record.Settled{
+				Results: []seam.Result{{Unit: vpc, Outcome: seam.OutcomeFailed, Round: 1, Applied: 1, Planned: 1, Failure: failure}},
+			},
+		},
+		{
+			name:  "an apply with no plan phase that changed nothing",
+			ev:    allowed(apply(vpc, database)),
+			after: []seam.Event{seam.ApplyStarted{Round: 1}, seam.UnitApplied{Unit: vpc, Round: 1}, seam.UnitApplied{Unit: database, Round: 1, Changes: changes(2)}},
+			want: record.Settled{
+				Results:   []seam.Result{{Unit: database, Outcome: seam.OutcomeApplied, Round: 1, Applied: 2, Planned: 2}},
+				Totals:    seam.Totals{Add: 2},
+				Unchanged: []unit.Path{vpc},
+			},
+		},
+		{
 			name:   "planning",
 			ev:     apply(vpc, database),
 			before: []seam.Event{plannedEvent(vpc, 1, 2)},
@@ -185,8 +207,8 @@ func TestATallySettlesEachUnitOnce(t *testing.T) {
 		} {
 			tally.Take(ev)
 		}
-		tally.Unchanged(cache)
-		tally.Unchanged(vpc)
+		tally.Unchanged(cache, 1)
+		tally.Unchanged(vpc, 1)
 		tally.Refuse(database, mismatch)
 		tally.Add(seam.Result{Unit: api, Outcome: seam.OutcomeCancelled, Round: 1})
 		return tally
@@ -231,5 +253,113 @@ func TestATallyJudgesAUnitByItsLatestPlan(t *testing.T) {
 	want := []seam.Result{{Unit: api, Outcome: seam.OutcomeNotReached, Round: 2, Unreached: seam.StateFailed}}
 	if !reflect.DeepEqual(got.Results, want) || !reflect.DeepEqual(got.Unchanged, []unit.Path{database}) {
 		t.Errorf("Settle() = %+v, unchanged %v; want %+v, unchanged [%s]", got.Results, got.Unchanged, want, database)
+	}
+}
+
+// 3.4.26: a tally keeps each unit's latest word in a round, as Terragrunt's
+// report outranks what settled as the unit finished: a later event, an
+// exclusion, a result no event says, OpenTofu's counts, or a stale plan or
+// the round's finish sending it on, each in place of what it held, what an
+// earlier apply added to the round's totals taken back. An apply of no
+// changes is unchanged where the tally read no plan of its unit in its
+// round, as with no plan phase, and applied beside its plan.
+func TestATallyKeepsEachUnitsLatestWordInARound(t *testing.T) {
+	applied := seam.UnitApplied{Unit: database, Round: 1, Changes: changes(1)}
+	nothing := seam.UnitApplied{Unit: database, Round: 1}
+	failure := seam.Failure{Diagnostic: []string{`Error running hook "notify": exit status 1`}}
+	tests := []struct {
+		name          string
+		events        []seam.Event
+		then          func(*record.Tally)
+		wantResults   []seam.Result
+		wantUnchanged []unit.Path
+		wantTotals    seam.Totals
+	}{
+		{
+			name:        "a failure after an apply",
+			events:      []seam.Event{applied, seam.UnitFailed{Unit: database, Phase: seam.PhaseApply, Round: 1, Applied: 1, Planned: 1, Failure: failure}},
+			wantResults: []seam.Result{{Unit: database, Outcome: seam.OutcomeFailed, Round: 1, Applied: 1, Planned: 1, Failure: failure}},
+		},
+		{
+			name:        "an apply of other changes after an apply",
+			events:      []seam.Event{applied, seam.UnitApplied{Unit: database, Round: 1, Changes: changes(2)}},
+			wantResults: []seam.Result{{Unit: database, Outcome: seam.OutcomeApplied, Round: 1, Applied: 2, Planned: 2}},
+			wantTotals:  seam.Totals{Add: 2},
+		},
+		{
+			name:   "a result no event says after an apply",
+			events: []seam.Event{applied},
+			then: func(t *record.Tally) {
+				t.Add(seam.Result{Unit: database, Outcome: seam.OutcomeUnknown, Round: 1, Applied: 1, Planned: 1})
+			},
+			wantResults: []seam.Result{{Unit: database, Outcome: seam.OutcomeUnknown, Round: 1, Applied: 1, Planned: 1}},
+		},
+		{
+			name:   "a round's finish sending it on after an apply",
+			events: []seam.Event{applied, seam.RoundFinished{Round: 1, Waiting: []seam.UnitWait{{Unit: database, Reason: seam.WaitReasonStale}}}},
+		},
+		{
+			name:   "an exclusion after an apply",
+			events: []seam.Event{applied, seam.UnitExcluded{Unit: database, Reason: "exclude block"}},
+		},
+		{
+			name:   "a stale plan sending it on after an apply",
+			events: []seam.Event{applied},
+			then: func(t *record.Tally) {
+				t.Forget(database, 1)
+				t.Wait(database, 2)
+			},
+		},
+		{
+			name:          "an apply of no changes, with no plan in its round",
+			events:        []seam.Event{nothing},
+			wantUnchanged: []unit.Path{database},
+		},
+		{
+			name:        "an apply of no changes, beside its plan",
+			events:      []seam.Event{plannedEvent(database, 1, 1), nothing},
+			wantResults: []seam.Result{{Unit: database, Outcome: seam.OutcomeApplied, Round: 1}},
+		},
+		{
+			name:        "OpenTofu's counts of an import after an apply of no changes",
+			events:      []seam.Event{nothing},
+			then:        func(t *record.Tally) { t.Applied(nothing) },
+			wantResults: []seam.Result{{Unit: database, Outcome: seam.OutcomeApplied, Round: 1}},
+		},
+		{
+			name:          "OpenTofu's counts of nothing after an apply beside its plan",
+			events:        []seam.Event{plannedEvent(database, 1, 1), nothing},
+			then:          func(t *record.Tally) { t.Unchanged(database, 1) },
+			wantUnchanged: []unit.Path{database},
+		},
+		{
+			name:   "an exclusion after a plan of no changes",
+			events: []seam.Event{seam.UnitPlanned{Unit: database, Round: 1}, seam.UnitExcluded{Unit: database, Reason: "error ignored"}},
+		},
+		{
+			name:        "an apply beside its plan",
+			events:      []seam.Event{plannedEvent(database, 1, 1), applied},
+			wantResults: []seam.Result{{Unit: database, Outcome: seam.OutcomeApplied, Round: 1, Applied: 1, Planned: 1}},
+			wantTotals:  seam.Totals{Add: 1},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tally := record.NewTally()
+			for _, ev := range tt.events {
+				tally.Take(ev)
+			}
+			if tt.then != nil {
+				tt.then(tally)
+			}
+
+			got := tally.Settle([]unit.Path{database}, 1, seam.StateDone)
+
+			sameResults := slices.EqualFunc(got.Results, tt.wantResults, func(a, b seam.Result) bool { return reflect.DeepEqual(a, b) })
+			if !sameResults || !slices.Equal(got.Unchanged, tt.wantUnchanged) || got.Totals != tt.wantTotals {
+				t.Errorf("Settle() = %+v, unchanged %v, totals %+v; want %+v, unchanged %v, totals %+v",
+					got.Results, got.Unchanged, got.Totals, tt.wantResults, tt.wantUnchanged, tt.wantTotals)
+			}
+		})
 	}
 }
