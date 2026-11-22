@@ -162,7 +162,7 @@ Below 70 columns, the output line goes under the name, the gutter at column 3 an
 **Times.**
 - Durations read `4.1s` under a minute, to a tenth, and `1m 22s` from a minute, the seconds in two digits (`1m 05s`). A running unit's time counts the same way.
 - Countdowns read `expires in 52m`, `code expires in 9m 40s`, `6h 49m left`.
-- Ages read in minutes under an hour, hours under a day, days under two weeks, then weeks: `40m ago`, `2h ago`, `3d ago`, `12d ago`, `5w ago`. A unit never applied reads `never`.
+- Ages read in minutes under an hour, hours under a day, days under two weeks, then weeks: `40m ago`, `2h ago`, `3d ago`, `12d ago`, `5w ago`. A week to the day reads `1w ago`, as the frames draw it. A unit never applied reads `never`.
 - Clock times are the local 24-hour clock: `14:02`.
 - The estimate is the engine's: `about 25s left`.
 
