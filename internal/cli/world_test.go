@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
@@ -53,6 +56,23 @@ type world struct {
 	lists     *fakeLists
 	terminals cli.Terminals
 	cwd       string
+	// root is the repo's root as the commands find it, the world's own
+	// root unless a test gives it a folder on disk.
+	root string
+	// claude are the person's and the machine's settings files, in a
+	// folder of the test's own.
+	claude claudecode.Machine
+	// gitTop is the top of the git work tree the repo is in, empty for
+	// none; and mainTop its main checkout, gitTop itself where empty.
+	gitTop, mainTop string
+	// unconfigured is whether the root holds no terrace.hcl.
+	unconfigured bool
+	// git answers which files differ between commits.
+	git *fakeGit
+	// stdin is what the commands read from stdin, and in, where set, what
+	// they read in its place.
+	stdin string
+	in    io.Reader
 	// cloud holds the AWS config's profiles.
 	cloud *cloudtest.Fake
 	// terminated is Deps.Terminated; nil, none.
@@ -76,7 +96,11 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, cloud: cloudtest.New()}
+	machine := t.TempDir()
+	w := &world{
+		t: t, clock: clk, store: s, process: &process{}, lists: &fakeLists{}, cwd: root, root: root, cloud: cloudtest.New(), git: &fakeGit{},
+		claude: claudecode.Machine{User: filepath.Join(machine, "settings.json"), Managed: filepath.Join(machine, "managed-settings.json")},
+	}
 	w.launcher = &launcher{w: w}
 	return w
 }
@@ -90,7 +114,73 @@ func (w *world) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 
 // Locate is the world's repo, from cwd.
 func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
-	return runs.Repo{Root: root, Cwd: cwd}, nil
+	main := w.mainTop
+	if main == "" {
+		main = w.gitTop
+	}
+	return runs.Repo{Root: w.root, Cwd: cwd, GitTop: w.gitTop, MainWorktree: main, Configured: !w.unconfigured}, nil
+}
+
+// fakeGit answers the hook's questions from what it's given: the files
+// each names, by its question, as "diff HEAD..main"; the names that are
+// commits; the paths git tracks; and the branches a pull onto rebases. It
+// fails every question where err is set, and keeps each it's asked, with
+// the folder it's asked in.
+type fakeGit struct {
+	named   map[string][]string
+	commits map[string]bool
+	tracked map[string]bool
+	rebases map[string]bool
+	err     error
+	asked   []string
+}
+
+func (g *fakeGit) answer(dir, question string) ([]string, error) {
+	g.asked = append(g.asked, dir+": "+question)
+	return g.named[question], g.err
+}
+
+func (g *fakeGit) Differs(_ context.Context, dir, rng string, _ []string) ([]string, error) {
+	return g.answer(dir, "diff "+rng)
+}
+
+func (g *fakeGit) Changed(_ context.Context, dir, rev string, _ []string) ([]string, error) {
+	return g.answer(dir, "changed "+rev)
+}
+
+func (g *fakeGit) Unstaged(_ context.Context, dir string, _ []string) ([]string, error) {
+	return g.answer(dir, "unstaged")
+}
+
+func (g *fakeGit) Rebases(_ context.Context, dir, rev string) (bool, error) {
+	_, err := g.answer(dir, "rebases "+rev)
+	return g.rebases[rev], err
+}
+
+func (g *fakeGit) Untracked(_ context.Context, dir string, _ []string) ([]string, error) {
+	return g.answer(dir, "untracked")
+}
+
+func (g *fakeGit) Others(_ context.Context, dir string, _ []string) ([]string, error) {
+	return g.answer(dir, "others")
+}
+
+func (g *fakeGit) Tree(_ context.Context, dir, rev string, _ []string) ([]string, error) {
+	return g.answer(dir, "tree "+rev)
+}
+
+func (g *fakeGit) IsCommit(_ context.Context, dir, rev string) (bool, error) {
+	_, err := g.answer(dir, "commit "+rev)
+	return g.commits[rev], err
+}
+
+func (g *fakeGit) Tracks(_ context.Context, dir, spec string) (bool, error) {
+	_, err := g.answer(dir, "tracks "+spec)
+	return g.tracked[spec], err
+}
+
+func (g *fakeGit) Applies(_ context.Context, dir, patch string) ([]string, error) {
+	return g.answer(dir, "applies "+patch)
 }
 
 func (w *world) deps() cli.Deps {
@@ -101,6 +191,8 @@ func (w *world) deps() cli.Deps {
 		Process:    w.process,
 		Lists:      w.lists,
 		Getwd:      func() (string, error) { return w.cwd, nil },
+		Claude:     w.claude,
+		Git:        w.git,
 		Now:        func() time.Time { return w.clock.Now().In(zone) },
 		Terminals:  w.terminals,
 		Profiles:   w.cloud,
@@ -115,6 +207,11 @@ func (w *world) terrace(args ...string) (code int, stdout, stderr string) {
 	w.t.Helper()
 	var out, errOut bytes.Buffer
 	root := cli.NewRootCommand(w.deps())
+	var in io.Reader = strings.NewReader(w.stdin)
+	if w.in != nil {
+		in = w.in
+	}
+	root.SetIn(in)
 	root.SetOut(&out)
 	root.SetErr(&errOut)
 	code = cli.Execute(w.t.Context(), root, args, cli.Shower{Stderr: &errOut, Zone: zone, Profiles: w.cloud})
@@ -226,8 +323,16 @@ func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState,
 		}
 		return st, l.failed(st)
 	}
+	target := in.Target
+	if filepath.IsAbs(target) {
+		rel, err := filepath.Rel(l.w.root, target)
+		if err != nil {
+			l.w.t.Fatal(err)
+		}
+		target = rel
+	}
 	ev := started(in.Verb)
-	ev.Target, ev.Flags, ev.By = path(in.Target), in.Flags, in.By
+	ev.Target, ev.Flags, ev.By = path(target), in.Flags, in.By
 	run := l.w.startIn(ctx, ev)
 	l.w.appendIn(ctx, run, l.then...)
 	return run.State(ctx)

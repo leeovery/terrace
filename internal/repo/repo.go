@@ -25,8 +25,9 @@ type Repo struct {
 	// Root is the folder units are named from.
 	Root string
 	// GitTop is the top of the git work tree holding Root, empty where Root
-	// isn't in one.
-	GitTop string
+	// isn't in one, and Main the root of its repo's main worktree, which
+	// every linked worktree shares.
+	GitTop, Main string
 	// Config is the path of Root's ConfigFile, empty where Root has none and
 	// the repo takes the zero config.
 	Config string
@@ -35,6 +36,7 @@ type Repo struct {
 // Git is what finding a repo asks of git.
 type Git interface {
 	TopLevel(ctx context.Context, dir string) (string, error)
+	Tops(ctx context.Context, dir string) (top, common string, err error)
 	CommonDir(ctx context.Context, dir string) (string, error)
 	Remotes(ctx context.Context, dir string) ([]git.Remote, error)
 }
@@ -108,14 +110,16 @@ func (f Finder) Find(ctx context.Context, dir string) (Repo, error) {
 	if err != nil {
 		return Repo{}, fmt.Errorf("find the repo: %w", err)
 	}
-	top, err := f.gitTop(ctx, dir)
+	top, main, err := f.gitTop(ctx, dir)
 	if err != nil {
 		return Repo{}, err
 	}
 	if top == "" {
 		return f.findOutsideGit(dir)
 	}
-	return findInGit(dir, top)
+	r, err := findInGit(dir, top)
+	r.Main = main
+	return r, err
 }
 
 // findInGit finds the repo holding dir, in the work tree whose top is top.
@@ -164,21 +168,23 @@ func (f Finder) findOutsideGit(dir string) (Repo, error) {
 	return Repo{Root: configs[0], Config: filepath.Join(configs[0], ConfigFile)}, nil
 }
 
-// gitTop is the physical top of the git work tree holding dir, empty where
-// git says there's none.
-func (f Finder) gitTop(ctx context.Context, dir string) (string, error) {
-	top, err := f.Git.TopLevel(ctx, dir)
+// gitTop is the physical top of the git work tree holding dir, and the
+// root of its repo's main worktree, empty where git says there's none.
+func (f Finder) gitTop(ctx context.Context, dir string) (top, main string, err error) {
+	top, common, err := f.Git.Tops(ctx, dir)
 	if errors.Is(err, git.ErrNotRepository) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("find the repo: %w", err)
+		return "", "", fmt.Errorf("find the repo: %w", err)
 	}
-	top, err = realpath(top)
-	if err != nil {
-		return "", fmt.Errorf("find the repo: %w", err)
+	if top, err = realpath(top); err != nil {
+		return "", "", fmt.Errorf("find the repo: %w", err)
 	}
-	return top, nil
+	if main, err = mainOf(common); err != nil {
+		return "", "", fmt.Errorf("find the repo: %w", err)
+	}
+	return top, main, nil
 }
 
 // above is the folder at or above from that is stop, matched by identity

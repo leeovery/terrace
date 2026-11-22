@@ -256,37 +256,6 @@ func TestNoteRefusesNoText(t *testing.T) {
 	}
 }
 
-// 13.2.4: with no terminal, approve is the agent's, which this terrace
-// doesn't have yet: it refuses as a later terrace's, approves nothing, and
-// exits 3, whether or not stdout or stdin alone is a terminal.
-func TestApproveWithNoTerminalApprovesNothing(t *testing.T) {
-	tests := []struct {
-		name      string
-		terminals cli.Terminals
-	}{
-		{"with no terminal", cli.Terminals{}},
-		{"with stdout alone a terminal", cli.Terminals{Stdout: true}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			w := newWorld(t)
-			w.terminals = tt.terminals
-			w.screen = &screen{cols: 108, rows: 40}
-			run := w.waiting(seam.NeedClick)
-
-			code, _, stderr := w.terrace("approve", "k7f2")
-
-			const want = "terrace: approve with no terminal isn't built yet: nothing is approved; run it in a terminal to answer the run's question there\n"
-			if code != 3 || stderr != want {
-				t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
-			}
-			if st, err := run.State(t.Context()); err != nil || st.State != seam.StateWaiting {
-				t.Errorf("the run after approve = %s, %v, want still waiting", st.State, err)
-			}
-		})
-	}
-}
-
 // refusalKind is the kind of the error document stdout holds.
 func refusalKind(t *testing.T, stdout string) errkind.Kind {
 	t.Helper()

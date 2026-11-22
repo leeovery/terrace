@@ -37,6 +37,20 @@ func TestTopLevelReadsGitsAnswer(t *testing.T) {
 	}
 }
 
+// Tops reads the work tree's top and its common git folder from the one
+// call.
+func TestTopsReadsTheTopAndTheCommonFolder(t *testing.T) {
+	fake := runnertest.New()
+	fake.Seed("/srv/feature/acme-prod", "git rev-parse --path-format=absolute --show-toplevel --git-common-dir",
+		runner.Result{Stdout: []byte("/srv/feature\n/srv/infra/.git\n")}, nil)
+
+	top, common, err := git.Client{Runner: fake}.Tops(t.Context(), "/srv/feature/acme-prod")
+
+	if err != nil || top != "/srv/feature" || common != "/srv/infra/.git" {
+		t.Errorf("Tops(/srv/feature/acme-prod) = %q, %q, %v, want /srv/feature and /srv/infra/.git", top, common, err)
+	}
+}
+
 // git's environment is built whole: nothing inherited can point it at
 // another repo or change the language its stderr is read in.
 func TestEveryCallPinsGitsWholeEnvironment(t *testing.T) {

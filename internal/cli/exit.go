@@ -77,14 +77,12 @@ func statusOf(ctx context.Context, err error) int {
 	return statusFailed
 }
 
-// refusedBeforeStart reports whether err refuses a run before it starts, a
-// list before it reads anything, as a start's checks do, or approve, which
-// doesn't start one.
+// refusedBeforeStart reports whether err refuses a run before it starts, or
+// a list before it reads anything, as a start's checks do.
 func refusedBeforeStart(err error) bool {
 	_, start := errors.AsType[*startError](err)
 	_, list := errors.AsType[*lists.RefusedError](err)
-	_, approve := errors.AsType[notBuiltError](err)
-	return start || list || approve
+	return start || list
 }
 
 // endStatus is the exit status of a command that returns a run at st, as
@@ -153,18 +151,6 @@ type stepsError struct {
 func (e *stepsError) Error() string { return e.err.Error() }
 func (e *stepsError) Unwrap() error { return e.err }
 
-// notBuiltError refuses approve with no terminal, the agent's, which this
-// terrace doesn't have yet: it comes in M3 (13.2.4). It's a version
-// refusal, as a later terrace approves.
-type notBuiltError struct{}
-
-func (notBuiltError) Error() string {
-	return "approve with no terminal isn't built yet: nothing is approved; run it in a terminal to answer the run's question there"
-}
-
-// Kind is errkind.KindVersion.
-func (notBuiltError) Kind() errkind.Kind { return errkind.KindVersion }
-
 // repoError is an error of a command run in a repo, whose words, the
 // targets of next steps among them, are written from the folder it ran in
 // (2.1.3).
@@ -232,14 +218,24 @@ func ShowError(w io.Writer, profiles Profiles) Shower {
 func (s Shower) Text(err error) {
 	// A failed write to stderr has nowhere left to go.
 	_, _ = fmt.Fprintf(s.Stderr, "terrace: %s\n", message(err, s.Zone))
-	steps := next(err, repoOf(err))
+	_ = writeNext(s.Stderr, next(err, repoOf(err)))
+}
+
+// writeNext writes steps to w as plain text's next, nothing where there
+// are none.
+func writeNext(w io.Writer, steps []stepJSON) error {
 	if len(steps) == 0 {
-		return
+		return nil
 	}
-	_, _ = fmt.Fprint(s.Stderr, "\nnext\n")
+	if _, err := fmt.Fprint(w, "\nnext\n"); err != nil {
+		return err
+	}
 	for _, st := range steps {
-		_, _ = fmt.Fprintf(s.Stderr, "  %s\n    %s\n", st.Lead, st.Command)
+		if _, err := fmt.Fprintf(w, "  %s\n    %s\n", st.Lead, st.Command); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // JSON shows err as its error document on w (3.4.1). Where the run in it

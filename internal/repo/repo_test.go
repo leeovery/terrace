@@ -41,6 +41,18 @@ func (f *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 	return top, nil
 }
 
+// Tops gives the common git folder workTree seeded, or the top itself
+// where it seeded none.
+func (f *fakeGit) Tops(ctx context.Context, dir string) (top, common string, err error) {
+	if top, err = f.TopLevel(ctx, dir); err != nil {
+		return "", "", err
+	}
+	if common = f.common[top]; common == "" {
+		common = top
+	}
+	return top, common, nil
+}
+
 func (f *fakeGit) CommonDir(_ context.Context, dir string) (string, error) {
 	return f.common[dir], nil
 }
@@ -110,7 +122,7 @@ func TestFindTakesTheFolderHoldingTheConfigFile(t *testing.T) {
 
 	got := find(t, repo.Finder{Git: g, Stop: top}, cwd)
 
-	if want := (repo.Repo{Root: root, GitTop: top, Config: filepath.Join(root, repo.ConfigFile)}); got != want {
+	if want := (repo.Repo{Root: root, GitTop: top, Main: top, Config: filepath.Join(root, repo.ConfigFile)}); got != want {
 		t.Errorf("Find(%s) = %+v, want %+v", cwd, got, want)
 	}
 }
@@ -138,13 +150,13 @@ func TestFindTakesTheGitTopWithoutAConfigFile(t *testing.T) {
 
 	got := find(t, repo.Finder{Git: g, Stop: top}, cwd)
 
-	if want := (repo.Repo{Root: top, GitTop: top}); got != want {
+	if want := (repo.Repo{Root: top, GitTop: top, Main: top}); got != want {
 		t.Errorf("Find(%s) = %+v, want %+v", cwd, got, want)
 	}
 }
 
 // D1: a worktree nested in another checkout never reads the checkout's
-// config.
+// config, though the checkout is its main worktree.
 func TestFindReadsNoConfigFileAboveTheGitTop(t *testing.T) {
 	checkout := gittest.TempDir(t)
 	touch(t, filepath.Join(checkout, repo.ConfigFile))
@@ -157,8 +169,8 @@ func TestFindReadsNoConfigFileAboveTheGitTop(t *testing.T) {
 
 	got := find(t, repo.Finder{Git: g, Stop: checkout}, cwd)
 
-	if want := (repo.Repo{Root: worktree, GitTop: worktree}); got != want {
-		t.Errorf("Find(%s) = %+v, want the worktree's own top %+v", cwd, got, want)
+	if want := (repo.Repo{Root: worktree, GitTop: worktree, Main: checkout}); got != want {
+		t.Errorf("Find(%s) = %+v, want the worktree's own top, its main checkout the checkout's, %+v", cwd, got, want)
 	}
 }
 
@@ -328,7 +340,7 @@ func TestFindSpellsPathsAsTheDiskDoes(t *testing.T) {
 
 	r := find(t, repo.Finder{Git: g, Stop: base}, typed)
 
-	if want := (repo.Repo{Root: top, GitTop: top}); r != want {
+	if want := (repo.Repo{Root: top, GitTop: top, Main: top}); r != want {
 		t.Errorf("Find(%s) = %+v, want %+v", typed, r, want)
 	}
 	target, err := (repo.Finder{Git: g}).Target(t.Context(), r, repo.TargetInput{Cwd: typed, Target: "."})
@@ -355,7 +367,7 @@ func TestFindStopsAtTheGitTopSpelledInAnotherNormalForm(t *testing.T) {
 
 	got := find(t, repo.Finder{Git: g, Stop: base}, filepath.Join(base, composed, "acme-prod"))
 
-	if want := (repo.Repo{Root: top, GitTop: top}); got != want {
+	if want := (repo.Repo{Root: top, GitTop: top, Main: top}); got != want {
 		t.Errorf("Find = %+v, want the top as the disk lists it, %+v", got, want)
 	}
 }
@@ -403,7 +415,7 @@ func TestFindSpellsAFirmlinkedFolderPlainly(t *testing.T) {
 
 			got := find(t, repo.Finder{Git: g, Stop: top}, tt.cwd)
 
-			if want := (repo.Repo{Root: top, GitTop: top}); got != want {
+			if want := (repo.Repo{Root: top, GitTop: top, Main: top}); got != want {
 				t.Errorf("Find(%s) with git's top %s = %+v, want %+v", tt.cwd, tt.gitTop, got, want)
 			}
 		})

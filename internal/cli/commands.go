@@ -65,7 +65,7 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, st, err := c.launch(cmd.Context(), start.Input{Verb: verb, Target: args[0], Flags: flags})
+			r, st, err := c.launch(cmd.Context(), start.Input{Verb: verb, Target: args[0], Flags: flags, By: c.deps.Terminals.by()})
 			if err != nil {
 				return err
 			}
@@ -86,15 +86,14 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 	return cmd
 }
 
-// launch starts the run in, from the folder the command runs in, as whoever
-// runs the command, and is the repo it started in, where its words are
-// written from.
+// launch starts the run in, from the folder the command runs in, and is
+// the repo it started in, where its words are written from.
 func (c commands) launch(ctx context.Context, in start.Input) (runs.Repo, record.RunState, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
 		return runs.Repo{}, record.RunState{}, fmt.Errorf("read the current folder: %w", err)
 	}
-	in.Cwd, in.By = cwd, c.deps.Terminals.by()
+	in.Cwd = cwd
 	st, err := c.deps.Launcher.Launch(ctx, in)
 	r := c.locate(ctx, cwd)
 	if err != nil {
@@ -329,45 +328,6 @@ func (c commands) noteCommand() *cobra.Command {
 			return err
 		},
 	}
-}
-
-// approveCommand, run by the person in a terminal, prints the run's
-// summary under its own header and asks its question, then ends on how to
-// follow the run once it's approved (5.4.1): a run that isn't waiting for
-// the click, or holding a plan's offer, approves nothing (5.4.6). With no
-// terminal, it's the agent's, which this terrace doesn't have yet
-// (13.2.4). It looks the run up first, so a code no run has is refused as
-// such.
-func (c commands) approveCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "approve <code>",
-		Short: "Approve a run that waits for approval",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			r, run, err := c.run(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			if !c.deps.Terminals.Stdin || !c.deps.Terminals.Stdout || c.deps.Screen == nil {
-				return notBuiltError{}
-			}
-			st, err := runs.State(cmd.Context(), run)
-			if err != nil {
-				return within(r, err)
-			}
-			if !asking(st) {
-				return within(r, &record.NotWaitingError{Run: st})
-			}
-			return c.viewAs(cmd, r, run, viewing{from: st.Summary.Round, approving: true, via: seam.ViaApprove})
-		},
-	}
-}
-
-// asking reports whether the run in st puts a question a person can
-// answer now: the click, or a plan's offer, with its summary in.
-func asking(st record.RunState) bool {
-	return (st.State == seam.StateWaiting || st.State == seam.StatePlanned) && st.Answer == nil && st.Held == nil &&
-		st.Summary != nil && st.Summary.Round == st.Question.Round
 }
 
 // processCommand is the run's process, which plan, apply and destroy

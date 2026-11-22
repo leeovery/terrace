@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/app"
+	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/terminal"
@@ -25,6 +26,7 @@ func main() {
 		app: app.Process{
 			Getenv: os.Getenv, Environ: os.Environ(), Executable: os.Executable,
 		},
+		stdin:     os.Stdin,
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
 		terminals: cli.Terminals{Stdin: terminal.IsTerminal(os.Stdin), Stdout: terminal.IsTerminal(os.Stdout)},
@@ -36,6 +38,7 @@ func main() {
 type process struct {
 	args           []string
 	app            app.Process
+	stdin          io.Reader
 	stdout, stderr io.Writer
 	terminals      cli.Terminals
 	// screen is the terminal stdout is, where terminals says it's one.
@@ -72,6 +75,9 @@ func run(ctx context.Context, p process) int {
 		Process:    a,
 		Lists:      a,
 		Getwd:      os.Getwd,
+		Claude:     claudecode.MachineFor(p.app.Getenv("CLAUDE_CONFIG_DIR"), p.app.Getenv("HOME")),
+		Git:        a.Git(),
+		Home:       p.app.Getenv("HOME"),
 		Now:        time.Now,
 		Terminals:  p.terminals,
 		Profiles:   a,
@@ -79,6 +85,7 @@ func run(ctx context.Context, p process) int {
 		Screen:     screenOf(p),
 		Getenv:     p.app.Getenv,
 	})
+	root.SetIn(p.stdin)
 	root.SetOut(p.stdout)
 	root.SetErr(p.stderr)
 	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr, a))

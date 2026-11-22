@@ -1,6 +1,7 @@
 // Package git asks git about the work tree a folder is in: its top, its
 // common git folder, its remotes, the work trees and other repos it holds,
-// and the folders it doesn't track or ignores.
+// the folders it doesn't track or ignores, and the files that differ
+// between commits.
 package git
 
 import (
@@ -8,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +20,10 @@ import (
 
 // ErrNotRepository is returned, wrapped, for a folder in no git work tree.
 var ErrNotRepository = errors.New("not in a git work tree")
+
+// ErrNoFolder is returned, wrapped, for a folder that doesn't exist, where
+// git can't run.
+var ErrNoFolder = errors.New("no such folder")
 
 // ErrNotInstalled is returned, wrapped, when git isn't on the PATH.
 var ErrNotInstalled = errors.New("git isn't on the PATH; install git")
@@ -93,6 +99,21 @@ func (e *Error) Exited() bool {
 // is ErrNotRepository.
 func (c Client) TopLevel(ctx context.Context, dir string) (string, error) {
 	return c.line(ctx, dir, "rev-parse", "--show-toplevel")
+}
+
+// Tops are the top of the work tree holding dir, and the git folder every
+// worktree of its repo shares, as an absolute path, both from one call. A
+// dir in no work tree is ErrNotRepository.
+func (c Client) Tops(ctx context.Context, dir string) (top, common string, err error) {
+	out, err := c.line(ctx, dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	if err != nil {
+		return "", "", err
+	}
+	top, common, ok := strings.Cut(out, "\n")
+	if !ok {
+		return "", "", &Error{Dir: dir, Args: []string{"rev-parse"}, Err: fmt.Errorf("git printed %q, not a top and a git folder", out)}
+	}
+	return top, common, nil
 }
 
 // CommonDir is the git folder every worktree of dir's repo shares, as an
@@ -259,8 +280,12 @@ func failed(dir string, args []string, res runner.Result, err error) *Error {
 	switch {
 	case errors.Is(err, runner.ErrNotFound):
 		e.class = ErrNotInstalled
-	// Only the search finding no work tree above dir.
-	case bytes.Contains(res.Stderr, []byte("not a git repository (or any ")):
+	case errors.Is(err, runner.ErrNotStarted) && errors.Is(err, fs.ErrNotExist):
+		e.class = ErrNoFolder
+	// Only the search finding no work tree above dir; or git diff, finding
+	// none, taking its words as two paths to compare, which they aren't.
+	case bytes.Contains(res.Stderr, []byte("not a git repository (or any ")),
+		bytes.Contains(res.Stderr, []byte("usage: git diff --no-index")):
 		e.class = ErrNotRepository
 	}
 	return e

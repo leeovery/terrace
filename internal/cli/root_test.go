@@ -47,12 +47,15 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  approve     Approve a run that waits for approval\n" +
 		"  cancel      Cancel a run, wait while its running units finish, then print its close\n" +
 		"  destroy     Plan a destroy of a target's units, then destroy them once approved\n" +
+		"  guide       Print the agent's guide to terrace\n" +
 		"  help        Help about any command\n" +
+		"  hook        Claude Code's PreToolUse hook: Claude Code runs it, people don't\n" +
 		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +
 		"  note        Attach the agent's read to a run\n" +
 		"  output      Print each unit's outputs\n" +
 		"  plan        Plan a target's units\n" +
 		"  runs        List today's runs, newest first\n" +
+		"  setup       Write terrace's ask rules, hook and guide into the repo's Claude Code settings\n" +
 		"  show        Show a run, a unit's changes, one resource in full, or the log\n" +
 		"  wait        Wait until a run ends or needs approval\n" +
 		"  watch       Follow a run as it happens, or wait for the next one\n" +

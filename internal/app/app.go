@@ -131,6 +131,9 @@ func (a App) Locate(ctx context.Context, cwd string) (runs.Repo, error) {
 	return runs.Opener{Finder: a.finder()}.Locate(ctx, cwd)
 }
 
+// Git is git, as terrace runs it.
+func (a App) Git() git.Client { return a.git() }
+
 func (a App) opener() (runs.Opener, error) {
 	records, err := a.records()
 	if err != nil {

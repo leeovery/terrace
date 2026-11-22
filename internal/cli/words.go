@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errjoin"
@@ -95,6 +96,9 @@ func worded(err error, zone *time.Location) (string, bool) {
 	if e, ok := itself[*record.NotWaitingError](err); ok {
 		return notWaiting(e, zone), true
 	}
+	if e, ok := itself[*planAgainError](err); ok {
+		return planAgainRefused(e, zone), true
+	}
 	for _, word := range wordings {
 		if words, ok := word(err); ok {
 			return words, true
@@ -156,6 +160,11 @@ var wordings = []wording{
 	as(changedUnits),
 	as(outside),
 	as(namedAlike),
+	as(unpinned),
+	as(notSetUp),
+	as(undone),
+	as(settingsUnread),
+	as(changedMeanwhile),
 }
 
 // emptyTarget words a target given empty, which names no folder.
@@ -348,12 +357,48 @@ func unreadableCause(e *record.UnreadableError) string {
 	return e.Err.Error()
 }
 
+// notWaiting words an answer refused (5.4.6, 4.4.8, 5.4.7): how the
+// question it was given against was answered, where it was, and what the
+// run has done since; where the run asks another question now, that the
+// one asked about is gone; and else what the run is doing, or how and when
+// it ended. It's the one wording of a run with nothing to approve, which
+// the hook gives too (5.6.7).
 func notWaiting(e *record.NotWaitingError, zone *time.Location) string {
 	st := e.Run
-	if !st.State.Ended() {
-		return fmt.Sprintf("run %s isn't waiting: it's %s", st.Code, doing(st.State))
+	switch {
+	case e.Answered != nil:
+		said := fmt.Sprintf("run %s's question was already %s at %s", st.Code, e.Answered.Answered.Answer, e.Answered.At.In(zone).Format(clockLayout))
+		if endedBy(st, e.Answered.Answered.Answer) {
+			return said
+		}
+		return said + ", and " + standing(st, zone)
+	case !e.Asked.IsZero() && st.AwaitsApproval():
+		return fmt.Sprintf("the question of run %s that the user was shown is gone, and nothing is approved: %s", st.Code, standing(st, zone))
+	case st.State.Ended():
+		return fmt.Sprintf("run %s has already ended: %s at %s", st.Code, st.State, st.EndedAt.In(zone).Format(clockLayout))
+	case st.Held != nil:
+		return fmt.Sprintf("run %s isn't waiting for approval: %s", st.Code, standing(st, zone))
 	}
-	return fmt.Sprintf("run %s has already ended: %s at %s", st.Code, st.State, st.EndedAt.In(zone).Format(clockLayout))
+	return fmt.Sprintf("run %s isn't waiting: %s", st.Code, standing(st, zone))
+}
+
+// endedBy reports whether the run in st ended as answer a ends it: a no
+// as rejected, an expiry as expired.
+func endedBy(st record.RunState, a seam.Answer) bool {
+	return a == seam.AnswerRejected && st.State == seam.StateRejected || a == seam.AnswerExpired && st.State == seam.StateExpired
+}
+
+// standing is what the run in st is doing, or how and when it ended.
+func standing(st record.RunState, zone *time.Location) string {
+	switch {
+	case st.State.Ended():
+		return fmt.Sprintf("it has ended: %s at %s", st.State, st.EndedAt.In(zone).Format(clockLayout))
+	case st.Held != nil:
+		return fmt.Sprintf("its click has landed, and it waits for profile %s to sign in", st.Held.Profile)
+	case st.AwaitsApproval():
+		return fmt.Sprintf("it asks round %d's question now", st.Question.Round)
+	}
+	return "it's " + doing(st.State)
 }
 
 func never(e *config.NeverError) string {
@@ -488,6 +533,9 @@ func next(err error, r runs.Repo) []stepJSON {
 	}
 	if s, ok := errors.AsType[*stepsError](err); ok {
 		return s.next
+	}
+	if _, ok := errors.AsType[*claudecode.NotSetUpError](err); ok {
+		return []stepJSON{{Lead: "add terrace's ask rules and hook to the repo's Claude Code settings", Command: "terrace setup"}}
 	}
 	return []stepJSON{}
 }

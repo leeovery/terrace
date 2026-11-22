@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -36,6 +37,24 @@ func TestRunRefusesAnUnknownCommand(t *testing.T) {
 
 	if want := "terrace: unknown command \"frobnicate\" for \"terrace\"\n"; code != 2 || stdout != "" || stderr != want {
 		t.Errorf("run(frobnicate) = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
+	}
+}
+
+// 5.6.1: the hook reads the tool call Claude Code sends on the process's
+// stdin.
+func TestRunGivesTheHookItsStdin(t *testing.T) {
+	var out, errOut bytes.Buffer
+	p := process{
+		args:   []string{"hook"},
+		stdin:  strings.NewReader(`{"tool_name": "Bash", "tool_input": {"command": "tofu apply"}}`),
+		stdout: &out, stderr: &errOut,
+	}
+	p.app.Getenv = noEnv
+
+	code := run(t.Context(), p)
+
+	if code != 0 || !strings.Contains(out.String(), `"permissionDecision": "deny"`) {
+		t.Errorf("run(hook) = %d, %q, %q; want 0 and a deny", code, out.String(), errOut.String())
 	}
 }
 

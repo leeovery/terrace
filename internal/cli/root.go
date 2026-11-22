@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
@@ -35,6 +36,13 @@ type Deps struct {
 	Lists Lists
 	// Getwd is the folder the command runs in.
 	Getwd func() (string, error)
+	// Claude are the person's and the machine's Claude Code settings files,
+	// which may undo terrace's hook.
+	Claude claudecode.Machine
+	// Git tells the hook which guarded files a git command would change.
+	Git Git
+	// Home is the person's home folder, which ~ names.
+	Home string
 	// Now is the wall clock; its zone is the one times are given in.
 	Now func() time.Time
 	// Terminals are which of stdin and stdout are terminals.
@@ -74,6 +82,10 @@ func (t Terminals) by() seam.By {
 	return seam.ByYou
 }
 
+// asks reports whether a command run with these can ask a question, which
+// needs stdin and stdout both terminals (3.3.2).
+func (t Terminals) asks() bool { return t.Stdin && t.Stdout }
+
 // Launcher starts a run and its process, as launch.Launcher does.
 type Launcher interface {
 	Launch(ctx context.Context, in start.Input) (record.RunState, error)
@@ -84,6 +96,36 @@ type Launcher interface {
 type Records interface {
 	Open(ctx context.Context, cwd string) (runs.Repo, error)
 	Locate(ctx context.Context, cwd string) (runs.Repo, error)
+}
+
+// Git answers the hook's questions of a work tree, as git.Client does: of
+// its commits, and of its files.
+type Git interface {
+	GitCommits
+	GitFiles
+}
+
+// GitCommits answers the hook's questions of a work tree's commits: which
+// guarded files differ across a range, from a commit to the work tree, or
+// in a commit of its own, whether a name is a commit, and whether a pull
+// onto a branch rebases.
+type GitCommits interface {
+	Differs(ctx context.Context, dir, rng string, specs []string) ([]string, error)
+	Changed(ctx context.Context, dir, rev string, specs []string) ([]string, error)
+	Tree(ctx context.Context, dir, rev string, specs []string) ([]string, error)
+	IsCommit(ctx context.Context, dir, rev string) (bool, error)
+	Rebases(ctx context.Context, dir, rev string) (bool, error)
+}
+
+// GitFiles answers the hook's questions of a work tree's files: those that
+// change from the index, those git doesn't track, or ignores too, whether
+// it tracks a path, and those a patch touches.
+type GitFiles interface {
+	Unstaged(ctx context.Context, dir string, specs []string) ([]string, error)
+	Untracked(ctx context.Context, dir string, specs []string) ([]string, error)
+	Others(ctx context.Context, dir string, specs []string) ([]string, error)
+	Tracks(ctx context.Context, dir, spec string) (bool, error)
+	Applies(ctx context.Context, dir, patch string) ([]string, error)
 }
 
 // Process runs a run in the process launched for it, as launch.Process
@@ -117,6 +159,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		c.outputCommand(),
 		c.watchCommand(), c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
 		c.accountsCommand(), c.lsCommand(),
+		c.setupCommand(), c.hookCommand(), c.guideCommand(),
 		c.processCommand(),
 	)
 	return root

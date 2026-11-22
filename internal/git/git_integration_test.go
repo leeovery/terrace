@@ -121,6 +121,10 @@ func TestTopLevelAndCommonDirOfALinkedWorktree(t *testing.T) {
 	if want := filepath.Join(main, ".git"); err != nil || common != want {
 		t.Errorf("CommonDir(%s) = %q, %v, want %q", sub, common, err, want)
 	}
+	top, common, err = c.Tops(t.Context(), sub)
+	if want := filepath.Join(main, ".git"); err != nil || top != worktree || common != want {
+		t.Errorf("Tops(%s) = %q, %q, %v, want %q and %q", sub, top, common, err, worktree, want)
+	}
 }
 
 func TestRemotesListsFetchURLsRewrittenInGitsOrder(t *testing.T) {

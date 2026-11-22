@@ -273,6 +273,13 @@ func (g *fakeGit) TopLevel(_ context.Context, dir string) (string, error) {
 	return "", fmt.Errorf("git rev-parse in %s: %w", dir, git.ErrNotRepository)
 }
 
+// Tops gives the top as its own common git folder, so as its main
+// worktree too.
+func (g *fakeGit) Tops(ctx context.Context, dir string) (top, common string, err error) {
+	top, err = g.TopLevel(ctx, dir)
+	return top, top, err
+}
+
 func (g *fakeGit) CommonDir(_ context.Context, dir string) (string, error) {
 	return filepath.Join(dir, ".git"), nil
 }

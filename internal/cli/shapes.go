@@ -463,10 +463,7 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 		Round: s.Round, PlannedAt: sh.at(s.PlannedAt), ExpiresAt: sh.at(s.ExpiresAt), Needs: s.Needs,
 		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded, NotPlanned: s.NotPlanned,
 		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: sh.notes(st),
-		Compact: flow.Compact(flow.Brief{
-			Run: st.RunStarted, Summary: *s, Target: sh.repo.Target(st.Target), Zone: sh.zone,
-			Standing: asking(st), Offer: st.State == seam.StatePlanned, SignInMissing: st.SignInMissing,
-		}),
+		Compact: flow.Compact(brief(st, sh.repo.Target(st.Target), sh.zone)),
 	}
 	for _, d := range s.Deletions() {
 		j.DestroyedOrReplaced = append(j.DestroyedOrReplaced, deletionJSON{
@@ -479,6 +476,19 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 		})
 	}
 	return j
+}
+
+// brief is what the texts outside the terminal word of the run in st, its
+// target written as target and its times in zone.
+func brief(st record.RunState, target string, zone *time.Location) flow.Brief {
+	b := flow.Brief{
+		Run: st.RunStarted, Target: target, Zone: zone,
+		Standing: asking(st), Offer: st.State == seam.StatePlanned, SignInMissing: st.SignInMissing,
+	}
+	if st.Summary != nil {
+		b.Summary = *st.Summary
+	}
+	return b
 }
 
 // unit is a unit's part in its latest plan.
