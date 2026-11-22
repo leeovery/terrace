@@ -64,11 +64,7 @@ func (c commands) display(w io.Writer) display {
 		return flow.Screen{Width: cols, Height: rows, Background: !screen.Foreground()}
 	}, stops: screen.TakeStops()}
 	if c.deps.Terminals.Stdin {
-		ask := terminal.AskNothing
-		if !dumb && pal.Depth != ink.DepthNone {
-			ask = terminal.AskBackground
-		}
-		d.keys = openKeys(screen, ask)
+		d.keys = openKeys(screen, asked(dumb, pal))
 	}
 	if pal.Depth != ink.DepthNone {
 		pal.Shade = shade(getenv, d.keys)
@@ -79,6 +75,19 @@ func (c commands) display(w io.Writer) display {
 		d.out = flow.NewRegion(w, pal, func() int { return d.screen().Width })
 	}
 	return d
+}
+
+// asked is what a terminal is asked while its keys are read: nothing where
+// it's dumb; its attributes alone, as each question's fence, where it
+// shows no colour; and its background too otherwise.
+func asked(dumb bool, pal ink.Palette) terminal.Ask {
+	switch {
+	case dumb:
+		return terminal.AskNothing
+	case pal.Depth == ink.DepthNone:
+		return terminal.AskAttributes
+	}
+	return terminal.AskBackground
 }
 
 // openKeys is the keys typed at screen, nil where they can't be read, as in
@@ -120,6 +129,9 @@ func (d display) keyboard() flow.Keyboard {
 	if d.keys != nil {
 		kb.Keys, keys = d.keys.C(), d.keys
 	}
+	if d.keys != nil {
+		kb.Fence = d.keys.Fence
+	}
 	if d.stops != nil {
 		kb.Stops = d.stops.C()
 		kb.Suspend = func() error { return d.stops.Suspend(keys) }
@@ -159,8 +171,15 @@ func (c commands) onDisplay(ctx context.Context, w io.Writer, show func(ctx cont
 // view draws run in a display of its own, as the command that started it
 // or watch with its code does, and is the command's exit.
 func (c commands) view(cmd *cobra.Command, r runs.Repo, run *record.Run) error {
+	return c.viewAs(cmd, r, run, viewing{via: seam.ViaTerminal})
+}
+
+// viewAs draws run in a display of its own, as v says, and is the
+// command's exit.
+func (c commands) viewAs(cmd *cobra.Command, r runs.Repo, run *record.Run, v viewing) error {
 	return c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
-		end, err := c.follow(ctx, r, run, d, false)
+		v.warn = cmd.ErrOrStderr()
+		end, err := c.follow(ctx, r, run, d, v)
 		if err != nil {
 			return err
 		}
@@ -168,9 +187,21 @@ func (c commands) view(cmd *cobra.Command, r runs.Repo, run *record.Run) error {
 	})
 }
 
-// follow draws run on d from its first event until its view ends, below
-// another run's view where below is set.
-func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d display, below bool) (flow.Ending, error) {
+// viewing is how a run's view draws it: below another run's view, as
+// watch has it once that run ends; from the summary of round from, ending
+// once the run is approved, as approve has it; where the person's answers
+// come from; and where a warning goes once the view is closed, nil for
+// nowhere.
+type viewing struct {
+	below     bool
+	from      int
+	approving bool
+	via       seam.Via
+	warn      io.Writer
+}
+
+// follow draws run on d from its first event until its view ends.
+func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d display, v viewing) (flow.Ending, error) {
 	st, err := runs.State(ctx, run)
 	if err != nil {
 		return flow.EndGone, within(r, err)
@@ -181,14 +212,22 @@ func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d di
 	defer stop()
 	f := flow.Follower{
 		View: flow.NewView(flow.Options{Zone: c.deps.Now().Location(), Target: r.Target, Run: st.RunStarted,
-			Below: below, KeysUnread: d.keys == nil}),
+			Below: v.below, KeysUnread: d.keys == nil, Now: c.deps.Now, From: v.from, Approving: v.approving}),
 		Out:      d.out,
 		Screen:   d.screen,
 		Now:      c.deps.Now,
 		Keyboard: d.keyboard(),
 		Cancel:   c.cancelling(run),
 	}
+	var warnings []warning
+	f.Answer = c.answering(run, v.via, func(w warning) { warnings = append(warnings, w) })
 	end, err := f.Run(ctx, events)
+	for _, w := range warnings {
+		if v.warn != nil {
+			// A failed write to stderr has nowhere left to go.
+			_, _ = fmt.Fprintf(v.warn, "terrace: %s: %s\n", w.what(), message(w.err, c.deps.Now().Location()))
+		}
+	}
 	if err != nil {
 		return end, within(r, err)
 	}
@@ -196,21 +235,118 @@ func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d di
 }
 
 // ended is the command's exit once its view of run ends as end: as the
-// run's state says where it closed, 4 where it waits on a person the view
-// can't ask, and 0 where the person detached (3.5).
+// run's state says where it closed, or waits on a person the view can't
+// ask, 4 for the click or the sign-in and 0 for a plan's offer; and 0
+// where the person detached, left the offer standing, or approved the
+// question approve asked, whatever the run has done since (3.5).
 func (c commands) ended(ctx context.Context, r runs.Repo, run *record.Run, end flow.Ending) error {
 	switch end {
-	case flow.EndWaits:
-		return exit(statusWaiting)
-	case flow.EndClosed:
+	case flow.EndWaits, flow.EndClosed:
 		st, err := runs.State(ctx, run)
 		if err != nil {
 			return within(r, err)
 		}
 		return exit(endStatus(st))
-	case flow.EndDetached, flow.EndGone:
+	case flow.EndDetached, flow.EndLeft, flow.EndApproved, flow.EndGone:
 	}
 	return nil
+}
+
+// answering is how a view lands the person's answer on run: from via, as
+// whoever runs the command, and is the entry it landed as, as landed has
+// it. A failure the record reported beside it, of a write that took,
+// goes to warn, as the view goes on (9.3.5).
+func (c commands) answering(run *record.Run, via seam.Via, warn func(warning)) func(context.Context, seam.Question, flow.Answer) (*seam.Entry, error) {
+	return func(ctx context.Context, q seam.Question, a flow.Answer) (*seam.Entry, error) {
+		by := c.deps.Terminals.by()
+		var (
+			st  record.RunState
+			err error
+		)
+		switch a {
+		case flow.AnswerApprove:
+			st, err = run.Approve(ctx, q, by, via)
+		case flow.AnswerReject:
+			st, err = run.Reject(ctx, q, by, via)
+		case flow.AnswerNone, flow.AnswerLeave:
+			return nil, nil
+		}
+		entry, beside, failed := outcome(st, err, q, by)
+		if beside != nil {
+			warn(*beside)
+		}
+		return entry, failed
+	}
+}
+
+// outcome is what an answer to q by by came to, given the state and the
+// error the record gave it: the entry it landed as, as landed has it; the
+// failure the record reported beside it, nil for none, where the view goes
+// on; and the failure that ends the view, nil for none.
+func outcome(st record.RunState, err error, q seam.Question, by seam.By) (*seam.Entry, *warning, error) {
+	entry, failed := landed(st, err, q, by)
+	_, held := errors.AsType[*flow.HeldError](failed)
+	recorded, ok := errors.AsType[*record.RecordedError](err)
+	if !ok || failed != nil && !held {
+		return entry, nil, failed
+	}
+	return entry, &warning{err: recorded, answer: answers(recorded.Entry, q, by)}, failed
+}
+
+// landed is the entry an answer to q by by landed as, given the state
+// and the error the record gave it. A refusal comes first: an answer that
+// lost to another settles that one, as the record has it; a question gone,
+// or an approval nothing can give, lands nothing, the run's own events
+// saying what did; and another run holding the units of an offer taken is
+// a *flow.HeldError, the offer standing. Otherwise it's this answer, which
+// took where the record's error, if any, is a *record.RecordedError of it.
+func landed(st record.RunState, err error, q seam.Question, by seam.By) (*seam.Entry, error) {
+	if lost, ok := errors.AsType[*record.NotWaitingError](err); ok {
+		if lost.Answered == nil {
+			return nil, nil
+		}
+		return answerEntry(*lost.Answered), nil
+	}
+	if _, ok := errors.AsType[*record.SignInMissingError](err); ok {
+		return nil, nil
+	}
+	if overlap, ok := errors.AsType[*record.OverlapError](err); ok {
+		return nil, &flow.HeldError{By: overlap.Run.Code}
+	}
+	if recorded, ok := errors.AsType[*record.RecordedError](err); ok && answers(recorded.Entry, q, by) {
+		return &recorded.Entry, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return answerEntry(*st.Answer), nil
+}
+
+// answers reports whether e is the answer to q by by.
+func answers(e seam.Entry, q seam.Question, by seam.By) bool {
+	a, ok := e.Event.(seam.Answered)
+	return ok && a.Question == q && a.By == by
+}
+
+// answerEntry is answer a as the record's entry of it.
+func answerEntry(a record.Answer) *seam.Entry {
+	return &seam.Entry{Time: a.At, Event: a.Answered}
+}
+
+// warning is a failure the record reported beside an answer, and whether
+// it followed that answer's own write.
+type warning struct {
+	err    error
+	answer bool
+}
+
+// what is what the warning says happened: the answer recorded, where the
+// failure followed its write, and else no more than the record's report.
+func (w warning) what() string {
+	if w.answer {
+		return "the answer is recorded, but the record reported a failure beside it"
+	}
+	return "the record reported a failure beside the answer"
 }
 
 // cancelling is how a view cancels run: as whoever runs the command, from
@@ -307,7 +443,7 @@ func (c commands) watchRepo(cmd *cobra.Command, r runs.Repo) error {
 			if err != nil {
 				return within(r, err)
 			}
-			end, err := c.follow(ctx, r, run, d, below)
+			end, err := c.follow(ctx, r, run, d, viewing{below: below, via: seam.ViaTerminal})
 			if err != nil {
 				return err
 			}

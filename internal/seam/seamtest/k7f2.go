@@ -33,7 +33,16 @@ var (
 	K7F2Round2Planning = At(14, 24, 41)
 	// K7F2Failed is the failure's close (failure-*).
 	K7F2Failed = At(14, 22, 4)
+	// K7F2Asking is while its question waits, the agent's note in
+	// (summary-*); K7F2DetachedWaiting is when d at Ctrl-C's question there
+	// detaches (detached-waiting-*).
+	K7F2Asking          = At(14, 9, 0)
+	K7F2DetachedWaiting = At(14, 5, 0)
 )
+
+// k7f2Shown is when its summaries are drawn: round 1's as its question
+// waits, round 2's as it's approved.
+var k7f2Shown = map[int]time.Time{1: At(14, 10, 0), 2: At(14, 25, 0)}
 
 var k7f2Started = At(14, 0, 0)
 
@@ -212,29 +221,31 @@ func K7F2Started() seam.RunStarted {
 // planned, approved and applied.
 func K7F2() Run {
 	s := &script{}
-	k7f2Plans(s)
+	k7f2Plans(s, K7F2Started())
 	k7f2Asks(s)
+	k7f2Clicked(s)
 	k7f2ApplyBegins(s)
 	k7f2ApplyRound1(s)
 	k7f2Round2(s)
-	return s.run()
+	return s.run(k7f2Shown)
 }
 
 // K7F2Failure is k7f2 as round 1 goes the other way: api/database's
 // replacement fails, what needs it doesn't run, and the run closes failed.
 func K7F2Failure() Run {
 	s := &script{}
-	k7f2Plans(s)
+	k7f2Plans(s, K7F2Started())
 	k7f2Asks(s)
+	k7f2Clicked(s)
 	k7f2ApplyBegins(s)
 	k7f2Fails(s)
-	return s.run()
+	return s.run(k7f2Shown)
 }
 
-// k7f2Plans is k7f2's start and its plan, every unit of it.
-func k7f2Plans(s *script) {
+// k7f2Plans is k7f2's start, as started, and its plan, every unit of it.
+func k7f2Plans(s *script, started seam.RunStarted) {
 	plan := k7f2Plan()
-	s.at(k7f2Started, K7F2Started())
+	s.at(k7f2Started, started)
 	finish := k7f2Started
 	for _, p := range k7f2Planned {
 		finish = later(finish.Add(500*time.Millisecond), k7f2Started.Add(p.took))
@@ -270,15 +281,23 @@ func k7f2PlanUnit(s *script, plan map[string][]seam.Change, name string, start t
 	s.at(start.Add(took), planned)
 }
 
-// k7f2Asks is k7f2's summary, the agent's note, its question, the click
-// and the delete sign-in.
+// k7f2Asks is k7f2's summary, its question, and the agent's note.
 func k7f2Asks(s *script) {
-	planned := At(14, 2, 0)
-	s.at(planned, k7f2Summary(planned))
-	s.at(planned, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: At(15, 2, 0)})
+	k7f2Summarised(s)
 	s.at(At(14, 4, 0), seam.NoteAttached{Text: "The Postgres 16 upgrade is what this change is for, so replacing " +
 		"api/database is expected; a snapshot was taken at 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 " +
 		"and should go."})
+}
+
+// k7f2Summarised is k7f2's summary and its question.
+func k7f2Summarised(s *script) {
+	planned := At(14, 2, 0)
+	s.at(planned, k7f2Summary(planned))
+	s.at(planned, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: At(15, 2, 0)})
+}
+
+// k7f2Clicked is k7f2's click and its delete sign-in.
+func k7f2Clicked(s *script) {
 	s.at(At(14, 10, 0), seam.Answered{
 		Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal,
 	})

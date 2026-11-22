@@ -1,0 +1,55 @@
+ terrace ─ apply acme-prod/production                   eu-west-1 · k7f2
+
+ approved 14:11 · round 1 of 2 · 24 units to apply · 16 unchanged
+
+ ✓ ops/sns            +1        + sns_topic.oncall                  4.8s
+ ✓ platform/ecr       +1        + ecr_repository.worker             6.2s
+ ✓ data/bucket        ~1 ←1     ~ s3_bucket_policy.raw policy  +1   3.9s
+ ✓ auth/pool          ~1        ~ cognito_user_pool.main            5.1s
+ ✓ web/bucket         ~1        ~ …lifecycle_configuration.assets   2.2s
+ ✓ platform/cluster   ~1        ~ eks_cluster.main                 41.0s
+ ✓ data/stream        +3        + kinesis_stream.events  +2        48.3s
+ ✓ platform/nodes     ~2        ~ eks_node_group.general  +1       34.6s
+ ✓ platform/endpoints +2        + vpc_endpoint.ssm  +1            1m 38s
+ ✓ api/queue          +2        + sqs_queue.jobs  +1                2.7s
+ ✓ data/warehouse     ~1        ~ redshift_cluster.main           2m 31s
+ ✓ web/cdn            ~1        ~ cloudfront_distribution.main    4m 47s
+ ✓ ops/iam            ~2        ~ iam_role.deploy  +1             2m 06s
+ ✓ api/cache          ~1        ~ …replication_group.main         3m 12s
+ ✓ auth/lambda        ~1        ~ lambda_function.pre_signup       11.4s
+ ✓ api/alb            ~1 -1     - …rule.legacy_redirect  +1         4.0s
+ ✓ web/service        ~1        ~ ecs_service.web                 1m 21s
+ ✓ api/dns            +1 -1     - route53_record.old_api  +1       38.9s
+ ✓ web/dns            ~1        ~ route53_record.www alias         36.2s
+ ✓ data/alarms        +4        + …metric_alarm.stream_lag  +3      3.3s
+ ✓ api/database       +1 ~2 ±1  ± db_instance.main  +3            9m 52s
+ ✓ api/service        ~2        ~ ecs_service.api  +1             1m 05s
+ ✓ ops/alarms         ~1        ~ cloudwatch_metric_alarm.api_5xx   2.9s
+ ↻ data/etl             waits for round 2
+                        planned against mock outputs from data/stream
+
+ ✓ round 1 of 2 done · 23 units applied  +15 ~20 ±1 -2 ←1        13m 26s
+
+ round 2 of 2 · data/etl planned again
+ against real outputs from data/stream
+ planned 14:24 · expires 15:24, in 59m · tier production
+ needs your click
+
+ +2 add   ~0 change   ±0 replace   -0 destroy   ←0 import
+
+ destroyed or replaced  none
+
+ units  1 change
+ data/etl +2       + glue_job.events  + glue_trigger.hourly
+
+ Apply round 2 of k7f2 to acme-prod/production?  approved 14:25
+
+ ✓ data/etl           +2        + glue_job.events  +1              41.7s
+
+ ✓ k7f2 done · 2 rounds                                          15m 02s
+   applied      24 units  +17 ~20 ±1 -2 ←1
+   unchanged    16 units
+
+ next
+   every unit, its changes and its log
+     terrace show k7f2

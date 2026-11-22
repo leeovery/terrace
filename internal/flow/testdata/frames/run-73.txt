@@ -1,0 +1,142 @@
+ terrace ─ apply acme-prod/production                   eu-west-1 · k7f2
+
+ started 14:00 by the agent · tier production · 40 units
+
+ ● ops/sns            +1        + sns_topic.oncall                  4.1s
+ ● platform/ecr       +1        + ecr_repository.worker             5.3s
+ ● auth/pool          ~1        ~ cognito_user_pool.main            6.1s
+ ● data/bucket        ~1 ←1     ~ s3_bucket_policy.raw policy  +1   7.2s
+ ● ops/iam            ~2        ~ iam_role.deploy  +1               8.8s
+ ● platform/cluster   ~1        ~ eks_cluster.main                 12.4s
+ ● platform/endpoints +2        + vpc_endpoint.ssm  +1              9.7s
+ ● web/bucket         ~1        ~ …lifecycle_configuration.assets   5.5s
+ ● api/queue          +2        + sqs_queue.jobs  +1                6.3s
+ ● auth/lambda        ~1        ~ lambda_function.pre_signup        7.9s
+ ● api/cache          ~1        ~ …replication_group.main           9.1s
+ ● data/stream        +3        + kinesis_stream.events  +2        10.6s
+ ● platform/nodes     ~2        ~ eks_node_group.general  +1       14.8s
+ ● api/database       +1 ~2 ±1  ± db_instance.main  +3             18.2s
+ ● api/alb            ~1 -1     - …rule.legacy_redirect  +1         8.4s
+ ↻ data/etl           +2        waits for round 2                   9.8s
+                      planned against mock outputs from data/stream
+ ● api/service        ~2        ~ ecs_service.api  +1               9.3s
+ ● data/warehouse     ~1        ~ redshift_cluster.main            12.8s
+ ● web/cdn            ~1        ~ cloudfront_distribution.main     44.0s
+ ● api/dns            +1 -1     - route53_record.old_api  +1        5.6s
+ ● web/dns            ~1        ~ route53_record.www alias          4.9s
+ ● data/alarms        +4        + …metric_alarm.stream_lag  +3      3.8s
+ ● ops/alarms         ~1        ~ cloudwatch_metric_alarm.api_5xx   4.4s
+ ● web/service        ~1        ~ ecs_service.web task_definition   7.1s
+
+ terrace ─ apply acme-prod/production                   eu-west-1 · k7f2
+ planned 14:02 · expires 15:02, in 52m · tier production
+ needs your click and sign-in
+
+ ✖ replaces aws_db_instance.main                            api/database
+     engine_version 15.4 → 16.1 forces replacement · it holds data
+ ▲ destroys aws_lb_listener_rule.legacy_redirect                 api/alb
+ ▲ destroys aws_route53_record.old_api                           api/dns
+ ▲ drift: aws_security_group.db changed outside terrace     api/database
+     this apply puts it back
+ · imports aws_s3_bucket.logs cleanly                        data/bucket
+ · waits for round 2                                            data/etl
+     planned against mock outputs from data/stream
+
+ +17 add   ~20 change   ±1 replace   -2 destroy   ←1 import
+
+ destroyed or replaced  3
+ ± aws_db_instance.main                   api/database
+ - aws_lb_listener_rule.legacy_redirect   api/alb
+ - aws_route53_record.old_api             api/dns
+
+ units  24 change
+ api/alb            ~1 -1    - lb_listener_rule.legacy_redirect  +1
+ api/cache          ~1       ~ elasticache_replication_group.main
+ api/database       +1 ~2 ±1 ± db_instance.main engine_version, …  +3
+ api/dns            +1 -1    - route53_record.old_api  +1
+ api/queue          +2       + sqs_queue.jobs  + sqs_queue.jobs_dlq
+ api/service        ~2       ~ ecs_service.api desired_count  +1
+ auth/lambda        ~1       ~ lambda_function.pre_signup runtime, …
+ auth/pool          ~1       ~ cognito_user_pool.main password_policy
+ data/alarms        +4       + cloudwatch_metric_alarm.stream_lag  +3
+ data/bucket        ~1 ←1    ~ s3_bucket_policy.raw policy  +1
+ data/etl           +2       + glue_job.events  + glue_trigger.hourly
+ data/stream        +3       + kinesis_stream.events  +2
+ data/warehouse     ~1       ~ redshift_cluster.main number_of_nodes
+ ops/alarms         ~1       ~ cloudwatch_metric_alarm.api_5xx threshold
+ ops/iam            ~2       ~ iam_role.deploy max_session_duration  +1
+ ops/sns            +1       + sns_topic.oncall
+ platform/cluster   ~1       ~ eks_cluster.main
+ platform/ecr       +1       + ecr_repository.worker
+ platform/endpoints +2       + vpc_endpoint.ssm  +1
+ platform/nodes     ~2       ~ eks_node_group.general scaling_config  +1
+ web/bucket         ~1       ~ s3_bucket_lifecycle_configuration.assets
+ web/cdn            ~1       ~ cloudfront_distribution.main
+ web/dns            ~1       ~ route53_record.www alias
+ web/service        ~1       ~ ecs_service.web task_definition
+ 16 units unchanged
+
+ the agent's note  14:04
+ │ The Postgres 16 upgrade is what this change is for, so replacing
+ │ api/database is expected; a snapshot was taken at 13:58. The drifted
+ │ rule opened port 5432 to 0.0.0.0/0 and should go.
+
+ Apply k7f2 to acme-prod/production?  approved 14:10
+
+ ✓ signed in 14:11 · acme-prod-delete
+
+ terrace ─ apply acme-prod/production                   eu-west-1 · k7f2
+
+ approved 14:11 · round 1 of 2 · 24 units to apply · 16 unchanged
+
+ ✓ ops/sns            +1        + sns_topic.oncall                  4.8s
+ ✓ platform/ecr       +1        + ecr_repository.worker             6.2s
+ ✓ data/bucket        ~1 ←1     ~ s3_bucket_policy.raw policy  +1   3.9s
+ ✓ auth/pool          ~1        ~ cognito_user_pool.main            5.1s
+ ✓ web/bucket         ~1        ~ …lifecycle_configuration.assets   2.2s
+ ✓ platform/cluster   ~1        ~ eks_cluster.main                 41.0s
+ ✓ data/stream        +3        + kinesis_stream.events  +2        48.3s
+ ✓ platform/nodes     ~2        ~ eks_node_group.general  +1       34.6s
+ ✓ platform/endpoints +2        + vpc_endpoint.ssm  +1            1m 38s
+ ✓ api/queue          +2        + sqs_queue.jobs  +1                2.7s
+ ✓ data/warehouse     ~1        ~ redshift_cluster.main           2m 31s
+ ✓ web/cdn            ~1        ~ cloudfront_distribution.main    4m 47s
+ ✓ ops/iam            ~2        ~ iam_role.deploy  +1             2m 06s
+ ✓ api/cache          ~1        ~ …replication_group.main         3m 12s
+ ✓ auth/lambda        ~1        ~ lambda_function.pre_signup       11.4s
+ ✓ api/alb            ~1 -1     - …rule.legacy_redirect  +1         4.0s
+ ✓ web/service        ~1        ~ ecs_service.web                 1m 21s
+ ✓ api/dns            +1 -1     - route53_record.old_api  +1       38.9s
+ ✓ web/dns            ~1        ~ route53_record.www alias         36.2s
+ ✓ data/alarms        +4        + …metric_alarm.stream_lag  +3      3.3s
+ ✓ api/database       +1 ~2 ±1  ± db_instance.main  +3            9m 52s
+ ✓ api/service        ~2        ~ ecs_service.api  +1             1m 05s
+ ✓ ops/alarms         ~1        ~ cloudwatch_metric_alarm.api_5xx   2.9s
+ ↻ data/etl             waits for round 2
+                        planned against mock outputs from data/stream
+
+ ✓ round 1 of 2 done · 23 units applied  +15 ~20 ±1 -2 ←1        13m 26s
+
+ round 2 of 2 · data/etl planned again
+ against real outputs from data/stream
+ planned 14:24 · expires 15:24, in 59m · tier production
+ needs your click
+
+ +2 add   ~0 change   ±0 replace   -0 destroy   ←0 import
+
+ destroyed or replaced  none
+
+ units  1 change
+ data/etl +2       + glue_job.events  + glue_trigger.hourly
+
+ Apply round 2 of k7f2 to acme-prod/production?  approved 14:25
+
+ ✓ data/etl           +2        + glue_job.events  +1              41.7s
+
+ ✓ k7f2 done · 2 rounds                                          15m 02s
+   applied      24 units  +17 ~20 ±1 -2 ←1
+   unchanged    16 units
+
+ next
+   every unit, its changes and its log
+     terrace show k7f2

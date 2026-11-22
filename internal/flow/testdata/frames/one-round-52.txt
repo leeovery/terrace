@@ -1,0 +1,17 @@
+ terrace ─ apply acme-prod/production          u3k9
+
+ approved 12:12 · 2 units to apply · 38 unchanged
+ eu-west-1
+
+ ✓ data/bucket        ~1                       9.6s
+     ~ s3_bucket_lifecycle_configuration.raw rule
+ ✓ web/service        ~1                     1m 41s
+     ~ ecs_service.web desired_count
+
+ ✓ u3k9 done                                 1m 41s
+   applied      2 units  ~2
+   unchanged    38 units
+
+ next
+   every unit, its changes and its log
+     terrace show u3k9

@@ -71,6 +71,29 @@ func TestApproveLandsTheClickOnTheQuestionItNames(t *testing.T) {
 	}
 }
 
+// 5.1.6: a question that needs the delete sign-in where none is set up
+// approves nothing: the refusal names the run, its kind config, and the
+// run still waits, to be rejected, cancelled or expire.
+func TestApproveRefusesAQuestionWhoseSignInIsntSetUp(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	ask := asks(1, seam.NeedClickAndSignin)
+	ask.SignInMissing = true
+	appendAll(t, run, summary(1, 1, seam.NeedClickAndSignin, api), ask)
+
+	_, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+
+	refusal, ok := errors.AsType[*record.SignInMissingError](err)
+	if !ok || refusal.Run.Code != run.Code() {
+		t.Fatalf("Approve() error = %v, want a *SignInMissingError naming the run", err)
+	}
+	if kind, _ := errkind.Of(err); kind != errkind.KindConfig {
+		t.Errorf("error's kind = %q, want config", kind)
+	}
+	if st, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil || st.State != seam.StateRejected {
+		t.Errorf("Reject() after = %s, %v; want the run still waiting, and rejected", st.State, err)
+	}
+}
+
 func TestApproveTakesAPlansOffer(t *testing.T) {
 	run := offeredPlan(t, openStore(t, newClock()), api)
 

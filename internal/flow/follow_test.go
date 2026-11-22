@@ -222,29 +222,35 @@ func TestCtrlCAsksWhetherToDetachOrCancel(t *testing.T) {
 }
 
 // A view ends as its run closes, the close settled; and where the run waits
-// on a person it can't ask, it says what the run waits for and ends
-// (3.3.2).
+// on a person it can't ask, reading no keys, it says what the run waits for
+// and ends (3.3.2).
 func TestAFollowerEndsAtTheCloseOrTheQuestion(t *testing.T) {
 	tests := []struct {
 		name    string
 		entries []seam.Entry
 		want    flow.Ending
-		says    string
+		says    []string
 	}{
-		{"the close", seamtest.K7F2().Entries, flow.EndClosed, "✓ k7f2 done · 2 rounds"},
-		{"the question", seamtest.K7F2().Until(seamtest.At(14, 3, 0)), flow.EndWaits, "k7f2 waits for your click and sign-in · expires 15:02"},
+		{"the close", seamtest.K7F2().Entries, flow.EndClosed, []string{"✓ k7f2 done · 2 rounds"}},
+		{"the question", seamtest.K7F2().Until(seamtest.At(14, 3, 0)), flow.EndWaits,
+			[]string{"k7f2 waits for your click and sign-in · expires 15:02", "to see it in full, and approve it there"}},
+		{"the sign-in", seamtest.K7F2().Until(seamtest.At(14, 10, 30)), flow.EndWaits,
+			[]string{"k7f2 waits for your sign-in · expires 15:02", "to sign in there"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fw := newFollowing(seamtest.At(14, 3, 0))
+				fw.f.View = flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
 				fw.replay(tt.entries)
 				end, err := fw.run(t.Context())()
 				if end != tt.want || err != nil {
 					t.Errorf("Run() = %d, %v; want %d", end, err, tt.want)
 				}
-				if !strings.Contains(fw.out.settledText(), tt.says) {
-					t.Errorf("the rows settled\n%s\nwant %q among them", fw.out.settledText(), tt.says)
+				for _, says := range tt.says {
+					if !strings.Contains(fw.out.settledText(), says) {
+						t.Errorf("the rows settled\n%s\nwant %q among them", fw.out.settledText(), says)
+					}
 				}
 			})
 		})

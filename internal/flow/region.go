@@ -35,7 +35,9 @@ const (
 // below, and the block drawn again. That's the only movement up. The
 // cursor is hidden while a block is drawn and shown again once none is. A
 // draw is one write, the record of the block it drew kept with it under
-// one lock.
+// one lock. A draw that would write the block it drew last over itself,
+// on a terminal as wide, settling nothing, writes nothing: a question
+// that stands still doesn't flicker.
 type Region struct {
 	mu  sync.Mutex // guards every field: a draw writes and records under one hold
 	out io.Writer
@@ -45,6 +47,9 @@ type Region struct {
 	// drawn is the width of each row of the last block, as laid out.
 	drawn  []int
 	hidden bool
+	// last is the last block as written, on a terminal lastCols wide.
+	last     string
+	lastCols int
 }
 
 // NewRegion is a live region writing to out in pal, on a terminal cols
@@ -56,9 +61,15 @@ func NewRegion(out io.Writer, pal ink.Palette, cols func() int) *Region {
 // Draw erases the last block, writes the rows that settle, and draws the
 // block below them.
 func (r *Region) Draw(settled, block []ink.Row) error {
-	var b strings.Builder
+	var b, drawing strings.Builder
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	block = r.fitted(block)
+	writeRows(&drawing, block, r.pal)
+	cols := r.cols()
+	if len(settled) == 0 && len(block) > 0 && drawing.String() == r.last && cols == r.lastCols {
+		return nil
+	}
 	b.WriteString(erase(r.height()))
 	switch {
 	case len(block) > 0 && !r.hidden:
@@ -67,11 +78,11 @@ func (r *Region) Draw(settled, block []ink.Row) error {
 		b.WriteString(showCursor)
 	}
 	writeRows(&b, settled, r.pal)
-	block = r.fitted(block)
-	writeRows(&b, block, r.pal)
+	b.WriteString(drawing.String())
 	if _, err := io.WriteString(r.out, b.String()); err != nil {
 		return err
 	}
+	r.last, r.lastCols = drawing.String(), cols
 	r.drawn = r.drawn[:0]
 	for i := range block {
 		r.drawn = append(r.drawn, block[i].Width())
@@ -91,7 +102,7 @@ func (r *Region) Close() error {
 	if r.hidden {
 		out += showCursor
 	}
-	r.drawn, r.hidden = nil, false
+	r.drawn, r.hidden, r.last = nil, false, ""
 	if out == "" {
 		return nil
 	}

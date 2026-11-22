@@ -1,0 +1,170 @@
+{
+  "code": "k7f2",
+  "verb": "apply",
+  "target": "acme-prod/production",
+  "flags": {
+    "with_deps": false,
+    "local": false,
+    "affected": false
+  },
+  "tier": "production",
+  "by": "agent",
+  "started_at": "2026-11-17T14:00:00+01:00",
+  "state": "waiting",
+  "needs": "click_and_signin",
+  "round": 1,
+  "rounds": 1,
+  "expires_at": "2026-11-17T15:00:00+01:00",
+  "signin_missing": true,
+  "watch": "terrace watch k7f2",
+  "next": [],
+  "notes": [],
+  "summary": {
+    "round": 1,
+    "planned_at": "2026-11-17T14:00:00+01:00",
+    "expires_at": "2026-11-17T15:00:00+01:00",
+    "needs": "click_and_signin",
+    "flags": [
+      {
+        "level": "red",
+        "kind": "replace",
+        "address": "aws_db_instance.main",
+        "unit": "acme-prod/production/api/database",
+        "forced_by": [
+          "engine_version"
+        ],
+        "holds_data": true
+      },
+      {
+        "level": "amber",
+        "kind": "destroy",
+        "address": "aws_vpc_endpoint.s3",
+        "unit": "acme-prod/production/platform/vpc"
+      },
+      {
+        "level": "note",
+        "kind": "mocked",
+        "unit": "acme-prod/production/api/service",
+        "mocks": {
+          "units": [
+            "acme-shared/shared/platform/dns"
+          ]
+        }
+      },
+      {
+        "level": "error",
+        "kind": "error",
+        "unit": "acme-prod/production/ops/alarms",
+        "diagnostic": [
+          "Error: Unsupported argument",
+          "",
+          "  on main.tf line 4, in resource \"aws_cloudwatch_metric_alarm\" \"cpu\":"
+        ]
+      }
+    ],
+    "totals": {
+      "add": 1,
+      "change": 0,
+      "replace": 1,
+      "destroy": 1,
+      "import": 0,
+      "move": 0,
+      "forget": 0
+    },
+    "destroyed_or_replaced": [
+      {
+        "unit": "acme-prod/production/api/database",
+        "kind": "replace",
+        "address": "aws_db_instance.main",
+        "why": "replace_because_cannot_update"
+      },
+      {
+        "unit": "acme-prod/production/platform/vpc",
+        "kind": "destroy",
+        "address": "aws_vpc_endpoint.s3"
+      }
+    ],
+    "units": [
+      {
+        "unit": "acme-prod/production/platform/vpc",
+        "name": "platform/vpc",
+        "totals": {
+          "add": 1,
+          "change": 0,
+          "replace": 0,
+          "destroy": 1,
+          "import": 0,
+          "move": 0,
+          "forget": 0
+        },
+        "changes": [
+          {
+            "kind": "destroy",
+            "address": "aws_vpc_endpoint.s3"
+          },
+          {
+            "kind": "add",
+            "address": "aws_vpc_endpoint.dynamodb",
+            "attributes": [
+              {
+                "name": "service_name",
+                "after": "com.amazonaws.eu-west-1.dynamodb",
+                "sensitive": false,
+                "known_after_apply": false
+              }
+            ]
+          }
+        ],
+        "outputs": []
+      },
+      {
+        "unit": "acme-prod/production/api/database",
+        "name": "api/database",
+        "totals": {
+          "add": 0,
+          "change": 0,
+          "replace": 1,
+          "destroy": 0,
+          "import": 0,
+          "move": 0,
+          "forget": 0
+        },
+        "changes": [
+          {
+            "kind": "replace",
+            "address": "aws_db_instance.main",
+            "why": "replace_because_cannot_update",
+            "attributes": [
+              {
+                "name": "engine_version",
+                "before": "15.4",
+                "after": "16.1",
+                "why": "forces_replacement",
+                "sensitive": false,
+                "known_after_apply": false
+              },
+              {
+                "name": "password",
+                "sensitive": true,
+                "known_after_apply": false
+              }
+            ]
+          }
+        ],
+        "outputs": []
+      }
+    ],
+    "unchanged": [
+      "acme-prod/production/api/service"
+    ],
+    "excluded": [
+      {
+        "unit": "acme-prod/production/web/cdn",
+        "reason": "exclude block in its terragrunt.hcl"
+      }
+    ],
+    "not_planned": [],
+    "notes": [],
+    "compact": "terrace k7f2 · apply acme-prod/production · tier production\nplanned 14:00 · expires 15:00 · needs your click and sign-in\n\n✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data\n▲ destroys aws_vpc_endpoint.s3 (platform/vpc)\n· api/service read mock outputs no round makes real: from acme-shared/shared/platform/dns\n✗ ops/alarms failed to plan\n\n+1 add · ~0 change · ±1 replace · -1 destroy · ←0 import\n2 units change, 1 unchanged\n\nnothing can approve it: its delete sign-in wasn't set up when it started; to set it up, then plan again:\nterrace accounts\n"
+  }
+}

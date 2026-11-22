@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/ink"
@@ -18,13 +19,18 @@ func TestMain(m *testing.M) { testguard.Main(m) }
 // sequence, as an arrow sends or a late answer to the background query,
 // is dropped whole, however the reads split it, so none of its bytes is
 // taken for a key; a control character inside one ends it and is read as
-// its key; ESC ESC is Esc, then a sequence; and a pause ends a lone ESC as
-// Esc, and drops a sequence left unfinished.
+// its key; ESC ESC is Esc, then a sequence; a pause ends a lone ESC as Esc,
+// and drops ESC and an introducer alone, a typed Alt-key, while a sequence
+// left unfinished waits for its end, a second's quiet at most; one longer
+// than any a terminal sends is dropped to its end; and a bracketed paste is
+// dropped whole.
 func TestADecoderReadsTheKeysAViewTakes(t *testing.T) {
 	t.Parallel()
 	ctrlC, esc, enter := terminal.Key{Kind: terminal.KeyCtrlC}, terminal.Key{Kind: terminal.KeyEsc}, terminal.Key{Kind: terminal.KeyEnter}
 	r := func(c rune) terminal.Key { return terminal.Key{Rune: c} }
-	const pause = ""
+	quiet := func(pauses int, before, after string) []string {
+		return slices.Concat([]string{before}, slices.Repeat([]string{pause}, pauses), []string{after})
+	}
 	tests := []struct {
 		name  string
 		reads []string
@@ -47,26 +53,88 @@ func TestADecoderReadsTheKeysAViewTakes(t *testing.T) {
 		{"Ctrl-C inside a CSI", []string{"\x1b[1\x03d"}, []terminal.Key{ctrlC, r('d')}},
 		{"Ctrl-C after Esc", []string{"\x1b\x03"}, []terminal.Key{esc, ctrlC}},
 		{"Ctrl-C after Esc and O", []string{"\x1bO\x03"}, []terminal.Key{ctrlC}},
-		{"an OSC left unfinished, dropped at a pause", []string{"\x1b]", pause, "\x03", pause, "d"}, []terminal.Key{ctrlC, r('d')}},
-		{"a CSI left unfinished, dropped at a pause", []string{"\x1b[", pause, "d"}, []terminal.Key{r('d')}},
+		{"an OSC left unfinished, cut short after a pause by Ctrl-C", []string{"\x1b]1", pause, "\x03", pause, "d"}, []terminal.Key{ctrlC, r('d')}},
+		{"a CSI left unfinished kept across a pause, to its final byte", []string{"\x1b[1", pause, ";2", pause, "Ad"}, []terminal.Key{r('d')}},
+		{"an OSC's answer kept across a pause, to its ST", []string{"\x1b]11;", pause, "rgb:1a1a/1b1b/2626\x1b\\d"}, []terminal.Key{r('d')}},
+		{"a CSI longer than any a terminal sends, dropped to its end", []string{"\x1b[" + strings.Repeat("1;", 200), strings.Repeat("2;", 100) + "Ad"}, []terminal.Key{r('d')}},
+		{"a string longer than any, dropped to its ST across reads", []string{"\x1b]" + strings.Repeat("x", 300) + "\x1b", "\\d"}, []terminal.Key{r('d')}},
+		{"a string longer than any, cut short by Ctrl-C", []string{"\x1b]" + strings.Repeat("x", 300), "\x03d"}, []terminal.Key{ctrlC, r('d')}},
+		{"a bracketed paste dropped whole", []string{"\x1b[200~cat notes.txt\ra\x1b[201~d"}, []terminal.Key{r('d')}},
+		{"a bracketed paste over reads, its end split", []string{"\x1b[200~ab", pause, "c\x03\x1b[2", "01~d"}, []terminal.Key{r('d')}},
+		{"a bracketed paste holding an ESC, through a pause", []string{"\x1b[200~a\x1b", pause, "[201~d"}, []terminal.Key{r('d')}},
 		{"Esc then P, a string cut short by Ctrl-C", []string{"\x1b", "P", "\x03d"}, []terminal.Key{ctrlC, r('d')}},
 		{"a string ended by ST", []string{"\x1bP1$r\x1b\\d"}, []terminal.Key{r('d')}},
 		{"a string cut short by ESC", []string{"\x1b]11;\x1b[Ad"}, []terminal.Key{r('d')}},
+		{"Alt-[ dropped at a pause", []string{"\x1b[", pause, "a"}, []terminal.Key{r('a')}},
+		{"Alt-O dropped at a pause", []string{"\x1bO", pause, "a"}, []terminal.Key{r('a')}},
+		{"a paste left unfinished, dropped after a second's quiet", quiet(10, "\x1b[200~ab", "d"), []terminal.Key{r('d')}},
+		{"a paste left unfinished, kept over less", quiet(9, "\x1b[200~ab", "d\x1b[201~"), nil},
+		{"a CSI left unfinished, dropped after a second's quiet", quiet(10, "\x1b[1", "d"), []terminal.Key{r('d')}},
+		{"a CSI left unfinished, kept over less", quiet(9, "\x1b[1", "d"), nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var d terminal.Decoder
-			var got []terminal.Key
-			for _, read := range tt.reads {
-				if read == pause {
-					got = append(got, d.Idle()...)
-					continue
-				}
-				got = append(got, d.Feed([]byte(read))...)
+			got := decoded(tt.reads)
+			for i := range got {
+				got[i].Burst = false
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("reads %q gave %v, want %v", tt.reads, got, tt.want)
+			}
+		})
+	}
+}
+
+// pause stands, among a test's reads, for one that got nothing.
+const pause = ""
+
+// decoded is the keys a decoder gives for reads.
+func decoded(reads []string) []terminal.Key {
+	var d terminal.Decoder
+	var got []terminal.Key
+	for _, read := range reads {
+		if read == pause {
+			got = append(got, d.Idle()...)
+			continue
+		}
+		got = append(got, d.Feed([]byte(read))...)
+	}
+	return got
+}
+
+// A key is a burst where its read held more than the key's own bytes, or
+// a sequence or paste ran into or out of its read; a key read alone, Esc
+// typed alone among them, isn't (decision 38).
+func TestADecoderMarksTheKeysOfABurst(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		reads []string
+		want  []bool
+	}{
+		{"a key alone", []string{"a"}, []bool{false}},
+		{"a character of two bytes alone", []string{"é"}, []bool{false}},
+		{"Ctrl-C alone", []string{"\x03"}, []bool{false}},
+		{"Esc typed alone", []string{"\x1b", pause}, []bool{false}},
+		{"a key alone after a sequence's read", []string{"\x1b[A", "a"}, []bool{false}},
+		{"two keys in a read", []string{"ab"}, []bool{true, true}},
+		{"a key after an arrow", []string{"\x1b[Aa"}, []bool{true}},
+		{"a key after a paste holding its own end", []string{"\x1b[200~see the plan\x1b[201~a\x1b[201~"}, []bool{true}},
+		{"a key before a sequence ran out of its read", []string{"a\x1b["}, []bool{true}},
+		{"a key after a sequence ran into its read", []string{"\x1b[1", "~a"}, []bool{true}},
+		{"a key after a paste ended in its read", []string{"\x1b[200~x", "\x1b[201~a"}, []bool{true}},
+		{"Esc read after a key", []string{"a\x1b", pause}, []bool{true, true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got []bool
+			for _, k := range decoded(tt.reads) {
+				got = append(got, k.Burst)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("reads %q gave bursts %v, want %v", tt.reads, got, tt.want)
 			}
 		})
 	}

@@ -37,6 +37,9 @@ type RunState struct {
 	Summary *seam.Summary
 	// Question is the latest question the run asked, zero before it asks.
 	Question seam.Question
+	// SignInMissing is whether that question asks for a delete sign-in that
+	// wasn't set up as the run started, so nothing can approve it (5.1.6).
+	SignInMissing bool
 	// Answer is the answer to the round's question, nil until one lands; the
 	// round's finish clears it.
 	Answer *Answer
@@ -447,6 +450,7 @@ func (s *RunState) asks(need seam.Need) {
 
 func (s *RunState) ask(ev seam.ApprovalWaiting) {
 	s.Question = seam.Question{Round: ev.Round, Seq: s.Question.Seq + 1}
+	s.SignInMissing = ev.SignInMissing
 	s.Needs = ev.Needs
 	s.asks(ev.Needs)
 	s.ExpiresAt = ev.ExpiresAt

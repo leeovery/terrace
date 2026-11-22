@@ -105,3 +105,29 @@ func TestARowCutKeepsItsFirstCells(t *testing.T) {
 		t.Errorf("the row cut reads %q after, want it as it was", got)
 	}
 }
+
+// Text written from left of a row's first cell keeps the part that lands
+// in it, as Right does with spans wider than the room before end: nothing
+// is written before column 0.
+func TestARowTakesTextFromLeftOfItsStart(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		write func(r *ink.Row)
+		want  string
+	}{
+		{"Put from -2", func(r *ink.Row) { r.Put(-2, "abcde", ink.Plain) }, "cde"},
+		{"Put wholly left of it", func(r *ink.Row) { r.Put(-9, "abc", ink.Plain) }, ""},
+		{"Right wider than its end", func(r *ink.Row) { r.Right(3, ink.S("abcde", ink.Plain)) }, "cde"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var r ink.Row
+			tt.write(&r)
+			if got := r.Text(); got != tt.want {
+				t.Errorf("the row reads %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

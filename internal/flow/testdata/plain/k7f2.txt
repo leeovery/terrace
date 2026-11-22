@@ -28,6 +28,61 @@
  ● web/service        ~1        ~ aws_ecs_service.web task_definition                                              7.1s
 
  terrace ─ apply acme-prod/production                                                                  eu-west-1 · k7f2
+ planned 14:02 · expires 15:02, in 1h 00m · tier production · needs your click and sign-in
+
+ ✖ replaces aws_db_instance.main                                                                           api/database
+     engine_version 15.4 → 16.1 forces replacement · it holds data
+ ▲ destroys aws_lb_listener_rule.legacy_redirect                                                                api/alb
+ ▲ destroys aws_route53_record.old_api                                                                          api/dns
+ ▲ drift: aws_security_group.db changed outside terrace                                                    api/database
+     this apply puts it back
+ · imports aws_s3_bucket.logs cleanly                                                                       data/bucket
+ · waits for round 2                                                                                           data/etl
+     planned against mock outputs from data/stream
+
+ +17 add   ~20 change   ±1 replace   -2 destroy   ←1 import                              24 units change · 16 unchanged
+
+ destroyed or replaced  3
+ ± aws_db_instance.main                   api/database   engine_version forces replacement
+ - aws_lb_listener_rule.legacy_redirect   api/alb
+ - aws_route53_record.old_api             api/dns
+
+ units  24 change
+ api/alb             ~1 -1     - aws_lb_listener_rule.legacy_redirect  ~ aws_lb_listener.https ssl_policy
+ api/cache           ~1        ~ aws_elasticache_replication_group.main engine_version
+ api/database        +1 ~2 ±1  ± aws_db_instance.main engine_version, parameter_group_name  +3 more
+ api/dns             +1 -1     - aws_route53_record.old_api  + aws_route53_record.api_v2
+ api/queue           +2        + aws_sqs_queue.jobs  + aws_sqs_queue.jobs_dlq
+ api/service         ~2        ~ aws_ecs_service.api desired_count  ~ aws_appautoscaling_policy.cpu target_value
+ auth/lambda         ~1        ~ aws_lambda_function.pre_signup runtime, source_code_hash
+ auth/pool           ~1        ~ aws_cognito_user_pool.main password_policy
+ data/alarms         +4        + aws_cloudwatch_metric_alarm.stream_lag  +3 more
+ data/bucket         ~1 ←1     ~ aws_s3_bucket_policy.raw policy  ← aws_s3_bucket.logs
+ data/etl            +2        + aws_glue_job.events  + aws_glue_trigger.hourly
+ data/stream         +3        + aws_kinesis_stream.events  + aws_iam_role.firehose  +1 more
+ data/warehouse      ~1        ~ aws_redshift_cluster.main number_of_nodes
+ ops/alarms          ~1        ~ aws_cloudwatch_metric_alarm.api_5xx threshold
+ ops/iam             ~2        ~ aws_iam_role.deploy max_session_duration  ~ aws_iam_role_policy.deploy policy
+ ops/sns             +1        + aws_sns_topic.oncall
+ platform/cluster    ~1        ~ aws_eks_cluster.main enabled_cluster_log_types
+ platform/ecr        +1        + aws_ecr_repository.worker
+ platform/endpoints  +2        + aws_vpc_endpoint.ssm  + aws_vpc_endpoint.ssmmessages
+ platform/nodes      ~2        ~ aws_eks_node_group.general scaling_config  ~ aws_eks_node_group.spot scaling_config
+ web/bucket          ~1        ~ aws_s3_bucket_lifecycle_configuration.assets rule
+ web/cdn             ~1        ~ aws_cloudfront_distribution.main default_cache_behavior, price_class
+ web/dns             ~1        ~ aws_route53_record.www alias
+ web/service         ~1        ~ aws_ecs_service.web task_definition
+ 16 units unchanged
+
+ the agent's note  14:04
+ │ The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot was taken at
+ │ 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
+
+ Apply k7f2 to acme-prod/production?  approved 14:10
+
+ ✓ signed in 14:11 · acme-prod-delete
+
+ terrace ─ apply acme-prod/production                                                                  eu-west-1 · k7f2
 
  approved 14:11 · round 1 of 2 · 24 units to apply · 16 unchanged
 
@@ -57,6 +112,19 @@
  ↻ data/etl             waits for round 2 · planned against mock outputs from data/stream
 
  ✓ round 1 of 2 done · 23 units applied  +15 ~20 ±1 -2 ←1                                                       13m 26s
+
+ round 2 of 2 · data/etl planned again · against real outputs from data/stream
+ planned 14:24 · expires 15:24, in 1h 00m · tier production · needs your click
+
+ +2 add   ~0 change   ±0 replace   -0 destroy   ←0 import
+
+ destroyed or replaced  none
+
+ units  1 change
+ data/etl  +2        + aws_glue_job.events  + aws_glue_trigger.hourly
+
+ Apply round 2 of k7f2 to acme-prod/production?  approved 14:25
+
  ✓ data/etl           +2        + aws_glue_job.events  + aws_glue_trigger.hourly                                  41.7s
 
  ✓ k7f2 done · 2 rounds                                                                                         15m 02s

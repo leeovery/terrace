@@ -126,7 +126,7 @@ func joined(groups []group) []ink.Span {
 // the first line ending before firstEnd. A group of one span too wide for
 // any line breaks at its spaces. The sheet moves to the row after.
 func (s *sheet) groups(x int, gs []group, opts ...groupsOption) {
-	o := groupsOptions{indent: x, end: s.f.end(), firstEnd: s.f.end()}
+	o := groupsOptions{indent: x, end: s.f.end(), firstEnd: s.f.end(), sep: sep}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -138,13 +138,13 @@ func (s *sheet) groups(x int, gs []group, opts ...groupsOption) {
 	for _, g := range gs {
 		if ink.SpansWidth(g) > o.end-o.indent && len(g) == 1 && strings.Contains(g[0].Text, " ") {
 			words := strings.Split(g[0].Text, " ")
-			items = append(items, item{[]ink.Span{ink.S(words[0], g[0].Pen)}, sep})
+			items = append(items, item{[]ink.Span{ink.S(words[0], g[0].Pen)}, o.sep})
 			for _, w := range words[1:] {
 				items = append(items, item{[]ink.Span{ink.S(w, g[0].Pen)}, ink.S(" ", ink.Plain)})
 			}
 			continue
 		}
-		items = append(items, item{g, sep})
+		items = append(items, item{g, o.sep})
 	}
 	var line []ink.Span
 	at, first := x, true
@@ -176,6 +176,7 @@ func (s *sheet) groups(x int, gs []group, opts ...groupsOption) {
 
 type groupsOptions struct {
 	indent, end, firstEnd int
+	sep                   ink.Span
 }
 
 type groupsOption func(*groupsOptions)
@@ -183,6 +184,12 @@ type groupsOption func(*groupsOptions)
 // firstEnd sets where the first line ends, short of something set on its
 // right.
 func firstEnd(e int) groupsOption { return func(o *groupsOptions) { o.firstEnd = e } }
+
+// indent sets the column the lines after the first start at.
+func indent(x int) groupsOption { return func(o *groupsOptions) { o.indent = x } }
+
+// partedBy parts the groups with sep, in sep's place.
+func partedBy(sep ink.Span) groupsOption { return func(o *groupsOptions) { o.sep = sep } }
 
 // key is a key and what it does, in a key line.
 type key struct {

@@ -52,23 +52,25 @@ func (s *screen) OpenKeys(ask terminal.Ask) (terminal.KeySource, error) {
 	if s.background {
 		return nil, terminal.ErrBackground
 	}
-	s.keys = &keys{c: make(chan terminal.Key), asked: ask == terminal.AskBackground}
-	if s.keys.asked {
+	s.keys = &keys{c: make(chan terminal.Key), ask: ask}
+	if ask == terminal.AskBackground {
 		s.keys.bg = s.bg
 	}
 	return s.keys, nil
 }
 
-// keys are a terminal's keys, none typed, that know whether the background
-// was asked and whether they were put back.
+// keys are a terminal's keys, none typed, that know what the terminal was
+// asked and whether they were put back.
 type keys struct {
 	c      chan terminal.Key
 	bg     *ink.RGB
-	asked  bool
+	ask    terminal.Ask
 	closed atomic.Bool
 }
 
 func (k *keys) C() <-chan terminal.Key { return k.c }
+
+func (*keys) Fence() error { return nil }
 
 func (k *keys) Pause() error { return nil }
 
@@ -177,25 +179,26 @@ func TestAStartInATerminalShowsItsRunLive(t *testing.T) {
 // Without room for a block, or in a dumb terminal, rows settle as plain
 // output has them, in colour, with no block; the keys are still read, so
 // Ctrl-C asks its question below the rows, but a dumb terminal is never
-// asked its background. Where stdin is no terminal, or the process is in
-// its background, no key is read, and the view goes on without
+// asked anything, its background or the question's fence, nor set to
+// bracketed paste. Where stdin is no terminal, or the process is in its
+// background, no key is read, and the view goes on without
 // (design/terminal-ui.md, "Narrow, short or dumb terminals", "NO_COLOR";
 // spec 4.8.1).
 func TestATerminalsViewKeepsToItsRoomAndSettings(t *testing.T) {
 	const xterm = "xterm-256color"
 	tests := []struct {
-		name      string
-		scr       *screen
-		term      string
-		stdin     bool
-		wantKeys  bool
-		wantAsked bool
+		name     string
+		scr      *screen
+		term     string
+		stdin    bool
+		wantKeys bool
+		wantAsk  terminal.Ask
 	}{
-		{"too narrow", &screen{cols: 51, rows: 40}, xterm, true, true, true},
-		{"too short", &screen{cols: 108, rows: 9}, xterm, true, true, true},
-		{"dumb", &screen{cols: 108, rows: 40}, "dumb", true, true, false},
-		{"stdin no terminal", &screen{cols: 51, rows: 40}, xterm, false, false, false},
-		{"a background job", &screen{cols: 51, rows: 40, background: true}, xterm, true, false, false},
+		{"too narrow", &screen{cols: 51, rows: 40}, xterm, true, true, terminal.AskBackground},
+		{"too short", &screen{cols: 108, rows: 9}, xterm, true, true, terminal.AskBackground},
+		{"dumb", &screen{cols: 108, rows: 40}, "dumb", true, true, terminal.AskNothing},
+		{"stdin no terminal", &screen{cols: 51, rows: 40}, xterm, false, false, terminal.AskNothing},
+		{"a background job", &screen{cols: 51, rows: 40, background: true}, xterm, true, false, terminal.AskNothing},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -211,19 +214,23 @@ func TestATerminalsViewKeepsToItsRoomAndSettings(t *testing.T) {
 			if got := tt.scr.keys != nil; got != tt.wantKeys {
 				t.Errorf("the terminal's keys read = %t, want %t", got, tt.wantKeys)
 			}
-			if tt.scr.keys != nil && tt.scr.keys.asked != tt.wantAsked {
-				t.Errorf("the terminal's background asked = %t, want %t", tt.scr.keys.asked, tt.wantAsked)
+			if tt.scr.keys != nil && tt.scr.keys.ask != tt.wantAsk {
+				t.Errorf("the terminal was asked %d, want %d", tt.scr.keys.ask, tt.wantAsk)
 			}
 		})
 	}
 	t.Run("NO_COLOR", func(t *testing.T) {
 		w := newWorld(t)
-		w.screen, w.env = &screen{cols: 108, rows: 40}, map[string]string{"TERM": "xterm-256color", "NO_COLOR": "1"}
+		scr := &screen{cols: 108, rows: 40}
+		w.screen, w.env = scr, map[string]string{"TERM": "xterm-256color", "NO_COLOR": "1"}
 
 		code, out := live(t, w)
 
 		if code != 0 || !strings.Contains(out, hideCursor) || strings.Contains(out, "\x1b[0") {
 			t.Errorf("terrace plan = %d, %q; want the live block with no colour", code, out)
+		}
+		if scr.keys.ask != terminal.AskAttributes {
+			t.Errorf("the terminal was asked %d, want its attributes alone, as the question's fence", scr.keys.ask)
 		}
 	})
 }
