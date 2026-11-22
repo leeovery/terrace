@@ -2,10 +2,9 @@ package listview_test
 
 import (
 	"fmt"
-	"math"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rivo/uniseg"
 
@@ -49,7 +48,7 @@ func TestAUnitAtTheFolderListedIsTheTopRow(t *testing.T) {
 					t.Errorf("tree reads\n%s\nwant a line with %q", got, want)
 				}
 			}
-			if top := strings.Split(got, "\n")[1]; !strings.Contains(top, "2d ago") {
+			if lines := strings.Split(got, "\n"); len(lines) < 2 || !strings.Contains(lines[1], "2d ago") {
 				t.Errorf("tree reads\n%s\nwant the unit listed as its top row", got)
 			}
 		})
@@ -128,23 +127,97 @@ func TestALongNamePutsItsOwnRowsPartsUnderIt(t *testing.T) {
 	t.Errorf("tree reads\n%s\nwant %s whole", got, long)
 }
 
-// A deep tree at the narrowest width keeps its names and its guides: no
-// part is drawn over either.
-func TestADeepTreeKeepsItsNamesAtTheNarrowestWidth(t *testing.T) {
+// A second run under way in a unit's row is one of its flags, its code
+// whole, after the first, which takes the last apply's place.
+func TestASecondRunUnderWayIsAFlag(t *testing.T) {
 	t.Parallel()
-	deep := "acme-prod/a/b/c/d/e/f/g/h/i/j/k"
-	units := []lists.Unit{heldLive(), applied2d(deep + "/vpc"), applied2d(deep + "/l/cluster")}
-	got := text(listview.Tree{From: path("acme-prod"), Units: units, When: listedAt}.Rows(52))
+	u := applied2d("acme-prod/production/api/database")
+	u.Holding = []runs.Holding{
+		{Run: "m3q9", Verb: config.VerbPlan, State: seam.StatePlanning},
+		{Run: "p4r7", Verb: config.VerbApply, State: seam.StateApplying},
+	}
+	got := text(listview.Tree{From: path("acme-prod/production"), Units: []lists.Unit{u}, When: listedAt}.Rows(108))
 
-	for _, want := range []string{"├─ vpc", "└─ cluster", "└─ database"} {
-		if lineWith(got, want) == "" {
-			t.Errorf("tree reads\n%s\nwant %q whole on its guide", got, want)
+	if line := lineWith(got, "database"); !strings.Contains(line, "⠋ planning in m3q9") || !strings.Contains(line, "⠋ p4r7") {
+		t.Errorf("database reads %q, want m3q9 under way, then p4r7", line)
+	}
+}
+
+// The lines under a name keep the tree's stems: a stem for the folder it's
+// in where a sibling follows it.
+func TestTheLinesUnderANameKeepTheStems(t *testing.T) {
+	t.Parallel()
+	long := "transit-gateway-attachments-and-route-tables-for-every-region"
+	units := []lists.Unit{applied2d("acme-prod/production/api/" + long), applied2d("acme-prod/production/api/database")}
+	lines := strings.Split(text(listview.Tree{From: path("acme-prod/production"), Units: units, When: listedAt}.Rows(108)), "\n")
+
+	for i, line := range lines {
+		if strings.Contains(line, long) && (i+1 == len(lines) || !strings.HasPrefix(lines[i+1], "   │  production")) {
+			t.Errorf("under %q reads %q, want its stem, then its parts from its name's column", line, lines[min(i+1, len(lines)-1)])
 		}
 	}
-	for line := range strings.Lines(got) {
-		if w := uniseg.StringWidth(strings.TrimRight(line, "\n")); w > 51 {
-			t.Errorf("%q is %d cells, past the page's end", line, w)
+}
+
+// The tree takes its medium form from 70 columns, the last apply's column
+// added, and its full form from 100, the tier's added.
+func TestTheTreesFormComesFromTheWidth(t *testing.T) {
+	t.Parallel()
+	tree := listview.Tree{From: path("acme-prod/production"), Units: []lists.Unit{applied2d("acme-prod/production/api/database")}, When: listedAt}
+	heading := func(width int) string { return strings.Split(text(tree.Rows(width)), "\n")[0] }
+	tests := []struct {
+		width         int
+		applied, tier bool
+	}{{69, false, false}, {70, true, false}, {99, true, false}, {100, true, true}}
+	for _, tt := range tests {
+		got := heading(tt.width)
+		if strings.Contains(got, "applied") != tt.applied || strings.Contains(got, "tier") != tt.tier {
+			t.Errorf("at %d the headings read %q, want applied %t and tier %t", tt.width, got, tt.applied, tt.tier)
 		}
+	}
+}
+
+// At 100 columns the full form draws its tier column in, so a drift and a
+// run with its counts fit on the unit's row.
+func TestTheFullFormKeepsADriftAndARunOnTheRowAt100(t *testing.T) {
+	t.Parallel()
+	u := applied2d("acme-prod/production/api/database")
+	totals := seam.Totals{Add: 1, Change: 2, Replace: 1}
+	u.Holding = []runs.Holding{{Run: "k7f2", Verb: config.VerbApply, State: seam.StateWaiting, Totals: &totals}}
+	u.Drift = &runs.Drift{Resources: []string{"aws_security_group.db"}, Run: "k7f2", At: listedAt.Now}
+	got := text(listview.Tree{From: path("acme-prod/production"), Units: []lists.Unit{u}, When: listedAt}.Rows(100))
+
+	if line := lineWith(got, "database"); !strings.Contains(line, "production") || !strings.Contains(line, "▲ drift  ? k7f2 +1 ~2 ±1") {
+		t.Errorf("tree reads\n%s\nwant database's tier, drift and k7f2 on its row", got)
+	}
+}
+
+// A unit at the top of the tree shows its own tier, and the folders
+// directly under it roll up as top folders do: every run that holds any of
+// their units, and below 70 columns no count.
+func TestAUnitAtTheTopShowsItsTierAndItsFoldersRollUpAsTopFolders(t *testing.T) {
+	t.Parallel()
+	held := applied2d("acme-prod/api/database")
+	held.Tier = "staging"
+	held.Holding = []runs.Holding{{Run: "k7f2", Verb: config.VerbApply, State: seam.StateWaiting}}
+	units := []lists.Unit{applied2d("acme-prod"), held, applied2d("acme-prod/api/cache")}
+	tree := listview.Tree{From: path("acme-prod"), Units: units, When: listedAt}
+
+	if top := strings.Split(text(tree.Rows(120)), "\n")[1]; !strings.Contains(top, "production") {
+		t.Errorf("the top row reads %q, want its own tier, production", top)
+	}
+	if api := lineWith(text(tree.Rows(52)), "api"); !strings.Contains(api, "? k7f2") || strings.Contains(api, "units") {
+		t.Errorf("api reads %q, want k7f2, which holds one of its units, and no count", api)
+	}
+}
+
+// A tree from no folder is the root's.
+func TestATreeFromNoFolderIsTheRoots(t *testing.T) {
+	t.Parallel()
+	units := []lists.Unit{applied2d("acme-prod/vpc"), applied2d("acme-staging/vpc")}
+	root := text(listview.Tree{From: path("."), Units: units, When: listedAt}.Rows(120))
+
+	if got := text(listview.Tree{Units: units, When: listedAt}.Rows(120)); got != root {
+		t.Errorf("the tree from no folder reads\n%s\nwant the root's\n%s", got, root)
 	}
 }
 
@@ -157,26 +230,25 @@ func manyUnits(n int) []lists.Unit {
 	return out
 }
 
-// fastest is the least time of three lays of a tree of units.
-func fastest(units []lists.Unit) time.Duration {
-	least := time.Duration(math.MaxInt64)
+// allocated is how many bytes a lay of a tree of units allocates, as the
+// runtime counts them, whatever the machine's load.
+func allocated(units []lists.Unit) uint64 {
 	tree := listview.Tree{From: unit.Root(), Units: units, When: listedAt}
-	for range 3 {
-		start := time.Now()
-		tree.Rows(120)
-		least = min(least, time.Since(start))
-	}
-	return least
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	tree.Rows(120)
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
 }
 
-// A tree is laid out in time near linear in its units: four times as many
-// take under ten times as long, where reading every unit for each folder
-// would take sixteen; a tree laid quickly either way passes, as the time a
-// machine under load loses to others swamps it.
-func TestATreeIsLaidOutInTimeNearLinearInItsUnits(t *testing.T) {
-	short, long := fastest(manyUnits(1000)), fastest(manyUnits(4000))
-	if long > slowdown*50*time.Millisecond && long > 10*short {
-		t.Errorf("Rows took %v of 4000 units against %v of 1000, want under ten times as long", long, short)
+// A tree is laid out in work near linear in its units: four times as many
+// allocate under eight times as much, where reading every unit for each
+// folder would allocate sixteen.
+func TestATreeIsLaidOutInWorkNearLinearInItsUnits(t *testing.T) {
+	short, long := allocated(manyUnits(1000)), allocated(manyUnits(4000))
+	if long > 8*short {
+		t.Errorf("Rows allocated %d bytes of 4000 units against %d of 1000, want under eight times as many", long, short)
 	}
 }
 

@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -107,7 +108,7 @@ func TestTheBackgroundIsReadToDA1AndEveryByteKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	bg, ok, read := askBackground(int(tty.Fd()), tty)
+	bg, ok, read := askBackground(int(tty.Fd()), tty, nil)
 	if took := time.Since(began); took >= AskWithin {
 		t.Errorf("asking took %s, want it done as DA1 answered, well within %s", took, AskWithin)
 	}
@@ -135,7 +136,7 @@ func TestTheBackgroundAskedAloneLeavesTheTerminalAsItWas(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bg, ok, err := background(tty, tty)
+	bg, ok, err := background(t.Context(), tty, tty)
 
 	if want := (ink.RGB{R: 0xf6, G: 0xf2, B: 0xee}); err != nil || !ok || bg != want {
 		t.Errorf("background() = %v, %t, %v; want %v", bg, ok, err, want)
@@ -160,6 +161,55 @@ func TestTheBackgroundAskedAloneLeavesTheTerminalAsItWas(t *testing.T) {
 	}
 }
 
+// A terminal whose foreground the process isn't in, as a pty of the test's
+// own, is asked nothing: it isn't set, and is sent nothing.
+func TestTheBackgroundIsntAskedOutsideTheForeground(t *testing.T) {
+	t.Parallel()
+	tty, other := pty(t)
+	was, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TIOCGETA)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, ok, err := Background(t.Context(), tty, tty)
+
+	if ok || err != nil {
+		t.Errorf("Background() = %t, %v; want no colour, and no error", ok, err)
+	}
+	if now, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TIOCGETA); err != nil || now.Lflag != was.Lflag {
+		t.Errorf("the terminal was set, %v", err)
+	}
+	if err := unix.SetNonblock(int(other.Fd()), true); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := other.Read(make([]byte, 64)); n > 0 {
+		t.Errorf("the terminal was sent %d bytes, want none", n)
+	}
+}
+
+// A background asked as its context ends waits no longer for the answer,
+// and puts the terminal back.
+func TestTheBackgroundsWaitEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+	tty, _ := pty(t)
+	was, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TIOCGETA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	began := time.Now()
+	_, ok, err := background(ctx, tty, tty)
+
+	if took := time.Since(began); ok || err != nil || took >= AskWithin {
+		t.Errorf("background() = %t, %v after %s; want no colour, at once", ok, err, took)
+	}
+	if back, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TIOCGETA); err != nil || back.Lflag != was.Lflag || back.Cc != was.Cc {
+		t.Errorf("the terminal wasn't put back as it was, %v", err)
+	}
+}
+
 // A terminal that answers nothing is waited on no longer than AskWithin.
 func TestATerminalThatAnswersNothingIsWaitedOnNoLonger(t *testing.T) {
 	t.Parallel()
@@ -170,7 +220,7 @@ func TestATerminalThatAnswersNothingIsWaitedOnNoLonger(t *testing.T) {
 	}
 	defer func() { _ = restore() }() // the test's own pty
 	began := time.Now()
-	got := readAnswers(int(tty.Fd()), began.Add(AskWithin))
+	got := readAnswers(int(tty.Fd()), began.Add(AskWithin), nil)
 	if took := time.Since(began); took > AskWithin+50*time.Millisecond || len(got) > 0 {
 		t.Errorf("read %q over %s, want nothing within %s", got, took, AskWithin)
 	}

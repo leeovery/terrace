@@ -1,11 +1,10 @@
 package ink_test
 
 import (
-	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leeovery/terrace/internal/ink"
 )
@@ -88,27 +87,65 @@ func TestWrapsBreakAtSpaces(t *testing.T) {
 	}
 }
 
-// fastestWrap is the least time of three wraps of value at 100 cells.
-func fastestWrap(value string) time.Duration {
-	least := time.Duration(math.MaxInt64)
-	for range 3 {
-		start := time.Now()
-		ink.WrapValue(value, 100)
-		least = min(least, time.Since(start))
+// Spans cut to fit always mark the cut: the span cut takes an ellipsis,
+// and a span that would fit whole before spans left off gives up a cell
+// for one.
+func TestCutSpansAlwaysMarksTheCut(t *testing.T) {
+	t.Parallel()
+	spans := func(texts ...string) []ink.Span {
+		out := make([]ink.Span, len(texts))
+		for i, s := range texts {
+			out[i] = ink.S(s, ink.Plain)
+		}
+		return out
 	}
-	return least
+	tests := []struct {
+		name  string
+		spans []ink.Span
+		n     int
+		want  string
+	}{
+		{"all fit", spans("abc", "de"), 5, "abcde"},
+		{"the second cut", spans("abc", "defg"), 5, "abcd…"},
+		{"the first fills the room, the rest left off", spans("abcd", "e"), 4, "abc…"},
+		{"the first cut", spans("abcdef", "g"), 4, "abc…"},
+		{"no room", spans("ab", "c"), 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got strings.Builder
+			for _, s := range ink.CutSpans(tt.spans, tt.n) {
+				got.WriteString(s.Text)
+			}
+			if got.String() != tt.want {
+				t.Errorf("CutSpans(%d) = %q, want %q", tt.n, got.String(), tt.want)
+			}
+		})
+	}
 }
 
-// A value wraps in time near linear in its length: each character is read
-// once, whatever line it ends on. One four times as long takes under ten
-// times as long, where reading the rest again for each line would take
-// sixteen; a value wrapped quickly either way passes, as the time a
-// machine under load loses to others swamps it.
-func TestAValueWrapsInTimeNearLinearInItsLength(t *testing.T) {
+// allocated is how many bytes f allocates, as the runtime counts them,
+// whatever the machine's load.
+func allocated(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// A value wraps in work near linear in its length: each character is read
+// once, whatever line it ends on. One four times as long allocates under
+// eight times as much, where reading the rest again for each line would
+// allocate sixteen.
+func TestAValueWrapsInWorkNearLinearInItsLength(t *testing.T) {
 	value := func(n int) string { return `"` + strings.Repeat("abcdefghi/", n/10) + `"` }
-	short, long := fastestWrap(value(50_000)), fastestWrap(value(200_000))
-	if long > slowdown*50*time.Millisecond && long > 10*short {
-		t.Errorf("WrapValue took %v of 200 KB against %v of 50 KB, want under ten times as long", long, short)
+	short := allocated(func() { ink.WrapValue(value(50_000), 100) })
+	long := allocated(func() { ink.WrapValue(value(200_000), 100) })
+	if long > 8*short {
+		t.Errorf("WrapValue allocated %d bytes of 200 KB against %d of 50 KB, want under eight times as many", long, short)
 	}
 	if got := strings.Join(ink.WrapValue(value(50_000), 100), ""); got != value(50_000) {
 		t.Error("WrapValue lost a character of a long value")

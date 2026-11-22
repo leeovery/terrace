@@ -249,6 +249,46 @@ func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.
 	}
 }
 
+// An account whose login, its reason given, doesn't fit beside it goes
+// under it alone: the others keep their one line, their columns set by
+// themselves.
+func TestOnlyTheAccountWhoseLoginDoesntFitIsStacked(t *testing.T) {
+	t.Parallel()
+	noGate := lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}
+	in := listview.Account{Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"},
+		Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true}, Write: noGate}}}
+	far := listview.Account{Name: "acme-shared", ID: "777788889999", Tiers: []config.TierName{"shared"},
+		Profiles: []lists.Profile{{Profile: "acme-shared", Write: noGate,
+			Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach}}}}}
+
+	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{in, far}, When: listedAt}.Rows(73))
+
+	if line := lineWith(got, "✓ acme-prod"); !strings.Contains(line, "signed in   production") {
+		t.Errorf("acme-prod reads %q, want its login and tier beside it", line)
+	}
+	if line := lineWith(got, "· acme-shared "); strings.Contains(line, "can't check") || !strings.Contains(got, "\n   can't check the login") {
+		t.Errorf("accounts reads\n%s\nwant acme-shared's login under it", got)
+	}
+}
+
+// The write-access note's reason is the first profile's whose check could
+// be asked and couldn't tell, not one no tier where a human approves names.
+func TestTheWriteAccessNoteSkipsAProfileNoGateNames(t *testing.T) {
+	t.Parallel()
+	acc := listview.Account{Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"},
+		Profiles: []lists.Profile{
+			{Profile: "acme-prod-sandbox", Login: lists.Login{SignedIn: true}, Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}},
+			{Profile: "acme-prod", Login: lists.Login{SignedIn: true}, Write: lists.Write{CanDelete: cloud.CanDeleteUnknown,
+				Unchecked: lists.Unchecked{Reason: lists.UncheckedReason(cloud.UncheckedSignIn)}}},
+		}}
+
+	got := strings.Join(strings.Fields(text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))), " ")
+
+	if want := "can delete: terrace couldn't read the sign-in"; !strings.Contains(got, want) {
+		t.Errorf("accounts reads %q, want %q", got, want)
+	}
+}
+
 // A delete sign-in not set up names the sso-session its account signs in
 // with where it's known (design/terminal-ui.md, "The delete sign-in and
 // write access").

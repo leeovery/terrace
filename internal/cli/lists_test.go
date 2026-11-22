@@ -30,6 +30,7 @@ type fakeLists struct {
 	units    []lists.Unit
 	accounts []lists.Account
 	target   unit.Path
+	rootName string
 	err      error
 	asked    []start.SurveyInput
 }
@@ -41,12 +42,21 @@ func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) (lists.Li
 	if err := ctx.Err(); err != nil {
 		return lists.Listing[terragrunt.UnitOutputs]{}, err
 	}
-	return lists.Listing[terragrunt.UnitOutputs]{Target: f.targetOf(in), RootName: "infra", Units: f.outputs}, f.err
+	return lists.Listing[terragrunt.UnitOutputs]{Target: f.targetOf(in), RootName: f.root(), Units: f.outputs}, f.err
 }
 
 func (f *fakeLists) Units(_ context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
 	f.asked = append(f.asked, in)
-	return lists.Listing[lists.Unit]{Target: f.targetOf(in), RootName: "infra", Units: f.units}, f.err
+	return lists.Listing[lists.Unit]{Target: f.targetOf(in), RootName: f.root(), Units: f.units}, f.err
+}
+
+// root is the repo's name, as its identity gives it: infra, where the test
+// sets none.
+func (f *fakeLists) root() string {
+	if f.rootName == "" {
+		return "infra"
+	}
+	return f.rootName
 }
 
 // targetOf is in's target as a survey finds it, read from the root, as
@@ -125,6 +135,36 @@ func TestOutputPrintsItsList(t *testing.T) {
 		t.Errorf("terrace output = %d, want 0", code)
 	}
 	golden(t, "output.txt", stdout)
+}
+
+// output names its units from the target the read found, not as it was
+// given, and the root, a unit, by the repo's name as its identity gives it.
+func TestOutputNamesItsUnitsFromTheTargetTheReadFound(t *testing.T) {
+	tests := []struct {
+		name   string
+		target unit.Path
+		reads  []terragrunt.UnitOutputs
+		want   string
+	}{
+		{"from the target found, the folder they share named once", path("acme-prod/production"),
+			[]terragrunt.UnitOutputs{{Unit: database, Status: terragrunt.StatusSucceeded, Outputs: []terragrunt.Output{}}},
+			" api\n\n database\n"},
+		{"the root, by the repo's name", unit.Root(),
+			[]terragrunt.UnitOutputs{{Unit: unit.Root(), Status: terragrunt.StatusSucceeded, Outputs: []terragrunt.Output{}}},
+			"\n estate\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.lists.outputs, w.lists.target, w.lists.rootName = tt.reads, tt.target, "estate"
+
+			code, stdout, _ := w.terrace("output", "./here")
+
+			if code != 0 || !strings.Contains(stdout, tt.want) {
+				t.Errorf("terrace output = %d,\n%s\nwant %q in it", code, stdout, tt.want)
+			}
+		})
+	}
 }
 
 // 3.1.22: output needs a target.

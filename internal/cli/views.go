@@ -30,7 +30,7 @@ type Screen interface {
 	OpenKeys(ask terminal.Ask) (terminal.KeySource, error)
 	// Background is the terminal's background, asked alone, its keys read
 	// only for the answer.
-	Background() (ink.RGB, bool, error)
+	Background(ctx context.Context) (ink.RGB, bool, error)
 	TakeStops() terminal.StopSource
 }
 

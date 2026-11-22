@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"testing"
@@ -10,6 +11,45 @@ import (
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/config"
 )
+
+// 3.3.1: a list in a terminal it can't read keys from, stdin elsewhere,
+// draws in colour without asking the terminal anything.
+func TestAListAsksNothingOfATerminalItCantReadFrom(t *testing.T) {
+	w := newWorld(t)
+	w.start(started(config.VerbPlan))
+	scr := &screen{cols: 73, rows: 40}
+	w.screen, w.terminals = scr, cli.Terminals{Stdout: true}
+	w.env = map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}
+
+	code, drawn, _ := w.terrace("runs")
+
+	if code != 0 || !strings.Contains(drawn, "\x1b[") || scr.asked != 0 {
+		t.Errorf("terrace runs = %d, colour %t, asking the background %d times; want 0, colour, and never",
+			code, strings.Contains(drawn, "\x1b["), scr.asked)
+	}
+}
+
+// 4.8.7: SIGTERM and SIGHUP end a list's wait for the terminal's answer as
+// an interrupt does: it's asked under the context they end.
+func TestAListsQuestionOfTheTerminalEndsWithATerminate(t *testing.T) {
+	w := newWorld(t)
+	w.start(started(config.VerbPlan))
+	scr := &screen{cols: 73, rows: 40}
+	w.screen, w.terminals = scr, cli.Terminals{Stdin: true, Stdout: true}
+	w.env = map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}
+	w.terminated = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(ctx)
+		cancel()
+		return ctx, cancel
+	}
+
+	code, _, _ := w.terrace("runs")
+
+	if code != 0 || scr.asked != 1 || !scr.askedEnded {
+		t.Errorf("terrace runs = %d, asking the background %d times, its context ended %t; want 0, once, under the context a terminate ends",
+			code, scr.asked, scr.askedEnded)
+	}
+}
 
 // sgr is an SGR escape, which sets a pen.
 var sgr = regexp.MustCompile("\x1b\\[[0-9;]*m")

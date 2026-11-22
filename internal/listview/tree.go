@@ -40,9 +40,10 @@ func (l Ls) Rows(width int) []ink.Row {
 // it: each folder's children in the order their units come, a chain of
 // folders that each hold one folder and no unit as one row. The rows at
 // its top are named as targets, from the folder; those below, by their
-// chain. Its top is the folder the units are named from (unit.Names): a
-// unit that is that folder is its top row, named by its own folder's
-// name, the root's by RootName, the units under it below it.
+// chain. Its top is the folder the units are named from (unit.Names), the
+// root where From is zero: a unit that is that folder is its top row,
+// named by its own folder's name, the root's by RootName, the units under
+// it below it.
 type Tree struct {
 	From unit.Path
 	// RootName is the repo's name, as its identity gives it.
@@ -55,6 +56,10 @@ type Tree struct {
 // under it.
 type node struct {
 	depth int
+	// top is whether the node is a folder at the top of the tree, or
+	// directly under a unit that is: its rollup names every run that holds
+	// any of its units.
+	top bool
 	// lasts are whether each of the node's folders above it, from the
 	// tree's second level, and the node itself, are the last of their
 	// siblings: they choose its guides.
@@ -100,10 +105,14 @@ func (t Tree) nodes() []node {
 	for i, u := range t.Units {
 		paths[i] = u.Path
 	}
-	from := unit.Names(t.RootName, t.From, paths).From
+	from := t.From
+	if from.IsZero() {
+		from = unit.Root()
+	}
+	from = unit.Names(t.RootName, from, paths).From
 	var out []node
-	var walk func(folder unit.Path, depth int, lasts []bool)
-	walk = func(folder unit.Path, depth int, lasts []bool) {
+	var walk func(folder unit.Path, depth int, lasts []bool, top bool)
+	walk = func(folder unit.Path, depth int, lasts []bool, top bool) {
 		places := ix.under[folder]
 		inside := make([]unit.Path, len(places))
 		for i, at := range places {
@@ -113,19 +122,20 @@ func (t Tree) nodes() []node {
 		slices.SortStableFunc(rows, func(a, b unit.Row) int { return cmp.Compare(ix.under[a.Path][0], ix.under[b.Path][0]) })
 		for i, r := range rows {
 			n := node{depth: depth, chain: r.Chain, unit: ix.byPath[r.Path], under: t.units(ix.under[r.Path])}
+			n.top = top && n.unit == nil
 			if depth > 0 {
 				n.lasts = append(append([]bool{}, lasts...), i == len(rows)-1)
 			}
 			out = append(out, n)
-			walk(r.Path, depth+1, n.lasts)
+			walk(r.Path, depth+1, n.lasts, depth == 0 && n.unit != nil)
 		}
 	}
 	if top, ok := ix.byPath[from]; ok {
 		out = append(out, node{chain: []string{t.nameOf(from)}, unit: top, under: t.units(ix.under[from])})
-		walk(from, 1, nil)
+		walk(from, 1, nil, true)
 		return out
 	}
-	walk(from, 0, nil)
+	walk(from, 0, nil, true)
 	return out
 }
 
@@ -193,17 +203,26 @@ func (n node) label() []ink.Span {
 
 func (n node) labelEnd() int { return n.x() + ink.SpansWidth(n.label()) }
 
-// cut is the node's name in room cells: a top row's target cut from its
-// start, keeping its last folders; a unit's, or a chain, from its end.
+// cut is the node's name in room cells: a top row's target, or a unit's
+// name, cut from its start, keeping its end; a chain from its end.
 func (n node) cut(room int) []ink.Span {
 	label := n.label()
 	if ink.SpansWidth(label) <= room || len(label) > 1 {
 		return ink.CutSpans(label, room)
 	}
-	if n.depth == 0 && n.unit == nil {
-		return []ink.Span{ink.S(ink.CutPath(label[0].Text, room), label[0].Pen)}
+	return []ink.Span{ink.S(ink.CutPath(label[0].Text, room), label[0].Pen)}
+}
+
+// tier is the tier the node's row shows: a unit's own, or the one a top
+// folder's units share; false where it shows none.
+func (n node) tier() (string, bool) {
+	switch {
+	case n.unit != nil:
+		return ink.Verbatim(string(n.unit.Tier)), true
+	case n.depth == 0:
+		return tierOf(n.under)
 	}
-	return []ink.Span{ink.S(ink.Cut(label[0].Text, room), label[0].Pen)}
+	return "", false
 }
 
 // treeForm is the shape the tree takes at a width, as search's does: the
@@ -233,9 +252,10 @@ func formAt(width int) treeForm {
 	return treeNarrow
 }
 
-// The least columns the tree's parts start at in each form, as the frames
-// set them, pushed right where the names reach past them; and the widths
-// of the last-apply and drift columns.
+// The columns the tree's parts start at in each form, as the frames set
+// them, pushed right where the names reach past them, and the full form's
+// tier drawn in where the room is short; and the widths of the last-apply
+// and drift columns.
 const (
 	wideTier    = 50
 	mediumApply = 30
@@ -248,9 +268,9 @@ const (
 	// flagsRoom and rollupRoom are the room a unit's flags, and a folder's
 	// rollup, keep before the page's end, which names push the columns no
 	// further than: a drift, then a run that holds it with its counts,
-	// "? k7f2 ~1"; and a count, a drift and a run, "8 units · ▲1 · ? k7f2",
-	// 21 cells.
-	flagsRoom  = driftColumn + 9
+	// "▲ drift  ? k7f2 +1 ~2 ±1"; and a count, a drift and a run,
+	// "8 units · ▲1 · ? k7f2", 21 cells.
+	flagsRoom  = driftColumn + 15
 	rollupRoom = 21
 )
 
@@ -269,7 +289,7 @@ type treeColumns struct {
 func columns(nodes []node, f treeForm, end int) treeColumns {
 	tierW := len("tier")
 	for _, n := range nodes {
-		if tier, ok := tierOf(n.under); ok {
+		if tier, ok := n.tier(); ok {
 			tierW = max(tierW, ink.Width(tier))
 		}
 	}
@@ -288,7 +308,8 @@ func columns(nodes []node, f treeForm, end int) treeColumns {
 	c := treeColumns{tier: -1, apply: -1, by: -1, counted: f != treeNarrow}
 	switch f {
 	case treeFull:
-		c.tier = max(wideTier, reach(end-tierW-tierGap-2*applyColumn-flagsRoom, units))
+		limit := end - tierW - tierGap - 2*applyColumn - flagsRoom
+		c.tier = max(min(wideTier, limit), reach(limit, units))
 		c.apply = c.tier + tierW + tierGap
 		c.by = c.apply + applyColumn
 		c.flags = c.by + applyColumn
@@ -304,14 +325,8 @@ func columns(nodes []node, f treeForm, end int) treeColumns {
 	return c
 }
 
-// extent is the column after the last of parts.
-func extent(parts []part) int {
-	last := parts[len(parts)-1]
-	return last.x + ink.SpansWidth(last.spans)
-}
-
 // Rows are the tree's headings and rows, a row width columns wide each,
-// in the form width takes.
+// in the form width takes: none passes the column before width.
 func (t Tree) Rows(width int) []ink.Row {
 	nodes := t.nodes()
 	end := width - 1
@@ -331,73 +346,129 @@ func (t Tree) Rows(width int) []ink.Row {
 	return rows
 }
 
-// parts are n's parts at c's columns: a top row's or a unit's tier, then a
-// unit's last apply and flags, or a folder's rollup.
+// part is a whole thing a row says after its name, set from column x: its
+// spans; the cells of them never cut, a run's mark and code, all of a part
+// with no counts; and what parts it from the part before it on a line
+// where it follows one, two blank cells where it's nil.
+type part struct {
+	x     int
+	spans []ink.Span
+	keep  int
+	sep   []ink.Span
+}
+
+// whole is spans as a part at x, never cut.
+func whole(x int, spans []ink.Span) part {
+	return part{x: x, spans: spans, keep: ink.SpansWidth(spans)}
+}
+
+func (p part) width() int { return ink.SpansWidth(p.spans) }
+
+func (p part) end() int { return p.x + p.width() }
+
+// gap is the cells between p and the part before it on a line.
+func (p part) gap() int {
+	if p.sep == nil {
+		return partGap
+	}
+	return ink.SpansWidth(p.sep)
+}
+
+// parts are n's parts at c's columns: a unit's tier, last apply and flags;
+// or a top folder's tier, then a folder's rollup.
 func (t Tree) parts(n node, c treeColumns) []part {
-	var parts []part
-	if n.depth == 0 || n.unit != nil {
-		if tier, ok := tierOf(n.under); ok && c.tier >= 0 {
-			parts = append(parts, part{c.tier, faint(tier)})
-		}
-	}
 	if n.unit != nil {
-		return append(parts, t.unitParts(*n.unit, c)...)
+		return t.unitParts(n, c)
 	}
-	if roll := rollup(n, c); len(roll) > 0 {
-		parts = append(parts, part{c.rollup, roll})
+	var parts []part
+	if tier, ok := n.tier(); ok && c.tier >= 0 {
+		parts = append(parts, whole(c.tier, faint(tier)))
 	}
-	return parts
+	return append(parts, rollup(n, c)...)
 }
 
 // row is n's row, its parts at c's columns, ending before end. Where they
 // don't fit, or its name doesn't before them, its name takes the line, cut
-// only where the line is too short for it, and its parts the line under
-// it, from its name's column.
+// only where the line is too short for it, and its parts the lines under
+// it.
 func (t Tree) row(n node, c treeColumns, end int) []ink.Row {
 	parts := t.parts(n, c)
 	var row ink.Row
 	if g := n.guide(); g != "" {
 		row.Put(3, g, ink.Faint)
 	}
-	if len(parts) == 0 {
+	if !oneLine(n, parts, end) {
 		row.Run(n.x(), n.cut(end-n.x())...)
-		return []ink.Row{row}
+		return append([]ink.Row{row}, n.underLines(parts, end)...)
 	}
-	if extent(parts) <= end && n.labelEnd()+partGap <= parts[0].x {
-		row.Run(n.x(), n.label()...)
-		setParts(&row, parts, end)
-		return []ink.Row{row}
-	}
-	row.Run(n.x(), n.cut(end-n.x())...)
-	var under ink.Row
-	if s := n.stems(); s != "" {
-		under.Put(3, s, ink.Faint)
-	}
-	x := n.x()
-	for i := range parts {
-		parts[i].x = x
-		x += ink.SpansWidth(parts[i].spans) + partGap
-	}
-	setParts(&under, parts, end)
-	return []ink.Row{row, under}
-}
-
-// setParts sets parts on row, each cut short of the next, the last short
-// of end.
-func setParts(row *ink.Row, parts []part, end int) {
-	for i, pt := range parts {
-		limit := end
-		if i+1 < len(parts) {
-			limit = parts[i+1].x - 1
+	row.Run(n.x(), n.label()...)
+	for i, p := range parts {
+		if i > 0 && p.sep != nil {
+			row.Run(p.x-p.gap(), p.sep...)
 		}
-		row.Run(pt.x, ink.CutSpans(pt.spans, limit-pt.x)...)
+		row.Run(p.x, p.spans...)
 	}
+	return []ink.Row{row}
 }
 
-// part is spans set from column x.
-type part struct {
-	x     int
-	spans []ink.Span
+// oneLine reports whether n's name and parts fit on its row before end,
+// whole, each part clear of the one before it.
+func oneLine(n node, parts []part, end int) bool {
+	if len(parts) == 0 {
+		return n.labelEnd() <= end
+	}
+	if n.labelEnd()+partGap > parts[0].x || parts[len(parts)-1].end() > end {
+		return false
+	}
+	for i := 1; i < len(parts); i++ {
+		if parts[i-1].end()+min(parts[i].gap(), 1) > parts[i].x {
+			return false
+		}
+	}
+	return true
+}
+
+// underLines are parts on the lines under n's name, with its stems: whole,
+// from its name's column, a part that won't fit before end starting the
+// next line. Where even a part's mark and code wouldn't fit from there,
+// the lines start as far left as they need; a part wider than a line alone
+// has its counts cut, marked.
+func (n node) underLines(parts []part, end int) []ink.Row {
+	need := 0
+	for _, p := range parts {
+		need = max(need, min(p.width(), p.keep+1))
+	}
+	from := max(min(n.x(), end-need), 0)
+	stems := []rune(n.stems())
+	stems = stems[:max(min(len(stems), from-1-3), 0)]
+	var lines []ink.Row
+	var line *ink.Row
+	x := from
+	for _, p := range parts {
+		if line != nil && x+p.gap()+p.width() > end {
+			line = nil
+		}
+		if line == nil {
+			lines = append(lines, ink.Row{})
+			line = &lines[len(lines)-1]
+			if len(stems) > 0 {
+				line.Put(3, string(stems), ink.Faint)
+			}
+			x = from
+		} else {
+			if p.sep != nil {
+				line.Run(x, p.sep...)
+			}
+			x += p.gap()
+		}
+		spans := p.spans
+		if x+p.width() > end {
+			spans = ink.CutSpans(spans, end-x)
+		}
+		line.Run(x, spans...)
+		x += ink.SpansWidth(spans)
+	}
+	return lines
 }
 
 // tierOf is the tier units share, false where they take more than one.
@@ -413,13 +484,14 @@ func tierOf(units []lists.Unit) (string, bool) {
 	return ink.Verbatim(string(units[0].Tier)), true
 }
 
-// rollup is a folder's: how many units it holds, how many have drifted,
-// and the runs that hold them, each by its mark and code: at the top of the
-// tree, every run that holds any; below it, the runs that hold all of
-// them. Below 70 columns a top row leaves out its count.
-func rollup(n node, c treeColumns) []ink.Span {
+// rollup is a folder's, from c's rollup column, each part whole and after
+// the first parted by " · ": how many units it holds, how many have
+// drifted, and each run that holds them, by its mark and code: for a top
+// folder, every run that holds any; below them, the runs that hold all of
+// them. Below 70 columns a top folder leaves out its count.
+func rollup(n node, c treeColumns) []part {
 	var groups [][]ink.Span
-	if n.depth > 0 || c.counted {
+	if !n.top || c.counted {
 		groups = append(groups, faint(flow.Plural(len(n.under), "unit", "units")))
 	}
 	drifted := 0
@@ -435,14 +507,17 @@ func rollup(n node, c treeColumns) []ink.Span {
 		m, _ := flow.RunMark(h.State)
 		groups = append(groups, []ink.Span{ink.S(m.Text+" ", m.Pen), ink.S(string(h.Run), ink.Plain)})
 	}
-	var out []ink.Span
+	parts := make([]part, len(groups))
+	x := c.rollup
 	for i, g := range groups {
+		parts[i] = whole(x, g)
 		if i > 0 {
-			out = append(out, ink.S(" · ", ink.Faint))
+			parts[i].sep = []ink.Span{ink.S(" · ", ink.Faint)}
+			parts[i].x = x + parts[i].gap()
 		}
-		out = append(out, g...)
+		x = parts[i].end()
 	}
-	return out
+	return parts
 }
 
 // heldBy are the readable runs that hold any of units, in the order
@@ -470,23 +545,27 @@ func holdingAll(units []lists.Unit) []runs.Holding {
 	return slices.DeleteFunc(any, func(h runs.Holding) bool { return held[h.Run] < len(units) })
 }
 
-// holding are the runs a folder's rollup names: at the top of the tree,
-// every run that holds any of its units; below it, those that hold all.
+// holding are the runs a folder's rollup names: for a top folder, every
+// run that holds any of its units; below them, those that hold all.
 func (n node) holding() []runs.Holding {
-	if n.depth > 0 {
+	if !n.top {
 		return holdingAll(n.under)
 	}
 	any, _ := heldBy(n.under)
 	return any
 }
 
-// unitParts are a unit's parts: its last apply and the run that made it,
-// or in its place, a run of it under way; then its flags, from past the
-// run under way where it reaches their column, the other runs that hold
-// it among them.
-func (t Tree) unitParts(u lists.Unit, c treeColumns) []part {
-	live, rest := splitHolding(u.Holding)
+// unitParts are a unit's parts: its tier where the form shows it; its
+// last apply and the run that made it, or in its place, a run of it under
+// way; then its flags, from past the run under way where it reaches their
+// column, the other runs that hold it among them.
+func (t Tree) unitParts(n node, c treeColumns) []part {
+	u := *n.unit
 	var parts []part
+	if tier, _ := n.tier(); c.tier >= 0 {
+		parts = append(parts, whole(c.tier, faint(tier)))
+	}
+	live, rest := splitHolding(u.Holding)
 	flags := c.flags
 	switch {
 	case len(live) > 0:
@@ -495,42 +574,36 @@ func (t Tree) unitParts(u lists.Unit, c treeColumns) []part {
 			at = c.flags
 		}
 		h := live[0]
-		parts = append(parts, part{at, []ink.Span{ink.S("⠋ ", ink.AccentPen), ink.S(string(h.State)+" in "+string(h.Run), ink.Plain)}})
+		p := whole(at, []ink.Span{ink.S("⠋ ", ink.AccentPen), ink.S(string(h.State)+" in "+string(h.Run), ink.Plain)})
+		parts = append(parts, p)
 		rest = append(live[1:], rest...)
-		flags = max(flags, extent(parts)+partGap)
+		flags = max(flags, p.end()+partGap)
 	case c.apply >= 0:
 		parts = append(parts, t.applied(u, c)...)
 	}
 	return append(parts, flagParts(u, rest, flags)...)
 }
 
-// flagParts are a unit's flags from column x: its drift, in a column of
-// its own, then the runs that hold it and its exclusion; an exclusion with
-// nothing before or after it takes the drift's column.
+// flagParts are a unit's flags from column x, each a part of its own: its
+// drift, in a column of its own, then each run that holds it, and its
+// exclusion; an exclusion with nothing before or after it takes the
+// drift's column.
 func flagParts(u lists.Unit, holding []runs.Holding, x int) []part {
-	var after [][]ink.Span
-	for _, h := range holding {
-		after = append(after, holdingSpans(h))
+	if u.Drift == nil && u.Excluded != nil && len(holding) == 0 {
+		return []part{whole(x, excluded())}
 	}
 	var parts []part
-	switch {
-	case u.Drift != nil:
-		parts = append(parts, part{x, []ink.Span{ink.S("▲ drift", ink.YellowPen)}})
-	case u.Excluded != nil && len(after) == 0:
-		return []part{{x, excluded()}}
+	if u.Drift != nil {
+		parts = append(parts, whole(x, []ink.Span{ink.S("▲ drift", ink.YellowPen)}))
+	}
+	next := x + driftColumn
+	for _, h := range holding {
+		p := holdingPart(next, h)
+		parts = append(parts, p)
+		next = p.end() + partGap
 	}
 	if u.Excluded != nil {
-		after = append(after, excluded())
-	}
-	var spans []ink.Span
-	for i, a := range after {
-		if i > 0 {
-			spans = append(spans, ink.S("  ", ink.Plain))
-		}
-		spans = append(spans, a...)
-	}
-	if len(spans) > 0 {
-		parts = append(parts, part{x + driftColumn, spans})
+		parts = append(parts, whole(next, excluded()))
 	}
 	return parts
 }
@@ -542,11 +615,11 @@ func excluded() []ink.Span { return []ink.Span{ink.S("◌ excluded", ink.Faint)}
 func (t Tree) applied(u lists.Unit, c treeColumns) []part {
 	a := u.LastApply
 	if a == nil {
-		return []part{{c.apply, faint("never")}}
+		return []part{whole(c.apply, faint("never"))}
 	}
-	parts := []part{{c.apply, faint(t.When.age(a.At))}}
+	parts := []part{whole(c.apply, faint(t.When.age(a.At)))}
 	if c.by >= 0 && a.Run != "" {
-		parts = append(parts, part{c.by, faint(string(a.Run))})
+		parts = append(parts, whole(c.by, faint(string(a.Run))))
 	}
 	return parts
 }
@@ -565,20 +638,21 @@ func splitHolding(hs []runs.Holding) (live, rest []runs.Holding) {
 	return live, rest
 }
 
-// holdingSpans are a run that holds a unit, by its mark and code, then the
-// unit's counts in its plan; or that its record can't be read.
-func holdingSpans(h runs.Holding) []ink.Span {
+// holdingPart is a run that holds a unit, as a part at x: by its mark and
+// code, never cut, then the unit's counts in its plan; or that its record
+// can't be read, whole.
+func holdingPart(x int, h runs.Holding) part {
 	if h.Unreadable != nil {
-		return []ink.Span{ink.S("· ", ink.Faint), ink.S(string(h.Run), ink.Plain), ink.S(" unreadable", ink.Faint)}
+		return whole(x, []ink.Span{ink.S("· ", ink.Faint), ink.S(string(h.Run), ink.Plain), ink.S(" unreadable", ink.Faint)})
 	}
 	m, _ := flow.RunMark(h.State)
 	if m.Pen == ink.YellowBold {
 		// The frames bold a waiting run's mark in a rollup, never in a unit's row.
 		m.Pen = ink.YellowPen
 	}
-	out := []ink.Span{ink.S(m.Text+" ", m.Pen), ink.S(string(h.Run), ink.Plain)}
+	p := whole(x, []ink.Span{ink.S(m.Text+" ", m.Pen), ink.S(string(h.Run), ink.Plain)})
 	if h.Totals != nil && !h.Totals.IsZero() {
-		out = append(append(out, ink.S(" ", ink.Plain)), flow.CountSpans(*h.Totals)...)
+		p.spans = append(append(p.spans, ink.S(" ", ink.Plain)), flow.CountSpans(*h.Totals)...)
 	}
-	return out
+	return p
 }

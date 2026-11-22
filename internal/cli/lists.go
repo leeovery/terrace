@@ -43,9 +43,13 @@ func (c commands) emitList(cmd *cobra.Command, f format, v any, rows func(width 
 // where stdout is no terminal (8.2.3). A list prints and exits, so of a
 // terminal it asks only its background, for its shade, once its rows are
 // gathered, where stdin is the terminal too and it isn't dumb: it reads no
-// keys and takes no Ctrl-Z. A terminal that can't be put back after is the
-// command's error, once the rows are printed.
+// keys and takes no Ctrl-Z. SIGTERM and SIGHUP end the wait for its answer
+// as an interrupt does (Deps.Terminated), the terminal put back. A terminal
+// that can't be put back after is the command's error, once the rows are
+// printed.
 func (c commands) printed(cmd *cobra.Command, rows func(width int) []ink.Row) error {
+	ctx, stop := c.terminable(cmd.Context())
+	defer stop()
 	getenv := c.getenv()
 	screen := c.deps.Screen
 	tty := c.deps.Terminals.Stdout && screen != nil
@@ -59,7 +63,7 @@ func (c commands) printed(cmd *cobra.Command, rows func(width int) []ink.Row) er
 		var background func() (ink.RGB, bool)
 		if tty && c.deps.Terminals.Stdin && getenv("TERM") != "dumb" {
 			background = func() (ink.RGB, bool) {
-				bg, ok, err := screen.Background()
+				bg, ok, err := screen.Background(ctx)
 				asked = err
 				return bg, ok
 			}

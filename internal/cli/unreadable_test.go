@@ -186,6 +186,29 @@ func TestAnOverlapWithARunItCantReadNamesItsFolder(t *testing.T) {
 	}
 }
 
+// 10.3.5: a run whose start can't be read is listed with neither a time
+// nor a target, as nothing says them.
+func TestRunsLeavesAnUnreadStartsTargetBlank(t *testing.T) {
+	w := newWorld(t)
+	noStart(t, w.start(started(config.VerbApply)))
+
+	_, plain, _ := w.terrace("runs")
+
+	if line := strings.Fields(lineOf(plain, "k7f2")); strings.Join(line, " ") != "· k7f2 unreadable" {
+		t.Errorf("terrace runs reads %q, want k7f2 unreadable, no time or target", lineOf(plain, "k7f2"))
+	}
+}
+
+// lineOf is the first of text's lines with part in it.
+func lineOf(text, part string) string {
+	for line := range strings.Lines(text) {
+		if strings.Contains(line, part) {
+			return strings.TrimRight(line, "\n")
+		}
+	}
+	return ""
+}
+
 // 3.4.11, 10.3.5: runs lists a run whose record can't be read whenever it
 // started, as far as it can be read, saying why.
 func TestRunsListsARunItCantRead(t *testing.T) {

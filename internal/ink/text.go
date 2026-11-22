@@ -21,6 +21,12 @@ func Cut(text string, n int) string {
 	if Width(text) <= n {
 		return text
 	}
+	return cut(text, n)
+}
+
+// cut is text cut to an ellipsis in at most n cells, whether or not it
+// would fit whole.
+func cut(text string, n int) string {
 	if n < 1 {
 		return ""
 	}

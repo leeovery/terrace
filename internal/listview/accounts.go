@@ -131,44 +131,54 @@ func tierNames(tiers []config.TierName) []string {
 }
 
 // accountColumns are where an account row's id, its login and its
-// environment start, whether the environment fits beside them, and whether
-// the login goes under the account, where it doesn't fit beside it.
+// environment start, and whether the environment fits beside them; and
+// the end and narrowness of the page, which choose whether an account's
+// login goes under it.
 type accountColumns struct {
-	id, state, env   int
-	envFits, stacked bool
+	id, state, env, end int
+	envFits, narrow     bool
+}
+
+// stacked reports whether an account's login, words, goes under it: below
+// 70 columns, or where it doesn't fit beside it.
+func (c accountColumns) stacked(words string) bool {
+	return c.narrow || c.state+ink.Width(words) > c.end
 }
 
 // columns lines the accounts' rows up: each column three cells past the
-// widest of the one before it.
+// widest of the one before it, of the accounts whose rows aren't stacked.
 func (a Accounts) columns(p *flow.Page) accountColumns {
 	var name, id, state, env int
 	for _, acc := range a.Accounts {
 		name = max(name, ink.Width(acc.label()))
 		id = max(id, ink.Width(string(acc.ID)))
-		state = max(state, ink.Width(acc.standing(a.When).words))
-		env = max(env, ink.SpansWidth(acc.environment()))
 	}
-	c := accountColumns{id: 3 + name + accountGap}
+	c := accountColumns{id: 3 + name + accountGap, end: p.End(), narrow: p.Narrow()}
 	c.state = c.id
 	if id > 0 {
 		c.state += id + accountGap
 	}
+	for _, acc := range a.Accounts {
+		if words := acc.standing(a.When).words; !c.stacked(words) {
+			state = max(state, ink.Width(words))
+			env = max(env, ink.SpansWidth(acc.environment()))
+		}
+	}
 	c.env = c.state + state + accountGap
 	c.envFits = c.env+env <= p.End()
-	c.stacked = p.Narrow() || c.state+state > p.End()
 	return c
 }
 
 // row writes acc's rows on p: its mark, name, id, login and environment;
-// below 70 columns, or where the login doesn't fit beside them, the id at
-// the right edge and the rest under it. Then
-// how to sign in where it's signed out, and its delete sign-ins.
+// below 70 columns, or where its login doesn't fit beside them, the id at
+// the right edge and the rest under it. Then how to sign in where it's
+// signed out, and its delete sign-ins.
 func (acc Account) row(p *flow.Page, c accountColumns, w When) {
 	st := acc.standing(w)
 	row := p.Line()
 	row.Put(1, st.mark.Text, st.mark.Pen)
 	env := acc.environment()
-	if c.stacked {
+	if c.stacked(st.words) {
 		id := string(acc.ID)
 		row.Put(3, ink.Cut(acc.label(), p.End()-ink.Width(id)-accountGap-3), ink.Bold)
 		row.Right(p.End(), ink.S(id, ink.Faint))

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"maps"
 	"os"
@@ -19,7 +20,8 @@ import (
 
 // screen is a terminal for a run's view: its size, its background, keys
 // that never come, and Ctrl-Z, never pressed. A background job's screen
-// gives no keys. It counts the times its background is asked alone.
+// gives no keys. It counts the times its background is asked alone, and
+// whether the context it was last asked under had ended.
 type screen struct {
 	cols, rows int
 	bg         *ink.RGB
@@ -27,10 +29,12 @@ type screen struct {
 	keys       *keys
 	stops      *stops
 	asked      int
+	askedEnded bool
 }
 
-func (s *screen) Background() (ink.RGB, bool, error) {
+func (s *screen) Background(ctx context.Context) (ink.RGB, bool, error) {
 	s.asked++
+	s.askedEnded = ctx.Err() != nil
 	if s.bg == nil || s.background {
 		return ink.RGB{}, false, nil
 	}
