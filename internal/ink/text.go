@@ -137,31 +137,42 @@ const valueBreaks = " .:/-"
 // WrapValue is a value in lines of at most n cells with every character
 // kept, as a value wraps under itself: after the last space, dot, colon,
 // slash or dash that fits, where one falls in the last third of the line,
-// and at n cells where none does. The spaces at a break are dropped.
+// and at n cells where none does. A space at a break ends the line it
+// breaks after.
 func WrapValue(text string, n int) []string {
 	n = max(n, 1)
+	gs := collect(text)
 	var out []string
-	for Width(text) > n {
-		gs := collect(text)
-		fit, used := 0, 0
-		for fit < len(gs) && used+gs[fit].width <= n {
-			used += gs[fit].width
-			fit++
-		}
-		cut := fit
-		for i := fit - 1; i >= 0; i-- {
-			if strings.Contains(valueBreaks, gs[i].text) {
-				if Width(join(gs[:i+1])) >= n*2/3 {
-					cut = i + 1
-				}
-				break
-			}
-		}
-		cut = max(cut, 1)
-		out = append(out, strings.TrimRight(join(gs[:cut]), " "))
-		text = strings.TrimLeft(join(gs[cut:]), " ")
+	for start := 0; start < len(gs); {
+		cut := start + valueLine(gs[start:], n)
+		out = append(out, join(gs[start:cut]))
+		start = cut
 	}
-	return append(out, text)
+	if len(out) == 0 {
+		return []string{text}
+	}
+	return out
+}
+
+// valueLine is how many of gs the first line of a value wrapped at n cells
+// takes: all that fit where they all do, else up to the last break that
+// fits in the line's last third, else as many as fit, and one at least.
+func valueLine(gs []grapheme, n int) int {
+	fit, used, after := 0, 0, 0
+	for fit < len(gs) && used+gs[fit].width <= n {
+		used += gs[fit].width
+		fit++
+		if strings.Contains(valueBreaks, gs[fit-1].text) && used >= n*2/3 {
+			after = fit
+		}
+	}
+	switch {
+	case fit == len(gs):
+		return fit
+	case after > 0:
+		return after
+	}
+	return max(fit, 1)
 }
 
 type grapheme struct {

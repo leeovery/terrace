@@ -19,6 +19,30 @@ const backgroundQuery = "\x1b]11;?\x07\x1b[c"
 // AskWithin is how long terrace waits for a terminal's answer.
 const AskWithin = 150 * time.Millisecond
 
+// Background asks the terminal out is its background colour, in, a
+// terminal whose foreground the process is in, set to take keys only while
+// it waits for the answer, as a view that prints and exits asks it: no key
+// is read after, and no bracketed paste set. It's false where the terminal
+// gave no colour, or isn't asked, being no terminal or in the background.
+// What's typed meanwhile is read with the answer, and dropped.
+func Background(in, out *os.File) (ink.RGB, bool, error) {
+	if !IsTerminal(in) || !Foreground(in) {
+		return ink.RGB{}, false, nil
+	}
+	return background(in, out)
+}
+
+// background is Background of a terminal in whose foreground the process
+// is.
+func background(in, out *os.File) (ink.RGB, bool, error) {
+	restore, err := keysMode(in)
+	if err != nil {
+		return ink.RGB{}, false, err
+	}
+	bg, ok, _ := askBackground(int(in.Fd()), out)
+	return bg, ok, restore()
+}
+
 // askBackground asks the terminal out is its background colour and reads
 // its answers from fd, set to take keys, until it answers DA1 or AskWithin
 // passes, each read waiting no longer than the time left. It's the colour,

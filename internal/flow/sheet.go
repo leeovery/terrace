@@ -182,12 +182,18 @@ type groupsOptions struct {
 // GroupsOption sets how groups are laid out.
 type GroupsOption func(*groupsOptions)
 
-// FirstEnd sets where the first line ends, short of something set on its
+// firstEnd sets where the first line ends, short of something set on its
 // right.
-func FirstEnd(e int) GroupsOption { return func(o *groupsOptions) { o.firstEnd = e } }
+func firstEnd(e int) GroupsOption { return func(o *groupsOptions) { o.firstEnd = e } }
 
-// Indent sets the column the lines after the first start at.
-func Indent(x int) GroupsOption { return func(o *groupsOptions) { o.indent = x } }
+// EndBefore sets the column every line ends before, in the sheet's end's
+// place, so groups drawn at a terminal's own width wrap there.
+func EndBefore(e int) GroupsOption {
+	return func(o *groupsOptions) { o.end, o.firstEnd = e, e }
+}
+
+// indent sets the column the lines after the first start at.
+func indent(x int) GroupsOption { return func(o *groupsOptions) { o.indent = x } }
 
 // PartedBy parts the groups with sep, in sep's place.
 func PartedBy(sep ink.Span) GroupsOption { return func(o *groupsOptions) { o.sep = sep } }

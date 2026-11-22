@@ -65,7 +65,6 @@ func todaysRuns() []listview.Run {
 	h3w8 := started("h3w8", config.VerbApply, "acme-shared/shared", seam.ByAgent, "dns/zones", "iam/sso")
 	w2j5 := started("w2j5", config.VerbDestroy, "acme-staging/staging/web/cdn", seam.ByAgent, "cdn")
 	d8x3 := started("d8x3", config.VerbApply, "acme-staging/staging/data", seam.ByAgent, "etl", "bucket", "stream")
-	d8x3.Units[0].Name = "data/etl" // as the frame names it
 	failed := applied(d8x3)
 	failed[0].Outcome = seam.OutcomeFailed
 	return []listview.Run{

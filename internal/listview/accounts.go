@@ -23,21 +23,12 @@ type Accounts struct {
 	When     When
 }
 
-// Account is an account as accounts lists it: as the lists gather it, with
-// how many units it holds, 0 where that isn't known, and what the AWS
-// config would take to set up each of its delete sign-ins not set up.
+// Account is an account as accounts lists it: as the lists gather it, and
+// the permission set a delete sign-in not set up would take, which the
+// setup's lines leave out where it's empty.
 type Account struct {
 	lists.Account
-	Units  int
-	Setups map[config.ProfileName]DeleteSetup
-}
-
-// DeleteSetup is what a delete sign-in's profile names besides its
-// account: the sso-session it signs in with, and the permission set it
-// takes. Either is left out of the setup's lines where it's empty.
-type DeleteSetup struct {
-	Session  string
-	RoleName string
+	DeleteRole string
 }
 
 // The gap between an account row's columns.
@@ -75,16 +66,52 @@ func (acc Account) warn(p *flow.Page) bool {
 			groups = append(groups, []ink.Span{ink.S(w, ink.Plain)})
 		}
 		p.Groups(3, groups, flow.PartedBy(ink.S(" ", ink.Plain)))
-		fix := "give them read-only and an apply role that can't delete in " + strings.Join(tierNames(acc.Tiers), " and ")
+		fix := "give them read-only and an apply role that can't delete in " + strings.Join(tierNames(acc.Gated), " and ")
 		wrapAt(p, 5, fix, ink.Faint)
 		return true
 	case cloud.CanDeleteUnknown:
 		p.Line().Put(1, "·", ink.CyanPen)
-		wrapAt(p, 3, name+": can't check whether your everyday credentials can delete", ink.Faint)
+		wrapAt(p, 3, because(name+": can't check whether your everyday credentials can delete", acc.unchecked()), ink.Faint)
 		return true
 	case cloud.CanDeleteNo:
 	}
 	return false
+}
+
+// unchecked is why the write-access check of acc's first profile it
+// couldn't tell of couldn't, the zero Unchecked where none.
+func (acc Account) unchecked() lists.Unchecked {
+	for _, p := range acc.Profiles {
+		if w := p.Write; w.CanDelete != cloud.CanDeleteYes && w.CanDelete != cloud.CanDeleteNo && w.Unchecked.Reason != lists.UncheckedNoGate {
+			return w.Unchecked
+		}
+	}
+	return lists.Unchecked{}
+}
+
+// reasons word why a check couldn't tell, as a person reads it; a reason
+// the account's row says already, as signed out, has none.
+var reasons = map[lists.UncheckedReason]string{
+	lists.UncheckedOutOfReach:                            "the cloud is out of reach",
+	lists.UncheckedReason(cloud.UncheckedDenied):         "AWS refused the question",
+	lists.UncheckedReason(cloud.UncheckedMissingContext): "the answer turns on context AWS wasn't given",
+	lists.UncheckedReason(cloud.UncheckedNoRole):         "the permission set has no role in this account",
+	lists.UncheckedReason(cloud.UncheckedPrincipal):      "terrace couldn't find whose credentials they are",
+	lists.UncheckedReason(cloud.UncheckedSignIn):         "terrace couldn't read the sign-in",
+}
+
+// because is words, then why u couldn't tell, where there's a reason to
+// give: the action, keys, permission set or principal it names after it,
+// but for the cloud out of reach, whose detail is an error's.
+func because(words string, u lists.Unchecked) string {
+	why, ok := reasons[u.Reason]
+	if !ok {
+		return words
+	}
+	if u.Detail != "" && u.Reason != lists.UncheckedOutOfReach {
+		why += " (" + ink.Verbatim(u.Detail) + ")"
+	}
+	return words + ": " + why
 }
 
 // wrapAt writes text from column x, wrapping at its spaces within p's end.
@@ -167,7 +194,7 @@ func (acc Account) row(p *flow.Page, c accountColumns, w When) {
 		p.Line().Put(3, "to sign in:", ink.Faint)
 		p.Next()
 		for _, l := range st.logins {
-			p.Line().Put(5, l, ink.CyanPen)
+			p.Line().Put(5, ink.Verbatim(l), ink.CyanPen)
 			p.Next()
 		}
 	}
@@ -203,10 +230,9 @@ func (acc Account) deleteSignin(p *flow.Page, d lists.DeleteSignin) {
 	}
 	p.Line().Put(3, "to set it up, add to ~/.aws/config:", ink.Faint)
 	p.Next()
-	setup := acc.Setups[d.Profile]
 	lines := []string{"[profile " + profile + "]"}
 	for _, kv := range [][2]string{
-		{"sso_session", setup.Session}, {"sso_account_id", string(acc.ID)}, {"sso_role_name", setup.RoleName},
+		{"sso_session", d.Session}, {"sso_account_id", string(acc.ID)}, {"sso_role_name", acc.DeleteRole},
 	} {
 		if kv[1] != "" {
 			lines = append(lines, kv[0]+" = "+ink.Verbatim(kv[1]))
@@ -265,7 +291,7 @@ func (acc Account) standing(w When) standing {
 	case len(untold) > 0 && untold[0].Login.Unchecked.Reason == lists.UncheckedEnvironmentEmpty:
 		return standing{mark: ink.S("·", ink.Faint), words: "the estate's config chooses its credentials", pen: ink.Plain}
 	case len(untold) > 0:
-		return standing{mark: ink.S("·", ink.Faint), words: "can't check the login", pen: ink.YellowPen}
+		return standing{mark: ink.S("·", ink.Faint), words: because("can't check the login", untold[0].Login.Unchecked), pen: ink.YellowPen}
 	}
 	words := "signed in"
 	if until := soonest(acc.Profiles); !until.IsZero() {
@@ -275,12 +301,13 @@ func (acc Account) standing(w When) standing {
 }
 
 // signedOut is the standing of an account whose profiles out are signed
-// out: when the first expired, where it's known, and each one's login.
+// out: when the first expired, where it's known, at its clock time where
+// it's today's, else as an age; and each one's login.
 func signedOut(out []lists.Profile, w When) standing {
 	st := standing{mark: ink.S("✗", ink.RedPen), words: "signed out", pen: ink.RedPen}
 	for _, p := range out {
 		if at := p.Login.ExpiredAt; !at.IsZero() && st.words == "signed out" {
-			st.words += " · expired " + flow.Clock(at, w.zone())
+			st.words += " · expired " + w.when(at)
 		}
 		if c := p.Login.Command; c != "" && !slices.Contains(st.logins, c) {
 			st.logins = append(st.logins, c)

@@ -57,6 +57,27 @@ var (
 	noGate    = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}
 )
 
+// design/terminal-ui.md, "The delete sign-in and write access": a delete
+// sign-in not set up names the sso-session its account's everyday profile
+// signs in with, the Identity Center it would sign in through; one set up
+// names none, as it needs no setting up.
+func TestADeleteSigninNotSetUpNamesItsAccountsSession(t *testing.T) {
+	c := everyday()
+	c.SetProfile(cloud.Profile{Name: "acme-staging", IdentityCenter: &cloud.IdentityCenter{
+		Profile: "acme-staging", Session: "acme", StartURL: "https://my-sso-portal.awsapps.com/start", Region: "eu-west-1",
+		AccountID: staging.ID, RoleName: "ReadOnlyAccess",
+	}})
+
+	got := accounts(t, guarded(t), c)
+
+	if d := got[1].DeleteSignins; len(d) != 1 || d[0].SetUp || d[0].Session != "acme" {
+		t.Errorf("acme-staging's delete sign-ins = %+v, want one not set up, in the acme session", d)
+	}
+	if d := got[0].DeleteSignins; len(d) != 1 || !d[0].SetUp || d[0].Session != "" {
+		t.Errorf("acme-prod's delete sign-ins = %+v, want one set up, naming no session", d)
+	}
+}
+
 // 2.5.6, 3.4.13, 5.7: with the guard set, each account is listed once, in
 // the order its units come, with every everyday profile its tiers plan and
 // apply with, the environment's own credentials where a tier names none,
@@ -72,7 +93,7 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 	until := epoch.Add(8 * time.Hour)
 	want := []lists.Account{
 		{
-			Name: "acme-prod", ID: prod.ID, Tiers: []config.TierName{"production", "sandbox"},
+			Name: "acme-prod", ID: prod.ID, Tiers: []config.TierName{"production", "sandbox"}, Gated: []config.TierName{"production"}, Units: 3,
 			Profiles: []lists.Profile{
 				{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan},
 					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"}, Write: canDelete},
@@ -83,7 +104,7 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete", SetUp: true}},
 		},
 		{
-			Name: "acme-staging", ID: staging.ID, Tiers: []config.TierName{"staging"},
+			Name: "acme-staging", ID: staging.ID, Tiers: []config.TierName{"staging"}, Gated: []config.TierName{"staging"}, Units: 1,
 			Profiles: []lists.Profile{
 				{Profile: "acme-staging", Phases: []config.Phase{config.PhasePlan},
 					Login: lists.Login{SignedIn: true, Until: until, Command: "aws sso login --profile acme-staging"},

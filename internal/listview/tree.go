@@ -38,12 +38,17 @@ func (l Ls) Rows(width int) []ink.Row {
 
 // Tree is the folder tree under a folder, as ls lists it and search draws
 // it: each folder's children in the order their units come, a chain of
-// folders that each hold one folder and no unit as one row. The rows at its top are named as
-// targets, from the folder; those below, by their chain.
+// folders that each hold one folder and no unit as one row. The rows at
+// its top are named as targets, from the folder; those below, by their
+// chain. Its top is the folder the units are named from (unit.Names): a
+// unit that is that folder is its top row, named by its own folder's
+// name, the root's by RootName, the units under it below it.
 type Tree struct {
-	From  unit.Path
-	Units []lists.Unit
-	When  When
+	From unit.Path
+	// RootName is the repo's name, as its identity gives it.
+	RootName string
+	Units    []lists.Unit
+	When     When
 }
 
 // node is a row of the tree: a folder, or a unit, and the units at or
@@ -59,21 +64,55 @@ type node struct {
 	under []lists.Unit
 }
 
+// index is a tree's units, looked up from one walk of each unit's
+// folders: each unit by its path, and each folder's units at or under it,
+// by their place among the units.
+type index struct {
+	byPath map[unit.Path]*lists.Unit
+	under  map[unit.Path][]int
+}
+
+func (t Tree) index() index {
+	ix := index{byPath: make(map[unit.Path]*lists.Unit, len(t.Units)), under: map[unit.Path][]int{}}
+	for i := range t.Units {
+		p := t.Units[i].Path
+		ix.byPath[p] = &t.Units[i]
+		for f, ok := p, true; ok; f, ok = f.Parent() {
+			ix.under[f] = append(ix.under[f], i)
+		}
+	}
+	return ix
+}
+
+// units are the tree's units at places.
+func (t Tree) units(places []int) []lists.Unit {
+	out := make([]lists.Unit, len(places))
+	for i, at := range places {
+		out[i] = t.Units[at]
+	}
+	return out
+}
+
 // nodes are the tree's rows, top to bottom.
 func (t Tree) nodes() []node {
-	byPath := map[unit.Path]*lists.Unit{}
+	ix := t.index()
 	paths := make([]unit.Path, len(t.Units))
-	for i := range t.Units {
-		byPath[t.Units[i].Path] = &t.Units[i]
-		paths[i] = t.Units[i].Path
+	for i, u := range t.Units {
+		paths[i] = u.Path
 	}
+	from := unit.Names(t.RootName, t.From, paths).From
 	var out []node
 	var walk func(folder unit.Path, depth int, lasts []bool)
 	walk = func(folder unit.Path, depth int, lasts []bool) {
-		rows := unit.Rows(paths, folder)
-		slices.SortStableFunc(rows, func(a, b unit.Row) int { return cmp.Compare(first(paths, a.Path), first(paths, b.Path)) })
+		places := ix.under[folder]
+		inside := make([]unit.Path, len(places))
+		for i, at := range places {
+			inside[i] = t.Units[at].Path
+		}
+		rows := unit.Rows(inside, folder)
+		slices.SortStableFunc(rows, func(a, b unit.Row) int { return cmp.Compare(ix.under[a.Path][0], ix.under[b.Path][0]) })
 		for i, r := range rows {
-			n := node{depth: depth, chain: r.Chain, unit: byPath[r.Path], under: under(t.Units, r.Path)}
+			n := node{depth: depth, chain: r.Chain, unit: ix.byPath[r.Path], under: t.units(ix.under[r.Path])}
 			if depth > 0 {
 				n.lasts = append(append([]bool{}, lasts...), i == len(rows)-1)
 			}
@@ -81,24 +120,22 @@ func (t Tree) nodes() []node {
 			walk(r.Path, depth+1, n.lasts)
 		}
 	}
-	walk(t.From, 0, nil)
-	return out
-}
-
-// first is the index of the first of paths at or under folder.
-func first(paths []unit.Path, folder unit.Path) int {
-	return slices.IndexFunc(paths, func(p unit.Path) bool { return p == folder || p.Under(folder) })
-}
-
-// under are the units at or under folder.
-func under(units []lists.Unit, folder unit.Path) []lists.Unit {
-	var out []lists.Unit
-	for _, u := range units {
-		if u.Path == folder || u.Path.Under(folder) {
-			out = append(out, u)
-		}
+	if top, ok := ix.byPath[from]; ok {
+		out = append(out, node{chain: []string{t.nameOf(from)}, unit: top, under: t.units(ix.under[from])})
+		walk(from, 1, nil)
+		return out
 	}
+	walk(from, 0, nil)
 	return out
+}
+
+// nameOf is a unit's name at the top of the tree: its own folder's, the
+// root's the repo's.
+func (t Tree) nameOf(p unit.Path) string {
+	if p.IsRoot() && t.RootName != "" {
+		return t.RootName
+	}
+	return p.Base()
 }
 
 // x is the column the node's name starts at.
@@ -121,6 +158,20 @@ func (n node) guide() string {
 		}
 	}
 	return b.String()
+}
+
+// stems are the node's guides on a line of its own under it: a stem for
+// itself and each folder above it that has siblings below.
+func (n node) stems() string {
+	var b strings.Builder
+	for _, last := range n.lasts {
+		if last {
+			b.WriteString("   ")
+		} else {
+			b.WriteString("│  ")
+		}
+	}
+	return strings.TrimRight(b.String(), " ")
 }
 
 // label is the node's name: a top row's as a target, bold; a folder's
@@ -155,7 +206,7 @@ func (n node) cut(room int) []ink.Span {
 	return []ink.Span{ink.S(ink.Cut(label[0].Text, room), label[0].Pen)}
 }
 
-// treeForm is the shape the tree takes, by the parts its rows show: the
+// treeForm is the shape the tree takes at a width, as search's does: the
 // flags alone; the last apply too; the tier and who last applied too.
 type treeForm int
 
@@ -165,9 +216,22 @@ const (
 	treeFull
 )
 
-// treeWide is the least width the tree takes its full form at, as search
-// does; from flow's narrow width, its medium form.
-const treeWide = 100
+// The least widths the tree takes its full and its medium form at.
+const (
+	treeWide   = 100
+	treeMiddle = 70
+)
+
+// formAt is the tree's form at a page width columns wide.
+func formAt(width int) treeForm {
+	switch {
+	case width >= treeWide:
+		return treeFull
+	case width >= treeMiddle:
+		return treeMedium
+	}
+	return treeNarrow
+}
 
 // The least columns the tree's parts start at in each form, as the frames
 // set them, pushed right where the names reach past them; and the widths
@@ -181,9 +245,13 @@ const (
 	mediumFlags = 10
 	partGap     = 2
 	tierGap     = 4
-	// leastName is the least room a name keeps where a narrowed tree's
-	// parts are drawn in from the right.
-	leastName = 12
+	// flagsRoom and rollupRoom are the room a unit's flags, and a folder's
+	// rollup, keep before the page's end, which names push the columns no
+	// further than: a drift, then a run that holds it with its counts,
+	// "? k7f2 ~1"; and a count, a drift and a run, "8 units · ▲1 · ? k7f2",
+	// 21 cells.
+	flagsRoom  = driftColumn + 9
+	rollupRoom = 21
 )
 
 // treeColumns are where a tree's parts start, -1 where its form leaves
@@ -195,77 +263,45 @@ type treeColumns struct {
 	counted bool
 }
 
-// columns sets the tree's columns at a page width columns wide: those of
-// the fullest form the width allows whose parts all fit, else of the
-// narrow form, drawn in from the right, its names cut.
-func (t Tree) columns(nodes []node, width int) treeColumns {
-	end := width - 1
-	most := treeNarrow
-	switch {
-	case width >= treeWide:
-		most = treeFull
-	case width >= 70:
-		most = treeMedium
-	}
-	for f := most; f > treeNarrow; f-- {
-		if c := formColumns(nodes, f); t.fits(nodes, c, end) {
-			return c
-		}
-	}
-	return t.drawnIn(nodes, formColumns(nodes, treeNarrow), end)
-}
-
-// formColumns are form f's columns for nodes: each part past the names
-// that reach it.
-func formColumns(nodes []node, f treeForm) treeColumns {
-	var units, folders int
+// columns are form f's columns for nodes before end: each part past the
+// names that reach it, as far as the room the parts after it keep. A name
+// past that pushes nothing: its row's parts go under it.
+func columns(nodes []node, f treeForm, end int) treeColumns {
 	tierW := len("tier")
 	for _, n := range nodes {
-		if n.unit != nil || n.depth == 0 {
-			units = max(units, n.labelEnd())
-		}
-		if n.unit == nil {
-			folders = max(folders, n.labelEnd())
-		}
 		if tier, ok := tierOf(n.under); ok {
 			tierW = max(tierW, ink.Width(tier))
 		}
 	}
+	reach := func(most int, of func(node) bool) int {
+		far := 0
+		for _, n := range nodes {
+			if e := n.labelEnd() + partGap; of(n) && e <= most {
+				far = max(far, e)
+			}
+		}
+		return far
+	}
+	units := func(n node) bool { return n.unit != nil || n.depth == 0 }
+	folders := func(n node) bool { return n.unit == nil }
+	either := func(node) bool { return true }
 	c := treeColumns{tier: -1, apply: -1, by: -1, counted: f != treeNarrow}
 	switch f {
 	case treeFull:
-		c.tier = max(wideTier, units+partGap)
+		c.tier = max(wideTier, reach(end-tierW-tierGap-2*applyColumn-flagsRoom, units))
 		c.apply = c.tier + tierW + tierGap
 		c.by = c.apply + applyColumn
 		c.flags = c.by + applyColumn
-		c.rollup = max(c.apply, folders+partGap)
+		c.rollup = max(c.apply, reach(end-rollupRoom, folders))
 	case treeMedium:
-		c.apply = max(mediumApply, max(units, folders)+partGap)
+		c.apply = max(mediumApply, reach(end-mediumFlags-flagsRoom, either))
 		c.flags = c.apply + mediumFlags
 		c.rollup = c.apply
 	case treeNarrow:
-		c.flags = max(narrowFlags, units+partGap)
-		c.rollup = max(narrowFlags, folders+partGap)
+		c.flags = max(narrowFlags, reach(end-flagsRoom, units))
+		c.rollup = max(narrowFlags, reach(end-rollupRoom, folders))
 	}
 	return c
-}
-
-// fits reports whether every row of nodes fits before end at c, no name
-// cut.
-func (t Tree) fits(nodes []node, c treeColumns, end int) bool {
-	for _, n := range nodes {
-		parts := t.parts(n, c)
-		if len(parts) == 0 {
-			if n.labelEnd() > end {
-				return false
-			}
-			continue
-		}
-		if extent(parts) > end {
-			return false
-		}
-	}
-	return true
 }
 
 // extent is the column after the last of parts.
@@ -274,31 +310,12 @@ func extent(parts []part) int {
 	return last.x + ink.SpansWidth(last.spans)
 }
 
-// drawnIn is c with its flags and rollups drawn in from the right, as far
-// as the widest needs to end before end, but never past a name's least
-// room.
-func (t Tree) drawnIn(nodes []node, c treeColumns, end int) treeColumns {
-	var flags, rolls int
-	for _, n := range nodes {
-		parts := t.parts(n, c)
-		switch {
-		case len(parts) == 0:
-		case n.unit != nil:
-			flags = max(flags, extent(parts)-c.flags)
-		default:
-			rolls = max(rolls, extent(parts)-c.rollup)
-		}
-	}
-	c.flags = max(min(c.flags, end-flags), 3+leastName)
-	c.rollup = max(min(c.rollup, end-rolls), 3+leastName)
-	return c
-}
-
-// Rows are the tree's headings and rows, a row width columns wide each.
+// Rows are the tree's headings and rows, a row width columns wide each,
+// in the form width takes.
 func (t Tree) Rows(width int) []ink.Row {
 	nodes := t.nodes()
-	c := t.columns(nodes, width)
 	end := width - 1
+	c := columns(nodes, formAt(width), end)
 	var head ink.Row
 	head.Put(3, "target", ink.Faint)
 	if c.tier >= 0 {
@@ -309,7 +326,7 @@ func (t Tree) Rows(width int) []ink.Row {
 	}
 	rows := []ink.Row{head}
 	for _, n := range nodes {
-		rows = append(rows, t.row(n, c, end))
+		rows = append(rows, t.row(n, c, end)...)
 	}
 	return rows
 }
@@ -332,19 +349,42 @@ func (t Tree) parts(n node, c treeColumns) []part {
 	return parts
 }
 
-// row is n's row, its parts at c's columns, ending before end: a name
-// that would reach the part after it is cut short of it.
-func (t Tree) row(n node, c treeColumns, end int) ink.Row {
+// row is n's row, its parts at c's columns, ending before end. Where they
+// don't fit, or its name doesn't before them, its name takes the line, cut
+// only where the line is too short for it, and its parts the line under
+// it, from its name's column.
+func (t Tree) row(n node, c treeColumns, end int) []ink.Row {
 	parts := t.parts(n, c)
 	var row ink.Row
 	if g := n.guide(); g != "" {
 		row.Put(3, g, ink.Faint)
 	}
-	room := end
-	if len(parts) > 0 {
-		room = parts[0].x - partGap
+	if len(parts) == 0 {
+		row.Run(n.x(), n.cut(end-n.x())...)
+		return []ink.Row{row}
 	}
-	row.Run(n.x(), n.cut(room-n.x())...)
+	if extent(parts) <= end && n.labelEnd()+partGap <= parts[0].x {
+		row.Run(n.x(), n.label()...)
+		setParts(&row, parts, end)
+		return []ink.Row{row}
+	}
+	row.Run(n.x(), n.cut(end-n.x())...)
+	var under ink.Row
+	if s := n.stems(); s != "" {
+		under.Put(3, s, ink.Faint)
+	}
+	x := n.x()
+	for i := range parts {
+		parts[i].x = x
+		x += ink.SpansWidth(parts[i].spans) + partGap
+	}
+	setParts(&under, parts, end)
+	return []ink.Row{row, under}
+}
+
+// setParts sets parts on row, each cut short of the next, the last short
+// of end.
+func setParts(row *ink.Row, parts []part, end int) {
 	for i, pt := range parts {
 		limit := end
 		if i+1 < len(parts) {
@@ -352,7 +392,6 @@ func (t Tree) row(n node, c treeColumns, end int) ink.Row {
 		}
 		row.Run(pt.x, ink.CutSpans(pt.spans, limit-pt.x)...)
 	}
-	return row
 }
 
 // part is spans set from column x.
@@ -442,10 +481,13 @@ func (n node) holding() []runs.Holding {
 }
 
 // unitParts are a unit's parts: its last apply and the run that made it,
-// or in its place, a run of it under way; then its flags.
+// or in its place, a run of it under way; then its flags, from past the
+// run under way where it reaches their column, the other runs that hold
+// it among them.
 func (t Tree) unitParts(u lists.Unit, c treeColumns) []part {
 	live, rest := splitHolding(u.Holding)
 	var parts []part
+	flags := c.flags
 	switch {
 	case len(live) > 0:
 		at := c.apply
@@ -454,13 +496,12 @@ func (t Tree) unitParts(u lists.Unit, c treeColumns) []part {
 		}
 		h := live[0]
 		parts = append(parts, part{at, []ink.Span{ink.S("⠋ ", ink.AccentPen), ink.S(string(h.State)+" in "+string(h.Run), ink.Plain)}})
-		if c.apply < 0 {
-			return parts
-		}
+		rest = append(live[1:], rest...)
+		flags = max(flags, extent(parts)+partGap)
 	case c.apply >= 0:
 		parts = append(parts, t.applied(u, c)...)
 	}
-	return append(parts, flagParts(u, rest, c.flags)...)
+	return append(parts, flagParts(u, rest, flags)...)
 }
 
 // flagParts are a unit's flags from column x: its drift, in a column of

@@ -31,6 +31,9 @@ func TestSurveyFindsTheUnitsAsAStartDoes(t *testing.T) {
 	if !slices.Equal(got.Paths(), []unit.Path{prodAPI, prodDatabase}) || got.Root != w.root || got.Accounts[prodAPI].ID != accountIDs["acme-prod"] {
 		t.Errorf("Survey() = %+v, want acme-prod's two units, each in acme-prod", got)
 	}
+	if got.Target != path("acme-prod/production") {
+		t.Errorf("Survey() target = %s, want acme-prod/production, as the target was found", got.Target)
+	}
 	if d := w.tg.Discovered(); len(d) != 1 || d[0].Target != path("acme-prod/production") || d[0].Flags != (terragrunt.Flags{}) {
 		t.Errorf("Survey() discovered %+v, want acme-prod/production alone, with no flags", d)
 	}
@@ -107,6 +110,9 @@ func TestReadMakesAPlansChecks(t *testing.T) {
 
 	if err != nil {
 		t.Fatalf("Read() error = %v", err)
+	}
+	if got.Target != path("acme-prod") || got.Identity.Name() == "" {
+		t.Errorf("Read() target = %s, identity %+v; want acme-prod, as the target was found, and the repo's identity", got.Target, got.Identity)
 	}
 	if got.Policy.Profiles[config.PhasePlan] != "acme-prod" || !slices.Equal(got.Policy.OutputArgs, []string{"-no-color"}) {
 		t.Errorf("Read() policy = %+v, want acme-prod's plan profile and -no-color", got.Policy)

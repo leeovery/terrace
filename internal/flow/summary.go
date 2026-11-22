@@ -322,7 +322,7 @@ func (v *View) unitRows(s *sheet, sum seam.Summary) {
 		s.groups(3, []group{
 			{ink.S(ink.CutPath(v.name(x.Unit), e-3-ink.Width("  excluded")), ink.Plain), ink.S("  ", ink.Plain), ink.S("excluded", ink.Plain)},
 			{ink.S(ink.Verbatim(x.Reason), ink.Faint)},
-		}, Indent(5))
+		}, indent(5))
 	}
 }
 

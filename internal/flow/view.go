@@ -541,7 +541,7 @@ func (v *View) roundFinished(s *sheet, ev seam.RoundFinished) {
 	applied := append(group{ink.S(units(len(ev.Applied))+" applied", ink.Plain), ink.S("  ", ink.Plain)},
 		CountSpans(ev.Totals)...)
 	s.groups(3, []group{{ink.S("round "+strconv.Itoa(ev.Round)+" of "+strconv.Itoa(rounds)+" done", ink.Bold)}, applied},
-		FirstEnd(s.f.end()-ink.Width(took)-2))
+		firstEnd(s.f.end()-ink.Width(took)-2))
 	s.gap(1)
 	v.begin(seam.PhasePlan, ev.Round+1, v.phase.began, waiting)
 }

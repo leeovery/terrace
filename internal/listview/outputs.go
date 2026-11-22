@@ -52,7 +52,7 @@ func (o Outputs) Rows(width int) []ink.Row {
 		if i > 0 {
 			p.Gap(1)
 		}
-		p.Line().Put(1, ink.Cut(ink.Verbatim(u.Name), p.End()-1), ink.Bold)
+		p.Line().Put(1, ink.CutPath(ink.Verbatim(u.Name), p.End()-1), ink.Bold)
 		p.Next()
 		if !u.read(p) {
 			continue

@@ -23,19 +23,19 @@ import (
 // refuses the read is a *RefusedError, a state folder it can't make its
 // folder in record's error, as for a start, and Terragrunt failing the
 // read a *ReadError.
-func (l Lister) Outputs(ctx context.Context, in start.SurveyInput) (_ []terragrunt.UnitOutputs, err error) {
+func (l Lister) Outputs(ctx context.Context, in start.SurveyInput) (_ Listing[terragrunt.UnitOutputs], err error) {
 	r, err := l.Surveyor.Read(ctx, in)
 	if err != nil {
-		return nil, refused(err, r.Accounts)
+		return Listing[terragrunt.UnitOutputs]{}, refused(err, r.Accounts)
 	}
 	scratch, err := record.NewScratch(l.Records.Dir)
 	if err != nil {
-		return nil, fmt.Errorf("read the units' outputs: %w", err)
+		return Listing[terragrunt.UnitOutputs]{}, fmt.Errorf("read the units' outputs: %w", err)
 	}
 	defer func() { err = errors.Join(err, scratch.Remove()) }()
 	log, err := scratch.LogFile()
 	if err != nil {
-		return nil, fmt.Errorf("read the units' outputs: %w", err)
+		return Listing[terragrunt.UnitOutputs]{}, fmt.Errorf("read the units' outputs: %w", err)
 	}
 	defer func() { _ = log.Close() }() // terrace writes nothing to it
 	read := terragrunt.OutputsInput{RunInput: r.Input, Args: r.Policy.OutputArgs}
@@ -45,7 +45,7 @@ func (l Lister) Outputs(ctx context.Context, in start.SurveyInput) (_ []terragru
 	}
 	reads, err := l.Terragrunt.Outputs(ctx, read)
 	if err != nil {
-		return nil, &ReadError{Err: err}
+		return Listing[terragrunt.UnitOutputs]{}, &ReadError{Err: err}
 	}
-	return reads, nil
+	return Listing[terragrunt.UnitOutputs]{Target: r.Target, RootName: r.Identity.Name(), Units: reads}, nil
 }

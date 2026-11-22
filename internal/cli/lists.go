@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/listview"
@@ -24,8 +24,8 @@ import (
 // Lists gathers what the lists print that no run holds, as lists.Lister
 // does.
 type Lists interface {
-	Outputs(ctx context.Context, in start.SurveyInput) ([]terragrunt.UnitOutputs, error)
-	Units(ctx context.Context, in start.SurveyInput) ([]lists.Unit, error)
+	Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error)
+	Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error)
 	Accounts(ctx context.Context, cwd string) ([]lists.Account, error)
 }
 
@@ -38,13 +38,38 @@ func (c commands) emitList(cmd *cobra.Command, f format, v any, rows func(width 
 	return c.printed(cmd, rows)
 }
 
-// printed prints rows to cmd's stdout, laid out for the display it draws
-// on: at a terminal's width, in colour, or as plain text at the flow's
-// widest where stdout is no terminal (8.2.3).
+// printed prints rows to cmd's stdout once, laid out for where it prints:
+// at a terminal's width, in colour, or as plain text at the flow's widest
+// where stdout is no terminal (8.2.3). A list prints and exits, so of a
+// terminal it asks only its background, for its shade, once its rows are
+// gathered, where stdin is the terminal too and it isn't dumb: it reads no
+// keys and takes no Ctrl-Z. A terminal that can't be put back after is the
+// command's error, once the rows are printed.
 func (c commands) printed(cmd *cobra.Command, rows func(width int) []ink.Row) error {
-	return c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(_ context.Context, d display) error {
-		return d.out.Draw(rows(d.screen().Width), nil)
-	})
+	getenv := c.getenv()
+	screen := c.deps.Screen
+	tty := c.deps.Terminals.Stdout && screen != nil
+	pal := ink.Palette{Depth: ink.DepthOf(getenv, tty)}
+	width := flow.MostWidth
+	if tty {
+		width, _ = screen.Size()
+	}
+	var asked error
+	if pal.Depth != ink.DepthNone {
+		var background func() (ink.RGB, bool)
+		if tty && c.deps.Terminals.Stdin && getenv("TERM") != "dumb" {
+			background = func() (ink.RGB, bool) {
+				bg, ok, err := screen.Background()
+				asked = err
+				return bg, ok
+			}
+		}
+		pal.Shade = shade(getenv, background)
+	}
+	if err := flow.NewLines(cmd.OutOrStdout(), pal).Draw(rows(width), nil); err != nil {
+		return err
+	}
+	return asked
 }
 
 // surveyed is what ask gives of target, read from the folder the command
@@ -88,33 +113,30 @@ func (c commands) outputCommand() *cobra.Command {
 		Short: "Print each unit's outputs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			reads, r, err := surveyed(cmd.Context(), c, args[0], c.deps.Lists.Outputs)
+			read, _, err := surveyed(cmd.Context(), c, args[0], c.deps.Lists.Outputs)
 			if err != nil {
 				return err
 			}
-			return c.emitList(cmd, out, c.shapes(cmd.Context(), runs.Repo{}).outputs(reads), outputsView(r, args[0], reads).Rows)
+			return c.emitList(cmd, out, c.shapes(cmd.Context(), runs.Repo{}).outputs(read.Units), outputsView(args[0], read).Rows)
 		},
 	}
 	out.bind(cmd)
 	return cmd
 }
 
-// outputsView is reads as output draws them: each unit named from target,
-// as a run's views name its units, the folders they all share at the same
-// depth named once on the header's right.
-func outputsView(r runs.Repo, target string, reads []terragrunt.UnitOutputs) listview.Outputs {
-	paths := make([]unit.Path, len(reads))
-	for i, read := range reads {
-		paths[i] = read.Unit
+// outputsView is read as output draws it, target as it was given: each
+// unit named from the target the read found, as a run's views name its
+// units, the folders they all share at the same depth named once on the
+// header's right.
+func outputsView(target string, read lists.Listing[terragrunt.UnitOutputs]) listview.Outputs {
+	paths := make([]unit.Path, len(read.Units))
+	for i, u := range read.Units {
+		paths[i] = u.Unit
 	}
-	from, ok := r.Path(target)
-	if !ok {
-		from = unit.Shared(paths)
-	}
-	naming := unit.Names(filepath.Base(r.Root), from, paths)
-	view := listview.Outputs{Target: target, Region: strings.Join(naming.Header, "/"), Units: make([]listview.UnitOutputs, len(reads))}
-	for i, read := range reads {
-		view.Units[i] = listview.UnitOutputs{Name: naming.Names[i], UnitOutputs: read}
+	naming := unit.Names(read.RootName, read.Target, paths)
+	view := listview.Outputs{Target: target, Region: strings.Join(naming.Header, "/"), Units: make([]listview.UnitOutputs, len(read.Units))}
+	for i, u := range read.Units {
+		view.Units[i] = listview.UnitOutputs{Name: naming.Names[i], UnitOutputs: u}
 	}
 	return view
 }
@@ -132,29 +154,18 @@ func (c commands) lsCommand() *cobra.Command {
 			if len(args) > 0 {
 				target = args[0]
 			}
-			units, r, err := surveyed(cmd.Context(), c, target, c.deps.Lists.Units)
+			listed, r, err := surveyed(cmd.Context(), c, target, c.deps.Lists.Units)
 			if err != nil {
 				return err
 			}
 			sh := c.shapes(cmd.Context(), runs.Repo{})
-			return c.emitList(cmd, out, sh.units(units), c.lsView(r, target, units).Rows)
+			view := listview.Ls{Repo: c.homed(r.Root), Path: target,
+				Tree: listview.Tree{From: listed.Target, RootName: listed.RootName, Units: listed.Units, When: c.when()}}
+			return c.emitList(cmd, out, sh.units(listed.Units), view.Rows)
 		},
 	}
 	out.bind(cmd)
 	return cmd
-}
-
-// lsView is units as ls draws them: the tree under target.
-func (c commands) lsView(r runs.Repo, target string, units []lists.Unit) listview.Ls {
-	from, ok := r.Path(target)
-	if !ok {
-		paths := make([]unit.Path, len(units))
-		for i, u := range units {
-			paths[i] = u.Path
-		}
-		from = unit.Shared(paths)
-	}
-	return listview.Ls{Repo: c.homed(r.Root), Path: target, Tree: listview.Tree{From: from, Units: units, When: c.when()}}
 }
 
 // accountsCommand lists the repo's accounts with their logins, delete

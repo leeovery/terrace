@@ -13,8 +13,8 @@ import (
 )
 
 // Run is a run as the lists show it: as it stands, its target as commands
-// write it, and the engine's last word on the progress of a run under way,
-// nil where none is known.
+// write it, empty where its start can't be read, and the engine's last word
+// on the progress of a run under way, nil where none is known.
 type Run struct {
 	record.RunState
 	Target   string
@@ -163,7 +163,7 @@ func (c runCells) rows(form runForm, end int) []ink.Row {
 	if len(c.changes) > 0 {
 		stands = append(stands, c.changes)
 	}
-	p.Groups(x, stands)
+	p.Groups(x, stands, flow.EndBefore(end))
 	return append([]ink.Row{head}, p.Rows()...)
 }
 
@@ -173,10 +173,7 @@ func (r Run) cells(w When) runCells {
 	what, pen := r.stands(w)
 	c := runCells{
 		mark: mark, code: string(r.Code), verb: string(r.Verb), target: ink.Verbatim(r.Target),
-		what: ink.S(what, pen), at: w.clock(r.StartedAt), by: string(r.By), changes: flow.CountSpans(r.changes()),
-	}
-	if c.at == "" {
-		c.at = w.age(r.StartedAt)
+		what: ink.S(what, pen), at: w.when(r.StartedAt), by: string(r.By), changes: flow.CountSpans(r.changes()),
 	}
 	if r.Unreadable != nil {
 		c.mark = ink.S("·", ink.Faint)

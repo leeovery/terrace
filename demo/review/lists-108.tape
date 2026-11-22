@@ -1,7 +1,7 @@
-# runs and accounts at 108 × 44: runs with none today, so the last
-# run; an apply left waiting at its question, detached; runs with it and
-# a plan; and accounts. Paper's cell, so the screenshots compare with the
-# frames.
+# runs and accounts at 108 × 44: runs with none today, in a world that
+# has run nothing; an apply left waiting at its question, detached,
+# then runs with it; and accounts. Paper's cell, so the screenshots
+# compare with the frames.
 Source "demo/look.tape"
 Set FontSize 15
 Set WindowBar Colorful

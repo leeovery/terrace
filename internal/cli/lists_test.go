@@ -29,23 +29,37 @@ type fakeLists struct {
 	outputs  []terragrunt.UnitOutputs
 	units    []lists.Unit
 	accounts []lists.Account
+	target   unit.Path
 	err      error
 	asked    []start.SurveyInput
 }
 
 // Outputs fails with ctx's error where ctx has ended, as a read stopped
 // by it does.
-func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) ([]terragrunt.UnitOutputs, error) {
+func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error) {
 	f.asked = append(f.asked, in)
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return lists.Listing[terragrunt.UnitOutputs]{}, err
 	}
-	return f.outputs, f.err
+	return lists.Listing[terragrunt.UnitOutputs]{Target: f.targetOf(in), RootName: "infra", Units: f.outputs}, f.err
 }
 
-func (f *fakeLists) Units(_ context.Context, in start.SurveyInput) ([]lists.Unit, error) {
+func (f *fakeLists) Units(_ context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
 	f.asked = append(f.asked, in)
-	return f.units, f.err
+	return lists.Listing[lists.Unit]{Target: f.targetOf(in), RootName: "infra", Units: f.units}, f.err
+}
+
+// targetOf is in's target as a survey finds it, read from the root, as
+// the tests run there, where the test sets none.
+func (f *fakeLists) targetOf(in start.SurveyInput) unit.Path {
+	if !f.target.IsZero() {
+		return f.target
+	}
+	p, err := unit.ParsePath(in.Target)
+	if err != nil {
+		return unit.Root()
+	}
+	return p
 }
 
 func (f *fakeLists) Accounts(_ context.Context, cwd string) ([]lists.Account, error) {
@@ -331,6 +345,40 @@ func TestLsPrintsItsTree(t *testing.T) {
 	golden(t, "ls.txt", stdout)
 }
 
+// ls of a unit lists the unit, as the survey found the target, its folder's
+// name on the top row; of the root, a unit beside others, the root by the
+// repo's name, with the units under it below it.
+func TestLsOfAUnitListsTheUnit(t *testing.T) {
+	tests := []struct {
+		name   string
+		args   []string
+		target unit.Path
+		units  []lists.Unit
+		want   []string
+	}{
+		{"a unit", []string{"ls", "acme-prod/production/api"}, path("acme-prod/production/api"),
+			[]lists.Unit{{Path: path("acme-prod/production/api"), Tier: "production"}},
+			[]string{"\n   api ", "production    never"}},
+		{"the root, a unit beside others", []string{"ls"}, unit.Root(),
+			[]lists.Unit{{Path: unit.Root(), Tier: config.DefaultTier}, {Path: path("acme-prod/vpc"), Tier: "production"}},
+			[]string{"\n   infra ", "\n   └─ acme-prod ", "\n      └─ vpc "}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.lists.units, w.lists.target = tt.units, tt.target
+
+			code, stdout, _ := w.terrace(tt.args...)
+
+			for _, want := range tt.want {
+				if code != 0 || !strings.Contains(stdout, want) {
+					t.Errorf("terrace %s = %d,\n%s\nwant 0 and %q in it", strings.Join(tt.args, " "), code, stdout, want)
+				}
+			}
+		})
+	}
+}
+
 // someAccounts are acme-prod, its plan profile signed in through a sign-in
 // that renews itself, which can delete, and its apply profile signed out;
 // and acme-shared, whose environment credentials reach another account,
@@ -338,7 +386,7 @@ func TestLsPrintsItsTree(t *testing.T) {
 func someAccounts() []lists.Account {
 	return []lists.Account{
 		{
-			Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"},
+			Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"}, Gated: []config.TierName{"production"}, Units: 40,
 			Profiles: []lists.Profile{
 				{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan},
 					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"},

@@ -18,9 +18,6 @@ func (p *Page) Width() int { return p.s.f.width }
 // End is the column what's set on the right ends before.
 func (p *Page) End() int { return p.s.f.end() }
 
-// Short reports whether the page is short of room: below 90 columns.
-func (p *Page) Short() bool { return p.s.f.short }
-
 // Narrow reports whether the page is narrow: below 70 columns.
 func (p *Page) Narrow() bool { return p.s.f.narrow }
 

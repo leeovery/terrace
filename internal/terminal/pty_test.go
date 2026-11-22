@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,6 +117,46 @@ func TestTheBackgroundIsReadToDA1AndEveryByteKept(t *testing.T) {
 	var d Decoder
 	if got, want := d.Feed(read), []Key{{Rune: 'a', Burst: true}, {Rune: 'b', Burst: true}, {Rune: 'd', Burst: true}}; !slices.Equal(got, want) || d.Answers() != 1 {
 		t.Errorf("what was read decodes to %v, DA1 answered %d times; want %v, a burst, and answered once", got, d.Answers(), want)
+	}
+}
+
+// A view that prints and exits asks the terminal its background alone: the
+// terminal is set to take keys only while the answer is read, and put back
+// as it was after, asked nothing more, no bracketed paste among it.
+func TestTheBackgroundAskedAloneLeavesTheTerminalAsItWas(t *testing.T) {
+	t.Parallel()
+	tty, other := pty(t)
+	fd := int(tty.Fd())
+	was, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.WriteString("\x1b]11;rgb:f6f6/f2f2/eeee\x07\x1b[?62;22c"); err != nil {
+		t.Fatal(err)
+	}
+
+	bg, ok, err := background(tty, tty)
+
+	if want := (ink.RGB{R: 0xf6, G: 0xf2, B: 0xee}); err != nil || !ok || bg != want {
+		t.Errorf("background() = %v, %t, %v; want %v", bg, ok, err, want)
+	}
+	back, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Lflag != was.Lflag || back.Iflag != was.Iflag || back.Cc != was.Cc {
+		t.Error("the terminal wasn't put back as it was")
+	}
+	if err := unix.SetNonblock(int(other.Fd()), true); err != nil {
+		t.Fatal(err)
+	}
+	sent := make([]byte, 256)
+	n, _ := other.Read(sent)
+	// The answer, written before the terminal was set, comes back as its
+	// echo ahead of the query.
+	if got := string(sent[:max(n, 0)]); !strings.HasSuffix(got, backgroundQuery) || strings.Count(got, "\x1b[?") > 1 ||
+		strings.Contains(got, string(pasteOn)) {
+		t.Errorf("the terminal was sent %q, want the background's query alone, %q", got, backgroundQuery)
 	}
 }
 

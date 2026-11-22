@@ -39,32 +39,58 @@ func printed(t *testing.T, w, h int, rows []ink.Row) *frametest.Terminal {
 	return term
 }
 
-// weekOld is why ls-73 and ls-108 disagree: their ops units read "1w ago"
-// beside api/queue's "12d ago", where the ages' rule, days under two
-// weeks (design/terminal-ui.md, "Times"), reads seven days "7d ago".
-const weekOld = `the frame's ops units read "1w ago", where the ages' rule reads 7 days "7d ago"`
+// etlNamed is why the runs frames disagree: they name d8x3's failed unit
+// data/etl, its path from acme-staging/staging, where d8x3's target is
+// acme-staging/staging/data and the engine names it from there, etl.
+const etlNamed = `the frame names d8x3's failed unit "data/etl", where the engine names it from d8x3's target, "etl"`
 
 // disagreeing are the frames known to disagree with what draws them: each
 // a finding reported, never a frame rewritten.
 var disagreeing = map[string]frametest.Disagreement{
-	"ls-73":  {Why: weekOld, Held: replaced("1w ago", "7d ago")},
-	"ls-108": {Why: weekOld, Held: replaced("1w ago", "7d ago")},
+	"runs-52":  {Why: etlNamed, Held: shortened("data/etl failed", "etl failed", 5, tall)},
+	"runs-73":  {Why: etlNamed, Held: shortened("data/etl failed", "etl failed", 5, tall)},
+	"runs-108": {Why: etlNamed, Held: shortened("data/etl failed", "etl failed", 1, tableTop)},
+	"runs-138": {Why: etlNamed, Held: shortened("data/etl failed", "etl failed", 1, tableTop)},
 }
 
-// replaced is a frame held with each of its rows' old text drawn as new,
-// as wide, in old's cells.
-func replaced(old, new string) func(frametest.Grid) frametest.Grid {
+// tableTop is the row a list's first row is drawn on, under its header and
+// a blank row.
+const tableTop = 2
+
+// shortened is a frame held with old, in a row, drawn as new, shorter, in
+// old's pen, blank to old's end, and what follows old drawn shift cells to
+// the left in every row from top to old's: a table's whose columns follow
+// old's, or with top past it, old's row alone.
+func shortened(old, new string, shift, top int) func(frametest.Grid) frametest.Grid {
 	return func(g frametest.Grid) frametest.Grid {
 		out := make(frametest.Grid, len(g))
 		for y, row := range g {
 			out[y] = slices.Clone(row)
+		}
+		for y := range g {
 			text := g[y : y+1].Text()[0]
-			for at := strings.Index(text, old); at >= 0; at = strings.Index(text, old) {
-				col := uniseg.StringWidth(text[:at])
-				for i, r := range []rune(new) {
-					out[y][col+i].Glyph = string(r)
+			before, _, ok := strings.Cut(text, old)
+			if !ok {
+				continue
+			}
+			col := uniseg.StringWidth(before)
+			end := col + uniseg.StringWidth(old)
+			blank := frametest.Cell{Glyph: " ", FG: "default", BG: "default"}
+			for i := col; i < end; i++ {
+				out[y][i].Glyph = " "
+			}
+			for i, r := range []rune(new) {
+				out[y][col+i].Glyph = string(r)
+			}
+			for i := col + uniseg.StringWidth(new); i < end; i++ {
+				out[y][i] = blank
+			}
+			for m := min(top, y); m <= y; m++ {
+				row := out[m]
+				copy(row[end-shift:], row[end:])
+				for i := len(row) - shift; i < len(row); i++ {
+					row[i] = blank
 				}
-				text = text[:at] + new + text[at+len(old):]
 			}
 		}
 		return out

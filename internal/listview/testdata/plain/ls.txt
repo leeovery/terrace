@@ -45,9 +45,9 @@
    └─ ops · eu-west-1                                           5 units
       ├─ budgets                                  production    8w ago   w9c1
       ├─ sns                                      production    never                      ? k7f2 +1
-      ├─ iam                                      production    7d ago   e5b3              ? k7f2 ~2
-      ├─ alarms                                   production    7d ago   e5b3              ? k7f2 ~1
-      └─ dashboards                               production    7d ago   e5b3
+      ├─ iam                                      production    1w ago   e5b3              ? k7f2 ~2
+      ├─ alarms                                   production    1w ago   e5b3              ? k7f2 ~1
+      └─ dashboards                               production    1w ago   e5b3
    acme-staging/staging                           staging       18 units · ⠋ m3q9
    ├─ platform · eu-west-1                                      4 units
    │  ├─ vpc                                      staging       2d ago

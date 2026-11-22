@@ -52,13 +52,12 @@ func longAccounts() []listview.Account {
 	deleting := config.ProfileName(longAccount + "-delete")
 	return []listview.Account{{
 		Units: 1200,
-		Name:  account.Name(longAccount), ID: "111122223333", Tiers: []config.TierName{"production-critical"},
+		Name:  account.Name(longAccount), ID: "111122223333",
+		Tiers: []config.TierName{"production-critical"}, Gated: []config.TierName{"production-critical"},
 		Profiles: []lists.Profile{{Profile: config.ProfileName(longAccount), Phases: []config.Phase{config.PhasePlan},
 			Login: lists.Login{ExpiredAt: seamtest.At(13, 2, 0), Command: "aws sso login --profile " + longAccount},
 			Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}}},
-		DeleteSignins: []lists.DeleteSignin{{Profile: deleting}},
-		Setups:        map[config.ProfileName]listview.DeleteSetup{deleting: {Session: "acme", RoleName: "DeleteAccess"}},
-	}}
+		DeleteSignins: []lists.DeleteSignin{{Profile: deleting, Session: "acme"}}, DeleteRole: "DeleteAccess"}}
 }
 
 // longUnits are the long-names world's units: a long account's folder of

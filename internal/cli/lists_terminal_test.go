@@ -15,8 +15,8 @@ import (
 var sgr = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 // 3.3.1, 8.2.3: in a terminal each list draws at the terminal's width, in
-// colour, and keeps the terminal as it found it; piped, it's plain text,
-// with no escape anywhere.
+// colour, asking the terminal its background alone: it reads no keys and
+// takes no Ctrl-Z. Piped, it's plain text, with no escape anywhere.
 func TestEachListDrawsInATerminalAndPrintsPlainWhenPiped(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -48,8 +48,9 @@ func TestEachListDrawsInATerminalAndPrintsPlainWhenPiped(t *testing.T) {
 					t.Errorf("terrace %s draws %q, past the terminal's last column", tt.name, line)
 				}
 			}
-			if scr.keys != nil && !scr.keys.closed.Load() {
-				t.Errorf("terrace %s left the terminal's keys open", tt.name)
+			if scr.keys != nil || scr.stops != nil || scr.asked != 1 {
+				t.Errorf("terrace %s opened keys %t, took Ctrl-Z %t, and asked the background %d times; want neither, and once",
+					tt.name, scr.keys != nil, scr.stops != nil, scr.asked)
 			}
 
 			w.screen, w.terminals = nil, cli.Terminals{}

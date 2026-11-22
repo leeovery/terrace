@@ -1,8 +1,11 @@
 package ink_test
 
 import (
+	"math"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/ink"
 )
@@ -71,7 +74,9 @@ func TestWrapsBreakAtSpaces(t *testing.T) {
 			[]string{`"acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.`, `amazonaws.com"`}},
 		{"a value, at its width where no break falls late", ink.WrapValue("abc.defghijklmnopqrstuvwxyz", 12),
 			[]string{"abc.defghijk", "lmnopqrstuvw", "xyz"}},
-		{"a value, its spaces at a break dropped", ink.WrapValue("one two  three", 8), []string{"one two", "three"}},
+		{"a value, its spaces at a break kept", ink.WrapValue("one two  three", 8), []string{"one two ", " three"}},
+		{"a value, its space at a break ending the line", ink.WrapValue("one two three", 8), []string{"one two ", "three"}},
+		{"an empty value", ink.WrapValue("", 8), []string{""}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -80,6 +85,33 @@ func TestWrapsBreakAtSpaces(t *testing.T) {
 				t.Errorf("got %q, want %q", tt.got, tt.want)
 			}
 		})
+	}
+}
+
+// fastestWrap is the least time of three wraps of value at 100 cells.
+func fastestWrap(value string) time.Duration {
+	least := time.Duration(math.MaxInt64)
+	for range 3 {
+		start := time.Now()
+		ink.WrapValue(value, 100)
+		least = min(least, time.Since(start))
+	}
+	return least
+}
+
+// A value wraps in time near linear in its length: each character is read
+// once, whatever line it ends on. One four times as long takes under ten
+// times as long, where reading the rest again for each line would take
+// sixteen; a value wrapped quickly either way passes, as the time a
+// machine under load loses to others swamps it.
+func TestAValueWrapsInTimeNearLinearInItsLength(t *testing.T) {
+	value := func(n int) string { return `"` + strings.Repeat("abcdefghi/", n/10) + `"` }
+	short, long := fastestWrap(value(50_000)), fastestWrap(value(200_000))
+	if long > slowdown*50*time.Millisecond && long > 10*short {
+		t.Errorf("WrapValue took %v of 200 KB against %v of 50 KB, want under ten times as long", long, short)
+	}
+	if got := strings.Join(ink.WrapValue(value(50_000), 100), ""); got != value(50_000) {
+		t.Error("WrapValue lost a character of a long value")
 	}
 }
 

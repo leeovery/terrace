@@ -183,7 +183,8 @@ func (c commands) cancelled(cmd *cobra.Command, out format, r runs.Repo, run *re
 	if err != nil {
 		return within(r, err)
 	}
-	return c.printed(cmd, listview.Cancel{Entries: entries, Options: flow.Options{Zone: c.deps.Now().Location(), Target: r.Target}}.Rows)
+	return c.printed(cmd, listview.Cancel{Entries: entries, State: st, When: c.when(),
+		Options: flow.Options{Zone: c.deps.Now().Location(), Target: r.Target}}.Rows)
 }
 
 // showCommand gives a run, a unit's changes, one resource in full, or the
@@ -297,10 +298,11 @@ func (c commands) runsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			today, err := runs.Today(cmd.Context(), r.Store, c.deps.Now())
+			all, err := r.Store.List(cmd.Context())
 			if err != nil {
 				return within(r, err)
 			}
+			today := runs.Today(all, c.deps.Now())
 			if out.json {
 				sh := c.shapes(cmd.Context(), r)
 				doc := runsJSON{Runs: make([]runJSON, len(today))}
@@ -309,34 +311,29 @@ func (c commands) runsCommand() *cobra.Command {
 				}
 				return writeJSON(cmd.OutOrStdout(), doc)
 			}
-			view, err := c.runsView(cmd.Context(), r, today)
-			if err != nil {
-				return err
-			}
-			return c.printed(cmd, view.Rows)
+			return c.printed(cmd, c.runsView(r, all, today).Rows)
 		},
 	}
 	out.bind(cmd)
 	return cmd
 }
 
-// runsView is today's runs as runs draws them, each run under way with the
-// engine's last word on its progress; or where there are none, the repo's
-// last run.
-func (c commands) runsView(ctx context.Context, r runs.Repo, today []record.RunState) (listview.Runs, error) {
+// runsView is today's runs, of all the kept runs, as runs draws them, each
+// run under way with the engine's last word on its progress, a target its
+// record doesn't give left blank; or where there are none, the repo's last
+// run.
+func (c commands) runsView(r runs.Repo, all, today []record.RunState) listview.Runs {
 	view := listview.Runs{Repo: c.homed(r.Root), Today: make([]listview.Run, len(today)), When: c.when()}
 	for i, st := range today {
-		view.Today[i] = listview.Run{RunState: st, Target: r.Target(st.Target), Progress: progressOf(r.Store, st)}
+		view.Today[i] = listview.Run{RunState: st, Progress: progressOf(r.Store, st)}
+		if !st.Target.IsZero() {
+			view.Today[i].Target = r.Target(st.Target)
+		}
 	}
-	if len(today) > 0 {
-		return view, nil
+	if len(today) == 0 {
+		view.Last = lastRun(all, r)
 	}
-	all, err := r.Store.List(ctx)
-	if err != nil {
-		return view, within(r, err)
-	}
-	view.Last = lastRun(all, r)
-	return view, nil
+	return view
 }
 
 // progressOf is the engine's last word on the progress of st, a run under

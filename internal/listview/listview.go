@@ -47,6 +47,18 @@ func (w When) clock(t time.Time) string {
 // age is how long before Now t was.
 func (w When) age(t time.Time) string { return flow.Age(w.Now.Sub(t)) }
 
+// when is t as a row reads it: its clock time where it's today's, else its
+// age; empty where it's unknown, zero.
+func (w When) when(t time.Time) string {
+	switch {
+	case t.IsZero():
+		return ""
+	case w.today(t):
+		return w.clock(t)
+	}
+	return w.age(t)
+}
+
 func faint(text string) []ink.Span { return []ink.Span{ink.S(text, ink.Faint)} }
 
 // header writes a list's header on p: its name bold, then what follows,

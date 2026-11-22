@@ -53,6 +53,10 @@ func (s Screen) OpenKeys(ask Ask) (KeySource, error) {
 	return k, nil
 }
 
+// Background is the terminal's background colour, asked alone, as a view
+// that prints and exits asks it; false where it gave none.
+func (s Screen) Background() (ink.RGB, bool, error) { return Background(s.In, s.Out) }
+
 // TakeStops makes the person's Ctrl-Z the view's until released; nil where
 // the process started with it ignored.
 func (s Screen) TakeStops() StopSource {

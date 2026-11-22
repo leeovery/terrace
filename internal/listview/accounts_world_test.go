@@ -38,18 +38,21 @@ func frameAccounts() []listview.Account {
 }
 
 // deletingAccounts are the frames' accounts with their delete sign-ins
-// (accounts-delete-*): acme-shared's not set up; and acme-prod's and
-// acme-shared's tiers have a human approve, acme-prod's everyday
-// credentials can delete, and acme-shared's couldn't be checked, signed
-// out.
+// (accounts-delete-*): acme-shared's not set up, in the acme sso-session,
+// its permission set DeleteAccess; and acme-prod's and acme-shared's tiers
+// have a human approve, acme-prod's everyday credentials can delete, and
+// acme-shared's couldn't be checked, signed out.
 func deletingAccounts() []listview.Account {
 	out := frameAccounts()
 	out[0].Profiles[0].Write = lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}}
 	out[2].Profiles[0].Write = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}
+	for _, i := range []int{0, 2} {
+		out[i].Gated = out[i].Tiers
+	}
 	for i, a := range out {
 		deleting := config.ProfileName(string(a.Name) + "-delete")
-		out[i].DeleteSignins = []lists.DeleteSignin{{Profile: deleting, SetUp: a.Profiles[0].Login.SignedIn}}
-		out[i].Setups = map[config.ProfileName]listview.DeleteSetup{deleting: {Session: "acme", RoleName: "DeleteAccess"}}
+		out[i].DeleteSignins = []lists.DeleteSignin{{Profile: deleting, SetUp: a.Profiles[0].Login.SignedIn, Session: "acme"}}
+		out[i].DeleteRole = "DeleteAccess"
 	}
 	return out
 }

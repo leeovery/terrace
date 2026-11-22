@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
@@ -86,6 +87,58 @@ func TestARunReadsAsItStands(t *testing.T) {
 	}
 }
 
+// A run whose record can't be read from its start leaves its time and
+// target blank, as nothing says them.
+func TestAnUnreadableRunWithNoStartLeavesItsTimeAndTargetBlank(t *testing.T) {
+	t.Parallel()
+	run := listview.Run{Code: "a1b2", Unreadable: errors.New("bad")}
+
+	got := text(listview.RunTable([]listview.Run{run}, 120, listedAt))
+
+	if words := strings.Fields(got); strings.Join(words, " ") != "· a1b2 unreadable" {
+		t.Errorf("the run's row reads %q, want its code and state alone, no time or target", got)
+	}
+}
+
+// A run's table wraps at the width it's given, as home draws it wider than
+// the lists' widest.
+func TestARunTableWrapsAtTheWidthItsGiven(t *testing.T) {
+	t.Parallel()
+	names := []string{"alpha-one", "bravo-two", "charlie-three", "delta-four", "echo-five", "foxtrot-six", "golf-seven", "hotel-eight", "india-nine"}
+	long := started("a1b2", config.VerbApply, "acme-prod/production/"+strings.Repeat("platform-services/", 6)+"core", seam.ByAgent, names...)
+	results := applied(long)
+	for i := range results {
+		results[i].Outcome = seam.OutcomeFailed
+	}
+	run := listview.Run{Target: long.Target.String(), RunStarted: long, StartedAt: seamtest.At(13, 0, 0), State: seam.StateFailed,
+		EndedAt: seamtest.At(13, 5, 0), Finished: &seam.RunFinished{Results: results}}
+
+	if rows := listview.RunTable([]listview.Run{run}, 173, listedAt); len(rows) != 2 {
+		t.Errorf("at 173 the run reads\n%s\nwant it and how it stands on one line under it", text(rows))
+	}
+}
+
+// cancel of a run whose record holds no close, as when the close is late,
+// prints a line for how the run stands, as runs words it: its mark, its
+// code, and when and by whom it was cancelled.
+func TestACancelWithNoCloseRecordedSaysHowTheRunStands(t *testing.T) {
+	t.Parallel()
+	var entries []seam.Entry
+	for _, e := range seamtest.K7F2Cancelled().Entries {
+		if _, closed := e.Event.(seam.RunFinished); !closed {
+			entries = append(entries, e)
+		}
+	}
+	st := record.RunState{RunStarted: seamtest.K7F2Started(), State: seam.StateCancelled, EndedAt: seamtest.At(14, 6, 0),
+		Cancel: &record.Cancel{Requested: seam.CancelRequested{By: seam.ByAgent}, At: seamtest.At(14, 5, 0)}}
+
+	got := text(listview.Cancel{Entries: entries, State: st, Options: flow.Options{Zone: seamtest.Zone}, When: listedAt}.Rows(108))
+
+	if line := lineWith(got, "k7f2 cancelled"); line != " ■ k7f2 cancelled 14:05 by the agent" {
+		t.Errorf("cancel reads\n%s\nwant the run's line, %q", got, " ■ k7f2 cancelled 14:05 by the agent")
+	}
+}
+
 // A run from before today reads its start as an age, and its state with
 // no clock time (decision 29), as home's recent runs list it.
 func TestARunFromAnEarlierDayReadsAnAge(t *testing.T) {
@@ -128,8 +181,14 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 			[]string{"✗ acme-prod", "signed out", "to sign in:", "aws sso login --profile acme-prod-plan", "aws sso login --profile acme-prod-apply"}},
 		{"in another account", []lists.Profile{{Login: lists.Login{SignedIn: true, Reaches: "444455556666"}}},
 			[]string{"✗ acme-prod", "signed in to 444455556666, not this one"}},
-		{"out of reach", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach}}}},
-			[]string{"· acme-prod", "can't check the login"}},
+		{"out of reach", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "dial tcp: timeout"}}}},
+			[]string{"· acme-prod", "can't check the login: the cloud is out of reach\n"}},
+		{"signed out today", []lists.Profile{{Login: lists.Login{ExpiredAt: listedAt.Now.Add(-time.Hour)}}},
+			[]string{"signed out · expired 13:11"}},
+		{"signed out an earlier day", []lists.Profile{{Login: lists.Login{ExpiredAt: listedAt.Now.Add(-50 * time.Hour)}}},
+			[]string{"signed out · expired 2d ago"}},
+		{"a login command shown safe", []lists.Profile{{Login: lists.Login{Command: "aws sso login --profile acme\x1b[2J"}}},
+			[]string{"     aws sso login --profile acme\n"}},
 		{"the estate's config choosing", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}}},
 			[]string{"the estate's config chooses its credentials"}},
 	}
@@ -147,6 +206,74 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The write-access warning's fix names only the tiers where a human
+// approves, where the gate holds (5.7.2); where the check couldn't tell,
+// the note says why, but where the account's row says it already.
+func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.T) {
+	t.Parallel()
+	account := func(w lists.Write) listview.Account {
+		return listview.Account{Name: "acme-prod", ID: "111122223333",
+			Tiers: []config.TierName{"production", "sandbox"}, Gated: []config.TierName{"production"},
+			Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true}, Write: w}}}
+	}
+	unchecked := func(reason cloud.UncheckedReason, detail string) lists.Write {
+		return lists.Write{CanDelete: cloud.CanDeleteUnknown, Unchecked: lists.Unchecked{Reason: lists.UncheckedReason(reason), Detail: detail}}
+	}
+	tests := []struct {
+		name  string
+		write lists.Write
+		want  string
+	}{
+		{"can delete", lists.Write{CanDelete: cloud.CanDeleteYes}, "give them read-only and an apply role that can't delete in production ✓"},
+		{"denied", unchecked(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy"),
+			"acme-prod: can't check whether your everyday credentials can delete: AWS refused the question (iam:SimulatePrincipalPolicy) ✓"},
+		{"no role", unchecked(cloud.UncheckedNoRole, "ApplyAccess"),
+			"can delete: the permission set has no role in this account (ApplyAccess) ✓"},
+		{"out of reach", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "dial tcp: timeout"}},
+			"can delete: the cloud is out of reach ✓"},
+		{"signed out, which its row says", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}},
+			"can't check whether your everyday credentials can delete ✓"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rows := listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{account(tt.write)}, When: listedAt}.Rows(120)
+			got := strings.Join(strings.Fields(text(rows)), " ")
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("accounts reads\n%s\nwant %q in it", got, tt.want)
+			}
+		})
+	}
+}
+
+// A delete sign-in not set up names the sso-session its account signs in
+// with where it's known (design/terminal-ui.md, "The delete sign-in and
+// write access").
+func TestADeleteSigninNotSetUpNamesItsSession(t *testing.T) {
+	t.Parallel()
+	acc := listview.Account{
+		Name: "acme-shared", ID: "777788889999", DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", Session: "acme"}}}
+
+	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))
+
+	if want := "     [profile acme-shared-delete]\n     sso_session = acme\n     sso_account_id = 777788889999"; !strings.HasSuffix(got, want) {
+		t.Errorf("accounts reads\n%s\nwant it to end\n%s", got, want)
+	}
+}
+
+// An account's units are counted beside its tiers.
+func TestAnAccountCountsItsUnits(t *testing.T) {
+	t.Parallel()
+	acc := listview.Account{Name: "acme-prod", ID: "111122223333", Units: 40,
+		Tiers: []config.TierName{"production"}, Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true}}}}
+
+	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))
+
+	if !strings.Contains(got, "production · 40 units") {
+		t.Errorf("accounts reads\n%s\nwant its 40 units beside its tier", got)
 	}
 }
 
@@ -219,6 +346,21 @@ func TestAUnitWithNoOutputsSaysWhy(t *testing.T) {
 				t.Errorf("output reads\n%s\nwant it to end\n%s", got, tt.want)
 			}
 		})
+	}
+}
+
+// A unit's name too long for the line is cut from its start, keeping its
+// own folder, as the flow cuts a name.
+func TestAUnitsNameIsCutFromItsStart(t *testing.T) {
+	t.Parallel()
+	name := strings.Repeat("platform-services/", 4) + "database"
+	read := terragrunt.UnitOutputs{Unit: path("acme-prod/production/api"), Outputs: []terragrunt.Output{}, Status: terragrunt.StatusSucceeded}
+	o := listview.Outputs{Target: "api", Units: []listview.UnitOutputs{{Name: name, UnitOutputs: read}}}
+
+	got := text(o.Rows(52))
+
+	if line := lineWith(got, "database"); !strings.HasPrefix(line, " …") {
+		t.Errorf("output reads\n%s\nwant %s cut from its start", got, name)
 	}
 }
 

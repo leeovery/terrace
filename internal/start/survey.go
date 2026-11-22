@@ -33,6 +33,9 @@ type Survey struct {
 	Root     string
 	Identity repo.Identity
 	Config   *config.Config
+	// Target is the folder surveyed, as a path from the root, as a run's
+	// target is found.
+	Target unit.Path
 	// Units are the units under the folder, as the first find of a run's
 	// start lists them, a stack's generated units among them, in its order.
 	Units []terragrunt.Unit
@@ -56,7 +59,7 @@ func (s Starter) Survey(ctx context.Context, in SurveyInput) (Survey, error) {
 		return Survey{}, err
 	}
 	w := sv.where
-	return Survey{Root: w.repo.Root, Identity: w.identity, Config: w.conf, Units: sv.found.units, Accounts: sv.found.accounts}, nil
+	return Survey{Root: w.repo.Root, Identity: w.identity, Config: w.conf, Target: w.target, Units: sv.found.units, Accounts: sv.found.accounts}, nil
 }
 
 // Read is what output reads a folder with, once a plan's checks of it pass.
@@ -69,6 +72,10 @@ type Read struct {
 	Policy config.Policy
 	// Accounts are the accounts the units expect, as a run's Accounts are.
 	Accounts map[unit.Path]account.Account
+	// Identity is the repo's, and Target the folder read, as a path from
+	// the root, as a run's target is found.
+	Identity repo.Identity
+	Target   unit.Path
 }
 
 // Read makes, for output, every check a plan of in's folder makes before
@@ -81,5 +88,5 @@ func (s Starter) Read(ctx context.Context, in SurveyInput) (Read, error) {
 	if err != nil {
 		return Read{Accounts: p.found.accounts}, err
 	}
-	return Read{Input: p.input, Policy: p.tiers.policy, Accounts: p.found.accounts}, nil
+	return Read{Input: p.input, Policy: p.tiers.policy, Accounts: p.found.accounts, Identity: p.where.identity, Target: p.where.target}, nil
 }

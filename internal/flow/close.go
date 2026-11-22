@@ -57,7 +57,7 @@ func (h closeHead) write(s *sheet) {
 		row.Right(end, ink.S(h.time, ink.Faint))
 		end -= ink.Width(h.time) + 2
 	}
-	s.groups(3, h.groups, FirstEnd(end))
+	s.groups(3, h.groups, firstEnd(end))
 }
 
 // closing is the close's head and rows for how the run ended.

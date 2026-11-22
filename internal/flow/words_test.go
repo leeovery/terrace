@@ -8,7 +8,8 @@ import (
 )
 
 // Ages read in minutes under an hour, hours under a day, days under two
-// weeks, then weeks, never rounded up (design/terminal-ui.md, "Times").
+// weeks but for a whole week, as the frames read seven days, then weeks,
+// never rounded up (design/terminal-ui.md, "Times", ls-*).
 func TestAgesReadInTheirUnit(t *testing.T) {
 	t.Parallel()
 	const day = 24 * time.Hour
@@ -22,6 +23,9 @@ func TestAgesReadInTheirUnit(t *testing.T) {
 		{19*time.Hour + 59*time.Minute, "19h ago"},
 		{day, "1d ago"},
 		{3*day + 23*time.Hour, "3d ago"},
+		{6*day + 23*time.Hour, "6d ago"},
+		{7*day + 10*time.Minute, "1w ago"},
+		{8 * day, "8d ago"},
 		{13*day + 23*time.Hour, "13d ago"},
 		{14 * day, "2w ago"},
 		{9*7*day + 6*day, "9w ago"},

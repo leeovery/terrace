@@ -19,13 +19,22 @@ import (
 
 // screen is a terminal for a run's view: its size, its background, keys
 // that never come, and Ctrl-Z, never pressed. A background job's screen
-// gives no keys.
+// gives no keys. It counts the times its background is asked alone.
 type screen struct {
 	cols, rows int
 	bg         *ink.RGB
 	background bool
 	keys       *keys
 	stops      *stops
+	asked      int
+}
+
+func (s *screen) Background() (ink.RGB, bool, error) {
+	s.asked++
+	if s.bg == nil || s.background {
+		return ink.RGB{}, false, nil
+	}
+	return *s.bg, true, nil
 }
 
 func (s *screen) Size() (int, int) { return s.cols, s.rows }

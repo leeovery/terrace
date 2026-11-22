@@ -126,16 +126,13 @@ type Row struct {
 // unit, or a folder of units, joined into one row with the folders it
 // leads through while each holds one folder and no unit.
 func Rows(units []Path, folder Path) []Row {
-	isUnit := map[Path]bool{}
-	for _, u := range units {
-		isUnit[u] = true
-	}
+	t := treeOf(units, folder)
 	var rows []Row
-	for _, child := range children(units, folder) {
-		row := Row{Chain: []string{child.Base()}, Path: child, Unit: isUnit[child]}
+	for _, child := range t.children(folder) {
+		row := Row{Chain: []string{child.Base()}, Path: child, Unit: t.isUnit[child]}
 		for !row.Unit {
-			next := children(units, row.Path)
-			if len(next) != 1 || isUnit[next[0]] {
+			next := t.children(row.Path)
+			if len(next) != 1 || t.isUnit[next[0]] {
 				break
 			}
 			row.Chain = append(row.Chain, next[0].Base())
@@ -146,23 +143,37 @@ func Rows(units []Path, folder Path) []Row {
 	return rows
 }
 
-// children are the folders directly inside folder that are units or hold
-// one, by name.
-func children(units []Path, folder Path) []Path {
-	var out []Path
+// tree is the folders at and below a folder that are units or hold one,
+// each folder's children found from one walk up from each unit.
+type tree struct {
+	isUnit map[Path]bool
+	kids   map[Path][]Path
+}
+
+func treeOf(units []Path, folder Path) tree {
+	t := tree{isUnit: map[Path]bool{}, kids: map[Path][]Path{}}
+	seen := map[Path]bool{}
 	for _, u := range units {
-		rel, ok := below(folder, u)
-		if !ok || len(rel) == 0 {
+		t.isUnit[u] = true
+		if !u.Under(folder) {
 			continue
 		}
-		child := fromNames(append(folder.Names(), rel[0]))
-		if !slices.Contains(out, child) {
-			out = append(out, child)
+		for p := u; p != folder && !seen[p]; {
+			seen[p] = true
+			parent, _ := p.Parent()
+			t.kids[parent] = append(t.kids[parent], p)
+			p = parent
 		}
 	}
-	slices.SortFunc(out, func(a, b Path) int { return strings.Compare(a.p, b.p) })
-	return out
+	for _, k := range t.kids {
+		slices.SortFunc(k, func(a, b Path) int { return strings.Compare(a.p, b.p) })
+	}
+	return t
 }
+
+// children are the folders directly inside folder that are units or hold
+// one, by name.
+func (t tree) children(folder Path) []Path { return t.kids[folder] }
 
 // below are p's folder names below base, and false where p isn't at or
 // below base.

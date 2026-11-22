@@ -61,8 +61,8 @@ func Countdown(d time.Duration) string {
 }
 
 // Age reads how long ago something was, d: in minutes under an hour, hours
-// under a day, days under two weeks, then weeks, each whole and never
-// rounded up.
+// under a day, days under two weeks but for a whole week, as the frames
+// read seven days, then weeks, each whole and never rounded up.
 func Age(d time.Duration) string {
 	const day, week = 24 * time.Hour, 7 * 24 * time.Hour
 	d = max(d, 0)
@@ -71,7 +71,7 @@ func Age(d time.Duration) string {
 		return fmt.Sprintf("%dm ago", d/time.Minute)
 	case d < day:
 		return fmt.Sprintf("%dh ago", d/time.Hour)
-	case d < 2*week:
+	case d < 2*week && d/day != 7:
 		return fmt.Sprintf("%dd ago", d/day)
 	}
 	return fmt.Sprintf("%dw ago", d/week)
