@@ -1,0 +1,84 @@
+ terrace ─ ls                                         ~/infra · 63 units
+
+   target                     applied
+   acme-prod/production       40 units · ▲1 · ? k7f2
+   ├─ platform · eu-west-1    8 units
+   │  ├─ vpc                  9w ago
+   │  ├─ kms                  9w ago
+   │  ├─ logs                 6w ago
+   │  ├─ dns                  9w ago
+   │  ├─ ecr                  3w ago             ? k7f2 +1
+   │  ├─ endpoints            9w ago             ? k7f2 +2
+   │  ├─ cluster              2w ago             ? k7f2 ~1
+   │  └─ nodes                2w ago             ? k7f2 ~2
+   ├─ api · eu-west-1         8 units · ▲1
+   │  ├─ secrets              2w ago
+   │  ├─ database             3d ago    ▲ drift  ? k7f2 +1 ~2 ±1
+   │  ├─ cache                3d ago             ? k7f2 ~1
+   │  ├─ queue                12d ago            ? k7f2 +2
+   │  ├─ bucket               5w ago
+   │  ├─ service              1h ago             ? k7f2 ~2
+   │  ├─ alb                  3d ago             ? k7f2 ~1 -1
+   │  └─ dns                  5w ago             ? k7f2 +1 -1
+   ├─ web · eu-west-1         6 units
+   │  ├─ certs                7w ago
+   │  ├─ waf                  7w ago
+   │  ├─ bucket               4d ago             ? k7f2 ~1
+   │  ├─ cdn                  4d ago             ? k7f2 ~1
+   │  ├─ service              2h ago             ? k7f2 ~1
+   │  └─ dns                  5w ago             ? k7f2 ~1
+   ├─ data · eu-west-1        8 units
+   │  ├─ bucket               2h ago             ? k7f2 ~1 ←1
+   │  ├─ stream               never              ? k7f2 +3
+   │  ├─ database             9d ago
+   │  ├─ warehouse            9d ago             ? k7f2 ~1
+   │  ├─ etl                  never              ? k7f2 +2
+   │  ├─ catalog              9d ago
+   │  ├─ backups              5w ago
+   │  └─ alarms               9d ago             ? k7f2 +4
+   ├─ auth · eu-west-1        5 units
+   │  ├─ secrets              6d ago
+   │  ├─ pool                 6d ago             ? k7f2 ~1
+   │  ├─ dns                  5w ago
+   │  ├─ lambda               6d ago             ? k7f2 ~1
+   │  └─ alarms               6d ago
+   └─ ops · eu-west-1         5 units
+      ├─ budgets              8w ago
+      ├─ sns                  never              ? k7f2 +1
+      ├─ iam                  1w ago             ? k7f2 ~2
+      ├─ alarms               1w ago             ? k7f2 ~1
+      └─ dashboards           1w ago
+   acme-staging/staging       18 units · ⠋ m3q9
+   ├─ platform · eu-west-1    4 units
+   │  ├─ vpc                  2d ago
+   │  ├─ cluster              2d ago
+   │  ├─ nodes                2d ago
+   │  └─ ecr                  2d ago
+   ├─ api · eu-west-1         6 units · ⠋ m3q9
+   │  ├─ database             ⠋ planning in m3q9
+   │  ├─ cache                ⠋ planning in m3q9
+   │  ├─ queue                ⠋ planning in m3q9
+   │  ├─ service              ⠋ planning in m3q9
+   │  ├─ alb                  ⠋ planning in m3q9
+   │  └─ dns                  ⠋ planning in m3q9
+   ├─ web · eu-west-1         4 units
+   │  ├─ bucket               2d ago
+   │  ├─ cdn                  2d ago
+   │  ├─ service              2d ago
+   │  └─ dns                  2d ago
+   └─ data · eu-west-1        4 units
+      ├─ bucket               2d ago
+      ├─ database             2d ago
+      ├─ stream               2d ago
+      └─ etl                  2d ago
+   acme-shared/shared         5 units
+   ├─ dns · eu-west-1         1 unit
+   │  └─ zones                2d ago
+   ├─ ecr · eu-west-1         1 unit
+   │  └─ repos                2d ago
+   ├─ iam · eu-west-1         1 unit
+   │  └─ sso                  2d ago
+   ├─ network · eu-west-1     1 unit
+   │  └─ transit              2d ago    ◌ excluded
+   └─ logs · eu-west-1        1 unit
+      └─ archive              2d ago

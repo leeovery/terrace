@@ -1,0 +1,9 @@
+ terrace ─ cancel k7f2                                                                       apply acme-prod/production
+
+ ■ k7f2 cancelled 14:00 by the agent                                                                               0.0s
+
+ next
+   what applied, and its log
+     terrace show k7f2
+   plan what's left and ask again
+     terrace apply acme-prod/production

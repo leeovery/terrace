@@ -289,7 +289,7 @@ func (v *View) waitsFor() string {
 	if v.signingIn {
 		return "your sign-in"
 	}
-	return needWords(v.need)
+	return NeedWords(v.need)
 }
 
 // waitsLine is the line saying what the run waits for and until when,

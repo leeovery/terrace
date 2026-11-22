@@ -144,15 +144,12 @@ func until(ctx context.Context, run *record.Run, done func(record.RunState) bool
 	return st, ctx.Err()
 }
 
-// Today are the kept runs started on now's day, in now's zone, newest
-// first (3.1.12), and every run whose record can't be read in full,
-// whenever it started: what terrace can't read may be the start it would
-// date the run by, and the run may hold units (10.3.5).
-func Today(ctx context.Context, s *record.Store, now time.Time) ([]record.RunState, error) {
-	all, err := s.List(ctx)
-	if err != nil {
-		return nil, err
-	}
+// Today are the runs of all, the kept runs as record.Store.List gives them,
+// started on now's day, in now's zone, in all's order, newest first
+// (3.1.12), and every run whose record can't be read in full, whenever it
+// started: what terrace can't read may be the start it would date the run
+// by, and the run may hold units (10.3.5).
+func Today(all []record.RunState, now time.Time) []record.RunState {
 	y, m, d := now.Date()
 	from := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
 	to := from.AddDate(0, 0, 1)
@@ -162,5 +159,5 @@ func Today(ctx context.Context, s *record.Store, now time.Time) ([]record.RunSta
 			today = append(today, st)
 		}
 	}
-	return today, nil
+	return today
 }

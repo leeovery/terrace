@@ -46,10 +46,10 @@ func quietFor(d time.Duration) string {
 	return "quiet " + Duration(d)
 }
 
-// countdown reads how long is left until a time, as the views count down
+// Countdown reads how long is left until a time, as the views count down
 // to one: 40s under a minute, 52m under an hour, then 1h 05m. A part is
 // never rounded up.
-func countdown(d time.Duration) string {
+func Countdown(d time.Duration) string {
 	d = max(d, 0)
 	switch {
 	case d < time.Minute:
@@ -58,6 +58,23 @@ func countdown(d time.Duration) string {
 		return fmt.Sprintf("%dm", d/time.Minute)
 	}
 	return fmt.Sprintf("%dh %02dm", d/time.Hour, d%time.Hour/time.Minute)
+}
+
+// Age reads how long ago something was, d: in minutes under an hour, hours
+// under a day, days under two weeks but for a whole week, as the frames
+// read seven days, then weeks, each whole and never rounded up.
+func Age(d time.Duration) string {
+	const day, week = 24 * time.Hour, 7 * 24 * time.Hour
+	d = max(d, 0)
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", d/time.Minute)
+	case d < day:
+		return fmt.Sprintf("%dh ago", d/time.Hour)
+	case d < 2*week && d/day != 7:
+		return fmt.Sprintf("%dd ago", d/day)
+	}
+	return fmt.Sprintf("%dw ago", d/week)
 }
 
 // clockLayout is a clock time: the local 24-hour clock.
@@ -103,23 +120,23 @@ func againLead(end seam.State) string {
 	return "run it again"
 }
 
-// who is who started a run, or answered it, as a view says it.
-func who(by seam.By) string {
+// Who is who started a run, or answered it, as a view says it.
+func Who(by seam.By) string {
 	if by == seam.ByAgent {
 		return "the agent"
 	}
 	return "you"
 }
 
-// plural is n of a thing, its word one or many by n.
-func plural(n int, one, many string) string {
+// Plural is n of a thing, its word one or many by n.
+func Plural(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-func units(n int) string { return plural(n, "unit", "units") }
+func units(n int) string { return Plural(n, "unit", "units") }
 
 // mark is a change's mark, and the pen it's drawn in.
 func mark(k seam.ChangeKind) ink.Span {

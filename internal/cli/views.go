@@ -28,6 +28,9 @@ type Screen interface {
 	Size() (cols, rows int)
 	Foreground() bool
 	OpenKeys(ask terminal.Ask) (terminal.KeySource, error)
+	// Background is the terminal's background, asked alone, its keys read
+	// only for the answer.
+	Background(ctx context.Context) (ink.RGB, bool, error)
 	TakeStops() terminal.StopSource
 }
 
@@ -67,7 +70,11 @@ func (c commands) display(w io.Writer) display {
 		d.keys = openKeys(screen, asked(dumb, pal))
 	}
 	if pal.Depth != ink.DepthNone {
-		pal.Shade = shade(getenv, d.keys)
+		var background func() (ink.RGB, bool)
+		if d.keys != nil {
+			background = d.keys.Background
+		}
+		pal.Shade = shade(getenv, background)
 	}
 	if dumb {
 		d.out = flow.NewLines(w, pal)
@@ -100,11 +107,11 @@ func openKeys(screen Screen, ask terminal.Ask) terminal.KeySource {
 	return keys
 }
 
-// shade is the terminal's shade: as its background answered, else as
-// COLORFGBG says, else dark.
-func shade(getenv func(string) string, keys terminal.KeySource) ink.Shade {
-	if keys != nil {
-		if bg, ok := keys.Background(); ok {
+// shade is the terminal's shade: as its background answered, where it was
+// asked, else as COLORFGBG says, else dark.
+func shade(getenv func(string) string, background func() (ink.RGB, bool)) ink.Shade {
+	if background != nil {
+		if bg, ok := background(); ok {
 			return ink.ShadeOf(bg)
 		}
 	}

@@ -28,8 +28,9 @@ import (
 func TestOutputsReadsWhatThePlansChecksFound(t *testing.T) {
 	units := []terragrunt.Unit{{Path: prodDB}, {Path: prodAPI, Dependencies: []unit.Path{prodDB}}}
 	s := &surveyor{read: start.Read{
-		Input:  terragrunt.RunInput{Root: root, Units: units, Profile: "acme-prod", Parallelism: 4},
-		Policy: config.Policy{Profiles: map[config.Phase]config.ProfileName{config.PhasePlan: "acme-prod"}, OutputArgs: []string{"-no-color"}},
+		Input:    terragrunt.RunInput{Root: root, Units: units, Profile: "acme-prod", Parallelism: 4},
+		Policy:   config.Policy{Profiles: map[config.Phase]config.ProfileName{config.PhasePlan: "acme-prod"}, OutputArgs: []string{"-no-color"}},
+		Identity: identity, Target: path("acme-prod"),
 	}}
 	endpoint := terragrunt.Output{Name: "endpoint", Value: jsontext.Value(`"db.acme.internal:5432"`)}
 	f := &tg{outputs: []terragrunt.UnitOutputs{
@@ -39,8 +40,11 @@ func TestOutputsReadsWhatThePlansChecksFound(t *testing.T) {
 
 	got, err := lister(s, f, nil, records(t, nil)).Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: "acme-prod"})
 
-	if err != nil || fmt.Sprint(got) != fmt.Sprint(f.outputs) {
+	if err != nil || fmt.Sprint(got.Units) != fmt.Sprint(f.outputs) {
 		t.Errorf("Outputs() = %+v, %v; want Terragrunt's reads", got, err)
+	}
+	if got.Target != path("acme-prod") || got.RootName != "infra" {
+		t.Errorf("Outputs() of %s in %q, want acme-prod, as the read found it, in infra, the identity's name", got.Target, got.RootName)
 	}
 	if r := f.read; len(r) != 1 || fmt.Sprint(r[0].Units) != fmt.Sprint(units) || r[0].Profile != "acme-prod" || r[0].Parallelism != 4 ||
 		!slices.Equal(r[0].Args, []string{"-no-color"}) || r[0].Dir == "" {

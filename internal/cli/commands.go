@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/launch"
+	"github.com/leeovery/terrace/internal/listview"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -156,7 +159,7 @@ func (c commands) cancelCommand() *cobra.Command {
 			if err != nil {
 				return within(r, err)
 			}
-			if err := out.emit(cmd, c.shapes(cmd.Context(), r).full(st), line(st)); err != nil {
+			if err := c.cancelled(cmd, out, r, run, st); err != nil {
 				return err
 			}
 			if st.State == seam.StateCancelled {
@@ -167,6 +170,21 @@ func (c commands) cancelCommand() *cobra.Command {
 	}
 	out.bind(cmd)
 	return cmd
+}
+
+// cancelled writes the close of run, which st has ended: its state where
+// --json is set, and else the close as the run's view draws it, from its
+// record.
+func (c commands) cancelled(cmd *cobra.Command, out format, r runs.Repo, run *record.Run, st record.RunState) error {
+	if out.json {
+		return writeJSON(cmd.OutOrStdout(), c.shapes(cmd.Context(), r).full(st))
+	}
+	entries, err := run.Entries(seam.TypeUnitOutput)
+	if err != nil {
+		return within(r, err)
+	}
+	return c.printed(cmd, listview.Cancel{Entries: entries, State: st, When: c.when(),
+		Options: flow.Options{Zone: c.deps.Now().Location(), Target: r.Target}}.Rows)
 }
 
 // showCommand gives a run, a unit's changes, one resource in full, or the
@@ -280,24 +298,66 @@ func (c commands) runsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			today, err := runs.Today(cmd.Context(), r.Store, c.deps.Now())
+			all, err := r.Store.List(cmd.Context())
 			if err != nil {
 				return within(r, err)
 			}
-			sh := c.shapes(cmd.Context(), r)
-			doc := runsJSON{Runs: make([]runJSON, len(today))}
-			lines := make([]string, len(today))
-			for i, st := range today {
-				doc.Runs[i], lines[i] = sh.run(st), line(st)
+			today := runs.Today(all, c.deps.Now())
+			if out.json {
+				sh := c.shapes(cmd.Context(), r)
+				doc := runsJSON{Runs: make([]runJSON, len(today))}
+				for i, st := range today {
+					doc.Runs[i] = sh.run(st)
+				}
+				return writeJSON(cmd.OutOrStdout(), doc)
 			}
-			if !out.json && len(lines) == 0 {
-				return nil
-			}
-			return out.emit(cmd, doc, strings.Join(lines, "\n"))
+			return c.printed(cmd, c.runsView(r, all, today).Rows)
 		},
 	}
 	out.bind(cmd)
 	return cmd
+}
+
+// runsView is today's runs, of all the kept runs, as runs draws them, each
+// run under way with the engine's last word on its progress, a target its
+// record doesn't give left blank; or where there are none, the repo's last
+// run.
+func (c commands) runsView(r runs.Repo, all, today []record.RunState) listview.Runs {
+	view := listview.Runs{Repo: c.homed(r.Root), Today: make([]listview.Run, len(today)), When: c.when()}
+	for i, st := range today {
+		view.Today[i] = listview.Run{RunState: st, Progress: progressOf(r.Store, st)}
+		if !st.Target.IsZero() {
+			view.Today[i].Target = r.Target(st.Target)
+		}
+	}
+	if len(today) == 0 {
+		view.Last = lastRun(all, r)
+	}
+	return view
+}
+
+// progressOf is the engine's last word on the progress of st, a run under
+// way, from its record: nil for a run that has ended or waits, and for one
+// whose record can't be read for it, whose row then says no more than its
+// state.
+func progressOf(s *record.Store, st record.RunState) *seam.Progress {
+	if !slices.Contains([]seam.State{seam.StatePlanning, seam.StateApplying, seam.StateDestroying}, st.State) {
+		return nil
+	}
+	run, err := s.Run(st.Code)
+	if err != nil {
+		return nil
+	}
+	entries, err := run.Entries(seam.TypeUnitOutput)
+	if err != nil {
+		return nil
+	}
+	for _, e := range slices.Backward(entries) {
+		if p, ok := e.Event.(seam.Progress); ok {
+			return &p
+		}
+	}
+	return nil
 }
 
 // noteCommand attaches the agent's read to a run (9.3).
@@ -324,8 +384,7 @@ func (c commands) noteCommand() *cobra.Command {
 				// A failed write to stderr has nowhere left to go.
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "terrace: the note is attached, but the record reported a failure beside it: %s\n", message(err, zone))
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "✓ note attached to %s at %s · it shows in watch and at approval\n", run.Code(), entry.Time.In(zone).Format(clockLayout))
-			return err
+			return c.printed(cmd, listview.Note{Code: run.Code(), At: entry.Time, Zone: zone}.Rows)
 		},
 	}
 }

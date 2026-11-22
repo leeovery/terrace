@@ -1,0 +1,6 @@
+ terrace ─ runs                                                                                      /srv/infra · today
+
+ ? b6m3  apply   acme-prod/production  waits for your click  14:00   agent  ~4
+ · k7f2  apply   acme-prod/production  unreadable            2d ago  agent
+
+ 2 runs today

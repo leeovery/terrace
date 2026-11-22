@@ -16,8 +16,8 @@ var listOrder = []seam.ChangeKind{
 	seam.ChangeKindImport, seam.ChangeKindMove, seam.ChangeKindForget,
 }
 
-// countSpans are t's counts, +1 ~2 ±1 -1 ←1 →1 ⊖1, each in its kind's pen.
-func countSpans(t seam.Totals) []ink.Span {
+// CountSpans are t's counts, +1 ~2 ±1 -1 ←1 →1 ⊖1, each in its kind's pen.
+func CountSpans(t seam.Totals) []ink.Span {
 	return countsIn(t, func(k seam.ChangeKind) ink.Pen { return mark(k).Pen })
 }
 

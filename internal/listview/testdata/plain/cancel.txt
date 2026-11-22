@@ -1,0 +1,13 @@
+ terrace ─ cancel k7f2                                                                       apply acme-prod/production
+
+ ■ k7f2 cancelled 14:17 by you · round 1 of 2                                                                    9m 52s
+   applied      14 units  +10 ~12 ±1 ←1
+   didn't run   9 units · cancelled before they started
+   not reached  data/etl · cancelled before round 2
+   unchanged    16 units
+
+ next
+   what applied, and its log
+     terrace show k7f2
+   plan what's left and ask again
+     terrace apply acme-prod/production

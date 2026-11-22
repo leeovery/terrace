@@ -1,0 +1,84 @@
+ terrace ─ ls                    ~/infra · 63 units
+
+   target
+   acme-prod/production     ▲1 · ? k7f2
+   ├─ platform · eu-west-1  8 units
+   │  ├─ vpc
+   │  ├─ kms
+   │  ├─ logs
+   │  ├─ dns
+   │  ├─ ecr                       ? k7f2 +1
+   │  ├─ endpoints                 ? k7f2 +2
+   │  ├─ cluster                   ? k7f2 ~1
+   │  └─ nodes                     ? k7f2 ~2
+   ├─ api · eu-west-1       8 units · ▲1
+   │  ├─ secrets
+   │  ├─ database         ▲ drift  ? k7f2 +1 ~2 ±1
+   │  ├─ cache                     ? k7f2 ~1
+   │  ├─ queue                     ? k7f2 +2
+   │  ├─ bucket
+   │  ├─ service                   ? k7f2 ~2
+   │  ├─ alb                       ? k7f2 ~1 -1
+   │  └─ dns                       ? k7f2 +1 -1
+   ├─ web · eu-west-1       6 units
+   │  ├─ certs
+   │  ├─ waf
+   │  ├─ bucket                    ? k7f2 ~1
+   │  ├─ cdn                       ? k7f2 ~1
+   │  ├─ service                   ? k7f2 ~1
+   │  └─ dns                       ? k7f2 ~1
+   ├─ data · eu-west-1      8 units
+   │  ├─ bucket                    ? k7f2 ~1 ←1
+   │  ├─ stream                    ? k7f2 +3
+   │  ├─ database
+   │  ├─ warehouse                 ? k7f2 ~1
+   │  ├─ etl                       ? k7f2 +2
+   │  ├─ catalog
+   │  ├─ backups
+   │  └─ alarms                    ? k7f2 +4
+   ├─ auth · eu-west-1      5 units
+   │  ├─ secrets
+   │  ├─ pool                      ? k7f2 ~1
+   │  ├─ dns
+   │  ├─ lambda                    ? k7f2 ~1
+   │  └─ alarms
+   └─ ops · eu-west-1       5 units
+      ├─ budgets
+      ├─ sns                       ? k7f2 +1
+      ├─ iam                       ? k7f2 ~2
+      ├─ alarms                    ? k7f2 ~1
+      └─ dashboards
+   acme-staging/staging     ⠋ m3q9
+   ├─ platform · eu-west-1  4 units
+   │  ├─ vpc
+   │  ├─ cluster
+   │  ├─ nodes
+   │  └─ ecr
+   ├─ api · eu-west-1       6 units · ⠋ m3q9
+   │  ├─ database         ⠋ planning in m3q9
+   │  ├─ cache            ⠋ planning in m3q9
+   │  ├─ queue            ⠋ planning in m3q9
+   │  ├─ service          ⠋ planning in m3q9
+   │  ├─ alb              ⠋ planning in m3q9
+   │  └─ dns              ⠋ planning in m3q9
+   ├─ web · eu-west-1       4 units
+   │  ├─ bucket
+   │  ├─ cdn
+   │  ├─ service
+   │  └─ dns
+   └─ data · eu-west-1      4 units
+      ├─ bucket
+      ├─ database
+      ├─ stream
+      └─ etl
+   acme-shared/shared
+   ├─ dns · eu-west-1       1 unit
+   │  └─ zones
+   ├─ ecr · eu-west-1       1 unit
+   │  └─ repos
+   ├─ iam · eu-west-1       1 unit
+   │  └─ sso
+   ├─ network · eu-west-1   1 unit
+   │  └─ transit          ◌ excluded
+   └─ logs · eu-west-1      1 unit
+      └─ archive

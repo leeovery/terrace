@@ -87,11 +87,16 @@ func TestUnitsListsEachUnitWithItsTierAndHistory(t *testing.T) {
 	code := applied(t, r, s.survey.Config, prodAPI)
 	excluding := excludedBy(t, r, s.survey.Config, toolsCI)
 
-	got, err := lister(s, &tg{}, nil, r).Units(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
+	s.survey.Target = unit.Root()
+	listed, err := lister(s, &tg{}, nil, r).Units(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
 
 	if err != nil {
 		t.Fatalf("Units() error = %v", err)
 	}
+	if !listed.Target.IsRoot() || listed.RootName != "infra" {
+		t.Errorf("Units() of %s in %q, want the root, as the survey found it, in infra, the identity's name", listed.Target, listed.RootName)
+	}
+	got := listed.Units
 	want := []struct {
 		path unit.Path
 		tier config.TierName
