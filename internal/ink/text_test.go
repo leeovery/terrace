@@ -65,6 +65,13 @@ func TestWrapsBreakAtSpaces(t *testing.T) {
 		{"hard, at a space", ink.HardWrap("Error: creating RDS", 10), []string{"Error:", "creating", "RDS"}},
 		{"hard, mid-word where there's no space", ink.HardWrap("aws_db_instance.main", 8), []string{"aws_db_i", "nstance.", "main"}},
 		{"hard, a space that fits kept, the one it breaks at dropped", ink.HardWrap("ab  cd", 3), []string{"ab ", "cd"}},
+		{"a value, after a slash", ink.WrapValue(`"arn:aws:iam::111122223333:role/acme-prod-api-task"`, 46),
+			[]string{`"arn:aws:iam::111122223333:role/acme-prod-api-`, `task"`}},
+		{"a value, after a dot", ink.WrapValue(`"acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com"`, 46),
+			[]string{`"acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.`, `amazonaws.com"`}},
+		{"a value, at its width where no break falls late", ink.WrapValue("abc.defghijklmnopqrstuvwxyz", 12),
+			[]string{"abc.defghijk", "lmnopqrstuvw", "xyz"}},
+		{"a value, its spaces at a break dropped", ink.WrapValue("one two  three", 8), []string{"one two", "three"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

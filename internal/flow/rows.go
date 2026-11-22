@@ -70,7 +70,7 @@ func (u unitRow) write(s *sheet) {
 		s.next()
 		s.groups(5, u.groups)
 	default:
-		s.groups(f.xi, u.groups, firstEnd(f.end()-tail))
+		s.groups(f.xi, u.groups, FirstEnd(f.end()-tail))
 	}
 }
 

@@ -130,6 +130,40 @@ func HardWrap(text string, n int) []string {
 	return append(out, text)
 }
 
+// valueBreaks are where a value wraps: after a space, a dot, a colon, a
+// slash or a dash.
+const valueBreaks = " .:/-"
+
+// WrapValue is a value in lines of at most n cells with every character
+// kept, as a value wraps under itself: after the last space, dot, colon,
+// slash or dash that fits, where one falls in the last third of the line,
+// and at n cells where none does. The spaces at a break are dropped.
+func WrapValue(text string, n int) []string {
+	n = max(n, 1)
+	var out []string
+	for Width(text) > n {
+		gs := collect(text)
+		fit, used := 0, 0
+		for fit < len(gs) && used+gs[fit].width <= n {
+			used += gs[fit].width
+			fit++
+		}
+		cut := fit
+		for i := fit - 1; i >= 0; i-- {
+			if strings.Contains(valueBreaks, gs[i].text) {
+				if Width(join(gs[:i+1])) >= n*2/3 {
+					cut = i + 1
+				}
+				break
+			}
+		}
+		cut = max(cut, 1)
+		out = append(out, strings.TrimRight(join(gs[:cut]), " "))
+		text = strings.TrimLeft(join(gs[cut:]), " ")
+	}
+	return append(out, text)
+}
+
 type grapheme struct {
 	text  string
 	width int

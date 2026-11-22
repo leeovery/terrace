@@ -105,7 +105,7 @@ func (s *sheet) done() []ink.Row {
 }
 
 // group is parts that stay together on a line.
-type group []ink.Span
+type group = []ink.Span
 
 // sep parts the groups of a line, and the items of one.
 var sep = ink.S(" · ", ink.Faint)
@@ -125,7 +125,7 @@ func joined(groups []group) []ink.Span {
 // a group that won't fit before end starting the next line at indent,
 // the first line ending before firstEnd. A group of one span too wide for
 // any line breaks at its spaces. The sheet moves to the row after.
-func (s *sheet) groups(x int, gs []group, opts ...groupsOption) {
+func (s *sheet) groups(x int, gs []group, opts ...GroupsOption) {
 	o := groupsOptions{indent: x, end: s.f.end(), firstEnd: s.f.end(), sep: sep}
 	for _, opt := range opts {
 		opt(&o)
@@ -179,17 +179,18 @@ type groupsOptions struct {
 	sep                   ink.Span
 }
 
-type groupsOption func(*groupsOptions)
+// GroupsOption sets how groups are laid out.
+type GroupsOption func(*groupsOptions)
 
-// firstEnd sets where the first line ends, short of something set on its
+// FirstEnd sets where the first line ends, short of something set on its
 // right.
-func firstEnd(e int) groupsOption { return func(o *groupsOptions) { o.firstEnd = e } }
+func FirstEnd(e int) GroupsOption { return func(o *groupsOptions) { o.firstEnd = e } }
 
-// indent sets the column the lines after the first start at.
-func indent(x int) groupsOption { return func(o *groupsOptions) { o.indent = x } }
+// Indent sets the column the lines after the first start at.
+func Indent(x int) GroupsOption { return func(o *groupsOptions) { o.indent = x } }
 
-// partedBy parts the groups with sep, in sep's place.
-func partedBy(sep ink.Span) groupsOption { return func(o *groupsOptions) { o.sep = sep } }
+// PartedBy parts the groups with sep, in sep's place.
+func PartedBy(sep ink.Span) GroupsOption { return func(o *groupsOptions) { o.sep = sep } }
 
 // key is a key and what it does, in a key line.
 type key struct {

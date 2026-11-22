@@ -51,7 +51,7 @@ func (v *View) summaryHead(s *sheet, sum seam.Summary, now time.Time) {
 	if !sum.ExpiresAt.IsZero() {
 		expires := "expires " + Clock(sum.ExpiresAt, v.opt.Zone)
 		if left := sum.ExpiresAt.Sub(now); left > 0 {
-			expires += ", in " + countdown(left)
+			expires += ", in " + Countdown(left)
 		}
 		meta = append(meta, group{ink.S(expires, ink.Plain)})
 	}
@@ -60,7 +60,7 @@ func (v *View) summaryHead(s *sheet, sum seam.Summary, now time.Time) {
 		s.groups(1, meta)
 		return
 	}
-	need := group{ink.S("needs "+needWords(sum.Needs), ink.YellowBold)}
+	need := group{ink.S("needs "+NeedWords(sum.Needs), ink.YellowBold)}
 	if s.f.short {
 		s.groups(1, meta)
 		s.groups(1, []group{need})
@@ -194,12 +194,12 @@ func totalsRow(s *sheet, sum seam.Summary) {
 	}
 	three := ink.S("   ", ink.Plain)
 	at := s.y
-	s.groups(1, parts, partedBy(three))
+	s.groups(1, parts, PartedBy(three))
 	if len(sum.Unchanged) == 0 || s.f.short || s.y != at+1 {
 		return
 	}
 	side := []ink.Span{
-		ink.S(plural(len(sum.Units), "unit", "units")+" change", ink.Plain), sep,
+		ink.S(Plural(len(sum.Units), "unit", "units")+" change", ink.Plain), sep,
 		ink.S(strconv.Itoa(len(sum.Unchanged))+" unchanged", ink.Faint),
 	}
 	width := 0
@@ -304,7 +304,7 @@ func (v *View) unitRows(s *sheet, sum seam.Summary) {
 	for _, u := range us {
 		row := s.line()
 		row.Put(1, ink.CutPath(v.name(u.Unit), nameW-pad), ink.Plain)
-		row.Run(1+nameW, countSpans(u.Totals())...)
+		row.Run(1+nameW, CountSpans(u.Totals())...)
 		x := 1 + nameW + countW
 		if under {
 			s.next()
@@ -314,7 +314,7 @@ func (v *View) unitRows(s *sheet, sum seam.Summary) {
 		s.next()
 	}
 	if n := len(sum.Unchanged); n > 0 {
-		s.line().Put(1, plural(n, "unit", "units")+" unchanged", ink.Faint)
+		s.line().Put(1, Plural(n, "unit", "units")+" unchanged", ink.Faint)
 		s.next()
 	}
 	for _, x := range sum.Excluded {
@@ -322,7 +322,7 @@ func (v *View) unitRows(s *sheet, sum seam.Summary) {
 		s.groups(3, []group{
 			{ink.S(ink.CutPath(v.name(x.Unit), e-3-ink.Width("  excluded")), ink.Plain), ink.S("  ", ink.Plain), ink.S("excluded", ink.Plain)},
 			{ink.S(ink.Verbatim(x.Reason), ink.Faint)},
-		}, indent(5))
+		}, Indent(5))
 	}
 }
 
