@@ -101,18 +101,21 @@ type Git interface {
 
 // GitCommits answers the hook's questions of a work tree's commits: which
 // guarded files differ across a range, from a commit to the work tree, or
-// in a commit of its own, and whether a name is a commit.
+// in a commit of its own, whether a name is a commit, and whether a pull
+// onto a branch rebases.
 type GitCommits interface {
 	Differs(ctx context.Context, dir, rng string, specs []string) ([]string, error)
 	Changed(ctx context.Context, dir, rev string, specs []string) ([]string, error)
 	Tree(ctx context.Context, dir, rev string, specs []string) ([]string, error)
 	IsCommit(ctx context.Context, dir, rev string) (bool, error)
+	Rebases(ctx context.Context, dir, rev string) (bool, error)
 }
 
-// GitFiles answers the hook's questions of a work tree's files: those git
-// doesn't track, or ignores too, whether it tracks a path, and those a
-// patch touches.
+// GitFiles answers the hook's questions of a work tree's files: those that
+// change from the index, those git doesn't track, or ignores too, whether
+// it tracks a path, and those a patch touches.
 type GitFiles interface {
+	Unstaged(ctx context.Context, dir string, specs []string) ([]string, error)
 	Untracked(ctx context.Context, dir string, specs []string) ([]string, error)
 	Others(ctx context.Context, dir string, specs []string) ([]string, error)
 	Tracks(ctx context.Context, dir, spec string) (bool, error)

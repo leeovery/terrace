@@ -117,12 +117,14 @@ func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
 
 // fakeGit answers the hook's questions from what it's given: the files
 // each names, by its question, as "diff HEAD..main"; the names that are
-// commits; and the paths git tracks. It fails every question where err is
-// set, and keeps each it's asked, with the folder it's asked in.
+// commits; the paths git tracks; and the branches a pull onto rebases. It
+// fails every question where err is set, and keeps each it's asked, with
+// the folder it's asked in.
 type fakeGit struct {
 	named   map[string][]string
 	commits map[string]bool
 	tracked map[string]bool
+	rebases map[string]bool
 	err     error
 	asked   []string
 }
@@ -138,6 +140,15 @@ func (g *fakeGit) Differs(_ context.Context, dir, rng string, _ []string) ([]str
 
 func (g *fakeGit) Changed(_ context.Context, dir, rev string, _ []string) ([]string, error) {
 	return g.answer(dir, "changed "+rev)
+}
+
+func (g *fakeGit) Unstaged(_ context.Context, dir string, _ []string) ([]string, error) {
+	return g.answer(dir, "unstaged")
+}
+
+func (g *fakeGit) Rebases(_ context.Context, dir, rev string) (bool, error) {
+	_, err := g.answer(dir, "rebases "+rev)
+	return g.rebases[rev], err
 }
 
 func (g *fakeGit) Untracked(_ context.Context, dir string, _ []string) ([]string, error) {

@@ -53,6 +53,13 @@ type GitQuestion struct {
 	// Rev is what Kind asks about: a revision range, a commit, or a patch
 	// file.
 	Rev string
+	// From is the commit a GitCheckout or GitPull moves the work tree
+	// from: HEAD, or the one an earlier git command of the line moved it
+	// to, as it stands before the line.
+	From string
+	// Gate is a commit the question is asked only where it exists, empty
+	// for none: where it doesn't, the command fails, writing nothing.
+	Gate string
 	// Specs are the pathspecs of the guarded files git is asked about, each
 	// read from the top of Dir's work tree.
 	Specs []string
@@ -61,9 +68,13 @@ type GitQuestion struct {
 	Files []string
 }
 
-// Move is the revision range a GitCheckout's checkout of a commit moves
-// the work tree across.
-func (q GitQuestion) Move() string { return "HEAD.." + q.Rev }
+// Move is the revision range a move from From to Rev writes across: a
+// GitCheckout's checkout of a commit, or a GitPull that rebases.
+func (q GitQuestion) Move() string { return q.From + ".." + q.Rev }
+
+// Merge is the revision range a GitPull that merges writes across: what
+// Rev brings since it parted from From.
+func (q GitQuestion) Merge() string { return q.From + "..." + q.Rev }
 
 // GitKind is what a GitQuestion asks of git.
 type GitKind int
@@ -73,25 +84,33 @@ const (
 	// GitDiffers: the files that differ across the revision range Rev,
 	// which a move across it writes.
 	GitDiffers GitKind = iota
-	// GitChanged: the files the work tree changes from the commit Rev,
-	// which a move that discards its changes writes.
+	// GitChanged: the files whose content the work tree changes from the
+	// commit Rev, which a move that discards its changes, or a restore from
+	// Rev, writes.
 	GitChanged
+	// GitUnstaged: the files whose content the work tree changes from the
+	// index, which a restore from the index writes.
+	GitUnstaged
 	// GitUntracked: the files git neither tracks nor ignores, which a
 	// stash -u takes away.
 	GitUntracked
 	// GitOthers: the files git doesn't track, ignored ones too, which a
 	// stash -a takes away.
 	GitOthers
-	// GitTree: the files of the commit Rev, where it exists, as a stash's
-	// untracked files, which its apply puts back.
+	// GitTree: the files of the commit Rev, as a stash's untracked files,
+	// which its apply puts back.
 	GitTree
 	// GitCheckout: git checkout's lone operand Rev. Where it's a commit,
-	// the checkout moves the work tree there from HEAD, as GitDiffers
-	// asks; where it's neither a commit nor a path git tracks, git may make
-	// a branch of a remote's of that name, which writes Files.
+	// the checkout moves the work tree there from From, as Move gives;
+	// where it's neither a commit nor a path git tracks, git may make a
+	// branch of a remote's of that name, which writes Files.
 	GitCheckout
 	// GitApplies: the files the patch file Rev touches that Guarded tells.
 	GitApplies
+	// GitPull: a pull of the commit Rev onto From, which writes across
+	// Move where git's config says the pull rebases, and Merge where it
+	// merges.
+	GitPull
 )
 
 // Refusal is one thing a command line runs that the hook refuses: a
@@ -191,7 +210,7 @@ func Read(line string, at Place) Verdict {
 	at.Settings = slices.DeleteFunc(slices.Clone(at.Settings), func(f string) bool {
 		return at.Root != "" && slices.ContainsFunc(guardedFiles, func(g string) bool { return strings.EqualFold(f, at.Root+"/"+g) })
 	})
-	r := reader{at: at, line: []string{at.Cwd}}
+	r := reader{at: at, line: []string{at.Cwd}, gitState: gitLine{head: startHead}}
 	r.script(line, input{}, 0)
 	return Verdict{Refusals: r.refusals, Writes: r.writes, Git: r.questions}
 }
@@ -217,12 +236,14 @@ type reader struct {
 	// told for certain: of a command an unknown command's word may start,
 	// or of a word that may be a script.
 	told int
-	// gitMoved is whether a git command of the line has moved the work
-	// tree, or HEAD, so a later one's questions would be asked of a HEAD
-	// that's gone; gitStashed whether one has stashed the work tree's
-	// changes; gitAway whether the line sets where git finds its repo or
-	// work tree.
-	gitMoved, gitStashed, gitAway bool
+	// git is what the line's git commands have done that a later one's
+	// questions turn on.
+	gitState gitLine
+	// quoted is how many reads are under way of a quoted word of several,
+	// which ask git nothing: a word of prose often names git's commands.
+	quoted int
+	// realOf is each path real has resolved.
+	realOf map[string]string
 }
 
 // asked is a GitQuestion as noted.
@@ -278,7 +299,21 @@ func (r *reader) script(src string, in input, depth int) {
 		return
 	}
 	ins := stdins(f, in)
+	var nodes []syntax.Node
+	var scopes [][]string
 	syntax.Walk(f, func(n syntax.Node) bool {
+		if n == nil {
+			if ownProcess(nodes[len(nodes)-1]) {
+				r.line, scopes = scopes[len(scopes)-1], scopes[:len(scopes)-1]
+				r.gen++
+			}
+			nodes = nodes[:len(nodes)-1]
+			return true
+		}
+		nodes = append(nodes, n)
+		if ownProcess(n) {
+			scopes = append(scopes, r.line)
+		}
 		switch n := n.(type) {
 		case *syntax.Stmt:
 			call, ok := n.Cmd.(*syntax.CallExpr)
@@ -306,12 +341,22 @@ func (r *reader) script(src string, in input, depth int) {
 	})
 }
 
+// ownProcess reports whether n runs in a process of its own, a subshell or
+// a substitution, so a cd within it leaves the line where it was.
+func ownProcess(n syntax.Node) bool {
+	switch n.(type) {
+	case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
+		return true
+	}
+	return false
+}
+
 // assigns notes an assignment among as that sets where git finds its repo
 // or work tree.
 func (r *reader) assigns(as []*syntax.Assign) {
 	for _, a := range as {
 		if a.Name != nil && (a.Name.Value == "GIT_DIR" || a.Name.Value == "GIT_WORK_TREE") {
-			r.gitAway = true
+			r.gitState.away = true
 		}
 	}
 }

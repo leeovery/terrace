@@ -42,7 +42,7 @@ func TestReadsPathsFromWhereTheLineRuns(t *testing.T) {
 		{"asks for a removal of the root", "rm -rf ..", writes("..")},
 		{"asks for a removal above the root", "rm -rf /srv", writes("/srv")},
 		{"lets a removal of a sibling folder pass", "rm -rf ../acme-staging", hook.Verdict{}},
-		{"asks for a restore of the root", "git checkout -- ..", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks for a restore of the root", "git checkout -- ..", asksGit(held(hook.GitUnstaged, "", "terrace.hcl", ".claude/settings.json"))},
 		{"asks for a restore of the root's file", "git checkout -- ../terrace.hcl", writes("terrace.hcl")},
 		{"asks for a restore from the top", "git checkout :/terrace.hcl", writes("terrace.hcl")},
 		{"lets a restore of a folder's own file pass", "git checkout -- terrace.hcl", hook.Verdict{}},
@@ -61,13 +61,13 @@ func TestReadsPathsFromWhereTheLineRuns(t *testing.T) {
 		{"asks for a path from env -C's folder", "env -C .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
 		{"asks for a path from sudo -D's folder", "sudo -D .. sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
 		{"asks for a path from mise -C's folder", "mise -C .. exec -- sed -i s/a/b/ terrace.hcl", writes("terrace.hcl")},
-		{"asks git what a branch switch writes", "git checkout main", asksGit(ask(hook.GitCheckout, "main"))},
+		{"asks git what a branch switch writes", "git checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
 		{"asks git what a switch back writes", "git checkout -", asksGit(ask(hook.GitDiffers, "HEAD..@{-1}"))},
-		{"asks git what a stash pop writes", "git stash pop stash@{2}", asksGit(ask(hook.GitDiffers, "stash@{2}^1..stash@{2}"), ask(hook.GitTree, "stash@{2}^3"))},
-		{"asks git what a hard reset writes", "git reset --hard origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"), ask(hook.GitChanged, "HEAD"))},
+		{"asks git what a stash pop writes", "git stash pop stash@{2}", asksGit(gated(hook.GitDiffers, "stash@{2}^1..stash@{2}", "stash@{2}"), gated(hook.GitTree, "stash@{2}^3", "stash@{2}^3"))},
+		{"asks git what a hard reset writes", "git reset --hard origin/main", asksGit(ask(hook.GitChanged, "origin/main"))},
 		{"asks about every file git tracks for a computed branch", `git checkout "$BRANCH"`, writes("terrace.hcl", ".claude/settings.json")},
-		{"asks git from git -C's folder", "git -C .. switch main", asksGit(askedFrom("/srv/infra", hook.GitDiffers, "HEAD..main"))},
-		{"asks git from each folder a cd may leave the line in", "cd .. && git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"), askedFrom("/srv/infra", hook.GitDiffers, "HEAD..main"))},
+		{"asks git from git -C's folder", "git -C .. switch main", asksGit(askedFrom("/srv/infra", ask(hook.GitDiffers, "HEAD..main")))},
+		{"asks git from each folder a cd may leave the line in", "cd .. && git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"), askedFrom("/srv/infra", ask(hook.GitDiffers, "HEAD..main")))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

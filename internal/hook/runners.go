@@ -103,7 +103,7 @@ func (r *reader) env(s statement, depth int) (statement, bool) {
 		var splits bool
 		switch {
 		case assignment.MatchString(a.head):
-			r.gitAway = r.gitAway || gitVariable.MatchString(a.head)
+			r.gitState.away = r.gitState.away || gitVariable.MatchString(a.head)
 		case !a.option():
 			return statement{words: ws[i:], in: s.in}, true
 		case a.lit == "--":
@@ -181,7 +181,7 @@ func (r *reader) sudo(s statement, depth int) (statement, bool) {
 		a := s.words[i]
 		switch {
 		case assignment.MatchString(a.head):
-			r.gitAway = r.gitAway || gitVariable.MatchString(a.head)
+			r.gitState.away = r.gitState.away || gitVariable.MatchString(a.head)
 		case !a.option():
 			return s.from(i), true
 		case a.lit == "--":

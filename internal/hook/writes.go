@@ -52,7 +52,7 @@ func (r *reader) writer(name string, args []word) bool {
 	case "yq":
 		r.inPlace(args, func(a word) bool { return a.named("-i") || strings.HasPrefix(a.text, "--inplace") })
 	case "tee", "sponge":
-		r.targets(operands(args))
+		r.operandTargets(args)
 	case "truncate":
 		r.targets(operandsPast(args, "sr", []string{"size", "reference"}))
 	case "sd":
@@ -70,8 +70,8 @@ func (r *reader) writer(name string, args []word) bool {
 		r.targets(sources)
 		r.removed(sources)
 	case "rm", "unlink", "rmdir", "trash":
-		r.targets(operands(args))
-		r.removed(operands(args))
+		r.operandTargets(args)
+		r.operandsRemoved(args)
 	case "dd":
 		for _, a := range args {
 			if file, ok := strings.CutPrefix(a.text, "of="); ok {
@@ -82,7 +82,7 @@ func (r *reader) writer(name string, args []word) bool {
 		if !slices.ContainsFunc(args, scripted) {
 			return false
 		}
-		r.targets(operands(args))
+		r.operandTargets(args)
 	case "git":
 		r.git(args)
 	default:
@@ -95,7 +95,7 @@ func (r *reader) writer(name string, args []word) bool {
 // where an option of args says it does.
 func (r *reader) inPlace(args []word, edits func(word) bool) {
 	if slices.ContainsFunc(args, edits) {
-		r.targets(operands(args))
+		r.operandTargets(args)
 	}
 }
 
@@ -298,6 +298,53 @@ func (r *reader) targets(words []word) {
 	}
 }
 
+// checked is a word of a statement's a writer has read, as kind, in the
+// folders of gen: a writer among the words after another's reads only
+// what's left of the same words, so reads them as far as the first it
+// has read before.
+type checked struct {
+	w    *word
+	kind checkKind
+	gen  int
+}
+
+type checkKind int
+
+const (
+	checkTarget checkKind = iota
+	checkRemoved
+	checkOperand
+)
+
+// operandTargets notes each operand of args, a statement's words from
+// one on, a writer writes, as target does. An option is none: no guarded
+// file's name begins with -.
+func (r *reader) operandTargets(args []word) {
+	for i := range args {
+		a := &args[i]
+		if !r.note(checked{a, checkTarget, r.gen}) {
+			return
+		}
+		if !a.option() {
+			r.target(*a)
+		}
+	}
+}
+
+// operandsRemoved notes each operand of args, a statement's words from one
+// on, a command removes, as removed does.
+func (r *reader) operandsRemoved(args []word) {
+	for i := range args {
+		a := &args[i]
+		if !r.note(checked{a, checkRemoved, r.gen}) {
+			return
+		}
+		if !a.option() {
+			r.removed([]word{*a})
+		}
+	}
+}
+
 // target notes w, a word naming a file a command writes, where it may be
 // a guarded file: as it's named, for a glob, each it may match, and for
 // what find finds, each its tests may pass.
@@ -316,21 +363,13 @@ func (r *reader) target(w word) {
 	}
 }
 
-// operandChecked is an operand of an unknown command checked by
-// operandWrites in the folders of gen: a suffix of a statement's words
-// checks only what's left of them.
-type operandChecked struct {
-	w   *word
-	gen int
-}
-
 // operandWrites notes each operand of an unknown command that's exactly a
 // guarded file's path. An option is none: no guarded file's name begins
 // with -.
 func (r *reader) operandWrites(args []word) {
 	for i := range args {
 		a := &args[i]
-		if !r.note(operandChecked{a, r.gen}) {
+		if !r.note(checked{a, checkOperand, r.gen}) {
 			return
 		}
 		if a.ok && !a.glob && !a.option() && r.guarded(*a) {

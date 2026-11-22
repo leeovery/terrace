@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,10 @@ import (
 
 // ErrNotRepository is returned, wrapped, for a folder in no git work tree.
 var ErrNotRepository = errors.New("not in a git work tree")
+
+// ErrNoFolder is returned, wrapped, for a folder that doesn't exist, where
+// git can't run.
+var ErrNoFolder = errors.New("no such folder")
 
 // ErrNotInstalled is returned, wrapped, when git isn't on the PATH.
 var ErrNotInstalled = errors.New("git isn't on the PATH; install git")
@@ -275,8 +280,12 @@ func failed(dir string, args []string, res runner.Result, err error) *Error {
 	switch {
 	case errors.Is(err, runner.ErrNotFound):
 		e.class = ErrNotInstalled
-	// Only the search finding no work tree above dir.
-	case bytes.Contains(res.Stderr, []byte("not a git repository (or any ")):
+	case errors.Is(err, runner.ErrNotStarted) && errors.Is(err, fs.ErrNotExist):
+		e.class = ErrNoFolder
+	// Only the search finding no work tree above dir; or git diff, finding
+	// none, taking its words as two paths to compare, which they aren't.
+	case bytes.Contains(res.Stderr, []byte("not a git repository (or any ")),
+		bytes.Contains(res.Stderr, []byte("usage: git diff --no-index")):
 		e.class = ErrNotRepository
 	}
 	return e

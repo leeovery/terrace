@@ -1,6 +1,7 @@
 package hook_test
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,28 +10,45 @@ import (
 	"github.com/leeovery/terrace/internal/hook"
 )
 
-// TestReadsALineOfManyStartsInLittleTime pins that a line whose words may
-// each start a command is read in time near linear in its length: each
-// word is read from once, whatever reads past it.
-func TestReadsALineOfManyStartsInLittleTime(t *testing.T) {
+// TestReadsALineInTimeNearLinearInItsLength pins that a line whose words
+// may each start a command, or each name a file a writer writes, is read
+// in time near linear in its length: each word is read from once,
+// whatever reads past it. A line four times as long takes under ten
+// times as long, where reading each word from every start would take
+// sixteen; a line read quickly either way passes, as the time a machine
+// under load loses to others swamps it.
+func TestReadsALineInTimeNearLinearInItsLength(t *testing.T) {
 	tests := []struct {
-		name, line string
+		name string
+		line func(n int) string
 	}{
-		{"a -- after each word", "foo " + strings.Repeat("x -- ", 4000)},
-		{"a tool's name as each word", "foo " + strings.Repeat("terraform ", 4000)},
-		{"a tool and a -- by turns", "foo " + strings.Repeat("terragrunt -- x ", 4000)},
-		{"a writer after each --", "foo " + strings.Repeat("-- rm x ", 4000)},
-		{"a runner as each word", strings.Repeat("env ", 4000) + "terraform plan"},
+		{"a -- after each word", func(n int) string { return "foo " + strings.Repeat("x -- ", n) }},
+		{"a tool's name as each word", func(n int) string { return "foo " + strings.Repeat("terraform ", n) }},
+		{"a tool and a -- by turns", func(n int) string { return "foo " + strings.Repeat("terragrunt -- x ", n) }},
+		{"a writer after each --", func(n int) string { return "foo " + strings.Repeat("-- rm x ", n) }},
+		{"an editor in place after each --", func(n int) string { return "foo " + strings.Repeat("-- sed -i x ", n) }},
+		{"a runner as each word", func(n int) string { return strings.Repeat("env ", n) + "terraform plan" }},
+		{"a removal of many files", func(n int) string { return "rm -f" + strings.Repeat(" live/x.tf", n) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			start := time.Now()
-			hook.Read(tt.line, places["root"])
-			if took, limit := time.Since(start), slowdown*200*time.Millisecond; took > limit {
-				t.Errorf("Read took %v, want under %v", took, limit)
+			short, long := fastest(tt.line(1000)), fastest(tt.line(4000))
+			if long > slowdown*50*time.Millisecond && long > 10*short {
+				t.Errorf("Read took %v of 4000 against %v of 1000, want under ten times as long", long, short)
 			}
 		})
 	}
+}
+
+// fastest is the least time of three reads of line.
+func fastest(line string) time.Duration {
+	least := time.Duration(math.MaxInt64)
+	for range 3 {
+		start := time.Now()
+		hook.Read(line, places["linked"])
+		least = min(least, time.Since(start))
+	}
+	return least
 }
 
 // settings are the settings files Claude Code reads at the places below:
@@ -43,10 +61,11 @@ var settings = []string{
 	"/srv/infra/.claude/settings.local.json",
 }
 
-// resolveLinks resolves /tmp as macOS does, to /private/tmp, and the link
-// /srv/link to the root, /srv/infra.
+// resolveLinks resolves /tmp as macOS does, to /private/tmp, the link
+// /srv/link to the root, /srv/infra, and the link live/claudelink to its
+// settings' folder.
 func resolveLinks(p string) string {
-	for from, to := range map[string]string{"/tmp": "/private/tmp", "/srv/link": "/srv/infra"} {
+	for from, to := range map[string]string{"/tmp": "/private/tmp", "/srv/link": "/srv/infra", "/srv/infra/live/claudelink": "/srv/infra/.claude"} {
 		if rest, ok := strings.CutPrefix(p, from); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 			return to + rest
 		}
@@ -230,11 +249,11 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", `claude -p "why does terraform apply fail"`, refused(tool("terraform", "apply"))},
 		{"root", `llm "explain terraform destroy"`, refused(tool("terraform", "destroy"))},
 		{"root", `gh issue create --title "terraform apply fails" --body "x"`, hook.Verdict{}},
-		{"root", "git checkout main", asksGit(ask(hook.GitCheckout, "main"))},
+		{"root", "git checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
 		{"root", "git checkout -", asksGit(ask(hook.GitDiffers, "HEAD..@{-1}"))},
 		{"root", "git checkout - -- terrace.hcl", writes("terrace.hcl")},
 		{"root", "git checkout --detach main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
-		{"root", "git checkout -m main", asksGit(ask(hook.GitCheckout, "main"))},
+		{"root", "git checkout -m main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
 		{"root", "git checkout --pathspec-from-file=list.txt", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"root", "git checkout main --pathspec-from-file=list.txt", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"root", "git restore --pathspec-from-file=list.txt", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
@@ -243,44 +262,44 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "git checkout main -- .claude/settings.local.json", writes(".claude/settings.local.json")},
 		{"root", "git checkout -- .claude/settings.local.json", writes(".claude/settings.local.json")},
 		{"root", "git restore .claude/settings.local.json", writes(".claude/settings.local.json")},
-		{"root", "git restore -s main -- .claude", writes(".claude/settings.json")},
+		{"root", "git restore -s main -- .claude", asksGit(held(hook.GitChanged, "main", ".claude/settings.json"))},
 		{"root", "git stash -m list", asksGit(ask(hook.GitChanged, "HEAD"))},
 		{"root", "git stash push -m show", asksGit(ask(hook.GitChanged, "HEAD"))},
 		{"root", "git stash -m apply", asksGit(ask(hook.GitChanged, "HEAD"))},
 		{"root", "git stash -u", asksGit(ask(hook.GitChanged, "HEAD"), ask(hook.GitUntracked, ""))},
 		{"root", "git stash --all", asksGit(ask(hook.GitChanged, "HEAD"), ask(hook.GitOthers, ""))},
-		{"root", "git stash pop", asksGit(ask(hook.GitDiffers, "stash@{0}^1..stash@{0}"), ask(hook.GitTree, "stash@{0}^3"))},
-		{"root", "git stash apply 1", asksGit(ask(hook.GitDiffers, "stash@{1}^1..stash@{1}"), ask(hook.GitTree, "stash@{1}^3"))},
-		{"root", "git stash apply --index stash@{2}", asksGit(ask(hook.GitDiffers, "stash@{2}^1..stash@{2}"), ask(hook.GitTree, "stash@{2}^3"))},
-		{"root", "git reset --hard origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"), ask(hook.GitChanged, "HEAD"))},
-		{"root", "git reset --hard -q origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"), ask(hook.GitChanged, "HEAD"))},
-		{"root", "git reset origin/main --hard", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"), ask(hook.GitChanged, "HEAD"))},
+		{"root", "git stash pop", asksGit(gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git stash apply 1", asksGit(gated(hook.GitDiffers, "stash@{1}^1..stash@{1}", "stash@{1}"), gated(hook.GitTree, "stash@{1}^3", "stash@{1}^3"))},
+		{"root", "git stash apply --index stash@{2}", asksGit(gated(hook.GitDiffers, "stash@{2}^1..stash@{2}", "stash@{2}"), gated(hook.GitTree, "stash@{2}^3", "stash@{2}^3"))},
+		{"root", "git reset --hard origin/main", asksGit(ask(hook.GitChanged, "origin/main"))},
+		{"root", "git reset --hard -q origin/main", asksGit(ask(hook.GitChanged, "origin/main"))},
+		{"root", "git reset origin/main --hard", asksGit(ask(hook.GitChanged, "origin/main"))},
 		{"root", "git reset --hard HEAD", asksGit(ask(hook.GitChanged, "HEAD"))},
-		{"root", "git reset --hard @", asksGit(ask(hook.GitChanged, "HEAD"))},
-		{"root", "git reset --merge ORIG_HEAD", asksGit(ask(hook.GitDiffers, "HEAD..ORIG_HEAD"), ask(hook.GitChanged, "HEAD"))},
-		{"root", "git reset --hard -- terrace.hcl", asksGit(ask(hook.GitDiffers, "HEAD..terrace.hcl"), ask(hook.GitChanged, "HEAD"))},
+		{"root", "git reset --hard @", asksGit(ask(hook.GitChanged, "@"))},
+		{"root", "git reset --merge ORIG_HEAD", asksGit(ask(hook.GitChanged, "ORIG_HEAD"))},
+		{"root", "git reset --hard -- terrace.hcl", hook.Verdict{}},
 		{"root", "git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
 		{"root", "git switch -C x", hook.Verdict{}},
 		{"root", "git switch -c x --track origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
 		{"root", "git switch --orphan x", writes("terrace.hcl", ".claude/settings.json")},
-		{"root", "git switch --discard-changes main", asksGit(ask(hook.GitDiffers, "HEAD..main"), ask(hook.GitChanged, "HEAD"))},
+		{"root", "git switch --discard-changes main", asksGit(ask(hook.GitChanged, "main"))},
 		{"root", "git switch -d HEAD~1", asksGit(ask(hook.GitDiffers, "HEAD..HEAD~1"))},
-		{"root", "git checkout -q main", asksGit(ask(hook.GitCheckout, "main"))},
-		{"root", "git checkout --quiet main", asksGit(ask(hook.GitCheckout, "main"))},
+		{"root", "git checkout -q main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
+		{"root", "git checkout --quiet main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
 		{"root", "git checkout -t origin/feature", asksGit(ask(hook.GitDiffers, "HEAD..origin/feature"))},
 		{"root", "git checkout --track=direct origin/feature", asksGit(ask(hook.GitDiffers, "HEAD..origin/feature"))},
 		{"root", "git checkout -b x --track origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
-		{"root", "git checkout --recurse-submodules main", asksGit(ask(hook.GitCheckout, "main"))},
-		{"root", "git checkout main@{yesterday}", asksGit(ask(hook.GitCheckout, "main@{yesterday}"))},
-		{"root", "git checkout 'main^{/fix bug}'", asksGit(ask(hook.GitCheckout, "main^{/fix bug}"))},
-		{"root", "git checkout feature/x", asksGit(ask(hook.GitCheckout, "feature/x"))},
+		{"root", "git checkout --recurse-submodules main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
+		{"root", "git checkout main@{yesterday}", asksGit(askFrom(hook.GitCheckout, "main@{yesterday}", "HEAD"))},
+		{"root", "git checkout 'main^{/fix bug}'", asksGit(askFrom(hook.GitCheckout, "main^{/fix bug}", "HEAD"))},
+		{"root", "git checkout feature/x", asksGit(askFrom(hook.GitCheckout, "feature/x", "HEAD"))},
 		{"root", "git checkout $BRANCH", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", `git checkout "$BRANCH"`, writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "git checkout feature-*", writes("terrace.hcl", ".claude/settings.json")},
-		{"root", "git checkout -f main", asksGit(ask(hook.GitCheckout, "main"), ask(hook.GitChanged, "HEAD"))},
-		{"root", "git -c core.hooksPath=/dev/null checkout main", asksGit(ask(hook.GitCheckout, "main"))},
-		{"root", "git --no-pager checkout main", asksGit(ask(hook.GitCheckout, "main"))},
-		{"root", "git -P checkout main", asksGit(ask(hook.GitCheckout, "main"))},
+		{"root", "git checkout -f main", asksGit(gated(hook.GitChanged, "main", "main"))},
+		{"root", "git -c core.hooksPath=/dev/null checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
+		{"root", "git --no-pager checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
+		{"root", "git -P checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
 		{"root", "git --git-dir=.git checkout main", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "git --work-tree=. checkout main", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "GIT_DIR=/tmp/evil.git GIT_WORK_TREE=. git checkout -f main", writes("terrace.hcl", ".claude/settings.json")},
@@ -290,10 +309,10 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "git worktree add -B x ../x main", hook.Verdict{}},
 		{"root", "git submodule update --init", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "git submodule update --checkout", writes("terrace.hcl", ".claude/settings.json")},
-		{"root", "git pull", asksGit(ask(hook.GitDiffers, "HEAD...@{u}"))},
-		{"root", "git pull --rebase", asksGit(ask(hook.GitDiffers, "HEAD...@{u}"))},
+		{"root", "git pull", asksGit(askFrom(hook.GitPull, "@{u}", "HEAD"))},
+		{"root", "git pull --rebase", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"))},
 		{"root", "git merge main", asksGit(ask(hook.GitDiffers, "HEAD...main"))},
-		{"root", "git rebase main", asksGit(ask(hook.GitDiffers, "HEAD...main"))},
+		{"root", "git rebase main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
 		{"root", "git cherry-pick abc123", asksGit(ask(hook.GitDiffers, "abc123^..abc123"))},
 		{"root", "git revert HEAD", asksGit(ask(hook.GitDiffers, "HEAD..HEAD^"))},
 		{"root", "git am fix.patch", writes("terrace.hcl", ".claude/settings.json")},
@@ -308,17 +327,17 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "git sparse-checkout disable", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "git read-tree -m -u HEAD main", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "git checkout-index -f -- terrace.hcl", writes("terrace.hcl")},
-		{"root", "git restore -p", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git restore -p", asksGit(ask(hook.GitUnstaged, ""))},
 		{"root", "git co main", writes("terrace.hcl", ".claude/settings.json")},
-		{"live", "git checkout main", asksGit(ask(hook.GitCheckout, "main"))},
+		{"live", "git checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
 		{"live", "git stash", asksGit(ask(hook.GitChanged, "HEAD"))},
-		{"root", "cd /srv/infra && git checkout main", asksGit(ask(hook.GitCheckout, "main"))},
-		{"root", "cd /srv/infra && git stash && git pull && git stash pop", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{ask(hook.GitChanged, "HEAD")}}},
-		{"root", "git checkout main && git pull", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{ask(hook.GitCheckout, "main")}}},
-		{"root", "git fetch && git checkout -b fix origin/main", writes("terrace.hcl", ".claude/settings.json")},
-		{"root", "git stash && git checkout main && git stash pop", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{ask(hook.GitChanged, "HEAD")}}},
-		{"other", "git checkout main", asksGit(ask(hook.GitCheckout, "main"))},
-		{"root", "git checkout main -- terrace.hcl && git checkout -", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "cd /srv/infra && git checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
+		{"root", "cd /srv/infra && git stash && git pull && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), askFrom(hook.GitPull, "@{u}", "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git checkout main && git pull", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"), askFrom(hook.GitPull, "main@{u}", "main"))},
+		{"root", "git fetch && git checkout -b fix origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
+		{"root", "git stash && git checkout main && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), askFrom(hook.GitCheckout, "main", "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"other", "git checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
+		{"root", "git checkout main -- terrace.hcl && git checkout -", hook.Verdict{Writes: []string{"terrace.hcl"}, Git: []hook.GitQuestion{ask(hook.GitDiffers, "HEAD..@{-1}")}}},
 		{"root", "git checkout -B main origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
 		{"root", "git switch -C main origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
 		{"root", "cp x /Users/acme/.claude-work/settings.json", writes("/Users/acme/.claude-work/settings.json")},
@@ -364,7 +383,7 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "ssh host 'cd /srv/infra && terraform apply'", refused(tool("terraform", "apply"))},
 		{"root", "docker run --rm img sh -c 'cd /w && terraform apply'", refused(tool("terraform", "apply"))},
 		{"mono", "git checkout -- :/infra/terrace.hcl", writes("terrace.hcl")},
-		{"mono", "git restore --source=HEAD~3 :/infra/.claude", writes(".claude/settings.json")},
+		{"mono", "git restore --source=HEAD~3 :/infra/.claude", asksGit(held(hook.GitChanged, "HEAD~3", ".claude/settings.json"))},
 		{"mono", "git checkout -- :/terrace.hcl", hook.Verdict{}},
 		{"root", "brew upgrade terraform terragrunt tofu", hook.Verdict{}},
 		{"root", `asdf install terraform "$VERSION"`, hook.Verdict{}},
@@ -385,14 +404,14 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "git stash push -m drop", asksGit(ask(hook.GitChanged, "HEAD"))},
 		{"root", "git merge feature", asksGit(ask(hook.GitDiffers, "HEAD...feature"))},
 		{"root", "git revert abc123", asksGit(ask(hook.GitDiffers, "abc123..abc123^"))},
-		{"root", "git checkout --conflict merge main", asksGit(ask(hook.GitCheckout, "main"))},
+		{"root", "git checkout --conflict merge main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
 		{"root", "git checkout --pathspec-from-file=paths.txt", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"root", "git restore --pathspec-from-file=paths.txt", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"root", "git restore --source main --pathspec-from-file=paths.txt", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
 		{"root", "git -C /srv/infra switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
 		{"root", "cd /srv/infra && git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
 		{"root", "git worktree add ../wt main", hook.Verdict{}},
-		{"root", "git reset --hard @{u}", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"), ask(hook.GitChanged, "HEAD"))},
+		{"root", "git reset --hard @{u}", asksGit(ask(hook.GitChanged, "@{u}"))},
 		{"root", "git apply --stat --apply x.patch", asksGit(ask(hook.GitApplies, "x.patch"))},
 		{"live", "git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
 		{"root", "GIT_DIR=/tmp/o.git GIT_WORK_TREE=. git checkout -f main", writes("terrace.hcl", ".claude/settings.json")},
@@ -406,7 +425,7 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "xxd -r -p hex.txt terrace.hcl", writes("terrace.hcl")},
 		{"root", "xxd -r -p hex.txt .claude/settings.json", writes(".claude/settings.json")},
 		{"root", "git reset --ha", asksGit(ask(hook.GitChanged, "HEAD"))},
-		{"root", "git checkout -- .CLAUDE", writes(".claude/settings.json")},
+		{"root", "git checkout -- .CLAUDE", asksGit(held(hook.GitUnstaged, "", ".claude/settings.json"))},
 		{"root", "cd $DIR && echo '{}' > settings.json", writes("settings.json")},
 		{"root", `cd "$D" && rm settings.local.json`, writes("settings.local.json")},
 		{"root", "cd $DIR && cp x terrace.hcl", writes("terrace.hcl")},
@@ -423,14 +442,14 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"linked", "sed -i s/a/b/ /srv/link/*.hcl", writes("terrace.hcl")},
 		{"linked", "echo x > /tmp/terrace.hcl", hook.Verdict{}},
 		{"root", "git checkout --forc", asksGit(ask(hook.GitChanged, "HEAD"))},
-		{"root", "git reset --m HEAD~1", hook.Verdict{}},
+		{"root", "git reset --m HEAD~1", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "git stash -m pop", asksGit(ask(hook.GitChanged, "HEAD"))},
 		{"root", `git checkout -- ":(icase)TERRACE.HCL"`, writes("terrace.hcl", ".claude/settings.json")},
-		{"root", "git stash push && git checkout main && git stash pop", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{ask(hook.GitChanged, "HEAD")}}},
-		{"root", "git stash && git stash pop stash@{1}", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json", ".claude/settings.local.json"}, Git: []hook.GitQuestion{ask(hook.GitChanged, "HEAD")}}},
-		{"root", "git checkout main && git reset --hard HEAD~1", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{ask(hook.GitCheckout, "main")}}},
+		{"root", "git stash push && git checkout main && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), askFrom(hook.GitCheckout, "main", "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git stash && git stash pop stash@{1}", asksGit(ask(hook.GitChanged, "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"), gated(hook.GitDiffers, "stash@{1}^1..stash@{1}", "stash@{1}"), gated(hook.GitTree, "stash@{1}^3", "stash@{1}^3"))},
+		{"root", "git checkout main && git reset --hard HEAD~1", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{askFrom(hook.GitCheckout, "main", "HEAD")}}},
 		{"root", "git commit -am x && git reset --hard HEAD~1", writes("terrace.hcl", ".claude/settings.json")},
-		{"root", "git fetch && git reset --hard origin/main", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git fetch && git reset --hard origin/main", asksGit(ask(hook.GitChanged, "origin/main"))},
 		{"root", "git -c alias.x='!terraform apply' x", hook.Verdict{Refusals: []hook.Refusal{tool("terraform", "apply")}, Writes: []string{"terrace.hcl", ".claude/settings.json"}}},
 		{"root", "git -c core.pager='terraform apply' log", refused(tool("terraform", "apply"))},
 		{"root", "git -c user.name=test commit -m x", hook.Verdict{}},
@@ -445,7 +464,7 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "git cherry-pick -m 1 abc", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "git merge --abort", writes("terrace.hcl", ".claude/settings.json")},
 		{"root", "git rebase --onto main a b", writes("terrace.hcl", ".claude/settings.json")},
-		{"root", "git pull origin main", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git pull origin main", asksGit(askFrom(hook.GitPull, "origin/main", "HEAD"))},
 		{"root", "git status && git log --oneline -5 && git diff HEAD~1", hook.Verdict{}},
 		{"root", "git add -A && git commit -m wip && git push", hook.Verdict{}},
 		{"root", "git checkout HEAD", hook.Verdict{}},
@@ -456,8 +475,8 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "cp -r ../backup/.claude .", writes(".claude")},
 		{"loose", "echo x > terrace.hcl", writes("terrace.hcl")},
 		{"loose", "git checkout -- .", writes("terrace.hcl", ".claude/settings.json")},
-		{"mono", "git checkout main", asksGit(ask(hook.GitCheckout, "main"))},
-		{"mono", "cd .. && git checkout main", asksGit(ask(hook.GitCheckout, "main"), hook.GitQuestion{Kind: hook.GitCheckout, Dir: "/srv/top", Rev: "main", Specs: []string{":(top,icase)infra/terrace.hcl", ":(top,icase)infra/.claude/settings.json", ":(top,icase)infra/.claude/settings.local.json"}, Files: []string{"terrace.hcl", ".claude/settings.json"}})},
+		{"mono", "git checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
+		{"mono", "cd .. && git checkout main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"), hook.GitQuestion{Kind: hook.GitCheckout, Dir: "/srv/top", Rev: "main", From: "HEAD", Gate: "", Specs: []string{":(top,icase)infra/terrace.hcl", ":(top,icase)infra/.claude/settings.json", ":(top,icase)infra/.claude/settings.local.json"}, Files: []string{"terrace.hcl", ".claude/settings.json"}})},
 		{"live", "pushd .. && popd && echo x > terrace.hcl", writes("terrace.hcl")},
 		{"live", "cd - && echo x > terrace.hcl", writes("terrace.hcl")},
 		{"live", "cd && cp x .claude-work/settings.json", writes(".claude-work/settings.json")},
@@ -465,19 +484,247 @@ func TestReadsLinesWhereTheyRun(t *testing.T) {
 		{"root", "xxd terrace.hcl", writes("terrace.hcl")},
 		{"root", "entr bash -c 'echo {} > .claude/settings.json'", writes(".claude/settings.json")},
 		{"root", `foo bash -c "$X"`, hook.Verdict{}},
-		{"root", "git stash && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"))},
-		{"root", "git fetch && git switch main", writes("terrace.hcl", ".claude/settings.json")},
-		{"root", "git commit -m x && git switch main", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git stash && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git fetch && git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
+		{"root", "git commit -m x && git switch main", asksGit(ask(hook.GitDiffers, "HEAD..main"), ask(hook.GitChanged, "HEAD"))},
 		{"root", "GIT_DIR=/tmp/x.git git status", hook.Verdict{}},
 		{"root", "git restore --staged terrace.hcl", hook.Verdict{}},
 		{"root", "foo -- -x -- terraform apply", refused(tool("terraform", "apply"))},
 		{"root", "aws-vault exec p -- terraform plan -- apply", hook.Verdict{}},
-		{"root", "git rebase main && git stash pop", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json", ".claude/settings.local.json"}, Git: []hook.GitQuestion{ask(hook.GitDiffers, "HEAD...main")}}},
+		{"root", "git rebase main && git stash pop", asksGit(ask(hook.GitDiffers, "HEAD..main"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
 		{"claude", "cd .. && cp x terrace.hcl", writes("terrace.hcl")},
 		{"root", "cd live; cd ..; cp x .claude/settings.json", writes(".claude/settings.json")},
+		{"root", "git stash && go test ./... && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git stash && go version && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git stash apply", asksGit(gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git stash pop stash@{0}", asksGit(gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git stash", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"root", "git reset --hard", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"root", "yes | git checkout -p", asksGit(ask(hook.GitUnstaged, ""))},
+		{"root", "yes | git restore -p", asksGit(ask(hook.GitUnstaged, ""))},
+		{"root", "yes | git checkout -p HEAD", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"root", "git switch feature", asksGit(ask(hook.GitDiffers, "HEAD..feature"))},
+		{"root", "git checkout feature", asksGit(askFrom(hook.GitCheckout, "feature", "HEAD"))},
+		{"root", "cd /srv/notrepo && git clone https://example.com/lib.git && cd lib && git checkout v1.2", asksGit(askFrom(hook.GitCheckout, "v1.2", "HEAD"), hook.GitQuestion{Kind: hook.GitCheckout, Dir: "/srv/notrepo", Rev: "v1.2", From: "HEAD", Gate: "", Specs: []string{":(top,glob,icase)**/terrace.hcl", ":(top,glob,icase)**/.claude/settings*.json"}, Files: []string{"terrace.hcl", ".claude/settings.json"}}, askedFrom("/srv/infra/lib", askFrom(hook.GitCheckout, "v1.2", "HEAD")), hook.GitQuestion{Kind: hook.GitCheckout, Dir: "/srv/notrepo/lib", Rev: "v1.2", From: "HEAD", Gate: "", Specs: []string{":(top,glob,icase)**/terrace.hcl", ":(top,glob,icase)**/.claude/settings*.json"}, Files: []string{"terrace.hcl", ".claude/settings.json"}})},
+		{"root", "pushd /srv/notrepo && popd && git switch feat", asksGit(ask(hook.GitDiffers, "HEAD..feat"), hook.GitQuestion{Kind: hook.GitDiffers, Dir: "/srv/notrepo", Rev: "HEAD..feat", From: "", Gate: "", Specs: []string{":(top,glob,icase)**/terrace.hcl", ":(top,glob,icase)**/.claude/settings*.json"}, Files: []string{"terrace.hcl", ".claude/settings.json"}})},
+		{"root", "(cd live && ls) && git switch feat", asksGit(ask(hook.GitDiffers, "HEAD..feat"))},
+		{"root", `(cd "$D" && ls) && git switch feat`, asksGit(ask(hook.GitDiffers, "HEAD..feat"))},
+		{"root", "git -C /srv/notrepo/lib checkout v1.2", asksGit(hook.GitQuestion{Kind: hook.GitCheckout, Dir: "/srv/notrepo/lib", Rev: "v1.2", From: "HEAD", Gate: "", Specs: []string{":(top,glob,icase)**/terrace.hcl", ":(top,glob,icase)**/.claude/settings*.json"}, Files: []string{"terrace.hcl", ".claude/settings.json"}})},
+		{"root", "git checkout loose", asksGit(askFrom(hook.GitCheckout, "loose", "HEAD"))},
+		{"root", "git checkout other", asksGit(askFrom(hook.GitCheckout, "other", "HEAD"))},
+		{"root", "git switch other", asksGit(ask(hook.GitDiffers, "HEAD..other"))},
+		{"root", "git checkout -b x", hook.Verdict{}},
+		{"root", "git switch -c x", hook.Verdict{}},
+		{"root", "git stash && git pull && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), askFrom(hook.GitPull, "@{u}", "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git rebase other", asksGit(ask(hook.GitDiffers, "HEAD..other"))},
+		{"root", "git rebase loose", asksGit(ask(hook.GitDiffers, "HEAD..loose"))},
+		{"root", "git merge --ff-only", asksGit(ask(hook.GitDiffers, "HEAD...@{u}"))},
+		{"root", "git merge --ff-only other", asksGit(ask(hook.GitDiffers, "HEAD...other"))},
+		{"root", "git cherry-pick other", asksGit(ask(hook.GitDiffers, "other^..other"))},
+		{"root", "git cherry-pick loose", asksGit(ask(hook.GitDiffers, "loose^..loose"))},
+		{"root", "git restore README.md", hook.Verdict{}},
+		{"root", "git checkout -- README.md", hook.Verdict{}},
+		{"root", "git checkout README.md", asksGit(askFrom(hook.GitCheckout, "README.md", "HEAD"))},
+		{"root", "git restore .", asksGit(held(hook.GitUnstaged, "", "terrace.hcl", ".claude/settings.json"))},
+		{"root", "git checkout -- .", asksGit(held(hook.GitUnstaged, "", "terrace.hcl", ".claude/settings.json"))},
+		{"root", "cd /srv/infra && git switch other", asksGit(ask(hook.GitDiffers, "HEAD..other"))},
+		{"root", "cd /srv/infra && git restore README.md", hook.Verdict{}},
+		{"root", "cd /srv/infra && git checkout -- live/main.tf", hook.Verdict{}},
+		{"root", "git symbolic-ref --short HEAD", hook.Verdict{}},
+		{"root", "git fetch && git rebase origin/main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
+		{"root", "jj describe -m 'rm .claude/settings.local.json'", writes(".claude/settings.local.json")},
+		{"root", "terminal-notifier -message 'git checkout main && git pull finished'", hook.Verdict{}},
+		{"root", "glab mr create --title 'git stash pop fix' --description 'x'", hook.Verdict{}},
+		{"root", "pytest -k 'test_restore or test_checkout'", hook.Verdict{}},
+		{"root", "jira comment 'cp the old terrace.hcl back'", hook.Verdict{}},
+		{"root", "linear issue create --title 'git checkout main -- terrace.hcl is slow'", writes("terrace.hcl")},
+		{"root", "git switch -", asksGit(ask(hook.GitDiffers, "HEAD..@{-1}"))},
+		{"root", "git switch --detach loose", asksGit(ask(hook.GitDiffers, "HEAD..loose"))},
+		{"root", "git rebase origin/loose", asksGit(ask(hook.GitDiffers, "HEAD..origin/loose"))},
+		{"root", "git merge origin/loose", asksGit(ask(hook.GitDiffers, "HEAD...origin/loose"))},
+		{"root", "git switch --detach origin/loose", asksGit(ask(hook.GitDiffers, "HEAD..origin/loose"))},
+		{"root", "git switch loose", asksGit(ask(hook.GitDiffers, "HEAD..loose"))},
+		{"root", "git -C /srv/wt rebase loose", asksGit(hook.GitQuestion{Kind: hook.GitDiffers, Dir: "/srv/wt", Rev: "HEAD..loose", From: "", Gate: "", Specs: []string{":(top,glob,icase)**/terrace.hcl", ":(top,glob,icase)**/.claude/settings*.json"}, Files: []string{"terrace.hcl", ".claude/settings.json"}})},
+		{"root", "git apply fix.patch", asksGit(ask(hook.GitApplies, "fix.patch"))},
+		{"root", "git apply --check fix.patch && git apply fix.patch", asksGit(ask(hook.GitApplies, "fix.patch"))},
+		{"root", "git apply --stat fix.patch && git apply fix.patch", asksGit(ask(hook.GitApplies, "fix.patch"))},
+		{"root", "git checkout -b fix && git apply fix.patch", asksGit(ask(hook.GitApplies, "fix.patch"))},
+		{"root", "git stash list && git stash pop", asksGit(gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git stash show -p && git stash pop", asksGit(gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git restore --staged live/main.tf && git switch other", asksGit(ask(hook.GitDiffers, "HEAD..other"))},
+		{"root", "git merge --continue && git switch other", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git cherry-pick -s loose", asksGit(ask(hook.GitDiffers, "loose^..loose"))},
+		{"root", "git cherry-pick -x -s loose", asksGit(ask(hook.GitDiffers, "loose^..loose"))},
+		{"root", "git cherry-pick -sx loose", asksGit(ask(hook.GitDiffers, "loose^..loose"))},
+		{"root", "git revert -s HEAD", asksGit(ask(hook.GitDiffers, "HEAD..HEAD^"))},
+		{"root", "git revert -s --no-edit HEAD", asksGit(ask(hook.GitDiffers, "HEAD..HEAD^"))},
+		{"root", "git stash push -- live/main.tf && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"root", "git log --format=%H main..loose | git cherry-pick --stdin", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git rev-list main..loose | git cherry-pick --stdin", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git cherry-pick --no-walk loose", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git cherry-pick main..loose", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git cherry-pick --branches=loo*", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git revert --stdin < shas.txt", writes("terrace.hcl", ".claude/settings.json")},
+		{"root", "git checkout terrace.hcl live/main.tf", writes("terrace.hcl")},
+		{"root", "git checkout .claude live/main.tf", asksGit(held(hook.GitUnstaged, "", ".claude/settings.json"))},
+		{"root", "git checkout terrace.hcl", writes("terrace.hcl")},
+		{"live", "git checkout ../terrace.hcl main.tf", writes("terrace.hcl")},
+		{"root", "git restore terrace.hcl live/main.tf", writes("terrace.hcl")},
+		{"root", "git pull --rebase origin main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
+		{"root", "git commit -am wip && git pull --rebase && git push", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"), ask(hook.GitChanged, "HEAD"))},
+		{"root", "git add -A && git commit -m x && git pull --rebase", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"), ask(hook.GitChanged, "HEAD"))},
+		{"root", "git fetch origin && git merge --ff-only origin/main", asksGit(ask(hook.GitDiffers, "HEAD...origin/main"))},
+		{"root", "git fetch && git status", hook.Verdict{}},
+		{"root", "git restore README.md && git pull", asksGit(askFrom(hook.GitPull, "@{u}", "HEAD"))},
+		{"linked", "cd live/claudelink && echo '{}' > settings.json", writes("settings.json")},
+		{"linked", "cd live/claudelink/.. && echo x > terrace.hcl", writes("terrace.hcl")},
+		{"linked", "cd /srv/link && echo x > terrace.hcl", writes("terrace.hcl")},
+		{"linked", "cd /srv/link/.claude && echo '{}' > settings.local.json", writes("settings.local.json")},
+		{"linked", "echo x > /srv/link/terrace.hcl", writes("/srv/link/terrace.hcl")},
+		{"root", "pushd .claude && popd && echo x > settings.json", writes("settings.json")},
+		{"root", "pushd .claude >/dev/null; pushd /tmp; popd; popd; echo '{}' > settings.json", writes("settings.json")},
+		{"root", "(cd live && ls) && echo x > terrace.hcl", writes("terrace.hcl")},
+		{"root", "(cd .claude && ls); echo x > settings.json", hook.Verdict{}},
+		{"root", "cd live && cd - && echo x > terrace.hcl", writes("terrace.hcl")},
+		{"root", "cd ~ && cd /srv/infra && git checkout -- terrace.hcl", writes("terrace.hcl")},
+		{"linked", "git -C /srv/link checkout -- terrace.hcl", writes("terrace.hcl")},
+		{"linked", "git -C /srv/link switch loose", asksGit(askedFrom("/srv/link", ask(hook.GitDiffers, "HEAD..loose")))},
+		{"linked", "cd /srv/link/live && git checkout -- ../terrace.hcl", writes("terrace.hcl")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.at+" "+tt.line, func(t *testing.T) {
+			if got := read(tt.line, places[tt.at]); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Read(%q) at %s = %#v, want %#v", tt.line, tt.at, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestReadsWhatGitCommandsWrite pins what the hook asks git of the git
+// commands an agent writes (5.6.8): each option of a command that moves
+// the work tree read as git reads it, and one it doesn't know asking
+// about every guarded file git tracks; each stash asked of as the list
+// before the line holds it; each question of HEAD asked of where the
+// line's git commands leave it, or of every guarded file git tracks where
+// the hook can't name it; a restore of a folder holding a guarded file
+// asked of git; a subshell's folders its own; and a quoted word of
+// several asking git nothing.
+func TestReadsWhatGitCommandsWrite(t *testing.T) {
+	tests := []struct {
+		name, at, line string
+		want           hook.Verdict
+	}{
+		{"reads cherry-pick's -s as taking no value", "root", "git cherry-pick -s abc", asksGit(ask(hook.GitDiffers, "abc^..abc"))},
+		{"reads revert's -s as taking no value", "root", "git revert -s abc", asksGit(ask(hook.GitDiffers, "abc..abc^"))},
+		{"reads cherry-pick's -s among others", "root", "git cherry-pick -sx abc", asksGit(ask(hook.GitDiffers, "abc^..abc"))},
+		{"reads rebase's -C as taking a value", "root", "git rebase -C 3 main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
+		{"reads pull's -o as taking a value", "root", "git pull --rebase -o ci.skip", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"))},
+		{"reads switch's -C as taking a branch", "root", "git switch -C fix main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
+		{"asks about all for cherry-pick's --stdin", "root", "git cherry-pick --stdin", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for revert's --stdin", "root", "git revert --stdin", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a rev-list option", "root", "git cherry-pick '--branches=loo*'", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a rev-list option before a commit", "root", "git cherry-pick --no-merges main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a cherry-pick of nothing", "root", "git cherry-pick", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for an option a checkout doesn't know", "root", "git checkout --frobnicate main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a short option a switch doesn't know", "root", "git switch -X main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a computed option", "root", "git merge -$X main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for an abbreviation of several", "root", "git reset --m HEAD~1", writes("terrace.hcl", ".claude/settings.json")},
+		{"reads an abbreviation of one", "root", "git checkout --theirs --conf merge main", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"))},
+		{"reads a negation of one", "root", "git merge --no-ff --no-edit main", asksGit(ask(hook.GitDiffers, "HEAD...main"))},
+		{"asks for each path of a checkout whose first is no commit", "root", "git checkout terrace.hcl live/main.tf", writes("terrace.hcl")},
+		{"asks for a path a checkout of its side names", "root", "git checkout --theirs .claude/settings.json x", writes(".claude/settings.json")},
+		{"asks git of a folder a checkout from a commit holds", "root", "git checkout main .", asksGit(held(hook.GitUnstaged, "", "terrace.hcl", ".claude/settings.json"), hook.GitQuestion{Kind: hook.GitChanged, Rev: "main", From: "", Gate: "main", Files: []string{"terrace.hcl", ".claude/settings.json"}})},
+		{"asks of the stash before the line where a push may have stashed nothing", "root", "git stash && go test ./... && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"asks of either stash a second pop may take", "root", "git stash && git stash pop && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"), gated(hook.GitDiffers, "stash@{1}^1..stash@{1}", "stash@{1}"), gated(hook.GitTree, "stash@{1}^3", "stash@{1}^3"))},
+		{"asks about all for a pop after two pushes", "root", "git stash && git stash && git stash pop", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json", ".claude/settings.local.json"}, Git: []hook.GitQuestion{ask(hook.GitChanged, "HEAD")}}},
+		{"asks about all for a pop after a pop then a push", "root", "git stash pop && git stash && git stash pop", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json", ".claude/settings.local.json"}, Git: []hook.GitQuestion{gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"), ask(hook.GitChanged, "HEAD")}}},
+		{"asks of the stash below one dropped", "root", "git stash drop && git stash pop", asksGit(gated(hook.GitDiffers, "stash@{1}^1..stash@{1}", "stash@{1}"), gated(hook.GitTree, "stash@{1}^3", "stash@{1}^3"))},
+		{"asks of either stash a pop of the second may take after a push", "root", "git stash && git stash pop stash@{1}", asksGit(ask(hook.GitChanged, "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"), gated(hook.GitDiffers, "stash@{1}^1..stash@{1}", "stash@{1}"), gated(hook.GitTree, "stash@{1}^3", "stash@{1}^3"))},
+		{"asks about all for a pop after a clear", "root", "git stash clear && git stash pop", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks about all for a pop after a drop from below the top", "root", "git stash drop 1 && git stash pop", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks of a stash named by its commit", "root", "git stash apply abc123", asksGit(gated(hook.GitDiffers, "abc123^1..abc123", "abc123"), gated(hook.GitTree, "abc123^3", "abc123^3"))},
+		{"asks about all for a stash named by its commit after a push", "root", "git stash && git stash apply abc123", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json", ".claude/settings.local.json"}, Git: []hook.GitQuestion{ask(hook.GitChanged, "HEAD")}}},
+		{"asks of a rebase across two dots", "root", "git rebase main", asksGit(ask(hook.GitDiffers, "HEAD..main"))},
+		{"asks of a rebase of the upstream across two dots", "root", "git rebase", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"))},
+		{"asks of a pull that rebases across two dots", "root", "git pull --rebase", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"))},
+		{"asks of a pull's -r across two dots", "root", "git pull -r", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"))},
+		{"asks of a pull that merges across three dots", "root", "git pull --rebase=false", asksGit(ask(hook.GitDiffers, "HEAD...@{u}"))},
+		{"asks of a pull's --no-rebase across three dots", "root", "git pull --no-rebase", asksGit(ask(hook.GitDiffers, "HEAD...@{u}"))},
+		{"leaves a pull to git's config", "root", "git pull", asksGit(askFrom(hook.GitPull, "@{u}", "HEAD"))},
+		{"asks of a pull both ways where git's own options set its config", "root", "git -c pull.rebase=true pull", asksGit(ask(hook.GitDiffers, "HEAD..@{u}"), ask(hook.GitDiffers, "HEAD...@{u}"))},
+		{"asks git what a checkout's patch may restore from the index", "root", "git checkout -p", asksGit(ask(hook.GitUnstaged, ""))},
+		{"asks git what a checkout's patch may restore from a commit", "root", "git checkout -p main", asksGit(ask(hook.GitChanged, "main"))},
+		{"asks git what a checkout's patch of a folder may restore from a commit", "root", "git checkout -p main -- .claude", asksGit(held(hook.GitChanged, "main", ".claude/settings.json"))},
+		{"asks for a path a checkout's patch names", "root", "git checkout -p -- terrace.hcl", writes("terrace.hcl")},
+		{"asks for a path a checkout's patch names first", "root", "git checkout -p terrace.hcl", writes("terrace.hcl")},
+		{"asks about all for a removal of the root's worktree", "root", "git worktree remove .", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks about all for a removal of the root's worktree from below", "live", "git worktree remove --force ..", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks about all for a removal of the root's worktree by its name", "live", "git worktree remove infra", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks about all for a move of the root's worktree", "live", "git worktree move /srv/infra /srv/moved", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks about all for a removal of a computed worktree", "root", "git worktree remove $W", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"lets a removal of another worktree pass", "root", "git worktree remove ../feature", hook.Verdict{}},
+		{"lets a worktree's addition pass", "root", "git worktree add ../feature", hook.Verdict{}},
+		{"asks of a merge after a fetch as before it", "root", "git fetch && git merge --ff-only", asksGit(ask(hook.GitDiffers, "HEAD...@{u}"))},
+		{"asks of a merge after a commit as before it", "root", "git commit -am x && git merge main", asksGit(ask(hook.GitDiffers, "HEAD...main"))},
+		{"asks what a commit carries for a rebase after it", "root", "git commit -am x && git rebase main", asksGit(ask(hook.GitDiffers, "HEAD..main"), ask(hook.GitChanged, "HEAD"))},
+		{"asks of a pull from the branch a checkout moves to", "root", "git checkout main && git pull", asksGit(askFrom(hook.GitCheckout, "main", "HEAD"), askFrom(hook.GitPull, "main@{u}", "main"))},
+		{"asks of a merge from the branch a switch moves to", "root", "git switch feat && git merge main", asksGit(ask(hook.GitDiffers, "HEAD..feat"), ask(hook.GitDiffers, "feat...main"))},
+		{"asks of a stash after a switch", "root", "git stash && git switch main && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), ask(hook.GitDiffers, "HEAD..main"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"asks of a stash after a pull", "root", "git stash && git pull && git stash pop", asksGit(ask(hook.GitChanged, "HEAD"), askFrom(hook.GitPull, "@{u}", "HEAD"), gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"asks of a patch after a rebase", "root", "git rebase main && git apply fix.patch", asksGit(ask(hook.GitDiffers, "HEAD..main"), ask(hook.GitApplies, "fix.patch"))},
+		{"asks of a cherry-pick after a merge", "root", "git merge main && git cherry-pick abc", asksGit(ask(hook.GitDiffers, "HEAD...main"), ask(hook.GitDiffers, "abc^..abc"))},
+		{"asks of untracked files after a hard reset", "root", "git reset --hard origin/main && git clean -fd", asksGit(ask(hook.GitChanged, "origin/main"), ask(hook.GitUntracked, ""))},
+		{"asks of a pull after a hard reset of its branch", "root", "git reset --hard origin/main && git pull", asksGit(ask(hook.GitChanged, "origin/main"), askFrom(hook.GitPull, "@{u}", "origin/main"))},
+		{"asks about all untracked for a clean after a mixed reset", "root", "git reset HEAD~1 && git clean -fd", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks about all untracked for a clean after the index loses a file", "root", "git rm --cached terrace.hcl && git clean -f", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks about all for a name from HEAD after a commit", "root", "git commit -am x && git reset --hard HEAD~1", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a name from HEAD after a checkout", "root", "git checkout main && git reset --hard HEAD~1", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{askFrom(hook.GitCheckout, "main", "HEAD")}}},
+		{"asks about all for the branch before after a checkout", "root", "git checkout main && git checkout -", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{askFrom(hook.GitCheckout, "main", "HEAD")}}},
+		{"asks about all for a pull after a branch is made", "root", "git checkout -b fix && git pull", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all after an amend", "root", "git commit --amend --no-edit && git switch main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a question of HEAD after a merge", "root", "git merge main && git reset --hard", hook.Verdict{Writes: []string{"terrace.hcl", ".claude/settings.json"}, Git: []hook.GitQuestion{ask(hook.GitDiffers, "HEAD...main")}}},
+		{"asks about all after git init", "root", "git init && git clean -fdx", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks of a pull of a remote's branch", "root", "git pull origin main", asksGit(askFrom(hook.GitPull, "origin/main", "HEAD"))},
+		{"asks of a rebasing pull of a remote's branch across two dots", "root", "git pull --rebase origin main", asksGit(ask(hook.GitDiffers, "HEAD..origin/main"))},
+		{"asks of a pull of the remote alone as of the upstream", "root", "git pull origin", asksGit(askFrom(hook.GitPull, "@{u}", "HEAD"))},
+		{"asks of a pull of this repo's branch", "root", "git pull . feat", asksGit(askFrom(hook.GitPull, "feat", "HEAD"))},
+		{"asks about all for a pull of a refspec", "root", "git pull origin main:main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a pull of a URL", "root", "git pull https://example.com/acme/infra.git main", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a pull of several branches", "root", "git pull origin main feat", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks git what a restore of a folder holding them changes", "root", "git restore .", asksGit(held(hook.GitUnstaged, "", "terrace.hcl", ".claude/settings.json"))},
+		{"asks git what a checkout of a folder after -- changes", "root", "git checkout -- .", asksGit(held(hook.GitUnstaged, "", "terrace.hcl", ".claude/settings.json"))},
+		{"asks git what a checkout of a folder changes", "root", "git checkout .", asksGit(held(hook.GitUnstaged, "", "terrace.hcl", ".claude/settings.json"))},
+		{"asks git what a restore from a commit changes", "root", "git restore --source=main .claude", asksGit(held(hook.GitChanged, "main", ".claude/settings.json"))},
+		{"asks git what a restore of both from HEAD changes", "root", "git restore --staged --worktree .", asksGit(held(hook.GitChanged, "HEAD", "terrace.hcl", ".claude/settings.json"))},
+		{"lets a restore of the index alone pass", "root", "git restore --staged .", hook.Verdict{}},
+		{"asks git what a checkout of the index's files changes", "root", "git checkout-index -a -f", asksGit(ask(hook.GitUnstaged, ""))},
+		{"asks for a guarded file a restore names", "root", "git restore terrace.hcl", writes("terrace.hcl")},
+		{"leaves a subshell's cd in the subshell", "live", "(cd .. && ls) && cp x terrace.hcl", hook.Verdict{}},
+		{"leaves a substitution's cd in it", "live", "echo $(cd ..; pwd) && cp x terrace.hcl", hook.Verdict{}},
+		{"reads a subshell's own paths from its cd", "live", "(cd .. && cp x terrace.hcl)", writes("terrace.hcl")},
+		{"follows a cd outside a subshell", "live", "cd .. && cp x terrace.hcl", writes("terrace.hcl")},
+		{"lets a title naming git's stash pass", "root", "glab mr create --title 'git stash pop fix'", hook.Verdict{}},
+		{"lets a title naming git's restores pass", "root", "gh pr create --title 'fix git pull and git checkout -- .'", hook.Verdict{}},
+		{"lets a title naming a hard reset pass", "root", "foo 'git reset --hard'", hook.Verdict{}},
+		{"lets a title naming an unknown git command pass", "root", "foo 'git am fixes'", hook.Verdict{}},
+		{"asks for a write a quoted script makes", "root", "watch 'echo x > terrace.hcl'", writes("terrace.hcl")},
+		{"asks for a guarded file a quoted git command names", "root", "foo 'git checkout -- terrace.hcl'", writes("terrace.hcl")},
+		{"refuses a quoted script's raw apply", "root", "foo 'terraform apply'", refused(tool("terraform", "apply"))},
+		{"leaves the stash list as a quoted push finds it", "root", "foo 'git stash' && git stash pop", asksGit(gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"leaves HEAD as a quoted pull finds it", "root", "foo 'git pull' && git reset --hard", asksGit(ask(hook.GitChanged, "HEAD"))},
+		{"leaves the folder as a quoted cd finds it", "live", "foo 'cd ..' && cp x terrace.hcl", hook.Verdict{}},
+		{"asks git of a pager's command", "root", "git -c 'core.pager=git stash pop' log", asksGit(gated(hook.GitDiffers, "stash@{0}^1..stash@{0}", "stash@{0}"), gated(hook.GitTree, "stash@{0}^3", "stash@{0}^3"))},
+		{"asks about all for a pull after HEAD is set apart", "root", "git symbolic-ref HEAD refs/heads/fix && git pull", writes("terrace.hcl", ".claude/settings.json")},
+		{"lets a reading of HEAD's branch pass", "root", "git symbolic-ref --short HEAD", hook.Verdict{}},
+		{"asks about all for a pull of a computed remote", "root", "git pull $REMOTE", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a pull of a computed branch", "root", "git pull origin $BRANCH", writes("terrace.hcl", ".claude/settings.json")},
+		{"asks about all for a stash given an option it doesn't know", "root", "git stash pop --frobnicate", writes("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+		{"asks about all for a pull after a reset to a computed commit", "root", "git reset --hard $REV && git pull", writes("terrace.hcl", ".claude/settings.json")},
+		{"refuses a computed command a told read finds after --", "root", "foo terragrunt exec -- $X apply", refused(unreadable(hook.ReasonComputedCommand, ""))},
+		{"refuses a computed command an unknown command's words run past a told read of them", "root", "foo terragrunt exec -- bar -- $X apply", refused(unreadable(hook.ReasonComputedCommand, ""))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			if got := read(tt.line, places[tt.at]); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Read(%q) at %s = %#v, want %#v", tt.line, tt.at, got, tt.want)
 			}

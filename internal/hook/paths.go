@@ -177,7 +177,15 @@ func (r *reader) real(abs string) string {
 	if r.at.Resolve == nil {
 		return abs
 	}
-	return r.at.Resolve(abs)
+	if real, ok := r.realOf[abs]; ok {
+		return real
+	}
+	if r.realOf == nil {
+		r.realOf = map[string]string{}
+	}
+	real := r.at.Resolve(abs)
+	r.realOf[abs] = real
+	return real
 }
 
 // within reports whether p is the folder dir or within it, case folded,

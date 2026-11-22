@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -17,9 +20,9 @@ var ErrAmbiguous = errors.New("a name git reads as more than one ref")
 
 // The questions terrace's hook asks git of a work tree before a command
 // line runs. Each runs git with nothing of the person's that could run a
-// program or move its answer: no fsmonitor, diff driver or textconv, no
-// rename detection, and no index refreshed on the way. Paths are given as
-// pathspecs, and named from the top of the work tree.
+// program or move its answer: no fsmonitor, diff driver, textconv or
+// filter, no rename detection, and no index refreshed on the way. Paths
+// are given as pathspecs, and named from the top of the work tree.
 
 // Differs are the files of specs that differ across rng, a revision range,
 // which a move across it writes.
@@ -28,11 +31,69 @@ func (c Client) Differs(ctx context.Context, dir, rng string, specs []string) ([
 		"--no-textconv", "--end-of-options", rng, "--"}, specs))
 }
 
-// Changed are the files of specs the work tree changes from the commit
-// rev, which a move that discards its changes writes.
+// Changed are the files of specs whose content the work tree changes from
+// the commit rev, which a move that discards its changes, or a restore
+// from rev, writes.
 func (c Client) Changed(ctx context.Context, dir, rev string, specs []string) ([]string, error) {
-	return c.paths(ctx, dir, slices.Concat([]string{"diff-index", "--name-only", "-z", "--no-renames",
+	names, err := c.paths(ctx, dir, slices.Concat([]string{"diff-index", "--name-only", "-z", "--no-renames",
 		"--end-of-options", rev, "--"}, specs))
+	if err != nil {
+		return nil, err
+	}
+	return c.byContent(ctx, dir, rev, names)
+}
+
+// Unstaged are the files of specs whose content the work tree changes from
+// the index, which a restore from the index writes.
+func (c Client) Unstaged(ctx context.Context, dir string, specs []string) ([]string, error) {
+	names, err := c.paths(ctx, dir, slices.Concat([]string{"diff-files", "--name-only", "-z", "--"}, specs))
+	if err != nil {
+		return nil, err
+	}
+	return c.byContent(ctx, dir, "", names)
+}
+
+// byContent are those of names, files git reads as changed from the commit
+// rev, or the index where rev is empty, whose content in the work tree
+// differs from it: git reads a file whose times alone have changed as
+// changed too, short of refreshing the index, which would write it.
+func (c Client) byContent(ctx context.Context, dir, rev string, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	out, err := c.question(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, err
+	}
+	top := strings.TrimSpace(string(out))
+	var changed []string
+	for _, name := range names {
+		same, err := c.sameContent(ctx, dir, rev+":"+name, filepath.Join(top, name))
+		if err != nil {
+			return nil, err
+		}
+		if !same {
+			changed = append(changed, name)
+		}
+	}
+	return changed, nil
+}
+
+// sameContent reports whether the file at path holds the blob blob names,
+// as git hashes it with no filter: false where either is missing.
+func (c Client) sameContent(ctx context.Context, dir, blob, path string) (bool, error) {
+	want, err := c.question(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", blob)
+	if e, ok := errors.AsType[*Error](err); ok && e.Stderr == "" && exitedWith(e, 1) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	got, err := c.question(ctx, dir, "hash-object", "--no-filters", "--", path)
+	return err == nil && bytes.Equal(bytes.TrimSpace(want), bytes.TrimSpace(got)), err
 }
 
 // Untracked are the files of specs git neither tracks nor ignores.
@@ -52,13 +113,45 @@ func (c Client) Tree(ctx context.Context, dir, rev string, specs []string) ([]st
 		"--no-renames", "--end-of-options", rev, "--"}, specs))
 }
 
-// IsCommit reports whether rev names a commit.
+// IsCommit reports whether rev names a commit. It's peeled with ^0, not
+// ^{commit}: git reads stash@{0}^3^{commit}, where stash@{0} has no third
+// parent, as stash@{0} at a date its reflog gives, a commit.
 func (c Client) IsCommit(ctx context.Context, dir, rev string) (bool, error) {
-	out, err := c.question(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
+	out, err := c.question(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^0")
 	if e, ok := errors.AsType[*Error](err); ok && e.Stderr == "" && exitedWith(e, 1) {
 		return false, nil
 	}
 	return len(bytes.TrimSpace(out)) > 0, err
+}
+
+// Rebases reports whether a pull onto the branch rev names rebases, as
+// git's config says: the branch's own rebase setting, else pull.rebase,
+// anything but false; false where neither is set. A rev that names no
+// branch takes pull.rebase alone.
+func (c Client) Rebases(ctx context.Context, dir, rev string) (bool, error) {
+	if strings.HasPrefix(rev, "-") {
+		return false, &Error{Dir: dir, Args: []string{"rev-parse", rev}, Err: errors.New("a revision that reads as an option")}
+	}
+	out, err := c.question(ctx, dir, "rev-parse", "--abbrev-ref", rev)
+	if err != nil {
+		return false, err
+	}
+	keys := []string{"pull.rebase"}
+	if branch := strings.TrimSpace(string(out)); branch != "HEAD" {
+		keys = append([]string{"branch." + branch + ".rebase"}, keys...)
+	}
+	for _, key := range keys {
+		value, err := c.question(ctx, dir, "config", "--get", key)
+		if e, ok := errors.AsType[*Error](err); ok && e.Stderr == "" && exitedWith(e, 1) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		v := strings.ToLower(strings.TrimSpace(string(value)))
+		return !slices.Contains([]string{"false", "no", "off", "0", ""}, v), nil
+	}
+	return false, nil
 }
 
 // Tracks reports whether git tracks a file the pathspec spec names.

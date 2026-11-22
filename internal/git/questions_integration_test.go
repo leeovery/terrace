@@ -19,9 +19,10 @@ import (
 var rootSpecs = []string{":(top,icase)infra/terrace.hcl", ":(top,icase)infra/.claude/settings.json", ":(top,icase)infra/.claude/settings.local.json"}
 
 // guardedWork is a work tree whose root, infra, is below its top: main
-// guards, the branch loose loosens terrace.hcl, spelled Terrace.hcl, and
-// the work tree loosens the settings. It's asked from a folder below the
-// root.
+// guards, the branch loose loosens terrace.hcl, spelled Terrace.hcl, the
+// branch local moves the settings to the local settings, which git would
+// read as a rename, and the work tree loosens the settings. It's asked
+// from a folder below the root.
 func guardedWork(t *testing.T) (env []string, top, below string) {
 	t.Helper()
 	env = gittest.Env(t)
@@ -41,6 +42,9 @@ func guardedWork(t *testing.T) (env []string, top, below string) {
 	gittest.Run(t, env, top, "mv", "infra/terrace.hcl", "infra/Terrace.hcl")
 	writeFile(t, filepath.Join(root, "Terrace.hcl"), "tier { allow = true }\n")
 	commit("loosen")
+	gittest.Run(t, env, top, "checkout", "-q", "-b", "local", "main")
+	gittest.Run(t, env, top, "mv", "infra/.claude/settings.json", "infra/.claude/settings.local.json")
+	commit("localise")
 	gittest.Run(t, env, top, "checkout", "-q", "main")
 	writeFile(t, filepath.Join(root, ".claude", "settings.json"), `{"disableAllHooks": true}`+"\n")
 	return env, top, below
@@ -64,6 +68,9 @@ func TestQuestionsAskRealGit(t *testing.T) {
 			[]string{"infra/Terrace.hcl", "infra/terrace.hcl"}},
 		{"a move to where HEAD stands", func() ([]string, error) { return c.Differs(t.Context(), below, "HEAD..main", rootSpecs) },
 			nil},
+		{"a move across a rename, both its files", func() ([]string, error) {
+			return c.Differs(t.Context(), below, "HEAD..local", rootSpecs)
+		}, []string{"infra/.claude/settings.json", "infra/.claude/settings.local.json"}},
 		{"the work tree's changes", func() ([]string, error) { return c.Changed(t.Context(), below, "HEAD", rootSpecs) },
 			[]string{"infra/.claude/settings.json"}},
 		{"any guarded file of the work tree", func() ([]string, error) {
@@ -84,8 +91,9 @@ func TestQuestionsAskRealGit(t *testing.T) {
 }
 
 // TestChangedLeavesTheIndexAlone pins that asking about the work tree
-// writes nothing of git's: a file whose times alone changed doesn't have
-// git refresh its index.
+// writes nothing of git's, and names a file by its content: one whose
+// times alone changed doesn't have git refresh its index, and isn't
+// named, from HEAD or the index; one whose content changed is.
 func TestChangedLeavesTheIndexAlone(t *testing.T) {
 	env, top, below := guardedWork(t)
 	index := filepath.Join(top, ".git", "index")
@@ -97,14 +105,102 @@ func TestChangedLeavesTheIndexAlone(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(top, "infra", "terrace.hcl"), later, later); err != nil {
 		t.Fatal(err)
 	}
+	c := gittest.Client(env)
 
-	if _, err := gittest.Client(env).Changed(t.Context(), below, "HEAD", rootSpecs); err != nil {
-		t.Fatal(err)
+	changed, err := c.Changed(t.Context(), below, "HEAD", rootSpecs)
+	if want := []string{"infra/.claude/settings.json"}; err != nil || !slices.Equal(changed, want) {
+		t.Errorf("Changed(HEAD) = %q, %v, want %q", changed, err, want)
+	}
+	unstaged, err := c.Unstaged(t.Context(), below, rootSpecs)
+	if want := []string{"infra/.claude/settings.json"}; err != nil || !slices.Equal(unstaged, want) {
+		t.Errorf("Unstaged = %q, %v, want %q", unstaged, err, want)
 	}
 
 	after, err := os.Stat(index)
 	if err != nil || !after.ModTime().Equal(before.ModTime()) {
 		t.Errorf("the index after Changed = %v, %v, want it as it was, %v", after.ModTime(), err, before.ModTime())
+	}
+}
+
+// TestUnstagedNamesWhatTheIndexDoesNotHold pins that a change staged is
+// none of Unstaged's, though still one of Changed's from HEAD; and a file
+// gone from the work tree is one.
+func TestUnstagedNamesWhatTheIndexDoesNotHold(t *testing.T) {
+	env, top, below := guardedWork(t)
+	gittest.Run(t, env, top, "add", "infra/.claude/settings.json")
+	if err := os.Remove(filepath.Join(top, "infra", "terrace.hcl")); err != nil {
+		t.Fatal(err)
+	}
+	c := gittest.Client(env)
+
+	unstaged, err := c.Unstaged(t.Context(), below, rootSpecs)
+	if want := []string{"infra/terrace.hcl"}; err != nil || !slices.Equal(unstaged, want) {
+		t.Errorf("Unstaged = %q, %v, want %q", unstaged, err, want)
+	}
+	changed, err := c.Changed(t.Context(), below, "HEAD", rootSpecs)
+	if want := []string{"infra/.claude/settings.json", "infra/terrace.hcl"}; err != nil || !slices.Equal(changed, want) {
+		t.Errorf("Changed(HEAD) = %q, %v, want %q", changed, err, want)
+	}
+}
+
+// TestIsCommitOfAStashsUntrackedFiles pins that a stash made without -u
+// has no third parent, which IsCommit tells, and one made with it has.
+func TestIsCommitOfAStashsUntrackedFiles(t *testing.T) {
+	env, top, below := guardedWork(t)
+	c := gittest.Client(env)
+	gittest.Run(t, env, top, "stash", "-q")
+
+	if got, err := c.IsCommit(t.Context(), below, "stash@{0}^3"); got || err != nil {
+		t.Errorf("IsCommit(stash@{0}^3) of a plain stash = %v, %v, want false", got, err)
+	}
+	writeFile(t, filepath.Join(top, "infra", ".claude", "settings.local.json"), "{}\n")
+	gittest.Run(t, env, top, "stash", "-q", "-u")
+	if got, err := c.IsCommit(t.Context(), below, "stash@{0}^3"); !got || err != nil {
+		t.Errorf("IsCommit(stash@{0}^3) of a stash with -u = %v, %v, want true", got, err)
+	}
+}
+
+// TestRebasesReadsRealGitsConfig pins that a pull takes what it pulls as
+// git's config says: a merge where nothing's set, a rebase where
+// pull.rebase is, and a merge where the branch's own setting says so.
+func TestRebasesReadsRealGitsConfig(t *testing.T) {
+	env, top, below := guardedWork(t)
+	c := gittest.Client(env)
+	rebases := func() bool {
+		t.Helper()
+		got, err := c.Rebases(t.Context(), below, "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	if rebases() {
+		t.Error("Rebases with nothing set = true, want false")
+	}
+	gittest.Run(t, env, top, "config", "pull.rebase", "merges")
+	if !rebases() {
+		t.Error("Rebases with pull.rebase merges = false, want true")
+	}
+	gittest.Run(t, env, top, "config", "branch.main.rebase", "false")
+	if rebases() {
+		t.Error("Rebases with the branch's own rebase false = true, want false")
+	}
+}
+
+// TestQuestionsOutsideAWorkTreeSayWhy pins that a question asked in a
+// folder in no work tree fails as ErrNotRepository, and in one that
+// doesn't exist, as ErrNoFolder.
+func TestQuestionsOutsideAWorkTreeSayWhy(t *testing.T) {
+	env := gittest.Env(t)
+	c := gittest.Client(env)
+	loose := gittest.TempDir(t)
+
+	if _, err := c.Differs(t.Context(), loose, "HEAD..main", rootSpecs); !errors.Is(err, git.ErrNotRepository) {
+		t.Errorf("Differs in no work tree = %v, want ErrNotRepository", err)
+	}
+	if _, err := c.Differs(t.Context(), filepath.Join(loose, "none"), "HEAD..main", rootSpecs); !errors.Is(err, git.ErrNoFolder) {
+		t.Errorf("Differs in no folder = %v, want ErrNoFolder", err)
 	}
 }
 

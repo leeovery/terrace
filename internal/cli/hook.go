@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/hook"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
@@ -159,7 +162,7 @@ func (c commands) place(ctx context.Context, cwd string) hook.Place {
 	if err != nil {
 		return hook.Place{}
 	}
-	at := hook.Place{Cwd: r.Cwd, Top: r.GitTop, Home: c.deps.Home, Resolve: resolved}
+	at := hook.Place{Cwd: r.Cwd, Top: r.GitTop, Home: c.deps.Home, Resolve: resolver{}.resolved}
 	if r.Configured {
 		at.Root = r.Root
 	}
@@ -168,19 +171,53 @@ func (c commands) place(ctx context.Context, cwd string) hook.Place {
 	return at
 }
 
+// resolver resolves paths as the file system does, each folder once: a
+// line may name thousands of files in a handful of folders.
+type resolver map[string]resolution
+
+// resolution is a path as the file system resolves it, and whether it
+// exists.
+type resolution struct {
+	path   string
+	exists bool
+}
+
 // resolved is p, an absolute path, as the file system resolves it: the
 // links of its longest prefix that exists followed, the rest as written.
-func resolved(p string) string {
-	rest := ""
-	for d := p; ; d = filepath.Dir(d) {
-		if real, err := filepath.EvalSymlinks(d); err == nil {
-			return filepath.Join(real, rest)
-		}
-		if filepath.Dir(d) == d {
-			return p
-		}
-		rest = filepath.Join(filepath.Base(d), rest)
+func (r resolver) resolved(p string) string { return r.resolve(filepath.Clean(p)).path }
+
+func (r resolver) resolve(p string) resolution {
+	if got, ok := r[p]; ok {
+		return got
 	}
+	var got resolution
+	if parent := filepath.Dir(p); parent == p {
+		got = resolution{path: p, exists: true}
+	} else {
+		above := r.resolve(parent)
+		got = resolution{path: filepath.Join(above.path, filepath.Base(p))}
+		if above.exists {
+			got = followed(got.path)
+		}
+	}
+	r[p] = got
+	return got
+}
+
+// followed is p, whose folder is resolved, with p followed where it's a
+// link, and whether it exists.
+func followed(p string) resolution {
+	info, err := os.Lstat(p)
+	switch {
+	case err != nil:
+		return resolution{path: p}
+	case info.Mode()&fs.ModeSymlink == 0:
+		return resolution{path: p, exists: true}
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return resolution{path: real, exists: true}
+	}
+	return resolution{path: p}
 }
 
 // gitWrites are the guarded files v's line writes: those it names, and
@@ -202,28 +239,58 @@ func (c commands) gitWrites(ctx context.Context, v hook.Verdict) []string {
 	return written
 }
 
-// answer is the guarded files git names in answer to q.
+// answer is the guarded files git names in answer to q: none where q's
+// gate names no commit, or its folder is in no work tree, or doesn't
+// exist, where the command fails, writing nothing.
 func (c commands) answer(ctx context.Context, q hook.GitQuestion) ([]string, error) {
+	named, err := c.gated(ctx, q)
+	if errors.Is(err, git.ErrNotRepository) || errors.Is(err, git.ErrNoFolder) {
+		return nil, nil
+	}
+	return named, err
+}
+
+// gated is the guarded files git names in answer to q, where its gate is a
+// commit.
+func (c commands) gated(ctx context.Context, q hook.GitQuestion) ([]string, error) {
+	if q.Gate != "" {
+		if commit, err := c.deps.Git.IsCommit(ctx, q.Dir, q.Gate); err != nil || !commit {
+			return nil, err
+		}
+	}
+	return c.asked(ctx, q)
+}
+
+// asked is the guarded files git names in answer to q.
+func (c commands) asked(ctx context.Context, q hook.GitQuestion) ([]string, error) {
 	g := c.deps.Git
 	switch q.Kind {
 	case hook.GitDiffers:
 		return g.Differs(ctx, q.Dir, q.Rev, q.Specs)
 	case hook.GitChanged:
 		return g.Changed(ctx, q.Dir, q.Rev, q.Specs)
+	case hook.GitUnstaged:
+		return g.Unstaged(ctx, q.Dir, q.Specs)
 	case hook.GitUntracked:
 		return g.Untracked(ctx, q.Dir, q.Specs)
 	case hook.GitOthers:
 		return g.Others(ctx, q.Dir, q.Specs)
 	case hook.GitTree:
-		if commit, err := g.IsCommit(ctx, q.Dir, q.Rev); err != nil || !commit {
-			return nil, err
-		}
 		return g.Tree(ctx, q.Dir, q.Rev, q.Specs)
 	case hook.GitCheckout:
 		return c.checkedOut(ctx, q)
 	case hook.GitApplies:
 		paths, err := g.Applies(ctx, q.Dir, q.Rev)
 		return slices.DeleteFunc(paths, func(p string) bool { return !hook.Guarded(p) }), err
+	case hook.GitPull:
+		rebases, err := g.Rebases(ctx, q.Dir, q.From)
+		if err != nil {
+			return nil, err
+		}
+		if rebases {
+			return g.Differs(ctx, q.Dir, q.Move(), q.Specs)
+		}
+		return g.Differs(ctx, q.Dir, q.Merge(), q.Specs)
 	}
 	return q.Files, nil
 }

@@ -3,6 +3,7 @@ package cli_test
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/seam"
 )
 
@@ -339,11 +341,26 @@ func TestHookAsksGitWhatAGitCommandWrites(t *testing.T) {
 		{"asks about every guarded file a question may name where git can't tell", "git stash -u",
 			fakeGit{err: errors.New("git ls-files: exit status 128")},
 			mayWrite("terrace.hcl and .claude/settings.json and .claude/settings.local.json")},
+		{"asks where a pull git's config says rebases moves across one", "git pull",
+			fakeGit{rebases: map[string]bool{"HEAD": true}, named: map[string][]string{"diff HEAD..@{u}": {"terrace.hcl"}}},
+			mayWrite("terrace.hcl")},
+		{"leaves a pull that merges be where what it brings names none", "git pull",
+			fakeGit{named: map[string][]string{"diff HEAD..@{u}": {"terrace.hcl"}}}, ""},
+		{"asks where a pull that merges brings one", "git pull",
+			fakeGit{named: map[string][]string{"diff HEAD...@{u}": {"terrace.hcl"}}}, mayWrite("terrace.hcl")},
+		{"asks where a restore from the index changes one a folder holds", "git checkout -- ..",
+			fakeGit{named: map[string][]string{"unstaged": {".claude/settings.json"}}}, mayWrite(".claude/settings.json")},
+		{"leaves a question be whose gate names no commit", "git stash pop",
+			fakeGit{named: map[string][]string{"diff stash@{0}^1..stash@{0}": {"terrace.hcl"}}}, ""},
+		{"leaves a question be in a folder in no work tree", "git switch main",
+			fakeGit{err: fmt.Errorf("git diff: %w", git.ErrNotRepository)}, ""},
+		{"leaves a question be in a folder that doesn't exist", "git switch main",
+			fakeGit{err: fmt.Errorf("git diff: %w", git.ErrNoFolder)}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newWorld(t)
-			w.cwd = "/srv/infra/acme-prod"
+			w.cwd, w.gitTop = "/srv/infra/acme-prod", w.root
 			w.git = &tt.git
 
 			got := w.hook(w.toolCall(tt.line))

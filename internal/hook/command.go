@@ -161,8 +161,8 @@ type scanned struct {
 // whose words after a later -- are its own; and, keeping only the
 // refusals told for certain, from every word naming a guarded tool,
 // terrace or a shell, and every word of several, read as a script it may
-// run: either may be no command at all, as an installer's name for a
-// tool, or awk's script.
+// run, as quote reads it: either may be no command at all, as an
+// installer's name for a tool, or awk's script.
 func (r *reader) scan(args statement, depth int) {
 	started := false
 	for i := range args.words {
@@ -179,7 +179,7 @@ func (r *reader) scan(args statement, depth int) {
 			r.run(args.from(i), depth)
 			r.told--
 		case a.ok && strings.ContainsAny(a.lit, " \t\n"):
-			r.speculate(a.lit, args.in, depth)
+			r.quote(a.lit, args.in, depth)
 		}
 	}
 }
@@ -198,6 +198,20 @@ func (r *reader) speculate(src string, in input, depth int) {
 	r.told++
 	r.script(src, in, depth+1)
 	r.told--
+}
+
+// quote reads src, a word of several an unknown command may run as a
+// script, as speculate does, but asking git nothing, and failing closed
+// on no git command: such a word is more often prose, as a title, that
+// names git's commands. What the script would do to the folders the line
+// is in and to git's state, it does in a process of its own.
+func (r *reader) quote(src string, in input, depth int) {
+	git, line := r.gitState, r.line
+	r.quoted++
+	r.speculate(src, in, depth)
+	r.quoted--
+	r.gitState, r.line = git, line
+	r.gen++
 }
 
 // commandName is the command a word names: its last path element, past
