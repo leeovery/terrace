@@ -1327,3 +1327,52 @@ They also found that a run needing the delete sign-in, where none was set up, co
 **Considered.**
 - Dropping keys for a fixed time after the question is drawn. It's no help on a slow link, and it loses a deliberate keypress on a fast one.
 - Letting a run take a delete sign-in set up after it started. A run's policy is fixed at its start.
+
+
+---
+
+## 67. The hook reads a line within bounds, and asks git what git will write
+
+**Date:** 2026-11-22 · **Status:** Claude's calls, under Lee's handover of the build. This reopens decision 62's item 3, how the hook reads a line, and adds how it reads git. The rest of decision 62 stands. Decisions 20 and 21 still govern: the hook stops the agent's mistakes and accidents, and fails closed on what it can't read.
+
+**Context.** Decision 62 read a tool's name only in command position or after a known wrapper. Six review rounds kept finding new wrappers and new ways round the list, each a variation of the last: a shell's grammar has no end. The same happened with git, which can write `terrace.hcl` or the settings files through any subcommand that moves HEAD or touches the index or the work tree. So the hook stopped trying to list the ways round. It reads exactly what it can read whole, and fails closed on the rest.
+
+**Decision.**
+1. **The pin.** Any statement holding a `terrace` word followed by `approve` or `--question` is refused, wherever the words sit. The one exception is `terrace approve <code>` alone, which the hook asks about as decision 62 says.
+2. **Three kinds of command:**
+   - **Known runners** (`env`, `sudo`, `xargs`, `find -exec`, `mise exec` and the like) are read exactly, with their option tables. An option of unknown arity fails closed.
+   - **Known data-only commands** (`grep`, `echo`, `git log` and the like) treat a tool's name as a mention, so it passes.
+   - **Any other command** is read from every word that names a tool, terrace or a shell, and from after its first `--` that could start a command.
+
+   A word read speculatively, such as an argument or a quoted multi-word word, counts only for a refusal it says itself. And it counts only as the tool's command word.
+3. **Writes to the guarded files:**
+   - A known writer is read exactly. A known reader passes.
+   - An unknown command with a guarded file as an operand asks.
+   - A writer that runs nothing skips the scan for tools.
+4. **Folders:**
+   - The line's folder is followed through `cd`, `pushd`, `popd`, `-C` and subshells.
+   - A folder computed at run time means a guarded file is matched by name alone, a bare `settings.json` included.
+   - `~` expands from the home folder, and paths resolve through symlinks. A path outside the repo's root passes.
+5. **Git:**
+   - **Reads pass:** git's read-only subcommands.
+   - **Writes ask git:** a subcommand that moves HEAD, or writes the index or the work tree, asks git itself whether a guarded file would change. It compares the blob `rev-parse` gives with the one `hash-object --no-filters` gives (`internal/git/questions.go`). If one would change, the hook asks the person.
+   - **The line's effect:** a small model carries each command's effect to the next on the same line: where HEAD goes, the index, the stash list, a worktree removed.
+   - **Unknown:** an unknown subcommand or option, or a state the model can't follow, asks about every guarded file git tracks.
+6. **The settings check:**
+   - Precedence is managed, then local, then shared, then user. Managed drop-ins are read, and `CLAUDE_CONFIG_DIR` is honoured.
+   - Terrace's hook must carry `onFailure: "block"` beside `terrace hook || exit 2`.
+
+**Why.**
+- Each round of wrapper and git findings showed the list approach can't finish. Bounding it can: exact where terrace can read the whole of a thing, failing closed elsewhere.
+- Asking git, rather than modelling what git writes, follows the rule that terrace never redoes what a tool already does.
+- What remains over-asks at worst: the person sees one more prompt.
+
+**Accepted.**
+- **Exact-path writes inside quoted text still ask,** as in `jj describe -m 'rm .claude/settings.local.json'`.
+- **Some of git's own settings on the same line aren't read:** a `git config pull.rebase` set earlier in the line, `GIT_CONFIG_*` variables, and a `git branch -f` of a branch named later. The pull can then be asked the wrong one of its two questions.
+- **The indirect routes of decision 62 stand.** A hostile agent stays out of the gate's reach, as 5.4.2 says.
+
+**Considered.**
+- **Extending the lists of wrappers and git cases** each round. The rounds showed it never ends.
+- **Running each command in a sandbox and checking what it wrote.** Decision 63 keeps sandboxes out of v1.
+- **Modelling git's checkout, reset, rebase and stash in terrace.** That redoes git.
