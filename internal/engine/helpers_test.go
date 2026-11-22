@@ -168,8 +168,15 @@ func settle(d time.Duration) {
 // error, and is the run's close.
 func (w *world) finish(done <-chan error) seam.RunFinished {
 	w.t.Helper()
-	if err := <-done; err != nil {
-		w.t.Fatalf("Run() error = %v", err)
+	return w.finishGiving(done, nil)
+}
+
+// finishGiving waits for the engine to return, failing the test where its
+// error isn't want, none where want is nil, and is the run's close.
+func (w *world) finishGiving(done <-chan error, want error) seam.RunFinished {
+	w.t.Helper()
+	if err := <-done; want == nil && err != nil || want != nil && !errors.Is(err, want) {
+		w.t.Fatalf("Run() error = %v, want %v", err, want)
 	}
 	st := w.state()
 	if st.Finished == nil {

@@ -16,19 +16,20 @@ func testPath(t *testing.T) unit.Path {
 	return p
 }
 
-// A unit's command ends at OpenTofu's own last line of it: a saved plan's
-// end, with changes or none, and an apply's or destroy's count, none at
-// 0/0/0.
+// A unit's command ends at OpenTofu's own last line of it: a plan saved, a
+// plan of no changes, and an apply's or destroy's count, of nothing or
+// not.
 func TestReadEndsAUnitAtOpenTofusLastLine(t *testing.T) {
 	tests := []struct {
 		line string
 		want unitEnd
 	}{
-		{"Saved the plan to:", unitEndChanged},
+		{"Saved the plan to:", unitEndPlanned},
 		{"No changes. Your infrastructure matches the configuration.", unitEndUnchanged},
-		{"Apply complete! Resources: 1 added, 0 changed, 0 destroyed.", unitEndChanged},
-		{"Apply complete! Resources: 0 added, 0 changed, 0 destroyed.", unitEndUnchanged},
-		{"Destroy complete! Resources: 2 destroyed.", unitEndChanged},
+		{"No changes. No objects need to be destroyed.", unitEndUnchanged},
+		{"Apply complete! Resources: 1 added, 0 changed, 0 destroyed.", unitEndApplied},
+		{"Apply complete! Resources: 0 added, 0 changed, 0 destroyed.", unitEndApplied},
+		{"Destroy complete! Resources: 2 destroyed.", unitEndApplied},
 		{"Plan: 1 to add, 0 to change, 0 to destroy.", unitEndNone},
 		{"aws_db_instance.main: Creation complete after 4s [id=acme-prod]", unitEndNone},
 		{"/private/tmp/run/plans/acme-prod/tfplan.tfplan", unitEndNone},
