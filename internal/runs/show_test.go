@@ -335,6 +335,35 @@ func TestTargetIsWrittenFromTheFolderTheCommandRunsIn(t *testing.T) {
 	}
 }
 
+// A target written from the folder the command runs in reads back as its
+// path from the root, as Target writes it; one outside the root, or of a
+// repo opened from nowhere, reads as none.
+func TestPathReadsATargetFromTheFolderTheCommandRunsIn(t *testing.T) {
+	tests := []struct {
+		cwd, target, want string
+	}{
+		{"/srv/infra", "acme-prod/production", "acme-prod/production"},
+		{"/srv/infra/acme-prod/production", ".", "acme-prod/production"},
+		{"/srv/infra/acme-prod", "production/api/", "acme-prod/production/api"},
+		{"/srv/infra/acme-staging", "../acme-prod/x", "acme-prod/x"},
+		{"/srv/infra/acme-prod", "/srv/infra/acme-shared", "acme-shared"},
+		{"/srv/infra/acme-prod", "..", "."},
+		{"/srv/infra", "..", ""},
+		{"/srv/infra", "/srv/other", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cwd+" "+tt.target, func(t *testing.T) {
+			got, ok := runs.Repo{Root: "/srv/infra", Cwd: tt.cwd}.Path(tt.target)
+			if tt.want == "" && ok || tt.want != "" && (!ok || got.String() != tt.want) {
+				t.Errorf("Path(%s) from %s = %s, %t; want %q", tt.target, tt.cwd, got, ok, tt.want)
+			}
+		})
+	}
+	if _, ok := (runs.Repo{}).Path("acme-prod"); ok {
+		t.Error("Path() of a repo opened from nowhere is a path, want none")
+	}
+}
+
 // 7.6.3: with the unit's plan JSON gone, one resource is the attributes
 // that change, as the record's facts hold them.
 func TestFindResourceWithItsPlanJSONGoneGivesTheChangingAttributes(t *testing.T) {

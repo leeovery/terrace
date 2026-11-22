@@ -1,0 +1,10 @@
+ terrace ─ ls acme-prod                                                                            /srv/infra · 3 units
+
+   target                     applied
+   production                 3 units · ▲1 · ? k7f2
+   ├─ platform                1 unit · ▲1 · ? k7f2
+   │  └─ vpc                  3d ago    ▲ drift  ? k7f2 ~1
+   ├─ api                     1 unit · ? k7f2
+   │  └─ database             never              ? k7f2
+   └─ web                     1 unit
+      └─ cdn                  never              · x9q2 unreadable  ◌ excluded

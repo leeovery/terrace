@@ -1,0 +1,46 @@
+ terrace ─ output acme-prod/production/api                     eu-west-1
+
+ alb
+   arn                "arn:aws:elasticloadbalancing:eu-west-1:
+                      111122223333:loadbalancer/app/acme-prod-api/
+                      4f2a9c1e7b3d5a60"
+   dns_name           "acme-prod-api-1846203917.eu-west-1.elb.amazonaws.
+                      com"
+   zone_id            "Z32O12XQLNTSW2"
+
+ bucket
+   arn                "arn:aws:s3:::acme-prod-api-uploads"
+   name               "acme-prod-api-uploads"
+
+ cache
+   auth_token         (sensitive)
+   port               6379
+   primary_endpoint   "master.acme-prod-api.x7k2pq.euw1.cache.amazonaws.
+                      com"
+
+ database
+   address            "acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.
+                      amazonaws.com"
+   password           (sensitive)
+   port               5432
+   security_group_id  "sg-0a4f9c2e71b3d5806"
+
+ dns
+   fqdn               "api.acme.example"
+   zone_id            "Z04812733KQ1V9F5XHC2R"
+
+ queue
+   dlq_url            "https://sqs.eu-west-1.amazonaws.com/111122223333/
+                      acme-prod-jobs-dlq"
+   url                "https://sqs.eu-west-1.amazonaws.com/111122223333/
+                      acme-prod-jobs"
+
+ secrets
+   db_password_arn    "arn:aws:secretsmanager:eu-west-1:111122223333:
+                      secret:acme-prod-api-db-3fK9xQ"
+
+ service
+   cluster            "acme-prod"
+   name               "api"
+   task_role_arn      "arn:aws:iam::111122223333:role/acme-prod-api-
+                      task"

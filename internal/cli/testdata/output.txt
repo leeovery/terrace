@@ -1,0 +1,24 @@
+ terrace ─ output acme-prod/production
+
+ api/database
+   endpoint  "acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432"
+   password  (sensitive)
+   ports     [5432,5433]
+
+ api/service
+   no outputs
+
+ web/cdn
+   excluded · exclude block
+
+ api/broken
+   failed · run error · downloading source url file:///no/such/module
+
+ ops/alarms
+   its outputs printed JSON terrace can't read
+
+ ops/logs
+   its outputs couldn't be read whole: Terragrunt's log cut a character in them
+
+ ops/quiet
+   its output command printed nothing

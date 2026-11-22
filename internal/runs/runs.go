@@ -96,6 +96,27 @@ func (r Repo) Target(p unit.Path) string {
 	return filepath.ToSlash(rel)
 }
 
+// Path is target, a folder written from the folder the command runs in, as
+// Target writes one, as a path from the repo's root: the inverse of
+// Target, reading target's names, not the folders it leads through. It's
+// false where target is outside the root, or the Repo doesn't know where
+// it was opened from.
+func (r Repo) Path(target string) (unit.Path, bool) {
+	if r.Cwd == "" || r.Root == "" {
+		return unit.Path{}, false
+	}
+	abs := filepath.FromSlash(target)
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(r.Cwd, abs)
+	}
+	rel, err := filepath.Rel(r.Root, abs)
+	if err != nil {
+		return unit.Path{}, false
+	}
+	p, err := unit.ParsePath(filepath.ToSlash(rel))
+	return p, err == nil
+}
+
 // State is the run as it stands, as record.Run.State gives it, but for a
 // close or expiry that took while what followed it failed: that's the run's
 // state all the same, as the record's own list takes it.

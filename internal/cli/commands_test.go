@@ -199,9 +199,8 @@ func TestRunsListsTodaysRuns(t *testing.T) {
 		t.Errorf("terrace runs --json = %d, want 0", code)
 	}
 	golden(t, "runs.json", stdout)
-	if _, plain, _ := w.terrace("runs"); plain != "u3k9 planning · terrace watch u3k9\nb6m3 waiting · terrace watch b6m3\n" {
-		t.Errorf("terrace runs = %q, want a line per run of today's", plain)
-	}
+	_, plain, _ := w.terrace("runs")
+	golden(t, "runs.txt", plain)
 }
 
 // 9.3.2: note prints one line, the time in the local zone.
@@ -211,7 +210,7 @@ func TestNoteAttachesTheAgentsRead(t *testing.T) {
 
 	code, stdout, _ := w.terrace("note", "k7f2", "the replacement is expected")
 
-	if want := "✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
+	if want := " ✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
 		t.Errorf("terrace note = %d, %q; want 0 and %q", code, stdout, want)
 	}
 	if st, err := run.State(t.Context()); err != nil || len(st.Notes) != 1 || st.Notes[0].Text != "the replacement is expected" {
@@ -232,7 +231,7 @@ func TestANoteThatTookIsAttachedThoughWhatFollowedFailed(t *testing.T) {
 
 	code, stdout, stderr := w.terrace("note", "k7f2", "the replacement is expected")
 
-	if want := "✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
+	if want := " ✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
 		t.Errorf("terrace note = %d, %q; want 0 and %q", code, stdout, want)
 	}
 	if !strings.HasPrefix(stderr, "terrace: the note is attached, but the record reported a failure beside it: ") || !strings.Contains(stderr, "permission denied") {

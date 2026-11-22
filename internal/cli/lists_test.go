@@ -98,27 +98,19 @@ func TestOutputGivesEachUnitsRead(t *testing.T) {
 	}
 }
 
-// 13.2.4: without --json, until the lists' views come, output prints a
-// line for each output, a sensitive one without its value, and one for
-// each unit with none, or whose read didn't succeed.
-func TestOutputPrintsALineForEachOutput(t *testing.T) {
+// 8.2.3: without --json, output prints its list, outside a terminal as
+// plain text at the flow's widest: each unit named from the target, a
+// sensitive output without its value, and why a unit with none has none.
+func TestOutputPrintsItsList(t *testing.T) {
 	w := newWorld(t)
 	w.lists.outputs = someReads()
 
-	code, stdout, _ := w.terrace("output", ".")
+	code, stdout, _ := w.terrace("output", "acme-prod/production")
 
-	want := "acme-prod/production/api/database · endpoint = \"acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com:5432\"\n" +
-		"acme-prod/production/api/database · password (sensitive)\n" +
-		"acme-prod/production/api/database · ports = [5432,5433]\n" +
-		"acme-prod/production/api/service · no outputs\n" +
-		"acme-prod/production/web/cdn · excluded, exclude block\n" +
-		"acme-prod/production/api/broken · failed, run error: downloading source url file:///no/such/module\n" +
-		"acme-prod/production/ops/alarms · its outputs printed JSON terrace can't read\n" +
-		"acme-prod/production/ops/logs · its outputs couldn't be read whole: Terragrunt's log cut a character in them\n" +
-		"acme-prod/production/ops/quiet · its output command printed nothing\n"
-	if code != 0 || stdout != want {
-		t.Errorf("terrace output = %d,\n%s\nwant 0 and\n%s", code, stdout, want)
+	if code != 0 {
+		t.Errorf("terrace output = %d, want 0", code)
 	}
+	golden(t, "output.txt", stdout)
 }
 
 // 3.1.22: output needs a target.
@@ -325,20 +317,18 @@ func TestLsGivesEachUnitWithWhatTheRunsSay(t *testing.T) {
 	}
 }
 
-// 13.2.4: without --json, ls prints a line for each unit.
-func TestLsPrintsALineForEachUnit(t *testing.T) {
+// 8.2.3: without --json, ls prints the folder tree under its path,
+// outside a terminal as plain text at the flow's widest.
+func TestLsPrintsItsTree(t *testing.T) {
 	w := newWorld(t)
 	w.lists.units = someUnits()
 
 	code, stdout, _ := w.terrace("ls", "acme-prod")
 
-	want := "acme-prod/production/platform/vpc · production · applied 2026-11-14T14:00:00+01:00 by n4p8, done · " +
-		"▲ drift: aws_security_group.db, found by b6m3 · held by k7f2, waiting\n" +
-		"acme-prod/production/api/database · production · held by k7f2, waiting\n" +
-		"acme-prod/production/web/cdn · default · held by x9q2, unreadable · left out of b6m3: exclude block\n"
-	if code != 0 || stdout != want || w.lists.asked[0].Target != "acme-prod" {
-		t.Errorf("terrace ls acme-prod = %d,\n%s\nasking %+v; want 0 and\n%s", code, stdout, w.lists.asked, want)
+	if code != 0 || w.lists.asked[0].Target != "acme-prod" {
+		t.Errorf("terrace ls acme-prod = %d, asking %+v; want 0 and acme-prod", code, w.lists.asked)
 	}
+	golden(t, "ls.txt", stdout)
 }
 
 // someAccounts are acme-prod, its plan profile signed in through a sign-in
@@ -418,27 +408,21 @@ func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
 
 	code, stdout, _ = w.terrace("accounts")
 
-	want := "the environment's credentials · the environment's credentials (plan, apply) " +
-		"the environment holds no credentials; the estate's config chooses its own\n"
-	if code != 0 || stdout != want {
-		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and\n%s", code, stdout, want)
+	if want := "the estate's config chooses its credentials"; code != 0 || !strings.Contains(stdout, want) {
+		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and %q", code, stdout, want)
 	}
 }
 
-// 13.2.4: without --json, accounts prints a line for each account.
-func TestAccountsPrintsALineForEachAccount(t *testing.T) {
+// 8.2.3: without --json, accounts prints its list, outside a terminal as
+// plain text at the flow's widest.
+func TestAccountsPrintsItsList(t *testing.T) {
 	w := newWorld(t)
 	w.lists.accounts = someAccounts()
 
 	code, stdout, _ := w.terrace("accounts")
 
-	want := "acme-prod 111122223333 · acme-prod (plan) signed in; " +
-		"▲ these everyday credentials can delete here, so the agent could delete without your sign-in · " +
-		"acme-prod-apply (apply) signed out; to sign in: aws sso login --profile acme-prod-apply · delete sign-in acme-prod-delete set up\n" +
-		"acme-shared 777788889999 · the environment's credentials (plan, apply) signed in to account 444455556666, not this one · " +
-		"delete sign-in acme-shared-delete not set up\n" +
-		"acme-staging 444455556666 · acme-staging (plan, apply) can't check the login: out_of_reach (profile acme-staging: the cloud is out of reach)\n"
-	if code != 0 || stdout != want {
-		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and\n%s", code, stdout, want)
+	if code != 0 {
+		t.Errorf("terrace accounts = %d, want 0", code)
 	}
+	golden(t, "accounts.txt", stdout)
 }

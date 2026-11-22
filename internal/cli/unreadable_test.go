@@ -209,7 +209,5 @@ func TestRunsListsARunItCantRead(t *testing.T) {
 		t.Errorf("terrace runs --json = %d, want 0", code)
 	}
 	golden(t, "runs-unreadable.json", strings.ReplaceAll(stdout, old.Dir(), "/state/k7f2"))
-	if want := "b6m3 waiting · terrace watch b6m3\nk7f2 unreadable · terrace watch k7f2\n"; plain != want {
-		t.Errorf("terrace runs = %q, want %q", plain, want)
-	}
+	golden(t, "runs-unreadable.txt", plain)
 }

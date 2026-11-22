@@ -1,0 +1,329 @@
+package listview
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+// Run is a run as the lists show it: as it stands, its target as commands
+// write it, and the engine's last word on the progress of a run under way,
+// nil where none is known.
+type Run struct {
+	record.RunState
+	Target   string
+	Progress *seam.Progress
+}
+
+// Runs is terrace runs (design/terminal-ui.md, "The lists"): today's runs,
+// newest first, or where there are none, the last run before them.
+type Runs struct {
+	// Repo is the repo's root as people read it, ~/infra.
+	Repo  string
+	Today []Run
+	// Last is the repo's newest run, which the list names where none ran
+	// today; nil where it has none.
+	Last *flow.LastRun
+	When When
+}
+
+// Rows are the list laid out at a terminal width columns wide.
+func (r Runs) Rows(width int) []ink.Row {
+	p := flow.NewPage(width)
+	header(p, []ink.Span{ink.S("runs", ink.Bold)}, faint(ink.Verbatim(r.Repo)+" · today"), faint("today"))
+	if len(r.Today) == 0 {
+		p.Line().Put(1, "no runs today", ink.Faint)
+		p.Next()
+		if l := r.Last; l != nil {
+			p.Groups(3, l.Groups(p.End()-3, r.When.age(l.At)))
+		}
+		return p.Rows()
+	}
+	p.Write(RunTable(r.Today, p.Width(), r.When))
+	p.Gap(1)
+	p.Line().Put(1, flow.Plural(len(r.Today), "run today", "runs today"), ink.Faint)
+	p.Next()
+	return p.Rows()
+}
+
+// The columns a run's row puts its code, verb and target at.
+const (
+	runCode   = 3
+	runVerb   = 9
+	runTarget = 17
+	runGap    = 2
+)
+
+// runForm is the shape runs' rows take: the first that fits.
+type runForm int
+
+const (
+	// formAll is each run on one line, its changes at the end.
+	formAll runForm = iota
+	// formLine is each run on one line without its changes.
+	formLine
+	// formTwo is the run, then how it stands under its target.
+	formTwo
+	// formThree is the run, its target, then how it stands, each a line.
+	formThree
+)
+
+// runCells are what a run's row says, worded.
+type runCells struct {
+	mark                      ink.Span
+	code, verb, target        string
+	what                      ink.Span
+	at, by                    string
+	changes                   []ink.Span
+	stateX, atX, byX, changeX int
+}
+
+// RunTable is runs' rows, a row width columns wide each, as terrace runs
+// lists them: the mark, the code, the verb and the target, how the run
+// stands, when it started, who started it, and its changes, in columns
+// set by the longest of each, in the first form that fits. A run from
+// before today reads its start as an age, and its state without a clock
+// time.
+func RunTable(runs []Run, width int, w When) []ink.Row {
+	end := width - 1
+	cells := make([]runCells, len(runs))
+	for i, r := range runs {
+		cells[i] = r.cells(w)
+	}
+	form := layout(cells, end, width < 70)
+	var rows []ink.Row
+	for _, c := range cells {
+		rows = append(rows, c.rows(form, end)...)
+	}
+	return rows
+}
+
+// layout sets cells' columns, and is the first form they fit in before
+// end; a narrow table's rows take three lines where they can't take one.
+func layout(cells []runCells, end int, narrow bool) runForm {
+	most := func(of func(runCells) int) int {
+		n := 0
+		for _, c := range cells {
+			n = max(n, of(c))
+		}
+		return n
+	}
+	stateX := runTarget + most(func(c runCells) int { return ink.Width(c.target) }) + runGap
+	atX := stateX + most(func(c runCells) int { return ink.Width(c.what.Text) }) + runGap
+	byX := atX + most(func(c runCells) int { return ink.Width(c.at) }) + runGap
+	by := most(func(c runCells) int { return ink.Width(c.by) })
+	changeX := byX + by + runGap
+	for i := range cells {
+		cells[i].stateX, cells[i].atX, cells[i].byX, cells[i].changeX = stateX, atX, byX, changeX
+	}
+	switch {
+	case changeX+most(func(c runCells) int { return ink.SpansWidth(c.changes) }) <= end:
+		return formAll
+	case byX+by <= end:
+		return formLine
+	case !narrow:
+		return formTwo
+	}
+	return formThree
+}
+
+// rows are the run's rows in form, ending before end.
+func (c runCells) rows(form runForm, end int) []ink.Row {
+	var head ink.Row
+	head.Put(1, c.mark.Text, c.mark.Pen)
+	head.Put(runCode, c.code, ink.Bold)
+	head.Put(runVerb, c.verb, ink.Plain)
+	if form == formAll || form == formLine {
+		head.Put(runTarget, c.target, ink.Plain)
+		head.Put(c.stateX, c.what.Text, c.what.Pen)
+		head.Put(c.atX, c.at, ink.Faint)
+		head.Put(c.byX, c.by, ink.Faint)
+		if form == formAll {
+			head.Run(c.changeX, c.changes...)
+		}
+		return []ink.Row{head}
+	}
+	head.Right(end, ink.S(c.at, ink.Faint))
+	p := flow.NewPage(end + 1)
+	x := runTarget
+	if form == formTwo {
+		head.Put(runTarget, ink.CutPath(c.target, end-ink.Width(c.at)-runGap-runTarget), ink.Plain)
+	} else {
+		x = runCode
+		p.Line().Put(runCode, ink.CutPath(c.target, end-runCode), ink.Plain)
+		p.Next()
+	}
+	stands := [][]ink.Span{{c.what}, {ink.S(c.by, ink.Faint)}}
+	if len(c.changes) > 0 {
+		stands = append(stands, c.changes)
+	}
+	p.Groups(x, stands)
+	return append([]ink.Row{head}, p.Rows()...)
+}
+
+// cells are r's row's words at w.
+func (r Run) cells(w When) runCells {
+	mark, _ := flow.RunMark(r.State)
+	what, pen := r.stands(w)
+	c := runCells{
+		mark: mark, code: string(r.Code), verb: string(r.Verb), target: ink.Verbatim(r.Target),
+		what: ink.S(what, pen), at: w.clock(r.StartedAt), by: string(r.By), changes: flow.CountSpans(r.changes()),
+	}
+	if c.at == "" {
+		c.at = w.age(r.StartedAt)
+	}
+	if r.Unreadable != nil {
+		c.mark = ink.S("·", ink.Faint)
+	}
+	return c
+}
+
+// stands is how r stands, in words, and the pen they're in: yellow where
+// it waits on a person, red where it failed, faint where it ended
+// without applying.
+func (r Run) stands(w When) (string, ink.Pen) {
+	if r.Unreadable != nil {
+		return "unreadable", ink.RedPen
+	}
+	switch r.State {
+	case seam.StateWaiting:
+		return "waits for " + flow.NeedWords(r.Needs), ink.YellowPen
+	case seam.StateSigningIn:
+		return "waits for your sign-in", ink.YellowPen
+	case seam.StatePlanned:
+		return "planned · offer open", ink.YellowPen
+	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying:
+		return parted(string(r.State), r.progress()), ink.Plain
+	case seam.StateCancelling:
+		return string(r.State), ink.Plain
+	case seam.StateDone:
+		return parted(ended("done", w.clock(r.EndedAt)), r.affected()), ink.Plain
+	case seam.StateFailed:
+		return parted(ended("failed", w.clock(r.EndedAt)), r.failed()), ink.RedPen
+	case seam.StateExpired:
+		words := ended("expired", w.clock(r.EndedAt))
+		if r.Verb != config.VerbPlan {
+			words = parted(words, "not approved")
+		}
+		return words, ink.Faint
+	case seam.StateCancelled:
+		return r.stopped("cancelled", w), ink.Faint
+	case seam.StateRejected:
+		return r.stopped("rejected", w), ink.Faint
+	}
+	return string(r.State), ink.Plain
+}
+
+// parted is words, then more after " · " where there's more.
+func parted(words, more string) string {
+	if more == "" {
+		return words
+	}
+	return words + " · " + more
+}
+
+// ended is how a run ended, at clock where it's today's.
+func ended(how, clock string) string {
+	if clock == "" {
+		return how
+	}
+	return how + " " + clock
+}
+
+// stopped is a run a person stopped, how, when and by whom.
+func (r Run) stopped(how string, w When) string {
+	at, by := r.EndedAt, seam.By("")
+	switch {
+	case how == "cancelled" && r.Cancel != nil:
+		at, by = r.Cancel.At, r.Cancel.Requested.By
+	case how == "rejected" && len(r.Answers) > 0:
+		last := r.Answers[len(r.Answers)-1]
+		at, by = last.At, last.Answered.By
+	}
+	words := ended(how, w.clock(at))
+	if by == "" {
+		return words
+	}
+	return words + " by " + flow.Who(by)
+}
+
+// progress is how far a run under way has come, as the engine last said,
+// empty where it hasn't.
+func (r Run) progress() string {
+	p := r.Progress
+	if p == nil || p.Total == 0 {
+		return ""
+	}
+	verb := "planned"
+	if p.Phase == seam.PhaseApply {
+		verb = "applied"
+	}
+	return fmt.Sprintf("%d of %d %s", p.Done, p.Total, verb)
+}
+
+// affected is how many units a run of several applied changes to, empty
+// for a plan, a run of one unit, and a run that changed none.
+func (r Run) affected() string {
+	if r.Finished == nil || r.Verb == config.VerbPlan || r.Count <= 1 {
+		return ""
+	}
+	n := 0
+	for _, res := range r.Finished.Results {
+		if res.Outcome == seam.OutcomeApplied {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return flow.Plural(n, "unit affected", "units affected")
+}
+
+// failed names the units that failed, empty where the run's close names
+// none.
+func (r Run) failed() string {
+	if r.Finished == nil {
+		return ""
+	}
+	var names []string
+	for _, res := range r.Finished.Results {
+		if res.Outcome == seam.OutcomeFailed {
+			names = append(names, r.name(res))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return strings.Join(names, ", ") + " failed"
+}
+
+// name is a result's unit as the run's views name it.
+func (r Run) name(res seam.Result) string {
+	for _, u := range r.Units {
+		if u.Path == res.Unit {
+			return ink.Verbatim(u.Name)
+		}
+	}
+	return ink.Verbatim(res.Unit.String())
+}
+
+// changes are the run's counts: what it applied, where it ended having
+// applied, and else what its latest plan would change.
+func (r Run) changes() seam.Totals {
+	if slices.Contains([]seam.State{seam.StateDone, seam.StateFailed, seam.StateCancelled}, r.State) {
+		if r.Finished != nil {
+			return r.Finished.Totals
+		}
+		return seam.Totals{}
+	}
+	if r.Summary == nil {
+		return seam.Totals{}
+	}
+	return r.Summary.Totals()
+}

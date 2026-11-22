@@ -1,0 +1,84 @@
+ terrace ─ ls                                                                                        ~/infra · 63 units
+
+   target                                         tier          applied
+   acme-prod/production                           production    40 units · ▲1 · ? k7f2
+   ├─ platform · eu-west-1                                      8 units
+   │  ├─ vpc                                      production    9w ago   b81c
+   │  ├─ kms                                      production    9w ago   b81c
+   │  ├─ logs                                     production    6w ago   q0d3
+   │  ├─ dns                                      production    9w ago   b81c
+   │  ├─ ecr                                      production    3w ago   h5n2              ? k7f2 +1
+   │  ├─ endpoints                                production    9w ago   b81c              ? k7f2 +2
+   │  ├─ cluster                                  production    2w ago   v7e4              ? k7f2 ~1
+   │  └─ nodes                                    production    2w ago   v7e4              ? k7f2 ~2
+   ├─ api · eu-west-1                                           8 units · ▲1
+   │  ├─ secrets                                  production    2w ago   v7e4
+   │  ├─ database                                 production    3d ago   n4p8     ▲ drift  ? k7f2 +1 ~2 ±1
+   │  ├─ cache                                    production    3d ago   n4p8              ? k7f2 ~1
+   │  ├─ queue                                    production    12d ago  x2w6              ? k7f2 +2
+   │  ├─ bucket                                   production    5w ago   m1r5
+   │  ├─ service                                  production    1h ago   f9t1              ? k7f2 ~2
+   │  ├─ alb                                      production    3d ago   n4p8              ? k7f2 ~1 -1
+   │  └─ dns                                      production    5w ago   m1r5              ? k7f2 +1 -1
+   ├─ web · eu-west-1                                           6 units
+   │  ├─ certs                                    production    7w ago   z8a2
+   │  ├─ waf                                      production    7w ago   z8a2
+   │  ├─ bucket                                   production    4d ago   c6y0              ? k7f2 ~1
+   │  ├─ cdn                                      production    4d ago   c6y0              ? k7f2 ~1
+   │  ├─ service                                  production    2h ago   u3k9              ? k7f2 ~1
+   │  └─ dns                                      production    5w ago   m1r5              ? k7f2 ~1
+   ├─ data · eu-west-1                                          8 units
+   │  ├─ bucket                                   production    2h ago   u3k9              ? k7f2 ~1 ←1
+   │  ├─ stream                                   production    never                      ? k7f2 +3
+   │  ├─ database                                 production    9d ago   j4s7
+   │  ├─ warehouse                                production    9d ago   j4s7              ? k7f2 ~1
+   │  ├─ etl                                      production    never                      ? k7f2 +2
+   │  ├─ catalog                                  production    9d ago   j4s7
+   │  ├─ backups                                  production    5w ago   m1r5
+   │  └─ alarms                                   production    9d ago   j4s7              ? k7f2 +4
+   ├─ auth · eu-west-1                                          5 units
+   │  ├─ secrets                                  production    6d ago   g2l8
+   │  ├─ pool                                     production    6d ago   g2l8              ? k7f2 ~1
+   │  ├─ dns                                      production    5w ago   m1r5
+   │  ├─ lambda                                   production    6d ago   g2l8              ? k7f2 ~1
+   │  └─ alarms                                   production    6d ago   g2l8
+   └─ ops · eu-west-1                                           5 units
+      ├─ budgets                                  production    8w ago   w9c1
+      ├─ sns                                      production    never                      ? k7f2 +1
+      ├─ iam                                      production    7d ago   e5b3              ? k7f2 ~2
+      ├─ alarms                                   production    7d ago   e5b3              ? k7f2 ~1
+      └─ dashboards                               production    7d ago   e5b3
+   acme-staging/staging                           staging       18 units · ⠋ m3q9
+   ├─ platform · eu-west-1                                      4 units
+   │  ├─ vpc                                      staging       2d ago
+   │  ├─ cluster                                  staging       2d ago
+   │  ├─ nodes                                    staging       2d ago
+   │  └─ ecr                                      staging       2d ago
+   ├─ api · eu-west-1                                           6 units · ⠋ m3q9
+   │  ├─ database                                 staging       ⠋ planning in m3q9
+   │  ├─ cache                                    staging       ⠋ planning in m3q9
+   │  ├─ queue                                    staging       ⠋ planning in m3q9
+   │  ├─ service                                  staging       ⠋ planning in m3q9
+   │  ├─ alb                                      staging       ⠋ planning in m3q9
+   │  └─ dns                                      staging       ⠋ planning in m3q9
+   ├─ web · eu-west-1                                           4 units
+   │  ├─ bucket                                   staging       2d ago
+   │  ├─ cdn                                      staging       2d ago
+   │  ├─ service                                  staging       2d ago
+   │  └─ dns                                      staging       2d ago
+   └─ data · eu-west-1                                          4 units
+      ├─ bucket                                   staging       2d ago
+      ├─ database                                 staging       2d ago
+      ├─ stream                                   staging       2d ago
+      └─ etl                                      staging       2d ago
+   acme-shared/shared                             shared        5 units
+   ├─ dns · eu-west-1                                           1 unit
+   │  └─ zones                                    shared        2d ago
+   ├─ ecr · eu-west-1                                           1 unit
+   │  └─ repos                                    shared        2d ago
+   ├─ iam · eu-west-1                                           1 unit
+   │  └─ sso                                      shared        2d ago
+   ├─ network · eu-west-1                                       1 unit
+   │  └─ transit                                  shared        2d ago            ◌ excluded
+   └─ logs · eu-west-1                                          1 unit
+      └─ archive                                  shared        2d ago

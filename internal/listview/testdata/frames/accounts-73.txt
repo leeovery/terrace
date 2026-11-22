@@ -1,0 +1,7 @@
+ terrace ─ accounts                                 ~/infra · 3 accounts
+
+ ✓ acme-prod      111122223333   signed in · 6h 49m left
+ ✓ acme-staging   444455556666   signed in · 6h 49m left
+ ✗ acme-shared    777788889999   signed out · expired 13:02
+   to sign in:
+     aws sso login --profile acme-shared
