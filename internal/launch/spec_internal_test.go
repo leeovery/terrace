@@ -183,8 +183,8 @@ func TestSpecOfMapsTheStart(t *testing.T) {
 // offer's. Its keys must act as the permission set the profile's own
 // Identity Center sign-in names, in its account: a profile with none, one
 // that assumes a role on top, or one that signs in through another's, has
-// no role whose keys the run takes. The keys act in the profile's region,
-// or failing that the apply profile's.
+// no role whose keys the run takes. The keys act in the apply profile's
+// region, as a normal apply does, or failing that the profile's own.
 func TestSpecOfSaysWhetherTheDeleteSignInIsSetUp(t *testing.T) {
 	unnamed := production()
 	delete(unnamed.Profiles, config.PhaseDeleteSignin)
@@ -203,12 +203,14 @@ func TestSpecOfSaysWhetherTheDeleteSignInIsSetUp(t *testing.T) {
 			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.RoleARN = "arn:aws:iam::111122223333:role/Delete" }), unlocking},
 		{"named, signing in through another profile's", start.Started{Policy: production()},
 			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.IdentityCenter.Profile = "acme-sso" }), unlocking},
-		{"named, naming no region, in the apply profile's", start.Started{Policy: production()},
+		{"named, beside an apply profile naming a region, in the apply profile's", start.Started{Policy: production()},
+			profilesOf("acme-prod-delete", "acme-prod-apply"), engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-1"}},
+		{"named, beside an apply profile naming none, in its own", start.Started{Policy: production()},
 			profilesOf("acme-prod-delete", "acme-prod-apply").as(func(p *cloud.Profile) {
-				if p.Name == "acme-prod-delete" {
+				if p.Name == "acme-prod-apply" {
 					p.Region = ""
 				}
-			}), engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-1"}},
+			}), setUp},
 		{"named, and not in the AWS config", start.Started{Policy: production()}, profilesOf("acme-prod"), engine.DeleteSignIn{}},
 		{"named by none", start.Started{Policy: unnamed}, profilesOf("acme-prod-delete"), engine.DeleteSignIn{}},
 		{"a plan's offer's", start.Started{Policy: config.Policy{Level: config.LevelAllow}, Offer: production()}, profilesOf("acme-prod-delete"), setUp},

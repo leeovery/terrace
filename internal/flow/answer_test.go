@@ -114,37 +114,63 @@ func TestABurstAnswersNothing(t *testing.T) {
 // decision 38: the keys typed before a question can be seen are thrown
 // away, read or not: the terminal's keys are fenced as the question is
 // first drawn, not on each redraw, and again as it's drawn from nothing
-// once the process is continued after Ctrl-Z.
+// once the process is continued after Ctrl-Z, and a key typed before then
+// answers nothing. So for the sign-in, whose r rejects.
 func TestTheKeysAreFencedAsTheQuestionIsDrawn(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		at := seamtest.K7F2Asking
-		fw := newFollowing(at)
-		var flushes atomic.Int32
-		stops := make(chan os.Signal)
-		fw.f.Keyboard.Fence = func() error { flushes.Add(1); return nil }
-		fw.f.Keyboard.Stops = stops
-		fw.f.Keyboard.Suspend = func() error { return nil }
-		fw.f.Answer = (&answers{}).land
-		fw.replay(seamtest.K7F2().Until(at))
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		ended := fw.run(ctx)
-		synctest.Wait()
-		time.Sleep(5 * flow.SpinnerFrame)
-		synctest.Wait()
-		if n := flushes.Load(); n != 1 {
-			t.Errorf("drawn and redrawn, the question fenced the keys %d times, want once", n)
-		}
-		stops <- syscall.SIGTSTP
-		synctest.Wait()
-		if n := flushes.Load(); n != 2 {
-			t.Errorf("continued after Ctrl-Z, the keys were fenced %d times in all, want twice", n)
-		}
-		cancel()
-		if _, err := ended(); err != nil {
-			t.Fatal(err)
-		}
-	})
+	tests := []struct {
+		name   string
+		at     time.Time
+		signIn bool
+	}{
+		{"the question", seamtest.K7F2Asking, false},
+		{"the sign-in", signInAt, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fw := newFollowing(tt.at)
+				var now atomic.Pointer[time.Time]
+				now.Store(&tt.at)
+				fw.f.Now = func() time.Time { return *now.Load() }
+				var flushes atomic.Int32
+				stops := make(chan os.Signal)
+				fw.f.Keyboard.Fence = func() error { flushes.Add(1); return nil }
+				fw.f.Keyboard.Stops = stops
+				fw.f.Keyboard.Suspend = func() error { return nil }
+				got := &answers{reply: recorded(tt.at.Add(2 * time.Minute))}
+				fw.f.Answer = got.land
+				if tt.signIn {
+					fw.f.SignIn = newSignIns().signIn
+				}
+				fw.replay(seamtest.K7F2().Until(tt.at))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ended := fw.run(ctx)
+				synctest.Wait()
+				time.Sleep(5 * flow.SpinnerFrame)
+				synctest.Wait()
+				if n := flushes.Load(); n != 1 {
+					t.Errorf("drawn and redrawn, %s fenced the keys %d times, want once", tt.name, n)
+				}
+
+				continued := tt.at.Add(time.Minute)
+				now.Store(&continued)
+				stops <- syscall.SIGTSTP
+				synctest.Wait()
+				if n := flushes.Load(); n != 2 {
+					t.Errorf("continued after Ctrl-Z, the keys were fenced %d times in all, want twice", n)
+				}
+				fw.press(typed('r', tt.at, 30*time.Second))
+				if n := len(got.all()); n != 0 {
+					t.Errorf("an r typed before the process was continued landed %d answers, want none", n)
+				}
+				cancel()
+				if _, err := ended(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
 }
 
 // Once an answer lands here, the question takes no other key, and what

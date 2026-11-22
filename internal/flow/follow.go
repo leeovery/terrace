@@ -162,8 +162,8 @@ func (f *Follower) Run(ctx context.Context, events <-chan Event) (end Ending, er
 			}
 			// A window closed while the process was stopped can still read
 			// as a terminal, and fail the write instead: a hangup too. The
-			// question is drawn from nothing, as if first.
-			f.asked = 0
+			// question, or the sign-in, is drawn from nothing, as if first.
+			f.asked, f.signInAsked = 0, 0
 			if err := f.draw(nil); err != nil {
 				return f.hungUp()
 			}

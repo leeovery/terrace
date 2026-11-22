@@ -20,6 +20,7 @@ import (
 	"github.com/leeovery/terrace/internal/handoff"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terminal"
 )
 
 // The delete sign-in the tests' cloud starts: its profile, its link and
@@ -208,13 +209,48 @@ func TestNoAgentFacingOutputHoldsTheSignInsLinkOrCode(t *testing.T) {
 	holdsNoSecret(t, filepath.Dir(filepath.Dir(run.Dir())))
 }
 
+// 4.4.10, 5.2.4: r at the sign-in in the person's view rejects the run:
+// the reject lands on the run's record, from the terminal, against the
+// question whose click the sign-in follows.
+func TestRAtTheSignInInTheViewRejectsTheRun(t *testing.T) {
+	w := newWorld(t)
+	run, _ := w.askingForSignIn()
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaPrompt); err != nil {
+		t.Fatal(err)
+	}
+	signsIn(w, make(chan struct{}))
+	scr := &screen{cols: 108, rows: 40}
+	drawn, detach := inTerminalOn(t, w, scr, "watch", "k7f2")
+	waitUntil(t, func() bool { return strings.Contains(drawn(), signInCode) })
+
+	scr.keys.c <- terminal.Key{Kind: terminal.KeyRune, Rune: 'r', At: w.clock.Now().Add(time.Second)}
+	var st record.RunState
+	waitUntil(t, func() bool {
+		var err error
+		st, err = run.State(t.Context())
+		return err == nil && st.State != seam.StateSigningIn
+	})
+
+	a := st.AnswerTo(q1)
+	if st.State != seam.StateRejected || a == nil || a.Answered.Answer != seam.AnswerRejected || a.Answered.Via != seam.ViaTerminal {
+		t.Errorf("r at the sign-in left the run %s, r1q1's last answer %+v; want rejected, from the terminal", st.State, a)
+	}
+	detach()
+}
+
 // inTerminal runs terrace's args in the person's own terminal in w, beside
 // the test, and is what it has drawn so far, and a detach that ends it as
 // a hangup does, and is its exit status.
 func inTerminal(t *testing.T, w *world, args ...string) (drawn func() string, detach func() int) {
 	t.Helper()
+	return inTerminalOn(t, w, &screen{cols: 108, rows: 40}, args...)
+}
+
+// inTerminalOn is inTerminal, the person's terminal scr.
+func inTerminalOn(t *testing.T, w *world, scr *screen, args ...string) (drawn func() string, detach func() int) {
+	t.Helper()
 	d := w.deps()
-	d.Screen, d.Terminals = &screen{cols: 108, rows: 40}, cli.Terminals{Stdin: true, Stdout: true}
+	d.Screen, d.Terminals = scr, cli.Terminals{Stdin: true, Stdout: true}
 	d.Getenv = func(name string) string { return map[string]string{"TERM": "xterm-256color", "NO_COLOR": "1"}[name] }
 	out := &drawnOut{shown: make(chan struct{})}
 	ctx, hangUp := context.WithCancel(t.Context())

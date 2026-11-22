@@ -582,7 +582,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.4.7 Before applying, terrace checks the apply profile's login again. If it has expired, the run doesn't apply: it says to log in, gives the command, and holds the click until the plan expires. [Claude's proposal]
 
-4.4.8 Two answers can't both land: the first wins, and a later one is told what happened (`already approved 14:10`). [Claude's derivation]
+4.4.8 Two answers can't both land: the first wins, and a later one is told what happened (`already approved 14:10`). The one exception is `r` at the delete sign-in, which rejects after the click (4.4.10). [Claude's derivation]
 
 4.4.9 When 4.4.7 holds the click, the run reads `waiting` with the click recorded and the login command among its facts, and it goes on holding its units. Once the login is fixed it goes on to apply. At the plan's expiry it closes as `expired`. [Claude's derivation, from 4.4.7 and 4.4.4]
 
@@ -758,7 +758,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.2.3 An approval given elsewhere (Claude Code's prompt, `terrace approve`, another `watch`) answers the question the same way in every view. [design/terminal-ui.md, "Questions"]
 
-5.2.4 Only a person rejects, with `r` at a question in a terminal. The agent has no reject; it can cancel. [Claude's derivation]
+5.2.4 Only a person rejects, with `r` at a question in a terminal, or at the delete sign-in, after the click (4.4.10). The agent has no reject; it can cancel. [Claude's derivation]
 
 ### 5.3 Claude Code's prompt
 
@@ -812,7 +812,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment, which signing out doesn't revoke (5.5.9, 5.5.10); and the agent writing terrace's records, so that a record can't be trusted to say who approved what (5.5.8 already keeps the sign-in's link and code out of them). If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
 
-5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits, and a third that follows from the second: a run record the agent forges can have a person's view send a genuine sign-in's keys to a listener of the agent's own. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
+5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits, and a third that follows from the second: a run's folder the agent writes, its record or its socket, can send a genuine sign-in's keys to a listener of its own. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
 
 ### 5.6 The hook
 

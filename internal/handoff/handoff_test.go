@@ -319,6 +319,34 @@ func TestStoppingCallsOffATakeUnderWay(t *testing.T) {
 	}
 }
 
+// 4.8.3: as the run stops listening, a peer that has sent nothing yet is
+// hung up on at once, not once its while to send is up, so the run closes
+// at once.
+func TestStoppingHangsUpOnAPeerStillSending(t *testing.T) {
+	folder := handoff.Folder(t.TempDir())
+	l, err := handoff.Listen(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Within(time.Minute, time.Minute)
+	ctx, stop := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- l.Serve(ctx, (&taker{}).take) }()
+	connected(t, folder)
+	time.Sleep(100 * time.Millisecond) // for Serve to take the peer up
+
+	stop()
+
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Errorf("Serve() = %v, want nil once stopped", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve() still answering a peer that sends nothing, 5s after its stop")
+	}
+}
+
 // Send cut short by its own context is that context's error, not the
 // run's hanging up.
 func TestASendCutShortIsItsContextsError(t *testing.T) {

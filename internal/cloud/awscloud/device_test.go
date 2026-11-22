@@ -190,23 +190,33 @@ func TestADeviceSignInSlowsDownWhenAsked(t *testing.T) {
 }
 
 // The wait stops asking once its context ends, as the view that started
-// it closes.
+// it closes: its view closes as AWS answers its third ask, still pending,
+// and it asks no more.
 func TestADeviceSignInStopsAskingAsItsViewCloses(t *testing.T) {
 	f := newFakeAWS(t)
 	f.device.pending = slices.Repeat([]string{"AuthorizationPendingException"}, 1000)
-	d := startSignIn(t, f, newHome(t), "acme-prod-delete")
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(20*time.Millisecond, cancel)
+	asks := 0
+	f.device.onToken = func() {
+		if asks++; asks == 3 {
+			cancel()
+		}
+	}
+	d := startSignIn(t, f, newHome(t), "acme-prod-delete")
 
 	_, err := d.Wait(ctx)
 
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Wait() error = %v, want the context's", err)
 	}
-	asked := len(f.deviceCalls())
-	time.Sleep(20 * time.Millisecond)
-	if again := len(f.deviceCalls()); again != asked {
-		t.Errorf("the sign-in asked %d more times after its view closed", again-asked)
+	asked := 0
+	for _, c := range f.deviceCalls() {
+		if c.name == "sso-oidc:CreateToken" {
+			asked++
+		}
+	}
+	if asked != 3 {
+		t.Errorf("the sign-in asked for its token %d times, want 3: none once its view closed", asked)
 	}
 }
 

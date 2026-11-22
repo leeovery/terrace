@@ -149,8 +149,8 @@ type DeleteSignIn struct {
 	Account       account.ID
 	PermissionSet string
 	// Region is where the keys act, for an environment that names no
-	// region of its own: the profile's, or failing that the apply
-	// profile's.
+	// region of its own: the apply profile's, as a normal apply's, or
+	// failing that the profile's.
 	Region cloud.Region
 }
 

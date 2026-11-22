@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -395,6 +396,9 @@ func TestTheFirstKeysTakenAreTheOnesTheRunAppliesWith(t *testing.T) {
 		if close.End != seam.StateDone || len(applied) != 1 || applied[0].Keyed == nil || applied[0].Keyed.Keys != first {
 			t.Errorf("the close = %s after %v, want done, applied with the first keys", close.End, applied)
 		}
+		if n := w.cloud.IdentityCalls(cloud.KeyCredentials(second)); n != 0 {
+			t.Errorf("the cloud was asked of the second keys %d times, want never", n)
+		}
 	})
 }
 
@@ -429,6 +433,108 @@ func TestARecordThatFailsAsTheSignInLandsRefusesTheKeys(t *testing.T) {
 			t.Errorf("the run is %s, want closed done once signed in", st.State)
 		}
 	})
+}
+
+// 5.5.2: keys refused as unrecorded are never held: a sign-in the record
+// lands after them applies nothing.
+func TestKeysWhoseSignInWentUnrecordedApplyNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, done := signingIn(t)
+		events := filepath.Join(w.run.Dir(), "events.jsonl")
+		if err := os.Chmod(events, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		err := w.give(w.deleteKeys(time.Hour, cloud.Identity{}))
+		if err := os.Chmod(events, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if refused, ok := errors.AsType[*handoff.RefusedError](err); !ok || refused.Why != handoff.RefusedUnrecorded {
+			t.Fatalf("give() error = %v, want refused as unrecorded", err)
+		}
+
+		if _, err := w.run.SignIn(t.Context(), string(deleteSignIn.Profile)); err != nil {
+			t.Fatal(err)
+		}
+		close := w.finishGiving(done, engine.ErrNoSignInKeys)
+
+		if close.End != seam.StateFailed || len(w.tg.Applied()) != 0 {
+			t.Errorf("the close = %s after %d applies, want failed, nothing applied", close.End, len(w.tg.Applied()))
+		}
+	})
+}
+
+// hangingKeys answers as the world's cloud does for profiles, but for keys
+// says it was asked, then hangs until its context ends: AWS hanging as the
+// run checks the sign-in's keys.
+type hangingKeys struct {
+	*world
+	asked chan struct{}
+}
+
+func (h hangingKeys) Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error) {
+	if _, ok := c.Keys(); !ok {
+		return h.cloud.Identity(ctx, c)
+	}
+	h.asked <- struct{}{}
+	<-ctx.Done()
+	return cloud.Identity{}, ctx.Err()
+}
+
+// 4.8.3, 4.4.10: a cancel or a reject that lands as the sign-in's keys
+// are checked closes the run at once, as it ends: the check is called
+// off, its peer hung up on, nothing recorded of the sign-in, nothing
+// applied.
+func TestAnEndAsTheKeysAreCheckedClosesTheRunAtOnce(t *testing.T) {
+	tests := []struct {
+		name string
+		end  func(*world) error
+		want seam.State
+	}{
+		{"a cancel", func(w *world) error {
+			_, err := w.run.Cancel(w.t.Context(), seam.ByYou, seam.ViaTerminal)
+			return err
+		}, seam.StateCancelled},
+		{"a reject", func(w *world) error {
+			_, err := w.run.Reject(w.t.Context(), w.state().Question, seam.ByYou, seam.ViaTerminal)
+			return err
+		}, seam.StateRejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, signInSetUp)
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{replace("aws_db_instance.main")})}, Results: succeeded(database)})
+				asked := make(chan struct{}, 1)
+				w.engine.Logins = hangingKeys{world: w, asked: asked}
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+				settle(time.Second)
+				s := sent{keys: w.deleteKeys(time.Hour, cloud.Identity{}), answer: make(chan error, 1)}
+				w.door.sends <- s
+				<-asked
+
+				if err := tt.end(w); err != nil {
+					t.Fatal(err)
+				}
+				closed := make(chan error, 1)
+				select {
+				case err := <-done:
+					closed <- err
+				case <-time.After(time.Second):
+					t.Fatalf("the run still open a second after %s landed, want it closed at once", tt.name)
+				}
+				close := w.finish(closed)
+
+				if close.End != tt.want || len(w.tg.Applied()) != 0 || len(events[seam.SignedIn](w)) != 0 {
+					t.Errorf("the close = %s after %d applies, %d sign-ins; want %s, none of either", close.End, len(w.tg.Applied()), len(events[seam.SignedIn](w)), tt.want)
+				}
+				if err := <-s.answer; !errors.Is(err, context.Canceled) {
+					t.Errorf("the take = %v, want called off", err)
+				}
+			})
+		})
+	}
 }
 
 // 5.5.8: end to end over the run's own socket, with the real listener:
@@ -477,6 +583,55 @@ func within(t *testing.T, ok func() bool) {
 			t.Fatal("waited ten seconds, and it never came")
 		}
 	}
+}
+
+// 4.8.3: a cancel at the sign-in closes the run at once over the real
+// listener too, while a peer of the user's own is connected that has sent
+// nothing yet.
+func TestACancelBehindAPeerStillSendingClosesTheRunAtOnce(t *testing.T) {
+	w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, signInSetUp)
+	w.engine.Listen = nil
+	w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{replace("aws_db_instance.main")})}, Results: succeeded(database)})
+	done := w.start()
+	within(t, func() bool { return w.state().AwaitsApproval() })
+	w.approve()
+	sending(t, handoff.Folder(w.run.Dir()))
+	time.Sleep(100 * time.Millisecond) // for the run to take the peer up
+
+	began := time.Now()
+	if _, err := w.run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
+		t.Fatal(err)
+	}
+	close := w.finish(done)
+
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the run closed %v after its cancel, want at once", took.Round(time.Millisecond))
+	}
+	if close.End != seam.StateCancelled {
+		t.Errorf("the close = %s, want cancelled", close.End)
+	}
+}
+
+// sending is a peer of the test's own user connected to the run's socket
+// once it's in folder, which sends nothing until the test ends.
+func sending(t *testing.T, folder string) {
+	t.Helper()
+	var socket []os.DirEntry
+	within(t, func() bool {
+		socket, _ = os.ReadDir(folder)
+		return len(socket) == 1
+	})
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(folder)
+	peer, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket[0].Name())
+	t.Chdir(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
 }
 
 // revealed are k's parts.

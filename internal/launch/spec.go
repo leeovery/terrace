@@ -37,10 +37,11 @@ func specOf(ctx context.Context, profiles Profiles, s start.Started) (engine.Spe
 // whose own Identity Center sign-in names the account and permission set
 // its keys must act as. A profile that assumes a role on top, or signs in
 // through another's, names neither, as the view's sign-in refuses it: no
-// keys unlock its run. The keys act in the profile's region, or failing
-// that the apply profile's. An apply or destroy's policy names it; a
-// plan's, which reaches its plan profile alone, never does, and its
-// offer's does.
+// keys unlock its run. The keys act in the region the apply profile names,
+// as a normal apply does, so a saved plan's deletes go where its apply
+// would have; failing that, in the delete sign-in profile's. An apply or
+// destroy's policy names it; a plan's, which reaches its plan profile
+// alone, never does, and its offer's does.
 func deleteSignIn(ctx context.Context, profiles Profiles, s start.Started) (engine.DeleteSignIn, error) {
 	name := phaseProfile(s, config.PhaseDeleteSignin)
 	if name == "" {
@@ -53,14 +54,15 @@ func deleteSignIn(ctx context.Context, profiles Profiles, s start.Started) (engi
 	if !ok {
 		return engine.DeleteSignIn{}, nil
 	}
-	d := engine.DeleteSignIn{Profile: name, Region: p.Region}
+	region, err := applyRegion(ctx, profiles, s)
+	if err != nil {
+		return engine.DeleteSignIn{}, err
+	}
+	d := engine.DeleteSignIn{Profile: name, Region: cmp.Or(region, p.Region)}
 	if ic := p.IdentityCenter; ic != nil && ic.Profile == name && p.RoleARN == "" {
 		d.Account, d.PermissionSet = ic.AccountID, ic.RoleName
 	}
-	if d.Region == "" {
-		d.Region, err = applyRegion(ctx, profiles, s)
-	}
-	return d, err
+	return d, nil
 }
 
 // applyRegion is the region of the profile s applies with, empty where it

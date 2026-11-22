@@ -16,10 +16,12 @@ const (
 )
 
 // fakeDevice is the fake's device sign-in: the error codes its token is
-// refused with, in turn, before it's handed out, and every call made of it.
+// refused with, in turn, before it's handed out, and every call made of it;
+// onToken, where it's set, runs as each ask for its token comes in.
 type fakeDevice struct {
 	pending []string
 	calls   []deviceCall
+	onToken func()
 }
 
 // deviceCall is a call made of a device sign-in: its name, the JSON it
@@ -82,6 +84,9 @@ func (f *fakeAWS) deviceCall(w http.ResponseWriter, r *http.Request, name string
 func (f *fakeAWS) deviceToken(w http.ResponseWriter, body map[string]any) {
 	f.called(deviceCall{name: "sso-oidc:CreateToken", body: body})
 	f.mu.Lock()
+	if f.device.onToken != nil {
+		f.device.onToken()
+	}
 	var refusal string
 	if len(f.device.pending) > 0 {
 		refusal, f.device.pending = f.device.pending[0], f.device.pending[1:]

@@ -154,9 +154,10 @@ func Listen(dir string) (*Listener, error) {
 // seconds, or is hung up on, which take checks and takes, or refuses with
 // its error, a *RefusedError saying why; any other error refuses them as
 // unchecked. take has its own while to do it in, and the peer is told
-// which. As ctx ends, a take under way is called off, and its peer hung up
-// on, unless it took the keys first: its peer is told so. Serve returns
-// only once no peer is being answered, so whatever take did is done.
+// which. As ctx ends, a peer still sending is hung up on, and a take
+// under way is called off, its peer hung up on, unless it took the keys
+// first: its peer is told so. Serve returns only once no peer is being
+// answered, so whatever take did is done.
 func (l *Listener) Serve(ctx context.Context, take func(context.Context, cloud.Keys) error) error {
 	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
 	defer stop()
@@ -182,6 +183,8 @@ func (l *Listener) answer(ctx context.Context, conn *net.UnixConn, take func(con
 	if conn.SetReadDeadline(now.Add(l.readWithin)) != nil || conn.SetWriteDeadline(now.Add(answerWithin)) != nil {
 		return
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
+	defer stop()
 	keys, err := read(conn)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return
