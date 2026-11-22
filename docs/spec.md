@@ -474,7 +474,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.5.8 `cancel` exits 0 when it cancelled the run. Reading a record a later terrace wrote, in `wait`, `cancel`, `show` or `note`, exits 1, and so does `not_waiting`: 3.5.4's exit 3 is for refusals before a run starts. [decision 60; Claude's call]
 
-3.5.9 Until terrace can ask in a terminal (M2) and the agent's `approve` is built (M3), `approve` refuses with exit 3 and says it isn't built yet. [decision 60; Claude's call]
+3.5.9 `approve` in a terminal exits as its view ends: 0 once the question it asked is approved and the run needs nothing more of the person, the delete sign-in done where it was needed, or once the person detaches or leaves a plan's offer standing; as the run ended where it closes while asked, 5 for a rejection; and 1 where the run isn't waiting for the click or holding a plan's offer (`not_waiting`, 3.5.8). Until the agent's `approve` is built (M3), `approve` with no terminal refuses with exit 3 and says it isn't built yet. [decision 60; Claude's call]
 
 3.5.10 The lists' refusals before they read (a tool below its minimum, config, no units, profiles, signed out) exit 3, as a start's do; a read's own failure exits 1. `no_repo` exits 3. It amends 3.5.4. [decision 61; Claude's call]
 

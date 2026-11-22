@@ -114,8 +114,8 @@ func TestTheBackgroundIsReadToDA1AndEveryByteKept(t *testing.T) {
 		t.Errorf("askBackground() = %v, %t; want %v", bg, ok, want)
 	}
 	var d Decoder
-	if got, want := d.Feed(read), []Key{{Rune: 'a'}, {Rune: 'b'}, {Rune: 'd'}}; !slices.Equal(got, want) || !d.Answered() {
-		t.Errorf("what was read decodes to %v, DA1 answered %t; want %v, and answered", got, d.Answered(), want)
+	if got, want := d.Feed(read), []Key{{Rune: 'a', Burst: true}, {Rune: 'b', Burst: true}, {Rune: 'd', Burst: true}}; !slices.Equal(got, want) || d.Answers() != 1 {
+		t.Errorf("what was read decodes to %v, DA1 answered %d times; want %v, a burst, and answered once", got, d.Answers(), want)
 	}
 }
 
@@ -138,7 +138,8 @@ func TestATerminalThatAnswersNothingIsWaitedOnNoLonger(t *testing.T) {
 // The reader takes keys as they're typed: what came in while the
 // background was asked first, a late answer split across reads dropped
 // whole, and a lone Esc a key once nothing follows it. Each key is stamped
-// with when it was read.
+// with when it was read; one read with an answer, or with what one ran
+// into or out of, is a burst.
 func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 	t.Parallel()
 	tty, other := pty(t)
@@ -146,7 +147,8 @@ func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := &Keys{in: tty, c: make(chan Key), restore: restore, set: true, read: []byte("a\x1b]11;rgb:"), answered: make(chan struct{})}
+	k := newKeys(tty, nil, AskBackground, restore)
+	k.asked, k.read = 1, []byte("a\x1b]11;rgb:")
 	k.start()
 	defer func() { _ = k.Close() }() // the test's own pty
 	began := time.Now()
@@ -164,7 +166,7 @@ func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 			return Key{}
 		}
 	}
-	if got := next(); got != (Key{Rune: 'a'}) {
+	if got := next(); got != (Key{Rune: 'a', Burst: true}) {
 		t.Errorf("first came %v, want a, typed while the background was asked", got)
 	}
 	for _, write := range []string{"2e2e/3434/4040\x07\x1b[?62;2", "2cd"} {
@@ -173,12 +175,10 @@ func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := next(); got != (Key{Rune: 'd'}) {
-		t.Errorf("after the answers, split, came %v, want d alone", got)
+	if got := next(); got != (Key{Rune: 'd', Burst: true}) {
+		t.Errorf("after the answers, split, came %v, want d in a burst", got)
 	}
-	select {
-	case <-k.answered:
-	default:
+	if !k.allAnswered() {
 		t.Error("the answer to DA1 read, it's not marked answered")
 	}
 	if _, err := other.WriteString("\x1b"); err != nil {
@@ -211,7 +211,8 @@ func TestClosingKeysWaitsForTheAnswerToDA1(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			k := &Keys{in: tty, c: make(chan Key), restore: restore, set: true, answered: make(chan struct{})}
+			k := newKeys(tty, nil, AskBackground, restore)
+			k.asked = 1
 			k.start()
 			if tt.answer {
 				time.AfterFunc(20*time.Millisecond, func() { _, _ = other.WriteString("\x1b[?62;22c") }) // the terminal answering

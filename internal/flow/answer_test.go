@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -110,17 +111,17 @@ func TestABurstAnswersNothing(t *testing.T) {
 	}
 }
 
-// decision 38: the keys typed before a question is drawn are thrown away,
-// read or not: the terminal's keys are flushed as the question is first
-// drawn, not on each redraw, and again as it's drawn from nothing once the
-// process is continued after Ctrl-Z.
-func TestTheKeysAreFlushedAsTheQuestionIsDrawn(t *testing.T) {
+// decision 38: the keys typed before a question can be seen are thrown
+// away, read or not: the terminal's keys are fenced as the question is
+// first drawn, not on each redraw, and again as it's drawn from nothing
+// once the process is continued after Ctrl-Z.
+func TestTheKeysAreFencedAsTheQuestionIsDrawn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := seamtest.K7F2Asking
 		fw := newFollowing(at)
 		var flushes atomic.Int32
 		stops := make(chan os.Signal)
-		fw.f.Keyboard.Flush = func() error { flushes.Add(1); return nil }
+		fw.f.Keyboard.Fence = func() error { flushes.Add(1); return nil }
 		fw.f.Keyboard.Stops = stops
 		fw.f.Keyboard.Suspend = func() error { return nil }
 		fw.f.Answer = (&answers{}).land
@@ -132,12 +133,12 @@ func TestTheKeysAreFlushedAsTheQuestionIsDrawn(t *testing.T) {
 		time.Sleep(5 * flow.SpinnerFrame)
 		synctest.Wait()
 		if n := flushes.Load(); n != 1 {
-			t.Errorf("drawn and redrawn, the question flushed the keys %d times, want once", n)
+			t.Errorf("drawn and redrawn, the question fenced the keys %d times, want once", n)
 		}
 		stops <- syscall.SIGTSTP
 		synctest.Wait()
 		if n := flushes.Load(); n != 2 {
-			t.Errorf("continued after Ctrl-Z, the keys were flushed %d times in all, want twice", n)
+			t.Errorf("continued after Ctrl-Z, the keys were fenced %d times in all, want twice", n)
 		}
 		cancel()
 		if _, err := ended(); err != nil {
@@ -252,6 +253,53 @@ func TestANoteAttachedBeforeTheSummaryPrintsInIt(t *testing.T) {
 		if note < 0 || note < units || strings.Count(text, "the agent's note") != 1 {
 			t.Errorf("from round %d, the note attached at 14:00 is at %d, the summary's units end at %d:\n%s\nwant it once, after the units", opt.From, note, units, text)
 		}
+	}
+}
+
+// 7.2.1: a note held for a summary that never comes still prints, once:
+// where the plan ends with none, as the run closes or the apply starts;
+// and a run that applies with no approval has no summary to hold its
+// notes for, so they print where they land.
+func TestANoteHeldForASummaryThatNeverComesStillPrints(t *testing.T) {
+	t.Parallel()
+	const said = "the agent's word"
+	note := func(at time.Time) seam.Entry { return seam.Entry{Time: at, Event: seam.NoteAttached{Text: said}} }
+	planning := seamtest.K7F2Planning
+	p2g7 := seamtest.P2G7().Entries
+	begun := p2g7[0].Time
+	waits := []seam.UnitWait{{Unit: p2g7[0].Event.(seam.RunStarted).Units[6].Path, Reason: seam.WaitReasonMockOutputs}}
+	tests := []struct {
+		name    string
+		entries []seam.Entry
+		before  string
+	}{
+		{"a plan failing before its summary", slices.Concat(seamtest.K7F2().Until(planning), []seam.Entry{
+			note(planning), {Time: planning.Add(time.Second), Event: seam.RunFinished{End: seam.StateFailed, Round: 1, Rounds: 1}},
+		}), "k7f2 failed"},
+		{"an apply with no approval", slices.Concat(p2g7[:2], []seam.Entry{note(begun.Add(time.Second))}), ""},
+		{"a round planned with no summary, then applied", slices.Concat(p2g7[:2], []seam.Entry{
+			{Time: begun.Add(time.Minute), Event: seam.RoundFinished{Round: 1, Waiting: waits}},
+			note(begun.Add(61 * time.Second)),
+			{Time: begun.Add(62 * time.Second), Event: seam.ApplyStarted{Round: 2}},
+		}), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			lines := flow.NewLines(&out, ink.None)
+			view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
+			for _, e := range tt.entries {
+				if err := lines.Draw(view.Settle(e, flow.MostWidth), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			text := out.String()
+			at := strings.Index(text, said)
+			if strings.Count(text, said) != 1 || tt.before != "" && at > strings.Index(text, tt.before) {
+				t.Errorf("the note prints at %d in\n%s\nwant it once, before %q", at, text, tt.before)
+			}
+		})
 	}
 }
 

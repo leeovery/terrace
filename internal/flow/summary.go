@@ -31,13 +31,9 @@ func (v *View) summarise(s *sheet, sum seam.Summary, now time.Time) {
 		s.gap(1)
 		v.unitRows(s, sum)
 	}
-	if v.holdsNotes() {
-		return
+	if !v.holdsNotes() {
+		v.releaseNotes(s)
 	}
-	for _, n := range v.notes {
-		v.noteRows(s, n.text, n.at)
-	}
-	v.notes = nil
 }
 
 // summaryHead is the run's header, or a later round's title in its place
@@ -355,8 +351,27 @@ func (v *View) note(s *sheet, text string, at time.Time) {
 }
 
 // holdsNotes reports whether a note attached now waits for the summary:
-// none has printed yet, or the view hasn't come to the one it opens at.
-func (v *View) holdsNotes() bool { return v.summary == nil || v.opt.From > 0 && !v.opened }
+// the run plans with none printed yet, or the view hasn't come to the one
+// it opens at. A run that applies with no approval has no summary, and
+// its notes print where they land.
+func (v *View) holdsNotes() bool {
+	return v.summary == nil && v.phase.kind == seam.PhasePlan || v.opt.From > 0 && !v.opened
+}
+
+// releaseNotes prints the notes held: in the summary they waited for, or
+// where the plan ends, as the apply starts or the run closes, with no
+// summary to print them in.
+// approve's view, before the summary it opens at, prints none: it holds
+// them for that one.
+func (v *View) releaseNotes(s *sheet) {
+	if v.opt.From > 0 && !v.opened {
+		return
+	}
+	for _, n := range v.notes {
+		v.noteRows(s, n.text, n.at)
+	}
+	v.notes = nil
+}
 
 // heldNote is a note held for the summary, and when it was attached.
 type heldNote struct {

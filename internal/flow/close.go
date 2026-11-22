@@ -144,8 +144,8 @@ func (v *View) answeredAt(at time.Time) (time.Time, seam.By) {
 }
 
 // offerTaken reports whether the run is a plan whose offer was taken,
-// which applied as an apply does.
-func (v *View) offerTaken() bool { return v.run.Verb == config.VerbPlan && v.applied }
+// which applies as an apply does.
+func (v *View) offerTaken() bool { return v.run.Verb == config.VerbPlan && v.taken }
 
 // resultRows are a close's rows from the run's results: what applied,
 // what failed, what didn't run and wasn't reached, and what's unchanged.
@@ -405,7 +405,7 @@ func (v *View) Detach(at time.Time, width int) []ink.Row {
 	switch {
 	case v.phase.kind == seam.PhasePlan:
 		what = "plan"
-	case v.offer():
+	case v.offerTaken():
 		what = string(config.VerbApply)
 	}
 	writeSteps(s, []step{{"follow the " + what, seam.StepCommand(seam.StepKindWatch, v.run, "")}})

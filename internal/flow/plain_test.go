@@ -9,6 +9,7 @@ import (
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/seam/seamtest"
 )
 
@@ -20,19 +21,20 @@ import (
 func TestPlainOutputOfEachFramesRun(t *testing.T) {
 	t.Parallel()
 	tests := map[string]seamtest.Run{
-		"k7f2":              seamtest.K7F2(),
-		"k7f2-failure":      seamtest.K7F2Failure(),
-		"k7f2-waiting":      {Entries: seamtest.K7F2().Until(seamtest.K7F2Asking)},
-		"k7f2-rejected":     seamtest.K7F2Rejected(),
-		"k7f2-cancelled":    seamtest.K7F2Cancelled(),
-		"k7f2-offer":        seamtest.K7F2Offer(),
-		"k7f2-withdrawn":    seamtest.K7F2Withdrawn(),
-		"p2g7":              seamtest.P2G7(),
-		"h3w8":              seamtest.H3W8(),
-		"u3k9":              seamtest.U3K9(),
-		"r6d9":              seamtest.R6D9(),
-		"r6d9-signin-unset": seamtest.R6D9().SignInMissing(),
-		"b6m3":              seamtest.B6M3(),
+		"k7f2":                    seamtest.K7F2(),
+		"k7f2-failure":            seamtest.K7F2Failure(),
+		"k7f2-waiting":            {Entries: seamtest.K7F2().Until(seamtest.K7F2Asking)},
+		"k7f2-rejected":           seamtest.K7F2Rejected(),
+		"k7f2-cancelled":          seamtest.K7F2Cancelled(),
+		"k7f2-offer":              seamtest.K7F2Offer(),
+		"k7f2-withdrawn":          seamtest.K7F2Withdrawn(),
+		"p2g7":                    seamtest.P2G7(),
+		"h3w8":                    seamtest.H3W8(),
+		"u3k9":                    seamtest.U3K9(),
+		"r6d9":                    seamtest.R6D9(),
+		"r6d9-signin-unset":       seamtest.R6D9().SignInMissing(),
+		"k7f2-offer-signin-unset": seamtest.K7F2Offer().Needing(seam.NeedClickAndSignin).SignInMissing(),
+		"b6m3":                    seamtest.B6M3(),
 	}
 	for name, run := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -319,11 +319,12 @@ func namedAlike(e *terragrunt.NamedAlikeError) string {
 	return fmt.Sprintf("the root's own unit and %s have one name in Terragrunt's report, so none of its rows can say which of the two it's about", e.Unit)
 }
 
-// signInMissing words an approval of a run whose delete sign-in isn't set
-// up (5.1.6): nothing can approve it, and where to see how to set it up.
+// signInMissing words an approval of a run whose delete sign-in wasn't set
+// up when it started (5.1.6): nothing can approve it, and where to see how
+// to set it up before planning again.
 func signInMissing(e *record.SignInMissingError) string {
-	return "run " + string(e.Run.Code) + " can't be approved: it needs the delete sign-in, which isn't set up; " +
-		"terrace accounts shows how to set it up"
+	return "run " + string(e.Run.Code) + " can't be approved: it needs the delete sign-in, which wasn't set up when it started; " +
+		"terrace accounts shows how to set it up, then plan again"
 }
 
 // overlap words a run in the way (4.2.2): what it's doing, or for one

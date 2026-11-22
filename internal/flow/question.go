@@ -43,8 +43,9 @@ func (v *View) Question() (seam.Question, bool) {
 func (v *View) Asks() int { return v.asks }
 
 // offer reports whether the question is a plan's offer to apply its own
-// saved plan (decision 34).
-func (v *View) offer() bool { return v.run.Verb == config.VerbPlan }
+// saved plan (decision 34), which stands until it's taken: a later round's
+// question, once it is, is an approval, as an apply's is.
+func (v *View) offer() bool { return v.run.Verb == config.VerbPlan && !v.taken }
 
 // questionWords is the question as it's put: the offer, a destroy's, a
 // later round's, or an apply's.
@@ -62,8 +63,10 @@ func (v *View) questionWords() string {
 }
 
 // questionKeys are the question's keys: the offer's a and q, or the
-// approval's a and r. A run that needs the sign-in says so on its a, and
-// one whose sign-in isn't set up has no a at all (5.1.6).
+// approval's a, r and d, which opens the drill-down once it's built and
+// does nothing until then. A run that needs the sign-in says so on its a,
+// and one whose sign-in wasn't set up as it started has no a at all
+// (5.1.6).
 func (v *View) questionKeys() []key {
 	q := v.question
 	var keys []key
@@ -80,7 +83,7 @@ func (v *View) questionKeys() []key {
 	if v.offer() {
 		return append(keys, key{"q", "done"})
 	}
-	return append(keys, key{"r", "reject"})
+	return append(keys, key{"r", "reject"}, key{"d", "details"})
 }
 
 // AnswerOf is the answer key k gives at the question up, AnswerNone for a
@@ -107,17 +110,17 @@ func (v *View) AnswerOf(r rune) Answer {
 }
 
 // questionBlock lays out the question up: bold, then where the sign-in it
-// needs isn't set up, that and where to see how; where another run holds
-// the units its offer would apply, that; then its keys, or the Ctrl-C
-// question in their place.
+// needs wasn't set up as the run started, that and where to set it up;
+// where another run holds the units its offer would apply, that; then its
+// keys, or the Ctrl-C question in their place.
 func (v *View) questionBlock(s *sheet) {
 	for _, line := range ink.Wrap(v.questionWords(), s.f.end()-1) {
 		s.line().Put(1, line, ink.Bold)
 		s.next()
 	}
 	if v.question.SignInMissing {
-		wrapped(s, 1, "it needs the delete sign-in, which isn't set up, so nothing can approve it", ink.YellowPen)
-		s.line().Put(3, "to see how to set it up:", ink.Faint)
+		wrapped(s, 1, "it needs the delete sign-in, which wasn't set up when it started, so nothing can approve it", ink.YellowPen)
+		s.line().Put(3, "to set it up, then plan again:", ink.Faint)
 		s.next()
 		s.line().Put(5, accountsCommand, ink.CyanPen)
 		s.next()
@@ -210,7 +213,7 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	if ev.Answer != seam.AnswerApproved {
 		return
 	}
-	v.asked = true
+	v.asked, v.taken = true, v.taken || v.offer()
 	if q.Needs == seam.NeedClickAndSignin {
 		v.signingIn, v.signInRound = true, q.Round
 		return
@@ -248,7 +251,7 @@ func (v *View) approvedHere(s *sheet, round int) {
 	}
 	v.finished, v.approved = true, true
 	verb := string(v.run.Verb)
-	if v.offer() {
+	if v.offerTaken() {
 		verb = string(config.VerbApply)
 	}
 	writeSteps(s, []step{{"follow the " + verb, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
@@ -291,9 +294,10 @@ func (v *View) waitsFor() string {
 
 // waitsLine is the line saying what the run waits for and until when,
 // that a plan's offer stands, or that nothing can approve it, its sign-in
-// not set up, with when the person detached where they did, faint,
-// wrapping as whole groups; then where to answer it, or to see how to set
-// the sign-in up.
+// not set up as it started, with when the person detached where they did,
+// faint, wrapping as whole groups; then where to answer it, or to see how
+// to set the sign-in up, and where an approval's, to reject it: an offer
+// has no reject.
 func (v *View) waitsLine(s *sheet, detached *time.Time) {
 	code := string(v.run.Code)
 	watch := seam.StepCommand(seam.StepKindWatch, v.run, "")
@@ -302,8 +306,11 @@ func (v *View) waitsLine(s *sheet, detached *time.Time) {
 	case v.signingIn:
 		steps = []step{{"to sign in there", watch}}
 	case v.question != nil && v.question.SignInMissing:
-		waits = code + " can't be approved: its delete sign-in isn't set up"
-		steps = []step{{"to see how to set it up", accountsCommand}, {"to see it in full, and reject it there", watch}}
+		waits = code + " can't be approved: its delete sign-in wasn't set up when it started"
+		steps = []step{{"to see how to set it up, then plan again", accountsCommand}}
+		if !v.offer() {
+			steps = append(steps, step{"to see it in full, and reject it there", watch})
+		}
 	case v.offer():
 		waits, steps = code+"'s offer to apply its plan stands", []step{{"to see it in full, and apply it there", watch}}
 	}

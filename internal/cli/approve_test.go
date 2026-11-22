@@ -4,28 +4,31 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terminal"
 )
 
-// press is a key pressed at approve's question, then what follows once
-// its answer is in: then, where it's given, and, standing in for the run's
-// process, closed, where it has events.
+// press is the keys pressed at approve's question, one at a time, then
+// what follows once its answer is in: then, where it's given, and,
+// standing in for the run's process, closed, where it has events.
 type press struct {
-	key    rune
+	keys   string
 	then   func()
 	closed []seam.Event
 }
 
-// approving runs terrace approve k7f2 in a terminal in w, pressing p's key
-// once its question is drawn, and is its exit status, stdout and stderr.
+// approving runs terrace approve k7f2 in a terminal in w, pressing p's
+// keys once its question is drawn, and is its exit status, stdout and
+// stderr.
 func approving(t *testing.T, w *world, run *record.Run, p press) (int, string, string) {
 	t.Helper()
 	scr := &screen{cols: 108, rows: 40}
@@ -38,10 +41,12 @@ func approving(t *testing.T, w *world, run *record.Run, p press) (int, string, s
 		case <-t.Context().Done():
 			return
 		}
-		select {
-		case scr.keys.c <- terminal.Key{Kind: terminal.KeyRune, Rune: p.key, At: w.clock.Now().Add(time.Second)}:
-		case <-t.Context().Done():
-			return
+		for _, key := range p.keys {
+			select {
+			case scr.keys.c <- terminal.Key{Kind: terminal.KeyRune, Rune: key, At: w.clock.Now().Add(time.Second)}:
+			case <-t.Context().Done():
+				return
+			}
 		}
 		if p.then == nil && len(p.closed) == 0 {
 			return
@@ -94,7 +99,7 @@ func TestApproveInATerminalAsksAndEndsOnHowToFollow(t *testing.T) {
 	w := newWorld(t)
 	run := w.waiting(seam.NeedClick)
 
-	code, out, _ := approving(t, w, run, press{key: 'a'})
+	code, out, _ := approving(t, w, run, press{keys: "a"})
 
 	if code != 0 {
 		t.Errorf("terrace approve = %d, want 0", code)
@@ -122,7 +127,7 @@ func TestApproveInATerminalRejectsWithR(t *testing.T) {
 	w := newWorld(t)
 	run := w.waiting(seam.NeedClick)
 
-	code, out, _ := approving(t, w, run, press{key: 'r', closed: []seam.Event{rejected}})
+	code, out, _ := approving(t, w, run, press{keys: "r", closed: []seam.Event{rejected}})
 
 	if code != 5 || !strings.Contains(out, "rejected") {
 		t.Errorf("terrace approve = %d,\n%s\nwant 5 and the run rejected", code, out)
@@ -144,13 +149,84 @@ func TestAnAnswerThatTookThoughWhatFollowedFailedSaysSo(t *testing.T) {
 	reopen := func() { _ = os.Chmod(run.Dir(), 0o700) }
 	t.Cleanup(reopen)
 
-	code, out, stderr := approving(t, w, run, press{key: 'r', then: reopen, closed: []seam.Event{rejected}})
+	code, out, stderr := approving(t, w, run, press{keys: "r", then: reopen, closed: []seam.Event{rejected}})
 
 	if code != 5 || !strings.Contains(out, "rejected") {
 		t.Errorf("terrace approve = %d,\n%s\nwant 5 and the run rejected", code, out)
 	}
 	if !strings.HasPrefix(stderr, "terrace: the answer is recorded, but the record reported a failure beside it: ") || !strings.Contains(stderr, "permission denied") {
 		t.Errorf("terrace approve's stderr = %q, want what failed after the answer", stderr)
+	}
+}
+
+// 4.2.5: a plan's offer taken while another run holds its units isn't
+// taken: the offer stays up, saying which run holds them, to be tried
+// again once it's done or left standing, as q leaves it, exiting 0.
+func TestAnOfferHeldByAnotherRunStaysUp(t *testing.T) {
+	w := newWorld(t)
+	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClick}
+	run := w.start(started(config.VerbPlan), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
+	holding := w.start(started(config.VerbApply))
+
+	code, out, stderr := approving(t, w, run, press{keys: "aq"})
+
+	if held := string(holding.Code()) + " holds these units: try again once it's done"; code != 0 || !strings.Contains(out, held) {
+		t.Errorf("terrace approve = %d, %q,\n%s\nwant 0, the offer up, saying %q", code, stderr, out, held)
+	}
+	if st, err := run.State(t.Context()); err != nil || st.State != seam.StatePlanned || st.OfferTaken {
+		t.Errorf("the run after approve = %s, offer taken %t, %v; want its offer standing", st.State, st.OfferTaken, err)
+	}
+}
+
+// 9.3.5, 5.2.3, 4.2.5: an answer's outcome reads the record's refusals
+// first: one that lost settles the answer that won, a question gone or an
+// approval nothing can give lands nothing, and another run holding an
+// offer's units keeps the offer up. A failure the record reported beside
+// it says the answer is recorded only where it followed this answer's own
+// write; beside a refusal, or another's write, it says no more than that a
+// failure was reported.
+func TestAnAnswersOutcomeReadsTheRecordsRefusalsFirst(t *testing.T) {
+	q := seam.Question{Round: 1, Seq: 1}
+	answer := func(a seam.Answer, by seam.By) record.Answer {
+		return record.Answer{Answered: seam.Answered{Question: q, Answer: a, By: by, Via: seam.ViaTerminal}, At: epoch}
+	}
+	mine, theirs, expired := answer(seam.AnswerApproved, seam.ByYou), answer(seam.AnswerRejected, seam.ByAgent), answer(seam.AnswerExpired, "")
+	entry := func(a record.Answer) *seam.Entry { return &seam.Entry{Time: a.At, Event: a.Answered} }
+	beside := func(a record.Answer) *record.RecordedError {
+		return &record.RecordedError{Entry: *entry(a), Err: errors.New("write state.json: permission denied")}
+	}
+	lost := func(a *record.Answer) *record.NotWaitingError { return &record.NotWaitingError{Asked: q, Answered: a} }
+	failed := errors.New("write events.jsonl: no space left on device")
+	const recorded, reported = "the answer is recorded, but the record reported a failure beside it", "the record reported a failure beside the answer"
+	tests := []struct {
+		name      string
+		st        record.RunState
+		err       error
+		want      *seam.Entry
+		warn      string
+		held, end bool
+	}{
+		{"taken", record.RunState{Answer: &mine}, nil, entry(mine), "", false, false},
+		{"taken, a failure beside it", record.RunState{}, beside(mine), entry(mine), recorded, false, false},
+		{"lost to another answer", record.RunState{}, lost(&theirs), entry(theirs), "", false, false},
+		{"lost to an expiry whose write failed after", record.RunState{}, errors.Join(lost(&expired), beside(expired)), entry(expired), reported, false, false},
+		{"the question gone", record.RunState{}, lost(nil), nil, "", false, false},
+		{"nothing can approve it", record.RunState{}, &record.SignInMissingError{}, nil, "", false, false},
+		{"nothing can approve it, an expiry's write failing after", record.RunState{}, errors.Join(&record.SignInMissingError{}, beside(expired)), nil, reported, false, false},
+		{"held by another run", record.RunState{}, &record.OverlapError{Run: record.RunState{RunStarted: seam.RunStarted{Code: "m2x9"}}}, nil, "", true, false},
+		{"failed", record.RunState{}, failed, nil, "", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, warn, err := cli.Outcome(tt.st, tt.err, q, seam.ByYou)
+			held, isHeld := errors.AsType[*flow.HeldError](err)
+			if !reflect.DeepEqual(got, tt.want) || warn != tt.warn {
+				t.Errorf("Outcome() = %+v, warning %q; want %+v, warning %q", got, warn, tt.want, tt.warn)
+			}
+			if isHeld != tt.held || isHeld && held.By != "m2x9" || !isHeld && (err != nil) != tt.end {
+				t.Errorf("Outcome()'s error = %v, want held %t, ending %t", err, tt.held, tt.end)
+			}
+		})
 	}
 }
 

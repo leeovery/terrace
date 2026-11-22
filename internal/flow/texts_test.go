@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/seam"
@@ -31,7 +32,7 @@ func briefOf(t *testing.T, run seamtest.Run) flow.Brief {
 	if !found {
 		t.Fatal("the run has no summary")
 	}
-	b.Target, b.Zone, b.Standing = b.Run.Target.String(), seamtest.Zone, true
+	b.Target, b.Zone, b.Standing, b.Offer = b.Run.Target.String(), seamtest.Zone, true, b.Run.Verb == config.VerbPlan
 	return b
 }
 

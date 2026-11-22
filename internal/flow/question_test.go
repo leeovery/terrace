@@ -212,16 +212,16 @@ func TestQLeavesAPlansOfferStanding(t *testing.T) {
 	})
 }
 
-// 5.1.6, 5.S18: a question whose delete sign-in isn't set up says so and
-// how to see how to set it up, offers no approve key, and a answers
-// nothing; it can still be rejected.
+// 5.1.6, 5.S18: a question whose delete sign-in wasn't set up as the run
+// started says so, and how to set it up and plan again, offers no approve
+// key, and a answers nothing; it can still be rejected.
 func TestAQuestionWhoseSignInIsntSetUpCantBeApproved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := seamtest.R6D9Asking
 		fw, got, ended, cancel := asked(t, seamtest.R6D9().SignInMissing(), at)
 		defer cancel()
-		if fw.out.shows("a approve") || !fw.out.shows("isn't set up") || !fw.out.shows("terrace accounts") || !fw.out.shows("r reject") {
-			t.Errorf("the block reads %q, want the sign-in not set up, how to see how, and no approve key", fw.out.block)
+		if fw.out.shows("a approve") || !fw.out.shows("wasn't set up when it started") || !fw.out.shows("terrace accounts") || !fw.out.shows("r reject") {
+			t.Errorf("the block reads %q, want the sign-in not set up as it started, how to set it up, and no approve key", fw.out.block)
 		}
 		fw.keys <- typed('a', at, time.Second)
 		synctest.Wait()
@@ -229,6 +229,28 @@ func TestAQuestionWhoseSignInIsntSetUpCantBeApproved(t *testing.T) {
 		synctest.Wait()
 		if g := got.all(); len(g) != 1 || g[0].a != flow.AnswerReject {
 			t.Errorf("the keys landed %v, want the reject alone", g)
+		}
+		cancel()
+		if _, err := ended(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// 4.2.5: a plan's offer stands only until it's taken: a later round's
+// question, once it is, is an approval, as an apply's is, which r rejects.
+func TestALaterRoundOfAnOfferTakenIsAnApproval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := k7f2Round2
+		fw, got, ended, cancel := asked(t, seamtest.K7F2().AsPlan(), at)
+		defer cancel()
+		if !fw.out.shows("Apply round 2 of k7f2 to") || !fw.out.shows("a approve   r reject   d details") || fw.out.shows("q done") {
+			t.Errorf("the block reads %q, want round 2's approval, with its reject", fw.out.block)
+		}
+		fw.keys <- typed('r', at, time.Second)
+		synctest.Wait()
+		if g := got.all(); len(g) != 1 || g[0].a != flow.AnswerReject {
+			t.Errorf("the keys landed %v, want the reject", g)
 		}
 		cancel()
 		if _, err := ended(); err != nil {

@@ -15,14 +15,16 @@ import (
 // Brief is what the texts outside the terminal word: a run, its latest
 // round's summary, its target as commands write it, and the zone clock
 // times read in (design/terminal-ui.md, "Text outside the terminal");
-// whether the summary's question stands, unanswered, and whether nothing
-// can approve it, as its delete sign-in isn't set up (5.1.6).
+// whether the summary's question stands, unanswered; whether it's a
+// plan's offer, not yet taken; and whether nothing can approve it, as its
+// delete sign-in wasn't set up when the run started (5.1.6).
 type Brief struct {
 	Run           seam.RunStarted
 	Summary       seam.Summary
 	Target        string
 	Zone          *time.Location
 	Standing      bool
+	Offer         bool
 	SignInMissing bool
 }
 
@@ -42,9 +44,6 @@ func (b Brief) zone() *time.Location {
 	}
 	return b.Zone
 }
-
-// offer reports whether the brief's question is a plan's offer.
-func (b Brief) offer() bool { return b.Run.Verb == config.VerbPlan }
 
 // Compact is the compact summary, which the agent pastes into chat
 // unchanged (7.7.1, 7.7.2): plain text, a line per item, with no width of
@@ -78,7 +77,7 @@ func Compact(b Brief) string {
 
 // ending is where the compact summary sends the reader: to approve the
 // question that stands, or take the offer, in watch; where nothing can
-// approve it, to see how to set the delete sign-in up; and where no
+// approve it, to set the delete sign-in up, then plan again; and where no
 // question stands, to see the run in full.
 func (b Brief) ending() []string {
 	watch := seam.StepCommand(seam.StepKindWatch, b.Run, "")
@@ -86,8 +85,8 @@ func (b Brief) ending() []string {
 	case !b.Standing:
 		return []string{"to see it in full:", seam.StepCommand(seam.StepKindShow, b.Run, "")}
 	case b.SignInMissing:
-		return []string{"nothing can approve it until the delete sign-in is set up; to see how:", accountsCommand}
-	case b.offer():
+		return []string{"nothing can approve it: its delete sign-in wasn't set up when it started; to set it up, then plan again:", accountsCommand}
+	case b.Offer:
 		return []string{"to see it in full, and apply it there:", watch}
 	}
 	return []string{"to see it in full, and approve it there:", watch}
@@ -204,7 +203,7 @@ func amberWord(k seam.FlagKind, n int) string {
 // up.
 func (b Brief) leadsTo() string {
 	if b.SignInMissing {
-		return "nothing can approve it until the delete sign-in is set up"
+		return "nothing can approve it: its delete sign-in wasn't set up when it started"
 	}
 	if b.Summary.Needs == seam.NeedClickAndSignin {
 		return "then the delete sign-in"

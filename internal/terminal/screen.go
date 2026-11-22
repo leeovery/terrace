@@ -18,8 +18,9 @@ type Screen struct {
 type KeySource interface {
 	Pauser
 	C() <-chan Key
-	// Flush throws away every key typed so far, read or not.
-	Flush() error
+	// Fence throws away every key typed before the question just drawn
+	// could be seen.
+	Fence() error
 	// Background is the terminal's background, as it answered when asked
 	// at the keys' opening; false where it gave none, or wasn't asked.
 	Background() (ink.RGB, bool)

@@ -48,7 +48,7 @@ func playView() {
 	tty := os.NewFile(0, "tty")
 	say := func(s string) { _, _ = tty.WriteString(s + "\n") } // the test reads it, or fails there
 	stops := TakeStops(tty)
-	keys, err := OpenKeys(tty, tty, AskNothing)
+	keys, err := OpenKeys(tty, tty, AskAttributes)
 	if err != nil {
 		say("no keys: " + err.Error())
 		return

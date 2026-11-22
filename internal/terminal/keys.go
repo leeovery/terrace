@@ -12,21 +12,32 @@ import (
 )
 
 // Keys reads the keys typed at a terminal while a view is up, the terminal
-// set to take them one at a time, bracketed paste on. One goroutine owns
-// the reads, and queues the keys for another to give, so a key is stamped
-// when it's read, however long the view takes to take the one before.
-// Pause, Resume, Flush and Close are called from the one goroutine that
-// draws the view.
+// set to take them one at a time, bracketed paste on where it's asked
+// anything. One goroutine owns the reads, and queues the keys for another
+// to give, so a key is stamped when it's read, however long the view takes
+// to take the one before. Pause, Resume, Fence and Close are called from
+// the one goroutine that draws the view.
 type Keys struct {
 	in *os.File
-	// out is the terminal bracketed paste is set on, nil for none.
+	// out is the terminal that's asked DA1 and set to bracketed paste.
 	out *os.File
+	ask Ask
 	c   chan Key
 	dec Decoder
-	// queue is the keys read and not yet given; queued says it has some.
+	// mu guards the queue, the keys read and not yet given, which queued
+	// says has some, and the fence and the counts it's judged by.
 	mu     sync.Mutex
 	queue  []Key
 	queued chan struct{}
+	// asked is how many DA1s the terminal was sent, and answers how many
+	// answers to them were read; answered is told of each answer.
+	asked, answers int
+	answered       chan struct{}
+	// fence, where it's not zero, is the count of answers that takes the
+	// question's fence down, which drops every key read meanwhile; it
+	// stands until fenceEnds at most.
+	fence     int
+	fenceEnds time.Time
 	// restore puts the terminal back, where set says its mode is set.
 	restore func() error
 	set     bool
@@ -35,10 +46,6 @@ type Keys struct {
 	read []byte
 	bg   ink.RGB
 	bgOK bool
-	// answered is closed once the terminal's answer to DA1 is read, or
-	// where none was asked for.
-	answered     chan struct{}
-	answeredOnce sync.Once
 
 	stop  chan struct{}
 	drain chan struct{}
@@ -47,15 +54,25 @@ type Keys struct {
 	err   error
 }
 
-// Ask is what a terminal is asked as its keys are opened.
+// Ask is what a terminal is asked while its keys are read.
 type Ask uint8
 
-// What a terminal is asked: nothing, as a dumb one or one with no colour
-// is, or its background.
+// What a terminal is asked: nothing, as a dumb one is, which isn't set to
+// bracketed paste either; its device attributes alone, as each question's
+// fence; or its background too, as the keys are opened.
 const (
 	AskNothing Ask = iota
+	AskAttributes
 	AskBackground
 )
+
+// da1 asks a terminal its device attributes, which every terminal answers
+// once it has drawn what it was sent before.
+const da1 = "\x1b[c"
+
+// FenceWithin is how long a question's fence stands at most, where the
+// terminal doesn't answer.
+const FenceWithin = time.Second
 
 // OpenKeys sets in, a terminal whose foreground the process is in, to take
 // keys, and reads them until Close. Asked its background, it asks it
@@ -73,23 +90,39 @@ func OpenKeys(in, out *os.File, ask Ask) (*Keys, error) {
 	if err != nil {
 		return nil, err
 	}
-	k := &Keys{in: in, out: out, c: make(chan Key), restore: restore, set: true, answered: make(chan struct{})}
-	if ask == AskBackground {
-		k.bg, k.bgOK, k.read = askBackground(int(in.Fd()), out)
-	} else {
-		k.answer()
-	}
-	if err := k.paste(pasteOn); err != nil {
+	k := newKeys(in, out, ask, restore)
+	if err := k.open(); err != nil {
 		return nil, errors.Join(err, restore())
 	}
-	k.start()
 	return k, nil
 }
 
-// paste sets bracketed paste on or off at the terminal, where there's one
-// to set it on.
+// newKeys is the keys of in, set to take them, which restore puts back.
+func newKeys(in, out *os.File, ask Ask, restore func() error) *Keys {
+	return &Keys{in: in, out: out, ask: ask, c: make(chan Key), queued: make(chan struct{}, 1),
+		answered: make(chan struct{}, 1), restore: restore, set: true}
+}
+
+// open asks the terminal what it's asked as its keys are opened, sets
+// bracketed paste on, and starts reading keys.
+func (k *Keys) open() error {
+	if k.ask == AskBackground {
+		k.asked = 1
+		k.bg, k.bgOK, k.read = askBackground(int(k.in.Fd()), k.out)
+	}
+	if err := k.paste(pasteOn); err != nil {
+		return err
+	}
+	k.start()
+	return nil
+}
+
+// asks reports whether the terminal is asked anything.
+func (k *Keys) asks() bool { return k.out != nil && k.ask != AskNothing }
+
+// paste sets bracketed paste on or off at a terminal that's asked anything.
 func (k *Keys) paste(mode []byte) error {
-	if k.out == nil {
+	if !k.asks() {
 		return nil
 	}
 	_, err := k.out.Write(mode)
@@ -103,15 +136,9 @@ func (k *Keys) C() <-chan Key { return k.c }
 // keys were opened; false where it gave none, or wasn't asked.
 func (k *Keys) Background() (ink.RGB, bool) { return k.bg, k.bgOK }
 
-// answer marks the terminal's answer to DA1 read.
-func (k *Keys) answer() { k.answeredOnce.Do(func() { close(k.answered) }) }
-
 // start starts the goroutines that read keys and give them.
 func (k *Keys) start() {
 	k.stop, k.drain = make(chan struct{}), make(chan struct{})
-	if k.queued == nil {
-		k.queued = make(chan struct{}, 1)
-	}
 	fd, stop, drain, read := int(k.in.Fd()), k.stop, k.drain, k.read
 	k.read = nil
 	k.done.Go(func() { k.reading(fd, stop, read) })
@@ -119,29 +146,46 @@ func (k *Keys) start() {
 }
 
 // halt stops the goroutines that read keys and give them, where they
-// run, and waits for them. A terminal asked its background that hasn't answered yet
-// is given until AskWithin to, its keys dropped meanwhile, so the answer
-// is read here rather than echoed once the terminal is put back.
+// run, and waits for them. A terminal that hasn't answered every DA1 it
+// was sent is given until AskWithin to, its keys dropped meanwhile, so an
+// answer is read here rather than echoed once the terminal is put back.
 func (k *Keys) halt() {
 	if k.stop == nil {
 		return
 	}
 	close(k.drain)
-	select {
-	case <-k.answered:
-	case <-time.After(AskWithin):
-		k.answer()
-	}
+	k.awaitAnswers()
 	close(k.stop)
 	k.done.Wait()
 	k.stop = nil
+}
+
+// awaitAnswers waits, AskWithin at most, until the terminal has answered
+// every DA1 it was sent.
+func (k *Keys) awaitAnswers() {
+	timeout := time.After(AskWithin)
+	for !k.allAnswered() {
+		select {
+		case <-k.answered:
+		case <-timeout:
+			return
+		}
+	}
+}
+
+func (k *Keys) allAnswered() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.answers >= k.asked
 }
 
 // reading reads keys from fd until stopped or the terminal fails, read
 // first, and queues them: each read waits a tenth of a second at most, so
 // a stop is seen within one, and a read that gets nothing is a pause.
 func (k *Keys) reading(fd int, stop <-chan struct{}, read []byte) {
-	k.push(stamped(k.decode(read)))
+	if len(read) > 0 {
+		k.take(k.dec.Feed(read))
+	}
 	buf := make([]byte, 256)
 	for {
 		select {
@@ -154,33 +198,44 @@ func (k *Keys) reading(fd int, stop <-chan struct{}, read []byte) {
 		case err != nil && !errors.Is(err, unix.EINTR) && !errors.Is(err, unix.EAGAIN):
 			return
 		case n > 0:
-			k.push(stamped(k.decode(buf[:n])))
+			k.take(k.dec.Feed(buf[:n]))
 		default:
-			k.push(stamped(k.dec.Idle()))
+			k.take(k.dec.Idle())
 		}
 	}
 }
 
-// stamped is the keys of one read, each marked as read now, and as part of
-// a burst where the read held more than one.
-func stamped(keys []Key) []Key {
+// take queues the keys of one read, each stamped as read now, or drops
+// them where the question's fence stood as it came: an answer to DA1 in
+// it, or the fence's time running out, takes the fence down for the reads
+// after it.
+func (k *Keys) take(keys []Key) {
 	now := time.Now()
-	for i := range keys {
-		keys[i].At, keys[i].Burst = now, len(keys) > 1
+	k.mu.Lock()
+	fenced := k.fence != 0
+	if n := k.dec.Answers(); n > k.answers {
+		k.answers = n
+		tell(k.answered)
 	}
-	return keys
+	if fenced && (k.answers >= k.fence || !now.Before(k.fenceEnds)) {
+		k.fence = 0
+	}
+	if !fenced {
+		for i := range keys {
+			keys[i].At = now
+		}
+		k.queue = append(k.queue, keys...)
+	}
+	k.mu.Unlock()
+	if !fenced && len(keys) > 0 {
+		tell(k.queued)
+	}
 }
 
-// push queues keys to be given.
-func (k *Keys) push(keys []Key) {
-	if len(keys) == 0 {
-		return
-	}
-	k.mu.Lock()
-	k.queue = append(k.queue, keys...)
-	k.mu.Unlock()
+// tell tells c, which holds one word, that something happened.
+func tell(c chan struct{}) {
 	select {
-	case k.queued <- struct{}{}:
+	case c <- struct{}{}:
 	default:
 	}
 }
@@ -219,35 +274,49 @@ func (k *Keys) giving(stop, drain <-chan struct{}) {
 	}
 }
 
-// fread is FREAD, as sys/fcntl.h has it: TIOCFLUSH's word for the input.
-const fread = 0x1
-
-// Flush throws away every key typed so far: those read and not yet taken,
-// the one being given among them, and those the terminal holds unread. A
-// view flushes as it draws a question, so no key typed before it can
-// answer it (decision 38).
-func (k *Keys) Flush() error {
+// Fence throws away every key typed before the question a view has just
+// drawn could be seen (decision 38): the keys queued, and every key read
+// until the terminal answers the DA1 sent now, which it does only once it
+// has drawn the question, its input coming in order; or, where it gives
+// no answer, until FenceWithin passes. A terminal that's asked nothing has
+// every key typed so far flushed instead. The one key being given as it's
+// called was read before it.
+func (k *Keys) Fence() error {
 	if k.stop == nil {
 		return nil
 	}
+	if !k.asks() {
+		return k.flush()
+	}
+	k.mu.Lock()
+	k.queue = nil
+	k.asked++
+	k.fence, k.fenceEnds = k.asked, time.Now().Add(FenceWithin)
+	k.mu.Unlock()
+	_, err := k.out.WriteString(da1)
+	return err
+}
+
+// flush throws away every key typed so far: those read and not yet taken
+// and those the terminal holds unread. What the decoder carries over is
+// kept, so the tail of a sequence or a paste read in part is dropped with
+// it.
+func (k *Keys) flush() error {
 	k.halt()
 	k.mu.Lock()
 	k.queue = nil
 	k.mu.Unlock()
-	k.dec.reset()
-	err := unix.IoctlSetPointerInt(int(k.in.Fd()), unix.TIOCFLUSH, fread)
+	err := k.flushTerminal()
 	k.start()
 	return err
 }
 
-// decode is the keys in b, the terminal's answer to DA1 marked as read
-// where it's among them.
-func (k *Keys) decode(b []byte) []Key {
-	keys := k.dec.Feed(b)
-	if k.dec.Answered() {
-		k.answer()
-	}
-	return keys
+// fread is FREAD, as sys/fcntl.h has it: TIOCFLUSH's word for the input.
+const fread = 0x1
+
+// flushTerminal throws away what the terminal holds unread.
+func (k *Keys) flushTerminal() error {
+	return unix.IoctlSetPointerInt(int(k.in.Fd()), unix.TIOCFLUSH, fread)
 }
 
 // Pause puts the terminal back as it was, the reads stopped and bracketed

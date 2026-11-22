@@ -55,9 +55,9 @@ type Keyboard struct {
 	// continued, then sets the terminal to take keys again. It's
 	// terminal.ErrHungUp where the terminal hung up meanwhile.
 	Suspend func() error
-	// Flush throws away every key typed so far, read or not; nil where
-	// keys aren't read.
-	Flush func() error
+	// Fence throws away every key typed before the question just drawn
+	// could be seen, read or not; nil where keys aren't read.
+	Fence func() error
 }
 
 // Follower draws a run as it happens: every row settled so far, then, once
@@ -290,11 +290,13 @@ func (f *Follower) draw(rows []ink.Row) error {
 	return nil
 }
 
-// asking marks the question up drawn from nothing now, every key typed
-// before it thrown away, read or not.
+// asking marks the question up drawn from nothing, its keys fenced: every
+// key read once the fence is up was typed once the question could be
+// seen, so the question is asked as the fence goes up, and any key read
+// before then is thrown away.
 func (f *Follower) asking() error {
-	if f.Keyboard.Flush != nil {
-		if err := f.Keyboard.Flush(); err != nil {
+	if f.Keyboard.Fence != nil {
+		if err := f.Keyboard.Fence(); err != nil {
 			return err
 		}
 	}

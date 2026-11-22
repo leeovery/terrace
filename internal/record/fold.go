@@ -38,7 +38,7 @@ type RunState struct {
 	// Question is the latest question the run asked, zero before it asks.
 	Question seam.Question
 	// SignInMissing is whether that question asks for a delete sign-in that
-	// isn't set up, so nothing can approve it (5.1.6).
+	// wasn't set up as the run started, so nothing can approve it (5.1.6).
 	SignInMissing bool
 	// Answer is the answer to the round's question, nil until one lands; the
 	// round's finish clears it.

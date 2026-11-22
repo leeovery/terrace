@@ -99,9 +99,9 @@ type View struct {
 	// opened is whether the view has come to the summary it opens at,
 	// where it opens at one.
 	opened bool
-	// applied is whether an apply began, which for a plan is its offer
-	// taken.
-	applied bool
+	// taken is whether a plan's offer was taken, its click landed, as the
+	// record holds it (4.2.5): the run applies as an apply does.
+	taken bool
 	// blankAbove is whether the last row settled is blank, or nothing has
 	// settled: blank rows never stack.
 	blankAbove bool
@@ -221,7 +221,6 @@ func (v *View) take(s *sheet, e seam.Entry) {
 	case seam.SignedIn:
 		v.signedIn(s, ev.User, e.Time)
 	case seam.ApplyStarted:
-		v.applied = true
 		v.applyStarted(s, ev, e.Time)
 	case seam.CancelRequested:
 		v.cancel = &e
@@ -232,6 +231,7 @@ func (v *View) take(s *sheet, e seam.Entry) {
 		v.phase.live = false
 		v.question, v.signingIn = nil, false
 		v.finished = true
+		v.releaseNotes(s)
 		v.close(s, ev, e.Time)
 	}
 }
@@ -459,9 +459,11 @@ func (v *View) unitSkipped(s *sheet, ev seam.UnitSkipped) {
 // plannedTotals are the counts of a unit's latest plan.
 func (v *View) plannedTotals(u unit.Path) seam.Totals { return seam.Count(v.planned[u].Changes) }
 
-// applyStarted begins a round's apply. Where a question was approved, the
-// first round's apply opens on the run's header, then its line.
+// applyStarted begins a round's apply, its plan ended: the notes held for
+// a summary it never printed print first. Where a question was approved,
+// the first round's apply opens on the run's header, then its line.
 func (v *View) applyStarted(s *sheet, ev seam.ApplyStarted, at time.Time) {
+	v.releaseNotes(s)
 	began := v.phase.began
 	if ev.Round == 1 && v.asked {
 		began = at

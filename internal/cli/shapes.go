@@ -100,9 +100,9 @@ type runJSON struct {
 	// EndedAt is when the run ended. Optional: present once it has.
 	EndedAt time.Time `json:"ended_at,omitzero"`
 	// SignInMissing is whether nothing can approve the run's question, as
-	// it needs the delete sign-in and that isn't set up (5.1.6): it waits
-	// until it's rejected, cancelled or expires. Optional: present, true,
-	// while that question waits.
+	// it needs the delete sign-in and that wasn't set up when it started
+	// (5.1.6): it waits until it's rejected, cancelled or expires.
+	// Optional: present, true, while that question waits.
 	SignInMissing bool `json:"signin_missing,omitzero"`
 	// Held is the click held for the apply profile's login (4.4.7, 4.4.9):
 	// profile, the profile to sign in to, and login, the command that signs
@@ -465,7 +465,7 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: sh.notes(st),
 		Compact: flow.Compact(flow.Brief{
 			Run: st.RunStarted, Summary: *s, Target: sh.repo.Target(st.Target), Zone: sh.zone,
-			Standing: asking(st), SignInMissing: st.SignInMissing,
+			Standing: asking(st), Offer: st.State == seam.StatePlanned, SignInMissing: st.SignInMissing,
 		}),
 	}
 	for _, d := range s.Deletions() {
