@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/claudecode"
+	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/guide"
 	"github.com/leeovery/terrace/internal/record"
@@ -76,23 +77,37 @@ func stateOf(t *testing.T, run *record.Run) record.RunState {
 	return st
 }
 
-// 5.4.2, 5.4.3, 5.S2: the agent's approve, after the person's Yes on
-// Claude Code's prompt, lands the click as the person's, through the
-// prompt, and tells the agent the run is applying.
+// 5.4.2, 5.4.3, 5.S2, 3.3.2: the agent's approve, after the person's Yes
+// on Claude Code's prompt, lands the click as the person's, through the
+// prompt, and tells the agent the run is applying: where stdin and stdout
+// aren't both terminals, approve can't ask, so it's the agent's.
 func TestApproveFromThePromptLandsTheClick(t *testing.T) {
-	w := newWorld(t)
-	w.setUp()
-	run := w.waiting(seam.NeedClick)
-
-	code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
-
-	if want := "approved; k7f2 is applying: terrace watch k7f2\n"; code != 0 || stdout != want || stderr != "" {
-		t.Errorf("terrace approve = %d, %q, %q; want 0 and %q", code, stdout, stderr, want)
+	tests := []struct {
+		name      string
+		terminals cli.Terminals
+	}{
+		{"with no terminal", cli.Terminals{}},
+		{"with stdout alone a terminal", cli.Terminals{Stdout: true}},
+		{"with stdin alone a terminal", cli.Terminals{Stdin: true}},
 	}
-	st := stateOf(t, run)
-	want := seam.Answered{Question: q1, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}
-	if st.State != seam.StateApplying || st.Answer == nil || st.Answer.Answered != want {
-		t.Errorf("the run once approved = %s, %+v; want applying, answered %+v", st.State, st.Answer, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.setUp()
+			w.terminals, w.screen = tt.terminals, &screen{cols: 108, rows: 40}
+			run := w.waiting(seam.NeedClick)
+
+			code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+			if want := "approved; k7f2 is applying: terrace watch k7f2\n"; code != 0 || stdout != want || stderr != "" {
+				t.Errorf("terrace approve = %d, %q, %q; want 0 and %q", code, stdout, stderr, want)
+			}
+			st := stateOf(t, run)
+			want := seam.Answered{Question: q1, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}
+			if st.State != seam.StateApplying || st.Answer == nil || st.Answer.Answered != want {
+				t.Errorf("the run once approved = %s, %+v; want applying, answered %+v", st.State, st.Answer, want)
+			}
+		})
 	}
 }
 
@@ -111,6 +126,27 @@ func TestApproveFromThePromptLeavesTheSignInToTheUser(t *testing.T) {
 	}
 	if st := stateOf(t, run); st.State != seam.StateSigningIn {
 		t.Errorf("the run once approved = %s, want signing_in", st.State)
+	}
+}
+
+// 5.1.6: a Yes on a run whose delete sign-in wasn't set up when it
+// started approves nothing: approve says how to set it up and plan again,
+// and exits 3, the run still waiting.
+func TestApproveFromThePromptOfARunNothingCanApprove(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	sum := fullSummary()
+	run := w.start(started(config.VerbApply), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt, SignInMissing: true})
+
+	code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	const want = "terrace: run k7f2 can't be approved: it needs the delete sign-in, which wasn't set up when it started; " +
+		"terrace accounts shows how to set it up, then plan again\n"
+	if code != 3 || stdout != "" || stderr != want {
+		t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
+	}
+	if st := stateOf(t, run); st.State != seam.StateWaiting || st.Answer != nil {
+		t.Errorf("the run after approve = %s, %+v; want still waiting, unanswered", st.State, st.Answer)
 	}
 }
 

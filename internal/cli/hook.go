@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/leeovery/terrace/internal/claudecode"
-	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/hook"
 	"github.com/leeovery/terrace/internal/record"
@@ -197,16 +197,16 @@ func (r resolver) resolve(p string) resolution {
 		above := r.resolve(parent)
 		got = resolution{path: filepath.Join(above.path, filepath.Base(p))}
 		if above.exists {
-			got = followed(got.path)
+			got = throughLink(got.path)
 		}
 	}
 	r[p] = got
 	return got
 }
 
-// followed is p, whose folder is resolved, with p followed where it's a
+// throughLink is p, whose folder is resolved, with p followed where it's a
 // link, and whether it exists.
-func followed(p string) resolution {
+func throughLink(p string) resolution {
 	info, err := os.Lstat(p)
 	switch {
 	case err != nil:
@@ -346,7 +346,7 @@ func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code)
 	if err != nil {
 		return deny("terrace's hook couldn't pin the question to approve, so it refuses it: " + err.Error())
 	}
-	return ask(oneLine(st), input)
+	return ask(flow.OneLine(brief(st, st.Target.String(), zone)), input)
 }
 
 // runState is the run code names, as it stands, in the repo of the folder
@@ -384,47 +384,6 @@ func withCommand(input jsontext.Value, command string) (jsontext.Value, error) {
 	}
 	fields["command"] = v
 	return json.Marshal(fields, json.Deterministic(true))
-}
-
-// oneLine is the run's one-line summary, the reason Claude Code's prompt
-// shows for its approve (5.3.4, 7.7.4): its code, verb, target from the
-// repo's root and tier, its counts, and what the approval leads to.
-func oneLine(st record.RunState) string {
-	line := fmt.Sprintf("terrace %s: %s %s (tier %s)", st.Code, st.Verb, st.Target, st.Tier)
-	if st.Summary != nil {
-		line += " · " + counts(st.Summary.Totals())
-	}
-	return line + " · " + leadsTo(st)
-}
-
-// counts are totals as marks, zero counts left out.
-func counts(t seam.Totals) string {
-	var parts []string
-	for _, c := range []struct {
-		mark string
-		n    int
-	}{{"+", t.Add}, {"~", t.Change}, {"±", t.Replace}, {"-", t.Destroy}, {"←", t.Import}, {"→", t.Move}, {"⊖", t.Forget}} {
-		if c.n > 0 {
-			parts = append(parts, fmt.Sprintf("%s%d", c.mark, c.n))
-		}
-	}
-	if len(parts) == 0 {
-		return "no changes"
-	}
-	return strings.Join(parts, " ")
-}
-
-// leadsTo is what the run's approval leads to.
-func leadsTo(st record.RunState) string {
-	switch {
-	case st.Needs == seam.NeedClickAndSignin:
-		return "then the delete sign-in"
-	case st.State == seam.StatePlanned:
-		return "then the apply of this plan"
-	case st.Verb == config.VerbDestroy:
-		return "then the destroy"
-	}
-	return "then the apply"
 }
 
 // refusals words what the hook refuses, a sentence each, each saying what

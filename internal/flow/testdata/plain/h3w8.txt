@@ -1,0 +1,35 @@
+ terrace ─ apply acme-shared/shared                                                                    eu-west-1 · h3w8
+
+ started 11:20 by the agent · tier shared · 5 units
+
+ ● ecr/repos        +1 ~1     ~ aws_ecr_lifecycle_policy.default policy  + aws_ecr_repository.etl                  5.0s
+ ● iam/sso          ~1 →1     ~ aws_ssoadmin_permission_set_inline_policy.read_only inline_policy  +1 more         5.0s
+ ● logs/archive     ⊖1        ⊖ aws_s3_bucket.cloudtrail_2019                                                      5.0s
+
+ terrace ─ apply acme-shared/shared                                                                    eu-west-1 · h3w8
+ planned 11:21 · expires 12:21, in 1h 00m · tier shared · needs your click
+
+ · moves aws_ssoadmin_permission_set.readonly to read_only                                                      iam/sso
+ · removes aws_s3_bucket.cloudtrail_2019 from state                                                        logs/archive
+     the bucket stays in AWS; OpenTofu stops managing it
+
+ +1 add   ~2 change   ±0 replace   -0 destroy   ←0 import   →1 move   ⊖1 removed           3 units change · 1 unchanged
+
+ destroyed or replaced  none
+
+ units  3 change
+ ecr/repos     +1 ~1     ~ aws_ecr_lifecycle_policy.default policy  + aws_ecr_repository.etl
+ iam/sso       ~1 →1     ~ aws_ssoadmin_permission_set_inline_policy.read_only inline_policy  +1 more
+ logs/archive  ⊖1        ⊖ aws_s3_bucket.cloudtrail_2019
+ 1 unit unchanged
+ ◌ network/transit  excluded · its exclude block leaves it out
+
+ Apply h3w8 to acme-shared/shared?  expired 12:21
+
+ ◷ h3w8 expired 12:21 · not approved
+   not applied  3 units  +1 ~2 →1 ⊖1
+   unchanged    1 unit
+
+ next
+   plan again and ask again
+     terrace apply acme-shared/shared

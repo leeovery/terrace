@@ -52,7 +52,11 @@ type UnitOutput struct {
 	Line string    `json:"line"`
 }
 
-// UnitPlanned is a unit's plan, saved.
+// UnitPlanned is a unit's plan, saved. A unit's plan, apply, failure, skip
+// or exclusion is its word of a round, and it may have a later word in the
+// same round, which replaces the earlier one: its word as OpenTofu says
+// it's done comes first, and Terragrunt's report at the round's end
+// outranks it where it says otherwise, as a hook that failed after.
 type UnitPlanned struct {
 	Unit    unit.Path `json:"unit"`
 	Round   int       `json:"round"`
@@ -69,7 +73,14 @@ type UnitPlanned struct {
 	Mocks *Mocks `json:"mocks,omitempty"`
 }
 
-// UnitApplied is a unit's apply, done.
+// Unchanged reports whether the plan changes nothing, an output included,
+// and neither waits nor read mock outputs.
+func (p UnitPlanned) Unchanged() bool {
+	return len(p.Changes) == 0 && len(p.Outputs) == 0 && p.Wait == nil && p.Mocks == nil
+}
+
+// UnitApplied is a unit's apply, done, a word of its round that a later
+// one may replace, as UnitPlanned says.
 type UnitApplied struct {
 	Unit     unit.Path     `json:"unit"`
 	Round    int           `json:"round"`
@@ -77,7 +88,8 @@ type UnitApplied struct {
 	Duration time.Duration `json:"duration"`
 }
 
-// UnitFailed is a unit that failed to plan or apply.
+// UnitFailed is a unit that failed to plan or apply, a word of its round
+// that replaces an earlier one, as UnitPlanned says.
 type UnitFailed struct {
 	Unit  unit.Path `json:"unit"`
 	Phase Phase     `json:"phase"`
@@ -92,7 +104,8 @@ type UnitFailed struct {
 	Failure
 }
 
-// UnitSkipped is a unit that didn't run because a unit it needs failed.
+// UnitSkipped is a unit that didn't run because a unit it needs failed, a
+// word of its round, as UnitPlanned says.
 type UnitSkipped struct {
 	Unit  unit.Path `json:"unit"`
 	Round int       `json:"round"`
@@ -101,13 +114,23 @@ type UnitSkipped struct {
 	Duration time.Duration `json:"duration,omitzero"`
 }
 
-// UnitExcluded is a unit the run leaves out, and why, in Terragrunt's words.
+// UnitExcluded is a unit the run leaves out, and why, in Terragrunt's words:
+// a word of its round that replaces an earlier one, as UnitPlanned says, as
+// of a unit whose error its errors block ignored.
 type UnitExcluded struct {
 	Unit   unit.Path `json:"unit"`
 	Reason string    `json:"reason"`
 }
 
-// Progress is how far a round's plan or apply has got.
+// Progress is how far a round's plan or apply has got, of the Total units
+// it runs: Done are those with a word of the round, Running those started
+// with none yet, and Queued those not yet started, NoChanges counting the
+// done that changed nothing. Each unit's latest word counts, so a later
+// Progress may count fewer done or unchanged. The last of a round comes
+// once Terragrunt's report has had its word, running none: a unit the
+// report has no word of, as one it didn't run or can't say how it ended,
+// and that had none as it finished, is still queued, in a plan or an apply
+// alike.
 type Progress struct {
 	Phase     Phase `json:"phase"`
 	Round     int   `json:"round"`
@@ -116,6 +139,10 @@ type Progress struct {
 	Running   int   `json:"running"`
 	Queued    int   `json:"queued"`
 	NoChanges int   `json:"no_changes"`
+	// Estimate is how long the round's plan or apply has left, as the
+	// engine reckons it as of the entry's time, unrounded; zero where it
+	// can't tell.
+	Estimate time.Duration `json:"estimate,omitzero"`
 }
 
 // Summary is a round's plan, summed up (7.2): a later round's covers that
@@ -188,6 +215,11 @@ type ApprovalWaiting struct {
 	// click alone (4.5.8).
 	Needs     Need      `json:"needs"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// SignInMissing is whether the question asks for the delete sign-in and
+	// it isn't set up: the run's tier names none, or the AWS config lacks
+	// its profile. Nothing can approve such a question; it waits until it's
+	// rejected, cancelled or expired (5.1.6).
+	SignInMissing bool `json:"signin_missing,omitzero"`
 }
 
 // ApplyStarted is a round's apply begun. The run's process records it as

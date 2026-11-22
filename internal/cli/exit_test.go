@@ -231,6 +231,9 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			"terragrunt version in " + root + "/acme-prod/vpc: Unsupported OpenTofu Core version\nunit acme-prod/vpc: failed\n" +
 			"terragrunt version in " + root + "/acme-prod/db: Unsupported OpenTofu Core version\nunit acme-prod/db: failed"},
 		{"find's output unreadable", find, find.Error()},
+		{"an approval nothing can give", &record.SignInMissingError{Run: record.RunState{RunStarted: seam.RunStarted{Code: "k7f2"}}},
+			"run k7f2 can't be approved: it needs the delete sign-in, which wasn't set up when it started; " +
+				"terrace accounts shows how to set it up, then plan again"},
 		{"an error that knows no kind", fmt.Errorf("run k7f2: detach its process: %w", errors.New("fork failed")),
 			"run k7f2: detach its process: fork failed"},
 	}
@@ -491,6 +494,23 @@ func TestWaitExitsByTheRun(t *testing.T) {
 				t.Errorf("terrace wait --json = %d, %q, %v; want %d and %s", code, stdout, err, tt.code, tt.end)
 			}
 		})
+	}
+}
+
+// 3.5.1: a plan whose offer is withdrawn as its plan expires did what it
+// was asked, the plan, and exits 0, where an apply that expired exits 5.
+func TestAPlanWhoseOfferIsWithdrawnExitsZero(t *testing.T) {
+	w := newWorld(t)
+	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClick}
+	run := w.start(started(config.VerbPlan), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
+	w.clock.set(epoch.Add(2 * time.Hour))
+	if _, err := run.State(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w.append(run, seam.RunFinished{End: seam.StateExpired, Round: 1, Rounds: 1})
+
+	if code, stdout, _ := w.terrace("wait", "k7f2", "--json"); code != 0 {
+		t.Errorf("terrace wait --json on a withdrawn offer = %d, %q; want 0", code, stdout)
 	}
 }
 

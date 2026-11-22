@@ -170,8 +170,8 @@ func TestE2EAPlansOfferTakenThroughThePrompt(t *testing.T) {
 	asked := w.hook("terrace approve " + string(r.Code))
 	code, out := w.yes(asked)
 
-	if !strings.HasSuffix(asked.Reason, " · then the apply of this plan") {
-		t.Errorf("the prompt's reason = %q; want it to lead to the apply of the plan", asked.Reason)
+	if prefix := "terrace " + string(r.Code) + ": plan " + prodVPC + " (tier production) · "; !strings.HasPrefix(asked.Reason, prefix) || !strings.HasSuffix(asked.Reason, " · then the apply") {
+		t.Errorf("the prompt's reason = %q; want the plan's one-line summary, leading to the apply", asked.Reason)
 	}
 	if want := "approved; " + string(r.Code) + " is applying: terrace watch " + string(r.Code) + "\n"; code != 0 || out != want {
 		t.Errorf("terrace approve = %d, %q; want 0 and %q", code, out, want)

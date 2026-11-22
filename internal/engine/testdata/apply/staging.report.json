@@ -1,0 +1,52 @@
+[
+  {
+    "Started": "2026-11-20T17:17:35.876969Z",
+    "Ended": "2026-11-20T17:17:36.100915Z",
+    "Name": "acme-staging/staging/data/eu-west-1/bucket",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T17:17:35.877029Z",
+    "Ended": "2026-11-20T17:17:36.117131Z",
+    "Name": "acme-staging/staging/platform/eu-west-1/vpc",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T17:17:36.201026Z",
+    "Ended": "2026-11-20T17:17:36.41237Z",
+    "Name": "acme-staging/staging/data/eu-west-1/etl",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T17:17:36.271893Z",
+    "Ended": "2026-11-20T17:17:36.487981Z",
+    "Name": "acme-staging/staging/api/eu-west-1/database",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  },
+  {
+    "Started": "2026-11-20T17:17:36.545897Z",
+    "Ended": "2026-11-20T17:17:36.695984Z",
+    "Name": "acme-staging/staging/api/eu-west-1/service",
+    "Result": "succeeded",
+    "Cmd": "apply",
+    "Args": [
+      "-no-color"
+    ]
+  }
+]

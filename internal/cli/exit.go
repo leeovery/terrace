@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
@@ -76,14 +77,12 @@ func statusOf(ctx context.Context, err error) int {
 	return statusFailed
 }
 
-// refusedBeforeStart reports whether err refuses a run before it starts, a
-// list before it reads anything, as a start's checks do, or approve, which
-// doesn't start one.
+// refusedBeforeStart reports whether err refuses a run before it starts, or
+// a list before it reads anything, as a start's checks do.
 func refusedBeforeStart(err error) bool {
 	_, start := errors.AsType[*startError](err)
 	_, list := errors.AsType[*lists.RefusedError](err)
-	_, approve := errors.AsType[notBuiltError](err)
-	return start || list || approve
+	return start || list
 }
 
 // endStatus is the exit status of a command that returns a run at st, as
@@ -95,7 +94,12 @@ func endStatus(st record.RunState) int {
 		return statusWaiting
 	case seam.StateFailed:
 		return statusFailed
-	case seam.StateRejected, seam.StateCancelled, seam.StateExpired:
+	case seam.StateExpired:
+		if st.Verb == config.VerbPlan && !st.OfferTaken {
+			return statusOK
+		}
+		return statusNotApplied
+	case seam.StateRejected, seam.StateCancelled:
 		return statusNotApplied
 	case seam.StatePlanning, seam.StatePlanned, seam.StateApplying, seam.StateDestroying, seam.StateCancelling,
 		seam.StateDone:
@@ -147,18 +151,6 @@ type stepsError struct {
 func (e *stepsError) Error() string { return e.err.Error() }
 func (e *stepsError) Unwrap() error { return e.err }
 
-// notBuiltError refuses approve in a terminal, which this terrace doesn't
-// have yet: the terminal's question comes in M2 (13.2.4). It's a version
-// refusal, as a later terrace approves.
-type notBuiltError struct{}
-
-func (notBuiltError) Error() string {
-	return "approve in a terminal isn't built yet: nothing is approved"
-}
-
-// Kind is errkind.KindVersion.
-func (notBuiltError) Kind() errkind.Kind { return errkind.KindVersion }
-
 // repoError is an error of a command run in a repo, whose words, the
 // targets of next steps among them, are written from the folder it ran in
 // (2.1.3).
@@ -194,6 +186,9 @@ func runIn(err error) (record.RunState, bool) {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
+		return e.Run, true
+	}
+	if e, ok := errors.AsType[*record.SignInMissingError](err); ok {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*launch.RunError](err); ok {

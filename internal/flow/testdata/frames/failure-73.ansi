@@ -1,0 +1,56 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mapply[0m acme-prod/production                   [0;2meu-west-1 · [0;1mk7f2[0m
+
+ approved 14:11[0;2m · [0mround 1 of 2[0;2m · [0m24 units to apply[0;2m · 16 unchanged[0m
+
+ [0;32m✓[0m [0;1mops/sns[0m            [0;32m+1[0m        [0;32m+[0m [0;2msns_topic.oncall[0m                  [0;2m4.8s[0m
+ [0;32m✓[0m [0;1mplatform/ecr[0m       [0;32m+1[0m        [0;32m+[0m [0;2mecr_repository.worker[0m             [0;2m6.2s[0m
+ [0;32m✓[0m [0;1mdata/bucket[0m        ~1 [0;36m←1[0m     ~ [0;2ms3_bucket_policy.raw[0m policy  [0;2m+1[0m   [0;2m3.9s[0m
+ [0;32m✓[0m [0;1mauth/pool[0m          ~1        ~ [0;2mcognito_user_pool.main[0m            [0;2m5.1s[0m
+ [0;32m✓[0m [0;1mweb/bucket[0m         ~1        ~ [0;2m…lifecycle_configuration.assets[0m   [0;2m2.2s[0m
+ [0;32m✓[0m [0;1mplatform/cluster[0m   ~1        ~ [0;2meks_cluster.main[0m                 [0;2m41.0s[0m
+ [0;32m✓[0m [0;1mdata/stream[0m        [0;32m+3[0m        [0;32m+[0m [0;2mkinesis_stream.events[0m  [0;2m+2[0m        [0;2m48.3s[0m
+ [0;32m✓[0m [0;1mplatform/nodes[0m     ~2        ~ [0;2meks_node_group.general[0m  [0;2m+1[0m       [0;2m34.6s[0m
+ [0;32m✓[0m [0;1mplatform/endpoints[0m [0;32m+2[0m        [0;32m+[0m [0;2mvpc_endpoint.ssm[0m  [0;2m+1[0m            [0;2m1m 38s[0m
+ [0;32m✓[0m [0;1mapi/queue[0m          [0;32m+2[0m        [0;32m+[0m [0;2msqs_queue.jobs[0m  [0;2m+1[0m                [0;2m2.7s[0m
+ [0;32m✓[0m [0;1mdata/warehouse[0m     ~1        ~ [0;2mredshift_cluster.main[0m           [0;2m2m 31s[0m
+ [0;31m✗[0m [0;1;31mapi/database[0m       [0;32m+1[0m ~2 [0;31m±1[0m  [0;31mfailed[0;2m · [0m3 of 4 changes applied   [0;2m6m 12s[0m
+                                aws_db_instance.main not replaced
+   [0;31m┃[0m ╷
+   [0;31m┃[0m │ Error: creating RDS DB Instance (acme-prod-api): operation
+   [0;31m┃[0m   error RDS: CreateDBInstance, https response error StatusCode:
+   [0;31m┃[0m   400, RequestID: 6c1d0b8e-2f4a-4e7b-9c35-8a1f0d7e2b64, api error
+   [0;31m┃[0m   InvalidParameterCombination: Cannot find version 16.1 for
+   [0;31m┃[0m   postgres
+   [0;31m┃[0m │
+   [0;31m┃[0m │   with aws_db_instance.main,
+   [0;31m┃[0m │   on main.tf line 14, in resource "aws_db_instance" "main":
+   [0;31m┃[0m │   14: resource "aws_db_instance" "main" {
+   [0;31m┃[0m │
+   [0;31m┃[0m ╵
+ [0;31m⊘[0m [0;1mapi/service[0m        [0;2m~2[0m        [0;31mdidn't run[0m
+                                [0;2mneeds api/database, which failed[0m
+ [0;31m⊘[0m [0;1mops/alarms[0m         [0;2m~1[0m        [0;31mdidn't run[0m
+                                [0;2mneeds api/database, which failed[0m
+ [0;32m✓[0m [0;1mweb/cdn[0m            ~1        ~ [0;2mcloudfront_distribution.main[0m    [0;2m4m 47s[0m
+ [0;32m✓[0m [0;1mops/iam[0m            ~2        ~ [0;2miam_role.deploy[0m  [0;2m+1[0m             [0;2m2m 06s[0m
+ [0;32m✓[0m [0;1mapi/cache[0m          ~1        ~ [0;2m…replication_group.main[0m         [0;2m3m 12s[0m
+ [0;32m✓[0m [0;1mauth/lambda[0m        ~1        ~ [0;2mlambda_function.pre_signup[0m       [0;2m11.4s[0m
+ [0;32m✓[0m [0;1mapi/alb[0m            ~1 [0;31m-1[0m     [0;31m-[0m [0;2m…rule.legacy_redirect[0m  [0;2m+1[0m         [0;2m4.0s[0m
+ [0;32m✓[0m [0;1mweb/service[0m        ~1        ~ [0;2mecs_service.web[0m                 [0;2m1m 21s[0m
+ [0;32m✓[0m [0;1mapi/dns[0m            [0;32m+1[0m [0;31m-1[0m     [0;31m-[0m [0;2mroute53_record.old_api[0m  [0;2m+1[0m       [0;2m38.9s[0m
+ [0;32m✓[0m [0;1mweb/dns[0m            ~1        ~ [0;2mroute53_record.www[0m alias         [0;2m36.2s[0m
+ [0;32m✓[0m [0;1mdata/alarms[0m        [0;32m+4[0m        [0;32m+[0m [0;2m…metric_alarm.stream_lag[0m  [0;2m+3[0m      [0;2m3.3s[0m
+
+ [0;1;31m✗[0m [0;1;31mk7f2 failed[0;2m · [0mround 1 of 2                                    [0;2m11m 04s[0m
+   [0;2mapplied[0m      20 units[0;2m in full, [0mapi/database[0;2m in part[0m  [0;32m+15[0m ~17 [0;31m-2[0m [0;36m←1[0m
+   [0;2mfailed[0m       [0;31mapi/database[0;2m · [0maws_db_instance.main not replaced; the
+                old one is in place
+   [0;2mdidn't run[0m   api/service, ops/alarms[0;2m · each needs api/database[0m
+   [0;2mnot reached[0m  data/etl[0;2m · round 2 starts only after a clean round 1[0m
+   [0;2munchanged[0m    [0;2m16 units[0m
+
+ [0;1mnext[0m
+   the whole log
+     [0;36mterrace show k7f2 --log[0m
+   once it's fixed, plan what's left and ask again
+     [0;36mterrace apply acme-prod/production[0m

@@ -105,6 +105,12 @@ func TestTheShapesOfARun(t *testing.T) {
 				seam.NoteAttached{Text: "the database replacement is the upgrade"})
 			return run
 		}},
+		{"a question whose delete sign-in isn't set up", "show-signin-unset.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			sum := fullSummary()
+			return w.start(everyShape(config.VerbApply), sum,
+				seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt, SignInMissing: true})
+		}},
 		{"a plan whose offer its tiers refuse", "show-offer-refused.json", func(t *testing.T, w *world) *record.Run {
 			t.Helper()
 			ev := everyShape(config.VerbPlan)

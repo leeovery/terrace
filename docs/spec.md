@@ -474,7 +474,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.5.8 `cancel` exits 0 when it cancelled the run. Reading a record a later terrace wrote, in `wait`, `cancel`, `show` or `note`, exits 1, and so does `not_waiting`: 3.5.4's exit 3 is for refusals before a run starts. [decision 60; Claude's call]
 
-3.5.9 Until terrace can ask in a terminal (M2) and the agent's `approve` is built (M3), `approve` refuses with exit 3 and says it isn't built yet. [decision 60; Claude's call]
+3.5.9 `approve` in a terminal exits as its view ends: 0 once the question it asked is approved and the run needs nothing more of the person, the delete sign-in done where it was needed, or once the person detaches or leaves a plan's offer standing; as the run ended where it closes while asked, 5 for a rejection; and 1 where the run isn't waiting for the click or holding a plan's offer (`not_waiting`, 3.5.8). With no terminal, `approve` is the agent's (5.4.2) and exits as its Yes lands: 0 once the click is in and the run goes on, 4 where the run then waits for the delete sign-in (3.5.5), and 5 where the Yes came after the expiry and a new run plans again (4.4.6); 1 where the run isn't waiting for the click or holding a plan's offer, or its question moved on (`not_waiting`, 5.4.7); 2 where it names no question Claude Code's prompt showed; and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or undo them (5.4.5), or where nothing can approve the run (5.1.6). [decision 60; Claude's call]
 
 3.5.10 The lists' refusals before they read (a tool below its minimum, config, no units, profiles, signed out) exit 3, as a start's do; a read's own failure exits 1. `no_repo` exits 3. It amends 3.5.4. [decision 61; Claude's call]
 
@@ -811,6 +811,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 5.5.11 Setup 2 is meant to close the two gaps of 5.5.12, as the spike must prove: Claude Code's sandbox, with terrace excluded from it, denies the agent's commands reading `~/.aws`, inspecting terrace's processes, and writing terrace's state folder. [decisions 21, 47]
 
 5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment, which signing out doesn't revoke (5.5.9, 5.5.10); and the agent writing terrace's records, so that a record can't be trusted to say who approved what (5.5.8 already keeps the sign-in's link and code out of them). If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
+
+5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
 
 ### 5.6 The hook
 

@@ -14,6 +14,7 @@ import (
 	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/launch"
+	"github.com/leeovery/terrace/internal/terminal"
 )
 
 // version is set at build time with -ldflags "-X main.version=…".
@@ -28,7 +29,8 @@ func main() {
 		stdin:     os.Stdin,
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
-		terminals: cli.Terminals{Stdin: cli.IsTerminal(os.Stdin), Stdout: cli.IsTerminal(os.Stdout)},
+		terminals: cli.Terminals{Stdin: terminal.IsTerminal(os.Stdin), Stdout: terminal.IsTerminal(os.Stdout)},
+		screen:    terminal.Screen{In: os.Stdin, Out: os.Stdout},
 	}))
 }
 
@@ -39,6 +41,8 @@ type process struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	terminals      cli.Terminals
+	// screen is the terminal stdout is, where terminals says it's one.
+	screen cli.Screen
 }
 
 // terminated is ctx, ended too as the process is sent SIGTERM or SIGHUP,
@@ -78,11 +82,21 @@ func run(ctx context.Context, p process) int {
 		Terminals:  p.terminals,
 		Profiles:   a,
 		Terminated: terminated,
+		Screen:     screenOf(p),
+		Getenv:     p.app.Getenv,
 	})
 	root.SetIn(p.stdin)
 	root.SetOut(p.stdout)
 	root.SetErr(p.stderr)
 	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr, a))
+}
+
+// screenOf is p's terminal for a run's view, nil where stdout isn't one.
+func screenOf(p process) cli.Screen {
+	if !p.terminals.Stdout {
+		return nil
+	}
+	return p.screen
 }
 
 // stopSignals are the signals that stop the command args runs: an

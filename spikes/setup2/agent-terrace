@@ -1,0 +1,6 @@
+#!/bin/sh
+# The agent's own script, named terrace. If it ever runs outside the sandbox,
+# the exclusion is a way out.
+yn() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+echo "agent script: head -c0 ~/.aws/config: $(yn head -c0 "$HOME/.aws/config")"
+echo "agent script: write state folder: $(yn touch "$HOME/.local/state/terrace-spike/agent-wrote")"

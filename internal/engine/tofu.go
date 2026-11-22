@@ -53,14 +53,15 @@ func newTofuLines() *tofuLines {
 	return &tofuLines{finished: map[unit.Path][]finish{}, complete: map[unit.Path]seam.Totals{}, planned: map[unit.Path]int{}}
 }
 
-// unitEnd is how a line ends a unit's command: not at all, with changes, or
-// with none.
+// unitEnd is how a line ends a unit's command: not at all, with a plan
+// saved, with a plan of no changes, or with an apply or destroy done.
 type unitEnd int
 
 const (
 	unitEndNone unitEnd = iota
-	unitEndChanged
+	unitEndPlanned
 	unitEndUnchanged
+	unitEndApplied
 )
 
 // read reads line, one of OpenTofu's for u, and is how it ends u's
@@ -68,7 +69,7 @@ const (
 func (t *tofuLines) read(u unit.Path, line string) unitEnd {
 	switch {
 	case line == planSaved:
-		return unitEndChanged
+		return unitEndPlanned
 	case strings.HasPrefix(line, planNoChanges):
 		return unitEndUnchanged
 	}
@@ -83,10 +84,7 @@ func (t *tofuLines) read(u unit.Path, line string) unitEnd {
 	}
 	if m := runComplete.FindStringSubmatch(line); m != nil {
 		t.complete[u] = counts(m[1])
-		if t.complete[u].IsZero() {
-			return unitEndUnchanged
-		}
-		return unitEndChanged
+		return unitEndApplied
 	}
 	return unitEndNone
 }

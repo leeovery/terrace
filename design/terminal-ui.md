@@ -88,7 +88,7 @@ Every state has a mark of its own, so a frame read as `.txt` says all a coloured
 
 **A unit's row in a run.** ` ● ops/sns            +1        + aws_sns_topic.oncall`, its time at the right edge:
 - the mark at column 1
-- the unit's name, bold, from column 3, in a column as wide as the run's longest name plus one. The column is set when the run starts, from every unit it holds, so rows streamed in one at a time line up. In the frames the longest is `platform/endpoints`, so the counts start at column 22.
+- the unit's name, bold, from column 3, in a column as wide as the run's longest name plus one, and never narrower than 16 cells, so a short name never reaches a running unit's mark. The column is set when the run starts, from every unit it holds, so rows streamed in one at a time line up. In the frames the longest is `platform/endpoints`, so the counts start at column 22.
 - the counts, in a 10-cell column: `+1 ~2 ±1 -1 ←1 →1 ⊖1`, each in its kind's colour, in that order, zero counts left out, a space between
 - the changes, from the counts column plus 10 (column 32 in the frames)
 - the time, faint, ending at the right edge
@@ -110,7 +110,7 @@ Below 70 columns, the changes go to the line under the name: at column 5 in a ru
 
 **What's live.** In a run's view, a block at the foot redraws in place, and everything above it is settled and never changes. The block holds, top to bottom (`plan-108`, `apply-108`):
 1. the progress line
-2. a line per running unit
+2. a line per running unit, in the order they started
 3. in a plan, the no-changes rollup, then the queued rollup; in an apply, the queued rollup, then the units waiting for round 2
 4. a blank row, then the key line: `ctrl-c detach or cancel   l log   s show`
 
@@ -563,12 +563,12 @@ An ASCII fallback for terminals without Unicode. Themes and colour settings (dec
 
 ## Known limits
 
-- **A terminal narrowed mid-run** below a live line's width wraps that line once before the next redraw reads the new width, and leaves a stray line above the block. A terminal made shorter does the same.
+- **A terminal narrowed mid-run** rewraps the rows that settled before, as a terminal does. The block keeps to the new width from the next redraw, and goes while the terminal is under 52 columns or 10 rows.
 - **Below 52 columns** the flow draws at 52, so lines wider than the terminal wrap on it.
 - **Relative times in settled lines** (`expires 15:02, in 52m`) are as of when they printed. The compact summary leaves them out for that reason.
 - **Glyph widths.** Emoji joined into one glyph count as two cells, as the Unicode width tables say. A terminal that draws them wider overflows a line of tool output that holds them.
 - **No background answer.** A light terminal that answers neither OSC 11 nor `COLORFGBG` gets the dark shade, which reads less well on it, and no band.
-- **Ctrl-Z, then `fg`.** The next redraw goes up the block's height from wherever the shell left the cursor, and can leave rows of the old block above.
+- **Ctrl-Z, then `fg`.** Ctrl-Z erases the block and puts the terminal back before terrace stops, and `fg` draws the block again from where the shell left the cursor. Continued in the background (`bg`), terrace draws rows alone and reads no keys, and the keys don't come back once it's in the foreground again: Ctrl-C there is an interrupt, which detaches. Where nothing could continue it, as where terrace is a tmux pane's or an ssh session's first process, Ctrl-Z does nothing, as the system has it.
 - **Claude Code's wrapping.** Claude Code wraps the compact summary and the one-line summary at its own width, and draws its prompt its own way, which can change.
 
 ## Build

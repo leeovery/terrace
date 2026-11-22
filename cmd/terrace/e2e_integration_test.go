@@ -460,8 +460,9 @@ func (w *world) record(code seam.Code) *record.Run {
 
 // golden checks the JSON document doc against testdata/e2e/name.json,
 // writing it there with -update. What changes from one run to the next is
-// normalised first: times, durations, the world's folder, terraform_data's
-// random ids, and codes, each as the code at its place in codes.
+// normalised first: times, the clock times the compact summary reads,
+// durations, the world's folder, terraform_data's random ids, and codes,
+// each as the code at its place in codes.
 func (w *world) golden(name, doc string, codes ...seam.Code) {
 	w.t.Helper()
 	got := normalised(doc, w.dir, codes)
@@ -485,6 +486,7 @@ func (w *world) golden(name, doc string, codes ...seam.Code) {
 
 var (
 	timeRE     = regexp.MustCompile(`"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})"`)
+	clockRE    = regexp.MustCompile(`\b\d{2}:\d{2}\b`)
 	durationRE = regexp.MustCompile(`"duration": [0-9.e+-]+`)
 	uuidRE     = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	wordRE     = regexp.MustCompile(`\b[a-z0-9]{4}\b`)
@@ -493,6 +495,7 @@ var (
 func normalised(doc, dir string, codes []seam.Code) string {
 	doc = strings.ReplaceAll(doc, dir, "<world>")
 	doc = timeRE.ReplaceAllString(doc, `"<time>"`)
+	doc = clockRE.ReplaceAllString(doc, "<clock>")
 	doc = durationRE.ReplaceAllString(doc, `"duration": 0`)
 	doc = uuidRE.ReplaceAllString(doc, "<id>")
 	return wordRE.ReplaceAllStringFunc(doc, func(word string) string {

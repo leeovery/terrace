@@ -20,7 +20,8 @@ var errExit = &runner.ExitError{Code: 1, Err: errors.New("exit status 1")}
 
 // 4.S20, 4.3.3: an apply in a tier that allows it runs Terragrunt's apply
 // with no plan phase and no question; each unit's counts are OpenTofu's
-// own, and a unit with no changes folds into the unchanged.
+// own, and a unit with no changes settles as an apply of nothing, which
+// the close folds into the unchanged.
 func TestAnApplyInATierThatAllowsItRunsWithNoPlanOrQuestion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)}, allowed)
@@ -41,16 +42,18 @@ func TestAnApplyInATierThatAllowsItRunsWithNoPlanOrQuestion(t *testing.T) {
 		if len(w.tg.Planned()) != 0 || len(applied) != 1 || applied[0].Plans != "" || applied[0].Verb != config.VerbApply {
 			t.Fatalf("planned %d times, applied %+v, want one apply with no plan phase", len(w.tg.Planned()), applied)
 		}
-		want := []seam.Type{seam.TypeRunStarted, seam.TypeApplyStarted, seam.TypeUnitApplied, seam.TypeRoundFinished, seam.TypeRunFinished}
+		want := []seam.Type{seam.TypeRunStarted, seam.TypeApplyStarted, seam.TypeUnitApplied, seam.TypeUnitApplied, seam.TypeRoundFinished, seam.TypeRunFinished}
 		if got := w.types(); !slices.Equal(got, want) {
 			t.Errorf("the run's steps = %v, want %v", got, want)
 		}
-		if close.Totals != (seam.Totals{Add: 1, Change: 1}) || !slices.Equal(close.Unchanged, []unit.Path{cache}) {
-			t.Errorf("the close's totals = %+v, unchanged %v, want 1 added, 1 changed, api/cache unchanged", close.Totals, close.Unchanged)
+		if close.Totals != (seam.Totals{Add: 1, Change: 1}) || !slices.Equal(close.Unchanged, []unit.Path{cache}) || len(close.Results) != 1 {
+			t.Errorf("the close's totals = %+v, unchanged %v, results %+v, want 1 added, 1 changed, api/cache unchanged and no result of its own",
+				close.Totals, close.Unchanged, close.Results)
 		}
 		changes := []seam.Change{{Kind: seam.ChangeKindAdd, Address: "aws_db_parameter_group.main"}, {Kind: seam.ChangeKindChange, Address: "aws_db_instance.main"}}
-		if got := events[seam.UnitApplied](w); len(got) != 1 || !reflect.DeepEqual(got[0].Changes, changes) {
-			t.Errorf("the units applied = %+v, want api/database's two changes", got)
+		got := events[seam.UnitApplied](w)
+		if len(got) != 2 || !reflect.DeepEqual(got[0].Changes, changes) || got[1].Unit != cache || len(got[1].Changes) != 0 {
+			t.Errorf("the units applied = %+v, want api/database's two changes, then api/cache's none", got)
 		}
 		if close.End != seam.StateDone {
 			t.Errorf("the close = %s, want done", close.End)

@@ -69,10 +69,12 @@ func (w *world) hook(stdin string) *hookOutput {
 	return &out
 }
 
-// 5.3.4, 5.6.6, 5.S7, 5.S21: for `terrace approve <code>` alone, the hook
-// asks, with the run's one-line summary as the reason the person sees,
-// and pins the question the run asks on the command the prompt runs,
-// keeping the tool's other fields.
+// 5.3.4, 5.6.6, 7.7.4, 5.S7, 5.S21: for `terrace approve <code>` alone,
+// the hook asks, with the run's one-line summary as the reason the person
+// sees, its red flags by name and its amber ones counted, and for a run
+// nothing can approve, that nothing can (5.1.6); and it pins the question
+// the run asks on the command the prompt runs, keeping the tool's other
+// fields.
 func TestHookAsksAboutAnApproveWithTheRunsOneLineSummary(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -84,7 +86,7 @@ func TestHookAsksAboutAnApproveWithTheRunsOneLineSummary(t *testing.T) {
 		{"an apply waiting for the click and the sign-in", func(w *world) { w.waiting(seam.NeedClickAndSignin) },
 			"terrace k7f2: apply acme-prod/production (tier production) · ~4 · then the delete sign-in"},
 		{"a plan whose offer stands", func(w *world) { w.planned(seam.NeedClick) },
-			"terrace k7f2: plan acme-prod/production (tier production) · +1 ~1 · then the apply of this plan"},
+			"terrace k7f2: plan acme-prod/production (tier production) · +1 ~1 · then the apply"},
 		{"a destroy waiting", func(w *world) {
 			run := w.start(started("destroy"))
 			w.append(run,
@@ -92,6 +94,14 @@ func TestHookAsksAboutAnApproveWithTheRunsOneLineSummary(t *testing.T) {
 					Units: []seam.UnitChanges{{Unit: vpc, Changes: []seam.Change{{Kind: seam.ChangeKindDestroy, Address: "aws_vpc.main"}}}}},
 				seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: epoch.Add(time.Hour)})
 		}, "terrace k7f2: destroy acme-prod/production (tier production) · -1 · then the destroy"},
+		{"an apply with flags", func(w *world) {
+			sum := fullSummary()
+			w.start(started("apply"), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
+		}, "terrace k7f2: apply acme-prod/production (tier production) · +1 ±1 -1 · ✖ replaces aws_db_instance.main, which holds data · ✗ acme-prod/production/ops/alarms failed to plan · ▲ 1 destroy · then the delete sign-in"},
+		{"an apply nothing can approve, its sign-in not set up", func(w *world) {
+			sum := fullSummary()
+			w.start(started("apply"), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt, SignInMissing: true})
+		}, "terrace k7f2: apply acme-prod/production (tier production) · +1 ±1 -1 · ✖ replaces aws_db_instance.main, which holds data · ✗ acme-prod/production/ops/alarms failed to plan · ▲ 1 destroy · nothing can approve it: its delete sign-in wasn't set up when it started"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

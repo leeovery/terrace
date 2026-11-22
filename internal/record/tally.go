@@ -12,11 +12,13 @@ import (
 // left out. It takes the run's unit events in the order they're recorded:
 // the run's process takes each it writes, whether or not the record took
 // it, and the record those a run whose process has gone left in its events
-// file. What no event says, the run's process adds itself: a result
-// Terragrunt reported cancelled or unknown, a unit an apply with no plan
-// phase found unchanged, a plan read before its event is written, a unit
-// its stale plan sends on to a round the run may never reach, and the
-// account guard's refusals.
+// file. Each unit's latest word in a round stands: a unit settles as it
+// finishes, and Terragrunt's report at the round's end replaces that word
+// with its own. What no event says, the run's process adds itself: a result
+// Terragrunt reported cancelled or unknown, whether an apply changed
+// nothing as OpenTofu's counts say, a plan read before its event is
+// written, a unit its stale plan sends on to a round the run may never
+// reach, and the account guard's refusals.
 type Tally struct {
 	results   []seam.Result
 	unchanged map[unit.Path]bool
@@ -30,10 +32,24 @@ type Tally struct {
 }
 
 // roundTally is what a round's events say of it: whether its apply began
-// and finished, and what it applied.
+// and finished, and what it applied, as its finish counts it, or until
+// then each unit's apply, which a later word of the unit takes back.
 type roundTally struct {
 	began, finished bool
-	totals          seam.Totals
+	finishTotals    seam.Totals
+	units           map[unit.Path]seam.Totals
+}
+
+// totals are what the round applied.
+func (r *roundTally) totals() seam.Totals {
+	if r.finished {
+		return r.finishTotals
+	}
+	var t seam.Totals
+	for _, u := range r.units {
+		t = t.Plus(u)
+	}
+	return t
 }
 
 // plannedIn is a unit's plan: its round, and how many changes it holds.
@@ -62,36 +78,49 @@ func NewTally() *Tally {
 
 // Take takes e, the run's next event: a unit's plan, apply, failure, skip
 // or exclusion, and a round's apply begun or finished. It passes over
-// every other.
+// every other. A unit's plan, apply, failure or skip replaces what an
+// earlier one said of its outcome in the round, and its exclusion whatever
+// the tally held of it, which can only be of the round Terragrunt leaves it
+// out of, a unit with a result going on to no later round: a unit is in one
+// of the close's lists alone (3.4.26). So does a round's finish sending it
+// on to the next round. An apply of no changes, of a unit the tally read
+// no plan of in its round, as an apply with no plan phase, is unchanged.
+// Its event can't say what OpenTofu's counts do, where the run's process
+// holds them (Applied, Unchanged): an apply that only imports or forgets,
+// which the process holds applied, reads unchanged here, and a destroy of
+// nothing, which it holds unchanged, reads applied, of none.
 func (t *Tally) Take(e seam.Event) {
 	switch ev := e.(type) {
 	case seam.UnitPlanned:
+		t.Forget(ev.Unit, ev.Round)
 		t.planned(ev)
 	case seam.UnitApplied:
-		t.results = append(t.results, seam.Result{
-			Unit: ev.Unit, Outcome: seam.OutcomeApplied, Round: ev.Round, Duration: ev.Duration,
-			Applied: len(ev.Changes), Planned: len(ev.Changes),
-		})
-		if r := t.round(ev.Round); !r.finished {
-			r.totals = r.totals.Plus(seam.Count(ev.Changes))
+		if p, read := t.plans[ev.Unit]; len(ev.Changes) == 0 && (!read || p.round != ev.Round) {
+			t.Unchanged(ev.Unit, ev.Round)
+		} else {
+			t.Applied(ev)
 		}
 	case seam.UnitFailed:
+		t.Forget(ev.Unit, ev.Round)
 		t.results = append(t.results, seam.Result{
 			Unit: ev.Unit, Outcome: seam.OutcomeFailed, Round: ev.Round, Duration: ev.Duration,
 			Applied: ev.Applied, Planned: ev.Planned, Failure: ev.Failure,
 		})
 	case seam.UnitSkipped:
+		t.Forget(ev.Unit, ev.Round)
 		t.results = append(t.results, seam.Result{
 			Unit: ev.Unit, Outcome: seam.OutcomeSkipped, Round: ev.Round, Duration: ev.Duration, Needs: ev.Needs,
 		})
 	case seam.UnitExcluded:
+		t.forget(ev.Unit, func(int) bool { return true })
 		t.excluded = append(t.excluded, ev)
 	case seam.ApplyStarted:
 		t.round(ev.Round).began = true
 	case seam.RoundFinished:
 		r := t.round(ev.Round)
-		r.finished, r.totals = true, ev.Totals
+		r.finished, r.finishTotals = true, ev.Totals
 		for _, w := range ev.Waiting {
+			t.Forget(w.Unit, ev.Round)
 			t.waits[w.Unit] = ev.Round + 1
 		}
 	}
@@ -112,20 +141,61 @@ func (t *Tally) planned(ev seam.UnitPlanned) {
 			Unit: ev.Unit, Outcome: seam.OutcomeNotReached, Round: ev.Round, Planned: len(ev.Changes), Mocks: ev.Mocks,
 		})
 	}
-	if len(ev.Changes) == 0 && len(ev.Outputs) == 0 && ev.Wait == nil && ev.Mocks == nil {
+	if ev.Unchanged() {
 		t.unchanged[ev.Unit] = true
 	} else {
 		delete(t.unchanged, ev.Unit)
 	}
 }
 
+// Applied takes ev, a unit's apply, applied, its changes counted in the
+// round's totals, in place of what the tally held of the unit's outcome in
+// its round, as OpenTofu's counts say of an apply that only imports or
+// forgets, which its event names no change of.
+func (t *Tally) Applied(ev seam.UnitApplied) {
+	t.Forget(ev.Unit, ev.Round)
+	t.results = append(t.results, seam.Result{
+		Unit: ev.Unit, Outcome: seam.OutcomeApplied, Round: ev.Round, Duration: ev.Duration,
+		Applied: len(ev.Changes), Planned: len(ev.Changes),
+	})
+	t.round(ev.Round).units[ev.Unit] = seam.Count(ev.Changes)
+}
+
+// Unchanged marks u unchanged in round, as OpenTofu's counts of its apply
+// say it changed nothing, in place of what the tally held of its outcome
+// there (4.3.3).
+func (t *Tally) Unchanged(u unit.Path, round int) {
+	t.Forget(u, round)
+	t.unchanged[u] = true
+}
+
 // Add adds r, a unit's result no event of its own says: one Terragrunt
 // reported cancelled or unknown, its error ignored by its errors block
-// included.
-func (t *Tally) Add(r seam.Result) { t.results = append(t.results, r) }
+// included. It replaces what the tally held of the unit's outcome in r's
+// round, as a later event does.
+func (t *Tally) Add(r seam.Result) {
+	t.Forget(r.Unit, r.Round)
+	t.results = append(t.results, r)
+}
 
-// Unchanged marks u unchanged, as an apply with no plan phase found it.
-func (t *Tally) Unchanged(u unit.Path) { t.unchanged[u] = true }
+// Forget drops what the tally holds of u's outcome in round: its result
+// there, what its apply added to the round's totals, and its being
+// unchanged, as a later word of u in the round replaces it, or a stale plan
+// sends u on to a later round.
+func (t *Tally) Forget(u unit.Path, round int) {
+	t.forget(u, func(n int) bool { return n == round })
+}
+
+// forget drops what the tally holds of u's outcome in the rounds in says.
+func (t *Tally) forget(u unit.Path, in func(round int) bool) {
+	delete(t.unchanged, u)
+	t.results = slices.DeleteFunc(t.results, func(r seam.Result) bool { return r.Unit == u && in(r.Round) })
+	for n, r := range t.rounds {
+		if in(n) {
+			delete(r.units, u)
+		}
+	}
+}
 
 // Refuse marks u held back from its apply by the account guard, with the
 // mismatch it found (2.5.3).
@@ -154,7 +224,7 @@ func (t *Tally) Wait(u unit.Path, round int) { t.waits[u] = round }
 func (t *Tally) Settle(units []unit.Path, round int, end seam.State) Settled {
 	s := Settled{Results: slices.Clone(t.results), Excluded: slices.Clone(t.excluded)}
 	for _, r := range t.rounds {
-		s.Totals = s.Totals.Plus(r.totals)
+		s.Totals = s.Totals.Plus(r.totals())
 	}
 	for _, u := range units {
 		if t.unchanged[u] {
@@ -220,7 +290,7 @@ func (t *Tally) settled() map[unit.Path]bool {
 func (t *Tally) round(n int) *roundTally {
 	r, ok := t.rounds[n]
 	if !ok {
-		r = &roundTally{}
+		r = &roundTally{units: map[unit.Path]seam.Totals{}}
 		t.rounds[n] = r
 	}
 	return r

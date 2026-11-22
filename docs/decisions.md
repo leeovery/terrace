@@ -1173,3 +1173,157 @@ Ignoring the signal doesn't help: Go programs die of it on a broken stdout whate
 - Terragrunt's log cuts a tool's stdout into 32 KiB messages and writes a character split at a cut as U+FFFD. So a unit whose outputs carry a non-ASCII character at a cut reads as unreadable, never as a wrong value. Re-reading such a unit alone, with its stdout forwarded raw, would be lossless, and waits for a need.
 - Where one account's needs interleave by glob, the profiles refusal of `output` can give a step that is refused again, as a start's refusal can (2.4.5). It fails safe, as a refusal.
 - The plan files go before an event that ends the run is written, so a run never reads closed while they're still on disk. Where that write fails (a full disk, an I/O error), the run reads as before with its plans gone. A later approve then fails, refused as unreviewed, and nothing applies unreviewed.
+
+
+---
+
+## 62. What the hook guards, and how the agent's approve is pinned
+
+**Date:** 2026-11-20 · **Status:** Claude's calls, under Lee's handover of the build. Each follows decisions 20 and 21: the hook stops the agent's mistakes and accidents, and fails closed on what it can't read. The spec lines that hold them are marked "[decision 62; Claude's call]".
+
+**Context.** M3 builds the agent's side: `terrace hook`, `terrace setup`, the guide, and `approve` run by the agent. Two reviewers tried to get past the hook, and found gaps in the spec's own lists as well as in the code.
+
+**Decision.**
+1. **The pin.** Only Claude Code's prompt can lead to an approval.
+   - For `terrace approve <code>` alone, the hook answers "ask" with the run's one-line summary. Its `updatedInput` rewrites the command to name the question the person was shown, as a hidden `--question` flag.
+   - With no terminal, `approve` refuses without that flag.
+   - The hook refuses any line where the agent writes the flag itself, or names `approve` anywhere but alone.
+   - If Claude Code ever dropped `updatedInput`, approve would refuse, approving nothing.
+   - The approval is recorded `by` the user, `via` Claude Code's prompt.
+2. **What the hook refuses** gains, beyond 5.6.3's first list:
+   - `refresh` and `test`;
+   - `init` with `-migrate-state` or `-force-copy`;
+   - `workspace delete`;
+   - Terragrunt's `backend delete`, `migrate` and `bootstrap`, and its older `apply-all` and `destroy-all`.
+
+   Each writes state or real infrastructure.
+3. **How the hook reads a line.**
+   - **The parser:** it reads the line with a real shell parser (`mvdan.cc/sh`), as bash.
+   - **Command position:** a tool's name counts only in command position, or after a wrapper (`env`, `sudo`, `mise exec`, `xargs`, `find -exec` and the like). So a line that only mentions a tool, such as `grep terraform`, passes.
+   - **Fails closed:** a line it can't read is refused. That includes zsh-only syntax and glob qualifiers, a computed command, and a glob in a command's name.
+   - **Writes:** only a write to a guarded file asks, never a mention of it.
+4. **What `setup` guards** adds `.claude/settings.local.json`, since it can switch hooks off. The settings check refuses settings where either file sets `disableAllHooks`, or gives terrace's hook a timeout.
+5. **The hook's reach.**
+   - **Tools:** it guards Claude Code's Monitor tool as well as Bash, since both run shell commands.
+   - **Its command:** `terrace hook || exit 2`, so a hook that can't run blocks rather than lets a command through.
+
+**Why.** Each closes a way past the gate that a reviewer reproduced, or one the agent could fall into by mistake. Each over-refusal cut was costing the agent a retry in ordinary work.
+
+**Accepted.**
+- **Indirect routes.** The hook can't see into scripts, make targets, interpreters such as `python -c`, git's command-running config, or the person's shell aliases and functions. The guide tells the agent never to apply through them. 5.4.2 already names the hostile agent as out of the gate's reach.
+- **The fail-closed cost.** A repo's committed settings name `terrace hook || exit 2`, so a teammate without terrace on the PATH has every shell command in a Claude Code session blocked until they install it.
+- **Zsh syntax.** A line written in zsh-only syntax is refused as unreadable. The agent rewrites it in plain shell.
+
+
+---
+
+## 63. Setup 2 stays out of v1
+
+**Date:** 2026-11-20 · **Status:** agreed with Lee. Follows decision 47's fallback.
+
+**Context.** Decision 47 brought Setup 2 into v1 on one condition: a spike had to prove that Claude Code's sandbox, with terrace excluded from it, closes the delete sign-in's two gaps (5.5.12):
+- the agent's commands reading the delete credentials from the apply's environment;
+- the agent's commands writing terrace's state folder.
+
+The spike (`spikes/setup2/`) ran real Claude Code sessions.
+- **What the sandbox closes:** the direct routes. The agent's commands couldn't read `~/.aws`, read another process's environment, or write the state folder.
+- **What it can't close:** the indirect route. An excluded `terrace` runs Terragrunt and OpenTofu outside the sandbox, and they run code the agent can write, such as a `run_cmd` in a `terragrunt.hcl`. In the spike, that code read `~/.aws`, wrote the state folder, and took the stand-in delete credentials. So against a deliberately hostile agent both gaps stay open.
+- **What it costs:** Setup 2 also means sandboxing the person's Claude Code sessions, rules that stop the agent editing a project's skills, and `terrace` breaking whenever it isn't alone on its line.
+
+**Decision.** v1 leaves Setup 2 out. terrace never sets up or recommends a sandbox. `docs/credentials.md` states the two gaps plainly as known limits: while a delete applies, a deliberately hostile agent running as the same user could in principle read that apply's credentials or write terrace's run records. terrace guards against mistakes, not a hostile agent (5.4.2).
+
+**Why.** The spike didn't prove the condition decision 47 set. Lee doesn't want his Claude Code sessions sandboxed for a gate that would still leave both gaps open.
+
+**Considered.** Offering Setup 2 in the docs as optional hardening of the direct routes. Left out unless Lee asks for it.
+
+
+---
+
+## 64. The name column is never narrower than 16 cells
+
+**Date:** 2026-11-20 · **Status:** agreed with Lee.
+
+**Context.** The signed-off layout sets a run's name column as wide as its longest name plus one, and puts a running unit's ◆ or ◇ mark two cells before the gutter. So the longest names always reach the mark while they run, and are cut from the start. With long paths that reads well (`…/endpoints`). But unit names are relative to the target (decision 32), so a run in one account and region has short names, and the cut left them as `…rvice`, `…abase`, or nothing at all. The same narrow column let a rollup's names overwrite its label (`○ 2 queudns · kms`).
+
+**Decision.** The name column is never narrower than 16 cells. A running unit's name is cut only where it would reach its mark, so a short name never is. `design/terminal-ui.md` says so where it defines the name column.
+
+**Why.** No drawn frame's longest name is under 16 cells, so every signed-off view stays exactly as drawn, and runs with short names get room.
+
+**Considered.**
+- Widening the name column by two cells everywhere, so no running name is ever cut. It would have moved the gutter in every view, and meant regenerating the frames and redrawing them in Paper.
+- Keeping the signed-off cut as it was.
+
+
+---
+
+## 65. Units settle as OpenTofu says they're done, and Terragrunt's report has the last word
+
+**Date:** 2026-11-22 · **Status:** Claude's calls, under Lee's handover of the build.
+
+**Context.** The engine wrote each unit's result at its round's end, from Terragrunt's report. So the live view settled nothing until a round was over, and its "about 25s left" was never filled.
+
+**Decision.**
+1. **What settles a unit live** is OpenTofu's own last line, read from the info-level log terrace already reads:
+   - `Apply complete!` settles an apply, and `Destroy complete!` a destroy;
+   - `No changes.` settles a plan, but only where the unit can't wait for a later round (4.3.5–4.3.8): it read no mock outputs, and every dependency in the call has settled with no changes.
+
+   A unit starts at its first line of the run's own command, not at Terragrunt's `init` of a dependency it reads.
+2. **What settles at the round's end:**
+   - **A plan with changes.** Its changes come from the plan JSON, which Terragrunt writes after OpenTofu's last line. The only exact earlier signal is Terragrunt's debug log, which writes dependency outputs, sensitive ones included, in clear.
+   - **A failure,** since errors can be retried.
+3. **The report has the last word:**
+   - **An agreeing report:** nothing new is written, and the close keeps Terragrunt's durations.
+   - **A disagreeing word** (failed, skipped or excluded) replaces the live one. The seam says that a unit's later word in a round replaces its earlier one.
+   - **No word of its own** (not run, unknown, cancelled): the live word stands, since OpenTofu applied.
+   - **An error the estate's config ignores, after a live apply:** the live word stands too.
+4. **The estimate** is the round's own pace: time since the round began, over units settled, times units left. It's shown only once a unit has settled. The flow rounds it and counts it down between entries.
+
+**Why.** It's OpenTofu's and Terragrunt's own words, read as they come, so terrace derives nothing a tool already says. The report stays the authority it was.
+
+**Accepted.** A dead run's close, rebuilt from the events file, can differ from the live close in three rare cases:
+- a free apply that only imports or forgets;
+- a destroy that finds nothing left to destroy;
+- a unit applied live, then found stale, in a round that failed.
+
+**Considered.**
+- **Terragrunt's debug log,** ruled out for writing sensitive outputs in clear.
+- **Watching for Terragrunt's plan JSON files to appear,** to settle plans with changes live.
+- **Asking Terragrunt upstream** for an info-level per-unit finish line.
+- **Basing the estimate on earlier runs' durations,** which would need a history model of terrace's own.
+
+
+---
+
+## 66. Only a deliberate keypress answers, and the words for a run nothing can approve
+
+**Date:** 2026-11-22 · **Status:** the wording is agreed with Lee; the rest are Claude's calls, under Lee's handover of the build. The calls follow decision 38: one keypress answers, and stray input never approves.
+
+**Context.** Slice 4 draws the summary, the questions and their answers. Two review rounds found ways for input other than the person's deliberate keypress to answer a question:
+- a paste holding an `a`;
+- keys typed before the question showed, on a slow link;
+- the tail of a terminal's reply split across reads.
+
+They also found that a run needing the delete sign-in, where none was set up, could be clicked into a wait that could never end.
+
+**Decision.**
+1. **What answers a question:**
+   - **A burst answers nothing:** a read that brings more than one key's bytes, or carries an unfinished sequence in or out.
+   - **Pastes are dropped:** bracketed paste is on while terrace reads keys, except under `TERM=dumb`, and everything pasted is dropped.
+   - **A DA1 fence:** after drawing a question, terrace sends DA1 and drops every key until the terminal answers, or for a second at most. The terminal answers only after drawing the question, and its input is in order, so nothing sent before the person could see the question answers it.
+2. **A run needing the delete sign-in, where none was set up when it started (5.1.6):**
+   - The record refuses the click, so the run can't wait for a sign-in that can't happen.
+   - Every view says so: the question, plain output, the compact and one-line summaries, and `--json`'s `signin_missing`.
+   - The words say it can't be approved, and to set the sign-in up and plan again. A run's delete sign-in is fixed when it starts.
+3. **Small endings:**
+   - **A withdrawn offer:** a plan whose offer is withdrawn exits 0, since the plan itself succeeded.
+   - **An offer held by another run:** taking it while another apply holds its units keeps the offer up, with a line saying so.
+   - **Notes:** a note the agent attaches before the summary prints in the summary. Where no summary comes, it prints before the close.
+4. **Wording no frame drew:** for the sign-in that isn't set up, the offer left standing, Ctrl-C at a waiting question, the held offer, and the compact summary's ending with no question. Lee approved it.
+
+**Why.** The approval gate's promise is that only the person's deliberate keypress, made after seeing the question, approves. Each rule closes a way a reviewer reproduced on a pty.
+
+**Accepted.** An `a` batched with another key into one read, as over mosh, answers nothing. That's safe, though the person must press it again.
+
+**Considered.**
+- Dropping keys for a fixed time after the question is drawn. It's no help on a slow link, and it loses a deliberate keypress on a fast one.
+- Letting a run take a delete sign-in set up after it started. A run's policy is fixed at its start.

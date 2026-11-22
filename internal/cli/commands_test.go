@@ -34,18 +34,6 @@ func TestStartReturnsTheRunAtOnce(t *testing.T) {
 	}
 }
 
-// 13.2.4: without --json, until the terminal views come, a command prints
-// one plain line: the run's code and state, and its watch command.
-func TestStartPrintsOnePlainLine(t *testing.T) {
-	w := newWorld(t)
-
-	code, stdout, _ := w.terrace("plan", "acme-prod/production")
-
-	if want := "k7f2 planning · terrace watch k7f2\n"; code != 0 || stdout != want {
-		t.Errorf("terrace plan = %d, %q; want 0 and %q", code, stdout, want)
-	}
-}
-
 // 4.1.7: a run started with no terminal on stdin and stdout is the
 // agent's; one started with a terminal on either is the person's.
 func TestStartRunsAsTheAgentWithNoTerminal(t *testing.T) {
@@ -265,24 +253,6 @@ func TestNoteRefusesNoText(t *testing.T) {
 
 	if code, _, stderr := w.terrace("note", "k7f2", "  "); code != 2 || stderr != "terrace: a note needs its text\n" {
 		t.Errorf("terrace note with no text = %d, %q; want 2", code, stderr)
-	}
-}
-
-// 13.2.4: in a terminal, this terrace approves nothing: approve refuses
-// as a later terrace's, and exits 3.
-func TestApproveInATerminalApprovesNothing(t *testing.T) {
-	w := newWorld(t)
-	w.terminals = cli.Terminals{Stdin: true, Stdout: true}
-	run := w.waiting(seam.NeedClick)
-
-	code, _, stderr := w.terrace("approve", "k7f2")
-
-	const want = "terrace: approve in a terminal isn't built yet: nothing is approved\n"
-	if code != 3 || stderr != want {
-		t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
-	}
-	if st, err := run.State(t.Context()); err != nil || st.State != seam.StateWaiting {
-		t.Errorf("the run after approve = %s, %v, want still waiting", st.State, err)
 	}
 }
 

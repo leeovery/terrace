@@ -25,6 +25,7 @@ terrace runs this repo's Terragrunt and OpenTofu for you and the user together. 
 - Where the question was answered or moved on before the Yes, `approve` exits 1 and says what the run is doing; where it asks again, approve again.
 - `approve` exits 2 where it names no question, as when run other than through Claude Code's prompt, and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or any Claude Code settings undo it: hand the user `terrace setup`, or the setting approve names, to remove.
 - A run that carries `held` waits for a login, not an approval: hand the user `held.login`.
+- A run that carries `signin_missing` can't be approved: don't ask. It waits until it's rejected, cancelled or expires; hand the user `terrace accounts`, which shows how to set the sign-in up, then plan again. `approve` on it exits 3.
 - You can't reject a run; you can `terrace cancel <code>`.
 
 ## When a run ends
@@ -65,6 +66,7 @@ Times are RFC 3339 with their offset, durations seconds, unit paths slash paths 
 | `watch`, `next` | the command that follows it; the steps after its close, each a `lead` and a `command` |
 | `notes` | your notes on it, each `text` and `at` |
 | `held` | optional: a click held for a login, `profile` to sign in to and `login`, the command that signs it in |
+| `signin_missing` | optional, true while its question waits: nothing can approve it, as it needs the delete sign-in and that wasn't set up when it started |
 | `offer_refused` | optional: why a plan's offer can't be taken, `kind` (`never`, `no_account` or `profiles`), `tiers` and `units` |
 | `stopped_while`, `stopped_said` | optional: what it was doing when its process stopped without closing it, and that process's last stderr lines |
 | `unreadable` | optional: its record can't be read in full, `kind` (`version`, a later terrace's; `state`, refused by the system) and `folder` |

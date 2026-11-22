@@ -1,0 +1,60 @@
+ terrace ─ apply acme-prod/production                   eu-west-1 · k7f2
+ planned 14:02 · expires 15:02, in 52m · tier production
+ needs your click and sign-in
+
+ ✖ replaces aws_db_instance.main                            api/database
+     engine_version 15.4 → 16.1 forces replacement · it holds data
+ ▲ destroys aws_lb_listener_rule.legacy_redirect                 api/alb
+ ▲ destroys aws_route53_record.old_api                           api/dns
+ ▲ drift: aws_security_group.db changed outside terrace     api/database
+     this apply puts it back
+ · imports aws_s3_bucket.logs cleanly                        data/bucket
+ · waits for round 2                                            data/etl
+     planned against mock outputs from data/stream
+
+ +17 add   ~20 change   ±1 replace   -2 destroy   ←1 import
+
+ destroyed or replaced  3
+ ± aws_db_instance.main                   api/database
+ - aws_lb_listener_rule.legacy_redirect   api/alb
+ - aws_route53_record.old_api             api/dns
+
+ units  24 change
+ api/alb            ~1 -1    - lb_listener_rule.legacy_redirect  +1
+ api/cache          ~1       ~ elasticache_replication_group.main
+ api/database       +1 ~2 ±1 ± db_instance.main engine_version, …  +3
+ api/dns            +1 -1    - route53_record.old_api  +1
+ api/queue          +2       + sqs_queue.jobs  + sqs_queue.jobs_dlq
+ api/service        ~2       ~ ecs_service.api desired_count  +1
+ auth/lambda        ~1       ~ lambda_function.pre_signup runtime, …
+ auth/pool          ~1       ~ cognito_user_pool.main password_policy
+ data/alarms        +4       + cloudwatch_metric_alarm.stream_lag  +3
+ data/bucket        ~1 ←1    ~ s3_bucket_policy.raw policy  +1
+ data/etl           +2       + glue_job.events  + glue_trigger.hourly
+ data/stream        +3       + kinesis_stream.events  +2
+ data/warehouse     ~1       ~ redshift_cluster.main number_of_nodes
+ ops/alarms         ~1       ~ cloudwatch_metric_alarm.api_5xx threshold
+ ops/iam            ~2       ~ iam_role.deploy max_session_duration  +1
+ ops/sns            +1       + sns_topic.oncall
+ platform/cluster   ~1       ~ eks_cluster.main
+ platform/ecr       +1       + ecr_repository.worker
+ platform/endpoints +2       + vpc_endpoint.ssm  +1
+ platform/nodes     ~2       ~ eks_node_group.general scaling_config  +1
+ web/bucket         ~1       ~ s3_bucket_lifecycle_configuration.assets
+ web/cdn            ~1       ~ cloudfront_distribution.main
+ web/dns            ~1       ~ route53_record.www alias
+ web/service        ~1       ~ ecs_service.web task_definition
+ 16 units unchanged
+
+ the agent's note  14:04
+ │ The Postgres 16 upgrade is what this change is for, so replacing
+ │ api/database is expected; a snapshot was taken at 13:58. The drifted
+ │ rule opened port 5432 to 0.0.0.0/0 and should go.
+
+ Apply k7f2 to acme-prod/production?
+
+ k7f2 waits for your click and sign-in · expires 15:02 · detached 14:05
+
+ next
+   to see it in full, and approve it there
+     terrace watch k7f2

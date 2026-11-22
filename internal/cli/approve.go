@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/leeovery/terrace/internal/claudecode"
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -57,10 +58,11 @@ func approveLine(code seam.Code, q seam.Question) string {
 }
 
 // approveCommand approves a run that waits for the click, or takes a
-// plan's offer (5.4). With no terminal it's the agent's, behind Claude
-// Code's prompt: it approves the question the prompt showed, as the
-// person who said Yes there. In a terminal it's the person's, whose
-// question this terrace doesn't ask yet (13.2.4).
+// plan's offer (5.4). In a terminal it's the person's: it prints the run's
+// summary under its own header, asks its question, and ends on how to
+// follow the run once it's approved (5.4.1). With no terminal it's the
+// agent's, behind Claude Code's prompt: it approves the question the
+// prompt showed, as the person who said Yes there (5.4.2).
 func (c commands) approveCommand() *cobra.Command {
 	var asked questionValue
 	cmd := &cobra.Command{
@@ -68,11 +70,8 @@ func (c commands) approveCommand() *cobra.Command {
 		Short: "Approve a run that waits for approval",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if c.deps.Terminals.asks() {
-				if _, _, err := c.run(cmd.Context(), args[0]); err != nil {
-					return err
-				}
-				return notBuiltError{}
+			if c.deps.Terminals.asks() && c.deps.Screen != nil {
+				return c.approveInTerminal(cmd, args[0])
 			}
 			return c.approveFromPrompt(cmd, seam.Code(args[0]), asked.q)
 		},
@@ -80,6 +79,32 @@ func (c commands) approveCommand() *cobra.Command {
 	cmd.Flags().Var(&asked, questionFlag, "the question Claude Code's prompt showed, which terrace's hook names")
 	_ = cmd.Flags().MarkHidden(questionFlag) // the flag is defined just above
 	return cmd
+}
+
+// approveInTerminal asks the person the question of the run code in the
+// run's view: a run that isn't waiting for the click, or holding a plan's
+// offer, approves nothing (5.4.6). It looks the run up first, so a code no
+// run has is refused as such.
+func (c commands) approveInTerminal(cmd *cobra.Command, code string) error {
+	r, run, err := c.run(cmd.Context(), code)
+	if err != nil {
+		return err
+	}
+	st, err := runs.State(cmd.Context(), run)
+	if err != nil {
+		return within(r, err)
+	}
+	if !asking(st) {
+		return within(r, &record.NotWaitingError{Run: st})
+	}
+	return c.viewAs(cmd, r, run, viewing{from: st.Summary.Round, approving: true, via: seam.ViaApprove})
+}
+
+// asking reports whether the run in st puts a question a person can
+// answer now: the click, or a plan's offer, with its summary in.
+func asking(st record.RunState) bool {
+	return (st.State == seam.StateWaiting || st.State == seam.StatePlanned) && st.Answer == nil && st.Held == nil &&
+		st.Summary != nil && st.Summary.Round == st.Question.Round
 }
 
 // approveFromPrompt approves question q of the run code, given a Yes on
@@ -163,7 +188,7 @@ func (c commands) planAgain(cmd *cobra.Command, r runs.Repo, expired record.RunS
 	if _, err := fmt.Fprintf(w, "%s expired %s, nothing approved; planning again as %s\n", expired.Code, expired.EndedAt.In(zone).Format(clockLayout), st.Code); err != nil {
 		return err
 	}
-	if err := writeNext(w, []stepJSON{{Lead: lead(st.State, seam.StepKindWatch), Command: seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")}}); err != nil {
+	if err := writeNext(w, []stepJSON{{Lead: flow.Lead(st.State, seam.StepKindWatch), Command: seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")}}); err != nil {
 		return err
 	}
 	return exit(statusNotApplied)
