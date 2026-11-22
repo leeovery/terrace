@@ -1290,3 +1290,40 @@ The spike (`spikes/setup2/`) ran real Claude Code sessions.
 - **Watching for Terragrunt's plan JSON files to appear,** to settle plans with changes live.
 - **Asking Terragrunt upstream** for an info-level per-unit finish line.
 - **Basing the estimate on earlier runs' durations,** which would need a history model of terrace's own.
+
+
+---
+
+## 66. Only a deliberate keypress answers, and the words for a run nothing can approve
+
+**Date:** 2026-11-22 · **Status:** the wording is agreed with Lee; the rest are Claude's calls, under Lee's handover of the build. The calls follow decision 38: one keypress answers, and stray input never approves.
+
+**Context.** Slice 4 draws the summary, the questions and their answers. Two review rounds found ways for input other than the person's deliberate keypress to answer a question:
+- a paste holding an `a`;
+- keys typed before the question showed, on a slow link;
+- the tail of a terminal's reply split across reads.
+
+They also found that a run needing the delete sign-in, where none was set up, could be clicked into a wait that could never end.
+
+**Decision.**
+1. **What answers a question:**
+   - **A burst answers nothing:** a read that brings more than one key's bytes, or carries an unfinished sequence in or out.
+   - **Pastes are dropped:** bracketed paste is on while terrace reads keys, except under `TERM=dumb`, and everything pasted is dropped.
+   - **A DA1 fence:** after drawing a question, terrace sends DA1 and drops every key until the terminal answers, or for a second at most. The terminal answers only after drawing the question, and its input is in order, so nothing sent before the person could see the question answers it.
+2. **A run needing the delete sign-in, where none was set up when it started (5.1.6):**
+   - The record refuses the click, so the run can't wait for a sign-in that can't happen.
+   - Every view says so: the question, plain output, the compact and one-line summaries, and `--json`'s `signin_missing`.
+   - The words say it can't be approved, and to set the sign-in up and plan again. A run's delete sign-in is fixed when it starts.
+3. **Small endings:**
+   - **A withdrawn offer:** a plan whose offer is withdrawn exits 0, since the plan itself succeeded.
+   - **An offer held by another run:** taking it while another apply holds its units keeps the offer up, with a line saying so.
+   - **Notes:** a note the agent attaches before the summary prints in the summary. Where no summary comes, it prints before the close.
+4. **Wording no frame drew:** for the sign-in that isn't set up, the offer left standing, Ctrl-C at a waiting question, the held offer, and the compact summary's ending with no question. Lee approved it.
+
+**Why.** The approval gate's promise is that only the person's deliberate keypress, made after seeing the question, approves. Each rule closes a way a reviewer reproduced on a pty.
+
+**Accepted.** An `a` batched with another key into one read, as over mosh, answers nothing. That's safe, though the person must press it again.
+
+**Considered.**
+- Dropping keys for a fixed time after the question is drawn. It's no help on a slow link, and it loses a deliberate keypress on a fast one.
+- Letting a run take a delete sign-in set up after it started. A run's policy is fixed at its start.
