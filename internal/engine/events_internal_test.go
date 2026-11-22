@@ -154,41 +154,57 @@ func TestAUnitStartsAtItsFirstLineOfTheRunsCommand(t *testing.T) {
 	}
 }
 
-// A unit the run doesn't take starts nothing, though its lines come, so no
-// unit is ever queued below zero: one unchanged, which an apply round's
-// Terragrunt doesn't run, or a dependency it reads the outputs of.
-func TestAUnitTheRunDoesntTakeStartsNothing(t *testing.T) {
+// 4.1.6: a line starts no unit but one of the run's units, at its first
+// line of the run's command, so no unit is ever queued below zero. A unit
+// the run doesn't take starts nothing, as one unchanged, which an apply
+// round's Terragrunt doesn't run, or a dependency it reads the outputs of;
+// nor does one of the run's units, initialised or read for its outputs.
+func TestALineOfAnotherUnitOrCommandStartsNothing(t *testing.T) {
 	database, vpc := at(t, "acme-prod/database"), at(t, "acme-prod/vpc")
 	tests := []struct {
 		name string
 		said []terragrunt.Event
 	}{
-		{"unchanged, saying a line of the run's command", []terragrunt.Event{tofuLine(vpc, "apply", "terraform_data.main: Refreshing state... [id=vpc-1]")}},
-		{"read for its outputs", []terragrunt.Event{tofuLine(vpc, "init", "Initializing the backend..."), tofuLine(vpc, "output", `{"id":{"value":"vpc-1"}}`)}},
+		{"a unit the run doesn't take, saying a line of the run's command", []terragrunt.Event{tofuLine(vpc, "apply", "terraform_data.main: Refreshing state... [id=vpc-1]")}},
+		{"a unit the run doesn't take, read for its outputs", []terragrunt.Event{tofuLine(vpc, "init", "Initializing the backend..."), tofuLine(vpc, "output", `{"id":{"value":"vpc-1"}}`)}},
+		{"one of the run's units, initialised", []terragrunt.Event{tofuLine(database, "init", "Initializing the backend...")}},
+		{"one of the run's units, read for its outputs", []terragrunt.Event{tofuLine(database, "output", `{"endpoint":{"value":"db-1"}}`)}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := &scripted{}
 			s := newStream(w, call{phase: seam.PhaseApply, round: 1, command: "apply", units: []terragrunt.Unit{{Path: database, Dependencies: []unit.Path{vpc}}}, planned: toldChanges{}}, time.Now)
 
-			for _, e := range append(tt.said, tofuLine(database, "apply", "aws_db_instance.main: Modifying... [id=acme-prod]")) {
+			for _, e := range tt.said {
 				s.see(t.Context(), e)
 			}
+			before := slices.Clone(w.written)
+			s.see(t.Context(), tofuLine(database, "apply", "aws_db_instance.main: Modifying... [id=acme-prod]"))
 
+			if started := startsIn(before); len(started) != 0 {
+				t.Errorf("%v started before api/database's first line of the run's command, want none", started)
+			}
+			if started := startsIn(w.written); !slices.Equal(started, []unit.Path{database}) {
+				t.Errorf("the units started = %v, want api/database alone", started)
+			}
 			for _, e := range w.written {
-				switch ev := e.(type) {
-				case seam.UnitStarted:
-					if ev.Unit != database {
-						t.Errorf("%s started, want api/database alone", ev.Unit)
-					}
-				case seam.Progress:
-					if ev.Queued < 0 || ev.Total != 1 || ev.Running > 1 {
-						t.Errorf("a progress = %+v, want of api/database alone, none queued below zero", ev)
-					}
+				if p, ok := e.(seam.Progress); ok && (p.Queued < 0 || p.Total != 1) {
+					t.Errorf("a progress = %+v, want of api/database alone, none queued below zero", p)
 				}
 			}
 		})
 	}
+}
+
+// startsIn are the units written started.
+func startsIn(written []seam.Event) []unit.Path {
+	var out []unit.Path
+	for _, e := range written {
+		if started, ok := e.(seam.UnitStarted); ok {
+			out = append(out, started.Unit)
+		}
+	}
+	return out
 }
 
 // 4.3.3: an apply with no plan phase counts among the round's units of no

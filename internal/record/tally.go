@@ -79,10 +79,16 @@ func NewTally() *Tally {
 // Take takes e, the run's next event: a unit's plan, apply, failure, skip
 // or exclusion, and a round's apply begun or finished. It passes over
 // every other. A unit's plan, apply, failure or skip replaces what an
-// earlier one said of its outcome in the round, and its exclusion its being
-// unchanged: a unit is in one of the close's lists alone (3.4.26). An apply
-// of no changes, of a unit the tally read no plan of in its round, as an
-// apply with no plan phase, is unchanged.
+// earlier one said of its outcome in the round, and its exclusion whatever
+// the tally held of it, which can only be of the round Terragrunt leaves it
+// out of, a unit with a result going on to no later round: a unit is in one
+// of the close's lists alone (3.4.26). So does a round's finish sending it
+// on to the next round. An apply of no changes, of a unit the tally read
+// no plan of in its round, as an apply with no plan phase, is unchanged.
+// Its event can't say what OpenTofu's counts do, where the run's process
+// holds them (Applied, Unchanged): an apply that only imports or forgets,
+// which the process holds applied, reads unchanged here, and a destroy of
+// nothing, which it holds unchanged, reads applied, of none.
 func (t *Tally) Take(e seam.Event) {
 	switch ev := e.(type) {
 	case seam.UnitPlanned:
@@ -106,7 +112,7 @@ func (t *Tally) Take(e seam.Event) {
 			Unit: ev.Unit, Outcome: seam.OutcomeSkipped, Round: ev.Round, Duration: ev.Duration, Needs: ev.Needs,
 		})
 	case seam.UnitExcluded:
-		delete(t.unchanged, ev.Unit)
+		t.forget(ev.Unit, func(int) bool { return true })
 		t.excluded = append(t.excluded, ev)
 	case seam.ApplyStarted:
 		t.round(ev.Round).began = true
@@ -114,6 +120,7 @@ func (t *Tally) Take(e seam.Event) {
 		r := t.round(ev.Round)
 		r.finished, r.finishTotals = true, ev.Totals
 		for _, w := range ev.Waiting {
+			t.Forget(w.Unit, ev.Round)
 			t.waits[w.Unit] = ev.Round + 1
 		}
 	}
@@ -176,10 +183,17 @@ func (t *Tally) Add(r seam.Result) {
 // unchanged, as a later word of u in the round replaces it, or a stale plan
 // sends u on to a later round.
 func (t *Tally) Forget(u unit.Path, round int) {
+	t.forget(u, func(n int) bool { return n == round })
+}
+
+// forget drops what the tally holds of u's outcome in the rounds in says.
+func (t *Tally) forget(u unit.Path, in func(round int) bool) {
 	delete(t.unchanged, u)
-	t.results = slices.DeleteFunc(t.results, func(r seam.Result) bool { return r.Unit == u && r.Round == round })
-	if r, ok := t.rounds[round]; ok {
-		delete(r.units, u)
+	t.results = slices.DeleteFunc(t.results, func(r seam.Result) bool { return r.Unit == u && in(r.Round) })
+	for n, r := range t.rounds {
+		if in(n) {
+			delete(r.units, u)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/terragrunt/terragrunttest"
@@ -117,26 +119,39 @@ func TestAPlanOfNoChangesSettlesAsItFinishesWhereItCantWait(t *testing.T) {
 }
 
 // Terragrunt's report has the last word on an apply OpenTofu said was done.
-// One it failed, as for an after hook, is written failed after it; one
-// whose error the errors block ignored reads unknown, left out. One it has
-// no word of its own of, not run, cancelled or unknown, as where it was
-// killed at the end of its grace, keeps what OpenTofu said, and fails
-// nothing. The close holds the unit once.
+// One it failed, as for an after hook, is written failed after it, and one
+// it excluded written left out, held once. One whose error the errors block
+// ignored keeps what OpenTofu said, which the estate's config lets stand,
+// as does one it has no word of its own of: unknown, not run, where its
+// report has no row of it, or cancelled, where a signal ended Terragrunt,
+// the run failing for its error alone.
 func TestTheReportHasTheLastWordOnAnApplySettledAsItFinished(t *testing.T) {
 	hookFailed := terragrunt.Event{Kind: terragrunt.EventLog, Unit: database, Level: terragrunt.LevelError, Text: `Error running hook "notify": exit status 1`}
+	signalled := &runner.ExitError{Code: -1, Err: errors.New("signal: interrupt")}
 	tests := []struct {
-		name        string
-		status      terragrunt.Status
-		err         error
+		name   string
+		report []terragrunt.Result
+		err    error
+		// wantErr is the error Run gives, Terragrunt's own.
+		wantErr     error
 		wantWritten []seam.Type
+		// wantOutcome is the close's outcome of api/database: none where
+		// it's left out.
 		wantOutcome seam.Outcome
 		wantEnd     seam.State
 	}{
-		{"failed", terragrunt.StatusFailed, errExit, []seam.Type{seam.TypeUnitApplied, seam.TypeUnitFailed}, seam.OutcomeFailed, seam.StateFailed},
-		{"its error ignored", terragrunt.StatusErrorIgnored, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeUnknown, seam.StateDone},
-		{"not run", terragrunt.StatusNotRun, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateDone},
-		{"cancelled", terragrunt.StatusCancelled, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateDone},
-		{"unknown", terragrunt.StatusUnknown, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateDone},
+		{"failed", []terragrunt.Result{{Unit: database, Status: terragrunt.StatusFailed}}, errExit, nil,
+			[]seam.Type{seam.TypeUnitApplied, seam.TypeUnitFailed}, seam.OutcomeFailed, seam.StateFailed},
+		{"excluded", []terragrunt.Result{{Unit: database, Status: terragrunt.StatusExcluded}}, nil, nil,
+			[]seam.Type{seam.TypeUnitApplied, seam.TypeUnitExcluded}, "", seam.StateDone},
+		{"its error ignored", []terragrunt.Result{{Unit: database, Status: terragrunt.StatusErrorIgnored, Reason: terragrunt.ReasonErrorIgnored}}, nil, nil,
+			[]seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateDone},
+		{"unknown", []terragrunt.Result{{Unit: database, Status: terragrunt.StatusUnknown}}, nil, nil,
+			[]seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateDone},
+		{"not run, with no row", nil, nil, terragrunt.ErrUnreported,
+			[]seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateFailed},
+		{"cancelled, by a signal", []terragrunt.Result{{Unit: database, Status: terragrunt.StatusCancelled}}, signalled, signalled,
+			[]seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateFailed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,22 +163,105 @@ func TestTheReportHasTheLastWordOnAnApplySettledAsItFinished(t *testing.T) {
 						tofuSaid(database, "apply", "Apply complete! Resources: 0 added, 1 changed, 0 destroyed."),
 						hookFailed,
 					},
-					Results: []terragrunt.Result{{Unit: database, Status: tt.status}},
+					Results: tt.report,
 					Err:     tt.err,
 				})
 
-				closed := w.finish(w.start())
+				closed := w.finishGiving(w.start(), tt.wantErr)
 
 				if got := unitTypes(w, database); !slices.Equal(got, tt.wantWritten) {
 					t.Errorf("api/database's events = %v, want %v", got, tt.wantWritten)
 				}
-				if len(closed.Results) != 1 || closed.Results[0].Outcome != tt.wantOutcome || closed.Results[0].Applied != 1 || closed.End != tt.wantEnd {
-					t.Errorf("the close, %s, holds %+v, want api/database's alone, %s with its change applied, closing %s",
-						closed.End, closed.Results, tt.wantOutcome, tt.wantEnd)
+				held := len(closed.Results) + len(closed.Excluded) + len(closed.Unchanged)
+				if outcome := outcomeOf(closed, database); outcome != tt.wantOutcome || held != 1 || closed.End != tt.wantEnd {
+					t.Errorf("the close, %s, holds %+v, left out %+v; want api/database once, %q, closing %s",
+						closed.End, closed.Results, closed.Excluded, tt.wantOutcome, tt.wantEnd)
+				}
+				if r := closed.Results; tt.wantOutcome != "" && (len(r) != 1 || r[0].Applied != 1) {
+					t.Errorf("the close holds %+v, want api/database's change applied", r)
 				}
 			})
 		})
 	}
+}
+
+// outcomeOf is u's outcome in the close: none where it holds no result.
+func outcomeOf(closed seam.RunFinished, u unit.Path) seam.Outcome {
+	for _, r := range closed.Results {
+		if r.Unit == u {
+			return r.Outcome
+		}
+	}
+	return ""
+}
+
+// 4.1.6: a round ends counting each of its units by its last word: each
+// with a word of the round done, a stale one sent on included, and one the
+// report has no word of, nor settled as it finished, still queued, in a
+// plan or an apply alike.
+func TestARoundEndsCountingEachUnitByItsLastWord(t *testing.T) {
+	appliedThenFailed := []terragrunt.Event{
+		tofuSaid(database, "apply", "aws_db_instance.main: Modifications complete after 40s [id=acme-prod]"),
+		tofuSaid(database, "apply", "Apply complete! Resources: 0 added, 1 changed, 0 destroyed."),
+		tofuSaid(cache, "apply", "aws_elasticache_cluster.main: Modifications complete after 4s [id=acme-prod]"),
+		tofuSaid(cache, "apply", "Apply complete! Resources: 0 added, 1 changed, 0 destroyed."),
+		tofuErr(stream, "apply", "Error: Saved plan is stale"),
+	}
+	mixed := []terragrunt.Result{
+		{Unit: database, Status: terragrunt.StatusFailed},
+		{Unit: cache, Status: terragrunt.StatusUnknown},
+		{Unit: stream, Status: terragrunt.StatusFailed},
+	}
+	tests := []struct {
+		name    string
+		units   []unit.Path
+		wantErr error
+		want    seam.Progress
+	}{
+		{"an apply's every word", []unit.Path{database, cache, stream}, nil, seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 3, Total: 3}},
+		{"an apply with a unit its report has no row of", []unit.Path{database, cache, stream, vpc}, terragrunt.ErrUnreported,
+			seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 3, Total: 4, Queued: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				units := make([]terragrunt.Unit, len(tt.units))
+				saved := plans{}
+				for i, u := range tt.units {
+					units[i], saved[u] = tgUnit(u), planJSON(t, []resourceChange{modify("terraform_data.main")})
+				}
+				w := newWorld(t, config.VerbApply, units)
+				w.tg.QueuePlan(terragrunttest.Run{Plans: saved, Results: succeeded(tt.units...)})
+				w.tg.QueueApply(terragrunttest.Run{Events: appliedThenFailed, Results: mixed, Err: errExit})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+
+				w.finishGiving(done, tt.wantErr)
+
+				if progress := events[seam.Progress](w); progress[len(progress)-1] != tt.want {
+					t.Errorf("the progress the round ends with = %+v, want %+v", progress[len(progress)-1], tt.want)
+				}
+			})
+		})
+	}
+	t.Run("a plan with a unit its report can't say how it ended", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+			w.tg.QueuePlan(terragrunttest.Run{
+				Events:  []terragrunt.Event{noChanges(database)},
+				Plans:   plans{database: unchangedPlan(t)},
+				Results: []terragrunt.Result{{Unit: database, Status: terragrunt.StatusSucceeded}, {Unit: cache, Status: terragrunt.StatusUnknown}},
+			})
+
+			w.finish(w.start())
+
+			want := seam.Progress{Phase: seam.PhasePlan, Round: 1, Done: 1, Total: 2, Queued: 1, NoChanges: 1}
+			if progress := events[seam.Progress](w); progress[len(progress)-1] != want {
+				t.Errorf("the progress the round ends with = %+v, want %+v", progress[len(progress)-1], want)
+			}
+		})
+	})
 }
 
 // Where Terragrunt's report agrees with an apply OpenTofu said was done,

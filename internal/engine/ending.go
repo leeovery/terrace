@@ -12,16 +12,20 @@ import (
 
 // verdict is Terragrunt's report's word of a unit at its round's end, as
 // the round reads it: an event to write, a result no event says, or the
-// round a stale plan sends the unit on to. It's none where the report has
-// no word of the unit's own (unworded).
+// round a stale plan sends the unit on to.
 type verdict struct {
 	settlement
 	result *seam.Result
 	waits  int
+	// unworded is whether the report has no word of the unit's own
+	// (unworded), its result being the close's reading of that where the
+	// unit didn't settle as it finished.
+	unworded bool
+	// yields is whether what the unit settled as as it finished stands
+	// over it, as over an apply's error its errors block ignored: OpenTofu
+	// applied, and the estate's config ignores the error.
+	yields bool
 }
-
-// none reports whether v is no word of the unit's own.
-func (v verdict) none() bool { return v.event == nil && v.result == nil && v.waits == 0 }
 
 // unworded reports whether a unit's status in Terragrunt's report gives it
 // no word of its own: Terragrunt didn't run it, or can't say how it ended,
@@ -49,32 +53,35 @@ func (l *life) ending(phase seam.Phase, n int, ran ran, total int) *ending {
 }
 
 // conclude settles u as v, the report's word, says, and counts what
-// stands. Where the report has no word of u's own, what u settled as as it
-// finished stands. Where its word says the same, the tally takes it, whose
-// time is Terragrunt's, and nothing is written again. Else it outranks what
-// settled: its event is written, or its result added, either in that
-// word's place in the tally, or u is sent on to a later round, that word
-// forgotten, so the close holds u once (3.4.26).
+// stands. Where the report has no word of u's own, or its word yields, what
+// u settled as as it finished stands. Where its word says the same, it's
+// written no second time, and the tally holds it, its time Terragrunt's.
+// Else it outranks what settled: its event is written, or its result
+// added, either in that word's place in the tally, or u is sent on to a
+// later round, that word forgotten, so the close holds u once (3.4.26). A
+// unit the report has no word of, nor settled as it finished, is counted
+// still queued, whatever the close reads of it.
 func (e *ending) conclude(ctx context.Context, u unit.Path, v verdict) error {
 	live, settled := e.live[u]
+	if settled && (v.unworded || v.yields) {
+		v = verdict{settlement: live}
+	}
 	var err error
 	switch {
-	case v.none() && !settled:
-		return nil
-	case v.none():
-		v.settlement = live
-	case settled && agrees(live.event, v.event):
-		e.l.tally.Take(v.event)
 	case v.event != nil:
-		err = e.l.write(ctx, v.event)
+		if !settled || !agrees(live.event, v.event) {
+			err = e.l.write(ctx, v.event)
+		}
 	case v.result != nil:
 		e.l.tally.Add(*v.result)
-	default:
+	case v.waits > 0:
 		e.l.tally.Forget(u, e.round)
 		e.l.tally.Wait(u, v.waits)
 	}
 	e.hold(v.settlement)
-	e.done++
+	if !v.unworded {
+		e.done++
+	}
 	if v.unchanged {
 		e.unchanged++
 	}

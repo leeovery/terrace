@@ -260,7 +260,7 @@ func (l *life) planOf(r *round, res terragrunt.Result, o terragrunt.Outcome) (ve
 	case terragrunt.StatusEarlyExit:
 		ev = skippedOf(r.n, res)
 	case terragrunt.StatusNotRun, terragrunt.StatusUnknown, terragrunt.StatusCancelled:
-		return verdict{}, nil
+		return verdict{unworded: true}, nil
 	}
 	return verdict{event: ev}, nil
 }

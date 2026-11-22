@@ -126,8 +126,11 @@ type UnitExcluded struct {
 // it runs: Done are those with a word of the round, Running those started
 // with none yet, and Queued those not yet started, NoChanges counting the
 // done that changed nothing. Each unit's latest word counts, so a later
-// Progress may count fewer done or unchanged; the last of a round comes
-// once Terragrunt's report has had its word.
+// Progress may count fewer done or unchanged. The last of a round comes
+// once Terragrunt's report has had its word, running none: a unit the
+// report has no word of, as one it didn't run or can't say how it ended,
+// and that had none as it finished, is still queued, in a plan or an apply
+// alike.
 type Progress struct {
 	Phase     Phase `json:"phase"`
 	Round     int   `json:"round"`

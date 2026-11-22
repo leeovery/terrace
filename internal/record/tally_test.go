@@ -257,12 +257,12 @@ func TestATallyJudgesAUnitByItsLatestPlan(t *testing.T) {
 }
 
 // 3.4.26: a tally keeps each unit's latest word in a round, as Terragrunt's
-// report outranks what settled as the unit finished: a later event, a
-// result no event says, OpenTofu's counts, or a stale plan sending it on,
-// each in place of what it held, what an earlier apply added to the
-// round's totals taken back. An apply of no changes is unchanged where the
-// tally read no plan of its unit in its round, as with no plan phase, and
-// applied beside its plan.
+// report outranks what settled as the unit finished: a later event, an
+// exclusion, a result no event says, OpenTofu's counts, or a stale plan or
+// the round's finish sending it on, each in place of what it held, what an
+// earlier apply added to the round's totals taken back. An apply of no
+// changes is unchanged where the tally read no plan of its unit in its
+// round, as with no plan phase, and applied beside its plan.
 func TestATallyKeepsEachUnitsLatestWordInARound(t *testing.T) {
 	applied := seam.UnitApplied{Unit: database, Round: 1, Changes: changes(1)}
 	nothing := seam.UnitApplied{Unit: database, Round: 1}
@@ -293,6 +293,14 @@ func TestATallyKeepsEachUnitsLatestWordInARound(t *testing.T) {
 				t.Add(seam.Result{Unit: database, Outcome: seam.OutcomeUnknown, Round: 1, Applied: 1, Planned: 1})
 			},
 			wantResults: []seam.Result{{Unit: database, Outcome: seam.OutcomeUnknown, Round: 1, Applied: 1, Planned: 1}},
+		},
+		{
+			name:   "a round's finish sending it on after an apply",
+			events: []seam.Event{applied, seam.RoundFinished{Round: 1, Waiting: []seam.UnitWait{{Unit: database, Reason: seam.WaitReasonStale}}}},
+		},
+		{
+			name:   "an exclusion after an apply",
+			events: []seam.Event{applied, seam.UnitExcluded{Unit: database, Reason: "exclude block"}},
 		},
 		{
 			name:   "a stale plan sending it on after an apply",
