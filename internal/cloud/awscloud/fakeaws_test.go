@@ -50,6 +50,12 @@ sso_account_id = 111122223333
 sso_role_name = ReadOnly
 region = eu-west-2
 
+[profile acme-prod-delete]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = Delete
+region = eu-west-2
+
 [profile acme-prod-apply]
 sso_session = acme
 sso_account_id = 111122223333
@@ -301,6 +307,10 @@ type fakeAWS struct {
 	renewed   string
 	renewal   int
 	onRenewal func()
+	// device is the device sign-in the OIDC service runs: the errors its
+	// token is asked for with in turn before it hands one out, and every
+	// call it's had of it, with what the call sent.
+	device fakeDevice
 	// pageSize, where it's set, is how many items each page of a list
 	// holds; revokeAt, where it's set, the marker of the page of
 	// permission sets the portal refuses, and revokeCode the code it
@@ -361,16 +371,18 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 			"111122223333/ReadOnly": "AKIDPRODRO",
 			"111122223333/Apply":    "AKIDPRODAPPLY",
 			"444455556666/ReadOnly": "AKIDSTAGINGRO",
+			"111122223333/Delete":   "AKIDPRODDELETE",
 		},
 		callers: map[string]string{
-			"AKIDPRODRO":    "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee",
-			"AKIDPRODAPPLY": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Apply_2222222222222222/lee",
-			"AKIDSTAGINGRO": "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee",
-			"AKIDKEYS":      "arn:aws:iam::444455556666:user/ci/deployer",
-			"AKIDPRODUSER":  "arn:aws:iam::111122223333:user/ci/builder",
-			"AKIDSHARED":    "arn:aws:sts::777788889999:assumed-role/Deployer/terrace",
-			"AKIDCHAIN":     "arn:aws:sts::111122223333:assumed-role/Deployer/terrace",
-			"AKIDHOP":       "arn:aws:sts::111122223333:assumed-role/Hop/terrace",
+			"AKIDPRODDELETE": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Delete_5555555555555555/lee-delete",
+			"AKIDPRODRO":     "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee",
+			"AKIDPRODAPPLY":  "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Apply_2222222222222222/lee",
+			"AKIDSTAGINGRO":  "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee",
+			"AKIDKEYS":       "arn:aws:iam::444455556666:user/ci/deployer",
+			"AKIDPRODUSER":   "arn:aws:iam::111122223333:user/ci/builder",
+			"AKIDSHARED":     "arn:aws:sts::777788889999:assumed-role/Deployer/terrace",
+			"AKIDCHAIN":      "arn:aws:sts::111122223333:assumed-role/Deployer/terrace",
+			"AKIDHOP":        "arn:aws:sts::111122223333:assumed-role/Hop/terrace",
 		},
 		refusedKeys: map[string]bool{},
 		assumable: map[string]string{
@@ -437,7 +449,7 @@ func (f *fakeAWS) client(home string) *AWS {
 		f.caBundles = append(f.caBundles, caBundle)
 		return f, nil
 	}
-	a.retries = 1
+	a.retries, a.pace = 1, time.Millisecond
 	return a
 }
 
@@ -524,7 +536,9 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case name == "sso:ListAccountRoles":
 		f.listAccountRoles(w, r)
 	case name == "sso-oidc:CreateToken":
-		f.createToken(w)
+		f.createToken(w, r)
+	case name == "sso-oidc:RegisterClient", name == "sso-oidc:StartDeviceAuthorization", name == "sso:Logout":
+		f.deviceCall(w, r, name)
 	default:
 		f.query(w, r)
 	}
@@ -540,6 +554,12 @@ func (f *fakeAWS) requestName(r *http.Request) (string, bool) {
 		return "sso:ListAccountRoles", true
 	case r.Method == http.MethodPost && r.URL.Path == "/token":
 		return "sso-oidc:CreateToken", true
+	case r.Method == http.MethodPost && r.URL.Path == "/client/register":
+		return "sso-oidc:RegisterClient", true
+	case r.Method == http.MethodPost && r.URL.Path == "/device_authorization":
+		return "sso-oidc:StartDeviceAuthorization", true
+	case r.Method == http.MethodPost && r.URL.Path == "/logout":
+		return "sso:Logout", true
 	case r.Method != http.MethodPost || r.URL.Path != "/":
 		return "", false
 	}
@@ -650,7 +670,14 @@ func (f *fakeAWS) listAccountRoles(w http.ResponseWriter, r *http.Request) {
 	reply(w, `{"roleList":[%s],"nextToken":%q}`, strings.Join(list, ","), next)
 }
 
-func (f *fakeAWS) createToken(w http.ResponseWriter) {
+// createToken hands out a device sign-in's token, or renews a sign-in, as
+// the request's grant asks.
+func (f *fakeAWS) createToken(w http.ResponseWriter, r *http.Request) {
+	body := f.body(r)
+	if body["grantType"] == deviceGrant {
+		f.deviceToken(w, body)
+		return
+	}
 	if f.onRenewal != nil {
 		f.onRenewal()
 	}

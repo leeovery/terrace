@@ -220,6 +220,10 @@ type ApprovalWaiting struct {
 	// its profile. Nothing can approve such a question; it waits until it's
 	// rejected, cancelled or expired (5.1.6).
 	SignInMissing bool `json:"signin_missing,omitzero"`
+	// SignIn is the delete sign-in's profile, which a view in the person's
+	// terminal signs in to, where the question asks for the sign-in and it's
+	// set up.
+	SignIn config.ProfileName `json:"signin,omitzero"`
 }
 
 // ApplyStarted is a round's apply begun. The run's process records it as

@@ -2,6 +2,7 @@ package democloud
 
 import (
 	"bufio"
+	"slices"
 	"strings"
 
 	"github.com/leeovery/terrace/internal/account"
@@ -33,6 +34,18 @@ func parseAWSConfig(text string) awsConfig {
 		}
 	}
 	return c
+}
+
+// profileNames are the profiles the config names, in order.
+func (c awsConfig) profileNames() []config.ProfileName {
+	var names []config.ProfileName
+	for header := range c {
+		if name, ok := strings.CutPrefix(header, "profile "); ok {
+			names = append(names, config.ProfileName(name))
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // profile is the named profile, and false where the config has none.

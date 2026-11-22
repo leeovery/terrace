@@ -3,10 +3,30 @@ package terragrunt_test
 import (
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/terragrunt"
 )
+
+// 6.1.1: an apply that uses the delete sign-in's keys gets them as the
+// environment's own credentials, with no profile to win over them, and
+// every stray credential its environment held goes.
+func TestKeyedEnvironment(t *testing.T) {
+	keys := cloud.NewKeys("ASIADELETE", "delete-secret", "delete-token", time.Now().Add(time.Hour))
+	environ := []string{"PATH=/bin", "AWS_PROFILE=acme-shared", "AWS_ACCESS_KEY_ID=AKIA", "AWS_SESSION_TOKEN=old", "TG_FILTER=./x"}
+
+	got := terragrunt.KeyedEnvironment(environ, keys)
+
+	wantVars := []string{"PATH=/bin", "AWS_ACCESS_KEY_ID=ASIADELETE", "AWS_SECRET_ACCESS_KEY=delete-secret", "AWS_SESSION_TOKEN=delete-token"}
+	if !slices.Equal(got.Vars, wantVars) {
+		t.Errorf("KeyedEnvironment().Vars = %q, want %q", got.Vars, wantVars)
+	}
+	if want := []string{"AWS_ACCESS_KEY_ID", "AWS_PROFILE", "AWS_SESSION_TOKEN", "TG_FILTER"}; !slices.Equal(got.Removed, want) {
+		t.Errorf("KeyedEnvironment().Removed = %q, want %q", got.Removed, want)
+	}
+}
 
 func TestCleanEnvironment(t *testing.T) {
 	tests := []struct {

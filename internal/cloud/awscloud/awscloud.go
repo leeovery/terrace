@@ -48,10 +48,12 @@ type AWS struct {
 	cfg cloud.Config
 	// client is the HTTP client that sends a sign-in's requests, trusting
 	// the CA bundle named, or Go's own roots where none is; retries is how
-	// many times a request is tried, 0 for the SDK's default. Tests set
-	// both.
+	// many times a request is tried, 0 for the SDK's default; pace is the
+	// unit a device sign-in's wait between questions is counted in, the
+	// second the cloud counts it in. Tests set all three.
 	client  func(caBundle string) (aws.HTTPClient, error)
 	retries int
+	pace    time.Duration
 }
 
 // New is AWS, reading the AWS config under cfg.Home.
@@ -59,7 +61,7 @@ func New(cfg cloud.Config) (*AWS, error) {
 	if err := cfg.Check(); err != nil {
 		return nil, err
 	}
-	return &AWS{cfg: cfg, client: httpClient}, nil
+	return &AWS{cfg: cfg, client: httpClient, pace: time.Second}, nil
 }
 
 // httpClient trusts the CA bundle's roots alone where one is named, as the

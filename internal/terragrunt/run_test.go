@@ -15,7 +15,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
@@ -468,6 +470,25 @@ func TestRunGetsTheEnvironmentCleanedForItsProfile(t *testing.T) {
 	}
 	if want := []string{"AWS_ACCESS_KEY_ID", "TG_FILTER"}; !slices.Equal(got.Removed, want) {
 		t.Errorf("Apply() says it removed %q, want %q for the run's record", got.Removed, want)
+	}
+}
+
+// 6.1.1: an apply given keys runs with them in its profile's place.
+func TestAnApplyGivenKeysRunsWithThemAndNoProfile(t *testing.T) {
+	runDir := t.TempDir()
+	units := []terragrunt.Unit{{Path: mustPath(t, "acme-prod/a")}}
+	fake := seedRun(runDir, runFlags+" --filter ./acme-prod/a -- apply", units)
+	c := terragrunt.Client{Runner: fake, Environ: []string{"PATH=/bin", "AWS_PROFILE=acme-shared"}}
+	keys := cloud.NewKeys("ASIADELETE", "delete-secret", "delete-token", time.Now().Add(time.Hour))
+
+	_, err := c.Apply(t.Context(), terragrunt.ApplyInput{
+		Root: sampleRoot, Units: units, Dir: runDir, Profile: "acme-prod", Keys: &keys,
+		Verb: config.VerbApply, LogFile: logFile(t),
+	})
+
+	want := []string{"PATH=/bin", "AWS_ACCESS_KEY_ID=ASIADELETE", "AWS_SECRET_ACCESS_KEY=delete-secret", "AWS_SESSION_TOKEN=delete-token"}
+	if ran := fake.Ran(); err != nil || len(ran) != 1 || !slices.Equal(ran[0].Env, want) {
+		t.Errorf("Apply() ran %v, %v, want it run with the keys alone", ran, err)
 	}
 }
 

@@ -178,7 +178,7 @@ func sampleEntries() []seam.Entry {
 			},
 		}},
 		{Time: at(3), Event: seam.NoteAttached{Text: "The upgrade is why this replaces the database."}},
-		{Time: at(2), Event: seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: at(60)}},
+		{Time: at(2), Event: seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: at(60), SignIn: "acme-prod-delete"}},
 		{Time: at(7), Event: seam.ApplyStarted{Round: 2}},
 		{Time: at(8), Event: seam.Answered{
 			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt,

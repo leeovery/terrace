@@ -32,6 +32,8 @@ type Fake struct {
 	identityN   map[cloud.Credentials]int
 	profileN    map[config.ProfileName]int
 	accessN     map[account.ID]int
+	signIns     map[config.ProfileName]func() (cloud.DeviceSignIn, error)
+	signInN     map[config.ProfileName]int
 }
 
 // New is a Fake that knows nothing yet.
@@ -45,7 +47,44 @@ func New() *Fake {
 		identityN:   map[cloud.Credentials]int{},
 		profileN:    map[config.ProfileName]int{},
 		accessN:     map[account.ID]int{},
+		signIns:     map[config.ProfileName]func() (cloud.DeviceSignIn, error){},
+		signInN:     map[config.ProfileName]int{},
 	}
+}
+
+// keyed reports whether c are keys held in memory.
+func keyed(c cloud.Credentials) bool {
+	_, ok := c.Keys()
+	return ok
+}
+
+// SetSignIn has each device sign-in started for the profile named be what
+// start gives.
+func (f *Fake) SetSignIn(name config.ProfileName, start func() (cloud.DeviceSignIn, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signIns[name] = start
+}
+
+// StartSignIn is the device sign-in set for the profile named with
+// SetSignIn, and cloud.ErrNoDeviceSignIn, wrapped, where none is.
+func (f *Fake) StartSignIn(_ context.Context, name config.ProfileName) (cloud.DeviceSignIn, error) {
+	f.mu.Lock()
+	f.signInN[name]++
+	start, ok := f.signIns[name]
+	f.mu.Unlock()
+	if !ok {
+		return cloud.DeviceSignIn{}, fmt.Errorf("profile %s: %w", name, cloud.ErrNoDeviceSignIn)
+	}
+	return start()
+}
+
+// SignInCalls is how many device sign-ins were started for the profile
+// named.
+func (f *Fake) SignInCalls(name config.ProfileName) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.signInN[name]
 }
 
 // SetIdentity signs id.Credentials in as id. An id with no fingerprint
@@ -110,7 +149,7 @@ func (f *Fake) Identity(_ context.Context, c cloud.Credentials) (cloud.Identity,
 func (f *Fake) identity(c cloud.Credentials) (cloud.Identity, error) {
 	name, named := c.Profile()
 	switch {
-	case !named && !c.IsEnvironment():
+	case !named && !c.IsEnvironment() && !keyed(c):
 		return cloud.Identity{}, cloud.ErrNoCredentialsNamed
 	case f.unreachable[c]:
 		return cloud.Identity{}, fmt.Errorf("%s: %w", c, cloud.ErrOutOfReach)

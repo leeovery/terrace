@@ -9,6 +9,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/ec2/imds"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/sso"
@@ -43,7 +44,27 @@ func (a *AWS) signIn(ctx context.Context, c cloud.Credentials) (*signIn, error) 
 	if c.IsEnvironment() {
 		return a.environment(ctx)
 	}
+	if k, ok := c.Keys(); ok {
+		return a.keyed(c, k)
+	}
 	return nil, cloud.ErrNoCredentialsNamed
+}
+
+// keyed is keys held in memory, asked with as they are: no profile, file
+// or environment variable has any say in them.
+func (a *AWS) keyed(c cloud.Credentials, k cloud.Keys) (*signIn, error) {
+	client, err := a.client(a.cfg.CABundle)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", c, err)
+	}
+	id, key, token := k.Reveal()
+	static := credentials.NewStaticCredentialsProvider(id, key, token)
+	creds := aws.NewCredentialsCache(static)
+	s := &signIn{aws: a, creds: c, http: client, chain: chain{base: base{keys: keysLink(static.Value), creds: static}}}
+	s.sts, s.iam = a.stsClient(creds, "", client), iam.New(iam.Options{
+		Region: defaultRegion, Credentials: creds, HTTPClient: client, RetryMaxAttempts: a.retries,
+	})
+	return s, nil
 }
 
 func (a *AWS) named(ctx context.Context, c cloud.Credentials, name config.ProfileName) (*signIn, error) {
@@ -216,7 +237,10 @@ func (s *signIn) resolve(ctx context.Context) (resolved, error) {
 		return resolved{}, err
 	}
 	r := resolved{
-		id:        cloud.Identity{Credentials: s.creds, Account: final.account, ARN: final.arn, SignedInUntil: s.until},
+		id: cloud.Identity{
+			Credentials: s.creds, Account: final.account, ARN: final.arn,
+			PermissionSet: permissionSetActedAs(final.arn), SignedInUntil: s.until,
+		},
 		base:      final,
 		baseKnown: true,
 	}
@@ -229,6 +253,18 @@ func (s *signIn) resolve(ctx context.Context) (resolved, error) {
 	}
 	r.base, err = s.whoAmI(ctx, s.aws.stsClient(aws.NewCredentialsCache(s.chain.base.creds), s.region, s.http))
 	return r, err
+}
+
+// permissionSetActedAs is the permission set whose role a session's ARN,
+// a, acts as, empty where it acts as no such role.
+func permissionSetActedAs(a cloud.ARN) string {
+	parsed, kind, rest := parseARN(a)
+	if parsed.Service != "sts" || kind != "assumed-role" {
+		return ""
+	}
+	role, _, _ := strings.Cut(rest, "/")
+	set, _ := permissionSetOf(role)
+	return set
 }
 
 func (s *signIn) whoAmI(ctx context.Context, client *sts.Client) (caller, error) {

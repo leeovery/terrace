@@ -11,8 +11,8 @@ import (
 	"github.com/leeovery/terrace/internal/start"
 )
 
-// specOf is what s's process runs with: the start's facts, and whether the
-// delete sign-in is set up.
+// specOf is what s's process runs with: the start's facts, and the delete
+// sign-in where it's set up.
 func specOf(ctx context.Context, profiles Profiles, s start.Started) (engine.Spec, error) {
 	signIn, err := deleteSignIn(ctx, profiles, s)
 	if err != nil {
@@ -31,18 +31,26 @@ func specOf(ctx context.Context, profiles Profiles, s start.Started) (engine.Spe
 	}, nil
 }
 
-// deleteSignIn reports whether s's delete sign-in is set up (5.1.6): the
-// tier its apply runs under names one, and the AWS config has that
-// profile. An apply or destroy's policy names it; a plan's, which reaches
-// its plan profile alone, never does, and its offer's does.
-func deleteSignIn(ctx context.Context, profiles Profiles, s start.Started) (bool, error) {
+// deleteSignIn is s's delete sign-in, where it's set up (5.1.6): the tier
+// its apply runs under names one, and the AWS config has that profile,
+// whose own Identity Center sign-in names the account and permission set
+// its keys must act as. An apply or destroy's policy names it; a plan's,
+// which reaches its plan profile alone, never does, and its offer's does.
+func deleteSignIn(ctx context.Context, profiles Profiles, s start.Started) (engine.DeleteSignIn, error) {
 	name := cmp.Or(s.Policy.Profiles[config.PhaseDeleteSignin], s.Offer.Profiles[config.PhaseDeleteSignin])
 	if name == "" {
-		return false, nil
+		return engine.DeleteSignIn{}, nil
 	}
-	_, ok, err := profiles.Profile(ctx, name)
+	p, ok, err := profiles.Profile(ctx, name)
 	if err != nil {
-		return false, fmt.Errorf("read the delete sign-in's profile %s: %w", name, err)
+		return engine.DeleteSignIn{}, fmt.Errorf("read the delete sign-in's profile %s: %w", name, err)
 	}
-	return ok, nil
+	if !ok {
+		return engine.DeleteSignIn{}, nil
+	}
+	d := engine.DeleteSignIn{Profile: name}
+	if ic := p.IdentityCenter; ic != nil {
+		d.Account, d.PermissionSet = ic.AccountID, ic.RoleName
+	}
+	return d, nil
 }

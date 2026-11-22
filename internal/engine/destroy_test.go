@@ -44,9 +44,7 @@ func TestADestroyThatAsksRunsTerragruntsDestroyFromItsPlan(t *testing.T) {
 		}
 
 		w.approve()
-		if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
-			t.Fatal(err)
-		}
+		w.signIn()
 		close := w.finish(done)
 
 		applied := w.tg.Applied()
@@ -140,9 +138,7 @@ func TestADestroyCountsWhatOpenTofuSaysItDestroyed(t *testing.T) {
 		done := w.start()
 		settle(time.Second)
 		w.approve()
-		if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
-			t.Fatal(err)
-		}
+		w.signIn()
 
 		close := w.finish(done)
 

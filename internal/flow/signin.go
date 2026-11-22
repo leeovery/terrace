@@ -1,0 +1,317 @@
+package flow
+
+import (
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+// DeviceSignIn is a delete sign-in a view started, as the view shows it:
+// the link with its code that approves it in a browser, the link alone
+// where the code is typed, the code, and when the code expires. It's the
+// view's own, as the cloud gave it, never the record's (5.5.8).
+type DeviceSignIn struct {
+	Link, BaseLink, Code string
+	ExpiresAt            time.Time
+}
+
+// SignInEnd is how a view's sign-in came to nothing.
+type SignInEnd uint8
+
+// The ends: a failure, its words given; the code expired before anyone
+// used it (5.5.6); the person denied it in the browser; or a user who
+// can't take the delete permission set signed in (5.5.7).
+const (
+	SignInFailed SignInEnd = iota
+	SignInExpired
+	SignInDenied
+	SignInWrongUser
+)
+
+// SignInError is a view's sign-in that came to nothing, and how. Why words
+// a failure, for the view to say.
+type SignInError struct {
+	End SignInEnd
+	Why string
+}
+
+func (e *SignInError) Error() string {
+	if e.Why != "" {
+		return "the sign-in came to nothing: " + e.Why
+	}
+	return "the sign-in came to nothing"
+}
+
+// viewSignIn is the device sign-in a view shows while the run waits for
+// the sign-in.
+type viewSignIn struct {
+	// try counts the sign-ins the view has started, which names each one's
+	// news, so word of one given up changes nothing.
+	try int
+	// going is whether try is under way; handed whether it's done, its
+	// keys handed to the run, which records the sign-in.
+	going, handed bool
+	// device is what try shows once the cloud has given it, nil until then;
+	// ended is how the last try came to nothing, nil where none did.
+	device *DeviceSignIn
+	ended  *signInEnded
+	// shown counts what the view's sign-ins had to show, each link and code
+	// and each end, and asRows how many settled as rows, where no block
+	// could hold them.
+	shown, asRows int
+}
+
+// signInEnded is how a sign-in came to nothing, and when.
+type signInEnded struct {
+	end SignInEnd
+	why string
+	at  time.Time
+}
+
+// The keys at the sign-in: while it's under way, and once it came to
+// nothing, when s starts another.
+var (
+	signInKeys      = []key{{"r", "reject"}, {"d", "details"}, {"ctrl-c", "detach"}}
+	signInAgainKeys = []key{{"s", "sign in again"}, {"r", "reject"}, {"d", "details"}, {"ctrl-c", "detach"}}
+)
+
+// signInWaits is what the block says the run waits for.
+const signInWaits = "waiting for your sign-in"
+
+// SigningIn reports whether the run waits for the delete sign-in, its
+// click given.
+func (v *View) SigningIn() bool { return v.signingIn && !v.finished }
+
+// SignInProfile is the delete sign-in's profile, as the question named it.
+func (v *View) SignInProfile() config.ProfileName { return v.signInProfile }
+
+// WantsSignIn reports whether the view starts a sign-in now, as each view
+// in the person's terminal does once the run waits for one (5.5.5): it
+// reads the person's keys, and has none under way, none done, and none
+// come to nothing that s hasn't asked to try again.
+func (v *View) WantsSignIn() bool {
+	si := v.signIn
+	return v.SigningIn() && !v.opt.KeysUnread && !si.going && !si.handed && si.ended == nil
+}
+
+// StartSignIn marks a new sign-in under way, and is its try, which names
+// its news.
+func (v *View) StartSignIn() int {
+	v.signIn = viewSignIn{try: v.signIn.try + 1, going: true, shown: v.signIn.shown, asRows: v.signIn.asRows}
+	return v.signIn.try
+}
+
+// SignInShown takes the link and code try's sign-in shows.
+func (v *View) SignInShown(try int, d DeviceSignIn) {
+	if try != v.signIn.try || !v.signIn.going {
+		return
+	}
+	v.signIn.device = &d
+	v.signIn.shown++
+}
+
+// SignInEnded takes how try's sign-in ended, at at: nil where it's done,
+// its keys handed to the run; a *SignInError where it came to nothing,
+// saying how; and any other error as a failure with no words of its own.
+func (v *View) SignInEnded(try int, err error, at time.Time) {
+	if try != v.signIn.try || !v.signIn.going {
+		return
+	}
+	v.signIn.going = false
+	if err == nil {
+		v.signIn.handed = true
+		return
+	}
+	e := signInEnded{end: SignInFailed, at: at}
+	if se, ok := errors.AsType[*SignInError](err); ok {
+		e.end, e.why = se.End, se.Why
+	}
+	if d := v.signIn.device; e.end == SignInExpired && d != nil {
+		e.at = d.ExpiresAt
+	}
+	v.signIn.ended, v.signIn.device = &e, nil
+	v.signIn.shown++
+}
+
+// SignInAgain has the view start a new sign-in, with a new link and code,
+// where its last came to nothing, as s does (5.5.6, 5.5.7), and reports
+// whether it will.
+func (v *View) SignInAgain() bool {
+	if !v.SigningIn() || v.signIn.ended == nil {
+		return false
+	}
+	v.signIn.ended = nil
+	return true
+}
+
+// SignInToSettle reports whether the sign-in has something to show that
+// hasn't settled as rows, for a terminal with no room for a block.
+func (v *View) SignInToSettle() bool { return v.SigningIn() && v.signIn.asRows < v.signIn.shown }
+
+// SettleSignIn is the rows the sign-in settles where no live block can hold
+// it: its block as it stands at now, once its link and code come, and once
+// it comes to nothing, answered below its keys.
+func (v *View) SettleSignIn(width int, now time.Time) []ink.Row {
+	v.signIn.asRows = v.signIn.shown
+	s := newSheet(v.form(width))
+	if !v.blankAbove {
+		s.gap(1)
+	}
+	v.signInBlock(s, Tick{Now: now})
+	return v.settled(s)
+}
+
+// signInBlock is the delete sign-in after the click (design/terminal-ui.md,
+// "The sign-in"): waiting for it, with the link and code that approve it
+// once the cloud has given them, the code's time counting down; or how it
+// came to nothing, the click holding (5.5.6); then its keys.
+func (v *View) signInBlock(s *sheet, t Tick) {
+	if e := v.signIn.ended; e != nil {
+		v.signInCameToNothing(s, *e)
+	} else {
+		v.signInWaiting(s, t)
+	}
+	s.gap(1)
+	switch {
+	case v.detaching && v.askedAsRows:
+		s.keyLine(detachKeys)
+	case v.detaching:
+		v.ask(s)
+	case v.signIn.ended != nil:
+		s.keyLine(signInAgainKeys)
+	default:
+		s.keyLine(signInKeys)
+	}
+}
+
+// signInWaiting is the sign-in under way: what it's for, then, once the
+// cloud has given them, its link, with the code in it where that fits and
+// alone where it doesn't, so it's never cut, its code, and to enter only a
+// code shown here (5.5.4).
+func (v *View) signInWaiting(s *sheet, t Tick) {
+	d := v.signIn.device
+	row := s.line()
+	sp := spin(t.Frame)
+	row.Put(1, sp.Text, sp.Pen)
+	row.Put(3, signInWaits, ink.YellowBold)
+	if d != nil {
+		row.Right(s.f.end(), ink.S("code expires in "+codeLeft(d.ExpiresAt.Sub(t.Now)), ink.Faint))
+	}
+	s.next()
+	if d == nil {
+		wrapped(s, 3, v.signInFor(), ink.Plain)
+		return
+	}
+	wrapped(s, 3, v.signInFor()+" Open the link and check, or enter, the code:", ink.Plain)
+	link := ink.Verbatim(d.Link)
+	if 3+ink.Width(link) > s.f.end() {
+		link = ink.Verbatim(d.BaseLink)
+	}
+	s.line().Put(3, link, ink.CyanPen)
+	s.next()
+	s.line().Put(3, ink.Verbatim(d.Code), ink.CyanPen)
+	s.next()
+	wrapped(s, 3, "enter only a code shown here, never one from chat", ink.Faint)
+}
+
+// signInCameToNothing is a sign-in that came to nothing: how, and when, and
+// that the click holds until the plan expires.
+func (v *View) signInCameToNothing(s *sheet, e signInEnded) {
+	row := s.line()
+	row.Put(1, "?", ink.YellowBold)
+	row.Put(3, signInWaits, ink.YellowBold)
+	row.Right(s.f.end(), ink.S(endedWord(e.end)+" "+Clock(e.at, v.opt.Zone), ink.Faint))
+	s.next()
+	wrapped(s, 3, v.endedWhy(e)+" Your click holds until the plan expires at "+Clock(v.expiresAt, v.opt.Zone)+".", ink.Plain)
+}
+
+// endedWord is how a sign-in that came to nothing reads at the block's
+// right edge, before its time.
+func endedWord(end SignInEnd) string {
+	switch end {
+	case SignInExpired:
+		return "code expired"
+	case SignInDenied:
+		return "denied"
+	case SignInWrongUser:
+		return "wrong user"
+	case SignInFailed:
+	}
+	return "failed"
+}
+
+// endedWhy is what came of a sign-in that came to nothing.
+func (v *View) endedWhy(e signInEnded) string {
+	switch e.end {
+	case SignInExpired:
+		return "The code expired before anyone used it."
+	case SignInDenied:
+		return "The sign-in was denied in the browser."
+	case SignInWrongUser:
+		return "The user who signed in can't take " + v.signInWhose() + " permission set, so their sign-in approves nothing: the delete user must sign in."
+	case SignInFailed:
+	}
+	if e.why == "" {
+		return "The sign-in failed."
+	}
+	return "The sign-in failed: " + ink.Verbatim(e.why) + "."
+}
+
+// signInWhose is the delete sign-in's profile's, as a possessive.
+func (v *View) signInWhose() string {
+	if v.signInProfile == "" {
+		return "the delete sign-in's"
+	}
+	return ink.Verbatim(string(v.signInProfile)) + "'s"
+}
+
+// signInFor is why the run needs the sign-in: what its plan deletes, and
+// whose sign-in it is.
+func (v *View) signInFor() string {
+	needs := "the delete sign-in too"
+	if v.signInProfile != "" {
+		needs += ": " + ink.Verbatim(string(v.signInProfile))
+	}
+	needs += ", with your MFA."
+	if v.run.Verb == config.VerbDestroy {
+		return "This destroy needs " + needs
+	}
+	if does := v.deletes(); does != "" {
+		return "This apply " + does + ", so it needs " + needs
+	}
+	return "This apply needs " + needs
+}
+
+// deletes is what the plan up deletes, as the sign-in words it: replaces,
+// destroys, or both.
+func (v *View) deletes() string {
+	if v.summary == nil {
+		return ""
+	}
+	var t seam.Totals
+	for _, u := range v.summary.Units {
+		t = t.Plus(seam.Count(u.Changes))
+	}
+	switch replaces, destroys := t.Of(seam.ChangeKindReplace) > 0, t.Of(seam.ChangeKindDestroy) > 0; {
+	case replaces && destroys:
+		return "replaces and destroys"
+	case replaces:
+		return "replaces"
+	case destroys:
+		return "destroys"
+	}
+	return ""
+}
+
+// codeLeft reads how long a sign-in's code lasts: 9m 40s, and 40s under a
+// minute.
+func codeLeft(d time.Duration) string {
+	if d < time.Minute {
+		return strconv.Itoa(int(max(d, 0)/time.Second)) + "s"
+	}
+	return Duration(d)
+}

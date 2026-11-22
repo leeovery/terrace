@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/seam/seamtest"
 )
 
@@ -94,6 +96,26 @@ func TestTheWidthSweepFindsNoBreak(t *testing.T) {
 		"summary-long":     asked(longSum, seamtest.LongNamesAsking),
 		"signin-unset":     asked(r6d9.SignInMissing(), seamtest.R6D9Asking),
 		"signing-in":       asked(k7f2, seamtest.At(14, 10, 30)),
+		"signin":           func(w, h int) *frametest.Terminal { return signingInAt(t, w, h, k7f2, nil).term },
+		"signin-expired": func(w, h int) *frametest.Terminal {
+			return signingInAt(t, w, h, k7f2, &flow.SignInError{End: flow.SignInExpired}).term
+		},
+		"signin-wrong-user": func(w, h int) *frametest.Terminal {
+			return signingInAt(t, w, h, k7f2, &flow.SignInError{End: flow.SignInWrongUser}).term
+		},
+		"signin-denied": func(w, h int) *frametest.Terminal {
+			return signingInAt(t, w, h, k7f2, &flow.SignInError{End: flow.SignInDenied}).term
+		},
+		"signin-failed": func(w, h int) *frametest.Terminal {
+			return signingInAt(t, w, h, k7f2, &flow.SignInError{End: flow.SignInFailed, Why: "the run isn't listening for the sign-in"}).term
+		},
+		"signin-done": func(w, h int) *frametest.Terminal {
+			return draw(t, w, h, nordfox).of(k7f2).play(throughFirst[seam.SignedIn](k7f2)).term
+		},
+		"signin-rows": settled(k7f2, seamtest.At(14, 10, 20), func(d *drawing, w int) []ink.Row {
+			d.view.SignInShown(d.view.StartSignIn(), k7f2SignIn)
+			return d.view.SettleSignIn(w, seamtest.At(14, 10, 20))
+		}),
 		"question-rows": settled(k7f2, seamtest.K7F2Asking, func(d *drawing, w int) []ink.Row {
 			return d.view.AskQuestion(w)
 		}),

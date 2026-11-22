@@ -327,7 +327,7 @@ func (s *signIn) signInFailed(c cachedSignIn, err error) error {
 func (s *signIn) reachedSets(ctx context.Context, c cachedSignIn, acct account.ID, token secret, t *tally) ([]string, error) {
 	var sets []string
 	pages := sso.NewListAccountRolesPaginator(s.aws.ssoClient(s.regionOf(c), s.http), &sso.ListAccountRolesInput{
-		AccessToken: aws.String(token.reveal()),
+		AccessToken: aws.String(token.Reveal()),
 		AccountId:   aws.String(string(acct)),
 	})
 	for first := true; pages.HasMorePages(); first = false {

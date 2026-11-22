@@ -215,7 +215,8 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	}
 	v.asked, v.taken = true, v.taken || v.offer()
 	if q.Needs == seam.NeedClickAndSignin {
-		v.signingIn, v.signInRound = true, q.Round
+		v.signingIn, v.signInRound, v.signInProfile = true, q.Round, q.SignIn
+		v.signIn = viewSignIn{try: v.signIn.try}
 		return
 	}
 	v.approvedHere(s, q.Round)
@@ -260,28 +261,6 @@ func (v *View) approvedHere(s *sheet, round int) {
 // Approved reports whether approve's view ended on the approval it asked
 // for, the run going on.
 func (v *View) Approved() bool { return v.approved }
-
-// signInBlock is the step after the click on a run that needs the delete
-// sign-in: what the run waits for now, and the key that leaves it.
-func (v *View) signInBlock(s *sheet, t Tick) {
-	row := s.line()
-	sp := spin(t.Frame)
-	row.Put(1, sp.Text, sp.Pen)
-	row.Put(3, "waiting for your sign-in", ink.YellowBold)
-	s.next()
-	s.gap(1)
-	switch {
-	case v.detaching && v.askedAsRows:
-		s.keyLine(detachKeys)
-	case v.detaching:
-		v.ask(s)
-	default:
-		s.keyLine(signInKeys)
-	}
-}
-
-// signInKeys are the keys while the run waits for the sign-in.
-var signInKeys = []key{{"ctrl-c", "detach"}}
 
 // waitsFor is what the run waits on a person for now: the click, the click
 // and the sign-in, or the sign-in alone, after the click.

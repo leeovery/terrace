@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runner"
@@ -59,6 +60,10 @@ type life struct {
 	// record's errors over the tools and their log, and Terragrunt's own
 	// errors of an apply.
 	failures []error
+	// door is where the run listens for the delete sign-in's keys while it
+	// waits for them, nil where it doesn't; signIn holds the keys it took.
+	door   *door
+	signIn signIn
 }
 
 // stopGrace is how long a run's process that's stopping has to write what
@@ -210,8 +215,10 @@ func (l *life) isApply() bool { return l.st.Applies() }
 // before the run has handed an apply to Terragrunt, the record closes the
 // run once it has gone (4.6.6). From then on, the close is written as it
 // stops, so what applied is kept, saying what the run was doing where the
-// stop cut it short, as a cause that's ctx's end says it did.
+// stop cut it short, as a cause that's ctx's end says it did. The run lets
+// the delete sign-in's keys go as it closes.
 func (l *life) close(ctx, out context.Context, end seam.State, cause error) error {
+	l.signIn.drop()
 	if cause != nil && ctx.Err() != nil && !l.applyStarted {
 		return cause
 	}
@@ -377,6 +384,9 @@ type call struct {
 	units   []terragrunt.Unit
 	dir     string
 	profile config.ProfileName
+	// keys, where they're set, are the delete sign-in's, which an apply
+	// runs with in profile's place (6.1.1).
+	keys *cloud.Keys
 	// mayWait is whether a plan's units may wait for the next round: every
 	// plan's but a destroy's (4.3.5).
 	mayWait bool
@@ -459,6 +469,7 @@ func (l *life) terragrunt(ctx, lines context.Context, c call, do func(context.Co
 		Root:        l.spec.Root,
 		Units:       c.units,
 		Profile:     c.profile,
+		Keys:        c.keys,
 		SourceMap:   l.spec.SourceMap,
 		Parallelism: l.spec.Parallelism,
 		Dir:         c.dir,

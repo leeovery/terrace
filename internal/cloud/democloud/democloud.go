@@ -7,6 +7,11 @@
 // config's default profile; where it has none, the environment holds no
 // credentials.
 //
+// A device sign-in for an Identity Center profile gives a link and code of
+// the stand-in's own, and is approved a few seconds after it starts: its
+// keys are the profile's permission set's in its account, as the stand-in's
+// own STS check answers them, for an hour.
+//
 // An optional HOME/.aws/terrace-demo.json changes that. Every field is
 // optional:
 //
@@ -14,7 +19,9 @@
 //	  "signed_in_until": "2026-11-17T18:00:00Z",
 //	  "signed_out": ["acme-shared"],
 //	  "environment_signed_out": true,
-//	  "can_delete": ["111122223333"]
+//	  "can_delete": ["111122223333"],
+//	  "signin_after_seconds": 4,
+//	  "signin_ends": "expired"
 //	}
 //
 // signed_in_until is when every sign-in ends, 2099-12-31T23:59:00Z where
@@ -22,7 +29,10 @@
 // expired; signed_out names the profiles whose sign-in has expired, and
 // environment_signed_out signs out the environment's own credentials;
 // can_delete names the accounts, by ID, whose everyday credentials can
-// delete.
+// delete. signin_after_seconds is how long a device sign-in takes to
+// answer, 4 where it's missing; signin_ends has it come to nothing: its
+// code "expired", "denied" in the browser, or approved by a "wrong_user",
+// who can't take the profile's permission set.
 package democloud
 
 import (
@@ -75,6 +85,8 @@ type demoFile struct {
 	SignedOut            []config.ProfileName `json:"signed_out"`
 	EnvironmentSignedOut bool                 `json:"environment_signed_out"`
 	CanDelete            []account.ID         `json:"can_delete"`
+	SignInAfter          *float64             `json:"signin_after_seconds"`
+	SignInEnds           signInEnd            `json:"signin_ends"`
 }
 
 func (d *Demo) read() (world, error) {
@@ -124,6 +136,9 @@ func (d *Demo) Identity(_ context.Context, c cloud.Credentials) (cloud.Identity,
 
 // signedIn is c's identity, and the Identity Center setup it comes from.
 func (d *Demo) signedIn(w world, c cloud.Credentials) (cloud.Identity, *cloud.IdentityCenter, error) {
+	if k, ok := c.Keys(); ok {
+		return d.keyed(w, c, k)
+	}
 	name, named := c.Profile()
 	switch {
 	case c.IsEnvironment():
@@ -151,7 +166,8 @@ func (d *Demo) signedIn(w world, c cloud.Credentials) (cloud.Identity, *cloud.Id
 	return cloud.Identity{
 		Credentials:   c,
 		Account:       ic.AccountID,
-		ARN:           cloud.ARN(fmt.Sprintf("arn:aws:sts::%s:assumed-role/AWSReservedSSO_%s_0123456789abcdef/demo", ic.AccountID, ic.RoleName)),
+		ARN:           roleSession(ic),
+		PermissionSet: ic.RoleName,
 		SignedInUntil: w.file.SignedInUntil,
 		Fingerprint:   fmt.Sprintf("%s|%s|%s|%s|%s", c, ic.Profile, ic.AccountID, ic.RoleName, w.fileSum),
 	}, ic, nil

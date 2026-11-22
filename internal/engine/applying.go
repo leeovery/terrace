@@ -40,10 +40,10 @@ func (l *life) applyRound(ctx, out, lines context.Context, r *round, planned cha
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
 	c := call{
 		phase: seam.PhaseApply, round: r.n, command: string(in.Verb), units: r.applies, dir: r.dir, profile: l.applyProfile(),
-		planned: planned,
+		keys: r.keys, planned: planned,
 	}
 	ran, err := l.terragrunt(ctx, lines, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
-		l.keep(l.recordPhase(ri.Profile))
+		l.keep(l.recordPhase(ri))
 		in.RunInput = ri
 		l.applyStarted = true
 		return l.e.Terragrunt.Apply(ctx, in)
@@ -384,7 +384,18 @@ func (toldChanges) unfinished(u unit.Path, tofu *tofuLines) (int, int, seam.Fail
 
 // startApply begins round r's apply, which every round's apply records
 // before anything applies (4.4.7), once the account guard lets it (2.5.3).
+// A round that applies with the delete sign-in's keys begins only with
+// keys the run took, still live: a sign-in on the record with none taken,
+// or keys that lapsed before the click came, apply nothing, and fail the
+// run.
 func (l *life) startApply(ctx context.Context, r *round) (seam.State, error) {
+	if r.keyed {
+		k, ok := l.signIn.live(l.e.now())
+		if !ok {
+			return "", ErrNoSignInKeys
+		}
+		r.keys = &k
+	}
 	if err := l.ensureAccounts(ctx, r); err != nil {
 		return "", err
 	}

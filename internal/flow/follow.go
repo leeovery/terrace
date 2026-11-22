@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terminal"
@@ -77,7 +78,19 @@ type Follower struct {
 	// none, as where another answer won, whose own event settles it. It's
 	// a *HeldError where another run holds the units an offer would apply.
 	Answer func(ctx context.Context, q seam.Question, a Answer) (*seam.Entry, error)
+	// SignIn does the delete sign-in to profile for the run, as each view
+	// in the person's terminal does once the run waits for it (5.5.5): it
+	// calls shown with the link and code once the cloud has given them, and
+	// returns once the sign-in is done and its keys handed to the run, nil
+	// then; a *SignInError where it came to nothing; or ctx's error, which
+	// ends as the view stops wanting it, the sign-in landed elsewhere, the
+	// run ended or the view did. nil starts none.
+	SignIn func(ctx context.Context, profile config.ProfileName, shown func(DeviceSignIn)) error
 
+	// signing is the sign-in the view has under way, nil where it has
+	// none, and news what it says as it goes.
+	signing *signing
+	news    chan signInNews
 	// caughtUp is whether the view has replayed every entry the record
 	// held when it began: until then rows settle with no block between.
 	caughtUp bool
@@ -99,10 +112,17 @@ func (f *Follower) Run(ctx context.Context, events <-chan Event) (end Ending, er
 			err = cerr
 		}
 	}()
+	f.news = make(chan signInNews)
+	defer f.stopSigningIn()
 	tick := time.NewTicker(SpinnerFrame)
 	defer tick.Stop()
 	for {
+		f.keepSigningIn(ctx)
 		select {
+		case n := <-f.news:
+			if err := f.heard(n); err != nil {
+				return EndGone, err
+			}
 		case <-ctx.Done():
 			return f.hungUp()
 		case ev, ok := <-events:
@@ -197,6 +217,8 @@ func (f *Follower) key(ctx context.Context, k terminal.Key) (bool, Ending, error
 		v.PutQuestion()
 	case !v.Detaching() && v.Asking():
 		return f.answer(ctx, k)
+	case !v.Detaching() && v.SigningIn():
+		return false, 0, f.signInKey(k)
 	case !v.Detaching():
 		return false, 0, nil
 	case k.Kind == terminal.KeyEsc:
@@ -272,6 +294,9 @@ func (f *Follower) draw(rows []ink.Row) error {
 	v := f.View
 	if f.caughtUp && v.Asking() && !v.QuestionAsked() && !blocks {
 		rows = append(rows, v.AskQuestion(screen.Width)...)
+	}
+	if f.caughtUp && v.SignInToSettle() && !blocks {
+		rows = append(rows, v.SettleSignIn(screen.Width, f.Now())...)
 	}
 	if v.Detaching() && !v.Asked() && !blocks {
 		rows = append(rows, v.Ask(screen.Width)...)

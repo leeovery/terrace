@@ -270,40 +270,29 @@ func TestAPlansOfferTakenRecordsItsApplysCredentials(t *testing.T) {
 	}
 }
 
-// 6.1.3, 6.3.3: an apply phase added once the run is approved, a plan's
-// offer taken or a destroy that asks, records what the start's login check
-// found of the environment's own credentials, where both run with them.
+// 6.1.3, 6.3.3: an apply phase added once a plan's offer is taken records
+// what the start's login check found of the environment's own
+// credentials, where both run with them.
 func TestAnAddedApplyPhaseCarriesTheStartsEmptyEnvironment(t *testing.T) {
-	changes := map[config.Verb]resourceChange{
-		config.VerbPlan:    modify("aws_db_instance.main"),
-		config.VerbDestroy: destroy("aws_db_instance.main"),
-	}
-	for verb, change := range changes {
-		for _, empty := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, the environment empty %t", verb, empty), func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					started := record.Facts{Phases: []record.PhaseFacts{{Phase: config.PhasePlan, EnvironmentEmpty: empty}}}
-					w := newWorldOf(t, verb, []terragrunt.Unit{tgUnit(database)}, started, withTheEnvironmentsCredentials, signInSetUp)
-					w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{change})}, Results: succeeded(database)})
-					w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
-					done := w.start()
-					settle(time.Second)
-					w.approve()
-					if verb == config.VerbDestroy {
-						if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
-							t.Fatal(err)
-						}
-					}
-					w.finish(done)
+	for _, empty := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the environment empty %t", empty), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := record.Facts{Phases: []record.PhaseFacts{{Phase: config.PhasePlan, EnvironmentEmpty: empty}}}
+				w := newWorldOf(t, config.VerbPlan, []terragrunt.Unit{tgUnit(database)}, started, withTheEnvironmentsCredentials)
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")})}, Results: succeeded(database)})
+				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+				done := w.start()
+				settle(time.Second)
+				w.approve()
+				w.finish(done)
 
-					facts, err := w.run.Facts()
-					want := append(started.Phases, record.PhaseFacts{Phase: config.PhaseApply, EnvironmentEmpty: empty})
-					if err != nil || !reflect.DeepEqual(facts.Phases, want) {
-						t.Errorf("the run's phases once applied = %+v, %v, want %+v", facts.Phases, err, want)
-					}
-				})
+				facts, err := w.run.Facts()
+				want := append(started.Phases, record.PhaseFacts{Phase: config.PhaseApply, EnvironmentEmpty: empty})
+				if err != nil || !reflect.DeepEqual(facts.Phases, want) {
+					t.Errorf("the run's phases once applied = %+v, %v, want %+v", facts.Phases, err, want)
+				}
 			})
-		}
+		})
 	}
 }
 

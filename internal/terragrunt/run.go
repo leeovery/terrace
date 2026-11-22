@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
@@ -28,6 +29,10 @@ type RunInput struct {
 	// Profile is the AWS profile the run uses; the empty one keeps the
 	// credentials the environment holds.
 	Profile config.ProfileName
+	// Keys, where they're set, are the run's credentials in Profile's
+	// place: the delete sign-in's, which an apply its approval needed the
+	// sign-in for uses (spec 6.1.1).
+	Keys *cloud.Keys
 	// SourceMap maps module sources to local checkouts, for --local.
 	SourceMap map[string]string
 	// Parallelism caps how many units run at once; 0 leaves Terragrunt's
@@ -59,6 +64,15 @@ type RunInput struct {
 	// OnInterrupt is: what records that it's sent, so that nothing sends it
 	// a second (spec 4.8.9).
 	OnInterrupt func()
+}
+
+// environment is the run's environment, cleaned from environ, with its
+// keys where it has them, else its profile.
+func (in RunInput) environment(environ []string) Environment {
+	if in.Keys != nil {
+		return KeyedEnvironment(environ, *in.Keys)
+	}
+	return CleanEnvironment(environ, in.Profile)
 }
 
 // PlanInput is a plan of units, each saving its plan to a file.
@@ -449,7 +463,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	if err != nil {
 		return Outcome{}, err
 	}
-	env := CleanEnvironment(c.Environ, in.Profile)
+	env := in.environment(c.Environ)
 	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events)
 	if extra.Secret {
 		l.stdout = map[unit.Path]*printing{}

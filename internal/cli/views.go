@@ -219,8 +219,16 @@ func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d di
 		Keyboard: d.keyboard(),
 		Cancel:   c.cancelling(run),
 	}
-	var warnings []warning
-	f.Answer = c.answering(run, v.via, func(w warning) { warnings = append(warnings, w) })
+	var (
+		mu       sync.Mutex
+		warnings []warning
+	)
+	warn := func(w warning) {
+		mu.Lock()
+		defer mu.Unlock()
+		warnings = append(warnings, w)
+	}
+	f.Answer, f.SignIn = c.answering(run, v.via, warn), c.signingIn(run, warn)
 	end, err := f.Run(ctx, events)
 	for _, w := range warnings {
 		if v.warn != nil {

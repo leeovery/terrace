@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,38 +20,8 @@ import (
 	"github.com/leeovery/terrace/internal/cloud"
 )
 
-// secret is a value that never prints: a token or a key. The value sits
-// behind a pointer, which fmt prints as an address wherever it can't call
-// Format, as inside an unexported field of a struct printed with %+v.
-type secret struct{ v *string }
-
-const redacted = "[redacted]"
-
-func newSecret(s string) secret { return secret{v: &s} }
-
-func (secret) String() string             { return redacted }
-func (secret) GoString() string           { return redacted }
-func (secret) LogValue() slog.Value       { return slog.StringValue(redacted) }
-func (secret) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(redacted)) }
-
-func (s secret) reveal() string {
-	if s.v == nil {
-		return ""
-	}
-	return *s.v
-}
-
-func (s secret) present() bool { return s.reveal() != "" }
-
-// UnmarshalJSON reads a JSON string into s.
-func (s *secret) UnmarshalJSON(data []byte) error {
-	var v string
-	if err := json.Unmarshal(data, &v); err != nil {
-		return err
-	}
-	*s = newSecret(v)
-	return nil
-}
+// secret is a token or a key, which never prints.
+type secret = cloud.Secret
 
 // ssoToken is an Identity Center sign-in's access token.
 type ssoToken struct {
@@ -101,7 +70,7 @@ func (a *AWS) ssoToken(ctx context.Context, ic *cloud.IdentityCenter, client aws
 	case err != nil:
 		return ssoToken{}, fmt.Errorf("%w: %w", cloud.ErrUnreadable, err)
 	}
-	renews := ic.Session != "" && cached.RefreshToken.present()
+	renews := ic.Session != "" && cached.RefreshToken.Present()
 	if a.cfg.Now().Before(cached.ExpiresAt) {
 		tok := ssoToken{value: cached.AccessToken}
 		if !renews {
@@ -128,7 +97,7 @@ func (a *AWS) ssoToken(ctx context.Context, ic *cloud.IdentityCenter, client aws
 func (a *AWS) renew(ctx context.Context, path string, region cloud.Region, client aws.HTTPClient) (secret, error) {
 	tok, err := ssocreds.NewSSOTokenProvider(a.oidcClient(region, client), path).RetrieveBearerToken(ctx)
 	if err == nil {
-		return newSecret(tok.Value), nil
+		return cloud.NewSecret(tok.Value), nil
 	}
 	if out := failed(ctx, err); out != nil {
 		return secret{}, fmt.Errorf("renew sign-in: %w", out)
@@ -207,7 +176,7 @@ func parseToken(data []byte) (cachedToken, error) {
 }
 
 func cachedTokenOf(w tokenWire) (cachedToken, error) {
-	if !w.AccessToken.present() {
+	if !w.AccessToken.Present() {
 		return cachedToken{}, errNoAccessToken
 	}
 	expires, err := time.Parse(time.RFC3339, w.ExpiresAt)
@@ -226,7 +195,7 @@ type cachedSignIn struct {
 // live reports whether the sign-in can be used at now: its access token
 // unexpired, or renewable.
 func (c cachedSignIn) live(now time.Time) bool {
-	return now.Before(c.token.ExpiresAt) || c.token.RefreshToken.present()
+	return now.Before(c.token.ExpiresAt) || c.token.RefreshToken.Present()
 }
 
 // signInCacheView is what the cached sign-ins folder holds.

@@ -185,6 +185,17 @@ func (a App) Profile(ctx context.Context, name config.ProfileName) (cloud.Profil
 	return c.Profile(ctx, name)
 }
 
+// StartSignIn starts a device sign-in for the profile named, as the cloud
+// the build picks starts one: the delete sign-in a run's view does in the
+// person's terminal (spec 5.5.8).
+func (a App) StartSignIn(ctx context.Context, name config.ProfileName) (cloud.DeviceSignIn, error) {
+	c, err := a.cloud()
+	if err != nil {
+		return cloud.DeviceSignIn{}, err
+	}
+	return c.StartSignIn(ctx, name)
+}
+
 // cloud is the cloud the build picks, reading the AWS config under HOME,
 // its write-access answers kept in the state folder, so the check asks the
 // cloud at most once a day (spec 5.7.3).

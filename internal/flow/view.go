@@ -90,6 +90,11 @@ type View struct {
 	// the cancel lands.
 	signingIn, cancelAsked bool
 	signInRound            int
+	// signInProfile is the delete sign-in's profile, as the question named
+	// it, and signIn the device sign-in this view shows for it, which is
+	// the view's own and never the record's (5.5.8).
+	signInProfile config.ProfileName
+	signIn        viewSignIn
 	// heldBy is the run that holds the units the offer up would apply, as
 	// taking it found, empty for none.
 	heldBy seam.Code
