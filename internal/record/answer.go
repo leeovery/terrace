@@ -144,11 +144,16 @@ func (r *Run) check(ctx context.Context, a answer, st RunState) (seam.Event, err
 }
 
 // decide is what a lands as on a run in st, or a *NotWaitingError where
-// the run's state refuses it.
+// the run's state refuses it. An approval of a question that needs the
+// delete sign-in where none is set up is a *SignInMissingError: nothing
+// approves it (5.1.6).
 func (a answer) decide(st RunState) (seam.Event, error) {
 	asked := !a.q.IsZero() && a.q == st.Question
 	switch a.kind {
 	case answerKindApprove:
+		if asked && st.AwaitsApproval() && st.SignInMissing {
+			return nil, &SignInMissingError{Run: st.Clone()}
+		}
 		if asked && st.AwaitsApproval() {
 			return seam.Answered{Question: a.q, Answer: seam.AnswerApproved, By: a.by, Via: a.via}, nil
 		}

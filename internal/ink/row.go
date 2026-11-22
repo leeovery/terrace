@@ -64,6 +64,10 @@ func (r *Row) Put(x int, text string, p Pen) int {
 		if g.width == 0 {
 			continue
 		}
+		if x < 0 {
+			x += g.width
+			continue
+		}
 		r.grow(x + g.width)
 		r.cells[x] = cell{glyph: g.text, pen: p}
 		if g.width == 2 {

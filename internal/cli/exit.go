@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
@@ -95,7 +96,12 @@ func endStatus(st record.RunState) int {
 		return statusWaiting
 	case seam.StateFailed:
 		return statusFailed
-	case seam.StateRejected, seam.StateCancelled, seam.StateExpired:
+	case seam.StateExpired:
+		if st.Verb == config.VerbPlan && !st.OfferTaken {
+			return statusOK
+		}
+		return statusNotApplied
+	case seam.StateRejected, seam.StateCancelled:
 		return statusNotApplied
 	case seam.StatePlanning, seam.StatePlanned, seam.StateApplying, seam.StateDestroying, seam.StateCancelling,
 		seam.StateDone:
@@ -147,13 +153,13 @@ type stepsError struct {
 func (e *stepsError) Error() string { return e.err.Error() }
 func (e *stepsError) Unwrap() error { return e.err }
 
-// notBuiltError refuses approve, which this terrace doesn't have yet: the
-// terminal's question comes in M2, and the agent's approve in M3 (13.2.4).
-// It's a version refusal, as a later terrace approves.
+// notBuiltError refuses approve with no terminal, the agent's, which this
+// terrace doesn't have yet: it comes in M3 (13.2.4). It's a version
+// refusal, as a later terrace approves.
 type notBuiltError struct{}
 
 func (notBuiltError) Error() string {
-	return "approve isn't built yet, in a terminal or for the agent: nothing is approved"
+	return "approve with no terminal isn't built yet: nothing is approved; run it in a terminal to answer the run's question there"
 }
 
 // Kind is errkind.KindVersion.
@@ -194,6 +200,9 @@ func runIn(err error) (record.RunState, bool) {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
+		return e.Run, true
+	}
+	if e, ok := errors.AsType[*record.SignInMissingError](err); ok {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*launch.RunError](err); ok {

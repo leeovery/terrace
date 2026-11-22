@@ -125,7 +125,8 @@
     "unchanged": [],
     "excluded": [],
     "not_planned": [],
-    "notes": []
+    "notes": [],
+    "compact": "terrace <code 1> · apply acme-prod/production/api/eu-west-1/database · tier production\nplanned <clock> · expires <clock> · needs your click\n\n+2 add · ~0 change · ±0 replace · -0 destroy · ←0 import\n1 unit change\n\nto see it in full:\nterrace show <code 1>\n"
   },
   "results": [
     {

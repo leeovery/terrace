@@ -22,7 +22,10 @@ func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 	if r.need == seam.NeedNone && !l.offers(r) {
 		return l.startApply(ctx, r)
 	}
-	st, err := l.record(ctx, seam.ApprovalWaiting{Round: r.n, Needs: r.need, ExpiresAt: r.expiresAt})
+	st, err := l.record(ctx, seam.ApprovalWaiting{
+		Round: r.n, Needs: r.need, ExpiresAt: r.expiresAt,
+		SignInMissing: r.need == seam.NeedClickAndSignin && !l.spec.DeleteSignIn,
+	})
 	if err != nil {
 		return interrupted(err)
 	}

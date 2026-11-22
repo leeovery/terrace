@@ -1,7 +1,6 @@
 package flow_test
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,15 +33,35 @@ type drawing struct {
 	region *flow.Region
 	term   *frametest.Terminal
 	screen flow.Screen
+	// now is the view's clock, and shown when each event is drawn in the
+	// frames.
+	now   time.Time
+	shown func(seam.Entry) time.Time
 }
 
 func draw(t *testing.T, width, height int, pal ink.Palette) *drawing {
 	t.Helper()
+	return drawWith(t, width, height, pal, flow.Options{})
+}
+
+// drawWith is draw with the view worded with opt.
+func drawWith(t *testing.T, width, height int, pal ink.Palette, opt flow.Options) *drawing {
+	t.Helper()
 	term := frametest.NewTerminal(width, height)
-	return &drawing{
-		t: t, view: flow.NewView(flow.Options{Zone: seamtest.Zone}), region: flow.NewRegion(term, pal, fixed(width)), term: term,
+	d := &drawing{
+		t: t, region: flow.NewRegion(term, pal, fixed(width)), term: term,
 		screen: flow.Screen{Width: width, Height: height},
+		shown:  func(e seam.Entry) time.Time { return e.Time },
 	}
+	opt.Zone, opt.Now = seamtest.Zone, func() time.Time { return d.now }
+	d.view = flow.NewView(opt)
+	return d
+}
+
+// of draws run's events at the moments its frames draw them.
+func (d *drawing) of(run seamtest.Run) *drawing {
+	d.shown = run.ShownAt
+	return d
 }
 
 // play settles each of entries in turn, as watch replays a run it joins:
@@ -50,9 +69,20 @@ func draw(t *testing.T, width, height int, pal ink.Palette) *drawing {
 func (d *drawing) play(entries []seam.Entry) *drawing {
 	d.t.Helper()
 	for _, e := range entries {
+		d.now = d.shown(e)
 		d.must(d.region.Draw(d.view.Settle(e, d.screen.Width), nil))
 	}
 	return d
+}
+
+// withCursor is the terminal's text and cells to the row its cursor waits
+// on, under a question's keys: the frames of a question draw that row.
+func (d *drawing) withCursor(frame string) string {
+	d.t.Helper()
+	if row, _ := d.term.Cursor(); row != len(d.term.Grid()) {
+		d.t.Fatalf("the cursor waits on row %d, want the one under the last drawn, %d", row, len(d.term.Grid()))
+	}
+	return frame + "\n"
 }
 
 // at draws the block as it stands at now.
@@ -86,27 +116,9 @@ func (d *drawing) fromLastHeader() string {
 	return g[from:].ANSI()
 }
 
-// summarised holds watch-join-* by all but the next slice's part of it:
-// joining at the apply, it replays the summary, the question's answer and
-// the sign-in, from the round's header to the blank row after signed in.
-var summarised = frametest.Disagreement{
-	Why: "watch-join-* replays the summary, the answer and the sign-in, which the next slice draws",
-	Held: func(g frametest.Grid) frametest.Grid {
-		text := g.Text()
-		from := slices.IndexFunc(text[1:], func(r string) bool { return strings.HasPrefix(r, " terrace ─ ") }) + 1
-		to := slices.IndexFunc(text, func(r string) bool { return strings.HasPrefix(r, " ✓ signed in") }) + 2
-		if from < 1 || to < from {
-			return g
-		}
-		return slices.Concat(g[:from], g[to:])
-	},
-}
-
 // disagreeing are the frames known to disagree with what draws them: each
 // a finding reported, never a frame rewritten.
-var disagreeing = map[string]frametest.Disagreement{
-	"watch-join-52": summarised, "watch-join-73": summarised, "watch-join-108": summarised,
-}
+var disagreeing = map[string]frametest.Disagreement{}
 
 // TestRunFramesDrawAsTheirGoldenFrames holds whole runs, driven by fixed
 // events through a view and a live region on a virtual terminal at each
@@ -119,13 +131,28 @@ func TestRunFramesDrawAsTheirGoldenFrames(t *testing.T) {
 		name := func(stem string) string { return stem + "-" + itoa(w) }
 		drawn[name("plan")] = draw(t, w, tall, nordfox).
 			play(k7f2.Until(seamtest.K7F2Planning)).at(seamtest.K7F2Planning).term.ANSI()
-		drawn[name("apply")] = draw(t, w, tall, nordfox).
+		drawn[name("apply")] = draw(t, w, tall, nordfox).of(k7f2).
 			play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying).fromLastHeader()
-		drawn[name("failure")] = draw(t, w, tall, nordfox).play(failed.Entries).fromLastHeader()
+		drawn[name("failure")] = draw(t, w, tall, nordfox).of(failed).play(failed.Entries).fromLastHeader()
 		drawn[name("idle")] = idleAt(t, w, tall).ANSI()
+		drawn[name("summary")] = asking(t, w, nordfox, k7f2, seamtest.K7F2Asking)
+		drawn[name("summary-click")] = asking(t, w, nordfox, seamtest.H3W8(), seamtest.H3W8Asking)
+		drawn[name("done")] = draw(t, w, tall, nordfox).of(k7f2).play(k7f2.Entries).fromLastHeader()
 		if w == 138 {
 			continue
 		}
+		for stem, run := range map[string]seamtest.Run{
+			"expired": seamtest.H3W8(), "rejected": seamtest.K7F2Rejected(), "one-round": seamtest.U3K9(),
+			"plan-withdrawn": seamtest.K7F2Withdrawn(), "plan-none": seamtest.B6M3(),
+		} {
+			drawn[name(stem)] = draw(t, w, tall, nordfox).of(run).play(run.Entries).fromLastHeader()
+		}
+		drawn[name("plan-offer")] = asking(t, w, nordfox, seamtest.K7F2Offer(), seamtest.K7F2Asking)
+		drawn[name("destroy")] = asking(t, w, nordfox, seamtest.R6D9(), seamtest.R6D9Asking)
+		drawn[name("run")] = draw(t, w, tall, nordfox).of(k7f2).play(k7f2.Entries).term.ANSI()
+		drawn[name("cancelled")] = cancelledAt(t, w, tall).fromLastHeader()
+		drawn[name("detached-waiting")] = detachedWaitingAt(t, w, tall, k7f2).fromLastHeader()
+		drawn[name("approve")] = approvedAt(t, w, tall).term.ANSI()
 		drawn[name("apply-free")] = draw(t, w, tall, nordfox).
 			play(p2g7.Until(seamtest.P2G7Applying)).at(seamtest.P2G7Applying).term.ANSI()
 		drawn[name("round2-plan")] = draw(t, w, tall, nordfox).
@@ -134,17 +161,71 @@ func TestRunFramesDrawAsTheirGoldenFrames(t *testing.T) {
 		ctrlc.view.PutQuestion()
 		drawn[name("ctrlc")] = ctrlc.at(seamtest.K7F2Applying).fromLastHeader()
 		drawn[name("detached")] = detachedAt(t, w, tall, k7f2).fromLastHeader()
-		drawn[name("watch-join")] = draw(t, w, tall, nordfox).
+		drawn[name("watch-join")] = draw(t, w, tall, nordfox).of(k7f2).
 			play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying).term.ANSI()
 	}
 	dayfox := ink.Palette{Depth: ink.DepthTrue, Shade: ink.ShadeLight}
 	drawn["apply-108-dayfox"] = draw(t, 108, tall, dayfox).
 		play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying).fromLastHeader()
+	drawn["summary-108-dayfox"] = asking(t, 108, dayfox, k7f2, seamtest.K7F2Asking)
 	for _, size := range [][2]int{{138, 15}, {73, 11}, {73, 10}, {52, 14}, {52, 10}} {
 		d := draw(t, size[0], size[1], nordfox).play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying)
 		drawn["short-"+itoa(size[0])+"x"+itoa(size[1])] = d.term.ScreenANSI()
 	}
 	frametest.Check(t, framesDir, drawn, disagreeing)
+}
+
+// asking is run's summary and its question as they stand at at, on a
+// terminal w wide: from the summary's header to the row the cursor waits
+// on, under the question's keys.
+func asking(t *testing.T, w int, pal ink.Palette, run seamtest.Run, at time.Time) string {
+	t.Helper()
+	d := draw(t, w, tall, pal).of(run).play(run.Until(at)).at(at)
+	return d.withCursor(d.fromLastHeader())
+}
+
+// cancelledAt is k7f2 cancelled with c at Ctrl-C's question, 6m 41s into
+// its apply, on a terminal w by h: the question answered, the running
+// units finishing, and the close.
+func cancelledAt(t *testing.T, w, h int) *drawing {
+	t.Helper()
+	run := seamtest.K7F2Cancelled()
+	d := draw(t, w, h, nordfox).of(run).play(run.Until(seamtest.K7F2Applying))
+	d.view.PutQuestion()
+	d.at(seamtest.K7F2Applying)
+	d.view.CancelAsked()
+	return d.play(run.After(seamtest.K7F2Applying))
+}
+
+// detachedWaitingAt is k7f2 detached with d at Ctrl-C's question, put at
+// its approval question, on a terminal w by h.
+func detachedWaitingAt(t *testing.T, w, h int, k7f2 seamtest.Run) *drawing {
+	t.Helper()
+	at := seamtest.K7F2DetachedWaiting
+	d := draw(t, w, h, nordfox).of(k7f2).play(k7f2.Until(at)).at(at)
+	d.view.PutQuestion()
+	d.at(at)
+	d.must(d.region.Draw(d.view.Detach(at, w), nil))
+	d.must(d.region.Close())
+	return d
+}
+
+// approvedAt is terrace approve u3k9, run by Lee in a terminal w by h: the
+// run's summary under its header, the question, and once approved, how to
+// follow it.
+func approvedAt(t *testing.T, w, h int) *drawing {
+	t.Helper()
+	run := seamtest.U3K9()
+	d := drawWith(t, w, h, nordfox, flow.Options{From: 1, Approving: true}).of(run).
+		play(run.Until(seamtest.U3K9Asking)).at(seamtest.U3K9Asking)
+	for _, e := range run.After(seamtest.U3K9Asking) {
+		if d.view.Finished() {
+			break
+		}
+		d.play([]seam.Entry{e})
+	}
+	d.must(d.region.Close())
+	return d
 }
 
 // detachedAt is k7f2 detached 6m into its apply, on a terminal w by h:

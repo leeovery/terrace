@@ -48,7 +48,7 @@ func playView() {
 	tty := os.NewFile(0, "tty")
 	say := func(s string) { _, _ = tty.WriteString(s + "\n") } // the test reads it, or fails there
 	stops := TakeStops(tty)
-	keys, err := OpenKeys(tty, tty, AskNothing)
+	keys, err := OpenKeys(tty, tty, AskAttributes)
 	if err != nil {
 		say("no keys: " + err.Error())
 		return
@@ -116,16 +116,37 @@ func playShell() {
 // here.
 func stopped(ws unix.WaitStatus) bool { return ws&0x7f == 0x7f }
 
-// lines are the lines r gives, a channel of them, closed as r ends.
+// lines are the lines r gives, a channel of them, closed as r ends. Each
+// switch of bracketed paste comes as a line of its own before what
+// follows it, "paste on" or "paste off".
 func lines(r io.Reader) <-chan string {
 	c := make(chan string, 64)
 	go func() {
 		defer close(c)
 		for sc := bufio.NewScanner(r); sc.Scan(); {
-			c <- strings.TrimRight(sc.Text(), "\r")
+			for _, line := range switches(strings.TrimRight(sc.Text(), "\r")) {
+				c <- line
+			}
 		}
 	}()
 	return c
+}
+
+// switches is line with each switch of bracketed paste taken out as a
+// line of its own, in order.
+func switches(line string) []string {
+	var out []string
+	for {
+		on, off := strings.Index(line, string(pasteOn)), strings.Index(line, string(pasteOff))
+		switch {
+		case on < 0 && off < 0:
+			return append(out, line)
+		case off < 0 || on >= 0 && on < off:
+			out, line = append(out, "paste on"), line[:on]+line[on+len(pasteOn):]
+		default:
+			out, line = append(out, "paste off"), line[:off]+line[off+len(pasteOff):]
+		}
+	}
 }
 
 // expect waits for a line of c starting want, and is it; a child that
@@ -208,9 +229,9 @@ func start(t *testing.T, tty *os.File, part string, stdout io.Writer) *childProc
 }
 
 // Ctrl-Z typed at the terminal, taken by a view in a shell's job, puts the
-// terminal back before the view stops, and sets it again once continued
-// in the foreground; once the view is gone, Ctrl-Z still stops the
-// process, as it would with no view at all.
+// terminal back before the view stops, bracketed paste off, and sets it
+// again once continued in the foreground, paste on; once the view is gone,
+// Ctrl-Z still stops the process, as it would with no view at all.
 func TestCtrlZStopsTheViewWithTheTerminalPutBack(t *testing.T) {
 	tty, other := pty(t)
 	pipe, shellOut := io.Pipe()
@@ -223,6 +244,7 @@ func TestCtrlZStopsTheViewWithTheTerminalPutBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	shell.view = view
+	expect(t, fromTerminal, "paste on")
 	expect(t, fromTerminal, "ready")
 	typeIn(t, other, "\x1a")
 	expect(t, fromShell, "stopped")
@@ -232,8 +254,11 @@ func TestCtrlZStopsTheViewWithTheTerminalPutBack(t *testing.T) {
 	if err := unix.Kill(view, unix.SIGCONT); err != nil {
 		t.Fatal(err)
 	}
+	expect(t, fromTerminal, "paste off")
+	expect(t, fromTerminal, "paste on")
 	expect(t, fromTerminal, "went on")
 	expect(t, fromTerminal, "set")
+	expect(t, fromTerminal, "paste off")
 	expect(t, fromTerminal, "released")
 	typeIn(t, other, "\x1a")
 	expect(t, fromShell, "stopped")

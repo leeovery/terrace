@@ -2,6 +2,17 @@
 
  started 14:00 by the agent · tier production · 2 units
 
+ terrace ─ apply acme-prod/production                                                                              k7f2
+ planned 14:00 · expires 15:00, in 1h 00m · tier production · needs your click and sign-in
+
+ +0 add   ~4 change   ±0 replace   -0 destroy   ←0 import
+
+ destroyed or replaced  none
+
+ units  2 change
+ api/database  ~2        ~ terraform_data.nested input  ~ terraform_data.whole input
+ platform/vpc  ~2        ~ terraform_data.nested input  ~ terraform_data.whole input
+
  k7f2 waits for your click and sign-in · expires 15:00
 
  next

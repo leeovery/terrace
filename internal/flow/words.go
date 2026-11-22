@@ -46,6 +46,20 @@ func quietFor(d time.Duration) string {
 	return "quiet " + Duration(d)
 }
 
+// countdown reads how long is left until a time, as the views count down
+// to one: 40s under a minute, 52m under an hour, then 1h 05m. A part is
+// never rounded up.
+func countdown(d time.Duration) string {
+	d = max(d, 0)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", d/time.Second)
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	}
+	return fmt.Sprintf("%dh %02dm", d/time.Hour, d%time.Hour/time.Minute)
+}
+
 // clockLayout is a clock time: the local 24-hour clock.
 const clockLayout = "15:04"
 

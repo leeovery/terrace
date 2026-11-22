@@ -1,0 +1,33 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mapply[0m acme-prod/production                   [0;2meu-west-1 · [0;1mk7f2[0m
+
+ approved 14:11[0;2m · [0mround 1 of 2[0;2m · [0m24 units to apply[0;2m · 16 unchanged[0m
+
+ [0;32m✓[0m [0;1mops/sns[0m            [0;32m+1[0m        [0;32m+[0m [0;2msns_topic.oncall[0m                  [0;2m4.8s[0m
+ [0;32m✓[0m [0;1mplatform/ecr[0m       [0;32m+1[0m        [0;32m+[0m [0;2mecr_repository.worker[0m             [0;2m6.2s[0m
+ [0;32m✓[0m [0;1mdata/bucket[0m        ~1 [0;36m←1[0m     ~ [0;2ms3_bucket_policy.raw[0m policy  [0;2m+1[0m   [0;2m3.9s[0m
+ [0;32m✓[0m [0;1mauth/pool[0m          ~1        ~ [0;2mcognito_user_pool.main[0m            [0;2m5.1s[0m
+ [0;32m✓[0m [0;1mweb/bucket[0m         ~1        ~ [0;2m…lifecycle_configuration.assets[0m   [0;2m2.2s[0m
+ [0;32m✓[0m [0;1mplatform/cluster[0m   ~1        ~ [0;2meks_cluster.main[0m                 [0;2m41.0s[0m
+ [0;32m✓[0m [0;1mdata/stream[0m        [0;32m+3[0m        [0;32m+[0m [0;2mkinesis_stream.events[0m  [0;2m+2[0m        [0;2m48.3s[0m
+ [0;32m✓[0m [0;1mplatform/nodes[0m     ~2        ~ [0;2meks_node_group.general[0m  [0;2m+1[0m       [0;2m34.6s[0m
+ [0;32m✓[0m [0;1mplatform/endpoints[0m [0;32m+2[0m        [0;32m+[0m [0;2mvpc_endpoint.ssm[0m  [0;2m+1[0m            [0;2m1m 38s[0m
+ [0;32m✓[0m [0;1mapi/queue[0m          [0;32m+2[0m        [0;32m+[0m [0;2msqs_queue.jobs[0m  [0;2m+1[0m                [0;2m2.7s[0m
+
+ [0;1mDetach from k7f2, or cancel it?[0m  [0;2mcancelled 14:17[0m
+
+ [0;32m✓[0m [0;1mdata/warehouse[0m     ~1        ~ [0;2mredshift_cluster.main[0m           [0;2m2m 31s[0m
+ [0;32m✓[0m [0;1mops/iam[0m            ~2        ~ [0;2miam_role.deploy[0m  [0;2m+1[0m             [0;2m2m 06s[0m
+ [0;32m✓[0m [0;1mweb/cdn[0m            ~1        ~ [0;2mcloudfront_distribution.main[0m    [0;2m4m 47s[0m
+ [0;32m✓[0m [0;1mapi/database[0m       [0;32m+1[0m ~2 [0;31m±1[0m  [0;31m±[0m [0;2mdb_instance.main[0m  [0;2m+3[0m            [0;2m9m 52s[0m
+
+ [0;2m■[0m [0;1mk7f2 cancelled 14:17 by you[0;2m · [0mround 1 of 2                     [0;2m9m 52s[0m
+   [0;2mapplied[0m      14 units  [0;32m+10[0m ~12 [0;31m±1[0m [0;36m←1[0m
+   [0;2mdidn't run[0m   9 units[0;2m · cancelled before they started[0m
+   [0;2mnot reached[0m  data/etl[0;2m · cancelled before round 2[0m
+   [0;2munchanged[0m    [0;2m16 units[0m
+
+ [0;1mnext[0m
+   what applied, and its log
+     [0;36mterrace show k7f2[0m
+   plan what's left and ask again
+     [0;36mterrace apply acme-prod/production[0m
