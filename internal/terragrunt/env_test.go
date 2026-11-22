@@ -12,19 +12,35 @@ import (
 
 // 6.1.1: an apply that uses the delete sign-in's keys gets them as the
 // environment's own credentials, with no profile to win over them, and
-// every stray credential its environment held goes.
+// every stray credential its environment held goes. The region the
+// profile would have given comes as AWS_REGION, where the environment
+// names none of its own.
 func TestKeyedEnvironment(t *testing.T) {
 	keys := cloud.NewKeys("ASIADELETE", "delete-secret", "delete-token", time.Now().Add(time.Hour))
 	environ := []string{"PATH=/bin", "AWS_PROFILE=acme-shared", "AWS_ACCESS_KEY_ID=AKIA", "AWS_SESSION_TOKEN=old", "TG_FILTER=./x"}
-
-	got := terragrunt.KeyedEnvironment(environ, keys)
-
-	wantVars := []string{"PATH=/bin", "AWS_ACCESS_KEY_ID=ASIADELETE", "AWS_SECRET_ACCESS_KEY=delete-secret", "AWS_SESSION_TOKEN=delete-token"}
-	if !slices.Equal(got.Vars, wantVars) {
-		t.Errorf("KeyedEnvironment().Vars = %q, want %q", got.Vars, wantVars)
+	keyVars := []string{"AWS_ACCESS_KEY_ID=ASIADELETE", "AWS_SECRET_ACCESS_KEY=delete-secret", "AWS_SESSION_TOKEN=delete-token"}
+	tests := []struct {
+		name     string
+		environ  []string
+		region   cloud.Region
+		wantVars []string
+	}{
+		{"the keys alone, where the profile names no region", environ, "", append([]string{"PATH=/bin"}, keyVars...)},
+		{"the profile's region, where the environment names none", environ, "eu-west-1", append(append([]string{"PATH=/bin"}, keyVars...), "AWS_REGION=eu-west-1")},
+		{"the environment's own region, as AWS_REGION", append(slices.Clone(environ), "AWS_REGION=us-east-1"), "eu-west-1", append([]string{"PATH=/bin", "AWS_REGION=us-east-1"}, keyVars...)},
+		{"the environment's own region, as AWS_DEFAULT_REGION", append(slices.Clone(environ), "AWS_DEFAULT_REGION=us-east-1"), "eu-west-1", append([]string{"PATH=/bin", "AWS_DEFAULT_REGION=us-east-1"}, keyVars...)},
 	}
-	if want := []string{"AWS_ACCESS_KEY_ID", "AWS_PROFILE", "AWS_SESSION_TOKEN", "TG_FILTER"}; !slices.Equal(got.Removed, want) {
-		t.Errorf("KeyedEnvironment().Removed = %q, want %q", got.Removed, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := terragrunt.KeyedEnvironment(tt.environ, terragrunt.Keyed{Keys: keys, Region: tt.region})
+
+			if !slices.Equal(got.Vars, tt.wantVars) {
+				t.Errorf("KeyedEnvironment().Vars = %q, want %q", got.Vars, tt.wantVars)
+			}
+			if want := []string{"AWS_ACCESS_KEY_ID", "AWS_PROFILE", "AWS_SESSION_TOKEN", "TG_FILTER"}; !slices.Equal(got.Removed, want) {
+				t.Errorf("KeyedEnvironment().Removed = %q, want %q", got.Removed, want)
+			}
+		})
 	}
 }
 

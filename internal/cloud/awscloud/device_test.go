@@ -125,32 +125,41 @@ func TestADeviceSignInRegistersAsItsProfileNames(t *testing.T) {
 
 // 5.5.6, 5.5.7: a code that expires unused, a sign-in denied, and a user
 // who can't take the permission set each end the wait with their own
-// error, and a token handed out is signed out all the same.
+// error, and a token handed out is signed out all the same. Only Identity
+// Center's refusal of the role to the user is a wrong user: a role it
+// can't find, or a token it doesn't take, fails with its own reason.
 func TestADeviceSignInThatComesToNothingSaysWhy(t *testing.T) {
 	tests := []struct {
 		name       string
 		pending    []string
-		unassigned bool
+		unassigned string
 		want       error
+		says       string
 		signedOut  bool
 	}{
-		{"its code expired", []string{"AuthorizationPendingException", "ExpiredTokenException"}, false, cloud.ErrCodeExpired, false},
-		{"the person denied it", []string{"AccessDeniedException"}, false, cloud.ErrSignInDenied, false},
-		{"the user can't take the role", nil, true, cloud.ErrRoleRefused, true},
+		{"its code expired", []string{"AuthorizationPendingException", "ExpiredTokenException"}, "", cloud.ErrCodeExpired, "", false},
+		{"the person denied it", []string{"AccessDeniedException"}, "", cloud.ErrSignInDenied, "", false},
+		{"the user can't take the role", nil, "ForbiddenException", cloud.ErrRoleRefused, "", true},
+		{"the user is denied the role", nil, "AccessDeniedException", cloud.ErrRoleRefused, "", true},
+		{"no such role", nil, "ResourceNotFoundException", nil, "ResourceNotFoundException", true},
+		{"a token the portal doesn't take", nil, "UnauthorizedException", nil, "UnauthorizedException", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFakeAWS(t)
 			f.device.pending = tt.pending
-			if tt.unassigned {
+			if tt.unassigned != "" {
 				delete(f.roleKeys, "111122223333/Delete")
-				f.unassigned = "ForbiddenException"
+				f.unassigned = tt.unassigned
 			}
 
 			_, err := startSignIn(t, f, newHome(t), "acme-prod-delete").Wait(t.Context())
 
-			if !errors.Is(err, tt.want) {
+			switch {
+			case tt.want != nil && !errors.Is(err, tt.want):
 				t.Errorf("Wait() error = %v, want %v", err, tt.want)
+			case tt.want == nil && (err == nil || errors.Is(err, cloud.ErrRoleRefused) || !strings.Contains(err.Error(), tt.says)):
+				t.Errorf("Wait() error = %v, want a failure saying %s, never a wrong user", err, tt.says)
 			}
 			calls := f.deviceCalls()
 			if signedOut := calls[len(calls)-1].name == "sso:Logout"; signedOut != tt.signedOut {

@@ -139,7 +139,11 @@ func (d *device) wait(ctx context.Context) (cloud.Keys, error) {
 }
 
 // take is the profile's role credentials, got with the sign-in's token,
-// which is signed out whether or not they come.
+// which is signed out whether or not they come. Only Identity Center's
+// refusal of the role to the user who signed in is a wrong user: a role
+// it can't find, or a token it doesn't take, fails with its own reason,
+// so a misnamed sso_role_name never sends the person off to sign in as
+// someone else.
 func (d *device) take(ctx context.Context, token secret) (cloud.Keys, error) {
 	defer d.logout(ctx, token)
 	out, err := d.sso.GetRoleCredentials(ctx, &sso.GetRoleCredentialsInput{
@@ -151,7 +155,7 @@ func (d *device) take(ctx context.Context, token secret) (cloud.Keys, error) {
 		return cloud.NewKeys(aws.ToString(rc.AccessKeyId), aws.ToString(rc.SecretAccessKey), aws.ToString(rc.SessionToken), time.UnixMilli(rc.Expiration)), nil
 	case err == nil:
 		return cloud.Keys{}, fmt.Errorf("%w: Identity Center gave no credentials", cloud.ErrOutOfReach)
-	case failed(ctx, err) == nil && hasCode(err, "ForbiddenException", "UnauthorizedException", "AccessDeniedException", "ResourceNotFoundException"):
+	case failed(ctx, err) == nil && hasCode(err, "ForbiddenException", "AccessDeniedException"):
 		return cloud.Keys{}, translate(cloud.ErrRoleRefused, err)
 	}
 	return cloud.Keys{}, d.failed(ctx, err)

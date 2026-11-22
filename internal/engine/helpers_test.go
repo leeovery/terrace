@@ -87,8 +87,8 @@ func withFlags(f seam.Flags) option {
 }
 
 // deleteSignIn is the tests' tier's delete sign-in, set up: its profile,
-// and the permission set it takes in the units' account.
-var deleteSignIn = engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess"}
+// the permission set it takes in the units' account, and its region.
+var deleteSignIn = engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-1"}
 
 // signInSetUp is a run whose tier's delete sign-in is set up.
 func signInSetUp(_ *seam.RunStarted, spec *engine.Spec) { spec.DeleteSignIn = deleteSignIn }

@@ -17,12 +17,12 @@ import (
 // notes attached before it (7.2.1). A plan with nothing to change prints
 // no summary, but the notes still. now is when it prints, which its
 // expiry counts down from.
-func (v *View) summarise(s *sheet, sum seam.Summary, now time.Time) {
+func (v *View) summarise(s *sheet, sum seam.Summary, need seam.Need, now time.Time) {
 	if len(sum.Units) > 0 || len(sum.Flags) > 0 {
 		if !v.blankAbove {
 			s.gap(1)
 		}
-		v.summaryHead(s, sum, now)
+		v.summaryHead(s, sum, need, now)
 		s.gap(1)
 		v.flagRows(s, sum)
 		totalsRow(s, sum)
@@ -36,11 +36,27 @@ func (v *View) summarise(s *sheet, sum seam.Summary, now time.Time) {
 	}
 }
 
+// sayUnsaid settles the summary taken but not yet said, as e comes: with
+// the need e asks for where it's the summary's round's question, and the
+// plan's otherwise.
+func (v *View) sayUnsaid(s *sheet, e seam.Entry) {
+	sum := v.unsaid
+	if sum == nil {
+		return
+	}
+	v.unsaid = nil
+	need := sum.Needs
+	if q, ok := e.Event.(seam.ApprovalWaiting); ok && q.Round == sum.Round {
+		need = q.Needs
+	}
+	v.summarise(s, *sum, need, v.unsaidAt)
+}
+
 // summaryHead is the run's header, or a later round's title in its place
 // inside the run's flow, then the line under it: when it was planned and
-// expires, its tier, and the approval it needs, which takes a line of its
-// own short of room.
-func (v *View) summaryHead(s *sheet, sum seam.Summary, now time.Time) {
+// expires, its tier, and the approval its question asks for, which takes a
+// line of its own short of room.
+func (v *View) summaryHead(s *sheet, sum seam.Summary, need seam.Need, now time.Time) {
 	var rest []group
 	if sum.Round > 1 && v.opt.From == 0 {
 		s.groups(1, v.roundTitle(sum))
@@ -56,17 +72,17 @@ func (v *View) summaryHead(s *sheet, sum seam.Summary, now time.Time) {
 		meta = append(meta, group{ink.S(expires, ink.Plain)})
 	}
 	meta = append(append(meta, group{ink.S("tier "+ink.Verbatim(string(v.run.Tier)), ink.Plain)}), rest...)
-	if sum.Needs == seam.NeedNone || sum.Needs == "" {
+	if need == seam.NeedNone || need == "" {
 		s.groups(1, meta)
 		return
 	}
-	need := group{ink.S("needs "+needWords(sum.Needs), ink.YellowBold)}
+	needs := group{ink.S("needs "+needWords(need), ink.YellowBold)}
 	if s.f.short {
 		s.groups(1, meta)
-		s.groups(1, []group{need})
+		s.groups(1, []group{needs})
 		return
 	}
-	s.groups(1, append(meta, need))
+	s.groups(1, append(meta, needs))
 }
 
 // roundTitle is a later round's title: which round, the units it planned

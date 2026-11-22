@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,18 +22,25 @@ func TestMain(m *testing.M) { testguard.Main(m) }
 var keys = cloud.NewKeys("ASIAKEYID", "the-secret", "the-token", time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC))
 
 // taker takes, or refuses, the keys sent, as the run's process does, and
-// keeps each set it was given.
+// keeps each set it was given. One that stalls takes until its context
+// ends, and is that context's error.
 type taker struct {
 	mu     sync.Mutex
 	given  []cloud.Keys
 	refuse error
+	stalls bool
 }
 
-func (t *taker) take(_ context.Context, k cloud.Keys) error {
+func (t *taker) take(ctx context.Context, k cloud.Keys) error {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.given = append(t.given, k)
-	return t.refuse
+	refuse, stalls := t.refuse, t.stalls
+	t.mu.Unlock()
+	if stalls {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return refuse
 }
 
 func (t *taker) taken() []cloud.Keys {
@@ -231,5 +239,121 @@ func TestNothingOfTheKeysLandsOnDisk(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// connected is a peer of the test's own user connected to the socket in
+// folder, which sends nothing until the test ends.
+func connected(t *testing.T, folder string) {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(folder)
+	idle, err := (&net.Dialer{}).DialContext(t.Context(), "unix", handoff.SocketName)
+	t.Chdir(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = idle.Close() })
+}
+
+// A peer of the user's own that connects and sends nothing is hung up on
+// within the few seconds a peer has to send its keys, so the view's keys
+// queued behind it are taken after it.
+func TestAPeerThatSendsNothingHoldsTheNextOneOnlyAWhile(t *testing.T) {
+	tk := &taker{}
+	folder := serving(t, t.TempDir(), tk, func(l *handoff.Listener) { l.Within(200*time.Millisecond, time.Minute) })
+	connected(t, folder)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := handoff.Send(ctx, folder, keys); err != nil {
+		t.Fatalf("Send() behind a peer that sends nothing = %v, want the keys taken", err)
+	}
+	if n := len(tk.taken()); n != 1 {
+		t.Errorf("the run was given %d sets of keys, want 1", n)
+	}
+}
+
+// take has a while of its own to take the keys in, within the answer's:
+// one that runs past it refuses them as unchecked, and the peer is told.
+func TestATakeHasAWhileOfItsOwn(t *testing.T) {
+	tk := &taker{stalls: true}
+	folder := serving(t, t.TempDir(), tk, func(l *handoff.Listener) { l.Within(time.Second, 100*time.Millisecond) })
+
+	err := handoff.Send(t.Context(), folder, keys)
+
+	if refused, ok := errors.AsType[*handoff.RefusedError](err); !ok || refused.Why != handoff.RefusedUnchecked {
+		t.Errorf("Send() to a take that ran out of time = %v, want refused as unchecked", err)
+	}
+}
+
+// 4.8.3: as the run stops listening, a take under way is called off and
+// its peer hung up on, so the run closes at once; Serve returns once it
+// has.
+func TestStoppingCallsOffATakeUnderWay(t *testing.T) {
+	tk := &taker{stalls: true}
+	folder := handoff.Folder(t.TempDir())
+	l, err := handoff.Listen(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- l.Serve(ctx, tk.take) }()
+	sent := make(chan error, 1)
+	go func() { sent <- handoff.Send(t.Context(), folder, keys) }()
+	for len(tk.taken()) == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	stop()
+
+	if err := <-served; err != nil {
+		t.Errorf("Serve() = %v, want nil once stopped", err)
+	}
+	if err := <-sent; !errors.Is(err, handoff.ErrHungUp) {
+		t.Errorf("Send() as the run stopped = %v, want it hung up on", err)
+	}
+}
+
+// Send cut short by its own context is that context's error, not the
+// run's hanging up.
+func TestASendCutShortIsItsContextsError(t *testing.T) {
+	folder := serving(t, t.TempDir(), &taker{stalls: true})
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	err := handoff.Send(ctx, folder, keys)
+
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, handoff.ErrHungUp) {
+		t.Errorf("Send() past its deadline = %v, want its context's error alone", err)
+	}
+}
+
+// Keys taken just as the run stops listening, as it does once their
+// sign-in lands, are answered as taken: the view's sign-in is done.
+func TestKeysTakenAsTheRunStopsAreAnsweredTaken(t *testing.T) {
+	folder := handoff.Folder(t.TempDir())
+	l, err := handoff.Listen(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() {
+		served <- l.Serve(ctx, func(context.Context, cloud.Keys) error {
+			stop()
+			return nil
+		})
+	}()
+
+	if err := handoff.Send(t.Context(), folder, keys); err != nil {
+		t.Errorf("Send() = %v, want the keys taken", err)
+	}
+	if err := <-served; err != nil {
+		t.Errorf("Serve() = %v, want nil once stopped", err)
 	}
 }

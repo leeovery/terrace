@@ -3,9 +3,15 @@ package flow
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/leeovery/terrace/internal/terminal"
 )
+
+// signInStopsWithin is how long a view that stops its sign-in waits for it
+// to finish: one cut short as its token is taken signs the token out
+// first, which can take a while, and the view never freezes for it.
+const signInStopsWithin = 3 * time.Second
 
 // signing is a sign-in a follower has under way: its try, how to stop it,
 // and done, which closes once it has returned.
@@ -56,14 +62,20 @@ func (f *Follower) tell(ctx context.Context, n signInNews) {
 }
 
 // stopSigningIn stops the sign-in under way, where there's one, and waits
-// for it: it asks the cloud no more, and the run goes on waiting for the
-// sign-in where nothing else has landed it.
+// a few seconds at most for it: it asks the cloud no more, and the run
+// goes on waiting for the sign-in where nothing else has landed it. One
+// that takes longer finishes on its own, and its word is never heard.
 func (f *Follower) stopSigningIn() {
 	if f.signing == nil {
 		return
 	}
 	f.signing.cancel()
-	<-f.signing.done
+	stopped := time.NewTimer(signInStopsWithin)
+	defer stopped.Stop()
+	select {
+	case <-f.signing.done:
+	case <-stopped.C:
+	}
 	f.signing = nil
 }
 
@@ -87,19 +99,17 @@ func (f *Follower) heard(n signInNews) error {
 }
 
 // signInKey takes a key at the sign-in: s starts a new one where the last
-// came to nothing; and r, as the click was the first answer and no reject
-// lands now (4.4.10), puts Ctrl-C's question up, whose cancel stops the
-// run (4.8.3). d opens nothing until the drill-down is built.
-func (f *Follower) signInKey(k terminal.Key) error {
+// came to nothing; and r rejects the run, which ends it rejected (4.4.10),
+// as a key typed once the sign-in could be seen. d opens nothing until the
+// drill-down is built.
+func (f *Follower) signInKey(ctx context.Context, k terminal.Key) (bool, Ending, error) {
 	v := f.View
 	switch {
 	case k.Kind != terminal.KeyRune:
-		return nil
 	case k.Rune == 's' && v.SignInAgain():
-	case k.Rune == 'r':
-		v.PutQuestion()
-	default:
-		return nil
+		return false, 0, f.draw(nil)
+	case k.Rune == 'r' && f.signInAsked == v.Asks() && !k.At.Before(f.signInAskedAt):
+		return f.land(ctx, v.SignInQuestion(), AnswerReject)
 	}
-	return f.draw(nil)
+	return false, 0, nil
 }

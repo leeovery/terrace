@@ -10,6 +10,7 @@ import (
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/handoff"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/terragrunt"
 )
 
 // ErrNoSignInKeys is a round that needs the delete sign-in's keys to
@@ -60,10 +61,14 @@ func (s *signIn) kept() error {
 }
 
 // door is the run's handoff, open while the run waits for the delete
-// sign-in, and done, which gives what its Serve returned.
+// sign-in: stop calls off its Serve, and done gives what Serve returned.
+// taken is whether it has taken a set of keys, which only its Serve's
+// goroutine reads or sets.
 type door struct {
-	h    Handoff
-	done chan error
+	h     Handoff
+	stop  context.CancelFunc
+	done  chan error
+	taken bool
 }
 
 // openDoor listens for the delete sign-in's keys in a folder of the run's
@@ -76,8 +81,11 @@ func (l *life) openDoor(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen for the delete sign-in: %w", err)
 	}
-	d := &door{h: h, done: make(chan error, 1)}
-	go func() { d.done <- h.Serve(ctx, l.take) }()
+	ctx, stop := context.WithCancel(ctx)
+	d := &door{h: h, stop: stop, done: make(chan error, 1)}
+	go func() {
+		d.done <- h.Serve(ctx, func(ctx context.Context, k cloud.Keys) error { return l.take(ctx, d, k) })
+	}()
 	l.door = d
 	return nil
 }
@@ -95,45 +103,79 @@ func (l *life) listen(dir string) (Handoff, error) {
 	return h, nil
 }
 
-// closeDoor stops listening for the sign-in's keys, once any set being
-// taken has been.
+// closeDoor stops listening for the sign-in's keys at once: a set being
+// checked is dropped, its peer hung up on, and one that has been taken is
+// held by the time it returns.
 func (l *life) closeDoor() {
 	if l.door == nil {
 		return
 	}
+	l.door.stop()
 	l.keep(l.door.h.Close())
 	l.keep(<-l.door.done)
 	l.keep(l.signIn.kept())
 	l.door = nil
 }
 
-// take checks keys a view in the person's terminal sent, and where AWS
-// says they act as the delete sign-in profile's permission set in its
-// account, holds them, then records the sign-in done (5.5.8): whoever sent
-// them, only keys that can already delete unlock the run (5.5.2). It
-// refuses others, saying why, leaving the run as it was; and keys sent
-// once the run no longer waits for the sign-in.
-func (l *life) take(ctx context.Context, k cloud.Keys) error {
+// take checks keys a view in the person's terminal sent through d, and
+// where they're live and AWS says they act as the delete sign-in profile's
+// permission set in its account, records the sign-in done, then holds them
+// (5.5.8): whoever sent them, only keys that can already delete unlock the
+// run (5.5.2). It refuses others, saying why, leaving the run as it was,
+// and keys sent once the run no longer waits for the sign-in, or once d
+// has taken a set. A run that stops as the keys are checked is ctx's
+// error, and its peer is hung up on.
+func (l *life) take(ctx context.Context, d *door, k cloud.Keys) error {
+	if d.taken {
+		return &handoff.RefusedError{Why: handoff.RefusedNotWaiting}
+	}
+	if !k.Live(l.e.now()) {
+		return &handoff.RefusedError{Why: handoff.RefusedExpired}
+	}
+	if err := l.checkKeys(ctx, k); err != nil {
+		return err
+	}
+	_, err := l.run.SignIn(ctx, string(l.spec.DeleteSignIn.Profile))
+	met, recorded := record.Apart(err)
+	l.signIn.keep(recorded)
+	if _, ok := errors.AsType[*record.NotWaitingError](met); ok {
+		return &handoff.RefusedError{Why: handoff.RefusedNotWaiting}
+	}
+	if met != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if met != nil {
+		l.signIn.keep(fmt.Errorf("record the delete sign-in: %w", met))
+		return &handoff.RefusedError{Why: handoff.RefusedUnrecorded}
+	}
+	d.taken = true
+	l.signIn.hold(k)
+	return nil
+}
+
+// keyed is round r's apply's keys, where it applies with the delete
+// sign-in's, in the region the sign-in's profile names.
+func (l *life) keyed(r *round) *terragrunt.Keyed {
+	if r.keys == nil {
+		return nil
+	}
+	return &terragrunt.Keyed{Keys: *r.keys, Region: l.spec.DeleteSignIn.Region}
+}
+
+// checkKeys asks AWS whose keys k are, and is a *handoff.RefusedError
+// where they aren't the delete sign-in's, or AWS couldn't say.
+func (l *life) checkKeys(ctx context.Context, k cloud.Keys) error {
 	want := l.spec.DeleteSignIn
 	id, err := l.e.Logins.Identity(ctx, cloud.KeyCredentials(k))
 	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
 	case err != nil:
-		return fmt.Errorf("check the delete sign-in's keys: %w", err)
+		return &handoff.RefusedError{Why: handoff.RefusedUnchecked}
 	case want.Account == "" || id.Account != want.Account:
 		return &handoff.RefusedError{Why: handoff.RefusedAccount}
 	case want.PermissionSet == "" || id.PermissionSet != want.PermissionSet:
 		return &handoff.RefusedError{Why: handoff.RefusedRole}
 	}
-	l.signIn.hold(k)
-	_, err = l.run.SignIn(ctx, string(want.Profile))
-	met, recorded := record.Apart(err)
-	l.signIn.keep(recorded)
-	if met == nil {
-		return nil
-	}
-	l.signIn.drop()
-	if _, ok := errors.AsType[*record.NotWaitingError](met); ok {
-		return &handoff.RefusedError{Why: handoff.RefusedNotWaiting}
-	}
-	return fmt.Errorf("record the delete sign-in: %w", met)
+	return nil
 }

@@ -77,10 +77,10 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 // delete sign-in's keys is that phase's, under its profile's name, and
 // never records the keys.
 func (l *life) recordPhase(in terragrunt.RunInput) error {
-	if in.Keys != nil {
+	if in.Keyed != nil {
 		return l.run.AddPhase(record.PhaseFacts{
 			Phase: config.PhaseDeleteSignin, Profile: l.spec.DeleteSignIn.Profile,
-			Unset: terragrunt.KeyedEnvironment(l.e.Environ, *in.Keys).Removed,
+			Unset: terragrunt.KeyedEnvironment(l.e.Environ, *in.Keyed).Removed,
 		})
 	}
 	profile := in.Profile

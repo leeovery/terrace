@@ -39,8 +39,13 @@ const (
 	socketName = "s"
 	// mostSent is the most a peer may send: a set of keys, whole.
 	mostSent = 16 << 10
-	// answerWithin is how long a peer has to send its keys, and the run's
-	// process to answer them, its check of them with AWS included.
+	// readWithin is how long a peer has to send its keys once it connects,
+	// so one that sends nothing holds the next peer back for no longer.
+	readWithin = 5 * time.Second
+	// takeWithin is how long take has to check and take a set, and
+	// answerWithin how long the peer is answered within: long enough for
+	// take, as AWS is asked, and for the answer after it.
+	takeWithin   = 45 * time.Second
 	answerWithin = time.Minute
 )
 
@@ -61,9 +66,14 @@ const (
 	// RefusedUnchecked is keys the run's process couldn't check: AWS
 	// refused them, or couldn't be asked.
 	RefusedUnchecked Refusal = "unchecked"
+	// RefusedExpired is keys that have stopped working.
+	RefusedExpired Refusal = "expired"
 	// RefusedNotWaiting is keys sent once the run no longer waits for the
-	// sign-in.
+	// sign-in, or has taken a set already.
 	RefusedNotWaiting Refusal = "not_waiting"
+	// RefusedUnrecorded is keys the run checked, but couldn't record the
+	// sign-in with: its record failed.
+	RefusedUnrecorded Refusal = "unrecorded"
 	// RefusedUnreadable is a message that holds no whole set of keys.
 	RefusedUnreadable Refusal = "unreadable"
 )
@@ -80,7 +90,8 @@ var (
 	// holds no socket, or nothing answers on it.
 	ErrNotListening = errors.New("the run isn't listening for the sign-in")
 	// ErrHungUp is a run that hung up before it answered: on a peer of
-	// another user, which it never hears, or as its process stopped.
+	// another user, which it never hears, one that sent nothing in time, or
+	// as its process stopped.
 	ErrHungUp = errors.New("the run hung up before it answered")
 )
 
@@ -105,6 +116,9 @@ type Listener struct {
 	// uid is the one user whose peers are heard: this process's own.
 	uid  int
 	once sync.Once
+	// readWithin and takeWithin are the listener's own, so a test can
+	// shorten them.
+	readWithin, takeWithin time.Duration
 }
 
 // Listen makes the folder dir, which its user alone can reach, and
@@ -131,16 +145,18 @@ func Listen(dir string) (*Listener, error) {
 	// Its name is relative to a thread that has gone: Close removes it by
 	// its whole path instead.
 	ln.SetUnlinkOnClose(false)
-	return &Listener{dir: dir, ln: ln, uid: os.Getuid()}, nil
+	return &Listener{dir: dir, ln: ln, uid: os.Getuid(), readWithin: readWithin, takeWithin: takeWithin}, nil
 }
 
 // Serve answers each peer that connects, one at a time, until ctx ends or
 // the listener closes, and is nil then. A peer of another user is hung up
-// on unheard. One of the user's own sends one set of keys, within a
-// minute, which take checks and takes, or refuses with its error, a
-// *RefusedError saying why; any other error refuses them as unchecked.
-// The peer is told which. Serve returns only once no peer is being
-// answered, so whatever take did is done.
+// on unheard. One of the user's own sends one set of keys within a few
+// seconds, or is hung up on, which take checks and takes, or refuses with
+// its error, a *RefusedError saying why; any other error refuses them as
+// unchecked. take has its own while to do it in, and the peer is told
+// which. As ctx ends, a take under way is called off, and its peer hung up
+// on, unless it took the keys first: its peer is told so. Serve returns
+// only once no peer is being answered, so whatever take did is done.
 func (l *Listener) Serve(ctx context.Context, take func(context.Context, cloud.Keys) error) error {
 	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
 	defer stop()
@@ -162,11 +178,22 @@ func (l *Listener) answer(ctx context.Context, conn *net.UnixConn, take func(con
 	if uid, err := peerUID(conn); err != nil || uid != l.uid {
 		return
 	}
-	if err := conn.SetDeadline(time.Now().Add(answerWithin)); err != nil {
+	now := time.Now()
+	if conn.SetReadDeadline(now.Add(l.readWithin)) != nil || conn.SetWriteDeadline(now.Add(answerWithin)) != nil {
+		return
+	}
+	keys, err := read(conn)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return
+	}
+	if err == nil {
+		err = l.takeWithinItsTime(ctx, keys, take)
+	}
+	if err != nil && ctx.Err() != nil {
 		return
 	}
 	reply := answer{Taken: true}
-	if err := takeFrom(ctx, conn, take); err != nil {
+	if err != nil {
 		reply = answer{Refused: RefusedUnchecked}
 		if refused, ok := errors.AsType[*RefusedError](err); ok {
 			reply.Refused = refused.Why
@@ -175,16 +202,28 @@ func (l *Listener) answer(ctx context.Context, conn *net.UnixConn, take func(con
 	_ = json.MarshalWrite(conn, reply) // a peer that's gone can't be told
 }
 
-// takeFrom reads a set of keys from conn and has take take them.
-func takeFrom(ctx context.Context, conn io.Reader, take func(context.Context, cloud.Keys) error) error {
+// read is the set of keys a peer sent on conn. A message that holds no
+// whole set is refused as unreadable; a peer that sent nothing in time
+// meets os.ErrDeadlineExceeded.
+func read(conn io.Reader) (cloud.Keys, error) {
 	var m message
 	if err := json.UnmarshalRead(io.LimitReader(conn, mostSent), &m); err != nil {
-		return &RefusedError{Why: RefusedUnreadable}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return cloud.Keys{}, err
+		}
+		return cloud.Keys{}, &RefusedError{Why: RefusedUnreadable}
 	}
 	keys := cloud.NewKeys(m.ID, m.Secret, m.Token, m.Expires)
 	if !keys.Complete() {
-		return &RefusedError{Why: RefusedUnreadable}
+		return cloud.Keys{}, &RefusedError{Why: RefusedUnreadable}
 	}
+	return keys, nil
+}
+
+// takeWithinItsTime has take take keys, within the listener's while.
+func (l *Listener) takeWithinItsTime(ctx context.Context, keys cloud.Keys, take func(context.Context, cloud.Keys) error) error {
+	ctx, cancel := context.WithTimeout(ctx, l.takeWithin)
+	defer cancel()
 	return take(ctx, keys)
 }
 
@@ -230,11 +269,8 @@ func Send(ctx context.Context, dir string, k cloud.Keys) error {
 		return err
 	}
 	defer func() { _ = conn.Close() }() // the answer is read or failed by then
-	if deadline, ok := ctx.Deadline(); ok {
-		if err := conn.SetDeadline(deadline); err != nil {
-			return fmt.Errorf("hand the keys over: %w", err)
-		}
-	}
+	// ctx's end alone cuts the exchange short, so its error is set by
+	// the time the read or write it cut fails.
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 	id, secret, token := k.Reveal()

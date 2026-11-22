@@ -99,6 +99,10 @@ type Follower struct {
 	// answered is the question last answered here, which takes no more.
 	asked, answered int
 	askedAt         time.Time
+	// signInAsked is the question whose sign-in was last drawn, and
+	// signInAskedAt when: a key read before then rejects nothing.
+	signInAsked   int
+	signInAskedAt time.Time
 }
 
 // Run follows events until the view ends, and is how it ended. A hangup, a
@@ -218,7 +222,7 @@ func (f *Follower) key(ctx context.Context, k terminal.Key) (bool, Ending, error
 	case !v.Detaching() && v.Asking():
 		return f.answer(ctx, k)
 	case !v.Detaching() && v.SigningIn():
-		return false, 0, f.signInKey(k)
+		return f.signInKey(ctx, k)
 	case !v.Detaching():
 		return false, 0, nil
 	case k.Kind == terminal.KeyEsc:
@@ -253,18 +257,26 @@ func (f *Follower) answer(ctx context.Context, k terminal.Key) (bool, Ending, er
 		return true, EndLeft, f.Out.Draw(v.Leave(f.Screen().Width), nil)
 	case AnswerApprove, AnswerReject:
 		q, _ := v.Question()
-		landed, err := f.Answer(ctx, q, a)
-		if held, ok := errors.AsType[*HeldError](err); ok {
-			v.HeldBy(held.By)
-			return false, 0, f.draw(nil)
-		}
-		if err != nil {
-			return true, EndGone, err
-		}
-		f.answered = v.Asks()
-		if landed != nil {
-			return f.take(Event{Entry: *landed})
-		}
+		return f.land(ctx, q, a)
+	}
+	return false, 0, nil
+}
+
+// land lands a, the person's answer to q, and settles the entry it landed
+// as: this answer, or another that won.
+func (f *Follower) land(ctx context.Context, q seam.Question, a Answer) (bool, Ending, error) {
+	v := f.View
+	landed, err := f.Answer(ctx, q, a)
+	if held, ok := errors.AsType[*HeldError](err); ok {
+		v.HeldBy(held.By)
+		return false, 0, f.draw(nil)
+	}
+	if err != nil {
+		return true, EndGone, err
+	}
+	f.answered = v.Asks()
+	if landed != nil {
+		return f.take(Event{Entry: *landed})
 	}
 	return false, 0, nil
 }
@@ -312,6 +324,9 @@ func (f *Follower) draw(rows []ink.Row) error {
 	if f.caughtUp && v.Asking() && f.asked != v.Asks() {
 		return f.asking()
 	}
+	if f.caughtUp && v.SigningIn() && f.signInAsked != v.Asks() {
+		return f.signingIn()
+	}
 	return nil
 }
 
@@ -326,5 +341,17 @@ func (f *Follower) asking() error {
 		}
 	}
 	f.asked, f.askedAt = f.View.Asks(), f.Now()
+	return nil
+}
+
+// signingIn marks the sign-in up drawn, its keys fenced as a question's
+// are: a reject typed before it could be seen rejects nothing.
+func (f *Follower) signingIn() error {
+	if f.Keyboard.Fence != nil {
+		if err := f.Keyboard.Fence(); err != nil {
+			return err
+		}
+	}
+	f.signInAsked, f.signInAskedAt = f.View.Asks(), f.Now()
 	return nil
 }

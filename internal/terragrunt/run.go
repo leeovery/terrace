@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
@@ -29,10 +28,10 @@ type RunInput struct {
 	// Profile is the AWS profile the run uses; the empty one keeps the
 	// credentials the environment holds.
 	Profile config.ProfileName
-	// Keys, where they're set, are the run's credentials in Profile's
-	// place: the delete sign-in's, which an apply its approval needed the
+	// Keyed, where it's set, is the run's credentials in Profile's place:
+	// the delete sign-in's keys, which an apply its approval needed the
 	// sign-in for uses (spec 6.1.1).
-	Keys *cloud.Keys
+	Keyed *Keyed
 	// SourceMap maps module sources to local checkouts, for --local.
 	SourceMap map[string]string
 	// Parallelism caps how many units run at once; 0 leaves Terragrunt's
@@ -69,8 +68,8 @@ type RunInput struct {
 // environment is the run's environment, cleaned from environ, with its
 // keys where it has them, else its profile.
 func (in RunInput) environment(environ []string) Environment {
-	if in.Keys != nil {
-		return KeyedEnvironment(environ, *in.Keys)
+	if in.Keyed != nil {
+		return KeyedEnvironment(environ, *in.Keyed)
 	}
 	return CleanEnvironment(environ, in.Profile)
 }

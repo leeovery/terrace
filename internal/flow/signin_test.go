@@ -3,10 +3,12 @@ package flow_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
@@ -145,7 +147,8 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 		says []string
 	}{
 		{"the code expired", flow.SignInExpired, []string{"code expired 14:20", "The code expired before anyone used it."}},
-		{"the wrong user", flow.SignInWrongUser, []string{"wrong user 14:10", "the delete user must sign in"}},
+		{"the wrong user", flow.SignInWrongUser, []string{"wrong user 14:10", "the delete user must sign in.",
+			"To sign in as another user, sign out of the AWS access portal in your browser first, or press s and open the new link in a private window."}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,7 +160,7 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 				synctest.Wait()
 				says := append(tt.says, "Your click holds until the plan expires at 15:02.", "s sign in again")
 				for _, want := range says {
-					if !fw.out.shows(want) {
+					if !fw.out.reads(want) {
 						t.Errorf("the block reads\n%s\nwant %q in it", strings.Join(fw.out.block, "\n"), want)
 					}
 				}
@@ -236,26 +239,63 @@ func TestAViewClosedMidSignInStopsItsSignIn(t *testing.T) {
 	})
 }
 
-// 4.4.10, 4.8.3: no reject lands while the sign-in is under way, as the
-// click was the first answer: r puts up Ctrl-C's question, whose cancel
-// stops the run.
-func TestRAtTheSignInAsksWhetherToCancel(t *testing.T) {
+// 4.4.10: r at the sign-in, typed once the sign-in could be seen, rejects
+// the run: the question whose click it follows takes the reject, the
+// view's sign-in stops, and its block goes. An r read before the sign-in
+// was drawn rejects nothing.
+func TestRAtTheSignInRejectsTheRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		fw, ended := signingInView(t, newSignIns())
+		s := newSignIns()
+		fw := newFollowing(signInAt)
+		got := &answers{reply: recorded(seamtest.At(14, 11, 0))}
+		fw.f.Answer, fw.f.SignIn = got.land, s.signIn
+		fw.replay(seamtest.K7F2().Until(signInAt))
+		ended := fw.run(t.Context())
+		synctest.Wait()
 
-		fw.press(terminal.Key{Rune: 'r'})
-		if !fw.out.shows("Detach from k7f2, or cancel it?") {
-			t.Errorf("after r, the block reads %q, want Ctrl-C's question", fw.out.block)
+		fw.press(typed('r', signInAt, -time.Second))
+		if n := len(got.all()); n != 0 {
+			t.Fatalf("an r read before the sign-in was drawn landed %d answers, want none", n)
 		}
-		fw.press(terminal.Key{Rune: 'c'})
-		if n := fw.cancels.Load(); n != 1 {
-			t.Errorf("%d cancels landed, want 1", n)
+		fw.press(typed('r', signInAt, time.Second))
+
+		if want := []answered{{seam.Question{Round: 1, Seq: 1}, flow.AnswerReject}}; !slices.Equal(got.all(), want) {
+			t.Errorf("the answers landed = %+v, want %+v", got.all(), want)
+		}
+		if _, stopped := s.counts(); stopped != 1 || fw.out.shows("waiting for your sign-in") {
+			t.Errorf("the sign-in stopped %d times, the block reading %q; want it stopped once, its block gone", stopped, fw.out.block)
 		}
 		fw.press(terminal.Key{Kind: terminal.KeyCtrlC})
-		fw.press(terminal.Key{Rune: 'd'})
 		if _, err := ended(); err != nil {
 			t.Fatal(err)
 		}
+	})
+}
+
+// A view whose sign-in won't stop, as one signing its token out can take
+// a while, waits a few seconds for it at most: the view never freezes.
+func TestAViewWaitsForItsSignInToStopAFewSecondsAtMost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fw := newFollowing(signInAt)
+		release := make(chan struct{})
+		fw.f.SignIn = func(context.Context, config.ProfileName, func(flow.DeviceSignIn)) error {
+			<-release
+			return nil
+		}
+		fw.replay(seamtest.K7F2().Until(signInAt))
+		ended := fw.run(t.Context())
+		synctest.Wait()
+		began := time.Now()
+
+		fw.press(terminal.Key{Kind: terminal.KeyCtrlC})
+		fw.press(terminal.Key{Rune: 'd'})
+		end, err := ended()
+
+		if took := time.Since(began); end != flow.EndDetached || err != nil || took > 5*time.Second {
+			t.Errorf("Run() = %d, %v after %v; want a detach within a few seconds", end, err, took)
+		}
+		close(release)
+		synctest.Wait()
 	})
 }
 

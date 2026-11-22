@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -64,8 +66,9 @@ func TestTheDeleteSignInsKeysApplyTheRound(t *testing.T) {
 		close := w.finish(done)
 
 		applied := w.tg.Applied()
-		if close.End != seam.StateDone || len(applied) != 1 || applied[0].Keys == nil || *applied[0].Keys != keys {
-			t.Fatalf("the close = %s after %v, want done, applied with the sign-in's keys", close.End, applied)
+		want := terragrunt.Keyed{Keys: keys, Region: deleteSignIn.Region}
+		if close.End != seam.StateDone || len(applied) != 1 || applied[0].Keyed == nil || *applied[0].Keyed != want {
+			t.Fatalf("the close = %s after %v, want done, applied with the sign-in's keys in its region", close.End, applied)
 		}
 		if signedIn := events[seam.SignedIn](w); !reflect.DeepEqual(signedIn, []seam.SignedIn{{User: "acme-prod-delete"}}) {
 			t.Errorf("the sign-ins recorded = %+v, want the delete sign-in's profile's, once", signedIn)
@@ -160,8 +163,8 @@ func TestKeysTheCloudCantPlaceAreRefused(t *testing.T) {
 
 		err := w.give(keys)
 
-		if _, ok := errors.AsType[*cloud.SignedOutError](err); !ok {
-			t.Errorf("give() error = %v, want the cloud's", err)
+		if refused, ok := errors.AsType[*handoff.RefusedError](err); !ok || refused.Why != handoff.RefusedUnchecked {
+			t.Errorf("give() error = %v, want refused as unchecked", err)
 		}
 		if st := w.state(); st.State != seam.StateSigningIn {
 			t.Errorf("the run is %s, want still signing in", st.State)
@@ -242,10 +245,10 @@ func TestALaterRoundThatDeletesAsksForTheSignInOnlyOnceItsKeysExpire(t *testing.
 					t.Errorf("round %d asks for %s, its plan needing %s; want round 2 asking for %s", second.Question.Round, second.Needs, second.Summary.Needs, tt.asks)
 				}
 				applied := w.tg.Applied()
-				if end.End != seam.StateDone || len(applied) != 2 || applied[1].Keys == nil {
+				if end.End != seam.StateDone || len(applied) != 2 || applied[1].Keyed == nil {
 					t.Fatalf("the close = %s after %v, want done, both rounds applied with keys", end.End, applied)
 				}
-				if reused := *applied[1].Keys == first; reused != (tt.asks == seam.NeedClick) {
+				if reused := applied[1].Keyed.Keys == first; reused != (tt.asks == seam.NeedClick) {
 					t.Errorf("round 2 applied with round 1's keys: %t, want %t", reused, tt.asks == seam.NeedClick)
 				}
 			})
@@ -314,4 +317,190 @@ func twoDeletingRounds(t *testing.T, applying <-chan struct{}) *world {
 	w.tg.QueuePlan(terragrunttest.Run{Plans: plans{etl: planJSON(t, []resourceChange{replace("aws_glue_job.etl")})}, Results: succeeded(etl)})
 	w.tg.QueueApply(terragrunttest.Run{Results: succeeded(etl)})
 	return w
+}
+
+// 5.5.2: keys that have stopped working are refused before the cloud is
+// asked of them or anything is recorded, and the run waits on for the
+// sign-in.
+func TestKeysThatHaveStoppedWorkingAreRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, done := signingIn(t)
+
+		err := w.give(w.deleteKeys(-time.Second, cloud.Identity{}))
+
+		if refused, ok := errors.AsType[*handoff.RefusedError](err); !ok || refused.Why != handoff.RefusedExpired {
+			t.Errorf("give() error = %v, want refused as expired", err)
+		}
+		if st := w.state(); st.State != seam.StateSigningIn || len(events[seam.SignedIn](w)) != 0 {
+			t.Errorf("the run is %s, its sign-ins %v; want still signing in, none recorded", st.State, events[seam.SignedIn](w))
+		}
+		w.signIn()
+		if close := w.finish(done); close.End != seam.StateDone {
+			t.Errorf("the close once signed in = %s, want done", close.End)
+		}
+	})
+}
+
+// twoQueued is a handoff that, once given two sets of keys, has both taken
+// back to back, as the real listener does for two peers in its backlog: two
+// views whose sign-ins finished together.
+type twoQueued struct {
+	given  chan [2]cloud.Keys
+	errs   chan [2]error
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (h *twoQueued) Serve(ctx context.Context, take func(context.Context, cloud.Keys) error) error {
+	select {
+	case ks := <-h.given:
+		h.errs <- [2]error{take(ctx, ks[0]), take(ctx, ks[1])}
+	case <-ctx.Done():
+	}
+	<-h.closed
+	return nil
+}
+
+func (h *twoQueued) Close() error {
+	h.once.Do(func() { close(h.closed) })
+	return nil
+}
+
+// 5.5.5: once a set of keys is taken, a second, as good, is refused as the
+// run no longer waiting for it, and the run applies with the first: the
+// second never takes the first's place, nor lets it go.
+func TestTheFirstKeysTakenAreTheOnesTheRunAppliesWith(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, signInSetUp)
+		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{replace("aws_db_instance.main")})}, Results: succeeded(database)})
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+		h := &twoQueued{given: make(chan [2]cloud.Keys), errs: make(chan [2]error, 1), closed: make(chan struct{})}
+		w.engine.Listen = func(string) (engine.Handoff, error) { return h, nil }
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		settle(time.Second)
+		first := w.deleteKeys(time.Hour, cloud.Identity{})
+		second := cloud.NewKeys("ASIASECOND", "second-secret", "second-token", time.Now().Add(time.Hour))
+		w.cloud.SetIdentity(cloud.Identity{Credentials: cloud.KeyCredentials(second), Account: deleteSignIn.Account, PermissionSet: deleteSignIn.PermissionSet})
+
+		h.given <- [2]cloud.Keys{first, second}
+		errs := <-h.errs
+		close := w.finish(done)
+
+		if refused, ok := errors.AsType[*handoff.RefusedError](errs[1]); errs[0] != nil || !ok || refused.Why != handoff.RefusedNotWaiting {
+			t.Errorf("the takes = %v / %v, want the first taken, the second refused as not waiting", errs[0], errs[1])
+		}
+		applied := w.tg.Applied()
+		if close.End != seam.StateDone || len(applied) != 1 || applied[0].Keyed == nil || applied[0].Keyed.Keys != first {
+			t.Errorf("the close = %s after %v, want done, applied with the first keys", close.End, applied)
+		}
+	})
+}
+
+// A record that fails as the sign-in lands refuses the keys with a
+// refusal of its own, holds nothing, and leaves the run waiting for the
+// sign-in; the failure is the run's to give, once it closes.
+func TestARecordThatFailsAsTheSignInLandsRefusesTheKeys(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, done := signingIn(t)
+		events := filepath.Join(w.run.Dir(), "events.jsonl")
+		if err := os.Chmod(events, 0o400); err != nil {
+			t.Fatal(err)
+		}
+
+		err := w.give(w.deleteKeys(time.Hour, cloud.Identity{}))
+		if err := os.Chmod(events, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if refused, ok := errors.AsType[*handoff.RefusedError](err); !ok || refused.Why != handoff.RefusedUnrecorded {
+			t.Errorf("give() error = %v, want refused as unrecorded", err)
+		}
+		if st := w.state(); st.State != seam.StateSigningIn {
+			t.Errorf("the run is %s, want still signing in", st.State)
+		}
+		w.signIn()
+		runErr := <-done
+		if !errors.Is(runErr, fs.ErrPermission) {
+			t.Errorf("Run() error = %v, want the record's failure as the sign-in landed", runErr)
+		}
+		if st := w.state(); st.Finished == nil || st.Finished.End != seam.StateDone {
+			t.Errorf("the run is %s, want closed done once signed in", st.State)
+		}
+	})
+}
+
+// 5.5.8: end to end over the run's own socket, with the real listener:
+// keys a view sends to the run's folder are checked, taken and the
+// sign-in recorded, the round applies with them, and the socket is gone
+// once the run closes.
+func TestKeysSentOverTheSocketApplyTheRound(t *testing.T) {
+	w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, signInSetUp)
+	w.engine.Listen = nil
+	w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{replace("aws_db_instance.main")})}, Results: succeeded(database)})
+	w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+	done := w.start()
+	within(t, func() bool { return w.state().AwaitsApproval() })
+	w.approve()
+	keys := w.deleteKeys(time.Hour, cloud.Identity{})
+	folder := handoff.Folder(w.run.Dir())
+
+	var err error
+	within(t, func() bool {
+		err = handoff.Send(t.Context(), folder, keys)
+		return !errors.Is(err, handoff.ErrNotListening)
+	})
+	if err != nil {
+		t.Fatalf("Send() = %v, want the keys taken", err)
+	}
+	close := w.finish(done)
+
+	applied := w.tg.Applied()
+	if close.End != seam.StateDone || len(applied) != 1 || applied[0].Keyed == nil {
+		t.Fatalf("the close = %s after %v, want done, applied with keys", close.End, applied)
+	}
+	if gotID, gotSecret, gotToken := applied[0].Keyed.Keys.Reveal(); !slices.Equal([]string{gotID, gotSecret, gotToken}, revealed(keys)) {
+		t.Errorf("the round applied with other keys than were sent")
+	}
+	if left, err := os.ReadDir(folder); err != nil || len(left) != 0 {
+		t.Errorf("the sign-in's folder holds %v, %v once the run closed; want nothing", left, err)
+	}
+}
+
+// within waits for ok, in real time, failing t where it isn't so within
+// ten seconds.
+func within(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("waited ten seconds, and it never came")
+		}
+	}
+}
+
+// revealed are k's parts.
+func revealed(k cloud.Keys) []string {
+	id, secret, token := k.Reveal()
+	return []string{id, secret, token}
+}
+
+// 4.4.10: a reject at the sign-in, after the click, ends the run rejected,
+// nothing applied, and the run listens no more.
+func TestARejectAtTheSignInEndsTheRunAndItsListening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, done := signingIn(t)
+
+		if _, err := w.run.Reject(t.Context(), w.state().Question, seam.ByYou, seam.ViaTerminal); err != nil {
+			t.Fatal(err)
+		}
+		close := w.finish(done)
+
+		if close.End != seam.StateRejected || len(w.tg.Applied()) != 0 {
+			t.Errorf("the close = %s after %d applies, want rejected, nothing applied", close.End, len(w.tg.Applied()))
+		}
+		if err := w.give(w.deleteKeys(time.Hour, cloud.Identity{})); !errors.Is(err, errNotListening) {
+			t.Errorf("give() once closed = %v, want the run no longer listening", err)
+		}
+	})
 }

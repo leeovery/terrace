@@ -460,7 +460,7 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 	s := st.Summary
 	names := namesOf(st)
 	j := summaryJSON{
-		Round: s.Round, PlannedAt: sh.at(s.PlannedAt), ExpiresAt: sh.at(s.ExpiresAt), Needs: s.Needs,
+		Round: s.Round, PlannedAt: sh.at(s.PlannedAt), ExpiresAt: sh.at(s.ExpiresAt), Needs: asks(st),
 		Flags: s.Flags, Totals: s.Totals(), Unchanged: s.Unchanged, Excluded: s.Excluded, NotPlanned: s.NotPlanned,
 		DestroyedOrReplaced: []deletionJSON{}, Units: []unitChangesJSON{}, Notes: sh.notes(st),
 		Compact: flow.Compact(brief(st, sh.repo.Target(st.Target), sh.zone)),
@@ -478,11 +478,23 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 	return j
 }
 
+// asks is what the question on st's latest plan asks for: the run's need
+// while it's still at that plan's round, which once the question is put is
+// the question's, and a later round within the delete sign-in's keys' life
+// asks for the click alone (4.5.8); the plan's own once the run has moved
+// past it.
+func asks(st record.RunState) seam.Need {
+	if st.Summary != nil && (st.Needs == "" || st.Round > st.Summary.Round) {
+		return st.Summary.Needs
+	}
+	return st.Needs
+}
+
 // brief is what the texts outside the terminal word of the run in st, its
 // target written as target and its times in zone.
 func brief(st record.RunState, target string, zone *time.Location) flow.Brief {
 	b := flow.Brief{
-		Run: st.RunStarted, Target: target, Zone: zone,
+		Run: st.RunStarted, Needs: asks(st), Target: target, Zone: zone,
 		Standing: asking(st), Offer: st.State == seam.StatePlanned, SignInMissing: st.SignInMissing,
 	}
 	if st.Summary != nil {

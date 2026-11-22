@@ -86,6 +86,12 @@ const signInWaits = "waiting for your sign-in"
 // click given.
 func (v *View) SigningIn() bool { return v.signingIn && !v.finished }
 
+// SignInQuestion is the question whose click the sign-in follows, which a
+// reject at the sign-in answers (4.4.10).
+func (v *View) SignInQuestion() seam.Question {
+	return seam.Question{Round: v.signInRound, Seq: v.asks}
+}
+
 // SignInProfile is the delete sign-in's profile, as the question named it.
 func (v *View) SignInProfile() config.ProfileName { return v.signInProfile }
 
@@ -252,7 +258,8 @@ func (v *View) endedWhy(e signInEnded) string {
 	case SignInDenied:
 		return "The sign-in was denied in the browser."
 	case SignInWrongUser:
-		return "The user who signed in can't take " + v.signInWhose() + " permission set, so their sign-in approves nothing: the delete user must sign in."
+		return "The user who signed in can't take " + v.signInWhose() + " permission set, so their sign-in approves nothing: the delete user must sign in. " +
+			"To sign in as another user, sign out of the AWS access portal in your browser first, or press s and open the new link in a private window."
 	case SignInFailed:
 	}
 	if e.why == "" {

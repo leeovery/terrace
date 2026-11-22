@@ -104,6 +104,12 @@ type View struct {
 	// opened is whether the view has come to the summary it opens at,
 	// where it opens at one.
 	opened bool
+	// unsaid is the summary taken but not yet settled, and when it came:
+	// it settles as the next event comes, with the need of its round's
+	// question where that's the event, as a round within the delete
+	// sign-in's keys' life asks for the click alone (4.5.8).
+	unsaid   *seam.Summary
+	unsaidAt time.Time
 	// taken is whether a plan's offer was taken, its click landed, as the
 	// record holds it (4.2.5): the run applies as an apply does.
 	taken bool
@@ -190,6 +196,7 @@ func (v *View) form(width int) form { return formAt(width, v.nameWidth) }
 
 // take settles e on s, and moves the view on.
 func (v *View) take(s *sheet, e seam.Entry) {
+	v.sayUnsaid(s, e)
 	switch ev := e.Event.(type) {
 	case seam.RunStarted:
 		v.start(s, ev, e.Time)
@@ -214,7 +221,7 @@ func (v *View) take(s *sheet, e seam.Entry) {
 	case seam.Summary:
 		v.summary = &ev
 		v.phase.live = false
-		v.summarise(s, ev, v.now(e.Time))
+		v.unsaid, v.unsaidAt = &ev, v.now(e.Time)
 	case seam.NoteAttached:
 		v.note(s, ev.Text, e.Time)
 	case seam.ApprovalWaiting:

@@ -71,7 +71,7 @@ func fullSpec() engine.Spec {
 		SourceMap:    map[string]string{"git::https://github.com/acme/modules.git": "/home/acme/modules"},
 		Parallelism:  4,
 		Holding:      plan.DataHolding{Added: []string{"terraform_data"}},
-		DeleteSignIn: engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess"},
+		DeleteSignIn: engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-2"},
 	}
 }
 
@@ -181,12 +181,15 @@ func TestSpecOfMapsTheStart(t *testing.T) {
 // 5.1.6, 5.5.1: the delete sign-in is set up where the tier its apply runs
 // under names one, and the AWS config has that profile; a plan's is its
 // offer's. Its keys must act as the permission set the profile's own
-// Identity Center sign-in names, in its account: a profile with none has
-// no role whose keys the run takes.
+// Identity Center sign-in names, in its account: a profile with none, one
+// that assumes a role on top, or one that signs in through another's, has
+// no role whose keys the run takes. The keys act in the profile's region,
+// or failing that the apply profile's.
 func TestSpecOfSaysWhetherTheDeleteSignInIsSetUp(t *testing.T) {
 	unnamed := production()
 	delete(unnamed.Profiles, config.PhaseDeleteSignin)
-	setUp := engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess"}
+	setUp := engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-2"}
+	unlocking := engine.DeleteSignIn{Profile: "acme-prod-delete", Region: "eu-west-2"}
 	tests := []struct {
 		name     string
 		started  start.Started
@@ -195,7 +198,17 @@ func TestSpecOfSaysWhetherTheDeleteSignInIsSetUp(t *testing.T) {
 	}{
 		{"named, and in the AWS config", start.Started{Policy: production()}, profilesOf("acme-prod-delete"), setUp},
 		{"named, and in the AWS config with no sign-in of its own", start.Started{Policy: production()},
-			fakeProfiles{names: []config.ProfileName{"acme-prod-delete"}, keysOnly: true}, engine.DeleteSignIn{Profile: "acme-prod-delete"}},
+			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.IdentityCenter = nil }), unlocking},
+		{"named, assuming a role on top", start.Started{Policy: production()},
+			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.RoleARN = "arn:aws:iam::111122223333:role/Delete" }), unlocking},
+		{"named, signing in through another profile's", start.Started{Policy: production()},
+			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.IdentityCenter.Profile = "acme-sso" }), unlocking},
+		{"named, naming no region, in the apply profile's", start.Started{Policy: production()},
+			profilesOf("acme-prod-delete", "acme-prod-apply").as(func(p *cloud.Profile) {
+				if p.Name == "acme-prod-delete" {
+					p.Region = ""
+				}
+			}), engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-1"}},
 		{"named, and not in the AWS config", start.Started{Policy: production()}, profilesOf("acme-prod"), engine.DeleteSignIn{}},
 		{"named by none", start.Started{Policy: unnamed}, profilesOf("acme-prod-delete"), engine.DeleteSignIn{}},
 		{"a plan's offer's", start.Started{Policy: config.Policy{Level: config.LevelAllow}, Offer: production()}, profilesOf("acme-prod-delete"), setUp},
@@ -224,16 +237,23 @@ func TestSpecOfFailsWhereTheAWSConfigCantBeRead(t *testing.T) {
 	}
 }
 
-// fakeProfiles is an AWS config holding the profiles it names, each an
-// Identity Center profile of acme-prod's DeleteAccess permission set, or
-// where keysOnly says, one with no sign-in of its own.
+// fakeProfiles is an AWS config holding the profiles it names: the delete
+// sign-in's an Identity Center profile of acme-prod's DeleteAccess
+// permission set in eu-west-2, and any other in eu-west-1; each as changed
+// by shape, where it's set.
 type fakeProfiles struct {
-	names    []config.ProfileName
-	keysOnly bool
-	err      error
+	names []config.ProfileName
+	shape func(*cloud.Profile)
+	err   error
 }
 
 func profilesOf(names ...config.ProfileName) fakeProfiles { return fakeProfiles{names: names} }
+
+// as is f, its profiles changed by shape.
+func (f fakeProfiles) as(shape func(*cloud.Profile)) fakeProfiles {
+	f.shape = shape
+	return f
+}
 
 func (f fakeProfiles) Profile(_ context.Context, name config.ProfileName) (cloud.Profile, bool, error) {
 	if f.err != nil {
@@ -242,9 +262,13 @@ func (f fakeProfiles) Profile(_ context.Context, name config.ProfileName) (cloud
 	if !slices.Contains(f.names, name) {
 		return cloud.Profile{}, false, nil
 	}
-	p := cloud.Profile{Name: name}
-	if !f.keysOnly {
+	p := cloud.Profile{Name: name, Region: "eu-west-1"}
+	if name == "acme-prod-delete" {
+		p.Region = "eu-west-2"
 		p.IdentityCenter = &cloud.IdentityCenter{Profile: name, AccountID: "111122223333", RoleName: "DeleteAccess"}
+	}
+	if f.shape != nil {
+		f.shape(&p)
 	}
 	return p, true, nil
 }

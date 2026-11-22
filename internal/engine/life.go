@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runner"
@@ -384,9 +383,9 @@ type call struct {
 	units   []terragrunt.Unit
 	dir     string
 	profile config.ProfileName
-	// keys, where they're set, are the delete sign-in's, which an apply
+	// keyed, where it's set, is the delete sign-in's keys, which an apply
 	// runs with in profile's place (6.1.1).
-	keys *cloud.Keys
+	keyed *terragrunt.Keyed
 	// mayWait is whether a plan's units may wait for the next round: every
 	// plan's but a destroy's (4.3.5).
 	mayWait bool
@@ -469,7 +468,7 @@ func (l *life) terragrunt(ctx, lines context.Context, c call, do func(context.Co
 		Root:        l.spec.Root,
 		Units:       c.units,
 		Profile:     c.profile,
-		Keys:        c.keys,
+		Keyed:       c.keyed,
 		SourceMap:   l.spec.SourceMap,
 		Parallelism: l.spec.Parallelism,
 		Dir:         c.dir,

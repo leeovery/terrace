@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -61,9 +62,11 @@ func (w *world) askingForSignIn() (*record.Run, seam.Summary) {
 }
 
 // listening stands in for run's process as it waits for the sign-in: it
-// listens in the run's folder, and as keys come, holds them, giving each
-// set on the channel, then records the sign-in, as the run's process does.
-func listening(t *testing.T, run *record.Run) <-chan cloud.Keys {
+// listens in the run's folder, refuses the first sets of keys that come
+// for each of refusals in turn, and then, as keys come, holds them, giving
+// each set on the channel, and records the sign-in, as the run's process
+// does.
+func listening(t *testing.T, run *record.Run, refusals ...handoff.Refusal) <-chan cloud.Keys {
 	t.Helper()
 	l, err := handoff.Listen(handoff.Folder(run.Dir()))
 	if err != nil {
@@ -75,6 +78,11 @@ func listening(t *testing.T, run *record.Run) <-chan cloud.Keys {
 	go func() {
 		defer close(done)
 		_ = l.Serve(ctx, func(ctx context.Context, k cloud.Keys) error {
+			if len(refusals) > 0 {
+				why := refusals[0]
+				refusals = refusals[1:]
+				return &handoff.RefusedError{Why: why}
+			}
 			taken <- k
 			_, err := run.SignIn(ctx, string(deleteProfile))
 			return err
@@ -247,18 +255,26 @@ func mustEntries(t *testing.T, run *record.Run) []seam.Entry {
 // 5.5.6, 5.5.7: a sign-in that comes to nothing says how in the person's
 // view, each as the cloud or the run's process said it: the code expired
 // unused, a user who can't take the permission set, the run refusing its
-// keys, or the run not listening at all.
+// keys, or the run not listening at all. Keys the run couldn't check are
+// handed over again a few times first.
 func TestASignInThatComesToNothingSaysHow(t *testing.T) {
+	unchecked := slices.Repeat([]handoff.Refusal{handoff.RefusedUnchecked}, 3)
 	tests := []struct {
-		name   string
-		err    error
-		listen bool
-		says   string
+		name     string
+		err      error
+		listen   bool
+		refusals []handoff.Refusal
+		says     string
 	}{
-		{"its code expired", fmt.Errorf("device sign-in: %w", cloud.ErrCodeExpired), true, "The code expired before anyone used it."},
-		{"the wrong user", fmt.Errorf("profile acme-prod-delete: %w", cloud.ErrRoleRefused), true, "the delete user must sign in"},
-		{"denied in the browser", cloud.ErrSignInDenied, true, "The sign-in was denied in the browser."},
-		{"no run listening", nil, false, "The sign-in failed: the run isn't listening for it."},
+		{"its code expired", fmt.Errorf("device sign-in: %w", cloud.ErrCodeExpired), true, nil, "The code expired before anyone used it."},
+		{"the wrong user", fmt.Errorf("profile acme-prod-delete: %w", cloud.ErrRoleRefused), true, nil, "the delete user must sign in"},
+		{"denied in the browser", cloud.ErrSignInDenied, true, nil, "The sign-in was denied in the browser."},
+		{"no run listening", nil, false, nil, "The sign-in failed: the run isn't listening for it."},
+		{"keys of another account", nil, true, []handoff.Refusal{handoff.RefusedAccount},
+			"The sign-in failed: its keys are for another account than the delete sign-in's."},
+		{"keys the run can't record", nil, true, []handoff.Refusal{handoff.RefusedUnrecorded},
+			"The sign-in failed: the run checked its keys, but couldn't record the sign-in."},
+		{"keys the run can't check, each time", nil, true, unchecked, "The sign-in failed: the run couldn't check its keys with AWS."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -274,7 +290,7 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 				}, nil
 			})
 			if tt.listen {
-				listening(t, run)
+				listening(t, run, tt.refusals...)
 			}
 
 			drawn, detach := inTerminal(t, w, "watch", "k7f2")
@@ -287,5 +303,27 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 				t.Errorf("the run is %s, %v; want still waiting for the sign-in", st.State, err)
 			}
 		})
+	}
+}
+
+// Keys the run couldn't check with AWS are handed over again while they
+// last: a blip at AWS costs the person no second sign-in.
+func TestKeysTheRunCouldntCheckAreHandedOverAgain(t *testing.T) {
+	w := newWorld(t)
+	run, _ := w.askingForSignIn()
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaPrompt); err != nil {
+		t.Fatal(err)
+	}
+	approved := make(chan struct{})
+	close(approved)
+	signsIn(w, approved)
+	taken := listening(t, run, handoff.RefusedUnchecked)
+
+	drawn, detach := inTerminal(t, w, "watch", "k7f2")
+	waitUntil(t, func() bool { return strings.Contains(drawn(), "signed in") })
+	detach()
+
+	if strings.Contains(drawn(), "The sign-in failed") || len(taken) != 1 {
+		t.Errorf("the run took %d sets, the view drawing\n%s\nwant the keys taken on their second hand-over, nothing failed", len(taken), drawn())
 	}
 }

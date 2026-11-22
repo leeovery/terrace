@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/engine"
 	"github.com/leeovery/terrace/internal/plan"
@@ -36,6 +37,7 @@ type wireSignIn struct {
 	Profile       config.ProfileName `json:"profile"`
 	Account       account.ID         `json:"account,omitempty"`
 	PermissionSet string             `json:"permission_set,omitempty"`
+	Region        cloud.Region       `json:"region,omitempty"`
 }
 
 type wireUnit struct {
@@ -72,7 +74,7 @@ func encodeSpec(s engine.Spec) ([]byte, error) {
 		DataHolding: s.Holding.Added,
 	}
 	if d := s.DeleteSignIn; d.SetUp() {
-		w.DeleteSignIn = &wireSignIn{Profile: d.Profile, Account: d.Account, PermissionSet: d.PermissionSet}
+		w.DeleteSignIn = &wireSignIn{Profile: d.Profile, Account: d.Account, PermissionSet: d.PermissionSet, Region: d.Region}
 	}
 	for i, u := range s.Units {
 		w.Units[i] = wireUnit{Path: u.Path.String(), Dependencies: slashPaths(u.Dependencies)}
@@ -129,7 +131,7 @@ func specFromWire(w wireSpec) (engine.Spec, error) {
 		Holding:     plan.DataHolding{Added: w.DataHolding},
 	}
 	if d := w.DeleteSignIn; d != nil {
-		s.DeleteSignIn = engine.DeleteSignIn{Profile: d.Profile, Account: d.Account, PermissionSet: d.PermissionSet}
+		s.DeleteSignIn = engine.DeleteSignIn{Profile: d.Profile, Account: d.Account, PermissionSet: d.PermissionSet, Region: d.Region}
 	}
 	for i, u := range w.Units {
 		p, err := unit.ParsePath(u.Path)

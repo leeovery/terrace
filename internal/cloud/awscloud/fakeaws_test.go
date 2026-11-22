@@ -617,8 +617,8 @@ func (f *fakeAWS) roleCredentials(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	key, ok := f.roleKeys[q.Get("account_id")+"/"+q.Get("role_name")]
 	switch {
-	case !ok && f.unassigned == "ForbiddenException":
-		portalError(w, http.StatusForbidden, f.unassigned)
+	case !ok && f.unassigned != "":
+		portalError(w, portalStatus[f.unassigned], f.unassigned)
 		return
 	case !ok:
 		portalError(w, http.StatusNotFound, "ResourceNotFoundException")
@@ -694,6 +694,15 @@ func (f *fakeAWS) createToken(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	reply(w, `{"accessToken":%q,"expiresIn":3600,"refreshToken":"refresh-2","tokenType":"Bearer"}`, f.renewed)
+}
+
+// portalStatus is the HTTP status the portal gives each error code it
+// refuses a role with.
+var portalStatus = map[string]int{
+	"ForbiddenException":        http.StatusForbidden,
+	"AccessDeniedException":     http.StatusForbidden,
+	"UnauthorizedException":     http.StatusUnauthorized,
+	"ResourceNotFoundException": http.StatusNotFound,
 }
 
 func portalError(w http.ResponseWriter, status int, code string) {

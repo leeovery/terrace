@@ -482,7 +482,7 @@ func TestAnApplyGivenKeysRunsWithThemAndNoProfile(t *testing.T) {
 	keys := cloud.NewKeys("ASIADELETE", "delete-secret", "delete-token", time.Now().Add(time.Hour))
 
 	_, err := c.Apply(t.Context(), terragrunt.ApplyInput{
-		Root: sampleRoot, Units: units, Dir: runDir, Profile: "acme-prod", Keys: &keys,
+		Root: sampleRoot, Units: units, Dir: runDir, Profile: "acme-prod", Keyed: &terragrunt.Keyed{Keys: keys},
 		Verb: config.VerbApply, LogFile: logFile(t),
 	})
 

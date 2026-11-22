@@ -390,15 +390,17 @@ func (s RunState) mayApply(round int) bool {
 
 // answerable reports whether the answer lands: it answers the question the
 // run asks, and the run's state takes it. A no, like a yes, answers the
-// click or an offer; once a yes has taken the run on to its sign-in, the
-// first answer has won, and a person stops it by cancelling (4.4.8, 4.8.3).
+// click or an offer; once a yes has taken the run on to its sign-in, a no
+// still lands, and ends the run rejected (4.4.10).
 func (s RunState) answerable(ev seam.Answered) bool {
 	if s.Question.IsZero() || ev.Question != s.Question {
 		return false
 	}
 	switch ev.Answer {
-	case seam.AnswerApproved, seam.AnswerRejected:
+	case seam.AnswerApproved:
 		return s.AwaitsApproval()
+	case seam.AnswerRejected:
+		return s.AwaitsApproval() || s.State == seam.StateSigningIn
 	case seam.AnswerExpired:
 		return s.expires()
 	}

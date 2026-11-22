@@ -26,6 +26,11 @@ const (
 	handOffWithin = 5 * time.Second
 	// handOffEvery is how often it tries.
 	handOffEvery = 250 * time.Millisecond
+	// checkTries is how many times a view hands over keys the run couldn't
+	// check with AWS, while they last, and checkEvery how far apart: a
+	// blip at AWS shouldn't cost the person another sign-in.
+	checkTries = 3
+	checkEvery = 2 * time.Second
 )
 
 // signingIn is how a view in the person's terminal does run's delete
@@ -54,7 +59,7 @@ func (c commands) signingIn(run *record.Run, warn func(warning)) func(context.Co
 		if err != nil {
 			return c.cameToNothing(ctx, err)
 		}
-		return c.cameToNothing(ctx, handOff(ctx, handoff.Folder(run.Dir()), keys))
+		return c.cameToNothing(ctx, handOff(ctx, handoff.Folder(run.Dir()), keys, c.deps.Now))
 	}
 }
 
@@ -86,20 +91,34 @@ func (c commands) signInStarted(ctx context.Context, run *record.Run, profile co
 }
 
 // handOff hands keys to the run listening in dir, trying again for a few
-// seconds while it isn't listening yet. Once it is, the run's own check of
-// the keys takes as long as it takes.
-func handOff(ctx context.Context, dir string, keys cloud.Keys) error {
-	for giveUp := time.Now().Add(handOffWithin); ; {
+// seconds while it isn't listening yet, and a few times, while the keys
+// last by now, where it couldn't check them with AWS. Once the run
+// listens, its own check of the keys takes as long as it takes.
+func handOff(ctx context.Context, dir string, keys cloud.Keys, now func() time.Time) error {
+	giveUp, checks := time.Now().Add(handOffWithin), 1
+	for {
 		err := handoff.Send(ctx, dir, keys)
-		if !errors.Is(err, handoff.ErrNotListening) || time.Now().After(giveUp) {
+		pause := handOffEvery
+		switch {
+		case errors.Is(err, handoff.ErrNotListening) && time.Now().Before(giveUp):
+		case refusedAs(err, handoff.RefusedUnchecked) && checks < checkTries && keys.Live(now()):
+			checks++
+			pause = checkEvery
+		default:
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(handOffEvery):
+		case <-time.After(pause):
 		}
 	}
+}
+
+// refusedAs reports whether err is the run refusing keys for why.
+func refusedAs(err error, why handoff.Refusal) bool {
+	refused, ok := errors.AsType[*handoff.RefusedError](err)
+	return ok && refused.Why == why
 }
 
 // cameToNothing is how a sign-in that met err came to nothing, as its view
@@ -121,7 +140,7 @@ func (c commands) cameToNothing(ctx context.Context, err error) error {
 	if end != flow.SignInFailed {
 		return &flow.SignInError{End: end}
 	}
-	if refused, ok := errors.AsType[*handoff.RefusedError](err); ok && refused.Why == handoff.RefusedNotWaiting {
+	if refusedAs(err, handoff.RefusedNotWaiting) {
 		return nil
 	}
 	return &flow.SignInError{End: flow.SignInFailed, Why: c.signInFailure(err)}
@@ -137,6 +156,10 @@ func (c commands) signInFailure(err error) string {
 			return "its keys act as another role than the delete sign-in's"
 		case handoff.RefusedUnchecked:
 			return "the run couldn't check its keys with AWS"
+		case handoff.RefusedExpired:
+			return "its keys had stopped working by the time the run had them"
+		case handoff.RefusedUnrecorded:
+			return "the run checked its keys, but couldn't record the sign-in"
 		case handoff.RefusedNotWaiting, handoff.RefusedUnreadable:
 		}
 		return "the run couldn't read its keys"

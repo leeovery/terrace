@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/engine"
 	"github.com/leeovery/terrace/internal/plan"
@@ -34,10 +35,14 @@ func specOf(ctx context.Context, profiles Profiles, s start.Started) (engine.Spe
 // deleteSignIn is s's delete sign-in, where it's set up (5.1.6): the tier
 // its apply runs under names one, and the AWS config has that profile,
 // whose own Identity Center sign-in names the account and permission set
-// its keys must act as. An apply or destroy's policy names it; a plan's,
-// which reaches its plan profile alone, never does, and its offer's does.
+// its keys must act as. A profile that assumes a role on top, or signs in
+// through another's, names neither, as the view's sign-in refuses it: no
+// keys unlock its run. The keys act in the profile's region, or failing
+// that the apply profile's. An apply or destroy's policy names it; a
+// plan's, which reaches its plan profile alone, never does, and its
+// offer's does.
 func deleteSignIn(ctx context.Context, profiles Profiles, s start.Started) (engine.DeleteSignIn, error) {
-	name := cmp.Or(s.Policy.Profiles[config.PhaseDeleteSignin], s.Offer.Profiles[config.PhaseDeleteSignin])
+	name := phaseProfile(s, config.PhaseDeleteSignin)
 	if name == "" {
 		return engine.DeleteSignIn{}, nil
 	}
@@ -48,9 +53,32 @@ func deleteSignIn(ctx context.Context, profiles Profiles, s start.Started) (engi
 	if !ok {
 		return engine.DeleteSignIn{}, nil
 	}
-	d := engine.DeleteSignIn{Profile: name}
-	if ic := p.IdentityCenter; ic != nil {
+	d := engine.DeleteSignIn{Profile: name, Region: p.Region}
+	if ic := p.IdentityCenter; ic != nil && ic.Profile == name && p.RoleARN == "" {
 		d.Account, d.PermissionSet = ic.AccountID, ic.RoleName
 	}
-	return d, nil
+	if d.Region == "" {
+		d.Region, err = applyRegion(ctx, profiles, s)
+	}
+	return d, err
+}
+
+// applyRegion is the region of the profile s applies with, empty where it
+// names none, or none is named.
+func applyRegion(ctx context.Context, profiles Profiles, s start.Started) (cloud.Region, error) {
+	name := phaseProfile(s, config.PhaseApply)
+	if name == "" {
+		return "", nil
+	}
+	p, _, err := profiles.Profile(ctx, name)
+	if err != nil {
+		return "", fmt.Errorf("read the apply profile %s: %w", name, err)
+	}
+	return p.Region, nil
+}
+
+// phaseProfile is the profile s's policy names for phase, or its offer's
+// for a plan.
+func phaseProfile(s start.Started, phase config.Phase) config.ProfileName {
+	return cmp.Or(s.Policy.Profiles[phase], s.Offer.Profiles[phase])
 }

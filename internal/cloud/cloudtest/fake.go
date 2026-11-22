@@ -24,12 +24,12 @@ import (
 type Fake struct {
 	mu          sync.Mutex
 	empty       bool
-	identities  map[cloud.Credentials]cloud.Identity
-	signedOut   map[cloud.Credentials]bool
-	unreachable map[cloud.Credentials]bool
+	identities  map[credKey]cloud.Identity
+	signedOut   map[credKey]bool
+	unreachable map[credKey]bool
 	profiles    map[config.ProfileName]cloud.Profile
 	access      map[account.ID]cloud.WriteAccess
-	identityN   map[cloud.Credentials]int
+	identityN   map[credKey]int
 	profileN    map[config.ProfileName]int
 	accessN     map[account.ID]int
 	signIns     map[config.ProfileName]func() (cloud.DeviceSignIn, error)
@@ -39,12 +39,12 @@ type Fake struct {
 // New is a Fake that knows nothing yet.
 func New() *Fake {
 	return &Fake{
-		identities:  map[cloud.Credentials]cloud.Identity{},
-		signedOut:   map[cloud.Credentials]bool{},
-		unreachable: map[cloud.Credentials]bool{},
+		identities:  map[credKey]cloud.Identity{},
+		signedOut:   map[credKey]bool{},
+		unreachable: map[credKey]bool{},
 		profiles:    map[config.ProfileName]cloud.Profile{},
 		access:      map[account.ID]cloud.WriteAccess{},
-		identityN:   map[cloud.Credentials]int{},
+		identityN:   map[credKey]int{},
 		profileN:    map[config.ProfileName]int{},
 		accessN:     map[account.ID]int{},
 		signIns:     map[config.ProfileName]func() (cloud.DeviceSignIn, error){},
@@ -56,6 +56,23 @@ func New() *Fake {
 func keyed(c cloud.Credentials) bool {
 	_, ok := c.Keys()
 	return ok
+}
+
+// credKey is credentials as the fake knows them: keys by their values, so
+// keys sent over a socket and read back are the keys they were; anything
+// else as it is.
+type credKey struct {
+	c                 cloud.Credentials
+	id, secret, token string
+}
+
+func keyOf(c cloud.Credentials) credKey {
+	k, ok := c.Keys()
+	if !ok {
+		return credKey{c: c}
+	}
+	id, secret, token := k.Reveal()
+	return credKey{id: id, secret: secret, token: token}
 }
 
 // SetSignIn has each device sign-in started for the profile named be what
@@ -95,8 +112,8 @@ func (f *Fake) SetIdentity(id cloud.Identity) {
 	if id.Fingerprint == "" {
 		id.Fingerprint = fmt.Sprintf("%s|%s|%s", id.Credentials, id.Account, id.ARN)
 	}
-	f.identities[id.Credentials] = id
-	delete(f.signedOut, id.Credentials)
+	f.identities[keyOf(id.Credentials)] = id
+	delete(f.signedOut, keyOf(id.Credentials))
 }
 
 // SignOut makes c's sign-in expired. Its error gives the login command of
@@ -104,7 +121,7 @@ func (f *Fake) SetIdentity(id cloud.Identity) {
 func (f *Fake) SignOut(c cloud.Credentials) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.signedOut[c] = true
+	f.signedOut[keyOf(c)] = true
 }
 
 // EmptyEnvironment makes the environment hold no credentials at all, as
@@ -120,7 +137,7 @@ func (f *Fake) EmptyEnvironment() {
 func (f *Fake) OutOfReach(c cloud.Credentials) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.unreachable[c] = true
+	f.unreachable[keyOf(c)] = true
 }
 
 // SetProfile makes p a profile of the AWS config.
@@ -142,7 +159,7 @@ func (f *Fake) SetWriteAccess(a cloud.WriteAccess) {
 func (f *Fake) Identity(_ context.Context, c cloud.Credentials) (cloud.Identity, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.identityN[c]++
+	f.identityN[keyOf(c)]++
 	return f.identity(c)
 }
 
@@ -151,14 +168,14 @@ func (f *Fake) identity(c cloud.Credentials) (cloud.Identity, error) {
 	switch {
 	case !named && !c.IsEnvironment() && !keyed(c):
 		return cloud.Identity{}, cloud.ErrNoCredentialsNamed
-	case f.unreachable[c]:
+	case f.unreachable[keyOf(c)]:
 		return cloud.Identity{}, fmt.Errorf("%s: %w", c, cloud.ErrOutOfReach)
 	case c.IsEnvironment() && f.empty:
 		return cloud.Identity{}, &cloud.SignedOutError{Credentials: c, Err: fmt.Errorf("%w: %w", cloud.ErrNoCredentials, cloud.ErrNoneInEnvironment)}
-	case f.signedOut[c]:
+	case f.signedOut[keyOf(c)]:
 		return cloud.Identity{}, &cloud.SignedOutError{Credentials: c, Login: f.profiles[name].LoginCommand(), Err: cloud.ErrExpired}
 	}
-	id, ok := f.identities[c]
+	id, ok := f.identities[keyOf(c)]
 	if !ok {
 		return cloud.Identity{}, &cloud.SignedOutError{Credentials: c, Err: cloud.ErrNoProfile}
 	}
@@ -201,7 +218,7 @@ func (f *Fake) WriteAccess(_ context.Context, q cloud.WriteAccessQuery) (cloud.W
 func (f *Fake) IdentityCalls(c cloud.Credentials) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.identityN[c]
+	return f.identityN[keyOf(c)]
 }
 
 // ProfileCalls counts the calls of Profile for name.

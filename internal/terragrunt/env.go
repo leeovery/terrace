@@ -76,16 +76,36 @@ func CleanEnvironment(environ []string, profile config.ProfileName) Environment 
 	return env
 }
 
+// Keyed is a run's credentials as keys, in a profile's place: the delete
+// sign-in's (spec 6.1.1), and the region a profile would have named, for
+// an environment that names none.
+type Keyed struct {
+	Keys   cloud.Keys
+	Region cloud.Region
+}
+
 // KeyedEnvironment is the environment of a run that uses keys, as the
 // delete sign-in's apply does (spec 6.1.1): cleaned from environ as a
 // profile's run is, and the keys in the profile's place, as
 // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN, with no
-// AWS_PROFILE. Its Vars hold the keys: they go to the run's process alone.
-func KeyedEnvironment(environ []string, keys cloud.Keys) Environment {
+// AWS_PROFILE; and where environ names no region, the keys' as AWS_REGION.
+// Its Vars hold the keys: they go to the run's process alone.
+func KeyedEnvironment(environ []string, k Keyed) Environment {
 	env := clean(environ, func(name string) bool { return removed(name, true) })
-	id, secret, token := keys.Reveal()
+	id, secret, token := k.Keys.Reveal()
 	env.Vars = append(env.Vars, "AWS_ACCESS_KEY_ID="+id, "AWS_SECRET_ACCESS_KEY="+secret, "AWS_SESSION_TOKEN="+token)
+	if k.Region != "" && !namesRegion(env.Vars) {
+		env.Vars = append(env.Vars, "AWS_REGION="+string(k.Region))
+	}
 	return env
+}
+
+// namesRegion reports whether vars name an AWS region.
+func namesRegion(vars []string) bool {
+	return slices.ContainsFunc(vars, func(kv string) bool {
+		name, value, _ := strings.Cut(kv, "=")
+		return (name == "AWS_REGION" || name == "AWS_DEFAULT_REGION") && value != ""
+	})
 }
 
 // clean is environ less the variables gone says a run goes without.

@@ -40,7 +40,7 @@ func (l *life) applyRound(ctx, out, lines context.Context, r *round, planned cha
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
 	c := call{
 		phase: seam.PhaseApply, round: r.n, command: string(in.Verb), units: r.applies, dir: r.dir, profile: l.applyProfile(),
-		keys: r.keys, planned: planned,
+		keyed: l.keyed(r), planned: planned,
 	}
 	ran, err := l.terragrunt(ctx, lines, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
 		l.keep(l.recordPhase(ri))

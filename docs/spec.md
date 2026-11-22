@@ -586,7 +586,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.4.9 When 4.4.7 holds the click, the run reads `waiting` with the click recorded and the login command among its facts, and it goes on holding its units. Once the login is fixed it goes on to apply. At the plan's expiry it closes as `expired`. [Claude's derivation, from 4.4.7 and 4.4.4]
 
-4.4.10 A reject while the delete sign-in is under way is refused, since the click was the first answer (4.4.8). Cancel still stops the run (4.8.3). [Claude's derivation]
+4.4.10 A reject at the delete sign-in, after the click, ends the run rejected: it lands though the click was the question's first answer (4.4.8), and every view's sign-in stops. Cancel still stops the run (4.8.3). [Lee's ruling, as the sign-in's frames show `r reject`]
 
 4.4.11 A click on a plan's offer takes it, whether the delete sign-in has come or not. From then the run is an apply: its close carries results, and its next steps run it again as `apply`. [decision 60; Claude's call]
 
@@ -802,7 +802,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.7 A sign-in by a user who can't take the delete permission set in the run's account approves nothing. terrace says who signed in and that the delete user must, and `s` starts again. [Claude's proposal]
 
-5.5.8 The sign-in's link and code come only from the terrace process in the person's own terminal: the view that shows them (the run's view, `watch`, or `approve` run by the person) starts the device sign-in itself and shows what AWS returned to it, never a link or code read from the run's record, which the agent can write. The record holds only that a sign-in is under way; the seam's `SignInStarted` carries the link and code within that view alone. The device code that collects the token stays in that process, and the credentials pass from it to the run's process without touching disk. [decision 36; Claude's proposal]
+5.5.8 The sign-in's link and code come only from the terrace process in the person's own terminal: the view that shows them (the run's view, `watch`, or `approve` run by the person) starts the device sign-in itself and shows what AWS returned to it, never a link or code read from the run's record, which the agent can write. The record holds only that a sign-in is under way: the seam's `SignInStarted` holds who it's for, what the run deletes and when the code expires, never the link or the code, which travel only in that view's own `flow.DeviceSignIn`. The device code that collects the token stays in that process, and the credentials pass from it to the run's process without touching disk. [decision 36; Claude's proposal]
 
 5.5.9 As soon as the view that signed in has the delete permission set's role credentials, it signs the delete user's session out of AWS and drops the sign-in's token, which never leaves that view. The run's process holds only the role credentials, and drops them when the run closes. A known limit where Setup 2 isn't in place (5.5.11): signing out ends the sign-in's session, but doesn't revoke the role credentials already issued, which stay valid until they expire. [decisions 21, 47; signing out is Claude's proposal, brought forward to when the credentials are taken]
 
@@ -812,7 +812,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment, which signing out doesn't revoke (5.5.9, 5.5.10); and the agent writing terrace's records, so that a record can't be trusted to say who approved what (5.5.8 already keeps the sign-in's link and code out of them). If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
 
-5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
+5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits, and a third that follows from the second: a run record the agent forges can have a person's view send a genuine sign-in's keys to a listener of the agent's own. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
 
 ### 5.6 The hook
 

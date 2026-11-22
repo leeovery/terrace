@@ -202,11 +202,13 @@ func answerWord(a seam.Answer) string {
 // takeAnswer settles the answer to the question up, given anywhere: in
 // this view, another, terrace approve, or Claude Code's prompt, or the
 // plan's expiry, alike (5.2.3). An approval of a question that needs the
-// sign-in goes on to wait for it.
+// sign-in goes on to wait for it, and a reject there ends the wait: the
+// run's close says it was rejected (4.4.10).
 func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	q := v.question
 	v.question, v.heldBy = nil, ""
 	if q == nil {
+		v.signingIn = v.signingIn && ev.Answer != seam.AnswerRejected
 		return
 	}
 	v.answered(s, v.questionWordsOf(q), answerWord(ev.Answer)+" "+Clock(at, v.opt.Zone), v.questionAsRows == v.asks)
