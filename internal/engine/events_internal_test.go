@@ -12,6 +12,7 @@ import (
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // written is what a record gives a write of e on ctx.
@@ -56,10 +57,9 @@ type timedLine struct {
 }
 
 // The estimate is the run's pace so far, for each unit still to settle: the
-// time it has run for each unit settled, as coarse as the design reads it,
-// whole seconds under a minute and whole minutes from one. It's none before
-// a unit has settled, however long the run has gone, and none once every
-// unit has.
+// time it has run, from its start, for each unit settled, unrounded, which
+// the view rounds. It's none before a unit has settled, however long the
+// run has gone, and none once every unit has.
 func TestTheEstimateIsTheRunsPaceSoFar(t *testing.T) {
 	const (
 		going = "terraform_data.main: Creating..."
@@ -74,9 +74,8 @@ func TestTheEstimateIsTheRunsPaceSoFar(t *testing.T) {
 		{"none before a unit settles", 2, []timedLine{{0, 0, going}, {40 * time.Second, 1, going}}, 0},
 		{"the time each settled took, for each left", 4, []timedLine{{0, 0, going}, {10 * time.Second, 0, done}}, 30 * time.Second},
 		{"of every unit settled", 4, []timedLine{{0, 0, going}, {0, 1, going}, {10 * time.Second, 0, done}, {14 * time.Second, 1, done}}, 14 * time.Second},
-		{"to a whole second under a minute", 3, []timedLine{{0, 0, going}, {12300 * time.Millisecond, 0, done}}, 25 * time.Second},
-		{"a minute once it rounds to one", 2, []timedLine{{0, 0, going}, {59600 * time.Millisecond, 0, done}}, time.Minute},
-		{"to a whole minute from a minute", 5, []timedLine{{0, 0, going}, {25 * time.Second, 0, done}}, 2 * time.Minute},
+		{"from the run's start, not its unit's", 2, []timedLine{{5 * time.Second, 0, going}, {15 * time.Second, 0, done}}, 15 * time.Second},
+		{"unrounded", 3, []timedLine{{0, 0, going}, {12300 * time.Millisecond, 0, done}}, 24600 * time.Millisecond},
 		{"none once every unit has settled", 2, []timedLine{{0, 0, going}, {0, 1, going}, {5 * time.Second, 0, done}, {9 * time.Second, 1, done}}, 0},
 	}
 	for _, tt := range tests {
@@ -88,11 +87,11 @@ func TestTheEstimateIsTheRunsPaceSoFar(t *testing.T) {
 				units[i] = terragrunt.Unit{Path: at(t, fmt.Sprintf("acme-prod/u%d", i))}
 			}
 			w := &scripted{}
-			s := newStream(w, call{phase: seam.PhaseApply, round: 1, units: units, planned: toldChanges{}}, c.now)
+			s := newStream(w, call{phase: seam.PhaseApply, round: 1, command: "apply", units: units, planned: toldChanges{}}, c.now)
 
 			for _, l := range tt.lines {
 				c.at = began.Add(l.after)
-				s.see(t.Context(), terragrunt.Event{Unit: units[l.unit].Path, Kind: terragrunt.EventOutput, Text: l.text})
+				s.see(t.Context(), tofuLine(units[l.unit].Path, "apply", l.text))
 			}
 
 			if got := lastProgress(t, w).Estimate; got != tt.want {
@@ -100,6 +99,129 @@ func TestTheEstimateIsTheRunsPaceSoFar(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 4.1.6: a unit starts at its first line of the run's command. A destroy's
+// Terragrunt inits each dependency at its start to read its outputs for
+// its dependent, which starts none of them: each is queued until it
+// destroys, and took as long as its destroy did.
+func TestAUnitStartsAtItsFirstLineOfTheRunsCommand(t *testing.T) {
+	c := &clock{at: time.Date(2026, 11, 20, 14, 2, 0, 0, time.UTC)}
+	began := c.at
+	app, vpc, base := at(t, "acme-prod/app"), at(t, "acme-prod/vpc"), at(t, "acme-prod/base")
+	units := []terragrunt.Unit{{Path: app, Dependencies: []unit.Path{vpc}}, {Path: vpc, Dependencies: []unit.Path{base}}, {Path: base}}
+	w := &scripted{}
+	s := newStream(w, call{phase: seam.PhaseApply, round: 1, command: "destroy", units: units, planned: destroyedChanges{}}, c.now)
+	initLine := func(u unit.Path) terragrunt.Event {
+		return terragrunt.Event{Kind: terragrunt.EventLog, Unit: u, Level: terragrunt.LevelInfo, Command: "init", Text: "Initializing the backend..."}
+	}
+	steps := []struct {
+		after time.Duration
+		e     terragrunt.Event
+	}{
+		{0, initLine(base)},
+		{0, initLine(vpc)},
+		{0, initLine(app)},
+		{0, tofuLine(base, "output", `{"id":{"value":"base-1"}}`)},
+		{time.Second, tofuLine(app, "destroy", "terraform_data.x: Destroying... [id=1]")},
+		{120 * time.Second, tofuLine(app, "destroy", "Destroy complete! Resources: 1 destroyed.")},
+		{121 * time.Second, tofuLine(vpc, "destroy", "terraform_data.x: Destroying... [id=2]")},
+		{123 * time.Second, tofuLine(vpc, "destroy", "Destroy complete! Resources: 1 destroyed.")},
+		{124 * time.Second, tofuLine(base, "destroy", "terraform_data.x: Destroying... [id=3]")},
+		{126 * time.Second, tofuLine(base, "destroy", "Destroy complete! Resources: 1 destroyed.")},
+	}
+	for i, st := range steps {
+		c.at = began.Add(st.after)
+		s.see(t.Context(), st.e)
+		if i == 3 && len(s.started) != 0 {
+			t.Errorf("%d units started once the dependencies' outputs are read, want none", len(s.started))
+		}
+		if i == 4 {
+			if p := lastProgress(t, w); p.Running != 1 || p.Queued != 2 {
+				t.Errorf("the progress as the dependent destroys = %+v, want it running, 2 queued", p)
+			}
+		}
+	}
+
+	want := map[unit.Path]time.Duration{app: 119 * time.Second, vpc: 2 * time.Second, base: 2 * time.Second}
+	for _, ev := range s.order {
+		if a := ev.(seam.UnitApplied); a.Duration != want[a.Unit] {
+			t.Errorf("%s took %s, want %s", a.Unit, a.Duration, want[a.Unit])
+		}
+	}
+	if len(s.order) != 3 {
+		t.Errorf("%d units settled, want all 3", len(s.order))
+	}
+}
+
+// A unit the run doesn't take starts nothing, though its lines come, so no
+// unit is ever queued below zero: one unchanged, which an apply round's
+// Terragrunt doesn't run, or a dependency it reads the outputs of.
+func TestAUnitTheRunDoesntTakeStartsNothing(t *testing.T) {
+	database, vpc := at(t, "acme-prod/database"), at(t, "acme-prod/vpc")
+	tests := []struct {
+		name string
+		said []terragrunt.Event
+	}{
+		{"unchanged, saying a line of the run's command", []terragrunt.Event{tofuLine(vpc, "apply", "terraform_data.main: Refreshing state... [id=vpc-1]")}},
+		{"read for its outputs", []terragrunt.Event{tofuLine(vpc, "init", "Initializing the backend..."), tofuLine(vpc, "output", `{"id":{"value":"vpc-1"}}`)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &scripted{}
+			s := newStream(w, call{phase: seam.PhaseApply, round: 1, command: "apply", units: []terragrunt.Unit{{Path: database, Dependencies: []unit.Path{vpc}}}, planned: toldChanges{}}, time.Now)
+
+			for _, e := range append(tt.said, tofuLine(database, "apply", "aws_db_instance.main: Modifying... [id=acme-prod]")) {
+				s.see(t.Context(), e)
+			}
+
+			for _, e := range w.written {
+				switch ev := e.(type) {
+				case seam.UnitStarted:
+					if ev.Unit != database {
+						t.Errorf("%s started, want api/database alone", ev.Unit)
+					}
+				case seam.Progress:
+					if ev.Queued < 0 || ev.Total != 1 || ev.Running > 1 {
+						t.Errorf("a progress = %+v, want of api/database alone, none queued below zero", ev)
+					}
+				}
+			}
+		})
+	}
+}
+
+// 4.3.3: an apply with no plan phase counts among the round's units of no
+// changes as OpenTofu's counts say, as the close does: one that only
+// imports or forgets names no change, yet changed something.
+func TestAnApplyCountsAsNoChangesAsItsCountsSay(t *testing.T) {
+	tests := []struct {
+		name string
+		last string
+		want int
+	}{
+		{"of nothing", "Apply complete! Resources: 0 added, 0 changed, 0 destroyed.", 1},
+		{"of an import", "Apply complete! Resources: 1 imported, 0 added, 0 changed, 0 destroyed.", 0},
+		{"of a forget", "Apply complete! Resources: 0 added, 0 changed, 0 destroyed, 1 forgotten.", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := at(t, "acme-prod/app")
+			w := &scripted{}
+			s := newStream(w, call{phase: seam.PhaseApply, round: 1, command: "apply", units: []terragrunt.Unit{{Path: u}}, planned: toldChanges{}}, time.Now)
+
+			s.see(t.Context(), tofuLine(u, "apply", tt.last))
+
+			if p := lastProgress(t, w); p.Done != 1 || p.NoChanges != tt.want {
+				t.Errorf("the progress = %+v, want 1 done, %d of no changes", p, tt.want)
+			}
+		})
+	}
+}
+
+// tofuLine is a line of OpenTofu's stdout for u, running command.
+func tofuLine(u unit.Path, command, text string) terragrunt.Event {
+	return terragrunt.Event{Kind: terragrunt.EventOutput, Unit: u, Level: terragrunt.LevelStdout, Command: command, Text: text}
 }
 
 // lastProgress is the last progress w was given.
@@ -152,9 +274,9 @@ func TestAStreamStopsOnlyWhereTheRecordDidntTakeItsEvent(t *testing.T) {
 			defer end()
 			w := &scripted{script: tt.script}
 			vpc := at(t, "acme-prod/vpc")
-			s := newStream(w, call{phase: seam.PhasePlan, round: 1, units: []terragrunt.Unit{{Path: vpc}}}, time.Now)
+			s := newStream(w, call{phase: seam.PhasePlan, round: 1, command: "plan", units: []terragrunt.Unit{{Path: vpc}}}, time.Now)
 
-			s.see(ctx, terragrunt.Event{Unit: vpc, Kind: terragrunt.EventOutput, Text: "Refreshing state..."})
+			s.see(ctx, tofuLine(vpc, "plan", "Refreshing state..."))
 
 			if len(w.written) != tt.written || s.stopped != tt.stopped {
 				t.Errorf("the stream wrote %d of its 3 events, stopped %t; want %d, stopped %t", len(w.written), s.stopped, tt.written, tt.stopped)

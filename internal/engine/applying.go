@@ -38,7 +38,10 @@ func (l *life) applyFree(ctx, out, lines context.Context) (seam.State, error) {
 func (l *life) applyRound(ctx, out, lines context.Context, r *round, planned changes) (seam.State, error) {
 	r.applyBegan = l.e.now()
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
-	c := call{phase: seam.PhaseApply, round: r.n, units: r.applies, dir: r.dir, profile: l.applyProfile(), planned: planned}
+	c := call{
+		phase: seam.PhaseApply, round: r.n, command: string(in.Verb), units: r.applies, dir: r.dir, profile: l.applyProfile(),
+		planned: planned,
+	}
 	ran, err := l.terragrunt(ctx, lines, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
 		l.keep(l.recordPhase(ri.Profile))
 		in.RunInput = ri
@@ -124,62 +127,88 @@ type settled struct {
 }
 
 // settle writes each of units' results of round n's apply, in run order,
-// as Terragrunt's results say: never re-derived (decision 56). A unit that
-// settled as it finished keeps what it settled as, where the results say
-// the same; else theirs outranks it (conclude). Each is the run's whether
-// or not its event could be written, which the error says.
-// A unit Terragrunt didn't run has no result of its own, and fails the
-// round: the close reads it not reached, as the run ends. A unit whose
-// error its errors block ignored reads unknown, and is left out of the
-// run from then on, as one its exclude block leaves out is. Where
-// Terragrunt reported none, as where it refused the apply before it
-// started, every unit is held back alike.
+// as Terragrunt's results say: never re-derived (decision 56). Each goes
+// through the round's end (ending.conclude), against what the unit settled
+// as as it finished. Each is the run's whether or not its event could be
+// written, which the error says, and the round's progress ends counting
+// them. A unit Terragrunt didn't run has no result of its own, and fails
+// the round: the close reads it not reached, as the run ends. A unit whose
+// error its errors block ignored reads unknown, and is left out of the run
+// from then on, as one its exclude block leaves out is. Where Terragrunt
+// reported none, as where it refused the apply before it started, every
+// unit is held back alike.
 func (l *life) settle(ctx context.Context, n int, units []terragrunt.Unit, ran ran, planned changes) (settled, error) {
-	var s settled
 	results := byUnit(ran.outcome.Results)
 	if len(results) == 0 {
-		s.failed = true
-		return s, nil
+		return settled{failed: true}, nil
 	}
 	stale := staleOnes(units, results)
+	a := &roundApply{l: l, n: n, ran: ran, planned: planned}
+	end := l.ending(seam.PhaseApply, n, ran, len(units))
 	var errs []error
 	for _, u := range units {
 		res := results[u.Path]
 		res.Unit = u.Path
-		live := ran.live[u.Path]
-		var err error
-		switch {
-		case stale[u.Path] != nil:
-			s.waits, s.progressed = append(s.waits, seam.UnitWait{Unit: u.Path, Wait: *stale[u.Path]}), true
-			l.tally.Wait(u.Path, n+1)
-		case res.Status == terragrunt.StatusSucceeded:
-			a := planned.applied(res.Unit, ran.tofu)
-			s.totals, s.progressed = s.totals.Plus(a.totals), true
-			if !a.unchanged {
-				s.applied = append(s.applied, res.Unit)
-			}
-			err = l.writeApplied(ctx, n, res, a, live)
-		case res.Status == terragrunt.StatusFailed:
-			s.failed = true
-			err = l.conclude(ctx, n, res.Unit, live, applyFailedOf(n, res, ran, planned))
-		case res.Status == terragrunt.StatusEarlyExit:
-			err = l.conclude(ctx, n, res.Unit, live, skippedOf(n, res))
-		case res.Status == terragrunt.StatusExcluded:
-			l.leftOut[res.Unit] = true
-			err = l.conclude(ctx, n, res.Unit, live, excludedOf(res))
-		case res.Status == terragrunt.StatusNotRun:
-			s.failed = true
-			err = l.conclude(ctx, n, res.Unit, live, nil)
-		case res.Status == terragrunt.StatusErrorIgnored:
-			l.leftOut[res.Unit] = true
-			l.tally.Add(unfinishedResult(res, n, ran, planned))
-		default:
-			s.failed = s.failed || res.Status != terragrunt.StatusCancelled
-			l.tally.Add(unfinishedResult(res, n, ran, planned))
-		}
-		errs = append(errs, err)
+		errs = append(errs, end.conclude(ctx, u.Path, a.verdictOf(res, stale[u.Path])))
 	}
-	return s, errors.Join(errs...)
+	errs = append(errs, end.progress(ctx))
+	return a.settled, errors.Join(errs...)
+}
+
+// roundApply is round n's apply as ran went, its units to change what
+// planned says, and what its units' results come to as each is read.
+type roundApply struct {
+	l       *life
+	n       int
+	ran     ran
+	planned changes
+	settled settled
+}
+
+// verdictOf is the report's word res of its unit's apply, counted into the
+// round's. Where the report has no word of its own of a unit that settled
+// as it finished, the unit's apply stands, and counts as the round's. A
+// stale plan sends its unit on to the next round.
+func (a *roundApply) verdictOf(res terragrunt.Result, stale *seam.Wait) verdict {
+	s := &a.settled
+	_, live := a.ran.live[res.Unit]
+	switch {
+	case stale != nil:
+		s.waits, s.progressed = append(s.waits, seam.UnitWait{Unit: res.Unit, Wait: *stale}), true
+		return verdict{waits: a.n + 1}
+	case live && unworded(res.Status):
+		s.apply(res.Unit, a.planned.applied(res.Unit, a.ran.tofu))
+	case res.Status == terragrunt.StatusSucceeded:
+		done := a.planned.applied(res.Unit, a.ran.tofu)
+		s.apply(res.Unit, done)
+		return verdict{event: seam.UnitApplied{Unit: res.Unit, Round: a.n, Changes: done.changes, Duration: duration(res)}, unchanged: done.unchanged}
+	case res.Status == terragrunt.StatusFailed:
+		s.failed = true
+		return verdict{event: applyFailedOf(a.n, res, a.ran, a.planned)}
+	case res.Status == terragrunt.StatusEarlyExit:
+		return verdict{event: skippedOf(a.n, res)}
+	case res.Status == terragrunt.StatusExcluded:
+		a.l.leftOut[res.Unit] = true
+		return verdict{event: excludedOf(res)}
+	case res.Status == terragrunt.StatusNotRun:
+		s.failed = true
+	case res.Status == terragrunt.StatusErrorIgnored:
+		a.l.leftOut[res.Unit] = true
+		return verdict{result: new(unfinishedResult(res, a.n, a.ran, a.planned))}
+	default:
+		s.failed = s.failed || res.Status != terragrunt.StatusCancelled
+		return verdict{result: new(unfinishedResult(res, a.n, a.ran, a.planned))}
+	}
+	return verdict{}
+}
+
+// apply counts u's apply, which applied a, into the round's: its totals,
+// and u among the units applied where it changed anything.
+func (s *settled) apply(u unit.Path, a appliedChanges) {
+	s.totals, s.progressed = s.totals.Plus(a.totals), true
+	if !a.unchanged {
+		s.applied = append(s.applied, u)
+	}
 }
 
 // staleOnes are why units whose plan can't hold wait: OpenTofu refused
@@ -203,18 +232,6 @@ func staleOnes(units []terragrunt.Unit, results map[unit.Path]terragrunt.Result)
 		}
 	}
 	return waits
-}
-
-// writeApplied settles a unit of round n that applied a, where what
-// settled as it finished doesn't say the same (conclude), and folds it into
-// no changes where OpenTofu's counts say it changed nothing, which its
-// event can't say.
-func (l *life) writeApplied(ctx context.Context, n int, res terragrunt.Result, a appliedChanges, live seam.Event) error {
-	err := l.conclude(ctx, n, res.Unit, live, seam.UnitApplied{Unit: res.Unit, Round: n, Changes: a.changes, Duration: duration(res)})
-	if a.unchanged {
-		l.tally.Unchanged(res.Unit, n)
-	}
-	return err
 }
 
 func applyFailedOf(n int, res terragrunt.Result, ran ran, planned changes) seam.UnitFailed {

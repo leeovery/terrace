@@ -61,7 +61,7 @@ func (l *life) planRound(ctx, lines context.Context, r *round) (seam.State, erro
 	r.dir, r.plannedAt = dir, l.e.now()
 	in := terragrunt.PlanInput{Destroy: l.st.Verb == config.VerbDestroy, Args: l.spec.Policy.PlanArgs}
 	c := call{
-		phase: seam.PhasePlan, round: r.n, units: r.units, dir: dir, profile: l.spec.Policy.Profiles[config.PhasePlan],
+		phase: seam.PhasePlan, round: r.n, command: "plan", units: r.units, dir: dir, profile: l.spec.Policy.Profiles[config.PhasePlan],
 		mayWait: l.st.Verb != config.VerbDestroy,
 	}
 	ran, err := l.terragrunt(ctx, lines, c, func(ctx context.Context, ri terragrunt.RunInput) (terragrunt.Outcome, error) {
@@ -206,25 +206,28 @@ func (l *life) mayApply(p unit.Path) bool {
 }
 
 // writePlans settles each of r's units' plan, in run order, as Terragrunt's
-// results say how it went, where what settled as the unit finished doesn't
-// say the same (conclude). A unit that neither planned nor was left out
-// fails the round, and its summary says it has no plan, with the unit it
-// needed where Terragrunt skipped it for that unit's failure (4.6.4). A
-// plan applies nothing, so one Terragrunt didn't run, or can't say how it
-// ended, has no result of its own: the close reads it not reached, as the
-// run ends.
+// results say how it went, each through the round's end (ending.conclude),
+// against what the unit settled as as it finished, and the round's progress
+// ends counting them. A unit that neither planned nor was left out fails
+// the round, and its summary says it has no plan, with the unit it needed
+// where Terragrunt skipped it for that unit's failure (4.6.4). A plan
+// applies nothing, so one Terragrunt didn't run, or can't say how it ended,
+// has no result of its own: the close reads it not reached, as the run
+// ends; but where it settled as it finished, its plan stands.
 func (l *life) writePlans(ctx context.Context, r *round, results map[unit.Path]terragrunt.Result, ran ran) error {
 	whole := []terragrunt.Status{terragrunt.StatusSucceeded, terragrunt.StatusExcluded, terragrunt.StatusErrorIgnored}
+	end := l.ending(seam.PhasePlan, r.n, ran, len(r.units))
 	for _, u := range r.units {
 		res := results[u.Path]
-		final, err := l.planOf(r, res, ran.outcome)
+		v, err := l.planOf(r, res, ran.outcome)
 		if err != nil {
 			return err
 		}
-		if err := l.conclude(ctx, r.n, u.Path, ran.live[u.Path], final); err != nil {
+		if err := end.conclude(ctx, u.Path, v); err != nil {
 			return err
 		}
-		if !slices.Contains(whole, res.Status) {
+		_, live := ran.live[u.Path]
+		if planned := slices.Contains(whole, res.Status) || live && unworded(res.Status); !planned {
 			missing := seam.UnitNotPlanned{Unit: u.Path}
 			if res.Status == terragrunt.StatusEarlyExit {
 				missing.Needs = res.Ancestor
@@ -232,29 +235,34 @@ func (l *life) writePlans(ctx context.Context, r *round, results map[unit.Path]t
 			r.notPlanned = append(r.notPlanned, missing)
 		}
 	}
-	return nil
+	return end.progress(ctx)
 }
 
-// planOf is the event of round r's plan of res's unit, as res says how it
-// went, flagged in the round's summary where it waits, was mocked or
-// failed; nil where Terragrunt didn't run it, or can't say how it ended.
-func (l *life) planOf(r *round, res terragrunt.Result, o terragrunt.Outcome) (seam.Event, error) {
+// planOf is the report's word res of its unit's plan in round r, flagged
+// in the round's summary where it waits, was mocked or failed; none where
+// Terragrunt didn't run it, or can't say how it ended.
+func (l *life) planOf(r *round, res terragrunt.Result, o terragrunt.Outcome) (verdict, error) {
+	var ev seam.Event
 	switch res.Status {
 	case terragrunt.StatusSucceeded:
-		ev, err := l.plannedOf(r, res)
-		return ev, err
+		planned, err := l.plannedOf(r, res)
+		if err != nil {
+			return verdict{}, err
+		}
+		return verdict{event: planned, unchanged: planned.Unchanged()}, nil
 	case terragrunt.StatusExcluded, terragrunt.StatusErrorIgnored:
 		ex := excludedOf(res)
 		r.excluded = append(r.excluded, ex)
 		l.leftOut[ex.Unit] = true
-		return ex, nil
+		ev = ex
 	case terragrunt.StatusFailed:
-		return planFailedOf(r, res, o), nil
+		ev = planFailedOf(r, res, o)
 	case terragrunt.StatusEarlyExit:
-		return skippedOf(r.n, res), nil
+		ev = skippedOf(r.n, res)
 	case terragrunt.StatusNotRun, terragrunt.StatusUnknown, terragrunt.StatusCancelled:
+		return verdict{}, nil
 	}
-	return nil, nil
+	return verdict{event: ev}, nil
 }
 
 // errNoSavedPlan is returned, wrapped, for a unit Terragrunt says planned

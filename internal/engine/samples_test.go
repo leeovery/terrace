@@ -81,7 +81,7 @@ func TestASampledApplySettlesUnitsInTheOrderTheyFinished(t *testing.T) {
 // service's plan holds a change, whose JSON Terragrunt writes after
 // OpenTofu's last line, so it settles at the round's end, once Terragrunt
 // is done. The round's progress, at its last line, counts the four done and
-// unchanged, and the service running.
+// unchanged, and the service running; at the round's end, all five done.
 func TestASampledPlanSettlesItsUnitsOfNoChangesAsTheyFinish(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t, config.VerbPlan, stagingUnits(), atSampleRoot)
@@ -106,8 +106,12 @@ func TestASampledPlanSettlesItsUnitsOfNoChangesAsTheyFinish(t *testing.T) {
 		if settledAt(entries, stagingService) < lastLine {
 			t.Errorf("%s settled before its last line, want at the round's end", stagingService)
 		}
-		if last := events[seam.Progress](w); last[len(last)-1] != (seam.Progress{Phase: seam.PhasePlan, Round: 1, Done: 4, Total: 5, Running: 1, NoChanges: 4}) {
-			t.Errorf("the round's last progress = %+v, want 4 of 5 done and unchanged, 1 running", last[len(last)-1])
+		progress := events[seam.Progress](w)
+		if going := progress[len(progress)-2]; going != (seam.Progress{Phase: seam.PhasePlan, Round: 1, Done: 4, Total: 5, Running: 1, NoChanges: 4}) {
+			t.Errorf("the round's last progress as it went = %+v, want 4 of 5 done and unchanged, 1 running", going)
+		}
+		if ended := progress[len(progress)-1]; ended != (seam.Progress{Phase: seam.PhasePlan, Round: 1, Done: 5, Total: 5, NoChanges: 4}) {
+			t.Errorf("the progress the round ends with = %+v, want 5 of 5 done, 4 unchanged", ended)
 		}
 	})
 }

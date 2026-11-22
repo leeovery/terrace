@@ -116,11 +116,13 @@ func TestAPlanOfNoChangesSettlesAsItFinishesWhereItCantWait(t *testing.T) {
 	}
 }
 
-// Where Terragrunt's report says otherwise of an apply OpenTofu said was
-// done, the report outranks it: one it failed, as for an after hook, is
-// written failed after it, and one it can't say how ended reads unknown.
-// The close holds the report's word on it alone.
-func TestTheReportOutranksAnApplySettledAsItFinished(t *testing.T) {
+// Terragrunt's report has the last word on an apply OpenTofu said was done.
+// One it failed, as for an after hook, is written failed after it; one
+// whose error the errors block ignored reads unknown, left out. One it has
+// no word of its own of, not run, cancelled or unknown, as where it was
+// killed at the end of its grace, keeps what OpenTofu said, and fails
+// nothing. The close holds the unit once.
+func TestTheReportHasTheLastWordOnAnApplySettledAsItFinished(t *testing.T) {
 	hookFailed := terragrunt.Event{Kind: terragrunt.EventLog, Unit: database, Level: terragrunt.LevelError, Text: `Error running hook "notify": exit status 1`}
 	tests := []struct {
 		name        string
@@ -128,9 +130,13 @@ func TestTheReportOutranksAnApplySettledAsItFinished(t *testing.T) {
 		err         error
 		wantWritten []seam.Type
 		wantOutcome seam.Outcome
+		wantEnd     seam.State
 	}{
-		{"failed", terragrunt.StatusFailed, errExit, []seam.Type{seam.TypeUnitApplied, seam.TypeUnitFailed}, seam.OutcomeFailed},
-		{"unknown", terragrunt.StatusUnknown, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeUnknown},
+		{"failed", terragrunt.StatusFailed, errExit, []seam.Type{seam.TypeUnitApplied, seam.TypeUnitFailed}, seam.OutcomeFailed, seam.StateFailed},
+		{"its error ignored", terragrunt.StatusErrorIgnored, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeUnknown, seam.StateDone},
+		{"not run", terragrunt.StatusNotRun, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateDone},
+		{"cancelled", terragrunt.StatusCancelled, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateDone},
+		{"unknown", terragrunt.StatusUnknown, nil, []seam.Type{seam.TypeUnitApplied}, seam.OutcomeApplied, seam.StateDone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -151,28 +157,95 @@ func TestTheReportOutranksAnApplySettledAsItFinished(t *testing.T) {
 				if got := unitTypes(w, database); !slices.Equal(got, tt.wantWritten) {
 					t.Errorf("api/database's events = %v, want %v", got, tt.wantWritten)
 				}
-				if len(closed.Results) != 1 || closed.Results[0].Outcome != tt.wantOutcome || closed.Results[0].Applied != 1 {
-					t.Errorf("the close's results = %+v, want api/database's alone, %s with its change applied", closed.Results, tt.wantOutcome)
+				if len(closed.Results) != 1 || closed.Results[0].Outcome != tt.wantOutcome || closed.Results[0].Applied != 1 || closed.End != tt.wantEnd {
+					t.Errorf("the close, %s, holds %+v, want api/database's alone, %s with its change applied, closing %s",
+						closed.End, closed.Results, tt.wantOutcome, tt.wantEnd)
 				}
 			})
 		})
 	}
 }
 
-// Where Terragrunt's report says otherwise of a plan of no changes that
-// settled as OpenTofu said so, the report outranks it: one whose error the
-// errors block ignored is written left out after it, and one the report
-// can't say how ended has no plan. Neither closes unchanged.
-func TestTheReportOutranksAPlanSettledAsItFinished(t *testing.T) {
+// Where Terragrunt's report agrees with an apply OpenTofu said was done,
+// nothing is written again, and the close holds the report's word, its
+// time Terragrunt's.
+func TestAnAgreeingReportGivesTheCloseItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, allowed)
+		began := time.Now()
+		w.tg.QueueApply(terragrunttest.Run{
+			Events: []terragrunt.Event{
+				tofuSaid(database, "apply", "aws_db_instance.main: Modifications complete after 40s [id=acme-prod]"),
+				tofuSaid(database, "apply", "Apply complete! Resources: 0 added, 1 changed, 0 destroyed."),
+			},
+			Results: []terragrunt.Result{
+				{Unit: database, Status: terragrunt.StatusSucceeded, Started: began, Ended: began.Add(40 * time.Second)},
+			},
+		})
+
+		closed := w.finish(w.start())
+
+		if got := unitTypes(w, database); !slices.Equal(got, []seam.Type{seam.TypeUnitApplied}) {
+			t.Errorf("api/database's events = %v, want its apply once", got)
+		}
+		if len(closed.Results) != 1 || closed.Results[0].Duration != 40*time.Second {
+			t.Errorf("the close holds %+v, want api/database's apply of Terragrunt's 40s", closed.Results)
+		}
+	})
+}
+
+// 3.4.26, 4.5.3: a stale plan outranks an apply that settled as it
+// finished: the unit is sent on to the next round, and in a round that
+// fails reads not reached there, held once.
+func TestAStalePlanOutranksAnApplySettledAsItFinished(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database), tgUnit(cache)})
+		w.tg.QueuePlan(terragrunttest.Run{
+			Plans:   plans{database: planJSON(t, []resourceChange{modify("aws_db_instance.main")}), cache: planJSON(t, []resourceChange{modify("aws_elasticache_cluster.main")})},
+			Results: succeeded(database, cache),
+		})
+		w.tg.QueueApply(terragrunttest.Run{
+			Events: []terragrunt.Event{
+				tofuSaid(cache, "apply", "Apply complete! Resources: 0 added, 1 changed, 0 destroyed."),
+				tofuErr(cache, "apply", "Error: Saved plan is stale"),
+			},
+			Results: []terragrunt.Result{{Unit: database, Status: terragrunt.StatusFailed}, {Unit: cache, Status: terragrunt.StatusFailed}},
+		})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+
+		closed := w.finish(done)
+
+		var held []seam.Result
+		for _, r := range closed.Results {
+			if r.Unit == cache {
+				held = append(held, r)
+			}
+		}
+		want := []seam.Result{{Unit: cache, Outcome: seam.OutcomeNotReached, Round: 2, Unreached: seam.StateFailed}}
+		if !slices.EqualFunc(held, want, func(a, b seam.Result) bool { return reflect.DeepEqual(a, b) }) || slices.Contains(closed.Unchanged, cache) {
+			t.Errorf("the close holds api/cache as %+v, want %+v alone", held, want)
+		}
+	})
+}
+
+// Terragrunt's report has the last word on a plan of no changes OpenTofu
+// said so of. One whose error the errors block ignored is written left out
+// after it; one it has no word of its own of, not run, cancelled or
+// unknown, keeps its plan, unchanged, and fails nothing.
+func TestTheReportHasTheLastWordOnAPlanSettledAsItFinished(t *testing.T) {
 	tests := []struct {
 		name          string
 		report        terragrunt.Result
 		wantWritten   []seam.Type
 		wantExcluded  bool
-		wantNoPlanned bool
+		wantUnchanged bool
 	}{
 		{"its error ignored", terragrunt.Result{Unit: cache, Status: terragrunt.StatusErrorIgnored, Reason: terragrunt.ReasonErrorIgnored},
 			[]seam.Type{seam.TypeUnitPlanned, seam.TypeUnitExcluded}, true, false},
+		{"not run", terragrunt.Result{Unit: cache, Status: terragrunt.StatusNotRun}, []seam.Type{seam.TypeUnitPlanned}, false, true},
+		{"cancelled", terragrunt.Result{Unit: cache, Status: terragrunt.StatusCancelled}, []seam.Type{seam.TypeUnitPlanned}, false, true},
 		{"unknown", terragrunt.Result{Unit: cache, Status: terragrunt.StatusUnknown}, []seam.Type{seam.TypeUnitPlanned}, false, true},
 	}
 	for _, tt := range tests {
@@ -190,13 +263,13 @@ func TestTheReportOutranksAPlanSettledAsItFinished(t *testing.T) {
 				if got := unitTypes(w, cache); !slices.Equal(got, tt.wantWritten) {
 					t.Errorf("api/cache's events = %v, want %v", got, tt.wantWritten)
 				}
-				if slices.Contains(closed.Unchanged, cache) {
-					t.Errorf("the close's unchanged = %v, want api/cache not among them", closed.Unchanged)
-				}
 				excluded := slices.ContainsFunc(closed.Excluded, func(ex seam.UnitExcluded) bool { return ex.Unit == cache })
-				notPlanned := slices.ContainsFunc(w.state().Summary.NotPlanned, func(n seam.UnitNotPlanned) bool { return n.Unit == cache })
-				if excluded != tt.wantExcluded || notPlanned != tt.wantNoPlanned {
-					t.Errorf("api/cache left out %t, with no plan %t; want %t, %t", excluded, notPlanned, tt.wantExcluded, tt.wantNoPlanned)
+				unchanged := slices.Contains(closed.Unchanged, cache)
+				if excluded != tt.wantExcluded || unchanged != tt.wantUnchanged {
+					t.Errorf("api/cache left out %t, unchanged %t; want %t, %t", excluded, unchanged, tt.wantExcluded, tt.wantUnchanged)
+				}
+				if notPlanned := w.state().Summary.NotPlanned; len(notPlanned) != 0 || closed.End != seam.StateDone {
+					t.Errorf("the summary has no plan of %+v, the run closing %s, want every unit planned, done", notPlanned, closed.End)
 				}
 			})
 		})

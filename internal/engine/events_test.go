@@ -54,11 +54,14 @@ func TestTheRunTellsEachUnitsLinesAndProgressAndKeepsItsLog(t *testing.T) {
 			t.Errorf("the units started = %+v, want both, planning", started)
 		}
 		progress := events[seam.Progress](w)
-		if len(progress) == 0 {
-			t.Fatal("the run told no progress")
+		if len(progress) < 2 {
+			t.Fatalf("the run told progress %d times, want as it went and at its end", len(progress))
 		}
-		if last := progress[len(progress)-1]; last.Done != 1 || last.Total != 2 || last.Running != 1 || last.NoChanges != 1 {
-			t.Errorf("the last progress = %+v, want 1 of 2 done with no changes, api/database running until its plan's read", last)
+		if going := progress[len(progress)-2]; going.Done != 1 || going.Total != 2 || going.Running != 1 || going.NoChanges != 1 {
+			t.Errorf("the last progress as it went = %+v, want 1 of 2 done with no changes, api/database running until its plan's read", going)
+		}
+		if ended := progress[len(progress)-1]; ended != (seam.Progress{Phase: seam.PhasePlan, Round: 1, Done: 2, Total: 2, NoChanges: 1}) {
+			t.Errorf("the progress the round ends with = %+v, want 2 of 2 done, 1 with no changes", ended)
 		}
 		log := readLog(t, w)
 		for _, line := range lines {

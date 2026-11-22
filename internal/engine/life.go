@@ -369,8 +369,11 @@ func interrupted(err error) (seam.State, error) {
 
 // call is one Terragrunt run of some of the run's units.
 type call struct {
-	phase   seam.Phase
-	round   int
+	phase seam.Phase
+	round int
+	// command is the OpenTofu command Terragrunt runs in each unit: plan,
+	// apply or destroy.
+	command string
 	units   []terragrunt.Unit
 	dir     string
 	profile config.ProfileName
@@ -385,9 +388,9 @@ type call struct {
 type ran struct {
 	outcome terragrunt.Outcome
 	tofu    *tofuLines
-	// live are the units that settled as they finished, each with its
-	// event, which Terragrunt's report outranks at the round's end.
-	live map[unit.Path]seam.Event
+	// live are the units that settled as they finished, each with what it
+	// settled as, which Terragrunt's report outranks at the round's end.
+	live map[unit.Path]settlement
 	// cancelled is whether a cancel had landed by the time Terragrunt was
 	// done, which interrupted it where it was still running, or by the time
 	// it was to start, which it then never did.
