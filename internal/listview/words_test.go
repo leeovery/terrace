@@ -299,7 +299,8 @@ func TestADeleteSigninNotSetUpNamesItsSession(t *testing.T) {
 
 	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))
 
-	if want := "     [profile acme-shared-delete]\n     sso_session = acme\n     sso_account_id = 777788889999"; !strings.HasSuffix(got, want) {
+	if want := "     [profile acme-shared-delete]\n     sso_session = acme\n     sso_account_id = 777788889999\n" +
+		"     sso_role_name = <the permission set that can delete>"; !strings.HasSuffix(got, want) {
 		t.Errorf("accounts reads\n%s\nwant it to end\n%s", got, want)
 	}
 }
@@ -317,8 +318,10 @@ func TestAnAccountCountsItsUnits(t *testing.T) {
 	}
 }
 
-// A delete sign-in not set up says what to add to the AWS config, each
-// line it knows, and leaves out a line it doesn't (6.4.6).
+// A delete sign-in not set up says what to add to the AWS config: each
+// line it knows, leaving out an sso_session it doesn't, and the delete
+// permission set's name as a stand-in, since nothing terrace reads names it
+// (6.4.6).
 func TestADeleteSigninNotSetUpSaysWhatSetsItUp(t *testing.T) {
 	t.Parallel()
 	acc := listview.Account{
@@ -329,7 +332,8 @@ func TestADeleteSigninNotSetUpSaysWhatSetsItUp(t *testing.T) {
 	want := "   delete sign-in  acme-shared-delete  not set up\n" +
 		"   to set it up, add to ~/.aws/config:\n" +
 		"     [profile acme-shared-delete]\n" +
-		"     sso_account_id = 777788889999"
+		"     sso_account_id = 777788889999\n" +
+		"     sso_role_name = <the permission set that can delete>"
 	if !strings.HasSuffix(got, want) {
 		t.Errorf("accounts reads\n%s\nwant it to end\n%s", got, want)
 	}

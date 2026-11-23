@@ -14,4 +14,5 @@
    to set it up, add to ~/.aws/config:
      [profile acme-shared-delete]
      sso_account_id = 777788889999
+     sso_role_name = <the permission set that can delete>
  · acme-staging   444455556666   can't check the login: the cloud is out of reach   staging

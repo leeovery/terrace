@@ -1,6 +1,7 @@
 package listview
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -25,11 +26,15 @@ type Accounts struct {
 
 // Account is an account as accounts lists it: as the lists gather it, and
 // the permission set a delete sign-in not set up would take, which the
-// setup's lines leave out where it's empty.
+// setup's lines stand in for with noDeleteRole where it's empty.
 type Account struct {
 	lists.Account
 	DeleteRole string
 }
+
+// noDeleteRole stands in for the delete permission set's name in a delete
+// sign-in's set-up lines: nothing terrace reads names it.
+const noDeleteRole = "<the permission set that can delete>"
 
 // The gap between an account row's columns.
 const accountGap = 3
@@ -242,12 +247,13 @@ func (acc Account) deleteSignin(p *flow.Page, d lists.DeleteSignin) {
 	p.Next()
 	lines := []string{"[profile " + profile + "]"}
 	for _, kv := range [][2]string{
-		{"sso_session", d.Session}, {"sso_account_id", string(acc.ID)}, {"sso_role_name", acc.DeleteRole},
+		{"sso_session", d.Session}, {"sso_account_id", string(acc.ID)},
 	} {
 		if kv[1] != "" {
 			lines = append(lines, kv[0]+" = "+ink.Verbatim(kv[1]))
 		}
 	}
+	lines = append(lines, "sso_role_name = "+cmp.Or(ink.Verbatim(acc.DeleteRole), noDeleteRole))
 	for _, l := range lines {
 		p.Line().Put(5, l, ink.CyanPen)
 		p.Next()
