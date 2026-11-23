@@ -24,6 +24,7 @@ func (s Summary) Clone() Summary {
 	s.Unchanged = slices.Clone(s.Unchanged)
 	s.Excluded = slices.Clone(s.Excluded)
 	s.NotPlanned = slices.Clone(s.NotPlanned)
+	s.Applies = slices.Clone(s.Applies)
 	return s
 }
 

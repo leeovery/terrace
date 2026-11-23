@@ -1,7 +1,7 @@
 package flow
 
 import (
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -47,26 +47,44 @@ func (v *View) Asks() int { return v.asks }
 // question, once it is, is an approval, as an apply's is.
 func (v *View) offer() bool { return v.run.Verb == config.VerbPlan && !v.taken }
 
-// questionWords is the question as it's put: the offer, a destroy's, a
-// later round's, or an apply's.
-func (v *View) questionWords() string {
-	code, target := string(v.run.Code), v.target(v.run.Target)
-	switch {
-	case v.offer():
-		return "Apply " + code + "'s plan to " + target + "?"
-	case v.run.Verb == config.VerbDestroy:
-		return "Destroy " + target + " with " + code + "?"
-	case v.question != nil && v.question.Round > 1:
-		return "Apply round " + strconv.Itoa(v.question.Round) + " of " + code + " to " + target + "?"
+// questionWords is the question as it's put, one plain sentence (decision
+// 70.2): what it destroys, then what it applies, and where. A destroy's
+// says what it destroys, and where.
+func (v *View) questionWords() string { return strings.Join(v.questionParts(), " ") }
+
+// questionParts are the question's sentence in the parts a line keeps
+// whole where they fit: what it destroys, what it applies, and where.
+func (v *View) questionParts() []string {
+	sum := v.summary
+	if sum == nil {
+		return []string{"Apply " + string(v.run.Code), "to " + v.target(v.run.Target) + "?"}
 	}
-	return "Apply " + code + " to " + target + "?"
+	applying := sum.Applying()
+	n := 0
+	for _, u := range applying.Units {
+		n += len(u.Changes)
+	}
+	where := "across " + Plural(len(applying.Units), "unit", "units")
+	if len(applying.Units) == 1 {
+		where = "to " + v.name(applying.Units[0].Unit)
+	}
+	if v.run.Verb == config.VerbDestroy {
+		return []string{"Destroy " + Plural(n, "resource", "resources"), where + "?"}
+	}
+	first := "Nothing is destroyed."
+	if gone := len(applying.Deletions()); gone > 0 {
+		first = itoa(gone) + " destroyed."
+	}
+	what := Plural(n, "change", "changes")
+	if n == 0 {
+		what = "the output changes"
+	}
+	return []string{first, "Apply " + what, where + "?"}
 }
 
 // questionKeys are the question's keys: the offer's a and q, or the
-// approval's a, r and d, which opens the drill-down once it's built and
-// does nothing until then. A run that needs the sign-in says so on its a,
-// and one whose sign-in wasn't set up as it started has no a at all
-// (5.1.6).
+// approval's a and r. A run that needs the sign-in says so on its a, and
+// one whose sign-in wasn't set up as it started has no a at all (5.1.6).
 func (v *View) questionKeys() []key {
 	q := v.question
 	var keys []key
@@ -83,7 +101,7 @@ func (v *View) questionKeys() []key {
 	if v.offer() {
 		return append(keys, key{"q", "done"})
 	}
-	return append(keys, key{"r", "reject"}, key{"d", "details"})
+	return append(keys, key{"r", "reject"})
 }
 
 // AnswerOf is the answer key k gives at the question up, AnswerNone for a
@@ -109,14 +127,20 @@ func (v *View) AnswerOf(r rune) Answer {
 	return AnswerNone
 }
 
-// questionBlock lays out the question up: bold, then where the sign-in it
-// needs wasn't set up as the run started, that and where to set it up;
-// where another run holds the units its offer would apply, that; then its
-// keys, or the Ctrl-C question in their place.
+// questionBlock lays out the question up: its sentence, yellow bold, and
+// its keys on the same line where they fit, else on the line under it;
+// where the sign-in it needs wasn't set up as the run started, that and
+// where to set it up; where another run holds the units its offer would
+// apply, that; and the Ctrl-C question in its keys' place.
 func (v *View) questionBlock(s *sheet) {
-	for _, line := range ink.Wrap(v.questionWords(), s.f.end()-1) {
-		s.line().Put(1, line, ink.Bold)
+	words := v.questionWords()
+	keys := keySpans(v.questionKeys())
+	if !v.detaching && 1+ink.Width(words)+3+ink.SpansWidth(keys) <= s.f.end() {
+		s.line().Run(1, append([]ink.Span{ink.S(words, ink.YellowBold), ink.S("   ", ink.Plain)}, keys...)...)
 		s.next()
+	} else {
+		sentence(s, 1, v.questionParts(), ink.YellowBold)
+		keys = nil
 	}
 	if v.question.SignInMissing {
 		wrapped(s, 1, "it needs the delete sign-in, which wasn't set up when it started, so nothing can approve it", ink.YellowPen)
@@ -128,7 +152,14 @@ func (v *View) questionBlock(s *sheet) {
 	if v.heldBy != "" {
 		wrapped(s, 1, string(v.heldBy)+" holds these units: try again once it's done", ink.YellowPen)
 	}
-	v.questionFoot(s)
+	switch {
+	case v.detaching && v.askedAsRows:
+		s.keyLine(detachKeys)
+	case v.detaching:
+		v.ask(s)
+	case keys == nil:
+		s.keyLine(v.questionKeys())
+	}
 }
 
 // accountsCommand is where a person sees how to set the delete sign-in up.
@@ -138,26 +169,13 @@ const accountsCommand = "terrace accounts"
 // offer would apply, so taking it waits until that run is done (4.2.5).
 func (v *View) HeldBy(code seam.Code) { v.heldBy = code }
 
-func (v *View) questionFoot(s *sheet) {
-	switch {
-	case v.detaching && v.askedAsRows:
-		s.keyLine(detachKeys)
-	case v.detaching:
-		v.ask(s)
-	default:
-		s.keyLine(v.questionKeys())
-	}
-}
-
 // AskQuestion is the rows the question settles where no live block can
 // hold it: a terminal too narrow, too short or too dumb for one prints it
 // once with its keys, and it's answered below them.
 func (v *View) AskQuestion(width int) []ink.Row {
 	v.questionAsRows = v.asks
 	s := newSheet(v.form(width))
-	if !v.blankAbove {
-		s.gap(1)
-	}
+	v.space(s)
 	v.questionBlock(s)
 	return v.settled(s)
 }
@@ -165,26 +183,19 @@ func (v *View) AskQuestion(width int) []ink.Row {
 // QuestionAsked reports whether the question up has settled as rows.
 func (v *View) QuestionAsked() bool { return v.questionAsRows == v.asks }
 
-// answered settles a question's answer: the question stays, the answer
-// faint two spaces after it, or on the line under it where it doesn't
-// fit; where the question settled as rows, the answer alone, below its
-// keys. A blank row follows.
-func (v *View) answered(s *sheet, question, answer string, asRows bool) {
-	if !v.blankAbove {
-		s.gap(1)
-	}
-	switch {
-	case asRows:
-		s.line().Put(1, answer, ink.Faint)
-	case 1+ink.Width(question)+2+ink.Width(answer) <= s.f.end():
+// answered writes a question, its parts, with its answer: the question
+// bold, the answer faint two spaces after it, or on the line under it
+// where it doesn't fit.
+func answered(s *sheet, parts []string, answer string) {
+	question := strings.Join(parts, " ")
+	if 1+ink.Width(question)+2+ink.Width(answer) <= s.f.end() {
 		s.line().Run(1, ink.S(question, ink.Bold), ink.S("  ", ink.Plain), ink.S(answer, ink.Faint))
-	default:
-		s.line().Put(1, question, ink.Bold)
 		s.next()
-		s.line().Put(1, answer, ink.Faint)
+		return
 	}
+	sentence(s, 1, parts, ink.Bold)
+	s.line().Put(1, answer, ink.Faint)
 	s.next()
-	s.gap(1)
 }
 
 // answerWord is how an answer reads beside its question.
@@ -199,11 +210,14 @@ func answerWord(a seam.Answer) string {
 	return "expired"
 }
 
-// takeAnswer settles the answer to the question up, given anywhere: in
-// this view, another, terrace approve, or Claude Code's prompt, or the
-// plan's expiry, alike (5.2.3). An approval of a question that needs the
-// sign-in goes on to wait for it, and a reject there ends the wait: the
-// run's close says it was rejected (4.4.10).
+// takeAnswer takes the answer to the question up, given anywhere: in this
+// view, another, terrace approve, or Claude Code's prompt, or the plan's
+// expiry, alike (5.2.3). An approval settles the question with its answer
+// beside it, then goes on to wait for the sign-in where the question needs
+// it; any other answer ends the run, whose close takes the question's
+// place. A question settled as rows has its answer settle below its keys.
+// A reject at the sign-in ends the wait: the run's close says it was
+// rejected (4.4.10).
 func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	q := v.question
 	v.question, v.heldBy = nil, ""
@@ -211,11 +225,21 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 		v.signingIn = v.signingIn && ev.Answer != seam.AnswerRejected
 		return
 	}
-	v.answered(s, v.questionWordsOf(q), answerWord(ev.Answer)+" "+Clock(at, v.opt.Zone), v.questionAsRows == v.asks)
+	answer := answerWord(ev.Answer) + " " + Clock(at, v.opt.Zone)
+	switch {
+	case v.questionAsRows == v.asks:
+		v.space(s)
+		s.line().Put(1, answer, ink.Faint)
+		s.next()
+	case ev.Answer == seam.AnswerApproved:
+		v.space(s)
+		answered(s, v.questionPartsOf(q), answer)
+	}
 	if ev.Answer != seam.AnswerApproved {
 		return
 	}
-	v.asked, v.taken = true, v.taken || v.offer()
+	s.gap(1)
+	v.taken = v.taken || v.offer()
 	if q.Needs == seam.NeedClickAndSignin {
 		v.signingIn, v.signInRound, v.signInProfile = true, q.Round, q.SignIn
 		v.signIn = viewSignIn{try: v.signIn.try}
@@ -224,23 +248,32 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	v.approvedHere(s, q.Round)
 }
 
-// questionWordsOf is question q as it was put.
-func (v *View) questionWordsOf(q *seam.ApprovalWaiting) string {
+// questionPartsOf is question q as it was put, in its parts.
+func (v *View) questionPartsOf(q *seam.ApprovalWaiting) []string {
 	was := v.question
 	v.question = q
 	defer func() { v.question = was }()
-	return v.questionWords()
+	return v.questionParts()
+}
+
+// sentence lays a sentence's parts out from column x in pen, parted by a
+// space, each kept whole on a line where it fits one.
+func sentence(s *sheet, x int, parts []string, pen ink.Pen) {
+	facts := make([]fact, len(parts))
+	for i, p := range parts {
+		facts[i] = fact{before: ink.S(" ", pen), spans: []ink.Span{ink.S(p, pen)}}
+	}
+	s.lay(x, x, s.f.end(), s.f.end(), facts)
 }
 
 // signedIn settles the delete sign-in done: the block's place takes one
 // line, the time and the sign-in's user.
 func (v *View) signedIn(s *sheet, user string, at time.Time) {
 	v.signingIn = false
-	if !v.blankAbove {
-		s.gap(1)
-	}
+	v.space(s)
 	s.line().Put(1, markApplied.Text, markApplied.Pen)
 	s.groups(3, []group{{ink.S("signed in "+Clock(at, v.opt.Zone), ink.Plain)}, {ink.S(ink.Verbatim(user), ink.Plain)}})
+	s.gap(1)
 	v.approvedHere(s, v.signInRound)
 }
 
@@ -263,6 +296,10 @@ func (v *View) approvedHere(s *sheet, round int) {
 // Approved reports whether approve's view ended on the approval it asked
 // for, the run going on.
 func (v *View) Approved() bool { return v.approved }
+
+// offerTaken reports whether the run is a plan whose offer was taken,
+// which applies as an apply does.
+func (v *View) offerTaken() bool { return v.run.Verb == config.VerbPlan && v.taken }
 
 // waitsFor is what the run waits on a person for now: the click, the click
 // and the sign-in, or the sign-in alone, after the click.
@@ -303,44 +340,13 @@ func (v *View) waitsLine(s *sheet, detached *time.Time) {
 	writeSteps(s, steps)
 }
 
-// detachWaiting is the rows that settle as the person detaches from a run
-// that waits on them: the question stays, answered by nothing, where the
-// block held it, then what the run waits for, and where to approve it
-// (decision 40).
-func (v *View) detachWaiting(s *sheet, at *time.Time) {
-	if !v.blankAbove {
-		s.gap(1)
-	}
-	if v.question != nil && v.questionAsRows != v.asks {
-		for _, line := range ink.Wrap(v.questionWords(), s.f.end()-1) {
-			s.line().Put(1, line, ink.Bold)
-			s.next()
-		}
-		s.gap(1)
-	}
-	v.waitsLine(s, at)
-}
-
 // Leave is the rows that settle as the person leaves a plan's offer
-// standing: the offer stays, answered by nothing, then what it waits for
-// and where to take it (4.7.7).
+// standing: in the offer's place, what it waits for and where to take it
+// (4.7.7).
 func (v *View) Leave(width int) []ink.Row {
 	s := newSheet(v.form(width))
-	v.detachWaiting(s, nil)
+	v.space(s)
+	v.waitsLine(s, nil)
 	v.question = nil
 	return v.settled(s)
-}
-
-// cancelled settles a cancel landing at at: on a question up, as its
-// answer; where the person cancelled at Ctrl-C's question, as that one's.
-func (v *View) cancelled(s *sheet, at time.Time) {
-	answer := "cancelled " + Clock(at, v.opt.Zone)
-	switch {
-	case v.question != nil:
-		v.answered(s, v.questionWords(), answer, v.questionAsRows == v.asks)
-		v.question, v.heldBy = nil, ""
-	case v.cancelAsked:
-		v.answered(s, v.detachQuestion(), answer, v.askedAsRows)
-	}
-	v.cancelAsked, v.signingIn = false, false
 }

@@ -324,6 +324,9 @@ func (l *life) summary(r *round) seam.Summary {
 	seam.SortFlags(s.Flags)
 	s.Excluded = slices.Clone(r.excluded)
 	s.NotPlanned = slices.Clone(r.notPlanned)
+	for _, u := range r.applies {
+		s.Applies = append(s.Applies, u.Path)
+	}
 	return s
 }
 

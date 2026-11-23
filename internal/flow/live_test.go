@@ -8,13 +8,16 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/frametest"
+	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/seam/seamtest"
 )
 
 // A run drawn live, the block redrawn after every event and again a second
 // on, ends on the terminal as its replay with no block draws it, the
 // cursor shown: on short terminals too, where the block gives way, it never
-// moves up into rows scrolled away, and never wraps.
+// moves up into rows scrolled away, and nothing wraps but OpenTofu's own
+// plan text, which is left for the terminal to wrap.
 func TestALiveRunEndsAsItsReplay(t *testing.T) {
 	t.Parallel()
 	runs := map[string]seamtest.Run{
@@ -44,10 +47,41 @@ func TestALiveRunEndsAsItsReplay(t *testing.T) {
 				if live.term.CursorHidden() {
 					t.Error("the cursor is left hidden")
 				}
-				if n := live.term.Wraps(); n > 0 {
-					t.Errorf("a row wrapped %d times, want none", n)
+				if live.term.Syncing() {
+					t.Error("a synchronized update is left open")
+				}
+				for _, row := range ownWraps(live.term, tofuSaid(run)) {
+					t.Errorf("a row of terrace's own wrapped: %q", row)
 				}
 			})
 		}
 	}
+}
+
+// tofuSaid is every line OpenTofu wrote in runs.
+func tofuSaid(runs ...seamtest.Run) []string {
+	var said []string
+	for _, run := range runs {
+		for _, e := range run.Entries {
+			if o, ok := e.Event.(seam.UnitOutput); ok {
+				said = append(said, strings.TrimSpace(o.Line))
+			}
+		}
+	}
+	return said
+}
+
+// ownWraps are the rows term wrapped that aren't OpenTofu's: only its plan
+// text wraps, printed whole for the terminal to wrap as OpenTofu's own
+// output is (decision 70.6); every row of terrace's own keeps within the
+// width.
+func ownWraps(term *frametest.Terminal, said []string) []string {
+	var own []string
+	for _, row := range term.Wrapped() {
+		row = strings.TrimSpace(row)
+		if !slices.ContainsFunc(said, func(l string) bool { return strings.Contains(l, row) }) {
+			own = append(own, row)
+		}
+	}
+	return own
 }

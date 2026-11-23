@@ -91,7 +91,7 @@ func TestAViewInThePersonsTerminalStartsItsOwnSignIn(t *testing.T) {
 
 		for _, want := range []string{"waiting for your sign-in", "code expires in 9m 30s", "acme-prod-delete, with your MFA",
 			"https://device.sso.eu-west-1.amazonaws.com/?user_code=CODE-1", "CODE-1", "enter only a code shown here, never one from chat",
-			"r reject   d details   ctrl-c detach"} {
+			"r reject   ctrl-c detach"} {
 			if !fw.out.shows(want) {
 				t.Errorf("the block reads\n%s\nwant %q in it", strings.Join(fw.out.block, "\n"), want)
 			}

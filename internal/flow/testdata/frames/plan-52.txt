@@ -1,53 +1,31 @@
- terrace ─ apply acme-prod/production          k7f2
+ terrace  apply acme-prod/production           k7f2
+ tier production · eu-west-1 · started 14:00
 
- started 14:00 by the agent · tier production
- 40 units · eu-west-1
+ ◆ platform/ecr       planned · 1 to add         5s
+ ◆ ops/sns            planned · 1 to add         4s
+ ◆ platform/endpoints  planned · 2 to add        9s
+ ◆ platform/cluster   planned · 1 to change     12s
+ ◆ data/bucket        planned · 1 to change, 1…  7s
+ ◆ auth/pool          planned · 1 to change      6s
+ ◆ ops/iam            planned · 2 to change      8s
+ ◆ platform/nodes     planned · 2 to change     14s
+ ◆ api/database       planned · 1 to add, 2 t…  18s
+ ◆ api/cache          planned · 1 to change      9s
+ ◆ api/queue          planned · 2 to add         6s
+ ◆ data/stream        planned · 3 to add        10s
+ ◆ web/bucket         planned · 1 to change      5s
+ ◆ auth/lambda        planned · 1 to change      7s
+ ⠋ api/service        planning  data.aws_iam_p…  7s
+ ◆ api/alb            planned · 1 to change, 1…  8s
+ ⠋ data/warehouse     planning  aws_redshift_c…  9s
+ · data/etl           waits for round 2 · need…  9s
+ ⠋ web/cdn            planning  aws_cloudfron…  39s
+ · api/dns            queued
+ · web/service        queued
+ · web/dns            queued
+ · data/alarms        queued
+ · ops/alarms         queued
+ · ops/dashboards     queued
+ – no changes  platform/vpc, platform/kms, platfor…
 
- ● ops/sns            +1                       4.1s
-     + sns_topic.oncall
- ● platform/ecr       +1                       5.3s
-     + ecr_repository.worker
- ● auth/pool          ~1                       6.1s
-     ~ cognito_user_pool.main password_policy
- ● data/bucket        ~1 ←1                    7.2s
-     ~ s3_bucket_policy.raw policy  +1
- ● ops/iam            ~2                       8.8s
-     ~ iam_role.deploy max_session_duration  +1
- ● platform/cluster   ~1                      12.4s
-     ~ eks_cluster.main enabled_cluster_log_types
- ● platform/endpoints +2                       9.7s
-     + vpc_endpoint.ssm  + vpc_endpoint.ssmmessages
- ● web/bucket         ~1                       5.5s
-     ~ s3_bucket_lifecycle_configuration.assets
- ● api/queue          +2                       6.3s
-     + sqs_queue.jobs  + sqs_queue.jobs_dlq
- ● auth/lambda        ~1                       7.9s
-     ~ lambda_function.pre_signup runtime, …
- ● api/cache          ~1                       9.1s
-     ~ elasticache_replication_group.main
- ● data/stream        +3                      10.6s
-     + kinesis_stream.events  +2
- ● platform/nodes     ~2                      14.8s
-     ~ eks_node_group.general scaling_config  +1
- ● api/database       +1 ~2 ±1                18.2s
-     ± db_instance.main engine_version, …  +3
- ● api/alb            ~1 -1                    8.4s
-     - lb_listener_rule.legacy_redirect  +1
- ↻ data/etl           +2                       9.8s
-     waits for round 2
-     planned against mock outputs from data/stream
-
- 31 of 40 planned  ━━━━━──  1m 22s · about 25s left
- 3 planning · 6 queued · 15 no changes
- ⠋ web/cdn          ◇                     quiet 38s
-   ┃ aws_cloudfront_distribution.main: Refreshing …
- ⠋ data/warehouse   ◆                          9.1s
-   ┃ aws_redshift_cluster.main: Refreshing state..…
- ⠋ api/service                                 7.4s
-   ┃ data.aws_iam_policy_document.task_execution: …
- = 15 no changes
-     platform/vpc · platform/kms · +13 more
- ○ 6 queued
-     api/dns · web/service · web/dns · +3 more
-
- ctrl-c detach or cancel   l log   s show
+ ctrl-c detach or cancel

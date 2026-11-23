@@ -303,7 +303,7 @@ This is where the agent's reasoning earns its place. The split:
 - `terrace watch`, with the approve action when the run needs one
 - the chat, where the agent pastes terrace's compact text summary unchanged and adds its own read, labelled as its own
 - the approval prompt, as terrace's one-line summary
-- `terrace show <code>`
+- `terrace show <code> --json`; `terrace show <code>` prints the run as its view settled it, the round's plan in OpenTofu's words in the summary's place (decision 72)
 
 **What it shows, top to bottom** (as drawn in Paper, round one, frame 2):
 1. **Header:** run code, verb, target, tier, when it was planned, when it expires, and the approval it needs.
@@ -312,7 +312,7 @@ This is where the agent's reasoning earns its place. The split:
 4. **Destroyed or replaced:** every resource the apply deletes, in a block of its own.
 5. **Units with changes,** one line each: the counts, then the resources with the attributes that change named. Unchanged units fold into a count, so a plan of 100+ units stays readable.
 6. **The agent's note,** when it attached one.
-7. **The question,** when the run waits for approval: approve, reject or details. Details opens the drill-down and comes back to the question.
+7. **The question,** when the run waits for approval: approve or reject. The round's plan is printed above it whole, with no details key and no drill-down (decisions 70 and 72).
 
 ```
 terrace ─ apply acme-prod/production                       eu-west-1 · k7f2
@@ -336,7 +336,7 @@ data/bucket    ←1         ← aws_s3_bucket.logs
 8 units unchanged
 
 Apply k7f2 to acme-prod/production?
-a approve, then sign in   r reject   d details
+a approve, then sign in   r reject
 ```
 
 **Flag rules,** all set by terrace from the plan JSON:
@@ -355,13 +355,12 @@ a approve, then sign in   r reject   d details
 - **Data-holding resources:** terrace ships a list per provider, AWS first, and `terrace.hcl` can add to it.
 - **Sensitive values** are masked everywhere, including `--json`.
 
-**The detail behind it:**
-- `terrace show <code>` gives the summary.
-- `terrace show <code> <unit>` gives each resource in the unit, with only the attributes that change, old to new.
-- `terrace show <code> <address>` gives one resource in full, before and after.
+**The detail behind it** (decision 72):
+- `terrace show <code>` prints the run as its view settled it: each round's plan in OpenTofu's words with its risks and outcome, the apply's rows, and the close, which gives each unit's result, how long it took, any failure verbatim, and anything left unapplied.
+- `terrace show <code> <unit>` prints the unit's OpenTofu text for each round that planned it; a unit that failed as it planned prints the text OpenTofu wrote before it failed, then the diagnostic.
+- `terrace show <code> <address>` prints that resource's block from its unit's OpenTofu text.
 - `terrace show <code> --log` gives the tools' own output.
-- In the terminal UI these are drill-downs: summary, then unit, then resource, with the log a key away.
-- After an apply, `show` adds each unit's result, how long it took, any failure verbatim, and anything left unapplied.
+- `show` prints and exits: there is no full-screen drill-down. `--json` gives the run, a unit's changes, or one resource in full.
 
 **The agent's read.** terrace's own output stays factual. The agent's judgement goes in chat. It can also attach its read to the run with `terrace note <code> "…"`, so the read shows in `terrace watch` and at approval, labelled as the agent's.
 

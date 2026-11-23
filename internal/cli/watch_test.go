@@ -106,7 +106,7 @@ func TestWatchFollowsTheRunGoingThenTheNext(t *testing.T) {
 	first := w.start(planning, seam.UnitStarted{Unit: planning.Units[0].Path, Phase: seam.PhasePlan, Round: 1})
 	w.clock.set(epoch.Add(time.Minute))
 	w.startAsked(startedOn(config.VerbPlan, "acme-prod/production/api"), epoch.Add(time.Hour))
-	out := &seenOut{text: "terrace ─ plan acme-shared/shared", seen: make(chan struct{})}
+	out := &seenOut{text: "terrace  plan acme-shared/shared", seen: make(chan struct{})}
 	alongside(t, func() {
 		select {
 		case <-out.seen:
@@ -125,12 +125,12 @@ func TestWatchFollowsTheRunGoingThenTheNext(t *testing.T) {
 	code := cli.Execute(t.Context(), root, []string{"watch"}, cli.Shower{Stderr: io.Discard, Zone: zone})
 
 	got := out.String()
-	if code != 4 || !strings.Contains(got, "✓ k7f2 planned") || !strings.Contains(got, "u3k9 waits") || strings.Contains(got, "b6m3") {
+	if code != 4 || !strings.Contains(got, "✓ planned 14:") || !strings.Contains(got, "u3k9 waits") || strings.Contains(got, "b6m3") {
 		t.Errorf("terrace watch = %d,\n%s\nwant 4, k7f2 followed to its close, then u3k9 to its question, never b6m3's offer", code, got)
 	}
 	lines := strings.Split(got, "\n")
 	for i, line := range lines {
-		if strings.HasPrefix(line, " terrace ─ apply acme-staging/staging") && (i == 0 || lines[i-1] != "") {
+		if strings.HasPrefix(line, " terrace  apply acme-staging/staging") && (i == 0 || lines[i-1] != "") {
 			t.Errorf("u3k9's header follows %q, want a blank row between it and k7f2's close:\n%s", lines[max(i-1, 0)], got)
 		}
 	}
@@ -181,7 +181,7 @@ func TestWatchDrawsTheRunItWaitedForBelowItsHeader(t *testing.T) {
 
 	got := out.String()
 	lines := strings.Split(got, "\n")
-	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, " terrace ─ apply") })
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, " terrace  apply") })
 	if code != 4 || i < 1 || lines[i-1] != "" {
 		t.Errorf("terrace watch = %d,\n%s\nwant 4, the run found below watch's header, a blank row between", code, got)
 	}

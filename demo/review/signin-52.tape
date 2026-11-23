@@ -1,5 +1,5 @@
 # The delete sign-in in the flow at 52 × 40: an apply that replaces,
-# through its summary and a to the sign-in, which the demo's stand-in
+# through its plan and a to the sign-in, which the demo's stand-in
 # answers as a wrong user can, approving nothing; Ctrl-C's question there,
 # and the detach, which leaves the run waiting for the sign-in; then watch
 # joining it, starting a sign-in of its own, which the stand-in approves a
@@ -25,7 +25,7 @@ Show
 
 Type 'TERRACE_DEMO_SLOW=3 terrace apply acme-prod/production' Enter
 Sleep 30s
-Screenshot "demo/out/review/signin-52/01-summary-signin.png"
+Screenshot "demo/out/review/signin-52/01-question-signin.png"
 Type 'a'
 Sleep 2s
 Screenshot "demo/out/review/signin-52/02-signing-in.png"

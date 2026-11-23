@@ -1,14 +1,33 @@
- terrace ─ apply acme-prod/production                                                      eu-west-1 · u3k9
+ terrace  apply acme-prod/production                                                                   u3k9
+ eu-west-1 · planned 12:08 · expires 13:08
 
- approved 12:12 · 2 units to apply · 38 unchanged
+ ◆ data/bucket  planned · 1 to change                                                                    1s
+     # aws_s3_bucket_lifecycle_configuration.raw will be updated in-place
+     ~ resource "aws_s3_bucket_lifecycle_configuration" "raw" {
+           id = "raw"
+         ~ rule = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
 
- ✓ data/bucket        ~1        ~ aws_s3_bucket_lifecycle_configuration.raw rule                       9.6s
- ✓ web/service        ~1        ~ aws_ecs_service.web desired_count                                  1m 41s
+ ◆ web/service  planned · 1 to change                                                                    1s
+     # aws_ecs_service.web will be updated in-place
+     ~ resource "aws_ecs_service" "web" {
+           id = "web"
+         ~ desired_count = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
 
- ✓ u3k9 done                                                                                         1m 41s
-   applied      2 units  ~2
-   unchanged    38 units
+ – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, platform/ecr, ops/budgets, ops/sns,
+               auth/secrets, platform/endpoints, platform/cluster, api/secrets, web/certs, web/waf,
+               auth/pool, auth/dns, ops/iam, platform/nodes, api/database, api/cache, api/queue,
+               data/stream, data/database, web/bucket, auth/lambda, api/bucket, api/service, api/alb,
+               data/warehouse, data/etl, web/cdn, data/catalog, data/backups, auth/alarms, api/dns,
+               web/dns, data/alarms, ops/alarms, ops/dashboards
 
- next
-   every unit, its changes and its log
-     terrace show u3k9
+ Nothing is destroyed. Apply 2 changes across 2 units?  approved 12:12
+
+ ✓ data/bucket  applied                                                                                  9s
+ ✓ web/service  applied                                                                              1m 41s
+
+ ✓ applied 12:13 · 2 changes · 1m 41s
+   terrace show u3k9

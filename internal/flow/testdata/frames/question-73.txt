@@ -1,0 +1,281 @@
+ terrace  apply acme-prod/production                                k7f2
+ round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02
+
+ ◆ platform/ecr        planned · 1 to add                             5s
+     # aws_ecr_repository.worker will be created
+     + resource "aws_ecr_repository" "worker" {
+         + id = (known after apply)
+       }
+   Plan: 1 to add, 0 to change, 0 to destroy.
+
+ ◆ ops/sns             planned · 1 to add                             4s
+     # aws_sns_topic.oncall will be created
+     + resource "aws_sns_topic" "oncall" {
+         + id = (known after apply)
+       }
+   Plan: 1 to add, 0 to change, 0 to destroy.
+
+ ◆ platform/endpoints  planned · 2 to add                             9s
+     # aws_vpc_endpoint.ssm will be created
+     + resource "aws_vpc_endpoint" "ssm" {
+         + id = (known after apply)
+       }
+     # aws_vpc_endpoint.ssmmessages will be created
+     + resource "aws_vpc_endpoint" "ssmmessages" {
+         + id = (known after apply)
+       }
+   Plan: 2 to add, 0 to change, 0 to destroy.
+
+ ◆ platform/cluster    planned · 1 to change                         12s
+     # aws_eks_cluster.main will be updated in-place
+     ~ resource "aws_eks_cluster" "main" {
+           id = "main"
+         ~ enabled_cluster_log_types = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ ◆ data/bucket         planned · 1 to change, 1 to import             7s
+     # aws_s3_bucket_policy.raw will be updated in-place
+     ~ resource "aws_s3_bucket_policy" "raw" {
+           id = "raw"
+         ~ policy = (known after apply)
+       }
+     # aws_s3_bucket.logs will be imported
+       resource "aws_s3_bucket" "logs" {
+           id = "logs"
+       }
+   Plan: 1 to import, 0 to add, 1 to change, 0 to destroy.
+
+ ◆ auth/pool           planned · 1 to change                          6s
+     # aws_cognito_user_pool.main will be updated in-place
+     ~ resource "aws_cognito_user_pool" "main" {
+           id = "main"
+         ~ password_policy = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ ◆ ops/iam             planned · 2 to change                          8s
+     # aws_iam_role.deploy will be updated in-place
+     ~ resource "aws_iam_role" "deploy" {
+           id = "deploy"
+         ~ max_session_duration = (known after apply)
+       }
+     # aws_iam_role_policy.deploy will be updated in-place
+     ~ resource "aws_iam_role_policy" "deploy" {
+           id = "deploy"
+         ~ policy = (known after apply)
+       }
+   Plan: 0 to add, 2 to change, 0 to destroy.
+
+ ◆ platform/nodes      planned · 2 to change                         14s
+     # aws_eks_node_group.general will be updated in-place
+     ~ resource "aws_eks_node_group" "general" {
+           id = "general"
+         ~ scaling_config = (known after apply)
+       }
+     # aws_eks_node_group.spot will be updated in-place
+     ~ resource "aws_eks_node_group" "spot" {
+           id = "spot"
+         ~ scaling_config = (known after apply)
+       }
+   Plan: 0 to add, 2 to change, 0 to destroy.
+
+ ◆ api/database        planned · 1 to add, 2 to change,              18s
+                       1 to replace
+     # aws_db_instance.main must be replaced
+   -/+ resource "aws_db_instance" "main" {
+         ~ engine_version = "15.4" -> "16.1" # forces replacement
+         ~ parameter_group_name = "acme-prod-api-pg15" -> "acme-prod-api-
+pg16"
+         ~ arn = "arn:aws:rds:eu-west-1:111122223333:db:acme-prod-api" ->
+ (known after apply)
+         ~ endpoint = "acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws
+.com:5432" -> (known after apply)
+       }
+     # aws_security_group.db will be updated in-place
+     ~ resource "aws_security_group" "db" {
+           id = "db"
+         ~ ingress = (known after apply)
+       }
+     # aws_iam_role_policy.snapshot_export will be updated in-place
+     ~ resource "aws_iam_role_policy" "snapshot_export" {
+           id = "snapshot_export"
+         ~ policy = (known after apply)
+       }
+     # aws_db_parameter_group.pg16 will be created
+     + resource "aws_db_parameter_group" "pg16" {
+         + id = (known after apply)
+       }
+   Plan: 2 to add, 2 to change, 1 to destroy.
+
+ ◆ api/cache           planned · 1 to change                          9s
+     # aws_elasticache_replication_group.main will be updated in-place
+     ~ resource "aws_elasticache_replication_group" "main" {
+           id = "main"
+         ~ engine_version = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ ◆ api/queue           planned · 2 to add                             6s
+     # aws_sqs_queue.jobs will be created
+     + resource "aws_sqs_queue" "jobs" {
+         + id = (known after apply)
+       }
+     # aws_sqs_queue.jobs_dlq will be created
+     + resource "aws_sqs_queue" "jobs_dlq" {
+         + id = (known after apply)
+       }
+   Plan: 2 to add, 0 to change, 0 to destroy.
+
+ ◆ data/stream         planned · 3 to add                            10s
+     # aws_kinesis_stream.events will be created
+     + resource "aws_kinesis_stream" "events" {
+         + id = (known after apply)
+       }
+     # aws_iam_role.firehose will be created
+     + resource "aws_iam_role" "firehose" {
+         + id = (known after apply)
+       }
+     # aws_kinesis_firehose_delivery_stream.events will be created
+     + resource "aws_kinesis_firehose_delivery_stream" "events" {
+         + id = (known after apply)
+       }
+   Plan: 3 to add, 0 to change, 0 to destroy.
+
+ ◆ web/bucket          planned · 1 to change                          5s
+     # aws_s3_bucket_lifecycle_configuration.assets will be updated in-pl
+ace
+     ~ resource "aws_s3_bucket_lifecycle_configuration" "assets" {
+           id = "assets"
+         ~ rule = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ ◆ auth/lambda         planned · 1 to change                          7s
+     # aws_lambda_function.pre_signup will be updated in-place
+     ~ resource "aws_lambda_function" "pre_signup" {
+           id = "pre_signup"
+         ~ runtime = (known after apply)
+         ~ source_code_hash = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ ◆ api/service         planned · 2 to change                          9s
+     # aws_ecs_service.api will be updated in-place
+     ~ resource "aws_ecs_service" "api" {
+           id = "api"
+         ~ desired_count = (known after apply)
+       }
+     # aws_appautoscaling_policy.cpu will be updated in-place
+     ~ resource "aws_appautoscaling_policy" "cpu" {
+           id = "cpu"
+         ~ target_value = (known after apply)
+       }
+   Plan: 0 to add, 2 to change, 0 to destroy.
+
+ ◆ api/alb             planned · 1 to change, 1 to destroy            8s
+     # aws_lb_listener_rule.legacy_redirect will be destroyed
+     - resource "aws_lb_listener_rule" "legacy_redirect" {
+         - id = "legacy_redirect" -> null
+       }
+     # aws_lb_listener.https will be updated in-place
+     ~ resource "aws_lb_listener" "https" {
+           id = "https"
+         ~ ssl_policy = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 1 to destroy.
+
+ ◆ data/warehouse      planned · 1 to change                         12s
+     # aws_redshift_cluster.main will be updated in-place
+     ~ resource "aws_redshift_cluster" "main" {
+           id = "main"
+         ~ number_of_nodes = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ · data/etl            waits for round 2                              9s
+                       needs data/stream applied first
+ ◆ web/cdn             planned · 1 to change                         44s
+     # aws_cloudfront_distribution.main will be updated in-place
+     ~ resource "aws_cloudfront_distribution" "main" {
+           id = "main"
+         ~ default_cache_behavior = (known after apply)
+         ~ price_class = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ ◆ api/dns             planned · 1 to add, 1 to destroy               5s
+     # aws_route53_record.old_api will be destroyed
+     - resource "aws_route53_record" "old_api" {
+         - id = "old_api" -> null
+       }
+     # aws_route53_record.api_v2 will be created
+     + resource "aws_route53_record" "api_v2" {
+         + id = (known after apply)
+       }
+   Plan: 1 to add, 0 to change, 1 to destroy.
+
+ ◆ web/service         planned · 1 to change                          7s
+     # aws_ecs_service.web will be updated in-place
+     ~ resource "aws_ecs_service" "web" {
+           id = "web"
+         ~ task_definition = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ ◆ web/dns             planned · 1 to change                          4s
+     # aws_route53_record.www will be updated in-place
+     ~ resource "aws_route53_record" "www" {
+           id = "www"
+         ~ alias = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ ◆ data/alarms         planned · 4 to add                             3s
+     # aws_cloudwatch_metric_alarm.stream_lag will be created
+     + resource "aws_cloudwatch_metric_alarm" "stream_lag" {
+         + id = (known after apply)
+       }
+     # aws_cloudwatch_metric_alarm.etl_failures will be created
+     + resource "aws_cloudwatch_metric_alarm" "etl_failures" {
+         + id = (known after apply)
+       }
+     # aws_cloudwatch_metric_alarm.warehouse_cpu will be created
+     + resource "aws_cloudwatch_metric_alarm" "warehouse_cpu" {
+         + id = (known after apply)
+       }
+     # aws_cloudwatch_metric_alarm.warehouse_disk will be created
+     + resource "aws_cloudwatch_metric_alarm" "warehouse_disk" {
+         + id = (known after apply)
+       }
+   Plan: 4 to add, 0 to change, 0 to destroy.
+
+ ◆ ops/alarms          planned · 1 to change                          4s
+     # aws_cloudwatch_metric_alarm.api_5xx will be updated in-place
+     ~ resource "aws_cloudwatch_metric_alarm" "api_5xx" {
+           id = "api_5xx"
+         ~ threshold = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
+
+ – no changes  platform/vpc, platform/kms, platform/logs, platform/dns,
+               ops/budgets, auth/secrets, api/secrets, web/certs,
+               web/waf, auth/dns, data/database, api/bucket,
+               data/catalog, data/backups, auth/alarms, ops/dashboards
+
+ ✖ replaces aws_db_instance.main (api/database)
+   engine_version 15.4 → 16.1 forces replacement · it holds data
+ ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
+ ▲ destroys aws_route53_record.old_api (api/dns)
+ ▲ drift: aws_security_group.db changed outside terrace (api/database)
+   this apply puts it back
+ · imports aws_s3_bucket.logs cleanly (data/bucket)
+
+ the agent's note  14:04
+ │ The Postgres 16 upgrade is what this change is for, so replacing
+ │ api/database is expected; a snapshot was taken at 13:58. The drifted
+ │ rule opened port 5432 to 0.0.0.0/0 and should go.
+
+ 3 destroyed. Apply 39 changes across 23 units?
+ a approve, then sign in   r reject
+

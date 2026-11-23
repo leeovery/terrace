@@ -1,6 +1,15 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mplan[0m acme-prod/production                    [0;2meu-west-1 · [0;1mb6m3[0m
+ [0;1;38;2;98;163;251mterrace[0m  [0;1mplan[0m acme-prod/production                                 [0;1mb6m3
+[0m [0;2mtier production · eu-west-1 · started 14:45
 
- started 14:45 by you[0;2m · [0mtier production[0;2m · [0m40 units
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns,
+[0m               [0;2mplatform/ecr, ops/budgets, ops/sns, auth/secrets,
+[0m               [0;2mplatform/endpoints, platform/cluster, api/secrets,
+[0m               [0;2mweb/certs, web/waf, data/bucket, auth/pool, auth/dns,
+[0m               [0;2mops/iam, platform/nodes, api/database, api/cache,
+[0m               [0;2mapi/queue, data/stream, data/database, web/bucket,
+[0m               [0;2mauth/lambda, api/bucket, api/service, api/alb,
+[0m               [0;2mdata/warehouse, data/etl, web/cdn, data/catalog,
+[0m               [0;2mdata/backups, auth/alarms, api/dns, web/service, web/dns,
+[0m               [0;2mdata/alarms, ops/alarms, ops/dashboards
 
- [0;32m✓[0m [0;1mb6m3 planned[0;2m · [0mno changes                                      [0;2m1m 47s[0m
-   [0;2munchanged[0m    [0;2m40 units[0m
+[0m [0;32m✓[0m planned 14:46 · no changes · 1m 47s

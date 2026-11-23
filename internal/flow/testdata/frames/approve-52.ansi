@@ -1,23 +1,45 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mapply[0m acme-prod/production          [0;1mu3k9[0m
- planned 12:08[0;2m · [0mexpires 13:08, in 56m
- tier production[0;2m · eu-west-1[0m
- [0;1;33mneeds your click[0m
+ [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production           [0;1mu3k9
+[0m [0;2meu-west-1 · planned 12:08 · expires 13:08
 
- [0;2m+0[0m [0;2madd[0m   ~2 [0;2mchange[0m   [0;2m±0[0m [0;2mreplace[0m   [0;2m-0[0m [0;2mdestroy[0m
- [0;2m←0[0m [0;2mimport[0m
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/bucket[0m  planned · [0;33m1[0m to change            [0;2m1s
+[0m     [0;1m# aws_s3_bucket_lifecycle_configuration.raw wil
+l be updated in-place
+[0m     [0;33m~[0m resource "aws_s3_bucket_lifecycle_configurati
+on" "raw" {
+           id = "raw"
+         [0;33m~[0m rule = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
- [0;1mdestroyed or replaced[0m  [0;2mnone[0m
+[0m [0;38;2;98;163;251m◆[0m [0;1mweb/service[0m  planned · [0;33m1[0m to change            [0;2m1s
+[0m     [0;1m# aws_ecs_service.web will be updated in-place
+[0m     [0;33m~[0m resource "aws_ecs_service" "web" {
+           id = "web"
+         [0;33m~[0m desired_count = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
- [0;1munits[0m  [0;2m2 change[0m
- data/bucket ~1
-   ~ [0;2ms3_bucket_lifecycle_configuration.raw[0m rule
- web/service ~1
-   ~ [0;2mecs_service.web[0m desired_count
- [0;2m38 units unchanged[0m
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms,
+[0m               [0;2mplatform/logs, platform/dns,
+[0m               [0;2mplatform/ecr, ops/budgets, ops/sns,
+[0m               [0;2mauth/secrets, platform/endpoints,
+[0m               [0;2mplatform/cluster, api/secrets,
+[0m               [0;2mweb/certs, web/waf, auth/pool,
+[0m               [0;2mauth/dns, ops/iam, platform/nodes,
+[0m               [0;2mapi/database, api/cache, api/queue,
+[0m               [0;2mdata/stream, data/database,
+[0m               [0;2mweb/bucket, auth/lambda, api/bucket,
+[0m               [0;2mapi/service, api/alb,
+[0m               [0;2mdata/warehouse, data/etl, web/cdn,
+[0m               [0;2mdata/catalog, data/backups,
+[0m               [0;2mauth/alarms, api/dns, web/dns,
+[0m               [0;2mdata/alarms, ops/alarms,
+[0m               [0;2mops/dashboards
 
- [0;1mApply u3k9 to acme-prod/production?[0m
- [0;2mapproved 12:12[0m
+[0m [0;1mNothing is destroyed. Apply 2 changes
+[0m [0;1macross 2 units?
+[0m [0;2mapproved 12:12
 
- [0;1mnext[0m
-   follow the apply
+[0m [0;1mnext
+[0m   follow the apply
      [0;36mterrace watch u3k9[0m

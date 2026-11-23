@@ -1,0 +1,47 @@
+  # terraform_data.legacy_redirect will be destroyed
+  # (because terraform_data.legacy_redirect is not in configuration)
+  - resource "terraform_data" "legacy_redirect" {
+      - id     = "990613c9-c391-331d-39a0-138ff0cb3bd4" -> null
+      - input  = {
+          - host     = "legacy.acme.example"
+          - priority = 10
+        } -> null
+      - output = {
+          - host     = "legacy.acme.example"
+          - priority = 10
+        } -> null
+    }
+  # terraform_data.listener will be updated in-place
+  ~ resource "terraform_data" "listener" {
+        id     = "b096eadb-d433-203b-833f-624ca4a454da"
+      ~ input  = {
+          ~ ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06" -> "ELBSecurityPolicy-TLS13-1-2-Res-2021-06"
+            # (1 unchanged attribute hidden)
+        }
+      ~ output = {
+          - port       = 443
+          - ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+        } -> (known after apply)
+    }
+  # terraform_data.main must be replaced
+-/+ resource "terraform_data" "main" {
+      ~ id               = "a5ecf135-8967-cf54-cb91-f4b589a6f5e1" -> (known after apply)
+      ~ input            = {
+          ~ engine_version = "15.4" -> "16.1"
+        }
+      ~ output           = {
+          - engine_version = "15.4"
+        } -> (known after apply)
+      ~ triggers_replace = "15.4" -> "16.1"
+    }
+  # terraform_data.parameter_group will be created
+  + resource "terraform_data" "parameter_group" {
+      + id     = (known after apply)
+      + input  = {
+          + family = "postgres16"
+        }
+      + output = (known after apply)
+    }
+Plan: 2 to add, 1 to change, 2 to destroy.
+Changes to Outputs:
+  + parameter_group = (known after apply)

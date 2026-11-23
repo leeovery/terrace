@@ -75,8 +75,8 @@ type signInEnded struct {
 // The keys at the sign-in: while it's under way, and once it came to
 // nothing, when s starts another.
 var (
-	signInKeys      = []key{{"r", "reject"}, {"d", "details"}, {"ctrl-c", "detach"}}
-	signInAgainKeys = []key{{"s", "sign in again"}, {"r", "reject"}, {"d", "details"}, {"ctrl-c", "detach"}}
+	signInKeys      = []key{{"r", "reject"}, {"ctrl-c", "detach"}}
+	signInAgainKeys = []key{{"s", "sign in again"}, {"r", "reject"}, {"ctrl-c", "detach"}}
 )
 
 // signInWaits is what the block says the run waits for.
@@ -164,9 +164,7 @@ func (v *View) SignInToSettle() bool { return v.SigningIn() && v.signIn.asRows <
 func (v *View) SettleSignIn(width int, now time.Time) []ink.Row {
 	v.signIn.asRows = v.signIn.shown
 	s := newSheet(v.form(width))
-	if !v.blankAbove {
-		s.gap(1)
-	}
+	v.space(s)
 	v.signInBlock(s, Tick{Now: now})
 	return v.settled(s)
 }
@@ -299,10 +297,7 @@ func (v *View) deletes() string {
 	if v.summary == nil {
 		return ""
 	}
-	var t seam.Totals
-	for _, u := range v.summary.Units {
-		t = t.Plus(seam.Count(u.Changes))
-	}
+	t := v.summary.Applying().Totals()
 	switch replaces, destroys := t.Of(seam.ChangeKindReplace) > 0, t.Of(seam.ChangeKindDestroy) > 0; {
 	case replaces && destroys:
 		return "replaces and destroys"

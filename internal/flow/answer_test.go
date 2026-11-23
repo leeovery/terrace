@@ -35,7 +35,7 @@ func recorded(at time.Time) func(seam.Question, flow.Answer) (*seam.Entry, error
 var k7f2Round2 = seamtest.At(14, 24, 52)
 
 // 5.4.1: approve on a run whose question waits at a later round opens at
-// that round's summary, under the run's header: the earlier rounds'
+// that round's plan, under the run's title: the earlier rounds'
 // approvals, replayed, end nothing. Its keys answer that round's question,
 // and once it's approved, approve ends on how to follow the apply.
 func TestApproveOpensAtTheRoundWhoseQuestionWaits(t *testing.T) {
@@ -51,10 +51,11 @@ func TestApproveOpensAtTheRoundWhoseQuestionWaits(t *testing.T) {
 		ended := fw.run(ctx)
 		synctest.Wait()
 		settled := fw.out.settledText()
-		if !strings.HasPrefix(strings.TrimSpace(settled), "terrace ─ apply acme-prod/production") || strings.Contains(settled, "started 14:00") {
-			t.Errorf("approve at round 2 settled\n%s\nwant it opened at round 2's summary, under the run's header", settled)
+		if !strings.HasPrefix(strings.TrimSpace(settled), "terrace  apply acme-prod/production") ||
+			!strings.Contains(settled, "round 2 of 2 · eu-west-1 · planned 14:24") || strings.Contains(settled, "round 1 of 2") {
+			t.Errorf("approve at round 2 settled\n%s\nwant it opened at round 2's plan, under the run's title", settled)
 		}
-		if !fw.out.shows("Apply round 2 of k7f2 to acme-prod/production?") {
+		if !fw.out.shows("Nothing is destroyed. Apply 2 changes to data/etl?") {
 			t.Fatalf("the block reads %q, want round 2's question", fw.out.block)
 		}
 		fw.keys <- typed('a', at, time.Second)
@@ -195,7 +196,7 @@ func TestAnAnswerLandedTakesNoOtherKey(t *testing.T) {
 		if len(got.all()) != 1 {
 			t.Errorf("a, q, a landed %v, want the first a alone", got.all())
 		}
-		if !strings.Contains(fw.out.settledText(), "Apply k7f2's plan to acme-prod/production?  approved 14:09") || !fw.out.shows("waiting for your sign-in") {
+		if !strings.Contains(fw.out.settledText(), "3 destroyed. Apply 39 changes across 23 units?  approved 14:09") || !fw.out.shows("waiting for your sign-in") {
 			t.Errorf("the rows settled end\n%s\nthe block %q; want the offer taken, then the wait for the sign-in", fw.out.settledText(), fw.out.block)
 		}
 		fw.keys <- terminal.Key{Kind: terminal.KeyCtrlC, At: at.Add(2 * time.Second)}
@@ -244,9 +245,9 @@ func TestAnOfferHeldByAnotherRunStaysUp(t *testing.T) {
 	})
 }
 
-// 7.2.1, 9.3.1: a note the agent attaches before the summary prints in
-// it, after the units and before the question, in the run's view and in
-// approve's.
+// 7.2.1, 9.3.1: a note the agent attaches before the round's plan prints
+// with it, after its units and before the question, in the run's view and
+// in approve's.
 func TestANoteAttachedBeforeTheSummaryPrintsInIt(t *testing.T) {
 	t.Parallel()
 	run := seamtest.K7F2()
@@ -275,7 +276,7 @@ func TestANoteAttachedBeforeTheSummaryPrintsInIt(t *testing.T) {
 			}
 		}
 		text := out.String()
-		units, note := strings.Index(text, "16 units unchanged"), strings.Index(text, "the agent's note  14:00")
+		units, note := strings.Index(text, "– no changes  platform/vpc"), strings.Index(text, "the agent's note  14:00")
 		if note < 0 || note < units || strings.Count(text, "the agent's note") != 1 {
 			t.Errorf("from round %d, the note attached at 14:00 is at %d, the summary's units end at %d:\n%s\nwant it once, after the units", opt.From, note, units, text)
 		}
@@ -301,7 +302,7 @@ func TestANoteHeldForASummaryThatNeverComesStillPrints(t *testing.T) {
 	}{
 		{"a plan failing before its summary", slices.Concat(seamtest.K7F2().Until(planning), []seam.Entry{
 			note(planning), {Time: planning.Add(time.Second), Event: seam.RunFinished{End: seam.StateFailed, Round: 1, Rounds: 1}},
-		}), "k7f2 failed"},
+		}), "✗ failed 14:01"},
 		{"an apply with no approval", slices.Concat(p2g7[:2], []seam.Entry{note(begun.Add(time.Second))}), ""},
 		{"a round planned with no summary, then applied", slices.Concat(p2g7[:2], []seam.Entry{
 			{Time: begun.Add(time.Minute), Event: seam.RoundFinished{Round: 1, Waiting: waits}},
@@ -374,10 +375,11 @@ func TestAQuestionAnsweredHereTakesNoMoreKeys(t *testing.T) {
 	})
 }
 
-// A round's summary settles as it comes, before the question that follows
-// it is put: its header says what its plan needs.
-func TestASummarySettlesAsItComes(t *testing.T) {
-	run := seamtest.K7F2().Needing(seam.NeedClickAndSignin)
+// A round's plan settles as its summary comes, before the question that
+// follows it is put: its line says when it was planned and expires, and
+// OpenTofu's text of it follows.
+func TestARoundsPlanSettlesAsItsSummaryComes(t *testing.T) {
+	run := seamtest.K7F2()
 	var out bytes.Buffer
 	lines := flow.NewLines(&out, ink.None)
 	view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
@@ -390,7 +392,10 @@ func TestASummarySettlesAsItComes(t *testing.T) {
 		}
 	}
 
-	if text := out.String(); !strings.Contains(text, "needs your click and sign-in") {
-		t.Errorf("settled up to the summary\n%s\nwant the summary, needing the click and sign-in", text)
+	text := out.String()
+	for _, want := range []string{"planned 14:02 · expires 15:02", "Plan: 2 to add, 2 to change, 1 to destroy."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("settled up to the summary\n%s\nwant %q", text, want)
+		}
 	}
 }

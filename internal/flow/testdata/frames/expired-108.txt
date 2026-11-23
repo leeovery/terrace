@@ -1,27 +1,42 @@
- terrace ─ apply acme-shared/shared                                                        eu-west-1 · h3w8
- planned 11:21 · expires 12:21, in 58m · tier shared · needs your click
+ terrace  apply acme-shared/shared                                                                     h3w8
+ eu-west-1 · planned 11:21 · expires 12:21
 
- · moves aws_ssoadmin_permission_set.readonly to read_only                                          iam/sso
- · removes aws_s3_bucket.cloudtrail_2019 from state                                            logs/archive
-     the bucket stays in AWS; OpenTofu stops managing it
+ ◆ ecr/repos     planned · 1 to add, 1 to change                                                         5s
+     # aws_ecr_repository.etl will be created
+     + resource "aws_ecr_repository" "etl" {
+         + id = (known after apply)
+       }
+     # aws_ecr_lifecycle_policy.default will be updated in-place
+     ~ resource "aws_ecr_lifecycle_policy" "default" {
+           id = "default"
+         ~ policy = (known after apply)
+       }
+   Plan: 1 to add, 1 to change, 0 to destroy.
 
- +1 add   ~2 change   ±0 replace   -0 destroy   ←0 import   →1 move   ⊖1 removed
+ ◆ iam/sso       planned · 1 to change, 1 to move                                                        5s
+     # aws_ssoadmin_permission_set.readonly has moved to aws_ssoadmin_permission_set.read_only
+       resource "aws_ssoadmin_permission_set" "read_only" {
+           id = "read_only"
+       }
+     # aws_ssoadmin_permission_set_inline_policy.read_only will be updated in-place
+     ~ resource "aws_ssoadmin_permission_set_inline_policy" "read_only" {
+           id = "read_only"
+         ~ inline_policy = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
 
- destroyed or replaced  none
+ ◆ logs/archive  planned · 1 to forget                                                                   5s
+     # aws_s3_bucket.cloudtrail_2019 will be removed from the OpenTofu state but will not be destroyed
+     . resource "aws_s3_bucket" "cloudtrail_2019" {
+       }
+   Plan: 0 to add, 0 to change, 0 to destroy, 1 to forget.
 
- units  3 change
- ecr/repos     +1 ~1     ~ aws_ecr_lifecycle_policy.default policy  + aws_ecr_repository.etl
- iam/sso       ~1 →1     ~ aws_ssoadmin_permission_set_inline_policy.read_only inline_policy  +1 more
- logs/archive  ⊖1        ⊖ aws_s3_bucket.cloudtrail_2019
- 1 unit unchanged
+ – no changes  dns/zones
  ◌ network/transit  excluded · its exclude block leaves it out
 
- Apply h3w8 to acme-shared/shared?  expired 12:21
+ · moves aws_ssoadmin_permission_set.readonly to read_only (iam/sso)
+ · removes aws_s3_bucket.cloudtrail_2019 from state (logs/archive)
+   the bucket stays in AWS; OpenTofu stops managing it
 
- ◷ h3w8 expired 12:21 · not approved
-   not applied  3 units  +1 ~2 →1 ⊖1
-   unchanged    1 unit
-
- next
-   plan again and ask again
-     terrace apply acme-shared/shared
+ ◷ expired 12:21 · nothing applied · 1h 01m
+   terrace apply acme-shared/shared

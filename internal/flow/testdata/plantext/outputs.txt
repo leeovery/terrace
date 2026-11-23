@@ -1,0 +1,4 @@
+Changes to Outputs:
+  + region          = "eu-west-1"
+You can apply this plan to save these new output values to the OpenTofu
+state, without changing any real infrastructure.

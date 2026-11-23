@@ -87,6 +87,13 @@ var mockOutputs = regexp.MustCompile(`^Config (.+) is a dependency of (.+) that 
 // again, followed by the name of the retry block that matched.
 const retrying = "Encountered retryable error: "
 
+// StartsRetry reports whether e is the line that begins Terragrunt's
+// warning of a retry: one retry is one warning, whose every line is an
+// EventRetry, the attempt it makes on a line of its own.
+func (e Event) StartsRetry() bool {
+	return e.Kind == EventRetry && strings.HasPrefix(e.Text, retrying)
+}
+
 // logReader reads a run's log lines into events.
 type logReader struct {
 	// Root is the repo's root, a physical path, which runs start in and

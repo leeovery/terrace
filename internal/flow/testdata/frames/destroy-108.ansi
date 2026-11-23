@@ -1,53 +1,134 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mdestroy[0m acme-staging/staging/data                                               [0;2meu-west-1 · [0;1mr6d9[0m
- planned 15:06[0;2m · [0mexpires 16:06, in 59m[0;2m · [0mtier staging[0;2m · [0;1;33mneeds your click and sign-in[0m
+ [0;1;38;2;98;163;251mterrace[0m  [0;1mdestroy[0m acme-staging/staging/data                                                            [0;1mr6d9
+[0m [0;2meu-west-1 · planned 15:06 · expires 16:06
 
- [0;31m✖[0m [0;1mdestroys aws_s3_bucket.raw[0m                                                                        [0;2mbucket[0m
-     [0;2mit holds data[0m
- [0;31m✖[0m [0;1mdestroys aws_db_instance.main[0m                                                                   [0;2mdatabase[0m
-     [0;2mit holds data[0m
- [0;31m✖[0m [0;1mdestroys aws_kms_key.db[0m                                                                         [0;2mdatabase[0m
-     [0;2mit holds data[0m
- [0;31m✖[0m [0;1mdestroys aws_secretsmanager_secret.db_password[0m                                                  [0;2mdatabase[0m
-     [0;2mit holds data[0m
- [0;33m▲[0m 24 resources destroyed
+[0m [0;38;2;98;163;251m◆[0m [0;1mbucket[0m    planned · [0;31m7[0m to destroy                                                                      [0;2m1s
+[0m     [0;1m# aws_s3_bucket.raw will be destroyed
+[0m     [0;31m-[0m resource "aws_s3_bucket" "raw" {
+         [0;31m-[0m id = "raw" -> null
+       }
+     [0;1m# aws_s3_bucket_policy.raw will be destroyed
+[0m     [0;31m-[0m resource "aws_s3_bucket_policy" "raw" {
+         [0;31m-[0m id = "raw" -> null
+       }
+     [0;1m# aws_s3_bucket_versioning.raw will be destroyed
+[0m     [0;31m-[0m resource "aws_s3_bucket_versioning" "raw" {
+         [0;31m-[0m id = "raw" -> null
+       }
+     [0;1m# aws_s3_bucket_server_side_encryption_configuration.raw will be destroyed
+[0m     [0;31m-[0m resource "aws_s3_bucket_server_side_encryption_configuration" "raw" {
+         [0;31m-[0m id = "raw" -> null
+       }
+     [0;1m# aws_s3_bucket_public_access_block.raw will be destroyed
+[0m     [0;31m-[0m resource "aws_s3_bucket_public_access_block" "raw" {
+         [0;31m-[0m id = "raw" -> null
+       }
+     [0;1m# aws_s3_bucket_lifecycle_configuration.raw will be destroyed
+[0m     [0;31m-[0m resource "aws_s3_bucket_lifecycle_configuration" "raw" {
+         [0;31m-[0m id = "raw" -> null
+       }
+     [0;1m# aws_s3_bucket_notification.raw will be destroyed
+[0m     [0;31m-[0m resource "aws_s3_bucket_notification" "raw" {
+         [0;31m-[0m id = "raw" -> null
+       }
+   [0;1mPlan: 0 to add, 0 to change, 7 to destroy.
 
- [0;2m+0[0m [0;2madd[0m   [0;2m~0[0m [0;2mchange[0m   [0;2m±0[0m [0;2mreplace[0m   [0;31m-28[0m [0;2mdestroy[0m   [0;2m←0[0m [0;2mimport[0m
+[0m [0;38;2;98;163;251m◆[0m [0;1mdatabase[0m  planned · [0;31m11[0m to destroy                                                                     [0;2m1s
+[0m     [0;1m# aws_db_instance.main will be destroyed
+[0m     [0;31m-[0m resource "aws_db_instance" "main" {
+         [0;31m-[0m id = "main" -> null
+       }
+     [0;1m# aws_kms_key.db will be destroyed
+[0m     [0;31m-[0m resource "aws_kms_key" "db" {
+         [0;31m-[0m id = "db" -> null
+       }
+     [0;1m# aws_secretsmanager_secret.db_password will be destroyed
+[0m     [0;31m-[0m resource "aws_secretsmanager_secret" "db_password" {
+         [0;31m-[0m id = "db_password" -> null
+       }
+     [0;1m# aws_db_subnet_group.main will be destroyed
+[0m     [0;31m-[0m resource "aws_db_subnet_group" "main" {
+         [0;31m-[0m id = "main" -> null
+       }
+     [0;1m# aws_db_parameter_group.pg16 will be destroyed
+[0m     [0;31m-[0m resource "aws_db_parameter_group" "pg16" {
+         [0;31m-[0m id = "pg16" -> null
+       }
+     [0;1m# aws_security_group.db will be destroyed
+[0m     [0;31m-[0m resource "aws_security_group" "db" {
+         [0;31m-[0m id = "db" -> null
+       }
+     [0;1m# aws_vpc_security_group_ingress_rule.db_from_app will be destroyed
+[0m     [0;31m-[0m resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
+         [0;31m-[0m id = "db_from_app" -> null
+       }
+     [0;1m# aws_kms_alias.db will be destroyed
+[0m     [0;31m-[0m resource "aws_kms_alias" "db" {
+         [0;31m-[0m id = "db" -> null
+       }
+     [0;1m# aws_secretsmanager_secret_version.db_password will be destroyed
+[0m     [0;31m-[0m resource "aws_secretsmanager_secret_version" "db_password" {
+         [0;31m-[0m id = "db_password" -> null
+       }
+     [0;1m# aws_iam_role.rds_monitoring will be destroyed
+[0m     [0;31m-[0m resource "aws_iam_role" "rds_monitoring" {
+         [0;31m-[0m id = "rds_monitoring" -> null
+       }
+     [0;1m# aws_iam_role_policy_attachment.rds_monitoring will be destroyed
+[0m     [0;31m-[0m resource "aws_iam_role_policy_attachment" "rds_monitoring" {
+         [0;31m-[0m id = "rds_monitoring" -> null
+       }
+   [0;1mPlan: 0 to add, 0 to change, 11 to destroy.
 
- [0;1mdestroyed or replaced[0m  [0;2m28[0m
- [0;31m-[0m aws_s3_bucket.raw                                        [0;2mbucket[0m
- [0;31m-[0m aws_s3_bucket_policy.raw                                 [0;2mbucket[0m
- [0;31m-[0m aws_s3_bucket_versioning.raw                             [0;2mbucket[0m
- [0;31m-[0m aws_s3_bucket_server_side_encryption_configuration.raw   [0;2mbucket[0m
- [0;31m-[0m aws_s3_bucket_public_access_block.raw                    [0;2mbucket[0m
- [0;31m-[0m aws_s3_bucket_lifecycle_configuration.raw                [0;2mbucket[0m
- [0;31m-[0m aws_s3_bucket_notification.raw                           [0;2mbucket[0m
- [0;31m-[0m aws_db_instance.main                                     [0;2mdatabase[0m
- [0;31m-[0m aws_kms_key.db                                           [0;2mdatabase[0m
- [0;31m-[0m aws_secretsmanager_secret.db_password                    [0;2mdatabase[0m
- [0;31m-[0m aws_db_subnet_group.main                                 [0;2mdatabase[0m
- [0;31m-[0m aws_db_parameter_group.pg16                              [0;2mdatabase[0m
- [0;31m-[0m aws_security_group.db                                    [0;2mdatabase[0m
- [0;31m-[0m aws_vpc_security_group_ingress_rule.db_from_app          [0;2mdatabase[0m
- [0;31m-[0m aws_kms_alias.db                                         [0;2mdatabase[0m
- [0;31m-[0m aws_secretsmanager_secret_version.db_password            [0;2mdatabase[0m
- [0;31m-[0m aws_iam_role.rds_monitoring                              [0;2mdatabase[0m
- [0;31m-[0m aws_iam_role_policy_attachment.rds_monitoring            [0;2mdatabase[0m
- [0;31m-[0m aws_glue_job.events                                      [0;2metl[0m
- [0;31m-[0m aws_glue_trigger.hourly                                  [0;2metl[0m
- [0;31m-[0m aws_iam_role.glue                                        [0;2metl[0m
- [0;31m-[0m aws_iam_role_policy.glue                                 [0;2metl[0m
- [0;31m-[0m aws_s3_object.etl_script                                 [0;2metl[0m
- [0;31m-[0m aws_kinesis_stream.events                                [0;2mstream[0m
- [0;31m-[0m aws_kinesis_firehose_delivery_stream.events              [0;2mstream[0m
- [0;31m-[0m aws_iam_role.firehose                                    [0;2mstream[0m
- [0;31m-[0m aws_iam_role_policy.firehose                             [0;2mstream[0m
- [0;31m-[0m aws_cloudwatch_log_group.firehose                        [0;2mstream[0m
+[0m [0;38;2;98;163;251m◆[0m [0;1mstream[0m    planned · [0;31m5[0m to destroy                                                                      [0;2m1s
+[0m     [0;1m# aws_kinesis_stream.events will be destroyed
+[0m     [0;31m-[0m resource "aws_kinesis_stream" "events" {
+         [0;31m-[0m id = "events" -> null
+       }
+     [0;1m# aws_kinesis_firehose_delivery_stream.events will be destroyed
+[0m     [0;31m-[0m resource "aws_kinesis_firehose_delivery_stream" "events" {
+         [0;31m-[0m id = "events" -> null
+       }
+     [0;1m# aws_iam_role.firehose will be destroyed
+[0m     [0;31m-[0m resource "aws_iam_role" "firehose" {
+         [0;31m-[0m id = "firehose" -> null
+       }
+     [0;1m# aws_iam_role_policy.firehose will be destroyed
+[0m     [0;31m-[0m resource "aws_iam_role_policy" "firehose" {
+         [0;31m-[0m id = "firehose" -> null
+       }
+     [0;1m# aws_cloudwatch_log_group.firehose will be destroyed
+[0m     [0;31m-[0m resource "aws_cloudwatch_log_group" "firehose" {
+         [0;31m-[0m id = "firehose" -> null
+       }
+   [0;1mPlan: 0 to add, 0 to change, 5 to destroy.
 
- [0;1munits[0m  [0;2m4 change[0m
- bucket    [0;31m-7[0m        [0;31m-[0m [0;2maws_s3_bucket.raw[0m  [0;31m-[0m [0;2maws_s3_bucket_policy.raw[0m  [0;2m+5 more[0m
- database  [0;31m-11[0m       [0;31m-[0m [0;2maws_db_instance.main[0m  [0;31m-[0m [0;2maws_kms_key.db[0m  [0;2m+9 more[0m
- etl       [0;31m-5[0m        [0;31m-[0m [0;2maws_glue_job.events[0m  [0;31m-[0m [0;2maws_glue_trigger.hourly[0m  [0;31m-[0m [0;2maws_iam_role.glue[0m  [0;2m+2 more[0m
- stream    [0;31m-5[0m        [0;31m-[0m [0;2maws_kinesis_stream.events[0m  [0;31m-[0m [0;2maws_kinesis_firehose_delivery_stream.events[0m  [0;2m+3 more[0m
+[0m [0;38;2;98;163;251m◆[0m [0;1metl[0m       planned · [0;31m5[0m to destroy                                                                      [0;2m1s
+[0m     [0;1m# aws_glue_job.events will be destroyed
+[0m     [0;31m-[0m resource "aws_glue_job" "events" {
+         [0;31m-[0m id = "events" -> null
+       }
+     [0;1m# aws_glue_trigger.hourly will be destroyed
+[0m     [0;31m-[0m resource "aws_glue_trigger" "hourly" {
+         [0;31m-[0m id = "hourly" -> null
+       }
+     [0;1m# aws_iam_role.glue will be destroyed
+[0m     [0;31m-[0m resource "aws_iam_role" "glue" {
+         [0;31m-[0m id = "glue" -> null
+       }
+     [0;1m# aws_iam_role_policy.glue will be destroyed
+[0m     [0;31m-[0m resource "aws_iam_role_policy" "glue" {
+         [0;31m-[0m id = "glue" -> null
+       }
+     [0;1m# aws_s3_object.etl_script will be destroyed
+[0m     [0;31m-[0m resource "aws_s3_object" "etl_script" {
+         [0;31m-[0m id = "etl_script" -> null
+       }
+   [0;1mPlan: 0 to add, 0 to change, 5 to destroy.
 
- [0;1mDestroy acme-staging/staging/data with r6d9?[0m
- [0;1;38;2;98;163;251ma[0m [0;2mapprove, then sign in[0m   [0;1;38;2;98;163;251mr[0m [0;2mreject[0m   [0;1;38;2;98;163;251md[0m [0;2mdetails[0m
+[0m [0;31m✖[0m [0;31mdestroys aws_s3_bucket.raw (bucket) · it holds data
+[0m [0;31m✖[0m [0;31mdestroys aws_db_instance.main (database) · it holds data
+[0m [0;31m✖[0m [0;31mdestroys aws_kms_key.db (database) · it holds data
+[0m [0;31m✖[0m [0;31mdestroys aws_secretsmanager_secret.db_password (database) · it holds data
+[0m [0;33m▲[0m [0;33m24 resources destroyed
+
+[0m [0;1;33mDestroy 28 resources across 4 units?[0m   [0;1;38;2;98;163;251ma[0m [0;2mapprove, then sign in[0m   [0;1;38;2;98;163;251mr[0m [0;2mreject[0m

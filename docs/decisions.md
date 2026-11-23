@@ -1455,3 +1455,171 @@ They also found that a run needing the delete sign-in, where none was set up, co
 - **A credentials file,** or a `credential_process`. Both are on disk.
 - **A local container-credentials endpoint.** It's more machinery for the same reach.
 - **Reusing round 1's keys** while they last, with a margin. Lee chose a new sign-in each time.
+
+---
+
+## 70. The run screen shows the plan in OpenTofu's own words
+
+**Date:** 2026-11-23 · **Status:** agreed. Lee judged it on a replay of real runs: "much better", then "those seem better". It reopens decision 22's content for the run's own view, and the run's frames from rounds three and four (decisions 28 and 39).
+
+**Context.** Lee ran terrace for real on a real estate: two applies of a tag on a disposable bucket. He found the run screen hard to follow:
+- the title came again with each step;
+- the one change was counted and listed three times, never with its values;
+- zero counts and "none" headings filled the rest;
+- nothing moved for the seconds before OpenTofu's first line;
+- while it planned, the live line showed OpenTofu's own `tofu apply "<planfile>"` hint.
+
+Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes/runview`) drew the same runs, and a big demo run, a new way.
+
+**Decision.**
+1. **While units plan or apply, the live block is small.**
+   - The title appears once: `terrace  <verb> <target>`, with the code at the right.
+   - A line in words follows: the tier and when it started; then planned and expires; then approved. A run of several rounds adds `round N of M`.
+   - Each unit gets one status row: its mark, its name, its status in words, OpenTofu's latest meaningful line, and a clock.
+     - The statuses are: `starting OpenTofu`, `queued`, `planning`, `planned · 1 to add, 2 to change`, `applying`, `applied`, `failed`, and `waits for round 2 · needs <unit> applied first`.
+   - It redraws only when it changes. Each line is written over the last, then cleared to its end, and the whole block is one synchronized update.
+2. **At a question, the round's plan is printed once, into the scrollback:**
+   - the title and its line;
+   - each changing unit's row, with OpenTofu's own plan text for it, whole;
+   - the units with no changes, on one line;
+   - the risks, only when there are any, by decision 22's flags and decision 35's folding.
+
+   Then comes the question, live at the bottom: one plain sentence with its keys, such as `Nothing is destroyed. Apply 1 change to s3?   a approve   r reject`.
+3. **After the answer, the apply's rows are a new small live block.** It ends on one close line and its next step. A rejection, an expiry or a detach puts its outcome in place of the question's line.
+4. **Nothing that says nothing.** There are no zero counts and no "none" headings. OpenTofu's `tofu apply "<planfile>"` hint and its saved-plan notes are never shown.
+5. **No `d details`, no pager, and no folding in the run's view.** A plan too big for the screen is read by scrolling back, as with OpenTofu itself.
+6. **The plan text is OpenTofu's,** read from the run's own log as OpenTofu wrote it. It keeps each resource's block, the `Plan:` line and the outputs' changes, and drops the refresh lines and the hints.
+7. **Unchanged:**
+   - the gate's rules (decisions 38 and 66);
+   - the delete sign-in (decision 69);
+   - the compact and one-line summaries the agent reads (decision 22);
+   - the flags' rules (decisions 22 and 35);
+   - masking (decision 54).
+8. **The look is signed off on the replay, not in Paper.** The build's frames come from the build, and Lee checks them as tapes by eye.
+
+**Why.**
+- What is approved is the change itself, and OpenTofu already says it in words people know.
+- terrace adds what OpenTofu can't: one run across many units, each unit's status, the risks, and the gate. This is Lee's rule that terrace never redoes the tools' work.
+- The status in words covers the silent seconds while OpenTofu starts.
+
+**Considered.**
+- **Keeping terrace's own summary and fixing it:** the title once, values shown, no zero counts.
+- **Folding a big plan to a line per unit, with the text behind `d` in a pager.** This was the replay's first version. Lee found the pager hard to leave, and doubted `d` was worth having.
+
+---
+
+## 71. Claude makes terrace's product calls, and logs where each comes from
+
+**Date:** 2026-11-23 · **Status:** agreed (Lee). It replaces the working rule that sent every product question back to Lee.
+
+**Context.** Through M2, Claude put choices to Lee: which direction, what a command does in a terminal, which words. Lee said these questions give him too little context to answer well, and slow the build. terrace is meant to be Claude's creation, built from the early design conversations.
+
+**Decision.**
+1. **Claude makes the product calls:** what terrace shows, its words, how each view behaves, and what each command does.
+2. **Each call is logged here,** marked as Claude's, with its source and its why. The source is the earlier decision, Lee's words, or the finding that led to it. If Lee is surprised later, the reasoning can be found and discussed.
+3. **Whenever Lee is handed something to try,** a tape, a replay or a run, the calls made since the last one are listed with it.
+4. **Lee is still asked for what only he can do,** such as a run in his own terminal, and for anything that touches a real estate.
+
+**Why.** Lee judges best by trying the thing. Claude holds the context for each call; Lee often doesn't.
+
+---
+
+## 72. `show` prints the run as its screen settled; no full-screen drill-down
+
+**Date:** 2026-11-23 · **Status:** Claude's call (decision 71). It reopens decision 23's full-screen drill-down for `show`, and spec 7.6.5.
+
+**Source.**
+- Decision 70: the run screen prints each round's plan in OpenTofu's words, with no `d details`.
+- Lee, 2026-11-23, on the replay's `d`: "I don't know if there's value in the D for details anymore. Plus, it opened up a full-screen page that was difficult to get out of."
+- Decision 22's detail commands: `show <code>`, `<unit>`, `<address>` and `--log`.
+
+**Decision.**
+1. **`terrace show <code>` prints the run as its screen settled it,** in a terminal and as plain output alike. That is the title and its line, each round's plan in OpenTofu's words with its risks and its outcome, the apply's rows, and the close. A run still going prints what has settled so far, then `terrace watch <code>` as next.
+2. **`show <code> <unit>`** prints that unit's OpenTofu text, for each round that planned it.
+3. **`show <code> <address>`** prints that resource's block from its unit's OpenTofu text: from its own `# <address> …` heading to the next heading at the same depth.
+   - Where no heading names it, the unit's whole text is printed, under a line that says so.
+   - 7.6.7's rule for an address held by more than one unit stands.
+4. **`show <code> --log`** stays as it is: the tools' own output.
+5. **There is no full-screen view for `show`.** The drill-down built for it (M4 slice 5a, never merged) is dropped.
+
+**Why.**
+- One way of reading a run, the way Lee judged better than raw Terragrunt.
+- Nothing to learn and nothing to escape.
+- The scrollback and the pager Lee already uses do the scrolling.
+
+**Considered.**
+- **Keeping the full-screen drill-down for `show` alone.** It re-renders changes in terrace's own layout, which is what decision 70 moved away from, and it needs keys to leave.
+
+---
+
+## 73. The plan's text is bounded by OpenTofu's own markers, and each round counts what it applies
+
+**Date:** 2026-11-23 · **Status:** Claude's call (decision 71). It amends decision 70.6.
+
+**Source.** Two reviews of the run screen's rebuild.
+- The filter matched resource headings. So a key with a space, a deposed object, or a heredoc line starting with `/` lost OpenTofu's text.
+- The question counted units waiting for the next round, so it asked to apply 41 changes and then applied 39.
+
+**Decision.**
+1. **A unit's plan text is bounded by OpenTofu's section markers,** never by matching resources.
+   - It runs to OpenTofu's closing rule from whichever comes first:
+     - `Note: Objects have changed outside of OpenTofu`;
+     - the line after `OpenTofu will perform the following actions:`;
+     - `Changes to Outputs:`.
+   - Everything inside is kept as written, except that runs of blank lines close up to one.
+   - The drift section is kept, its explanation included. The drift flag alone misses drift under `ignore_changes` that another resource reads.
+2. **A unit with changes whose text can't be read** says so under its row, with `terrace show <code> --log`. It is never printed bare.
+3. **Each round's summary carries the units the engine applies in it.**
+   - The question, the apply block and the round's close count those units alone.
+   - The agent's compact summary still counts every unit that changes in the run.
+
+**Why.**
+- OpenTofu's markers are few and fixed. Resource headings are a grammar without end.
+- A question has to ask for exactly what the click does.
+
+**Accepted.** The record carries no blank lines from OpenTofu's output, so resource blocks print with no blank line between them.
+
+---
+
+## 74. What the run screen and `show` do at the edges
+
+**Date:** 2026-11-23 · **Status:** Claude's calls (decision 71). They settle the edge cases that reviews of decisions 70, 72 and 73 found.
+
+**Source.** Three rounds of review on the run screen and `show`. Each item names the finding it answers.
+
+**Decision.**
+1. **A Terragrunt retry starts the unit over.**
+   - The engine writes `UnitStarted` again, once per retry, for a unit that has started and not settled. The unit's text and clock begin again, so the plan shows only the last attempt.
+   - The record's format is unchanged.
+   - For a record written by an older build, the plan's text also starts over at a resource progress line seen after a section began.
+
+   *Source:* a retried plan printed the earlier attempt's text above the real one.
+2. **What each round applies.**
+   - A summary with no `applies` reads as every unit it changes, when its round asks anything. That is a record from before decision 73.
+   - A round whose `needs` is none asks nothing, so it reads as applying nothing.
+
+   *Source:* an old record asked to apply "the output changes across 0 units" while its click would apply 39.
+3. **A round's risks name only the changes it applies.**
+   - A unit that waits for a later round, or was planned against mocks, has its destroys, replaces, drift, forgets and imports raised with its own round.
+   - Its next-round, mocked and error flags stay.
+   - The question's "N destroyed" and the sign-in's wording count the same set.
+
+   *Source:* a destroy listed just above "Nothing is destroyed."
+4. **Changes are counted per resource,** in the question, the round's line and the close. A resource moved and changed is one change, as OpenTofu's `Plan:` line has it. The record's totals stay by kind, for the lists and the agent's texts.
+5. **What settles into the scrollback is never cut.**
+   - It is laid out fact by fact. A count such as `2 to change` and each ` · ` fact stay whole wherever they fit a line, and a word wider than a line breaks rather than cuts.
+   - The run's title is the one settled line that is cut, from its target's start.
+6. **A unit with changes whose text has no `Plan:` line** prints `OpenTofu's plan text couldn't be read · terrace show <code> --log` in place of the partial text. Its address does the same in `show`.
+7. **A unit that fails while planning.**
+   - The run's view prints its diagnostic, as before.
+   - `show <code> <unit>` also prints the partial plan OpenTofu wrote before the problem, under the failed row and above the diagnostic.
+8. **A resource's block in `show`.**
+   - It runs from its own heading to the next resource heading, or to a line OpenTofu writes at the section's margin.
+   - A move's block is matched by the address it moves to.
+   - The block is printed from the round in which the address was found.
+9. **Home's `s` key** leaves home and prints `show` for the run under the cursor (decision 72).
+10. **An apply of output changes alone** closes, and its round's line reads, `output changes`, never `no changes`.
+
+**Why.**
+- Each case keeps the screen's promise: the question asks for exactly what the click does, in OpenTofu's own words, with nothing lost or cut.
+- Where the text can't be trusted whole, the screen says so rather than show a part as if it were all.

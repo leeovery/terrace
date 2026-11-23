@@ -2,6 +2,7 @@ package flow
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,22 +29,14 @@ func Duration(d time.Duration) string {
 	return fmt.Sprintf("%dh %02dm", d/time.Hour, d%time.Hour/time.Minute)
 }
 
-// estimate reads the engine's estimate of what's left, as coarse as an
-// estimate is: whole seconds under a minute, else whole minutes.
-func estimate(d time.Duration) string {
-	if d < time.Minute {
-		return fmt.Sprintf("about %ds left", d.Round(time.Second)/time.Second)
+// elapsed reads how long a unit or a run has taken, as its row and its
+// close give it (decision 70): whole seconds under a minute, the clock
+// standing still between them, then as Duration.
+func elapsed(d time.Duration) string {
+	if d = max(d, 0); d < time.Minute {
+		return fmt.Sprintf("%ds", d/time.Second)
 	}
-	return fmt.Sprintf("about %dm left", d.Round(time.Minute)/time.Minute)
-}
-
-// quietFor reads how long a running unit has written nothing: whole
-// seconds under a minute, then as Duration.
-func quietFor(d time.Duration) string {
-	if d < time.Minute {
-		return fmt.Sprintf("quiet %ds", d/time.Second)
-	}
-	return "quiet " + Duration(d)
+	return Duration(d)
 }
 
 // Countdown reads how long is left until a time, as the views count down
@@ -136,7 +129,7 @@ func Plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-func units(n int) string { return Plural(n, "unit", "units") }
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // mark is a change's mark, and the pen it's drawn in.
 func mark(k seam.ChangeKind) ink.Span {

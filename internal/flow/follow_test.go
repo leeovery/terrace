@@ -104,7 +104,7 @@ type following struct {
 }
 
 func newFollowing(now time.Time) *following {
-	fw := &following{out: &recorder{}, events: make(chan flow.Event, 512), keys: make(chan terminal.Key)}
+	fw := &following{out: &recorder{}, events: make(chan flow.Event, 4096), keys: make(chan terminal.Key)}
 	fw.resize(108, 40)
 	fw.f = &flow.Follower{
 		View:     flow.NewView(flow.Options{Zone: seamtest.Zone}),
@@ -160,14 +160,14 @@ func TestAFollowerReplaysThenDrawsTheBlock(t *testing.T) {
 		}
 		ended := fw.run(ctx)
 		synctest.Wait()
-		if fw.out.drawnBlocks() != 0 || !strings.Contains(fw.out.settledText(), "✓ api/queue") {
+		if fw.out.drawnBlocks() != 0 || !strings.Contains(fw.out.settledText(), "✓ signed in 14:11") {
 			t.Fatalf("replaying, %d blocks drawn and rows settled\n%s\nwant every row so far and no block", fw.out.drawnBlocks(), fw.out.settledText())
 		}
 
 		fw.events <- flow.Event{CaughtUp: true}
 		synctest.Wait()
-		if !fw.out.shows("ctrl-c detach or cancel") {
-			t.Errorf("caught up, the block reads %q, want it with its keys", fw.out.block)
+		if !fw.out.shows("✓ api/queue") || !fw.out.shows("ctrl-c detach or cancel") {
+			t.Errorf("caught up, the block reads %q, want the apply's rows with its keys", fw.out.block)
 		}
 		drawn := fw.out.drawnBlocks()
 		time.Sleep(flow.SpinnerFrame)
@@ -239,7 +239,7 @@ func TestAFollowerEndsAtTheCloseOrTheQuestion(t *testing.T) {
 		want    flow.Ending
 		says    []string
 	}{
-		{"the close", seamtest.K7F2().Entries, flow.EndClosed, []string{"✓ k7f2 done · 2 rounds"}},
+		{"the close", seamtest.K7F2().Entries, flow.EndClosed, []string{"✓ applied 14:26 · 41 changes · 15m 02s"}},
 		{"the question", seamtest.K7F2().Until(seamtest.At(14, 3, 0)), flow.EndWaits,
 			[]string{"k7f2 waits for your click and sign-in · expires 15:02", "to see it in full, and approve it there"}},
 		{"the sign-in", seamtest.K7F2().Until(seamtest.At(14, 10, 30)), flow.EndWaits,
@@ -394,6 +394,53 @@ func TestWithNoBlockCtrlCAsksItsQuestionOnceBelowTheRows(t *testing.T) {
 				}
 				if fw.out.drawnBlocks() != 0 {
 					t.Errorf("%d blocks drawn, want none", fw.out.drawnBlocks())
+				}
+			})
+		})
+	}
+}
+
+// Where no live block can show the run's title, it settles once, as the
+// run starts: an apply with no approval, on a terminal too short, too
+// narrow or in its background, or with rows alone, says what it is long
+// before its close (design/terminal-ui.md, "Width").
+func TestWithNoBlockTheTitleSettlesAsTheRunStarts(t *testing.T) {
+	tests := []struct {
+		name      string
+		rowsAlone bool
+		screen    flow.Screen
+	}{
+		{"too short", false, flow.Screen{Width: 108, Height: 8}},
+		{"too narrow", false, flow.Screen{Width: 40, Height: 40}},
+		{"in the background", false, flow.Screen{Width: 108, Height: 40, Background: true}},
+		{"rows alone", true, flow.Screen{Width: 108, Height: 40}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fw := newFollowing(seamtest.P2G7Applying)
+				fw.out.rowsAlone = tt.rowsAlone
+				fw.size.Store(&tt.screen)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ended := fw.run(ctx)
+				fw.events <- flow.Event{CaughtUp: true}
+				run := seamtest.P2G7().Until(seamtest.P2G7Applying)
+				fw.events <- flow.Event{Entry: run[0]}
+				synctest.Wait()
+				if got := fw.out.settledText(); !strings.Contains(got, "terrace  apply acme-staging/staging/api") || !strings.Contains(got, "tier staging") {
+					t.Errorf("as the run starts, the rows settled read\n%s\nwant its title and the line under it", got)
+				}
+				for _, e := range run[1:] {
+					fw.events <- flow.Event{Entry: e}
+				}
+				synctest.Wait()
+				if n := strings.Count(fw.out.settledText(), "terrace  apply"); n != 1 {
+					t.Errorf("the title settled %d times, want once:\n%s", n, fw.out.settledText())
+				}
+				cancel()
+				if _, err := ended(); err != nil {
+					t.Fatal(err)
 				}
 			})
 		})

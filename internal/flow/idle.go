@@ -55,7 +55,7 @@ var idleKeys = []key{{"ctrl-c", "stop"}}
 
 // Header is watch's header, which settles once.
 func (i Idle) Header(width int) []ink.Row {
-	s := newSheet(formAt(width, 0))
+	s := newSheet(formAt(width))
 	if i.Below {
 		s.gap(1)
 	}
@@ -66,7 +66,7 @@ func (i Idle) Header(width int) []ink.Row {
 // Block is what's live while watch waits, at t: the spinner and what it
 // waits for, the time it's waited, the last run, and its key.
 func (i Idle) Block(screen Screen, t Tick) []ink.Row {
-	s := newSheet(formAt(screen.Width, 0))
+	s := newSheet(formAt(screen.Width))
 	s.gap(1)
 	row := s.line()
 	sp := spin(t.Frame)

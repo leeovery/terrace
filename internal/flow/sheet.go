@@ -15,49 +15,25 @@ const (
 	// LeastWidth is the narrowest: narrower terminals draw it at this width,
 	// with no live region.
 	LeastWidth = 52
-	// shortWidth is where, below it, the provider's prefix goes from change
-	// items and the header's line takes two.
-	shortWidth = 90
-	// narrowWidth is where, below it, a unit's detail moves under its name.
+	// narrowWidth is where, below it, a page's detail moves under its name.
 	narrowWidth = 70
-	// counts is the width of a unit row's counts column.
-	counts = 10
 )
 
 // form is the shape a view takes at a terminal's width: the width it draws
-// at, whether it's short of room or narrow, and the columns of a unit's
-// row, set by the run's longest name.
+// at, and whether it's narrow.
 type form struct {
 	width  int
-	short  bool
 	narrow bool
-	// xc and xi are where a unit row's counts and its changes start.
-	xc, xi int
 }
 
-// What a unit's row keeps room for beside its name: its time, "1h 05m"
-// and the two spaces before it, and where its changes share the row, a
-// few cells of them. The name column is never narrower than leastNames,
-// so a short name never reaches a running unit's mark.
-const (
-	timeRoom   = 8
-	itemRoom   = 20
-	leastNames = 16
-)
+// leastNames is the narrowest a unit row's names' column is, so a short
+// name is never cut.
+const leastNames = 16
 
-// formAt is the form at a terminal w columns wide, for a run whose longest
-// unit name is names cells. The name column is as wide as the longest
-// name, but for the room the row keeps, where a name past it is cut, and
-// never narrower than leastNames.
-func formAt(w, names int) form {
+// formAt is the form at a terminal w columns wide.
+func formAt(w int) form {
 	l := min(max(w, LeastWidth), MostWidth)
-	narrow := l < narrowWidth
-	most := l - 1 - 3 - 1 - counts - timeRoom
-	if !narrow {
-		most -= itemRoom
-	}
-	xc := 3 + max(min(names, most), leastNames) + 1
-	return form{width: l, short: l < shortWidth, narrow: narrow, xc: xc, xi: xc + counts}
+	return form{width: l, narrow: l < narrowWidth}
 }
 
 // end is the column what's set on the right ends before: every line leaves
@@ -110,90 +86,185 @@ type group = []ink.Span
 // sep parts the groups of a line, and the items of one.
 var sep = ink.S(" · ", ink.Faint)
 
-func joined(groups []group) []ink.Span {
-	var out []ink.Span
-	for i, g := range groups {
-		if i > 0 {
-			out = append(out, sep)
-		}
-		out = append(out, g...)
-	}
-	return out
-}
-
 // groups lays out groups parted by sep from column x on the sheet's row,
-// a group that won't fit before end starting the next line at indent,
-// the first line ending before firstEnd. A group of one span too wide for
-// any line breaks at its spaces. The sheet moves to the row after.
+// as lines settled into the scrollback are, every character kept: a group
+// that won't fit the line's rest starts the next line at indent, and one
+// wider than any line breaks as wrapSpans breaks a fact. The sheet moves
+// to the row after.
 func (s *sheet) groups(x int, gs []group, opts ...GroupsOption) {
-	o := groupsOptions{indent: x, end: s.f.end(), firstEnd: s.f.end(), sep: sep}
+	o := groupsOptions{indent: x, end: s.f.end(), sep: sep}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	type item struct {
-		parts  []ink.Span
-		before ink.Span
+	facts := make([]fact, len(gs))
+	for i, g := range gs {
+		facts[i] = fact{before: o.sep, spans: g}
 	}
-	var items []item
-	for _, g := range gs {
-		if ink.SpansWidth(g) > o.end-o.indent && len(g) == 1 && strings.Contains(g[0].Text, " ") {
-			words := strings.Split(g[0].Text, " ")
-			items = append(items, item{[]ink.Span{ink.S(words[0], g[0].Pen)}, o.sep})
-			for _, w := range words[1:] {
-				items = append(items, item{[]ink.Span{ink.S(w, g[0].Pen)}, ink.S(" ", ink.Plain)})
+	s.lay(x, o.indent, o.end, o.end, facts)
+}
+
+// wrapSpans lays spans out from column x on the sheet's row, every
+// character kept, as lines settled into the scrollback are, fact by fact:
+// what " · " parts, or ", " ends. A fact that won't fit the line's rest
+// starts the next line at indent, the " · " before it left off; one wider
+// than any line breaks at its spaces, and a word wider than a line breaks
+// as a value does. The first line ends before first, leaving room for
+// what's set at its right; the rest before the sheet's end. The sheet
+// moves to the row after.
+func (s *sheet) wrapSpans(x, indent, first int, spans []ink.Span) {
+	s.lay(x, indent, first, s.f.end(), factsOf(spans))
+}
+
+// fact is words a line keeps together where they fit, and what parts it
+// from the fact before it on the same line.
+type fact struct {
+	before ink.Span
+	spans  []ink.Span
+}
+
+// factsOf parts spans into facts, at each " · ", which goes before the
+// fact after it, and after each ", ", whose comma ends the fact before it.
+func factsOf(spans []ink.Span) []fact {
+	facts := []fact{{}}
+	for _, sp := range spans {
+		for text := sp.Text; text != ""; {
+			part, before, rest := nextFact(text)
+			if part != "" {
+				last := &facts[len(facts)-1]
+				last.spans = append(last.spans, ink.S(part, sp.Pen))
 			}
-			continue
+			if before != "" {
+				facts = append(facts, fact{before: ink.S(before, sp.Pen)})
+			}
+			text = rest
 		}
-		items = append(items, item{g, o.sep})
 	}
-	var line []ink.Span
-	at, first := x, true
-	limit := func() int {
-		if first {
-			return o.firstEnd
-		}
-		return o.end
+	return facts
+}
+
+// nextFact is text up to its first parting, what goes before the fact
+// after it, and the text after it: all of text, and nothing, where it has
+// no parting. A " · " that starts right after a comma parts there, the
+// comma kept with the fact before it.
+func nextFact(text string) (part, before, rest string) {
+	dot, comma := strings.Index(text, " · "), strings.Index(text, ", ")
+	switch {
+	case dot >= 0 && (comma < 0 || dot <= comma+1):
+		return text[:dot], " · ", text[dot+len(" · "):]
+	case comma >= 0:
+		return text[:comma+1], " ", text[comma+len(", "):]
 	}
-	for _, it := range items {
-		more := append([]ink.Span{}, line...)
-		if len(line) > 0 {
-			more = append(more, it.before)
+	return text, "", ""
+}
+
+// lay lays facts out from column x on the sheet's row, the first line
+// ending before first, the rest starting at indent and ending before end;
+// the sheet moves to the row after.
+func (s *sheet) lay(x, indent, first, end int, facts []fact) {
+	l := &layout{s: s, row: s.line(), at: x, end: first, indent: indent, restEnd: end}
+	for _, f := range facts {
+		if ink.SpansWidth(f.spans) > 0 {
+			l.fact(f)
 		}
-		more = append(more, it.parts...)
-		if len(line) > 0 && at+ink.SpansWidth(more) > limit() {
-			s.line().Run(at, ink.CutSpans(line, limit()-at)...)
-			s.next()
-			at, line, first = o.indent, append([]ink.Span{}, it.parts...), false
-			continue
-		}
-		line = more
 	}
-	if len(line) > 0 {
-		s.line().Run(at, ink.CutSpans(line, limit()-at)...)
-		s.next()
+	s.next()
+}
+
+// layout is facts being laid out on a sheet: the row they're on, the
+// column they've come to and the one it ends before, and whether anything
+// is on it; where lines after it start, and end before.
+type layout struct {
+	s       *sheet
+	row     *ink.Row
+	at, end int
+	begun   bool
+	indent  int
+	restEnd int
+}
+
+func (l *layout) newLine() {
+	l.s.next()
+	l.row, l.at, l.end, l.begun = l.s.line(), l.indent, l.restEnd, false
+}
+
+// fact lays f out whole where it fits the line's rest, else on the next
+// line where it fits that, else word by word.
+func (l *layout) fact(f fact) {
+	w := ink.SpansWidth(f.spans)
+	fits := func() bool { return l.at+l.gap(f.before)+w <= l.end }
+	if !fits() && l.begun && w <= l.restEnd-l.indent {
+		l.newLine()
+	}
+	if !fits() {
+		l.words(f)
+		return
+	}
+	if l.begun {
+		l.at = l.row.Put(l.at, f.before.Text, f.before.Pen)
+	}
+	l.at, l.begun = l.row.Run(l.at, f.spans...), true
+}
+
+// gap is the width before puts before a fact: none at a line's start.
+func (l *layout) gap(before ink.Span) int {
+	if !l.begun {
+		return 0
+	}
+	return ink.Width(before.Text)
+}
+
+// words lays out a fact the line it starts on can't hold whole, broken at
+// its spaces, a word too wide for a line broken as a value is.
+func (l *layout) words(f fact) {
+	gap := f.before
+	for _, sp := range f.spans {
+		for i, word := range strings.Split(sp.Text, " ") {
+			if i > 0 {
+				gap = ink.S(gap.Text+" ", sp.Pen)
+			}
+			if word == "" {
+				continue
+			}
+			l.word(gap, word, sp.Pen)
+			gap = ink.Span{}
+		}
+	}
+}
+
+// word lays out one word after gap, on the next line where it won't fit
+// this one's rest, and broken as a value where it won't fit a line.
+func (l *layout) word(gap ink.Span, word string, pen ink.Pen) {
+	if l.begun && l.at+ink.Width(gap.Text)+ink.Width(word) > l.end {
+		l.newLine()
+	} else if l.begun {
+		l.at = l.row.Put(l.at, gap.Text, gap.Pen)
+	}
+	for {
+		part := word
+		if ink.Width(word) > l.end-l.at {
+			part = ink.WrapValue(word, l.end-l.at)[0]
+		}
+		l.at, l.begun = l.row.Put(l.at, part, pen), true
+		if word = word[len(part):]; word == "" {
+			return
+		}
+		l.newLine()
 	}
 }
 
 type groupsOptions struct {
-	indent, end, firstEnd int
-	sep                   ink.Span
+	indent, end int
+	sep         ink.Span
 }
 
 // GroupsOption sets how groups are laid out.
 type GroupsOption func(*groupsOptions)
 
-// firstEnd sets where the first line ends, short of something set on its
-// right.
-func firstEnd(e int) GroupsOption { return func(o *groupsOptions) { o.firstEnd = e } }
-
 // EndBefore sets the column every line ends before, in the sheet's end's
 // place, so groups drawn at a terminal's own width wrap there.
 func EndBefore(e int) GroupsOption {
-	return func(o *groupsOptions) { o.end, o.firstEnd = e, e }
+	return func(o *groupsOptions) { o.end = e }
 }
-
-// indent sets the column the lines after the first start at.
-func indent(x int) GroupsOption { return func(o *groupsOptions) { o.indent = x } }
 
 // PartedBy parts the groups with sep, in sep's place.
 func PartedBy(sep ink.Span) GroupsOption { return func(o *groupsOptions) { o.sep = sep } }

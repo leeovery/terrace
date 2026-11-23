@@ -1,16 +1,9 @@
- terrace ─ apply acme-staging/staging/api      p2g7
+ terrace  apply acme-staging/staging/api       p2g7
+ tier staging · eu-west-1 · started 14:36
 
- started 14:36 by you · tier staging · --with-deps
- --local · --affected · 7 units · eu-west-1
+ ✓ api/database  applied                     4m 12s
+ ⠋ api/service   applying  aws_ecs_service.ap…  19s
+ – no changes  platform/vpc, platform/cluster, api…
 
- ✓ api/database     ~1                       4m 12s
-     ~ db_instance.main instance_class
-
- 6 of 7 applied  ━━━━━━━━─  4m 31s · about 20s left
- 1 running · 5 no changes
- ⠋ api/service    ◆                           19.0s
-   ┃ aws_ecs_service.api: Modifying... [id=arn:aws…
- = 5 no changes
-     platform/vpc · platform/cluster · +3 more
-
- ctrl-c detach or cancel   l log   s show
+ ⠋ applying across 2 units…
+ ctrl-c detach or cancel

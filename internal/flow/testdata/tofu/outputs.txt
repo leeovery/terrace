@@ -1,0 +1,16 @@
+terraform_data.main: Refreshing state... [id=521d9a76-3766-334b-a7d6-da1a392cc1bc]
+terraform_data.parameter_group: Refreshing state... [id=80073a5f-e03e-f067-441f-140b68c31329]
+terraform_data.listener: Refreshing state... [id=b096eadb-d433-203b-833f-624ca4a454da]
+
+Changes to Outputs:
+  + region          = "eu-west-1"
+
+You can apply this plan to save these new output values to the OpenTofu
+state, without changing any real infrastructure.
+
+─────────────────────────────────────────────────────────────────────────────
+
+Saved the plan to: tfplan
+
+To perform exactly these actions, run the following command to apply:
+    tofu apply "tfplan"

@@ -1,0 +1,39 @@
+terraform_data.web: Refreshing state... [id=84a5da26-f357-66fb-3b4a-e6e5a32efa3a]
+
+OpenTofu used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  ~ update in-place (current -> planned)
+
+OpenTofu will perform the following actions:
+
+  # terraform_data.web will be updated in-place
+  ~ resource "terraform_data" "web" {
+        id     = "84a5da26-f357-66fb-3b4a-e6e5a32efa3a"
+      ~ input  = {
+          ~ user_data = <<-EOT
+                #!/bin/bash
+                /usr/local/bin/bootstrap --env prod
+              - /usr/local/bin/old-agent start
+              + /usr/local/bin/new-agent start
+                tofu apply "ci.tfplan"
+              + Saved the plan to: nowhere
+            EOT
+        }
+      ~ output = {
+          - user_data = <<-EOT
+                #!/bin/bash
+                /usr/local/bin/bootstrap --env prod
+                /usr/local/bin/old-agent start
+                tofu apply "ci.tfplan"
+            EOT
+        } -> (known after apply)
+    }
+
+Plan: 0 to add, 1 to change, 0 to destroy.
+
+─────────────────────────────────────────────────────────────────────────────
+
+Saved the plan to: tfplan
+
+To perform exactly these actions, run the following command to apply:
+    tofu apply "tfplan"

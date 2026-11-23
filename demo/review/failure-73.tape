@@ -1,5 +1,5 @@
 # A failed apply in the flow at 73 × 36: an apply that replaces, its
-# api/database made to fail, through its summary and a to the delete
+# api/database made to fail, through its plan and a to the delete
 # sign-in, which the demo's stand-in answers a few seconds on, then the
 # apply, live as api/database fails and the units after it don't run, and
 # the close. Paper's cell, so the screenshots compare with the frames.
@@ -19,7 +19,7 @@ Show
 
 Type 'TERRACE_DEMO_SLOW=3 TERRACE_DEMO_FAIL=1 terrace apply acme-prod/production' Enter
 Sleep 30s
-Screenshot "demo/out/review/failure-73/01-summary-signin.png"
+Screenshot "demo/out/review/failure-73/01-question-signin.png"
 Type 'a'
 Sleep 2s
 Screenshot "demo/out/review/failure-73/02-signing-in.png"

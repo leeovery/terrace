@@ -1,0 +1,17 @@
+  # terraform_data.user["Jane Doe"] will be created
+  + resource "terraform_data" "user" {
+      + id     = (known after apply)
+      + input  = {
+          + name = "Jane Doe"
+        }
+      + output = (known after apply)
+    }
+  # terraform_data.user["ops"] will be created
+  + resource "terraform_data" "user" {
+      + id     = (known after apply)
+      + input  = {
+          + name = "ops"
+        }
+      + output = (known after apply)
+    }
+Plan: 2 to add, 0 to change, 0 to destroy.

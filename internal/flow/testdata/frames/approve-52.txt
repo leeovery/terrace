@@ -1,21 +1,43 @@
- terrace ─ apply acme-prod/production          u3k9
- planned 12:08 · expires 13:08, in 56m
- tier production · eu-west-1
- needs your click
+ terrace  apply acme-prod/production           u3k9
+ eu-west-1 · planned 12:08 · expires 13:08
 
- +0 add   ~2 change   ±0 replace   -0 destroy
- ←0 import
+ ◆ data/bucket  planned · 1 to change            1s
+     # aws_s3_bucket_lifecycle_configuration.raw wil
+l be updated in-place
+     ~ resource "aws_s3_bucket_lifecycle_configurati
+on" "raw" {
+           id = "raw"
+         ~ rule = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
 
- destroyed or replaced  none
+ ◆ web/service  planned · 1 to change            1s
+     # aws_ecs_service.web will be updated in-place
+     ~ resource "aws_ecs_service" "web" {
+           id = "web"
+         ~ desired_count = (known after apply)
+       }
+   Plan: 0 to add, 1 to change, 0 to destroy.
 
- units  2 change
- data/bucket ~1
-   ~ s3_bucket_lifecycle_configuration.raw rule
- web/service ~1
-   ~ ecs_service.web desired_count
- 38 units unchanged
+ – no changes  platform/vpc, platform/kms,
+               platform/logs, platform/dns,
+               platform/ecr, ops/budgets, ops/sns,
+               auth/secrets, platform/endpoints,
+               platform/cluster, api/secrets,
+               web/certs, web/waf, auth/pool,
+               auth/dns, ops/iam, platform/nodes,
+               api/database, api/cache, api/queue,
+               data/stream, data/database,
+               web/bucket, auth/lambda, api/bucket,
+               api/service, api/alb,
+               data/warehouse, data/etl, web/cdn,
+               data/catalog, data/backups,
+               auth/alarms, api/dns, web/dns,
+               data/alarms, ops/alarms,
+               ops/dashboards
 
- Apply u3k9 to acme-prod/production?
+ Nothing is destroyed. Apply 2 changes
+ across 2 units?
  approved 12:12
 
  next

@@ -7,6 +7,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 func change(kind seam.ChangeKind, address string) seam.Change {
@@ -144,6 +145,51 @@ func TestSummaryDeletionsListReplacementsFirstThenDestroys(t *testing.T) {
 		return a.Unit == b.Unit && a.Change.Kind == b.Change.Kind && a.Change.Address == b.Change.Address
 	}) {
 		t.Errorf("Summary.Deletions() = %v, want %v", got, want)
+	}
+}
+
+// A summary narrowed to the units its round applies counts and lists what
+// they change alone: a unit waiting for the next round is in its Units, and
+// out of what it applies.
+func TestSummaryApplyingIsTheUnitsItsRoundApplies(t *testing.T) {
+	s := seam.Summary{
+		Units: []seam.UnitChanges{
+			{Unit: path("api/database"), Changes: []seam.Change{change(seam.ChangeKindReplace, "aws_db_instance.main")}},
+			{Unit: path("data/etl"), Changes: []seam.Change{change(seam.ChangeKindDestroy, "aws_glue_job.old")}},
+			{Unit: path("ops/sns"), Changes: []seam.Change{change(seam.ChangeKindAdd, "aws_sns_topic.oncall")}},
+		},
+		Applies: []unit.Path{path("api/database"), path("ops/sns")},
+	}
+
+	applying := s.Applying()
+
+	if got := len(applying.Units); got != 2 || applying.Units[0].Unit != path("api/database") || applying.Units[1].Unit != path("ops/sns") {
+		t.Errorf("Summary.Applying().Units = %v, want api/database and ops/sns", applying.Units)
+	}
+	if got, want := applying.Totals(), (seam.Totals{Add: 1, Replace: 1}); got != want {
+		t.Errorf("Summary.Applying().Totals() = %+v, want %+v", got, want)
+	}
+	if got := applying.Deletions(); len(got) != 1 || got[0].Change.Address != "aws_db_instance.main" {
+		t.Errorf("Summary.Applying().Deletions() = %v, want the replacement alone", got)
+	}
+	if len(s.Units) != 3 {
+		t.Errorf("Applying changed the summary's own Units: %v", s.Units)
+	}
+}
+
+// A summary from a record written before summaries named the units their
+// round applies names none: its round applies every unit of its Units.
+func TestAnOldSummaryAppliesEveryUnitItChanges(t *testing.T) {
+	s := seam.Summary{Units: []seam.UnitChanges{
+		{Unit: path("api/database"), Changes: []seam.Change{change(seam.ChangeKindReplace, "aws_db_instance.main")}},
+		{Unit: path("data/etl"), Changes: []seam.Change{change(seam.ChangeKindDestroy, "aws_glue_job.old")}},
+	}}
+
+	if got, want := s.ApplyUnits(), []unit.Path{path("api/database"), path("data/etl")}; !slices.Equal(got, want) {
+		t.Errorf("Summary.ApplyUnits() = %v, want %v", got, want)
+	}
+	if got := s.Applying().Units; len(got) != 2 {
+		t.Errorf("Summary.Applying().Units = %v, want both units", got)
 	}
 }
 

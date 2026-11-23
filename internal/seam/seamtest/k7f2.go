@@ -278,7 +278,7 @@ func k7f2PlanUnit(s *script, plan map[string][]seam.Change, name string, start t
 	if from, ok := k7f2Waits[name]; ok {
 		planned.Wait = &seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{k7f2Path(from)}}
 	}
-	s.at(start.Add(took), planned)
+	s.planned(start, planned)
 }
 
 // k7f2Asks is k7f2's summary, its question, and the agent's note.
@@ -310,7 +310,8 @@ func k7f2Clicked(s *script) {
 	s.at(At(14, 11, 0), seam.SignedIn{User: "acme-prod-delete"})
 }
 
-// k7f2Summary is round 1's plan, summed up.
+// k7f2Summary is round 1's plan, summed up: it applies every unit it
+// changes but data/etl, which waits for round 2.
 func k7f2Summary(planned time.Time) seam.Summary {
 	plan := k7f2Plan()
 	sum := seam.Summary{
@@ -327,6 +328,9 @@ func k7f2Summary(planned time.Time) seam.Summary {
 	for _, n := range k7f2Names() {
 		if changes, ok := plan[n]; ok {
 			sum.Units = append(sum.Units, seam.UnitChanges{Unit: k7f2Path(n), Changes: changes})
+			if _, waits := k7f2Waits[n]; !waits {
+				sum.Applies = append(sum.Applies, k7f2Path(n))
+			}
 		} else {
 			sum.Unchanged = append(sum.Unchanged, k7f2Path(n))
 		}
@@ -429,11 +433,11 @@ func k7f2Round2(s *script) {
 	s.at(K7F2Round2Planning.Add(-time.Millisecond), seam.Progress{
 		Phase: seam.PhasePlan, Round: 2, Total: 1, Running: 1, Estimate: 30 * time.Second,
 	})
-	s.at(At(14, 24, 52), seam.UnitPlanned{Unit: etl, Round: 2, Changes: plan["data/etl"], Duration: seconds(20.2)})
+	s.planned(began, seam.UnitPlanned{Unit: etl, Round: 2, Changes: plan["data/etl"], Duration: seconds(20.2)})
 	planned := At(14, 24, 52)
 	s.at(planned, seam.Summary{
 		Round: 2, Rounds: 2, PlannedAt: planned, ExpiresAt: planned.Add(time.Hour), Needs: seam.NeedClick,
-		Units: []seam.UnitChanges{{Unit: etl, Changes: plan["data/etl"]}},
+		Units: []seam.UnitChanges{{Unit: etl, Changes: plan["data/etl"]}}, Applies: []unit.Path{etl},
 	})
 	s.at(planned, seam.ApprovalWaiting{Round: 2, Needs: seam.NeedClick, ExpiresAt: planned.Add(time.Hour)})
 	s.at(At(14, 25, 0), seam.Answered{

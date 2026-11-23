@@ -92,8 +92,8 @@ func approving(t *testing.T, w *world, run *record.Run, p press) (int, string, s
 // rejected is the close of a run rejected at its question.
 var rejected = seam.RunFinished{End: seam.StateRejected, Round: 1, Rounds: 1, Duration: time.Minute}
 
-// 5.4.1: approve, run by the person in a terminal, prints the run's summary
-// under its own header and asks its question; a lands the click from
+// 5.4.1: approve, run by the person in a terminal, prints the round's plan
+// under the run's title and asks its question; a lands the click from
 // approve, and a click-only run ends on how to follow it, exiting 0.
 func TestApproveInATerminalAsksAndEndsOnHowToFollow(t *testing.T) {
 	w := newWorld(t)
@@ -104,7 +104,7 @@ func TestApproveInATerminalAsksAndEndsOnHowToFollow(t *testing.T) {
 	if code != 0 {
 		t.Errorf("terrace approve = %d, want 0", code)
 	}
-	for _, want := range []string{"terrace ─ apply acme-prod/production", "destroyed or replaced", "approved", "follow the apply", "terrace watch k7f2"} {
+	for _, want := range []string{"terrace  apply acme-prod/production", "Nothing is destroyed. Apply 4 changes across 2 units?  approved", "follow the apply", "terrace watch k7f2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("terrace approve wrote no %q:\n%s", want, out)
 		}

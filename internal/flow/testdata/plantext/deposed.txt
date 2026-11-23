@@ -1,0 +1,24 @@
+  # terraform_data.web will be updated in-place
+  ~ resource "terraform_data" "web" {
+        id               = "8b039aad-1043-26fb-9b5d-b2c7625a5a48"
+      ~ input            = {
+          ~ ami = "ami-3" -> "ami-4"
+        }
+      ~ output           = {
+          - ami = "ami-3"
+        } -> (known after apply)
+        # (1 unchanged attribute hidden)
+    }
+  # terraform_data.web (deposed object 1a2b3c4d) will be destroyed
+  # (left over from a partially-failed replacement of this instance)
+  - resource "terraform_data" "web" {
+      - id               = "0f5c2b1e-7d44-4c3a-9e1b-2a6d8c4f0b17" -> null
+      - input            = {
+          - ami = "ami-3"
+        } -> null
+      - output           = {
+          - ami = "ami-3"
+        } -> null
+      - triggers_replace = "v3" -> null
+    }
+Plan: 0 to add, 1 to change, 1 to destroy.

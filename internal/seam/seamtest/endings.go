@@ -125,20 +125,21 @@ func planEvery(s *script, names []string, at time.Time, pathOf func(string) unit
 	for _, n := range names {
 		p := pathOf(n)
 		s.at(at, seam.UnitStarted{Unit: p, Phase: seam.PhasePlan, Round: 1})
+		s.plannedAt(p, at, time.Second, plan[n])
 		at = at.Add(time.Second)
-		s.at(at, seam.UnitPlanned{Unit: p, Round: 1, Changes: plan[n], Duration: time.Second})
 	}
 	return at
 }
 
 // summed is the summary of a round planned at planned, expiring an hour
-// on, of plan over names: the units it changes, in their order, and the
-// rest unchanged.
+// on, of plan over names: the units it changes, in their order, each of
+// which it applies, and the rest unchanged.
 func summed(names []string, pathOf func(string) unit.Path, plan map[string][]seam.Change, planned time.Time, needs seam.Need) seam.Summary {
 	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: planned, ExpiresAt: planned.Add(time.Hour), Needs: needs}
 	for _, n := range names {
 		if changes, ok := plan[n]; ok {
 			sum.Units = append(sum.Units, seam.UnitChanges{Unit: pathOf(n), Changes: changes})
+			sum.Applies = append(sum.Applies, pathOf(n))
 		} else {
 			sum.Unchanged = append(sum.Unchanged, pathOf(n))
 		}

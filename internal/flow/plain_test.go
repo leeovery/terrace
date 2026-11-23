@@ -39,25 +39,41 @@ func TestPlainOutputOfEachFramesRun(t *testing.T) {
 	for name, run := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var out bytes.Buffer
-			lines := flow.NewLines(&out, ink.None)
-			view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
-			for _, e := range run.Entries {
-				if err := lines.Draw(view.Settle(e, flow.MostWidth), view.Block(flow.Screen{Width: flow.MostWidth}, flow.Tick{Now: e.Time})); err != nil {
-					t.Fatal(err)
-				}
+			out := plainOf(t, run.Entries)
+			if strings.ContainsRune(out, '\x1b') {
+				t.Errorf("plain output holds an escape:\n%q", out)
 			}
-			if view.Waiting() {
-				if err := lines.Draw(view.Waits(flow.MostWidth), nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if strings.ContainsRune(out.String(), '\x1b') {
-				t.Errorf("plain output holds an escape:\n%q", out.String())
-			}
-			frametest.CheckText(t, filepath.Join("testdata", "plain", name+".txt"), out.String())
+			frametest.CheckText(t, filepath.Join("testdata", "plain", name+".txt"), out)
 		})
 	}
+}
+
+// plainOf is entries printed as plain output at 120 columns, as a view
+// followed from the run's start prints them where there's no live block:
+// the rows each settles, the run's title once it has started, and what a
+// run that waits on a person waits for.
+func plainOf(t *testing.T, entries []seam.Entry) string {
+	t.Helper()
+	return plainAt(t, entries, flow.MostWidth)
+}
+
+// plainAt is plainOf, its rows laid out w wide.
+func plainAt(t *testing.T, entries []seam.Entry, w int) string {
+	t.Helper()
+	var out bytes.Buffer
+	lines := flow.NewLines(&out, ink.None)
+	view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
+	for _, e := range entries {
+		if err := lines.Draw(append(view.Settle(e, w), view.SettleTitle(w)...), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if view.Waiting() {
+		if err := lines.Draw(view.Waits(w), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out.String()
 }
 
 // A view in the flow takes the terminal's width up to 120 and no more: at
