@@ -17,7 +17,12 @@
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, platform/ecr, ops/budgets, ops/sns…
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, platform/ecr, ops/budgets, ops/sns,
+[0m               [0;2mauth/secrets, platform/endpoints, platform/cluster, api/secrets, web/certs, web/waf,
+[0m               [0;2mauth/pool, auth/dns, ops/iam, platform/nodes, api/database, api/cache, api/queue,
+[0m               [0;2mdata/stream, data/database, web/bucket, auth/lambda, api/bucket, api/service, api/alb,
+[0m               [0;2mdata/warehouse, data/etl, web/cdn, data/catalog, data/backups, auth/alarms, api/dns,
+[0m               [0;2mweb/dns, data/alarms, ops/alarms, ops/dashboards
 
 [0m [0;1mNothing is destroyed. Apply 2 changes across 2 units?[0m  [0;2mapproved 12:12
 

@@ -16,9 +16,9 @@ import (
 )
 
 // 4.S6, 4.3.5, 4.5.4, 4.5.5, 4.5.7: data/etl, planned against data/stream's
-// mock outputs, waits for round 2; round 1 applies data/stream; data/etl is
-// planned again in round 2's own folder, and the run asks again with a
-// summary of round 2 alone.
+// mock outputs, waits for round 2; round 1 applies data/stream, which its
+// summary says it applies, alone; data/etl is planned again in round 2's
+// own folder, and the run asks again with a summary of round 2 alone.
 func TestAUnitPlannedAgainstMocksWaitsForTheNextRound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)})
@@ -42,6 +42,9 @@ func TestAUnitPlannedAgainstMocksWaitsForTheNextRound(t *testing.T) {
 		waits := seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{stream}}
 		if first.Rounds != 2 || !hasFlag(first.Flags, seam.Flag{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: etl, Wait: &waits}) {
 			t.Errorf("round 1's summary is of %d rounds, flags %+v, want 2, data/etl waiting on data/stream's mocks", first.Rounds, first.Flags)
+		}
+		if !slices.Equal(first.Applies, []unit.Path{stream}) || !slices.Equal(second.Summary.Applies, []unit.Path{etl}) {
+			t.Errorf("the rounds' summaries apply %v, then %v, want data/stream, then data/etl", first.Applies, second.Summary.Applies)
 		}
 		applied, planned := w.tg.Applied(), w.tg.Planned()
 		if len(applied) != 2 || !slices.Equal(unitsOf(applied[0].Units), []unit.Path{stream}) || !slices.Equal(unitsOf(applied[1].Units), []unit.Path{etl}) {

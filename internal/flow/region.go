@@ -56,6 +56,10 @@ type Region struct {
 	// drawn is the width of each row of the last block, as laid out.
 	drawn  []int
 	hidden bool
+	// syncing is whether a frame's write failed part of the way, its
+	// synchronized update begun and never ended: the terminal paints
+	// nothing more until it is.
+	syncing bool
 	// last is the last block as written, on a terminal lastCols wide.
 	last     string
 	lastCols int
@@ -94,9 +98,11 @@ func (r *Region) Draw(settled, block []ink.Row) error {
 		b.WriteString(eraseDown)
 	}
 	b.WriteString(syncEnd)
-	if _, err := io.WriteString(r.out, b.String()); err != nil {
+	if n, err := io.WriteString(r.out, b.String()); err != nil {
+		r.syncing = n > 0
 		return err
 	}
+	r.syncing = false
 	r.last, r.lastCols = drawing.String(), cols
 	r.drawn = r.drawn[:0]
 	for i := range block {
@@ -109,18 +115,22 @@ func (r *Region) Draw(settled, block []ink.Row) error {
 // Live reports that a region draws a live block.
 func (*Region) Live() bool { return true }
 
-// Close erases the block and shows the cursor where it hid it.
+// Close ends a synchronized update a failed write left begun, erases the
+// block and shows the cursor where it hid it.
 func (r *Region) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := ""
+	if r.syncing {
+		out = syncEnd
+	}
 	if h := r.height(r.cols()); h > 0 {
 		out = up(h) + eraseDown
 	}
 	if r.hidden {
 		out += showCursor
 	}
-	r.drawn, r.hidden, r.last = nil, false, ""
+	r.drawn, r.hidden, r.last, r.syncing = nil, false, "", false
 	if out == "" {
 		return nil
 	}

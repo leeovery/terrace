@@ -96,13 +96,13 @@ func (g giving) check(t *testing.T, steps []gives) {
 // failed and the busy kept longest (design/terminal-ui.md, "Its height").
 func TestAnApplysBlockGivesWayInOrder(t *testing.T) {
 	t.Parallel()
-	foot := []string{" ⠋ applying across 24 units…", " ctrl-c detach or cancel"}
+	foot := []string{" ⠋ applying across 23 units…", " ctrl-c detach or cancel"}
 	giving{func() *flow.View { return k7f2Applying(t) }, 73, seamtest.K7F2Applying, foot}.check(t, []gives{
-		{"room for all", 28, []string{" ✓ platform/ecr", " · ops/alarms", ""}, []string{" · 1 more"}},
-		{"the blank row above the keys gone", 27, []string{" ✓ platform/ecr", " · ops/alarms"}, []string{""}},
-		{"the rows that say least folded", 14, []string{" ⠋ ops/iam", " ⠋ web/cdn", " · 14 more · 4 applied · 10 queued"}, []string{" · ops/alarms"}},
-		{"the busy kept longest", 6, []string{" ⠋ ops/iam", " ⠋ api/database", " · 22 more"}, []string{" ✓ platform/ecr"}},
-		{"a terminal that gives no height, capped at 24", 0, []string{" ⠋ web/cdn", " · 4 more · 4 queued"}, nil},
+		{"room for all", 27, []string{" ✓ platform/ecr", " · ops/alarms", ""}, []string{" · 1 more"}},
+		{"the blank row above the keys gone", 26, []string{" ✓ platform/ecr", " · ops/alarms"}, []string{""}},
+		{"the rows that say least folded", 14, []string{" ⠋ ops/iam", " ⠋ web/cdn", " · 13 more · 4 applied · 9 queued"}, []string{" · ops/alarms"}},
+		{"the busy kept longest", 6, []string{" ⠋ ops/iam", " ⠋ api/database", " · 21 more"}, []string{" ✓ platform/ecr"}},
+		{"a terminal that gives no height, capped at 24", 0, []string{" ⠋ web/cdn", " · 3 more · 3 queued"}, nil},
 	})
 }
 

@@ -298,12 +298,16 @@ func (f *Follower) hungUp() (Ending, error) {
 // has caught up and the terminal has room for it: replaying a run, rows
 // settle with no block between them, and a terminal narrowed or shortened
 // past the room, or left for its background, has its block erased until
-// there's room again. Ctrl-C's question, up where no block can hold it,
-// settles once as rows, to be answered below them.
+// there's room again. Where no block shows the run's title, it settles
+// once. Ctrl-C's question, up where no block can hold it, settles once as
+// rows, to be answered below them.
 func (f *Follower) draw(rows []ink.Row) error {
 	screen := f.Screen()
 	blocks := f.Out.Live() && screen.Roomy()
 	v := f.View
+	if !blocks {
+		rows = append(rows, v.SettleTitle(screen.Width)...)
+	}
 	if f.caughtUp && v.Asking() && !v.QuestionAsked() && !blocks {
 		rows = append(rows, v.AskQuestion(screen.Width)...)
 	}

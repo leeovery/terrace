@@ -1,6 +1,6 @@
 # terrace terminal UI
 
-terrace draws in three ways (decision 23). A run prints into the terminal's normal flow and redraws only a live region at its foot. Home and the drill-down take the whole screen. The lists print and exit. The look is signed off (decisions 28 and 39) and drawn in the Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`), on two pages: "FINAL · terminal look · signed off 2026-11-17" and "FINAL · terminal look · remaining screens · signed off 2026-11-17". Its idea: a run is a live block of the units working now, with each finished unit printed above it into the scrollback; the summary puts the flags before the totals; browsing is Miller columns, with a tree trimmed by a search behind `/`; drilling in is a stack of full-width views with breadcrumbs; and a failure reads in the run's own style (decision 25). The colour is one blue accent over the terminal's own colours (decisions 26 and 27). This doc settles that look and how it's built.
+terrace draws in three ways (decision 23). A run prints into the terminal's normal flow and redraws only a live region at its foot. Home and the drill-down take the whole screen. The lists print and exit. The look is signed off (decisions 28 and 39) and drawn in the Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`), on two pages: "FINAL · terminal look · signed off 2026-11-17" and "FINAL · terminal look · remaining screens · signed off 2026-11-17". Its idea: a run is a small live block of its units' status rows, with each round's plan printed once above it into the scrollback in OpenTofu's own words (decision 70); terrace's own summary, `show`'s, puts the flags before the totals; browsing is Miller columns, with a tree trimmed by a search behind `/`; drilling in is a stack of full-width views with breadcrumbs; and a failure reads in the run's own style (decision 25). The colour is one blue accent over the terminal's own colours (decisions 26 and 27). This doc settles that look and how it's built.
 
 **The frames are the truth.** `design/paper/round3/round3.py` is the generator of record, and its `frames/` hold every screen as a `.txt` and an `.ansi`. They settle layout, marks, wording and widths; where this doc and a frame differ, the frame is right and this doc is wrong. Round three's screens are on the first FINAL page. The screens it didn't draw are in `round3.py` too, signed off with round four (decision 39) and drawn on the second FINAL page, with the round-three frames that changed since: `home-173x53` with recent runs (decision 29), the four `search-*` frames whose fold says folders (decision 32), and the four `signin-*` frames with decision 36's line. Each frame has one version in Paper, and every frame `round3.py` draws for terrace's own output is a golden frame. A change to the look starts in `round3.py`: change it, regenerate, redraw in Paper, check the rows, then change this doc.
 
@@ -34,7 +34,7 @@ terrace draws in three ways (decision 23). A run prints into the terminal's norm
 
 On the right, faint, is where it stands: `~/infra · today` for runs, `~/infra · 3 accounts` for accounts, `3 accounts · 63 units` for home, `~/infra` for watch. Short of room, the right side gives way to its last part (`today`, `3 accounts`, `63 units`).
 
-**A run's title** (decision 70). A run's view opens on its title, once: ` terrace  apply acme-prod/production`, `terrace` bold in the accent, two spaces, the verb bold and the target, cut from its start where it doesn't fit, and the code bold at the right edge. Under it, faint, a line in words: `tier production · eu-west-1 · started 14:00` while it plans, then `round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02` over the round's plan, the round only where there's more than one. The title is part of the live block until it settles: with the round's plan, or with the block at the close or a detach. It never comes again. `run-*` draws one run from its plan to its close.
+**A run's title** (decision 70). A run's view opens on its title, once: ` terrace  apply acme-prod/production`, `terrace` bold in the accent, two spaces, the verb bold and the target, cut from its start where it doesn't fit, and the code bold at the right edge. Under it, faint, a line in words: `tier production · eu-west-1 · started 14:00` while it plans, then `round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02` over the round's plan, the round only where there's more than one. The title is part of the live block until it settles: with the round's plan, with the block at the close or a detach, or, where no block shows it, as the run starts. It never comes again. `run-*` draws one run from its plan to its close.
 
 **Width.** Views in the flow take the terminal's width up to 120 columns and no more (decision 28): at 138 they draw as at 120, and what's set on the right ends at column 118. Their least width is 52. Full-screen views fill the terminal. Plain output draws at 120. The forms each view takes at each width are under Width.
 
@@ -89,21 +89,21 @@ Every state has a mark of its own, so a frame read as `.txt` says all a coloured
 2. The first change's attributes go from the end, whole, leaving `, …` (`runtime, …`), then all of them.
 3. Its address is cut from the start at a word, keeping the end: `…lifecycle_configuration.assets`.
 
-Below 70 columns, the changes go to the line under the name: at column 5 in a run, column 3 in the summary.
+Below 70 columns, the changes go to the line under the name, at column 3.
 
-**Rollups.** `= 15 no changes` and `○ 6 queued` are faint. After them, from the counts column plus 2, their units' names, faint, parted by ` · `, as many as fit, then `+10 more`. Below 70 the names go to the line under, at column 5.
+**Rollups.** In the summary, `= 15 no changes` is faint. After it, from the counts column plus 2, its units' names, faint, parted by ` · `, as many as fit, then `+10 more`. Below 70 the names go to the line under, at column 5. A run's view has no rollups: its units with no changes share one line (see What's live), and a queued unit has its own row (decision 70).
 
-**A unit waiting for round 2.** `↻ data/etl`, then `waits for round 2` in the normal ink and `planned against mock outputs from data/stream` faint, parted by ` · `. Where it has counts (a plan's settled row) they sit in the counts column and the words start at the changes column; without counts (in an apply), the words start at the counts column plus 2. Where the words don't fit on the line, the second part goes to the next line: at the counts column where there are counts, under the first part where there aren't (`plan-73`, `apply-73`). Below 70 columns, the words go under the name at column 5.
+**A unit waiting for round 2.** In the summary, `↻ data/etl`, then `waits for round 2` in the normal ink and `planned against mock outputs from data/stream` faint, parted by ` · `. Its counts sit in the counts column and the words start at the changes column. Where the words don't fit on the line, the second part goes to the next line, at the counts column. Below 70 columns, the words go under the name at column 5. In a run's view it has its status row, `· data/etl  waits for round 2 · needs data/stream applied first`, and no row in round 1's apply (decision 70; see Progress).
 
-**Unit names** (decision 32). Names come from the folder tree alone, since terrace assumes no layout. A unit is named by its path from the run's target, less any segment every unit in the run shares at the same depth, which the header names once instead: in a run whose units all sit under `eu-west-1`, `api/database` and `eu-west-1 · k7f2`. A run across two regions keeps the region in each name. In the columns, a chain of folders that each hold one folder shows as one row: `api · eu-west-1`.
+**Unit names** (decision 32). Names come from the folder tree alone, since terrace assumes no layout. A unit is named by its path from the run's target, less any segment every unit in the run shares at the same depth, which the line under the run's title names once instead: in a run whose units all sit under `eu-west-1`, `api/database`, and `tier production · eu-west-1 · started 14:00` under the title (decision 70). A run across two regions keeps the region in each name. In the columns, a chain of folders that each hold one folder shows as one row: `api · eu-west-1`.
 
 ## The live region
 
 **What's live** (decision 70). In a run's view, a small block at the foot redraws in place, and everything above it is settled and never changes. While units plan or apply, the block holds, top to bottom (`plan-108`, `apply-108`):
 1. the run's title and its line, until they settle (see The frame)
 2. a status row for each unit of the phase, in the run's order (see Progress)
-3. in a plan, the units with no changes on one faint line: `– no changes  platform/vpc, platform/kms, …`
-4. in an apply, what it applies: `⠋ applying across 24 units…`, or `⠋ applying data/etl…` for one unit
+3. the units with no changes on one faint line, cut at the edge: `– no changes  platform/vpc, platform/kms, …`, in a plan and in an apply with no approval alike
+4. in an apply, what it applies: `⠋ applying across 23 units…`, counting the units the round applies alone, or `⠋ applying data/etl…` for one unit
 5. a blank row, then the key line: `ctrl-c detach or cancel`. No key is offered that does nothing.
 
 The question, the sign-in and the detach-or-cancel question are live too, each in the block's place.
@@ -112,20 +112,21 @@ The question, the sign-in and the detach-or-cancel question are live too, each i
 - At a question, the round's plan prints once into the scrollback (see The summary), and the question goes live under it.
 - After the answer, the apply's rows are a new live block. When a round's apply ends, its rows settle as they stand, then `✓ round 1 applied · 39 changes · 13m 26s`, and the next round plans in a block of its own.
 - When the run ends, the block's rows settle as they stand, their spinners stopped, then the close (see The close).
-- A plan with nothing to change, and an apply in a tier that needs no approval, settle nothing until the close.
+- A plan with nothing to change, and an apply in a tier that needs no approval, settle nothing until the close, but where no block shows the run's title (see Narrow, short or dumb terminals).
+- What settles is never cut: a unit's row too long for the line wraps its name and status under the status's column, the line of units with no changes wraps under its first name, and the close and a round's line wrap as whole facts.
 
 **The redraw.** A frame is drawn only when it changes: one that would write what's already there writes nothing. A frame moves the cursor up the block's height (CSI n A), writes each line over the one there, then erases the rest of that line (CSI K). It never erases first, so no line is ever seen blank. What's left of the last block below the new one is erased after (CSI J). The whole frame is one synchronized update (`CSI ? 2026 h` … `CSI ? 2026 l`), which a terminal paints whole. That's the only movement up. There's no alternate screen and no clearing of the screen. A row that fills its line to the terminal's last column erases nothing after it, since a terminal waiting there to wrap would erase that column. The width is read again at each redraw. The block redraws on every event and every spinner frame. The cursor is hidden while a block is live and shown again on every exit.
 
 **Its height.** The block is never taller than the terminal less one row (24 rows when the terminal gives none), because the cursor can't go back into lines scrolled away. Each of its rows is cut a cell short of the terminal's edge, so none wraps and its height is its line count. Short of rows, it gives way in this order; the title, what the apply does and the key line stay:
 1. the blank row above the keys
 2. the blank row under the title
-3. the rows that say least, folded into one faint line that counts them by where they stand: `· 14 more · 4 applied · 10 queued`. A failed unit keeps its row longest, then the busy ones.
+3. the rows that say least, folded into one faint line that counts them by where they stand: `· 13 more · 4 applied · 9 queued`. A failed unit keeps its row longest, then the busy ones.
 
 `short-*` draws the steps.
 
 **Nothing else writes to the terminal.** A run is detached. Its Terragrunt and OpenTofu processes have no terminal, so nothing they do can write under the block, and the view only reads the run's record.
 
-**Narrow, short or dumb terminals.** Below 52 columns or 10 rows, or where `TERM` is `dumb`, there's no block. Lines settle as they do in plain output, but in colour, and a question prints once with its keys and is answered below them.
+**Narrow, short or dumb terminals.** Below 52 columns or 10 rows, in the terminal's background, or where `TERM` is `dumb`, there's no block. Lines settle as they do in plain output, but in colour: the run's title and its line settle once, as the run starts, or as the block goes where the terminal loses its room first, and a question prints once with its keys and is answered below them.
 
 **Signals.** Ctrl-C asks whether to detach or cancel (decision 19; see Questions). A hangup or a terminate signal detaches, never cancels. Every exit shows the cursor and leaves the terminal as it was.
 
@@ -135,22 +136,22 @@ The question, the sign-in and the detach-or-cancel question are live too, each i
 - the mark at column 1: the spinner while it plans or applies, `◆` planned with changes, `✓` applied, `✗` failed, `·` for the rest
 - the name bold from column 3, in a column as wide as the longest name among the rows, but no wider than a third of the line, and never narrower than 16 cells
 - its status in words, two columns after the name column:
-  - `starting OpenTofu`, faint, until Terragrunt starts its first unit; from then, a unit not yet started reads `queued`, or `queued for round 2` where it waits for that round. As a round's apply begins, each of its units reads `queued` again until it starts.
+  - `starting OpenTofu`, faint, until Terragrunt starts its first unit; from then, a unit not yet started reads `queued`. As a round's apply begins, each unit it applies reads `queued` again until it starts; a unit waiting for a later round has no row in it.
   - `planning`, `applying`
   - `planned · 1 to add, 2 to change`, the counts as OpenTofu words them, each in its kind's colour, kinds with none left out; `planned · changes its outputs` where only its outputs change
   - `waits for round 2 · needs data/stream applied first`, cyan, or `· reads data/stream's new outputs`
   - `applied`, green; `failed`, red bold, with `3 of 4 changes applied · aws_db_instance.main not replaced` where an apply failed part way
   - `not run · needs api/database`, `not run · cancelled before it started`, `not reached · its round never ran`, `may have applied`
-- while it's busy, faint, two columns after: OpenTofu's latest line that says anything of its progress, such as its refresh, create and modify lines, with the id it names a resource by left off. The plan's own text and OpenTofu's hints never show there.
+- while it's busy, faint, two columns after: OpenTofu's latest line that says anything of its progress, such as its refresh, create and modify lines, with the id it names a resource by left off. The plan's own text, the lines that sum a plan or an apply up (`Plan:`, `No changes.`, `Apply complete!`, `Destroy complete!`), which its status says a moment later, and OpenTofu's hints never show there.
 - its clock, faint, at the right edge: how long its step has run while it's busy, how long the step took once it settled, and none while it waits or where it never ran
 
-Short of room, the latest line gives way first, then the name, cut from its start (`…/api-gateway`).
+Short of room, a live row's latest line gives way first, then the name, cut from its start (`…/api-gateway`). A row that settles is never cut: its name and status wrap under the status's column, its clock at the right of its first line.
 
 **The spinner.** Braille `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`, 80 ms a frame, in the accent. Every spinner on screen shows the same frame. The frames draw `⠋`.
 
 **Times.**
-- A unit's clock and a run's time read in whole seconds under a minute (`4s`), and `1m 22s` from a minute, the seconds in two digits (`1m 05s`). Other durations read `4.1s` under a minute, to a tenth.
-- Countdowns read `expires in 52m`, `code expires in 9m 40s`, `6h 49m left`.
+- A unit's clock, a round's time and a run's time read in whole seconds under a minute (`4s`), and `1m 22s` from a minute, the seconds in two digits (`1m 05s`) (decision 70). Other durations read `4.1s` under a minute, to a tenth.
+- Countdowns read `code expires in 9m 40s` and `6h 49m left`. A run's view says when its plan expires as a clock time, `expires 15:02`, never a countdown, since it prints once into the scrollback (decision 70).
 - Ages read in minutes under an hour, hours under a day, days under two weeks, then weeks: `40m ago`, `2h ago`, `3d ago`, `12d ago`, `5w ago`. A week to the day reads `1w ago`, as the frames draw it. A unit never applied reads `never`.
 - Clock times are the local 24-hour clock: `14:02`.
 
@@ -160,13 +161,13 @@ In a run's view, the summary is the round's plan in OpenTofu's own words (decisi
 
 **When it prints.** Once, at the round's question, into the scrollback, and never again (`question-*`, `question-click-*`). A round with nothing to change and nothing to ask prints none.
 
-**Its title and line.** The run's title, where it hasn't settled yet (see The frame). Under it, faint, the round's line: `round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02`. The round shows only where there's more than one, and the region is the segment the units' names leave out (decision 32). A later round prints its line alone. Then a blank row.
+**Its title and line.** The run's title, where it hasn't settled yet (see The frame). Under it, faint, the round's line: `round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02`. The round shows only where there's more than one, and the region is the segment the units' names leave out (decision 32). Where the title has settled already, the round's line prints alone after a blank row, without the region its line said: `round 2 of 2 · planned 14:24 · expires 15:24`. Then a blank row.
 
-**Each unit.** Each unit of the round, in the run's order, with its status row as it settled (see Progress). Under each with changes, from column 3, OpenTofu's own text of its plan, whole: each resource's block, the `Plan:` line and the changes to its outputs, as OpenTofu wrote them in the run's log. The refresh lines, the legend of symbols, what changed outside OpenTofu (the drift flag says it), the saved plan and how to apply it are left out. Its marks take OpenTofu's colours: `+` green, `~` yellow, `-` red, `-/+` red and green, `<=` cyan. A resource's heading and the `Plan:` line are bold, and `# forces replacement` is red. A blank row follows each. The text is left for the terminal to wrap, as OpenTofu's own output is.
+**Each unit.** Each unit of the round, in the run's order, with its status row as it settled (see Progress). Under each with changes, from column 3, OpenTofu's own text of its plan, whole, as OpenTofu wrote it in the run's log, bounded by its own section markers: what it found changed outside OpenTofu, from `Note: Objects have changed outside of OpenTofu`; its actions, from the line after `OpenTofu will perform the following actions:`; or, where no resource changes, from `Changes to Outputs:`; each to the rule that ends it. Every line inside is kept as written, runs of blank lines closed up to one. The refresh lines, the legend of symbols, the saved plan and how to apply it lie outside them and are left out. A unit with changes whose text can't be read has one faint line under its row instead: `OpenTofu's plan text couldn't be read · terrace show k7f2 --log`. Its marks take OpenTofu's colours: `+` green, `~` yellow, `-` red, `-/+` red and green, `<=` cyan. A section's first line, a resource's heading and the `Plan:` line are bold, and `# forces replacement` is red. A blank row follows each. The text is left for the terminal to wrap, as OpenTofu's own output is.
 
-**The rest.** The units with no changes, on one faint line cut at the edge: `– no changes  platform/vpc, platform/kms, …`. Each excluded unit: `◌` faint, its name, `excluded`, then its reason faint after ` · `, wrapping to column 5. Then a blank row.
+**The rest.** The units with no changes, on one faint line wrapped under its first name: `– no changes  platform/vpc, platform/kms, …`. Each excluded unit: `◌` faint, its name, `excluded`, then its reason faint after ` · `, wrapping to column 5. Then a blank row.
 
-**Risks.** Only where there are any: decision 22's flags, folded as decision 35 folds a destroy's, most serious first, one line each. The mark at column 1, then from column 3 what it says, its unit in brackets, and its detail after ` · `, wrapping under itself with every character kept: `✖ replaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds data`. A red flag is red, an amber one yellow, a note plain. A unit waiting for the next round isn't flagged again, since its row says so. A blank row follows them. The wording:
+**Risks.** Only where there are any: decision 22's flags, folded as decision 35 folds a destroy's, most serious first, one line each. The mark at column 1, then from column 3 what it says, its unit in brackets, and its detail after ` · `, wrapping under itself with every character kept: `✖ replaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds data`. A red flag is red, an amber one yellow, a note plain. A unit waiting for the next round isn't flagged again, since its row says so. A unit that failed to plan has the tools' diagnostic here, verbatim, and not again under the close. A blank row follows them. The wording:
 - `✖ replaces aws_db_instance.main`, then `engine_version 15.4 → 16.1 forces replacement · it holds data`
 - `▲ destroys aws_lb_listener_rule.legacy_redirect`
 - `▲ drift: aws_security_group.db changed outside terrace`, then `this apply puts it back`
@@ -180,12 +181,12 @@ In a run's view, the summary is the round's plan in OpenTofu's own words (decisi
 
 **The question.** After a blank row, the question and its keys (see Questions).
 
-**Round 2.** A second round asks again in the same run, with a plan of that round alone (decision 28, `done-*`). It plans under round 1's line, `✓ round 1 applied · 39 changes · 13m 26s`, in a block of its own (`round2-plan-*`), then prints its line, `round 2 of 2 · eu-west-1 · planned 14:24 · expires 15:24`, its units and their plans, and its question: `Nothing is destroyed. Apply 2 changes to data/etl?`.
+**Round 2.** A second round asks again in the same run, with a plan of that round alone (decision 28, `done-*`). It plans under round 1's line, `✓ round 1 applied · 39 changes · 13m 26s`, in a block of its own (`round2-plan-*`), then prints its line, `round 2 of 2 · planned 14:24 · expires 15:24`, its units and their plans, and its question: `Nothing is destroyed. Apply 2 changes to data/etl?`.
 
 ## Questions
 
 **The question** (decision 70). One plain sentence, yellow bold at column 1, then three spaces and its keys on the same line where they fit, on the line under where they don't. The sentence says what's destroyed, then what's applied, and where:
-- `Nothing is destroyed. Apply 2 changes to data/etl?`, or `3 destroyed. Apply 41 changes across 24 units?`, counting the destroys and the replacements
+- `Nothing is destroyed. Apply 2 changes to data/etl?`, or `3 destroyed. Apply 39 changes across 23 units?`, counting the destroys and the replacements, and counting the changes and units the round applies alone, as its apply's block and its close do: a unit waiting for a later round, or planned against mock outputs, isn't counted
 - `Nothing is destroyed. Apply the output changes to data/etl?` where only outputs change
 - a destroy: `Destroy 24 resources across 6 units?`
 - with no plan to word it: `Apply k7f2 to acme-prod/production?`
@@ -236,14 +237,14 @@ Where the run goes on, after a detach, a detach while it waits, or a click-only 
 
 ## The close
 
-**A round's end.** Its rows settle as they stand, then `✓ round 1 applied · 39 changes · 13m 26s`, the mark green, the round's time last.
+**A round's end.** Its rows settle as they stand, then `✓ round 1 applied · 39 changes · 13m 26s`, the mark green, the round's time last. The question before it counted the same changes: those of the units the round applies, and no others (decision 70).
 
-**A run's end** (`done-*`, `one-round-*`). After a blank row, one line: `✓ applied 14:26 · 41 changes · 15m 02s`, or `✓ destroyed …` for a destroy; then next. The close says only what the tools reported.
+**A run's end** (`done-*`, `one-round-*`). After a blank row, one line: `✓ applied 14:26 · 41 changes · 15m 02s`, or `✓ destroyed …` for a destroy; with nothing to change, `✓ applied 14:46 · no changes · 1m 47s`, never a zero count; then next. The close says only what the tools reported. Too long for the line, it wraps as whole facts. Where a unit's apply failed, the tools' diagnostic follows it; a plan's failure has its diagnostic with its round's risks alone.
 
 **The other endings.** Each is one line, then next.
 - **A plan with no changes** (`plan-none-*`) prints no plan and asks nothing. Its rows settle, the units with no changes on one line, then `✓ planned 14:46 · no changes · 1m 47s`. There's no next.
 - **A plan with changes** ends on its plan and the offer (decision 34, `plan-offer-*`): its question, with `a apply   q done`, or `a apply, then sign in   q done` where the plan deletes or replaces. `q` leaves the offer standing, and says so in the question's place: `k7f2's offer to apply its plan stands · expires 15:02`, then next: `to see it in full, and apply it there`, then `terrace watch k7f2`.
-- **The offer withdrawn** (`plan-withdrawn-*`): `◷ expired 15:02 · nothing applied · 1h 02m`, faint, then `terrace plan acme-prod/production`.
+- **The offer withdrawn** (`plan-withdrawn-*`): `◷ expired 15:02 · nothing applied · 1h 02m`, the mark faint, then `terrace plan acme-prod/production`.
 - **A run that expired unapproved** (`expired-*`): `◷ expired 12:21 · nothing applied · 1h 01m`, then `terrace apply acme-shared/shared`.
 - **A run rejected** (decision 37, `rejected-*`): `■ rejected 14:10 by you · nothing applied · 10m 00s`, the mark yellow, then `terrace apply acme-prod/production`.
 - **A run cancelled** (`cancelled-*`; `cancel-*` from `terrace cancel`): the apply's rows settle as they stand, a unit never started reading `not run · cancelled before it started`; then `■ cancelled 14:17 by you · 24 changes applied · 9m 52s`, then `terrace show k7f2` and `terrace apply acme-prod/production`.
@@ -381,13 +382,13 @@ The agent's read follows it in chat, labelled as its own (`My read, as the agent
 |---|---|---|
 | 120 and up | drawn at 120 | home: four columns from 160; search: the unit under the cursor beside the tree from 160 |
 | 90 to 119 | the full form | home: three columns from 100; search: tier, applied, by and flags from 100; a resource's before and after side by side |
-| 70 to 89 | the provider's prefix goes from change items; `+3` for `+3 more`; the need takes its own line; the totals lose their right side; the reason leaves destroyed or replaced | home: two columns, the unit under the cursor below; search: applied and flags; a resource's values stacked |
-| 52 to 69 | a unit's changes, a rollup's names, a round-2 unit's words and a running unit's output go under the name; a flag's unit goes under it; the accounts' and runs' rows take more lines | home: one column, titled by a breadcrumb; search: flags alone; a unit's values stacked |
+| 70 to 89 | a run's view as in full; `show`'s summary: the provider's prefix goes from change items, `+3` for `+3 more`, the need takes its own line, the totals lose their right side, and the reason leaves destroyed or replaced | home: two columns, the unit under the cursor below; search: applied and flags; a resource's values stacked |
+| 52 to 69 | a run's view as in full, its rows' detail giving way as under Progress; `show`'s summary: a unit's changes, a rollup's names and a round-2 unit's words go under the name, and a flag's unit goes under it; the accounts' and runs' rows take more lines | home: one column, titled by a breadcrumb; search: flags alone; a unit's values stacked |
 | below 52 | drawn at 52, with no live region | drawn as at 52 |
 
-**What wraps.** Flag details and a run's risks, the agent's note, the sign-in's words, meta lines (as whole ` · `-parted groups), the close's values (under themselves), and the tools' own output (every character kept). A run's plan text is OpenTofu's, printed whole into the scrollback, and left for the terminal to wrap, as OpenTofu's own output is (decision 70). Long values in the drill-down wrap in their column.
+**What wraps.** Flag details and a run's risks, the agent's note, the sign-in's words, meta lines and the close (as whole ` · `-parted groups), a settled unit row's name and status (under its status's column), the line of units with no changes once it settles (under its first name), and the tools' own output (every character kept). A run's plan text is OpenTofu's, printed whole into the scrollback, and left for the terminal to wrap, as OpenTofu's own output is (decision 70). Long values in the drill-down wrap in their column.
 
-**What's cut.** Every row of a run's live block, a cell short of the terminal's edge. A running unit's latest line, from the end. The line of a run's units with no changes, at the edge. Change items, as under Rows. Titles that don't fit. A name is cut only where its row has no room left, with `…`; a path is cut from the start, keeping its last folders (`…/web/cdn`).
+**What's cut.** Every row of a run's live block, a cell short of the terminal's edge, and nothing a run settles into the scrollback (decision 70). A running unit's latest line, from the end. The live line of a run's units with no changes, at the edge. Change items, as under Rows. Titles that don't fit. A name is cut only where its row has no room left, with `…`; a path is cut from the start, keeping its last folders (`…/web/cdn`).
 
 **What's never cut or wrapped.** Commands, links and codes, each alone on its line. A link too wide for the line gives way to its base form.
 
@@ -416,7 +417,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 
 **`terrace`.** Home, full screen (see The full-screen views). `⏎` and `→` open, `←` goes out, `/` searches. `s` opens `show` for the run that holds what's under the cursor, `w` follows it, and `p` and `a` start a plan or an apply of what's under the cursor, which then draws in the flow.
 
-**`plan <target>`.** The title and its line, `tier production · eu-west-1 · started 14:00`, and the live block as `plan-*` draws it. When planning ends with changes, the plan prints (see The summary). In a terminal it then offers to apply its own saved plan (decision 34): its question, such as `3 destroyed. Apply 41 changes across 24 units?`, with `a apply` and `q done`, no default. The approval is the tier's, as for `apply`: pressing `a` is the click, and a plan that deletes or replaces goes on to the sign-in, its key reading `a apply, then sign in`. It applies the plan files the plan came from, with no second plan. The offer lasts until the plan expires; after that it's withdrawn, and next says to plan again. A plan with no changes asks nothing, prints no plan, and closes with `✓ planned 14:46 · no changes · 1m 47s`. A plan started with `--json` never asks; `watch` on it shows the offer, since the person watching is who'd approve it. The closes are under The close (`plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`).
+**`plan <target>`.** The title and its line, `tier production · eu-west-1 · started 14:00`, and the live block as `plan-*` draws it. When planning ends with changes, the plan prints (see The summary). In a terminal it then offers to apply its own saved plan (decision 34): its question, such as `3 destroyed. Apply 39 changes across 23 units?`, with `a apply` and `q done`, no default. The approval is the tier's, as for `apply`: pressing `a` is the click, and a plan that deletes or replaces goes on to the sign-in, its key reading `a apply, then sign in`. It applies the plan files the plan came from, with no second plan. The offer lasts until the plan expires; after that it's withdrawn, and next says to plan again. A plan with no changes asks nothing, prints no plan, and closes with `✓ planned 14:46 · no changes · 1m 47s`. A plan started with `--json` never asks; `watch` on it shows the offer, since the person watching is who'd approve it. The closes are under The close (`plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`).
 
 **`apply <target>`** in a tier that needs a human: the plan as above, then its question, the sign-in where the plan deletes or replaces, then the apply's live block, as `apply-*` draws it. Rounds after the first plan and ask again in the same flow (`done-*`). The close follows: `done-*` or `failure-*`. In a tier that allows it, there's no plan phase and no question: Terragrunt plans as it applies (`docs/design.md` §7), and the block shows the apply from the start (`apply-free-*`), its rows settling with the close.
 
@@ -480,7 +481,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 ## Testing
 
 **Golden frames.** `round3.py`'s frames are copied into the renderer's `testdata/frames/` and held cell for cell: glyph, foreground, background, bold, faint and reverse. A failing test lists the first 20 differing cells, and `-update` writes the frames again from what the tests draw. A frame that changes when nothing meant it to is a regression to fix, never a frame to rewrite.
-- **Flow frames** are whole runs: fixed events driven through a virtual terminal at the frame's width, its scrollback and screen compared. The virtual terminal applies CR, LF, CSI A, C and J, SGR and wrapping, and fails on anything else.
+- **Flow frames** are whole runs: fixed events driven through a virtual terminal at the frame's width, its scrollback and screen compared. The virtual terminal applies CR, LF, CSI A, C, J and K, SGR, the cursor hidden and shown (`CSI ? 25 l`, `h`), the synchronized update begun and ended (`CSI ? 2026 h`, `l`), and wrapping, and fails on anything else.
 - **Full-screen frames** come from a capture tool beside the program. It builds the real views with every seam faked, from fixtures named after their frames: a world, a size, and the keys pressed to reach the frame. The program's own binary never imports the fakes.
 - **The Dayfox frames** are drawn with the light shade, and with Dayfox's background given as the terminal's answer.
 - **Not goldens:** `readme` and `readme4` (legends), and `chat-*`, `prompt-*` and `approved-*` (Claude Code draws them).
@@ -495,7 +496,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 
 A flow view wider than 120 is judged at 120. What the design draws on purpose that a check would call a break goes on a list, each entry with its reason, and the test fails on an entry no longer drawn. The list starts empty: `round3.py`'s check passes every frame.
 
-**The live region's writes.** By their exact bytes: each frame one synchronized update, the cursor-up count, each line written over the last with its rest erased after, never before, and nothing written for a frame that stands still; the cursor hidden while live and shown on exit; the height cap and the order the block gives way in; the erase and redraw around the drill-down; a resize between redraws.
+**The live region's writes.** By their exact bytes: each frame one synchronized update, the cursor-up count, each line written over the last with its rest erased after, never before, and nothing written for a frame that stands still; the cursor hidden while live and shown on exit; the height cap and the order the block gives way in; a resize between redraws; and a frame whose write failed part way, its synchronized update ended as the view closes. A run's view has no drill-down to erase and redraw around (decision 70).
 
 **Colour.** Each element's escape codes at 24-bit, 256 and 16 colours; the dark or light shade from an OSC 11 answer, from `COLORFGBG`, and from neither; nothing at all under `NO_COLOR`.
 
@@ -544,7 +545,7 @@ An ASCII fallback for terminals without Unicode. Themes and colour settings (dec
 
 - **A terminal narrowed mid-run** rewraps the rows that settled before, as a terminal does. The block keeps to the new width from the next redraw, and goes while the terminal is under 52 columns or 10 rows.
 - **Below 52 columns** the flow draws at 52, so lines wider than the terminal wrap on it.
-- **Relative times in settled lines** (`expires 15:02, in 52m`) are as of when they printed. The compact summary leaves them out for that reason.
+- **Times in settled lines** are clock times (`expires 15:02`): a relative time would be stale once it printed. The run's view and the compact summary leave relative times out for that reason (decision 70).
 - **Glyph widths.** Emoji joined into one glyph count as two cells, as the Unicode width tables say. A terminal that draws them wider overflows a line of tool output that holds them.
 - **No background answer.** A light terminal that answers neither OSC 11 nor `COLORFGBG` gets the dark shade, which reads less well on it, and no band.
 - **Ctrl-Z, then `fg`.** Ctrl-Z erases the block and puts the terminal back before terrace stops, and `fg` draws the block again from where the shell left the cursor. Continued in the background (`bg`), terrace draws rows alone and reads no keys, and the keys don't come back once it's in the foreground again: Ctrl-C there is an interrupt, which detaches. Where nothing could continue it, as where terrace is a tmux pane's or an ssh session's first process, Ctrl-Z does nothing, as the system has it.
@@ -557,7 +558,7 @@ The slices go in order as a stack of PRs, at spec level; the milestone plan come
 1. **The seam.** The run's events and their payloads, the queries, and the answers, written to and read from the run record. `--json` is built from them; its compact summary joins it in slice 4. A fake run plays the k7f2 and h3w8 worlds as fixed events, which every later slice draws from.
 2. **The demo world and tapes,** beside slice 1: `world.sh`, `profile.sh`, `look.tape`, the record, finalize and review scripts, and the tapes, recording whatever terrace draws so far.
 3. **The in-flow renderer and its live region:** colour depths, the accent's shades and the background query; the width forms; every flow element (header, rows, change items, rollups, progress, running units, the failure and its error, the close and next); the live region writer; plain output; the virtual terminal and the golden-frame harness. Its frames: `plan-*`, `apply-*`, `apply-free-*`, `round2-plan-*`, `short-*`, `ctrlc-*`, `detached-*`, `failure-*`, `idle-*`, `watch-join-*`.
-4. **The summary and questions:** the summary, the question and its keys, answers, the sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `summary-*`, `summary-click-*`, `destroy-*`, `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `done-*`, `one-round-*`, `expired-*`, `rejected-*`, `cancelled-*`, `detached-waiting-*`, `run-*`, `approve-*`, and the text goldens with `approved-*`.
+4. **The summary and questions:** the summary, the question and its keys, answers, the sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `question-*`, `question-click-*` (decision 70), `destroy-*`, `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `done-*`, `one-round-*`, `expired-*`, `rejected-*`, `cancelled-*`, `detached-waiting-*`, `run-*`, `approve-*`, and the text goldens with `approved-*`.
 5. **The full-screen views:** home with its recent runs, search, the drill-down at all three levels and the log, the band, and the capture tool with its fixtures. Its frames: `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*`, `show-summary-*`, `unit-*`, `resource-*`, `show-log-*`.
 6. **The lists:** `runs`, `accounts`, `ls` and `output`, with `cancel`'s and `note`'s lines. Its frames: `runs-*`, `runs-empty-*`, `accounts-*`, `accounts-delete-*`, `ls-*`, `output-*`, `cancel-*`, `note-*`.
 

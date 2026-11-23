@@ -54,20 +54,17 @@ func (v *View) questionWords() string {
 	if sum == nil {
 		return "Apply " + string(v.run.Code) + " to " + v.target(v.run.Target) + "?"
 	}
-	var all seam.Totals
-	for _, u := range sum.Units {
-		all = all.Plus(seam.Count(u.Changes))
-	}
-	n := total(all)
-	where := "across " + Plural(len(sum.Units), "unit", "units")
-	if len(sum.Units) == 1 {
-		where = "to " + v.name(sum.Units[0].Unit)
+	applying := sum.Applying()
+	n := total(applying.Totals())
+	where := "across " + Plural(len(applying.Units), "unit", "units")
+	if len(applying.Units) == 1 {
+		where = "to " + v.name(applying.Units[0].Unit)
 	}
 	if v.run.Verb == config.VerbDestroy {
 		return "Destroy " + Plural(n, "resource", "resources") + " " + where + "?"
 	}
 	first := "Nothing is destroyed."
-	if gone := all.Of(seam.ChangeKindDestroy) + all.Of(seam.ChangeKindReplace); gone > 0 {
+	if gone := len(applying.Deletions()); gone > 0 {
 		first = itoa(gone) + " destroyed."
 	}
 	what := Plural(n, "change", "changes")

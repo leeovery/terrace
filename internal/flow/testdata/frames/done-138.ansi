@@ -252,7 +252,9 @@
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets, web/ce…
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets,
+[0m               [0;2mweb/certs, web/waf, auth/dns, data/database, api/bucket, data/catalog, data/backups, auth/alarms,
+[0m               [0;2mops/dashboards
 
 [0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds data
 [0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect (api/alb)
@@ -264,7 +266,7 @@
 [0m [0;2m│[0m The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot was taken at
  [0;2m│[0m 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;1m3 destroyed. Apply 41 changes across 24 units?[0m  [0;2mapproved 14:10
+ [0;1m3 destroyed. Apply 39 changes across 23 units?[0m  [0;2mapproved 14:10
 
 [0m [0;32m✓[0m signed in 14:11[0;2m · [0macme-prod-delete
 
@@ -285,7 +287,6 @@
 [0m [0;32m✓[0m [0;1mapi/service[0m         [0;32mapplied[0m                                                                                   [0;2m1m 05s
 [0m [0;32m✓[0m [0;1mapi/alb[0m             [0;32mapplied[0m                                                                                       [0;2m4s
 [0m [0;32m✓[0m [0;1mdata/warehouse[0m      [0;32mapplied[0m                                                                                   [0;2m2m 31s
-[0m [0;2m·[0m [0;1mdata/etl[0m            [0;2mqueued for round 2
 [0m [0;32m✓[0m [0;1mweb/cdn[0m             [0;32mapplied[0m                                                                                   [0;2m4m 47s
 [0m [0;32m✓[0m [0;1mapi/dns[0m             [0;32mapplied[0m                                                                                      [0;2m38s
 [0m [0;32m✓[0m [0;1mweb/service[0m         [0;32mapplied[0m                                                                                   [0;2m1m 21s
@@ -294,7 +295,8 @@
 [0m [0;32m✓[0m [0;1mops/alarms[0m          [0;32mapplied[0m                                                                                       [0;2m2s
 
 [0m [0;32m✓[0m round 1 applied · 39 changes · 13m 26s
- [0;2mround 2 of 2 · eu-west-1 · planned 14:24 · expires 15:24
+
+ [0;2mround 2 of 2 · planned 14:24 · expires 15:24
 
 [0m [0;38;2;98;163;251m◆[0m [0;1mdata/etl[0m  planned · [0;32m2[0m to add                                                                                     [0;2m20s
 [0m     [0;1m# aws_glue_job.events will be created

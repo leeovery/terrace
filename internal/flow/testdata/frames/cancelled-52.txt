@@ -36,7 +36,8 @@ apply)
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- ◆ data/bucket        planned · 1 to change, 1…  7s
+ ◆ data/bucket        planned · 1 to change, 1   7s
+                      to import
      # aws_s3_bucket_policy.raw will be updated in-p
 lace
      ~ resource "aws_s3_bucket_policy" "raw" {
@@ -89,7 +90,8 @@ ace
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/database       planned · 1 to add, 2 t…  18s
+ ◆ api/database       planned · 1 to add, 2 to  18s
+                      change, 1 to replace
      # aws_db_instance.main must be replaced
    -/+ resource "aws_db_instance" "main" {
          ~ engine_version = "15.4" -> "16.1" # force
@@ -193,7 +195,8 @@ d in-place
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/alb            planned · 1 to change, 1…  8s
+ ◆ api/alb            planned · 1 to change, 1   8s
+                      to destroy
      # aws_lb_listener_rule.legacy_redirect will be
 destroyed
      - resource "aws_lb_listener_rule" "legacy_redir
@@ -217,7 +220,8 @@ place
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- · data/etl           waits for round 2 · need…  9s
+ · data/etl           waits for round 2 · needs  9s
+                      data/stream applied first
  ◆ web/cdn            planned · 1 to change     44s
      # aws_cloudfront_distribution.main will be upda
 ted in-place
@@ -230,7 +234,8 @@ ly)
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- ◆ api/dns            planned · 1 to add, 1 to…  5s
+ ◆ api/dns            planned · 1 to add, 1 to   5s
+                      destroy
      # aws_route53_record.old_api will be destroyed
      - resource "aws_route53_record" "old_api" {
          - id = "old_api" -> null
@@ -295,7 +300,13 @@ xx" {
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- – no changes  platform/vpc, platform/kms, platfor…
+ – no changes  platform/vpc, platform/kms,
+               platform/logs, platform/dns,
+               ops/budgets, auth/secrets,
+               api/secrets, web/certs, web/waf,
+               auth/dns, data/database, api/bucket,
+               data/catalog, data/backups,
+               auth/alarms, ops/dashboards
 
  ✖ replaces aws_db_instance.main (api/database) ·
    engine_version 15.4 → 16.1 forces replacement ·
@@ -313,7 +324,7 @@ xx" {
  │ snapshot was taken at 13:58. The drifted rule
  │ opened port 5432 to 0.0.0.0/0 and should go.
 
- 3 destroyed. Apply 41 changes across 24 units?
+ 3 destroyed. Apply 39 changes across 23 units?
  approved 14:10
 
  ✓ signed in 14:11 · acme-prod-delete
@@ -327,22 +338,33 @@ xx" {
  ✓ ops/iam            applied                2m 06s
  ✓ platform/nodes     applied                   34s
  ✓ api/database       applied                9m 52s
- · api/cache          not run · cancelled before i…
+ · api/cache          not run · cancelled before it
+                      started
  ✓ api/queue          applied                    2s
  ✓ data/stream        applied                   48s
  ✓ web/bucket         applied                    2s
- · auth/lambda        not run · cancelled before i…
- · api/service        not run · cancelled before i…
- · api/alb            not run · cancelled before i…
+ · auth/lambda        not run · cancelled before it
+                      started
+ · api/service        not run · cancelled before it
+                      started
+ · api/alb            not run · cancelled before it
+                      started
  ✓ data/warehouse     applied                2m 31s
- · data/etl           not reached · its round neve…
+ · data/etl           not reached · its round never
+                      ran
  ✓ web/cdn            applied                4m 47s
- · api/dns            not run · cancelled before i…
- · web/service        not run · cancelled before i…
- · web/dns            not run · cancelled before i…
- · data/alarms        not run · cancelled before i…
- · ops/alarms         not run · cancelled before i…
+ · api/dns            not run · cancelled before it
+                      started
+ · web/service        not run · cancelled before it
+                      started
+ · web/dns            not run · cancelled before it
+                      started
+ · data/alarms        not run · cancelled before it
+                      started
+ · ops/alarms         not run · cancelled before it
+                      started
 
- ■ cancelled 14:17 by you · 24 changes applied · 9…
+ ■ cancelled 14:17 by you · 24 changes applied
+   9m 52s
    terrace show k7f2
    terrace apply acme-prod/production

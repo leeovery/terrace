@@ -1,6 +1,7 @@
  terrace  plan acme-prod/production                                                                                k7f2
  tier production · eu-west-1 · started 14:00
- round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02
+
+ round 1 of 2 · planned 14:02 · expires 15:02
 
  ◆ platform/ecr        planned · 1 to add                                                                            5s
      # aws_ecr_repository.worker will be created
@@ -253,7 +254,9 @@
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets, web/ce…
+ – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets,
+               web/certs, web/waf, auth/dns, data/database, api/bucket, data/catalog, data/backups, auth/alarms,
+               ops/dashboards
 
  ✖ replaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds data
  ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)

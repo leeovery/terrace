@@ -1,6 +1,7 @@
  terrace  destroy acme-staging/staging/data                                                                        r6d9
  tier staging · eu-west-1 · started 15:05
- eu-west-1 · planned 15:06 · expires 16:06
+
+ planned 15:06 · expires 16:06
 
  ◆ bucket    planned · 7 to destroy                                                                                  1s
      # aws_s3_bucket.raw will be destroyed

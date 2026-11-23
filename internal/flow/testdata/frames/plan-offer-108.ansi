@@ -252,7 +252,9 @@
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/sec…
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets,
+[0m               [0;2mapi/secrets, web/certs, web/waf, auth/dns, data/database, api/bucket, data/catalog,
+[0m               [0;2mdata/backups, auth/alarms, ops/dashboards
 
 [0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds
 [0m   [0;31mdata
@@ -261,4 +263,4 @@
 [0m [0;33m▲[0m [0;33mdrift: aws_security_group.db changed outside terrace (api/database) · this apply puts it back
 [0m [0;36m·[0m imports aws_s3_bucket.logs cleanly (data/bucket)
 
- [0;1;33m3 destroyed. Apply 41 changes across 24 units?[0m   [0;1;38;2;98;163;251ma[0m [0;2mapply, then sign in[0m   [0;1;38;2;98;163;251mq[0m [0;2mdone[0m
+ [0;1;33m3 destroyed. Apply 39 changes across 23 units?[0m   [0;1;38;2;98;163;251ma[0m [0;2mapply, then sign in[0m   [0;1;38;2;98;163;251mq[0m [0;2mdone[0m

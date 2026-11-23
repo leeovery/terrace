@@ -19,7 +19,22 @@ on" "raw" {
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platfor…
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms,
+[0m               [0;2mplatform/logs, platform/dns,
+[0m               [0;2mplatform/ecr, ops/budgets, ops/sns,
+[0m               [0;2mauth/secrets, platform/endpoints,
+[0m               [0;2mplatform/cluster, api/secrets,
+[0m               [0;2mweb/certs, web/waf, auth/pool,
+[0m               [0;2mauth/dns, ops/iam, platform/nodes,
+[0m               [0;2mapi/database, api/cache, api/queue,
+[0m               [0;2mdata/stream, data/database,
+[0m               [0;2mweb/bucket, auth/lambda, api/bucket,
+[0m               [0;2mapi/service, api/alb,
+[0m               [0;2mdata/warehouse, data/etl, web/cdn,
+[0m               [0;2mdata/catalog, data/backups,
+[0m               [0;2mauth/alarms, api/dns, web/dns,
+[0m               [0;2mdata/alarms, ops/alarms,
+[0m               [0;2mops/dashboards
 
 [0m [0;1mNothing is destroyed. Apply 2 changes across 2
 [0m [0;1munits?

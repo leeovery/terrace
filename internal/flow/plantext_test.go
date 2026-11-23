@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/frametest"
 )
 
 // tofuLines are the lines OpenTofu wrote in testdata/tofu's capture name,
@@ -28,59 +29,52 @@ func tofuLines(t *testing.T, name string) []string {
 }
 
 // Decision 70.6: a unit's plan text is OpenTofu's own, read from what it
-// wrote, in testdata/tofu as OpenTofu 1.12 wrote it: each resource's
-// block, the Plan line and the outputs' changes, as written; the refresh
-// lines, the legend, the hints, the saved plan and how to apply it
-// dropped; and what changed outside OpenTofu, which the drift's flag says,
-// left out ahead of the plan.
+// wrote, in testdata/tofu as OpenTofu 1.12 wrote it, each whole as
+// testdata/plantext holds it: every line of each section OpenTofu bounds,
+// as written, from what changed outside it, or the line after the actions
+// it will take, or the outputs' changes where it takes none, to the rule
+// that ends it. A key with a space, a deposed object, and lines inside a
+// value that read as paths or as OpenTofu's hints are the plan's own.
 func TestAUnitsPlanTextIsOpenTofusOwn(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		capture     string
-		first, last string
-		has         []string
-	}{
-		{"apply", "  # terraform_data.legacy_redirect will be destroyed", `  + parameter_group = (known after apply)`, []string{
-			"  # (because terraform_data.legacy_redirect is not in configuration)",
-			`-/+ resource "terraform_data" "main" {`,
-			`      ~ triggers_replace = "15.4" -> "16.1"`,
-			`          ~ ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06" -> "ELBSecurityPolicy-TLS13-1-2-Res-2021-06"`,
-			"            # (1 unchanged attribute hidden)",
-			"Plan: 2 to add, 1 to change, 2 to destroy.",
-			"Changes to Outputs:",
-		}},
-		{"destroy", "  # terraform_data.legacy_redirect will be destroyed", `  - endpoint = "acme-prod-api.eu-west-1" -> null`, []string{
-			`  - resource "terraform_data" "main" {`,
-			`      - triggers_replace = "15.4" -> null`,
-			"Plan: 0 to add, 0 to change, 3 to destroy.",
-		}},
-		{"outputs", "Changes to Outputs:", `  + region          = "eu-west-1"`, nil},
-		{"drift", "  # local_file.policy will be created", `  ~ policy = "6b67c5d8c26b2e32623800c84c73f4467f6a643c" -> (known after apply)`, []string{
-			`  ~ resource "terraform_data" "listener" {`,
-		}},
-	}
-	dropped := []string{"Refreshing state", "OpenTofu used the selected providers", "  + create", "OpenTofu will perform",
-		"You can apply this plan", "state, without changing", "Saved the plan", "To perform exactly", "tofu apply", "─",
-		"has been deleted", "Objects have changed outside", "Unless you have made"}
-	for _, tt := range tests {
-		t.Run(tt.capture, func(t *testing.T) {
+	for _, capture := range []string{"apply", "destroy", "outputs", "drift", "spaced-key", "deposed", "heredoc"} {
+		t.Run(capture, func(t *testing.T) {
 			t.Parallel()
-			got := flow.PlanText(tofuLines(t, tt.capture))
-			text := strings.Join(got, "\n")
-			if len(got) == 0 || got[0] != tt.first || got[len(got)-1] != tt.last {
-				t.Fatalf("the plan text reads\n%s\nwant it from %q to %q", text, tt.first, tt.last)
-			}
-			for _, want := range tt.has {
-				if !slices.Contains(got, want) {
-					t.Errorf("the plan text reads\n%s\nwant the line %q as OpenTofu wrote it", text, want)
-				}
-			}
-			for _, gone := range dropped {
-				if strings.Contains(text, gone) {
-					t.Errorf("the plan text reads\n%s\nwant %q dropped", text, gone)
-				}
-			}
+			got := flow.PlanText(tofuLines(t, capture))
+			frametest.CheckText(t, filepath.Join("testdata", "plantext", capture+".txt"), strings.Join(got, "\n")+"\n")
 		})
+	}
+}
+
+// Inside a section every line is kept as written, but for runs of blank
+// lines, which close up to one, and none opens or ends it; a section
+// OpenTofu never ends runs to the unit's last line.
+func TestAPlansBlankLinesCloseUp(t *testing.T) {
+	t.Parallel()
+	lines := []string{
+		"OpenTofu will perform the following actions:",
+		"",
+		"  # terraform_data.web will be created",
+		`  + resource "terraform_data" "web" {}`,
+		"",
+		"",
+		"  # terraform_data.db will be created",
+		`  + resource "terraform_data" "db" {}`,
+		"",
+		"Plan: 2 to add, 0 to change, 0 to destroy.",
+		"",
+	}
+	want := []string{
+		"  # terraform_data.web will be created",
+		`  + resource "terraform_data" "web" {}`,
+		"",
+		"  # terraform_data.db will be created",
+		`  + resource "terraform_data" "db" {}`,
+		"",
+		"Plan: 2 to add, 0 to change, 0 to destroy.",
+	}
+	if got := flow.PlanText(lines); !slices.Equal(got, want) {
+		t.Errorf("the plan text reads\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -95,9 +89,10 @@ func TestAPlanWithNoChangesHasNoPlanText(t *testing.T) {
 
 // Decision 70.1: a unit's latest line is OpenTofu's latest that says
 // anything of its progress, the id it names a resource by left off: a
-// resource's own line, or the line that sums its plan or apply up. The
-// plan's own text, the hints, warnings, outputs and how to apply the saved
-// plan never show.
+// resource's own line, its keys and a deposed object's words as written.
+// The lines that sum a plan or an apply up, which the unit's status says a
+// moment later, the plan's own text, the hints, warnings, outputs and how
+// to apply the saved plan never show.
 func TestAUnitsLatestLineSaysOnlyItsProgress(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -109,9 +104,12 @@ func TestAUnitsLatestLineSaysOnlyItsProgress(t *testing.T) {
 		{`module.api.aws_ecs_service.this["web"]: Modifying...`, `module.api.aws_ecs_service.this["web"]: Modifying...`},
 		{"data.aws_iam_policy_document.task: Reading...", "data.aws_iam_policy_document.task: Reading..."},
 		{"terraform_data.main (local-exec): Executing: Suppressed by quiet=true", "terraform_data.main (local-exec): Executing: Suppressed by quiet=true"},
-		{"Plan: 2 to add, 1 to change, 2 to destroy.", "Plan: 2 to add, 1 to change, 2 to destroy."},
-		{"Apply complete! Resources: 0 added, 1 changed, 0 destroyed.", "Apply complete! Resources: 0 added, 1 changed, 0 destroyed."},
-		{"No changes. Your infrastructure matches the configuration.", "No changes. Your infrastructure matches the configuration."},
+		{`terraform_data.user["Jane Doe"]: Creating...`, `terraform_data.user["Jane Doe"]: Creating...`},
+		{"terraform_data.web (deposed object 1a2b3c4d): Destroying... [id=0f5c2b1e-7d44-4c3a-9e1b-2a6d8c4f0b17]", "terraform_data.web (deposed object 1a2b3c4d): Destroying..."},
+		{"Plan: 0 to add, 1 to change, 0 to destroy.", ""},
+		{"Apply complete! Resources: 0 added, 1 changed, 0 destroyed.", ""},
+		{"Destroy complete! Resources: 3 destroyed.", ""},
+		{"No changes. Your infrastructure matches the configuration.", ""},
 		{"Warning: Resource will be removed from the state", ""},
 		{"In case you want to manage the resource again, you will have to import it.", ""},
 		{"Outputs:", ""},

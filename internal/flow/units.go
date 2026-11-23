@@ -62,12 +62,14 @@ type unitState struct {
 	round int
 	wait  *seam.Wait
 	// needs is the failed unit that kept it from running; failure how it
-	// failed; result how its part in the run ended; excluded why its exclude
-	// block left it out.
-	needs    unit.Path
-	failure  *seam.UnitFailed
-	result   *seam.Result
-	excluded string
+	// failed, and diagnosed whether its round's risks printed the tools'
+	// diagnostic of it; result how its part in the run ended; excluded why
+	// its exclude block left it out.
+	needs     unit.Path
+	failure   *seam.UnitFailed
+	diagnosed bool
+	result    *seam.Result
+	excluded  string
 }
 
 // start begins a step: an apply's is applying from the first, and a
@@ -153,10 +155,10 @@ func (v *View) shown() []*unitState {
 	return out
 }
 
-// unitRows writes the rows of the units shown at t, live or settled,
+// liveRows writes the live block's rows of the units shown at t,
 // keeping keep of them on rows of their own, the rest folded into one
-// line; then, in a plan, the units with no changes on one line.
-func (v *View) unitRows(s *sheet, t Tick, live bool, keep int) {
+// line; then the units with no changes on one line, cut at the edge.
+func (v *View) liveRows(s *sheet, t Tick, keep int) {
 	us := v.shown()
 	kept := keptRows(us, keep)
 	nameW := nameColumn(s.f, v.nameOf, us)
@@ -166,15 +168,28 @@ func (v *View) unitRows(s *sheet, t Tick, live bool, keep int) {
 			folded = append(folded, u)
 			continue
 		}
-		*s.line() = v.row(s.f, u, t, live, nameW)
+		*s.line() = v.row(s.f, u, t, nameW)
 		s.next()
 	}
 	if len(folded) > 0 {
 		foldRow(s, folded)
 	}
-	if v.phase.kind == seam.PhasePlan {
-		v.noChangesRow(s, v.phase.units)
+	if text := v.noChanges(); text != "" {
+		s.line().Put(1, markNoChanges.Text, markNoChanges.Pen)
+		s.line().Put(3, ink.Cut(text, s.f.end()-3), ink.Faint)
+		s.next()
 	}
+}
+
+// settledRows writes the rows of the units shown as they settle at t,
+// then the units with no changes on one line, wrapped.
+func (v *View) settledRows(s *sheet, t Tick) {
+	us := v.shown()
+	nameW := nameColumn(s.f, v.nameOf, us)
+	for _, u := range us {
+		v.settledRow(s, u, t, nameW)
+	}
+	v.noChangesSettled(s)
 }
 
 // keptRows are which of us keep rows of their own where keep do: the
@@ -248,22 +263,31 @@ func headWord(st status) string {
 	return "other"
 }
 
-// noChangesRow is the units of in with no changes, on one faint line
-// (decision 70.2), cut at the edge.
-func (v *View) noChangesRow(s *sheet, in map[unit.Path]bool) {
+// noChangesHead opens the line of the phase's units with no changes.
+const noChangesHead = "no changes  "
+
+// noChanges is the line of the phase's units with no changes (decision
+// 70.2), empty where it has none.
+func (v *View) noChanges() string {
 	var names []string
 	for _, u := range v.units {
-		if in[u.path] && u.status == statusUnchanged {
+		if v.phase.units[u.path] && u.status == statusUnchanged {
 			names = append(names, v.name(u.path))
 		}
 	}
 	if len(names) == 0 {
-		return
+		return ""
 	}
-	row := s.line()
-	row.Put(1, markNoChanges.Text, markNoChanges.Pen)
-	row.Put(3, ink.Cut("no changes  "+strings.Join(names, ", "), s.f.end()-3), ink.Faint)
-	s.next()
+	return noChangesHead + strings.Join(names, ", ")
+}
+
+// noChangesSettled settles the line of the phase's units with no changes,
+// faint, wrapped under its first name.
+func (v *View) noChangesSettled(s *sheet) {
+	if text := v.noChanges(); text != "" {
+		s.line().Put(1, markNoChanges.Text, markNoChanges.Pen)
+		s.wrapSpans(3, 3+ink.Width(noChangesHead), s.f.end(), []ink.Span{ink.S(text, ink.Faint)})
+	}
 }
 
 // nameColumn is the width of the names' column among us: the longest,
@@ -278,19 +302,19 @@ func nameColumn(f form, nameOf func(*unitState) string, us []*unitState) int {
 
 func (v *View) nameOf(u *unitState) string { return v.name(u.path) }
 
-// row is a unit's status row at t (decision 70.1): its mark, its name
-// bold, its status in words, OpenTofu's latest line while it's busy, and
-// its clock at the right edge. Short of room, the latest line gives way
-// first, then the name, cut from its start; a name longer than the column
-// pushes its status on rather than be cut where its row has room.
-func (v *View) row(f form, u *unitState, t Tick, live bool, nameW int) ink.Row {
+// row is a unit's live status row at t (decision 70.1): its mark, its
+// name bold, its status in words, OpenTofu's latest line while it's busy,
+// and its clock at the right edge. Short of room, the latest line gives
+// way first, then the name, cut from its start; a name longer than the
+// column pushes its status on rather than be cut where its row has room.
+func (v *View) row(f form, u *unitState, t Tick, nameW int) ink.Row {
 	var row ink.Row
 	end := f.end()
 	if c := v.clockOf(u, t); c != "" {
 		row.Right(end, ink.S(c, ink.Faint))
 		end -= ink.Width(c) + 2
 	}
-	m := v.mark(u, t, live)
+	m := v.mark(u, t, true)
 	row.Put(1, m.Text, m.Pen)
 	words := v.statusWords(u)
 	name := ink.CutPath(v.name(u.path), max(end-3-2-ink.SpansWidth(words), leastNames))
@@ -301,6 +325,23 @@ func (v *View) row(f form, u *unitState, t Tick, live bool, nameW int) ink.Row {
 		row.Put(x+2, ink.Cut(latest, end-x-2), ink.Faint)
 	}
 	return row
+}
+
+// settledRow is a unit's row as it settles into the scrollback at t: its
+// mark, its name bold, its status in words, and its clock at the right
+// edge, as its live row has them. Short of room, nothing is cut: the
+// name and the status wrap under the status's column.
+func (v *View) settledRow(s *sheet, u *unitState, t Tick, nameW int) {
+	first := s.f.end()
+	if c := v.clockOf(u, t); c != "" {
+		s.line().Right(first, ink.S(c, ink.Faint))
+		first -= ink.Width(c) + 2
+	}
+	m := v.mark(u, t, false)
+	s.line().Put(1, m.Text, m.Pen)
+	name := v.name(u.path)
+	pad := ink.S(strings.Repeat(" ", max(nameW-ink.Width(name), 0)+2), ink.Plain)
+	s.wrapSpans(3, 3+nameW+2, first, append([]ink.Span{ink.S(name, ink.Bold), pad}, v.statusWords(u)...))
 }
 
 // mark is a unit's mark: the spinner while it's busy and the block live,
@@ -339,9 +380,6 @@ func (v *View) statusWords(u *unitState) []ink.Span {
 	case statusStarting:
 		return []ink.Span{ink.S("starting OpenTofu", ink.Faint)}
 	case statusQueued:
-		if u.wait != nil {
-			return []ink.Span{ink.S("queued for round "+itoa(u.round+1), ink.Faint)}
-		}
 		return []ink.Span{ink.S("queued", ink.Faint)}
 	case statusPlanning:
 		return []ink.Span{ink.S("planning", ink.Plain)}
@@ -443,7 +481,6 @@ func countPen(k seam.ChangeKind) ink.Pen {
 	return mark(k).Pen
 }
 
-// verbOf is what a change of kind k does, as a plan's counts say it.
 // total is how many changes t counts.
 func total(t seam.Totals) int {
 	n := 0

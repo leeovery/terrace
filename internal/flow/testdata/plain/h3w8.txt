@@ -1,6 +1,7 @@
  terrace  apply acme-shared/shared                                                                                 h3w8
  tier shared · eu-west-1 · started 11:20
- eu-west-1 · planned 11:21 · expires 12:21
+
+ planned 11:21 · expires 12:21
 
  ◆ ecr/repos     planned · 1 to add, 1 to change                                                                     5s
      # aws_ecr_repository.etl will be created

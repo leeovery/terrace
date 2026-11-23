@@ -252,7 +252,9 @@
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets, web/ce…
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets,
+[0m               [0;2mweb/certs, web/waf, auth/dns, data/database, api/bucket, data/catalog, data/backups, auth/alarms,
+[0m               [0;2mops/dashboards
 
 [0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds data
 [0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect (api/alb)
@@ -264,7 +266,7 @@
 [0m [0;2m│[0m The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot was taken at
  [0;2m│[0m 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;1m3 destroyed. Apply 41 changes across 24 units?[0m  [0;2mapproved 14:10
+ [0;1m3 destroyed. Apply 39 changes across 23 units?[0m  [0;2mapproved 14:10
 
 [0m [0;32m✓[0m signed in 14:11[0;2m · [0macme-prod-delete
 

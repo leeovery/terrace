@@ -85,7 +85,7 @@ func TestOneKeypressAnswersTheQuestion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fw, got, ended, cancel := asked(t, seamtest.K7F2(), at)
-				if !fw.out.shows("3 destroyed. Apply 41 changes across 24 units?   a approve, then sign in   r reject") {
+				if !fw.out.shows("3 destroyed. Apply 39 changes across 23 units?   a approve, then sign in   r reject") {
 					t.Fatalf("the block reads %q, want the question and its keys", fw.out.block)
 				}
 				for _, k := range tt.keys {
@@ -144,7 +144,7 @@ func TestAnApprovalGivenElsewhereAnswersTheQuestionLive(t *testing.T) {
 			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt,
 		}}}
 		synctest.Wait()
-		if want := "3 destroyed. Apply 41 changes across 24 units?  approved 14:10"; !strings.Contains(fw.out.settledText(), want) {
+		if want := "3 destroyed. Apply 39 changes across 23 units?  approved 14:10"; !strings.Contains(fw.out.settledText(), want) {
 			t.Errorf("the rows settled end\n%s\nwant %q", fw.out.settledText(), want)
 		}
 		if fw.out.shows("a approve") || !fw.out.shows("waiting for your sign-in") {
@@ -178,7 +178,7 @@ func TestDetachingAtTheQuestionSaysWhatTheRunWaitsFor(t *testing.T) {
 		if end != flow.EndDetached || err != nil {
 			t.Errorf("Run() = %d, %v; want a detach", end, err)
 		}
-		if strings.Contains(fw.out.settledText(), "3 destroyed. Apply 41 changes across 24 units?") {
+		if strings.Contains(fw.out.settledText(), "3 destroyed. Apply 39 changes across 23 units?") {
 			t.Errorf("the rows settled end\n%s\nwant the question gone, what the run waits for in its place", fw.out.settledText())
 		}
 		for _, want := range []string{"k7f2 waits for your click and sign-in · expires 15:02 · detached 14:05", "terrace watch k7f2"} {
@@ -196,7 +196,7 @@ func TestQLeavesAPlansOfferStanding(t *testing.T) {
 		at := seamtest.K7F2Asking
 		fw, got, ended, cancel := asked(t, seamtest.K7F2Offer(), at)
 		defer cancel()
-		if !fw.out.shows("3 destroyed. Apply 41 changes across 24 units?   a apply, then sign in   q done") {
+		if !fw.out.shows("3 destroyed. Apply 39 changes across 23 units?   a apply, then sign in   q done") {
 			t.Fatalf("the block reads %q, want the offer and its keys", fw.out.block)
 		}
 		fw.keys <- typed('r', at, time.Second)
@@ -279,7 +279,7 @@ func TestWithNoRoomTheQuestionPrintsOnceAndIsAnsweredBelow(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(3 * flow.SpinnerFrame)
 		synctest.Wait()
-		if n := strings.Count(fw.out.settledText(), "3 destroyed. Apply 41 changes across 24 units?"); n != 1 {
+		if n := strings.Count(fw.out.settledText(), "3 destroyed. Apply 39 changes across 23 units?"); n != 1 {
 			t.Errorf("the question settled %d times, want once", n)
 		}
 		fw.keys <- typed('a', at, time.Second)
@@ -329,5 +329,30 @@ func TestTheHintsDropInTheirOrder(t *testing.T) {
 		if got := flow.KeyLineText(tt.width, keys...); got != tt.want {
 			t.Errorf("at %d the key line reads %q, want %q", tt.width, got, tt.want)
 		}
+	}
+}
+
+// Whenever the view asks, its block is the question: one that follows a
+// summary with nothing to print, the round's rows still live, shows in
+// their place, so a is never answered unseen.
+func TestTheBlockIsTheQuestionWheneverItAsks(t *testing.T) {
+	t.Parallel()
+	at := seamtest.At(14, 0, 0)
+	run := seamtest.K7F2Started()
+	v := flow.NewView(flow.Options{Zone: seamtest.Zone})
+	for _, ev := range []seam.Event{
+		run,
+		seam.UnitStarted{Unit: run.Units[0].Path, Phase: seam.PhasePlan, Round: 1},
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: at, ExpiresAt: at.Add(time.Hour), Needs: seam.NeedNone},
+		seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: at.Add(time.Hour)},
+	} {
+		v.Settle(seam.Entry{Time: at, Event: ev}, flow.MostWidth)
+	}
+	if !v.Asking() {
+		t.Fatal("the view isn't asking")
+	}
+	got := blockText(v, at)
+	if !strings.Contains(got, "a approve") || strings.Contains(got, "platform/vpc") {
+		t.Errorf("asking, the block reads\n%s\nwant the question and its keys alone", got)
 	}
 }

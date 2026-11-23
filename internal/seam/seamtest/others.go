@@ -110,6 +110,7 @@ func H3W8() Run {
 		at = at.Add(6 * time.Second)
 		if changes, ok := plan[n]; ok {
 			sum.Units = append(sum.Units, seam.UnitChanges{Unit: p, Changes: changes})
+			sum.Applies = append(sum.Applies, p)
 		} else {
 			sum.Unchanged = append(sum.Unchanged, p)
 		}
@@ -226,6 +227,7 @@ func LongNamesSummarised() Run {
 			{Unit: db, Changes: []seam.Change{dbGone}},
 			{Unit: long, Changes: []seam.Change{stageGone}},
 		},
+		Applies:  []unit.Path{db, long},
 		Excluded: []seam.UnitExcluded{{Unit: p2g7Path(longName + "-legacy"), Reason: "exclude block"}},
 	}
 	s.at(planned, sum)

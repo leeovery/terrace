@@ -249,8 +249,8 @@ func detachedWaitingAt(t *testing.T, w, h int, k7f2 seamtest.Run) *drawing {
 }
 
 // approvedAt is terrace approve u3k9, run by Lee in a terminal w by h: the
-// run's summary under its header, the question, and once approved, how to
-// follow it.
+// round's plan under the run's title, the question, and once approved, how
+// to follow it.
 func approvedAt(t *testing.T, w, h int) *drawing {
 	t.Helper()
 	run := seamtest.U3K9()

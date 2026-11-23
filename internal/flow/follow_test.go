@@ -400,6 +400,53 @@ func TestWithNoBlockCtrlCAsksItsQuestionOnceBelowTheRows(t *testing.T) {
 	}
 }
 
+// Where no live block can show the run's title, it settles once, as the
+// run starts: an apply with no approval, on a terminal too short, too
+// narrow or in its background, or with rows alone, says what it is long
+// before its close (design/terminal-ui.md, "Width").
+func TestWithNoBlockTheTitleSettlesAsTheRunStarts(t *testing.T) {
+	tests := []struct {
+		name      string
+		rowsAlone bool
+		screen    flow.Screen
+	}{
+		{"too short", false, flow.Screen{Width: 108, Height: 8}},
+		{"too narrow", false, flow.Screen{Width: 40, Height: 40}},
+		{"in the background", false, flow.Screen{Width: 108, Height: 40, Background: true}},
+		{"rows alone", true, flow.Screen{Width: 108, Height: 40}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fw := newFollowing(seamtest.P2G7Applying)
+				fw.out.rowsAlone = tt.rowsAlone
+				fw.size.Store(&tt.screen)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ended := fw.run(ctx)
+				fw.events <- flow.Event{CaughtUp: true}
+				run := seamtest.P2G7().Until(seamtest.P2G7Applying)
+				fw.events <- flow.Event{Entry: run[0]}
+				synctest.Wait()
+				if got := fw.out.settledText(); !strings.Contains(got, "terrace  apply acme-staging/staging/api") || !strings.Contains(got, "tier staging") {
+					t.Errorf("as the run starts, the rows settled read\n%s\nwant its title and the line under it", got)
+				}
+				for _, e := range run[1:] {
+					fw.events <- flow.Event{Entry: e}
+				}
+				synctest.Wait()
+				if n := strings.Count(fw.out.settledText(), "terrace  apply"); n != 1 {
+					t.Errorf("the title settled %d times, want once:\n%s", n, fw.out.settledText())
+				}
+				cancel()
+				if _, err := ended(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
 // A context that ends as the record's events stop is a detach, every time,
 // never a view gone with nothing said.
 func TestAContextEndingAsTheEventsStopDetaches(t *testing.T) {

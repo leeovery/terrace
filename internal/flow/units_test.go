@@ -24,8 +24,9 @@ func blockText(v *flow.View, now time.Time) string {
 
 // Decision 70.1: a unit's row says where it stands in words: planning,
 // with OpenTofu's latest line that says anything of progress, the id it
-// names a resource by left off and its plan's own text never shown there;
-// then planned, with its counts as OpenTofu words them.
+// names a resource by left off, and its plan's own text and the line that
+// sums it up never shown there; then planned, with its counts as OpenTofu
+// words them.
 func TestAUnitsRowSaysWhereItStandsInWords(t *testing.T) {
 	t.Parallel()
 	started := seamtest.At(14, 0, 0)
@@ -43,12 +44,12 @@ func TestAUnitsRowSaysWhereItStandsInWords(t *testing.T) {
 	}{
 		{"aws_vpc.main: Refreshing state... [id=vpc-0a1b2c3d4e5f60718]", "planning  aws_vpc.main: Refreshing state..."},
 		{`  ~ resource "aws_vpc" "main" {`, "planning  aws_vpc.main: Refreshing state..."},
-		{"Plan: 0 to add, 1 to change, 0 to destroy.", "planning  Plan: 0 to add, 1 to change, 0 to destroy."},
-		{`    tofu apply "tfplan"`, "planning  Plan: 0 to add, 1 to change, 0 to destroy."},
+		{"Plan: 0 to add, 1 to change, 0 to destroy.", "planning  aws_vpc.main: Refreshing state..."},
+		{`    tofu apply "tfplan"`, "planning  aws_vpc.main: Refreshing state..."},
 	}
 	for _, step := range steps {
 		settle(2*time.Second, seam.UnitOutput{Unit: u.Path, Line: step.line})
-		if got := blockText(v, started.Add(2*time.Second)); !strings.Contains(got, step.want) || strings.Contains(got, "[id=") {
+		if got := blockText(v, started.Add(2*time.Second)); !strings.Contains(got, step.want) || strings.Contains(got, "[id=") || strings.Contains(got, "to add") {
 			t.Errorf("after %q the block reads\n%s\nwant %q", step.line, got, step.want)
 		}
 	}
@@ -118,18 +119,31 @@ func TestALongRiskKeepsItsNames(t *testing.T) {
 	}
 }
 
-// Decision 70.1: as a round's apply begins, each of its units waits its
-// turn, queued, until it starts, and one waiting for the next round reads
-// queued for it.
+// Decision 70.1: as a round's apply begins, each of the units it applies
+// waits its turn, queued, until it starts; one waiting for the next round
+// isn't among them.
 func TestAnApplysUnitsQueueUntilTheyStart(t *testing.T) {
 	t.Parallel()
 	got := blockText(k7f2Applying(t), seamtest.K7F2Applying)
-	for _, want := range []string{" · api/cache           queued", " · data/etl            queued for round 2", " ⠋ api/database        applying"} {
+	for _, want := range []string{" · api/cache           queued", " ⠋ api/database        applying", "applying across 23 units…"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the apply's block reads\n%s\nwant %q", got, want)
 		}
 	}
-	if strings.Contains(got, "planned") {
-		t.Errorf("the apply's block reads\n%s\nwant no unit still planned", got)
+	if strings.Contains(got, "planned") || strings.Contains(got, "data/etl") {
+		t.Errorf("the apply's block reads\n%s\nwant no unit still planned, and none for round 2", got)
+	}
+}
+
+// The round's question counts what the round applies, and only that, as
+// its apply's block and its close do: k7f2's round 1 leaves data/etl's 2
+// changes to round 2.
+func TestTheQuestionCountsWhatTheRoundApplies(t *testing.T) {
+	t.Parallel()
+	text := liveText(t, seamtest.K7F2(), 108)
+	for _, want := range []string{"3 destroyed. Apply 39 changes across 23 units?", "✓ round 1 applied · 39 changes"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the run drew\n%s\nwant %q", text, want)
+		}
 	}
 }

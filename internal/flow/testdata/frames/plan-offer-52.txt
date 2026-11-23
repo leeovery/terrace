@@ -36,7 +36,8 @@ apply)
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- ◆ data/bucket        planned · 1 to change, 1…  7s
+ ◆ data/bucket        planned · 1 to change, 1   7s
+                      to import
      # aws_s3_bucket_policy.raw will be updated in-p
 lace
      ~ resource "aws_s3_bucket_policy" "raw" {
@@ -89,7 +90,8 @@ ace
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/database       planned · 1 to add, 2 t…  18s
+ ◆ api/database       planned · 1 to add, 2 to  18s
+                      change, 1 to replace
      # aws_db_instance.main must be replaced
    -/+ resource "aws_db_instance" "main" {
          ~ engine_version = "15.4" -> "16.1" # force
@@ -193,7 +195,8 @@ d in-place
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/alb            planned · 1 to change, 1…  8s
+ ◆ api/alb            planned · 1 to change, 1   8s
+                      to destroy
      # aws_lb_listener_rule.legacy_redirect will be
 destroyed
      - resource "aws_lb_listener_rule" "legacy_redir
@@ -217,7 +220,8 @@ place
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- · data/etl           waits for round 2 · need…  9s
+ · data/etl           waits for round 2 · needs  9s
+                      data/stream applied first
  ◆ web/cdn            planned · 1 to change     44s
      # aws_cloudfront_distribution.main will be upda
 ted in-place
@@ -230,7 +234,8 @@ ly)
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- ◆ api/dns            planned · 1 to add, 1 to…  5s
+ ◆ api/dns            planned · 1 to add, 1 to   5s
+                      destroy
      # aws_route53_record.old_api will be destroyed
      - resource "aws_route53_record" "old_api" {
          - id = "old_api" -> null
@@ -295,7 +300,13 @@ xx" {
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- – no changes  platform/vpc, platform/kms, platfor…
+ – no changes  platform/vpc, platform/kms,
+               platform/logs, platform/dns,
+               ops/budgets, auth/secrets,
+               api/secrets, web/certs, web/waf,
+               auth/dns, data/database, api/bucket,
+               data/catalog, data/backups,
+               auth/alarms, ops/dashboards
 
  ✖ replaces aws_db_instance.main (api/database) ·
    engine_version 15.4 → 16.1 forces replacement ·
@@ -307,6 +318,6 @@ xx" {
    terrace (api/database) · this apply puts it back
  · imports aws_s3_bucket.logs cleanly (data/bucket)
 
- 3 destroyed. Apply 41 changes across 24 units?
+ 3 destroyed. Apply 39 changes across 23 units?
  a apply, then sign in   q done
 

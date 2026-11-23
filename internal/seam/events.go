@@ -3,6 +3,7 @@ package seam
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -166,6 +167,10 @@ type Summary struct {
 	// Terragrunt names one (4.6.4). Each unit of the round is in Units,
 	// Unchanged, Excluded or NotPlanned.
 	NotPlanned []UnitNotPlanned `json:"not_planned,omitempty"`
+	// Applies are the units of Units the round applies, in run order: not
+	// those that wait for a later round, nor those planned against mock
+	// outputs from outside the run.
+	Applies []unit.Path `json:"applies,omitempty"`
 }
 
 // UnitNotPlanned is a unit a round's plan has no plan of, and the unit
@@ -173,6 +178,13 @@ type Summary struct {
 type UnitNotPlanned struct {
 	Unit  unit.Path `json:"unit"`
 	Needs unit.Path `json:"needs,omitzero"`
+}
+
+// Applying is s of the units its round applies alone: its Units narrowed
+// to its Applies.
+func (s Summary) Applying() Summary {
+	s.Units = slices.DeleteFunc(slices.Clone(s.Units), func(u UnitChanges) bool { return !slices.Contains(s.Applies, u.Unit) })
+	return s
 }
 
 // Totals count the round's changes by kind.

@@ -1,7 +1,8 @@
  terrace  apply acme-shared/shared             h3w8
  eu-west-1 · planned 11:21 · expires 12:21
 
- ◆ ecr/repos     planned · 1 to add, 1 to chan…  5s
+ ◆ ecr/repos     planned · 1 to add, 1 to        5s
+                 change
      # aws_ecr_repository.etl will be created
      + resource "aws_ecr_repository" "etl" {
          + id = (known after apply)
@@ -15,7 +16,8 @@ ted in-place
        }
    Plan: 1 to add, 1 to change, 0 to destroy.
 
- ◆ iam/sso       planned · 1 to change, 1 to m…  5s
+ ◆ iam/sso       planned · 1 to change, 1 to     5s
+                 move
      # aws_ssoadmin_permission_set.readonly has move
 d to aws_ssoadmin_permission_set.read_only
        resource "aws_ssoadmin_permission_set" "read_
@@ -40,8 +42,8 @@ policy" "read_only" {
 orget.
 
  – no changes  dns/zones
- ◌ network/transit  excluded
-     its exclude block leaves it out
+ ◌ network/transit  excluded · its exclude block
+     leaves it out
 
  · moves aws_ssoadmin_permission_set.readonly to
    read_only (iam/sso)

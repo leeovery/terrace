@@ -271,6 +271,7 @@ func (w *world) waiting(need seam.Need) *record.Run {
 			w.t.Fatal(err)
 		}
 		sum.Units = append(sum.Units, seam.UnitChanges{Unit: u, Changes: read.Changes, Outputs: read.Outputs})
+		sum.Applies = append(sum.Applies, u)
 		sum.Flags = append(sum.Flags, read.Flags...)
 	}
 	seam.SortFlags(sum.Flags)

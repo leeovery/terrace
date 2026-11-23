@@ -297,10 +297,7 @@ func (v *View) deletes() string {
 	if v.summary == nil {
 		return ""
 	}
-	var t seam.Totals
-	for _, u := range v.summary.Units {
-		t = t.Plus(seam.Count(u.Changes))
-	}
+	t := v.summary.Applying().Totals()
 	switch replaces, destroys := t.Of(seam.ChangeKindReplace) > 0, t.Of(seam.ChangeKindDestroy) > 0; {
 	case replaces && destroys:
 		return "replaces and destroys"

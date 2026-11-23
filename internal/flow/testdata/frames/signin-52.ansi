@@ -36,8 +36,9 @@ apply)
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;38;2;98;163;251m◆[0m [0;1mdata/bucket[0m        planned · [0;33m1[0m to change, [0;36m1[0m…  [0;2m7s
-[0m     [0;1m# aws_s3_bucket_policy.raw will be updated in-p
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/bucket[0m        planned · [0;33m1[0m to change, [0;36m1[0m   [0;2m7s
+[0m                      to import
+     [0;1m# aws_s3_bucket_policy.raw will be updated in-p
 lace
 [0m     [0;33m~[0m resource "aws_s3_bucket_policy" "raw" {
            id = "raw"
@@ -89,8 +90,9 @@ ace
        }
    [0;1mPlan: 0 to add, 2 to change, 0 to destroy.
 
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/database[0m       planned · [0;32m1[0m to add, [0;33m2[0m t…  [0;2m18s
-[0m     [0;1m# aws_db_instance.main must be replaced
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/database[0m       planned · [0;32m1[0m to add, [0;33m2[0m to  [0;2m18s
+[0m                      change, [0;31m1[0m to replace
+     [0;1m# aws_db_instance.main must be replaced
 [0m   [0;31m-[0m/[0;32m+[0m resource "aws_db_instance" "main" {
          [0;33m~[0m engine_version = "15.4" -> "16.1" [0;31m# force
 s replacement
@@ -193,8 +195,9 @@ d in-place
        }
    [0;1mPlan: 0 to add, 2 to change, 0 to destroy.
 
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/alb[0m            planned · [0;33m1[0m to change, [0;31m1[0m…  [0;2m8s
-[0m     [0;1m# aws_lb_listener_rule.legacy_redirect will be
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/alb[0m            planned · [0;33m1[0m to change, [0;31m1[0m   [0;2m8s
+[0m                      to destroy
+     [0;1m# aws_lb_listener_rule.legacy_redirect will be
 destroyed
 [0m     [0;31m-[0m resource "aws_lb_listener_rule" "legacy_redir
 ect" {
@@ -217,7 +220,8 @@ place
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;2m·[0m [0;1mdata/etl[0m           [0;36mwaits for round 2 · need…[0m  [0;2m9s
+[0m [0;2m·[0m [0;1mdata/etl[0m           [0;36mwaits for round 2 · needs[0m  [0;2m9s
+[0m                      [0;36mdata/stream applied first
 [0m [0;38;2;98;163;251m◆[0m [0;1mweb/cdn[0m            planned · [0;33m1[0m to change     [0;2m44s
 [0m     [0;1m# aws_cloudfront_distribution.main will be upda
 ted in-place
@@ -230,8 +234,9 @@ ly)
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/dns[0m            planned · [0;32m1[0m to add, [0;31m1[0m to…  [0;2m5s
-[0m     [0;1m# aws_route53_record.old_api will be destroyed
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/dns[0m            planned · [0;32m1[0m to add, [0;31m1[0m to   [0;2m5s
+[0m                      destroy
+     [0;1m# aws_route53_record.old_api will be destroyed
 [0m     [0;31m-[0m resource "aws_route53_record" "old_api" {
          [0;31m-[0m id = "old_api" -> null
        }
@@ -295,7 +300,13 @@ xx" {
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platfor…
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms,
+[0m               [0;2mplatform/logs, platform/dns,
+[0m               [0;2mops/budgets, auth/secrets,
+[0m               [0;2mapi/secrets, web/certs, web/waf,
+[0m               [0;2mauth/dns, data/database, api/bucket,
+[0m               [0;2mdata/catalog, data/backups,
+[0m               [0;2mauth/alarms, ops/dashboards
 
 [0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) ·
 [0m   [0;31mengine_version 15.4 → 16.1 forces replacement ·
@@ -313,7 +324,7 @@ xx" {
  [0;2m│[0m snapshot was taken at 13:58. The drifted rule
  [0;2m│[0m opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;1m3 destroyed. Apply 41 changes across 24 units?
+ [0;1m3 destroyed. Apply 39 changes across 23 units?
 [0m [0;2mapproved 14:10
 
 [0m [0;38;2;98;163;251m⠋[0m [0;1;33mwaiting for your sign-in[0m  [0;2mcode expires in 9m 40s

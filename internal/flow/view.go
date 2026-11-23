@@ -38,10 +38,6 @@ type Options struct {
 	// being none: Ctrl-C is never asked about, so the key line leaves it out,
 	// and no question is put.
 	KeysUnread bool
-	// Blockless is whether no live block is drawn, as where output isn't a
-	// terminal: the run's title, which the block would show, settles as the
-	// run starts.
-	Blockless bool
 	// Now is the clock rows settle by; nil reads the time of the event
 	// that settles them.
 	Now func() time.Time
@@ -135,7 +131,7 @@ type phase struct {
 	live  bool
 	kind  seam.Phase
 	round int
-	// units are the phase's units, in run order.
+	// units are the phase's units.
 	units map[unit.Path]bool
 }
 
@@ -184,9 +180,6 @@ func (v *View) take(s *sheet, e seam.Entry) {
 	switch ev := e.Event.(type) {
 	case seam.RunStarted:
 		v.start(ev, e.Time)
-		if v.opt.Blockless && v.showing() {
-			v.settleTitle(s)
-		}
 	case seam.UnitStarted:
 		v.unitStarted(ev, e.Time)
 	case seam.UnitOutput:
@@ -326,30 +319,26 @@ func (v *View) summarised(s *sheet, sum seam.Summary, now time.Time) {
 
 // applyStarted begins a round's apply, its plan ended: the notes held for
 // a plan it never printed print first. Its live block holds the units the
-// round's plan changes, or with none, as where Terragrunt plans as it
-// applies, every unit of the run; each planned waits its turn, queued, as
-// one that waits for a later round does for that round.
+// round applies, or with no plan, as where Terragrunt plans as it applies,
+// every unit of the run; each planned waits its turn, queued.
 func (v *View) applyStarted(s *sheet, ev seam.ApplyStarted) {
 	v.releaseNotes(s)
 	v.begin(seam.PhaseApply, ev.Round, v.applying(ev.Round))
 	for _, u := range v.units {
-		if v.phase.units[u.path] && (u.status == statusPlanned || u.status == statusWaits) {
+		if v.phase.units[u.path] && u.status == statusPlanned {
 			u.status = statusQueued
 		}
 	}
 }
 
 // applying are the units a round's apply takes, in run order: those its
-// plan has changes for, or every unit of the run where it has no plan.
+// plan's summary says it applies, or every unit of the run where it has no
+// plan.
 func (v *View) applying(round int) []unit.Path {
 	if v.summary == nil || v.summary.Round != round {
 		return v.paths()
 	}
-	var out []unit.Path
-	for _, u := range v.summary.Units {
-		out = append(out, u.Unit)
-	}
-	return out
+	return v.summary.Applies
 }
 
 // roundFinished settles a round's apply where another round follows: its
@@ -373,18 +362,25 @@ func (v *View) roundFinished(s *sheet, ev seam.RoundFinished, at time.Time) {
 	v.rounds = max(v.rounds, v.round)
 	v.settleBlock(s, Tick{Now: at})
 	s.gap(1)
-	row := s.line()
-	row.Put(1, markApplied.Text, markApplied.Pen)
-	row.Put(3, "round "+itoa(ev.Round)+" applied · "+Plural(total(ev.Totals), "change", "changes")+" · "+elapsed(ev.Duration), ink.Plain)
-	s.next()
+	s.line().Put(1, markApplied.Text, markApplied.Pen)
+	s.groups(3, []group{
+		{ink.S("round "+itoa(ev.Round)+" applied", ink.Plain)},
+		{ink.S(changesWords(total(ev.Totals)), ink.Plain)},
+		{ink.S(elapsed(ev.Duration), ink.Plain)},
+	}, PartedBy(ink.S(" · ", ink.Plain)))
 	v.begin(seam.PhasePlan, v.round, next)
 }
 
 // runFinished settles the run's close: the live block's rows as they
-// stand, where it has any, then how the run ended and its next steps.
+// stand, where it has any, with the units the run never reached, as one
+// waiting for a round that never ran, then how the run ended and its next
+// steps.
 func (v *View) runFinished(s *sheet, ev seam.RunFinished, at time.Time) {
 	for _, r := range ev.Results {
 		v.unit(r.Unit).ended(r)
+		if r.Outcome == seam.OutcomeNotReached && v.phase.units != nil {
+			v.phase.units[r.Unit] = true
+		}
 	}
 	v.question, v.signingIn = nil, false
 	v.finished = true
@@ -405,7 +401,21 @@ func (v *View) settleBlock(s *sheet, t Tick) {
 		v.settleTitle(s)
 		s.gap(1)
 	}
-	v.unitRows(s, t, false, len(v.shown()))
+	v.settledRows(s, t)
+}
+
+// SettleTitle is the run's title and the line under it, to settle where
+// no live block shows them: on a terminal too narrow, too short or too
+// dumb for one, in its background, or where output isn't a terminal. It's
+// nothing before the run starts, or the round the view opens at, and once
+// they've settled.
+func (v *View) SettleTitle(width int) []ink.Row {
+	if v.titled || v.finished || v.started.IsZero() || !v.showing() {
+		return nil
+	}
+	s := newSheet(v.form(width))
+	v.settleTitle(s)
+	return v.settled(s)
 }
 
 // settleTitle settles the run's title and the line under it as the run

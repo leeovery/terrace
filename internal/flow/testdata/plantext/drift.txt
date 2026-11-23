@@ -1,0 +1,42 @@
+Note: Objects have changed outside of OpenTofu
+OpenTofu detected the following changes made outside of OpenTofu since the
+last "tofu apply" which may have affected this plan:
+  # local_file.policy has been deleted
+  - resource "local_file" "policy" {
+      - id                   = "6b67c5d8c26b2e32623800c84c73f4467f6a643c" -> null
+        # (10 unchanged attributes hidden)
+    }
+Unless you have made equivalent changes to your configuration, or ignored the
+relevant attributes using ignore_changes, the following plan may include
+actions to undo or respond to these changes.
+  # local_file.policy will be created
+  + resource "local_file" "policy" {
+      + content              = jsonencode(
+            {
+              + port = 443
+            }
+        )
+      + content_base64sha256 = (known after apply)
+      + content_base64sha512 = (known after apply)
+      + content_md5          = (known after apply)
+      + content_sha1         = (known after apply)
+      + content_sha256       = (known after apply)
+      + content_sha512       = (known after apply)
+      + directory_permission = "0777"
+      + file_permission      = "0777"
+      + filename             = "./policy.json"
+      + id                   = (known after apply)
+    }
+  # terraform_data.listener will be updated in-place
+  ~ resource "terraform_data" "listener" {
+        id     = "cb2fcc59-0b9e-d8ba-1d4c-df00ecfd045e"
+      ~ input  = {
+          ~ port = 443 -> 8443
+        }
+      ~ output = {
+          - port = 443
+        } -> (known after apply)
+    }
+Plan: 1 to add, 1 to change, 0 to destroy.
+Changes to Outputs:
+  ~ policy = "6b67c5d8c26b2e32623800c84c73f4467f6a643c" -> (known after apply)

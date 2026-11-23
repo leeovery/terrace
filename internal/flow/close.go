@@ -10,18 +10,20 @@ import (
 )
 
 // close settles the run's close (decision 70.3): a blank row, one line for
-// how the run ended, the tools' diagnostic where a unit failed, then the
-// commands of its next steps.
+// how the run ended, the tools' diagnostic where a unit failed and its
+// round's risks didn't print it, then the commands of its next steps.
 func (v *View) close(s *sheet, ev seam.RunFinished, at time.Time) {
 	v.space(s)
-	mark, words, pen := v.closing(ev, at)
-	row := s.line()
-	row.Put(1, mark.Text, mark.Pen)
-	row.Put(3, ink.Cut(words, s.f.end()-3), pen)
-	s.next()
+	mark, facts, pen := v.closing(ev, at)
+	gs := make([]group, len(facts))
+	for i, f := range facts {
+		gs[i] = group{ink.S(f, pen)}
+	}
+	s.line().Put(1, mark.Text, mark.Pen)
+	s.groups(3, gs, PartedBy(ink.S(" · ", pen)))
 	if ev.End == seam.StateFailed {
 		for _, u := range v.units {
-			if u.failure != nil && len(u.failure.Diagnostic) > 0 {
+			if u.failure != nil && len(u.failure.Diagnostic) > 0 && !u.diagnosed {
 				s.gap(1)
 				diagnostic(s, trimBlank(u.failure.Diagnostic))
 			}
@@ -30,21 +32,21 @@ func (v *View) close(s *sheet, ev seam.RunFinished, at time.Time) {
 	v.commands(s, ev)
 }
 
-// closing is a close's mark, words and pen for how the run ended: when,
+// closing is a close's mark, facts and pen for how the run ended: when,
 // what applied, and the run's time.
-func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, string, ink.Pen) {
+func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, ink.Pen) {
 	took := elapsed(ev.Duration)
 	n := total(ev.Totals)
 	switch ev.End {
 	case seam.StateDone:
 		if v.run.Verb == config.VerbPlan && !v.offerTaken() {
-			return markApplied, v.doneWords("planned", at, v.plannedWords(), took), ink.Plain
+			return markApplied, v.doneFacts("planned", at, v.plannedWords(), took), ink.Plain
 		}
 		verb := "applied"
 		if v.run.Verb == config.VerbDestroy {
 			verb = "destroyed"
 		}
-		return markApplied, v.doneWords(verb, at, Plural(n, "change", "changes"), took), ink.Plain
+		return markApplied, v.doneFacts(verb, at, changesWords(n), took), ink.Plain
 	case seam.StateFailed:
 		var names []string
 		for _, u := range v.units {
@@ -52,11 +54,11 @@ func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, string, ink
 				names = append(names, v.name(u.path))
 			}
 		}
-		words := []string{"failed " + Clock(at, v.opt.Zone)}
+		facts := []string{"failed " + Clock(at, v.opt.Zone)}
 		if len(names) > 0 {
-			words = append(words, strings.Join(names, ", "))
+			facts = append(facts, strings.Join(names, ", "))
 		}
-		return markFailed, strings.Join(append(words, took), " · "), ink.RedBold
+		return markFailed, append(facts, took), ink.RedBold
 	case seam.StateCancelled:
 		when, by := at, seam.By("")
 		if v.cancel != nil {
@@ -65,32 +67,42 @@ func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, string, ink
 				by = c.By
 			}
 		}
-		return ink.S("■", ink.YellowPen), "cancelled " + v.byAt(when, by) + " · " + appliedWords(n) + " · " + took, ink.Plain
+		return ink.S("■", ink.YellowPen), []string{"cancelled " + v.byAt(when, by), appliedWords(n), took}, ink.Plain
 	case seam.StateRejected:
-		return ink.S("■", ink.YellowPen), "rejected " + v.byAt(v.answeredAt(at)) + " · " + appliedWords(n) + " · " + took, ink.Plain
+		return ink.S("■", ink.YellowPen), []string{"rejected " + v.byAt(v.answeredAt(at)), appliedWords(n), took}, ink.Plain
 	case seam.StateExpired:
-		return ink.S("◷", ink.Faint), "expired " + Clock(at, v.opt.Zone) + " · " + appliedWords(n) + " · " + took, ink.Plain
+		return ink.S("◷", ink.Faint), []string{"expired " + Clock(at, v.opt.Zone), appliedWords(n), took}, ink.Plain
 	case seam.StatePlanning, seam.StatePlanned, seam.StateWaiting, seam.StateSigningIn, seam.StateApplying,
 		seam.StateDestroying, seam.StateCancelling:
 	}
-	return markQuiet, string(ev.End) + " " + Clock(at, v.opt.Zone) + " · " + took, ink.Plain
+	return markQuiet, []string{string(ev.End) + " " + Clock(at, v.opt.Zone), took}, ink.Plain
 }
 
-// doneWords are a done run's words: what it did and when, how much, and
+// doneFacts are a done run's facts: what it did and when, how much, and
 // its time.
-func (v *View) doneWords(verb string, at time.Time, much, took string) string {
-	return verb + " " + Clock(at, v.opt.Zone) + " · " + much + " · " + took
+func (v *View) doneFacts(verb string, at time.Time, much, took string) []string {
+	return []string{verb + " " + Clock(at, v.opt.Zone), much, took}
 }
 
-// plannedWords are how much a plan that ended planned: no changes, or how
-// many.
+// plannedWords are how much a plan that ended planned: how many changes,
+// counted as its units' rows and its question count them, its outputs'
+// changes where it has no other, or no changes.
 func (v *View) plannedWords() string {
-	n, outputs := 0, false
+	var t seam.Totals
+	outputs := false
 	for _, u := range v.units {
-		n += len(u.changes)
+		t = t.Plus(seam.Count(u.changes))
 		outputs = outputs || u.outputs
 	}
-	if n == 0 && !outputs {
+	if total(t) == 0 && outputs {
+		return "output changes"
+	}
+	return changesWords(total(t))
+}
+
+// changesWords are n changes as a close counts them, none as no changes.
+func changesWords(n int) string {
+	if n == 0 {
 		return "no changes"
 	}
 	return Plural(n, "change", "changes")

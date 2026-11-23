@@ -49,7 +49,7 @@ Examples use the frames' world: a repo at `~/infra` with the accounts acme-prod,
 
 1.1.8 OpenTofu's and Terragrunt's own diagnostics reach the user verbatim. [docs/design.md §3]
 
-1.1.9 People approve against a summary of what's added, changed and removed, with the dangers flagged, not against raw plan output. [docs/design.md §3, §8]
+1.1.9 People approve against the round's plan: OpenTofu's own text of each unit's changes, gathered across the run's units, each unit's status in words, and the dangers flagged. The agent's chat carries terrace's compact summary (7.1.1). [docs/design.md §3, §8; decision 70]
 
 1.1.10 terrace never logs in. It notices missing or expired credentials and gives the command that fixes them. The delete sign-in is part of approval, not a login. [decision 46]
 
@@ -234,7 +234,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.4.5 A run whose units need different profiles for the same phase, or different delete sign-ins, is refused before it starts. The refusal names the accounts and the profile each needs, with one command per account as next steps. A run whose units share one profile may span accounts. [Claude's proposal]
 
-2.4.6 The tier a run shows, in its header, in `runs` and in `--json`, is the tier of its strictest unit for its verb; between tiers equally strict, the first in the file. [design/terminal-ui.md, "The output seam"; Claude's proposal]
+2.4.6 The tier a run shows, on the line under its title, in `runs` and in `--json`, is the tier of its strictest unit for its verb; between tiers equally strict, the first in the file. [design/terminal-ui.md, "The output seam"; Claude's proposal; decision 70]
 
 2.4.7 A tier that names no profile for a phase sets no requirement for it. A run's profile for a phase is the one its units' tiers name; where none names one, the run uses the environment's own credentials (6.1.3). A conflict (2.4.5) is two units naming different profiles. [Claude's derivation, so a plan of an account folder works under 2.3.20's example]
 
@@ -320,9 +320,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.1.3 `terrace`, with no command, opens home full screen. When its output isn't a terminal, it prints the runs going or waiting and the account logins. [design/terminal-ui.md, "Scope", "Per command"]
 
-3.1.4 `terrace plan <target>` plans the target's units, saves the plan files and prints the summary. In a terminal, a plan with changes ends by offering to apply them (§4.7). [decisions 19, 34]
+3.1.4 `terrace plan <target>` plans the target's units, saves the plan files and prints the round's plan (7.1.2). In a terminal, a plan with changes ends by offering to apply them (§4.7). [decisions 19, 34; decision 70]
 
-3.1.5 `terrace apply <target>` plans, shows the summary, waits for approval where the tier needs it, then applies the plan files approved. In a tier that allows it, it applies directly. [decisions 12, 19]
+3.1.5 `terrace apply <target>` plans, shows the round's plan (7.1.2), waits for approval where the tier needs it, then applies the plan files approved. In a tier that allows it, it applies directly. [decisions 12, 19; decision 70]
 
 3.1.6 `terrace destroy <target>` does the same for a destroy. Any destroy in a human tier needs the click and the sign-in. [decisions 19, 20]
 
@@ -456,6 +456,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.4.35 `accounts --json` lists every plan and apply profile an account's tiers name, each with its login and write check. A login or check terrace couldn't make is a fact on its row, `unchecked` with its reason, and never fails the command. A login the environment can't tell, with no account guard and no credentials in it (6.3.6), reads `environment_empty`. [decision 61; Claude's call]
 
+3.4.36 `summary` also holds `applies`: the units of its `units` the round applies, in run order, those that wait for a later round and those planned against mock outputs from outside the run left out. The run's view counts its question, and begins its apply, from these alone. [decision 70; Claude's call]
+
 ### 3.5 Exit statuses
 
 3.5.1 Exit 0: the command did what it was asked. A run started with `--json`, a run done, a plan with or without changes, a list printed, an approval recorded, a detach. [Claude's proposal]
@@ -482,7 +484,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.S1 Given the agent, when it runs `terrace apply acme-prod/production --json`, then terrace returns at once a run with its code, state `planning` and `watch`, exits 0, and the run goes on detached. (3.3.4, 3.4.3, 3.5.1)
 
-3.S2 Given `terrace apply` with its output piped to a file, when the run reaches its question, then the file holds the settled lines, the summary, `k7f2 waits for your click and sign-in · expires 15:02` and `terrace watch k7f2`, with no escape codes, and the command exits 4. (3.3.2, 3.5.5)
+3.S2 Given `terrace apply` with its output piped to a file, when the run reaches its question, then the file holds the settled lines, the round's plan, `k7f2 waits for your click and sign-in · expires 15:02` and `terrace watch k7f2`, with no escape codes, and the command exits 4. (3.3.2, 3.5.5) [decision 70]
 
 3.S3 Given `terrace show k7f2 --log --json`, then terrace refuses it as a usage error whose next step is `terrace show k7f2 --log`, and exits 2. (3.2.6, 3.5.3)
 
@@ -542,7 +544,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.3.2 A destroy that needs a person plans with `-destroy` and saves its files, as an apply does. [decision 12; Claude's derivation]
 
-4.3.3 Where the verb is `allow`, `apply` and `destroy` run `terragrunt run --all <verb>` with no plan phase and no question: Terragrunt plans as it applies. A unit with no changes folds into the no-changes count and counts as applied. [decision 12; design/terminal-ui.md, "Per command"]
+4.3.3 Where the verb is `allow`, `apply` and `destroy` run `terragrunt run --all <verb>` with no plan phase and no question: Terragrunt plans as it applies. A unit with no changes joins the line of units with no changes, live and as the block settles, and counts as applied. [decision 12; design/terminal-ui.md, "Per command"; decision 70]
 
 4.3.4 A run's events and summary come from Terragrunt itself: `--log-format json` gives one JSON object per line, prefixed with the unit's path, and `--report-file` gives a row per unit with its result (succeeded, failed, excluded, early exit), reason and cause. [decision 3; docs/design.md §4.2]
 
@@ -554,7 +556,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.3.8 A unit that depends on a waiting unit waits too, since the outputs its plan read may change. [Claude's derivation]
 
-4.3.9 A plan with no changes asks nothing and prints no summary. It closes as `✓ b6m3 planned · no changes`. [decision 34; design/terminal-ui.md, "The close"]
+4.3.9 A plan with no changes asks nothing and prints no round's plan: its units settle on the line of units with no changes, and it closes as `✓ planned 14:46 · no changes · 1m 47s`. An apply or a destroy with nothing to change closes the same way, `✓ applied 14:46 · no changes · 1m 47s`, never on a zero count. [decision 34; design/terminal-ui.md, "The close"; decision 70]
 
 4.3.10 A destroy that needs a person plans with `-destroy` for the summary and the question. Once it's approved, terrace runs `terragrunt run --all destroy`, which orders the units and plans again as it destroys. The destroy's saved plans serve only the summary, and their plan files go once their JSON is written. Applies keep their saved plans. It amends 4.3.2 and 4.5.1 for destroys. [decision 49]
 
@@ -614,7 +616,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 4.6 Failure
 
-4.6.1 A unit that fails shows OpenTofu's diagnostic verbatim under it. [docs/design.md §8; design/terminal-ui.md, "Failure"]
+4.6.1 A unit that fails has OpenTofu's diagnostic shown verbatim, once: a plan's failure with its round's risks, an apply's under the run's close. [docs/design.md §8; design/terminal-ui.md, "Failure"; decision 70]
 
 4.6.2 A unit that needs a failed unit doesn't run. Units that don't need it go on as Terragrunt runs them. [design/terminal-ui.md, "Failure"]
 
@@ -638,7 +640,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.7.1 `terrace plan` saves its plan files, as an apply does. [decision 34]
 
-4.7.2 In a terminal, a plan with changes ends with its plan and its question, such as `3 destroyed. Apply 41 changes across 24 units?`: `a` applies and `q` finishes, with no default. [decision 34; decision 70]
+4.7.2 In a terminal, a plan with changes ends with its plan and its question, such as `3 destroyed. Apply 39 changes across 23 units?`: `a` applies and `q` finishes, with no default. [decision 34; decision 70]
 
 4.7.3 The offer's approval is the tier's, as for `apply`: `a` is the click, and a delete or replacement goes on to the sign-in. [decision 34]
 
@@ -714,9 +716,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.S11 Given a plan of a unit in a tier that allows apply, when the person presses `a` at the offer, then the plan's own files apply with no second plan and no further question. (4.7.4, 4.7.5)
 
-4.S12 Given the agent planned k7f2 with `--json`, when the person runs `terrace watch k7f2`, then watch shows the summary and the offer, and `a` there goes on to the sign-in because the plan replaces a database. (4.7.3, 4.7.8)
+4.S12 Given the agent planned k7f2 with `--json`, when the person runs `terrace watch k7f2`, then watch shows the round's plan and the offer, and `a` there goes on to the sign-in because the plan replaces a database. (4.7.3, 4.7.8) [decision 70]
 
-4.S13 Given a plan offer left standing after `q`, when its plan expires, then the offer is withdrawn, the run reads `◷ k7f2 expired 15:02`, and next is `terrace plan acme-prod/production`. (4.7.6, 4.7.7)
+4.S13 Given a plan offer left standing after `q`, when its plan expires, then the offer is withdrawn, the run closes `◷ expired 15:02 · nothing applied · 1h 02m`, and next is `terrace plan acme-prod/production`. (4.7.6, 4.7.7) [decision 70]
 
 4.S14 Given k7f2 applying with four units running, when the person runs `terrace cancel k7f2`, then no more units start, the four running get Terragrunt's own interrupt and stop gracefully, and the command waits for Terragrunt to exit, then prints `■ k7f2 cancelled 14:17 by you` with what applied, what may have applied, and what didn't run. (4.8.2, 4.8.4, 4.8.9, 4.8.10)
 
@@ -730,7 +732,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.S19 Given a run with code k7f2 kept from 20 days ago, when a new run starts, then it never gets k7f2. (4.1.4)
 
-4.S20 Given an apply in a tier that allows it, when the agent starts it, then Terragrunt applies as it plans, there's no summary and no question, and units with no changes fold into the no-changes count. (4.3.3)
+4.S20 Given an apply in a tier that allows it, when the agent starts it, then Terragrunt applies as it plans, there's no round's plan and no question, and units with no changes join the line of units with no changes. (4.3.3) [decision 70]
 
 4.S21 Given k7f2 waiting for the click for 50 minutes, when the apply profile's SSO session has expired by the time the person approves, then nothing applies, the view gives the login command, and the click holds until the plan expires. (4.4.7)
 
@@ -752,9 +754,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 5.2 The question
 
-5.2.1 Only `a`, `r` and `d` answer the approval question. Enter answers nothing, and keys typed before it's drawn are thrown away. [decision 38]
+5.2.1 Only `a` and `r` answer the approval question, and `a` and `q` a plan's offer. Enter answers nothing, and keys typed before it's drawn are thrown away. [decision 38; decision 70]
 
-5.2.2 `d` opens the drill-down at the summary, and Esc there comes back to the question. [docs/design.md §8; design/terminal-ui.md, "Questions"]
+5.2.2 The question has no `d` and opens no drill-down: the round's plan is printed above it whole, and a plan too big for the screen is read by scrolling back (8.2.9). [docs/design.md §8; design/terminal-ui.md, "Questions"; decision 70]
 
 5.2.3 An approval given elsewhere (Claude Code's prompt, `terrace approve`, another `watch`) answers the question the same way in every view. [design/terminal-ui.md, "Questions"]
 
@@ -990,7 +992,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 7.2 Content
 
-7.2.1 Top to bottom: the header (code, verb, target, tier, planned and expiry times, the approval needed), the flags, most serious first, the totals, destroyed or replaced, the units with changes, the agent's note, and the question. [docs/design.md §8; decision 25]
+7.2.1 Top to bottom: the header (code, verb, target, tier, planned and expiry times, the approval needed), the flags, most serious first, the totals, destroyed or replaced, the units with changes, and the agent's note. In the run's view the question follows the round's plan instead (7.1.2). [docs/design.md §8; decision 25; decision 70]
 
 7.2.2 The totals count add, change, replace, destroy and import, replacements on their own, since they delete first. Moves and removals from state join only when there are any. [docs/design.md §8; decision 28]
 
@@ -1124,9 +1126,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 8.2.9 Nothing that says nothing: no zero counts, no `none` headings, no `d details` and no key that does nothing, no pager and no folding of the plan, and never OpenTofu's `tofu apply "<planfile>"` hint or its saved-plan notes. A plan too big for the screen is read by scrolling back. [decision 70]
 
-8.2.10 The plan text is OpenTofu's, read from the run's own log as OpenTofu wrote it: it keeps each resource's block, the `Plan:` line and the outputs' changes, and drops the refresh lines and the hints. [decision 70]
+8.2.10 The plan text is OpenTofu's, read from the run's own log as OpenTofu wrote it, bounded by OpenTofu's own section markers: from `Note: Objects have changed outside of OpenTofu`, from the line after `OpenTofu will perform the following actions:`, or from `Changes to Outputs:` where no resource changes, each to the rule that ends it, or the unit's last line. Every line inside is kept as written, runs of blank lines closed up to one; the refresh lines, the legend and the hints outside them are dropped. A unit with changes whose text can't be read prints one faint line instead, `OpenTofu's plan text couldn't be read · terrace show <code> --log`. [decision 70]
 
-8.2.11 The live block redraws only when its frame changes. A frame writes each line over the last, then clears it to its end, never erasing first, and the whole frame is one synchronized update. Each block row is cut a cell short of the terminal's edge; the printed plan text is left for the terminal to wrap. [decision 70]
+8.2.11 The live block redraws only when its frame changes. A frame writes each line over the last, then clears it to its end, never erasing first, and the whole frame is one synchronized update, which the view ends as it closes where a write failed part way. Each block row is cut a cell short of the terminal's edge. What settles into the scrollback is never cut: its lines wrap with a hanging indent, and the printed plan text is left for the terminal to wrap. [decision 70]
 
 ### 8.3 Colour
 

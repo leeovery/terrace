@@ -17,7 +17,16 @@
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- – no changes  platform/vpc, platform/kms, platform/logs, platform/dns,…
+ – no changes  platform/vpc, platform/kms, platform/logs, platform/dns,
+               platform/ecr, ops/budgets, ops/sns, auth/secrets,
+               platform/endpoints, platform/cluster, api/secrets,
+               web/certs, web/waf, auth/pool, auth/dns, ops/iam,
+               platform/nodes, api/database, api/cache, api/queue,
+               data/stream, data/database, web/bucket, auth/lambda,
+               api/bucket, api/service, api/alb, data/warehouse,
+               data/etl, web/cdn, data/catalog, data/backups,
+               auth/alarms, api/dns, web/dns, data/alarms, ops/alarms,
+               ops/dashboards
 
  Nothing is destroyed. Apply 2 changes across 2 units?  approved 12:12
 

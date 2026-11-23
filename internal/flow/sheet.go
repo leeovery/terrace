@@ -133,6 +133,50 @@ func (s *sheet) groups(x int, gs []group, opts ...GroupsOption) {
 	}
 }
 
+// wrapSpans lays spans out from column x on the sheet's row, every
+// character kept, as lines settled into the scrollback are: broken at
+// their spaces, the lines after the first starting at indent, and a word
+// too long for a line broken as a value is. The first line ends before
+// first, leaving room for what's set at its right; the rest before the
+// sheet's end. The sheet moves to the row after.
+func (s *sheet) wrapSpans(x, indent, first int, spans []ink.Span) {
+	row, at, end := s.line(), x, first
+	begun := false
+	newLine := func() {
+		s.next()
+		row, at, end, begun = s.line(), indent, s.f.end(), false
+	}
+	var gap ink.Span
+	for _, sp := range spans {
+		for i, word := range strings.Split(sp.Text, " ") {
+			if i > 0 {
+				gap = ink.S(gap.Text+" ", sp.Pen)
+			}
+			if word == "" {
+				continue
+			}
+			if begun && at+ink.Width(gap.Text)+ink.Width(word) > end {
+				newLine()
+			} else if begun {
+				at = row.Put(at, gap.Text, gap.Pen)
+			}
+			gap = ink.Span{}
+			for {
+				part := word
+				if ink.Width(word) > end-at {
+					part = ink.WrapValue(word, end-at)[0]
+				}
+				at, begun = row.Put(at, part, sp.Pen), true
+				if word = word[len(part):]; word == "" {
+					break
+				}
+				newLine()
+			}
+		}
+	}
+	s.next()
+}
+
 type groupsOptions struct {
 	indent, end int
 	sep         ink.Span
@@ -146,9 +190,6 @@ type GroupsOption func(*groupsOptions)
 func EndBefore(e int) GroupsOption {
 	return func(o *groupsOptions) { o.end = e }
 }
-
-// indent sets the column the lines after the first start at.
-func indent(x int) GroupsOption { return func(o *groupsOptions) { o.indent = x } }
 
 // PartedBy parts the groups with sep, in sep's place.
 func PartedBy(sep ink.Span) GroupsOption { return func(o *groupsOptions) { o.sep = sep } }

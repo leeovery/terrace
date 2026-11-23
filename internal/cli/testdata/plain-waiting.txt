@@ -1,5 +1,6 @@
  terrace  apply acme-prod/production                                                                               k7f2
  tier production · started 14:00
+
  planned 14:00 · expires 15:00
 
  · platform/vpc  starting OpenTofu                                                                                   0s

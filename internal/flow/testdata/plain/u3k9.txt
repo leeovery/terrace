@@ -1,6 +1,7 @@
  terrace  apply acme-prod/production                                                                               u3k9
  tier production · eu-west-1 · started 12:06
- eu-west-1 · planned 12:08 · expires 13:08
+
+ planned 12:08 · expires 13:08
 
  ◆ data/bucket  planned · 1 to change                                                                                1s
      # aws_s3_bucket_lifecycle_configuration.raw will be updated in-place
@@ -18,7 +19,11 @@
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, platform/ecr, ops/budgets, ops/sns, auth/secre…
+ – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, platform/ecr, ops/budgets, ops/sns,
+               auth/secrets, platform/endpoints, platform/cluster, api/secrets, web/certs, web/waf, auth/pool,
+               auth/dns, ops/iam, platform/nodes, api/database, api/cache, api/queue, data/stream, data/database,
+               web/bucket, auth/lambda, api/bucket, api/service, api/alb, data/warehouse, data/etl, web/cdn,
+               data/catalog, data/backups, auth/alarms, api/dns, web/dns, data/alarms, ops/alarms, ops/dashboards
 
  Nothing is destroyed. Apply 2 changes across 2 units?  approved 12:12
 

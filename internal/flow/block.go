@@ -75,12 +75,12 @@ func (v *View) Asked() bool { return v.askedAsRows }
 func (v *View) Block(screen Screen, t Tick) []ink.Row {
 	var rows []ink.Row
 	switch {
-	case v.phase.live:
-		rows = v.phaseBlock(screen, t)
 	case v.asking():
 		s := newSheet(v.form(screen.Width))
 		v.questionBlock(s)
 		rows = s.done()
+	case v.phase.live:
+		rows = v.phaseBlock(screen, t)
 	case v.Live():
 		s := newSheet(v.form(screen.Width))
 		v.signInBlock(s, t)
@@ -142,7 +142,7 @@ func (v *View) block(f form, t Tick, gave giving, keep int) []ink.Row {
 			s.gap(1)
 		}
 	}
-	v.unitRows(s, t, true, keep)
+	v.liveRows(s, t, keep)
 	if gave&giveFootBlank == 0 && (!v.opt.KeysUnread || v.phase.kind == seam.PhaseApply) {
 		s.gap(1)
 	}

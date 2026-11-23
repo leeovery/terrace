@@ -252,7 +252,9 @@
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets, web/ce…
+ – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets,
+               web/certs, web/waf, auth/dns, data/database, api/bucket, data/catalog, data/backups, auth/alarms,
+               ops/dashboards
 
  ✖ replaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds data
  ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
@@ -264,7 +266,7 @@
  │ The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot was taken at
  │ 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- 3 destroyed. Apply 41 changes across 24 units?  approved 14:10
+ 3 destroyed. Apply 39 changes across 23 units?  approved 14:10
 
  ⠋ waiting for your sign-in                                                                      code expires in 9m 40s
    This apply replaces and destroys, so it needs the delete sign-in too: acme-prod-delete, with your MFA. Open the link

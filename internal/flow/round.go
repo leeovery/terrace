@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -15,12 +16,11 @@ import (
 // the units with no changes on one line, and those left out; then the
 // risks, where there are any, and the agent's notes held for it.
 func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
-	facts := v.plannedFacts(sum)
+	v.space(s)
 	if v.titled {
-		factsLine(s, facts)
+		factsLine(s, append(v.roundFacts(), v.plannedFacts(sum)...))
 	} else {
-		v.space(s)
-		v.title(s, facts)
+		v.title(s, slices.Concat(v.roundFacts(), v.regionFacts(), v.plannedFacts(sum)))
 		v.titled = v.showing()
 	}
 	s.gap(1)
@@ -28,24 +28,38 @@ func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 	us := v.shown()
 	nameW := nameColumn(s.f, v.nameOf, us)
 	for _, u := range us {
-		*s.line() = v.row(s.f, u, t, false, nameW)
-		s.next()
-		if u.status != statusPlanned || len(u.plan) == 0 {
+		v.settledRow(s, u, t, nameW)
+		if u.status != statusPlanned {
 			continue
 		}
-		for _, l := range u.plan {
-			s.line().Run(3, planSpans(l)...)
-			s.next()
-		}
+		v.planLines(s, u)
 		s.gap(1)
 	}
 	v.space(s)
-	v.noChangesRow(s, v.phase.units)
+	v.noChangesSettled(s)
 	for _, x := range sum.Excluded {
 		v.excludedRow(s, x)
 	}
 	v.space(s)
 	v.risks(s, sum)
+}
+
+// planLines are OpenTofu's text of a planned unit's plan, under its row;
+// where none could be read from what OpenTofu wrote, a faint line says so,
+// and where to read it whole, so no unit with changes prints with nothing
+// under it.
+func (v *View) planLines(s *sheet, u *unitState) {
+	if len(u.plan) == 0 {
+		s.groups(3, []group{
+			{ink.S("OpenTofu's plan text couldn't be read", ink.Faint)},
+			{ink.S("terrace show "+string(v.run.Code)+" --log", ink.Faint)},
+		})
+		return
+	}
+	for _, l := range u.plan {
+		s.line().Run(3, planSpans(l)...)
+		s.next()
+	}
 }
 
 // title is the run's title, once (decision 70.1): terrace, its verb and
@@ -77,23 +91,24 @@ func factsLine(s *sheet, facts []string) {
 // known: the round, where there's more than one, the tier, the region and
 // when the run started.
 func (v *View) startFacts() []string {
-	facts := v.roundFacts()
-	facts = append(facts, "tier "+ink.Verbatim(string(v.run.Tier)))
-	if r := ink.Verbatim(v.run.Region); r != "" {
-		facts = append(facts, r)
-	}
-	return append(facts, "started "+Clock(v.started, v.opt.Zone))
+	return slices.Concat(v.roundFacts(), []string{"tier " + ink.Verbatim(string(v.run.Tier))}, v.regionFacts(),
+		[]string{"started " + Clock(v.started, v.opt.Zone)})
 }
 
-// plannedFacts are the line over a round's plan: the round, where there's
-// more than one, the region its units' names leave out (decision 32), when
-// it was planned, and when it expires.
-func (v *View) plannedFacts(sum seam.Summary) []string {
-	facts := v.roundFacts()
+// regionFacts are the region the units' names leave out (decision 32),
+// where they leave one out, said once, on the line under the title.
+func (v *View) regionFacts() []string {
 	if r := ink.Verbatim(v.run.Region); r != "" {
-		facts = append(facts, r)
+		return []string{r}
 	}
-	facts = append(facts, "planned "+Clock(sum.PlannedAt, v.opt.Zone))
+	return nil
+}
+
+// plannedFacts are when a round was planned, and when its plan expires,
+// on the line over its plan after the round, where there's more than one:
+// the title's line has the region too.
+func (v *View) plannedFacts(sum seam.Summary) []string {
+	facts := []string{"planned " + Clock(sum.PlannedAt, v.opt.Zone)}
 	if !sum.ExpiresAt.IsZero() {
 		facts = append(facts, "expires "+Clock(sum.ExpiresAt, v.opt.Zone))
 	}
@@ -110,10 +125,9 @@ func (v *View) roundFacts() []string {
 // excludedRow is a unit its exclude block leaves out, and why.
 func (v *View) excludedRow(s *sheet, x seam.UnitExcluded) {
 	s.line().Put(1, "◌", ink.Faint)
-	s.groups(3, []group{
-		{ink.S(ink.CutPath(v.name(x.Unit), s.f.end()-3-ink.Width("  excluded")), ink.Plain), ink.S("  ", ink.Plain), ink.S("excluded", ink.Plain)},
-		{ink.S(ink.Verbatim(x.Reason), ink.Faint)},
-	}, indent(5))
+	s.wrapSpans(3, 5, s.f.end(), []ink.Span{
+		ink.S(v.name(x.Unit)+"  excluded", ink.Plain), sep, ink.S(ink.Verbatim(x.Reason), ink.Faint),
+	})
 }
 
 // risks are the round's flags, most serious first, each on a line of its
@@ -127,6 +141,9 @@ func (v *View) risks(s *sheet, sum seam.Summary) {
 			continue
 		}
 		v.risk(s, say(f, sum, v.name))
+		if u, ok := v.byPath[f.Unit]; ok && len(f.Diagnostic) > 0 {
+			u.diagnosed = true
+		}
 		n++
 	}
 	if n > 0 {

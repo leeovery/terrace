@@ -252,7 +252,9 @@
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/sec…
+ – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets,
+               api/secrets, web/certs, web/waf, auth/dns, data/database, api/bucket, data/catalog,
+               data/backups, auth/alarms, ops/dashboards
 
  ✖ replaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds
    data
@@ -265,7 +267,7 @@
  │ The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot
  │ was taken at 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- 3 destroyed. Apply 41 changes across 24 units?  approved 14:10
+ 3 destroyed. Apply 39 changes across 23 units?  approved 14:10
 
  ✓ signed in 14:11 · acme-prod-delete
 
@@ -286,7 +288,6 @@
  ✓ api/service         applied                                                                       1m 05s
  ✓ api/alb             applied                                                                           4s
  ✓ data/warehouse      applied                                                                       2m 31s
- · data/etl            queued for round 2
  ✓ web/cdn             applied                                                                       4m 47s
  ✓ api/dns             applied                                                                          38s
  ✓ web/service         applied                                                                       1m 21s
@@ -295,7 +296,8 @@
  ✓ ops/alarms          applied                                                                           2s
 
  ✓ round 1 applied · 39 changes · 13m 26s
- round 2 of 2 · eu-west-1 · planned 14:24 · expires 15:24
+
+ round 2 of 2 · planned 14:24 · expires 15:24
 
  ◆ data/etl  planned · 2 to add                                                                         20s
      # aws_glue_job.events will be created

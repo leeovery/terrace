@@ -1,6 +1,22 @@
  terrace  plan acme-prod/production            b6m3
  tier production · eu-west-1 · started 14:45
 
- – no changes  platform/vpc, platform/kms, platfor…
+ – no changes  platform/vpc, platform/kms,
+               platform/logs, platform/dns,
+               platform/ecr, ops/budgets, ops/sns,
+               auth/secrets, platform/endpoints,
+               platform/cluster, api/secrets,
+               web/certs, web/waf, data/bucket,
+               auth/pool, auth/dns, ops/iam,
+               platform/nodes, api/database,
+               api/cache, api/queue, data/stream,
+               data/database, web/bucket,
+               auth/lambda, api/bucket,
+               api/service, api/alb,
+               data/warehouse, data/etl, web/cdn,
+               data/catalog, data/backups,
+               auth/alarms, api/dns, web/service,
+               web/dns, data/alarms, ops/alarms,
+               ops/dashboards
 
  ✓ planned 14:46 · no changes · 1m 47s

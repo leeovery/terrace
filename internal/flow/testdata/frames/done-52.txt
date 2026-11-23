@@ -36,7 +36,8 @@ apply)
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- ◆ data/bucket        planned · 1 to change, 1…  7s
+ ◆ data/bucket        planned · 1 to change, 1   7s
+                      to import
      # aws_s3_bucket_policy.raw will be updated in-p
 lace
      ~ resource "aws_s3_bucket_policy" "raw" {
@@ -89,7 +90,8 @@ ace
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/database       planned · 1 to add, 2 t…  18s
+ ◆ api/database       planned · 1 to add, 2 to  18s
+                      change, 1 to replace
      # aws_db_instance.main must be replaced
    -/+ resource "aws_db_instance" "main" {
          ~ engine_version = "15.4" -> "16.1" # force
@@ -193,7 +195,8 @@ d in-place
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/alb            planned · 1 to change, 1…  8s
+ ◆ api/alb            planned · 1 to change, 1   8s
+                      to destroy
      # aws_lb_listener_rule.legacy_redirect will be
 destroyed
      - resource "aws_lb_listener_rule" "legacy_redir
@@ -217,7 +220,8 @@ place
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- · data/etl           waits for round 2 · need…  9s
+ · data/etl           waits for round 2 · needs  9s
+                      data/stream applied first
  ◆ web/cdn            planned · 1 to change     44s
      # aws_cloudfront_distribution.main will be upda
 ted in-place
@@ -230,7 +234,8 @@ ly)
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- ◆ api/dns            planned · 1 to add, 1 to…  5s
+ ◆ api/dns            planned · 1 to add, 1 to   5s
+                      destroy
      # aws_route53_record.old_api will be destroyed
      - resource "aws_route53_record" "old_api" {
          - id = "old_api" -> null
@@ -295,7 +300,13 @@ xx" {
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- – no changes  platform/vpc, platform/kms, platfor…
+ – no changes  platform/vpc, platform/kms,
+               platform/logs, platform/dns,
+               ops/budgets, auth/secrets,
+               api/secrets, web/certs, web/waf,
+               auth/dns, data/database, api/bucket,
+               data/catalog, data/backups,
+               auth/alarms, ops/dashboards
 
  ✖ replaces aws_db_instance.main (api/database) ·
    engine_version 15.4 → 16.1 forces replacement ·
@@ -313,7 +324,7 @@ xx" {
  │ snapshot was taken at 13:58. The drifted rule
  │ opened port 5432 to 0.0.0.0/0 and should go.
 
- 3 destroyed. Apply 41 changes across 24 units?
+ 3 destroyed. Apply 39 changes across 23 units?
  approved 14:10
 
  ✓ signed in 14:11 · acme-prod-delete
@@ -335,7 +346,6 @@ xx" {
  ✓ api/service        applied                1m 05s
  ✓ api/alb            applied                    4s
  ✓ data/warehouse     applied                2m 31s
- · data/etl           queued for round 2
  ✓ web/cdn            applied                4m 47s
  ✓ api/dns            applied                   38s
  ✓ web/service        applied                1m 21s
@@ -344,8 +354,8 @@ xx" {
  ✓ ops/alarms         applied                    2s
 
  ✓ round 1 applied · 39 changes · 13m 26s
- round 2 of 2 · eu-west-1 · planned 14:24
- expires 15:24
+
+ round 2 of 2 · planned 14:24 · expires 15:24
 
  ◆ data/etl  planned · 2 to add                 20s
      # aws_glue_job.events will be created

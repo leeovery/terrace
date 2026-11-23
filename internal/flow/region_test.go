@@ -2,6 +2,7 @@ package flow_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -106,6 +107,55 @@ func TestClosingTheLiveRegionErasesItsBlock(t *testing.T) {
 	out.Reset()
 	if err := r.Close(); err != nil || out.Len() > 0 {
 		t.Errorf("a second Close wrote %q (%v), want nothing", out.String(), err)
+	}
+}
+
+// halfWriter takes the first n bytes of its first write and fails it, as a
+// terminal gone mid-frame does, then takes every write whole.
+type halfWriter struct {
+	out    bytes.Buffer
+	n      int
+	failed bool
+}
+
+func (w *halfWriter) Write(p []byte) (int, error) {
+	if w.failed {
+		return w.out.Write(p)
+	}
+	w.failed = true
+	n, _ := w.out.Write(p[:w.n])
+	return n, errors.New("the terminal went away")
+}
+
+// A frame whose write failed part of the way has its synchronized update
+// ended as the region closes, so the terminal paints again; one that
+// failed before writing anything has none to end.
+func TestClosingEndsAFramesHalfWrittenUpdate(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		written int
+		closes  string
+	}{
+		{"part of a frame written", len(begun) + 3, synced},
+		{"nothing written", 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			out := &halfWriter{n: tt.written}
+			r := flow.NewRegion(out, ink.None, fixed(40))
+			if err := r.Draw(rows(" settled"), rows(" keys")); err == nil {
+				t.Fatal("the frame's write failed, and Draw returned no error")
+			}
+			out.out.Reset()
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got := out.out.String(); got != tt.closes {
+				t.Errorf("Close wrote %q, want %q", got, tt.closes)
+			}
+		})
 	}
 }
 
