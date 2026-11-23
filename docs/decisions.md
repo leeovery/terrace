@@ -1455,3 +1455,53 @@ They also found that a run needing the delete sign-in, where none was set up, co
 - **A credentials file,** or a `credential_process`. Both are on disk.
 - **A local container-credentials endpoint.** It's more machinery for the same reach.
 - **Reusing round 1's keys** while they last, with a margin. Lee chose a new sign-in each time.
+
+---
+
+## 70. The run screen shows the plan in OpenTofu's own words
+
+**Date:** 2026-11-23 · **Status:** agreed. Lee judged it on a replay of real runs: "much better", then "those seem better". It reopens decision 22's content for the run's own view, and the run's frames from rounds three and four (decisions 28 and 39).
+
+**Context.** Lee ran terrace for real on a real estate: two applies of a tag on a disposable bucket. He found the run screen hard to follow:
+- the title came again with each step;
+- the one change was counted and listed three times, never with its values;
+- zero counts and "none" headings filled the rest;
+- nothing moved for the seconds before OpenTofu's first line;
+- while it planned, the live line showed OpenTofu's own `tofu apply "<planfile>"` hint.
+
+Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes/runview`) drew the same runs, and a big demo run, a new way.
+
+**Decision.**
+1. **While units plan or apply, the live block is small.**
+   - The title appears once: `terrace  <verb> <target>`, with the code at the right.
+   - A line in words follows: the tier and when it started; then planned and expires; then approved. A run of several rounds adds `round N of M`.
+   - Each unit gets one status row: its mark, its name, its status in words, OpenTofu's latest meaningful line, and a clock.
+     - The statuses are: `starting OpenTofu`, `queued`, `planning`, `planned · 1 to add, 2 to change`, `applying`, `applied`, `failed`, and `waits for round 2 · needs <unit> applied first`.
+   - It redraws only when it changes. Each line is written over the last, then cleared to its end, and the whole block is one synchronized update.
+2. **At a question, the round's plan is printed once, into the scrollback:**
+   - the title and its line;
+   - each changing unit's row, with OpenTofu's own plan text for it, whole;
+   - the units with no changes, on one line;
+   - the risks, only when there are any, by decision 22's flags and decision 35's folding.
+
+   Then comes the question, live at the bottom: one plain sentence with its keys, such as `Nothing is destroyed. Apply 1 change to s3?   a approve   r reject`.
+3. **After the answer, the apply's rows are a new small live block.** It ends on one close line and its next step. A rejection, an expiry or a detach puts its outcome in place of the question's line.
+4. **Nothing that says nothing.** There are no zero counts and no "none" headings. OpenTofu's `tofu apply "<planfile>"` hint and its saved-plan notes are never shown.
+5. **No `d details`, no pager, and no folding in the run's view.** A plan too big for the screen is read by scrolling back, as with OpenTofu itself.
+6. **The plan text is OpenTofu's,** read from the run's own log as OpenTofu wrote it. It keeps each resource's block, the `Plan:` line and the outputs' changes, and drops the refresh lines and the hints.
+7. **Unchanged:**
+   - the gate's rules (decisions 38 and 66);
+   - the delete sign-in (decision 69);
+   - the compact and one-line summaries the agent reads (decision 22);
+   - the flags' rules (decisions 22 and 35);
+   - masking (decision 54).
+8. **The look is signed off on the replay, not in Paper.** The build's frames come from the build, and Lee checks them as tapes by eye.
+
+**Why.**
+- What is approved is the change itself, and OpenTofu already says it in words people know.
+- terrace adds what OpenTofu can't: one run across many units, each unit's status, the risks, and the gate. This is Lee's rule that terrace never redoes the tools' work.
+- The status in words covers the silent seconds while OpenTofu starts.
+
+**Considered.**
+- **Keeping terrace's own summary and fixing it:** the title once, values shown, no zero counts.
+- **Folding a big plan to a line per unit, with the text behind `d` in a pager.** This was the replay's first version. Lee found the pager hard to leave, and doubted `d` was worth having.
