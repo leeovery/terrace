@@ -110,41 +110,53 @@ func TestClosingTheLiveRegionErasesItsBlock(t *testing.T) {
 	}
 }
 
-// halfWriter takes the first n bytes of its first write and fails it, as a
-// terminal gone mid-frame does, then takes every write whole.
+// halfWriter takes its first whole writes whole, then the first n bytes
+// of the next and fails it, as a terminal gone mid-frame does, then takes
+// every write whole.
 type halfWriter struct {
 	out    bytes.Buffer
+	whole  int
 	n      int
-	failed bool
+	writes int
 }
 
 func (w *halfWriter) Write(p []byte) (int, error) {
-	if w.failed {
+	w.writes++
+	if w.writes != w.whole+1 {
 		return w.out.Write(p)
 	}
-	w.failed = true
 	n, _ := w.out.Write(p[:w.n])
 	return n, errors.New("the terminal went away")
 }
 
 // A frame whose write failed part of the way has its synchronized update
-// ended as the region closes, so the terminal paints again; one that
-// failed before writing anything has none to end.
+// ended as the region closes, so the terminal paints again, the block
+// drawn before it erased, and the cursor shown where any frame's write
+// hid it; one that failed before writing anything has none to end.
 func TestClosingEndsAFramesHalfWrittenUpdate(t *testing.T) {
 	t.Parallel()
+	const hide, show = "\x1b[?25l", "\x1b[?25h"
 	tests := []struct {
 		name    string
+		whole   int
 		written int
 		closes  string
 	}{
-		{"part of a frame written", len(begun) + 3, synced},
-		{"nothing written", 0, ""},
+		{"part of a frame written", 0, len(begun) + 3, synced},
+		{"nothing written", 0, 0, ""},
+		{"a frame written past hiding the cursor", 0, len(begun) + len(hide) + 2, synced + show},
+		{"a frame drawn, then part of the next", 1, len(begun) + 3, synced + "\r\x1b[1A" + ed + show},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			out := &halfWriter{n: tt.written}
+			out := &halfWriter{whole: tt.whole, n: tt.written}
 			r := flow.NewRegion(out, ink.None, fixed(40))
+			for range tt.whole {
+				if err := r.Draw(rows(" settled"), rows(" keys")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := r.Draw(rows(" settled"), rows(" keys")); err == nil {
 				t.Fatal("the frame's write failed, and Draw returned no error")
 			}

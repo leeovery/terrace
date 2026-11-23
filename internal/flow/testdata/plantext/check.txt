@@ -1,0 +1,16 @@
+  # terraform_data.a will be created
+  + resource "terraform_data" "a" {
+      + id     = (known after apply)
+      + input  = "ok"
+      + output = (known after apply)
+    }
+Plan: 1 to add, 0 to change, 0 to destroy.
+Warning: Check block assertion failed
+  on main.tf line 7, in check "c":
+   7:     condition     = terraform_data.a.input == "not ok"
+    ├────────────────
+    │ terraform_data.a.input is "ok"
+    ├────────────────
+    │ Diff: 
+    │     "ok" -> "not ok"
+the check failed

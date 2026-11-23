@@ -54,16 +54,22 @@ func TestPlainOutputOfEachFramesRun(t *testing.T) {
 // run that waits on a person waits for.
 func plainOf(t *testing.T, entries []seam.Entry) string {
 	t.Helper()
+	return plainAt(t, entries, flow.MostWidth)
+}
+
+// plainAt is plainOf, its rows laid out w wide.
+func plainAt(t *testing.T, entries []seam.Entry, w int) string {
+	t.Helper()
 	var out bytes.Buffer
 	lines := flow.NewLines(&out, ink.None)
 	view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
 	for _, e := range entries {
-		if err := lines.Draw(append(view.Settle(e, flow.MostWidth), view.SettleTitle(flow.MostWidth)...), nil); err != nil {
+		if err := lines.Draw(append(view.Settle(e, w), view.SettleTitle(w)...), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if view.Waiting() {
-		if err := lines.Draw(view.Waits(flow.MostWidth), nil); err != nil {
+		if err := lines.Draw(view.Waits(w), nil); err != nil {
 			t.Fatal(err)
 		}
 	}

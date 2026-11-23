@@ -38,7 +38,9 @@ type RunStarted struct {
 	Host Host `json:"host"`
 }
 
-// UnitStarted is a unit starting to plan or apply.
+// UnitStarted is a unit starting to plan or apply, or starting over as
+// Terragrunt retries it: what the tools said of it before is of an attempt
+// that's over, and its step's clock counts from the new one.
 type UnitStarted struct {
 	Unit  unit.Path `json:"unit"`
 	Phase Phase     `json:"phase"`
@@ -180,10 +182,25 @@ type UnitNotPlanned struct {
 	Needs unit.Path `json:"needs,omitzero"`
 }
 
+// ApplyUnits are the units s's round applies: its Applies, or, in a record
+// written before summaries named them, every unit of its Units. A round
+// that applies nothing asks nothing, so no question reads it as all.
+func (s Summary) ApplyUnits() []unit.Path {
+	if len(s.Applies) > 0 {
+		return s.Applies
+	}
+	out := make([]unit.Path, len(s.Units))
+	for i, u := range s.Units {
+		out[i] = u.Unit
+	}
+	return out
+}
+
 // Applying is s of the units its round applies alone: its Units narrowed
-// to its Applies.
+// to its ApplyUnits.
 func (s Summary) Applying() Summary {
-	s.Units = slices.DeleteFunc(slices.Clone(s.Units), func(u UnitChanges) bool { return !slices.Contains(s.Applies, u.Unit) })
+	applies := s.ApplyUnits()
+	s.Units = slices.DeleteFunc(slices.Clone(s.Units), func(u UnitChanges) bool { return !slices.Contains(applies, u.Unit) })
 	return s
 }
 

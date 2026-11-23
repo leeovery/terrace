@@ -96,7 +96,9 @@ func (s *stream) see(ctx context.Context, e terragrunt.Event) {
 		}
 	case terragrunt.EventMockOutputs:
 		s.mocked[e.Unit] = true
-	case terragrunt.EventRetry, terragrunt.EventLog, terragrunt.EventText:
+	case terragrunt.EventRetry:
+		s.restart(ctx, e.Unit)
+	case terragrunt.EventLog, terragrunt.EventText:
 	}
 	if e.Kind == terragrunt.EventOutput {
 		s.finish(ctx, e.Unit, s.tofu.read(e.Unit, e.Text))
@@ -115,6 +117,18 @@ func (s *stream) start(ctx context.Context, u unit.Path) {
 	s.started[u] = s.now()
 	s.write(ctx, seam.UnitStarted{Unit: u, Phase: s.phase, Round: s.round})
 	s.progress(ctx)
+}
+
+// restart starts u over as Terragrunt runs its command again, where u has
+// started and not settled: what OpenTofu said of it is of an attempt that's
+// over, and its clock counts from the new one.
+func (s *stream) restart(ctx context.Context, u unit.Path) {
+	_, started := s.started[u]
+	if _, settled := s.settled[u]; !started || settled {
+		return
+	}
+	s.started[u] = s.now()
+	s.write(ctx, seam.UnitStarted{Unit: u, Phase: s.phase, Round: s.round})
 }
 
 // finish settles u as end, OpenTofu's line, ends its command, where the

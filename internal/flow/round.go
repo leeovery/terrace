@@ -45,11 +45,11 @@ func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 }
 
 // planLines are OpenTofu's text of a planned unit's plan, under its row;
-// where none could be read from what OpenTofu wrote, a faint line says so,
-// and where to read it whole, so no unit with changes prints with nothing
-// under it.
+// where it couldn't be read whole from what OpenTofu wrote, a faint line
+// says so, and where to read it, so no unit with changes prints with
+// nothing, or part of its plan, under it.
 func (v *View) planLines(s *sheet, u *unitState) {
-	if len(u.plan) == 0 {
+	if !u.planRead() {
 		s.groups(3, []group{
 			{ink.S("OpenTofu's plan text couldn't be read", ink.Faint)},
 			{ink.S("terrace show "+string(v.run.Code)+" --log", ink.Faint)},
@@ -133,11 +133,14 @@ func (v *View) excludedRow(s *sheet, x seam.UnitExcluded) {
 // risks are the round's flags, most serious first, each on a line of its
 // own as decision 22 words it, wrapping under itself: its mark, what it
 // says, its unit, and its detail. A unit waiting for the next round says
-// so on its own row, so its flag isn't repeated. A blank row follows them.
+// so on its own row, so its flag isn't repeated, and the changes of a unit
+// the round doesn't apply are raised with the round that does. A blank row
+// follows them.
 func (v *View) risks(s *sheet, sum seam.Summary) {
+	applies := sum.ApplyUnits()
 	n := 0
 	for _, f := range sorted(sum.Flags) {
-		if f.Kind == seam.FlagKindNextRound {
+		if f.Kind == seam.FlagKindNextRound || f.Kind.OfChange() && !f.Unit.IsZero() && !slices.Contains(applies, f.Unit) {
 			continue
 		}
 		v.risk(s, say(f, sum, v.name))
@@ -186,16 +189,13 @@ func diagnostic(s *sheet, lines []string) {
 	}
 }
 
-// wrapped writes text from column x in pen, wrapping within the line, a
-// word longer than the line cut at its end.
+// wrapped writes text from column x in pen, wrapping at its spaces within
+// the line, a word longer than the line broken as a value is.
 func wrapped(s *sheet, x int, text string, pen ink.Pen) {
 	if text == "" {
 		return
 	}
-	for _, line := range ink.Wrap(text, s.f.end()-x) {
-		s.line().Put(x, ink.Cut(line, s.f.end()-x), pen)
-		s.next()
-	}
+	s.lay(x, x, s.f.end(), s.f.end(), []fact{{spans: []ink.Span{ink.S(text, pen)}}})
 }
 
 // note settles the agent's note, attached at at, where it lands, or holds

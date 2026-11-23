@@ -54,7 +54,9 @@ type Region struct {
 	// cols is the terminal's width now, zero where it gives none.
 	cols func() int
 	// drawn is the width of each row of the last block, as laid out.
-	drawn  []int
+	drawn []int
+	// hidden is whether the cursor is hidden: a frame written part of the
+	// way hid or showed it where it wrote that far.
 	hidden bool
 	// syncing is whether a frame's write failed part of the way, its
 	// synchronized update begun and never ended: the terminal paints
@@ -86,20 +88,26 @@ func (r *Region) Draw(settled, block []ink.Row) error {
 	var b strings.Builder
 	height := r.height(cols)
 	b.WriteString(syncBegin + up(height))
+	hides := len(block) > 0
 	switch {
-	case len(block) > 0 && !r.hidden:
+	case hides && !r.hidden:
 		b.WriteString(hideCursor)
-	case len(block) == 0 && r.hidden:
+	case !hides && r.hidden:
 		b.WriteString(showCursor)
 	}
+	toggled := b.Len()
 	writeLines(&b, settled, r.pal, cols)
 	b.WriteString(drawing.String())
 	if height > 0 {
 		b.WriteString(eraseDown)
 	}
 	b.WriteString(syncEnd)
-	if n, err := io.WriteString(r.out, b.String()); err != nil {
-		r.syncing = n > 0
+	n, err := io.WriteString(r.out, b.String())
+	if n >= toggled {
+		r.hidden = hides
+	}
+	if err != nil {
+		r.syncing = r.syncing || n > 0
 		return err
 	}
 	r.syncing = false
@@ -108,7 +116,6 @@ func (r *Region) Draw(settled, block []ink.Row) error {
 	for i := range block {
 		r.drawn = append(r.drawn, block[i].Width())
 	}
-	r.hidden = len(block) > 0
 	return nil
 }
 
@@ -125,7 +132,7 @@ func (r *Region) Close() error {
 		out = syncEnd
 	}
 	if h := r.height(r.cols()); h > 0 {
-		out = up(h) + eraseDown
+		out += up(h) + eraseDown
 	}
 	if r.hidden {
 		out += showCursor

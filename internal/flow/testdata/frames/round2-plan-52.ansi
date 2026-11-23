@@ -36,8 +36,8 @@ apply)
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;38;2;98;163;251m◆[0m [0;1mdata/bucket[0m        planned · [0;33m1[0m to change, [0;36m1[0m   [0;2m7s
-[0m                      to import
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/bucket[0m        planned · [0;33m1[0m to change,     [0;2m7s
+[0m                      [0;36m1[0m to import
      [0;1m# aws_s3_bucket_policy.raw will be updated in-p
 lace
 [0m     [0;33m~[0m resource "aws_s3_bucket_policy" "raw" {
@@ -90,8 +90,8 @@ ace
        }
    [0;1mPlan: 0 to add, 2 to change, 0 to destroy.
 
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/database[0m       planned · [0;32m1[0m to add, [0;33m2[0m to  [0;2m18s
-[0m                      change, [0;31m1[0m to replace
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/database[0m       planned · [0;32m1[0m to add,       [0;2m18s
+[0m                      [0;33m2[0m to change, [0;31m1[0m to replace
      [0;1m# aws_db_instance.main must be replaced
 [0m   [0;31m-[0m/[0;32m+[0m resource "aws_db_instance" "main" {
          [0;33m~[0m engine_version = "15.4" -> "16.1" [0;31m# force
@@ -195,8 +195,8 @@ d in-place
        }
    [0;1mPlan: 0 to add, 2 to change, 0 to destroy.
 
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/alb[0m            planned · [0;33m1[0m to change, [0;31m1[0m   [0;2m8s
-[0m                      to destroy
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/alb[0m            planned · [0;33m1[0m to change,     [0;2m8s
+[0m                      [0;31m1[0m to destroy
      [0;1m# aws_lb_listener_rule.legacy_redirect will be
 destroyed
 [0m     [0;31m-[0m resource "aws_lb_listener_rule" "legacy_redir
@@ -234,8 +234,8 @@ ly)
        }
    [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
 
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/dns[0m            planned · [0;32m1[0m to add, [0;31m1[0m to   [0;2m5s
-[0m                      destroy
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/dns[0m            planned · [0;32m1[0m to add,        [0;2m5s
+[0m                      [0;31m1[0m to destroy
      [0;1m# aws_route53_record.old_api will be destroyed
 [0m     [0;31m-[0m resource "aws_route53_record" "old_api" {
          [0;31m-[0m id = "old_api" -> null

@@ -147,3 +147,21 @@ func TestTheQuestionCountsWhatTheRoundApplies(t *testing.T) {
 		}
 	}
 }
+
+// A record written before summaries named the units their round applies
+// asks as it always did, of every unit its round changes: k7f2's round 1,
+// data/etl's changes and all.
+func TestAnOldRecordsQuestionCountsEveryUnitItChanges(t *testing.T) {
+	t.Parallel()
+	v := flow.NewView(flow.Options{Zone: seamtest.Zone})
+	for _, e := range seamtest.K7F2().Until(seamtest.K7F2Asking) {
+		if s, ok := e.Event.(seam.Summary); ok {
+			s.Applies = nil
+			e.Event = s
+		}
+		v.Settle(e, flow.MostWidth)
+	}
+	if got, want := blockText(v, seamtest.K7F2Asking), "3 destroyed. Apply 41 changes across 24 units?"; !strings.Contains(got, want) {
+		t.Errorf("an old record asks\n%s\nwant %q", got, want)
+	}
+}

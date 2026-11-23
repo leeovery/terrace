@@ -55,7 +55,10 @@ func (v *View) questionWords() string {
 		return "Apply " + string(v.run.Code) + " to " + v.target(v.run.Target) + "?"
 	}
 	applying := sum.Applying()
-	n := total(applying.Totals())
+	n := 0
+	for _, u := range applying.Units {
+		n += len(u.Changes)
+	}
 	where := "across " + Plural(len(applying.Units), "unit", "units")
 	if len(applying.Units) == 1 {
 		where = "to " + v.name(applying.Units[0].Unit)

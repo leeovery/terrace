@@ -335,6 +335,12 @@ func FlagKinds() []FlagKind {
 	}
 }
 
+// OfChange reports whether k flags a change a unit's plan makes, rather
+// than how the unit stands in the run: a unit waiting, mocked or failed.
+func (k FlagKind) OfChange() bool {
+	return k != FlagKindNextRound && k != FlagKindMocked && k != FlagKindError
+}
+
 // UnmarshalText decodes a flag's kind, refusing a string that names none.
 func (k *FlagKind) UnmarshalText(b []byte) error { return unmarshal(k, b, FlagKinds()) }
 

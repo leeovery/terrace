@@ -196,6 +196,43 @@ func TestALineOfAnotherUnitOrCommandStartsNothing(t *testing.T) {
 	}
 }
 
+// A unit Terragrunt retries starts over: the record says so, so what
+// OpenTofu said of its last attempt is let go, and its clock counts from
+// the new attempt. A unit not started, or settled, starts nothing over.
+func TestARetriedUnitStartsOver(t *testing.T) {
+	c := &clock{at: time.Date(2026, 11, 20, 14, 2, 0, 0, time.UTC)}
+	began := c.at
+	app, vpc, base := at(t, "acme-prod/app"), at(t, "acme-prod/vpc"), at(t, "acme-prod/base")
+	units := []terragrunt.Unit{{Path: app}, {Path: vpc}, {Path: base}}
+	w := &scripted{}
+	s := newStream(w, call{phase: seam.PhaseApply, round: 1, command: "apply", units: units, planned: toldChanges{}}, c.now)
+	retry := func(u unit.Path) terragrunt.Event {
+		return terragrunt.Event{Kind: terragrunt.EventRetry, Unit: u, Level: terragrunt.LevelWarn, Command: "apply", Text: "Encountered retryable error: transient"}
+	}
+	steps := []struct {
+		after time.Duration
+		e     terragrunt.Event
+	}{
+		{0, retry(vpc)},
+		{0, tofuLine(app, "apply", "terraform_data.x: Creating...")},
+		{0, tofuLine(base, "apply", "Apply complete! Resources: 0 added, 0 changed, 0 destroyed.")},
+		{10 * time.Second, retry(app)},
+		{10 * time.Second, retry(base)},
+		{12 * time.Second, tofuLine(app, "apply", "Apply complete! Resources: 1 added, 0 changed, 0 destroyed.")},
+	}
+	for _, st := range steps {
+		c.at = began.Add(st.after)
+		s.see(t.Context(), st.e)
+	}
+
+	if started := startsIn(w.written); !slices.Equal(started, []unit.Path{app, base, app}) {
+		t.Errorf("the units started = %v, want app, base, then app over again", started)
+	}
+	if len(s.order) != 2 || s.order[1].(seam.UnitApplied).Duration != 2*time.Second {
+		t.Errorf("settled %v, want app's apply to have taken its second attempt's 2s", s.order)
+	}
+}
+
 // startsIn are the units written started.
 func startsIn(written []seam.Event) []unit.Path {
 	var out []unit.Path
