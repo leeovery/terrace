@@ -1,6 +1,6 @@
 # terrace terminal UI
 
-terrace draws in three ways (decision 23). A run prints into the terminal's normal flow and redraws only a live region at its foot. Home and the drill-down take the whole screen. The lists print and exit. The look is signed off (decisions 28 and 39) and drawn in the Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`), on two pages: "FINAL · terminal look · signed off 2026-11-17" and "FINAL · terminal look · remaining screens · signed off 2026-11-17". Its idea: a run is a small live block of its units' status rows, with each round's plan printed once above it into the scrollback in OpenTofu's own words (decision 70); terrace's own summary, `show`'s, puts the flags before the totals; browsing is Miller columns, with a tree trimmed by a search behind `/`; drilling in is a stack of full-width views with breadcrumbs; and a failure reads in the run's own style (decision 25). The colour is one blue accent over the terminal's own colours (decisions 26 and 27). This doc settles that look and how it's built.
+terrace draws in three ways (decision 23). A run prints into the terminal's normal flow and redraws only a live region at its foot. Home takes the whole screen. The lists and `show` print and exit. The look is signed off (decisions 28 and 39) and drawn in the Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`), on two pages: "FINAL · terminal look · signed off 2026-11-17" and "FINAL · terminal look · remaining screens · signed off 2026-11-17". Its idea: a run is a small live block of its units' status rows, with each round's plan printed once above it into the scrollback in OpenTofu's own words (decision 70); `show` prints a run as its view settled it (decision 72); browsing is Miller columns, with a tree trimmed by a search behind `/`; and a failure reads in the run's own style (decision 25). The colour is one blue accent over the terminal's own colours (decisions 26 and 27). This doc settles that look and how it's built.
 
 **The frames are the truth.** `design/paper/round3/round3.py` is the generator of record, and its `frames/` hold every screen as a `.txt` and an `.ansi`. They settle layout, marks, wording and widths; where this doc and a frame differ, the frame is right and this doc is wrong. Round three's screens are on the first FINAL page. The screens it didn't draw are in `round3.py` too, signed off with round four (decision 39) and drawn on the second FINAL page, with the round-three frames that changed since: `home-173x53` with recent runs (decision 29), the four `search-*` frames whose fold says folders (decision 32), and the four `signin-*` frames with decision 36's line. Each frame has one version in Paper, and every frame `round3.py` draws for terrace's own output is a golden frame. A change to the look starts in `round3.py`: change it, regenerate, redraw in Paper, check the rows, then change this doc.
 
@@ -10,14 +10,14 @@ terrace draws in three ways (decision 23). A run prints into the terminal's norm
 
 ## Scope
 
-**What this covers.** Everything terrace writes to a terminal: the runs (`plan`, `apply`, `destroy`, `watch`), home and its search, `show`'s drill-down, and the lists (`runs`, `accounts`, `ls`, `output`). It also covers the two texts terrace writes for Claude Code: the compact summary the agent pastes into chat, and the one-line summary in the approval prompt.
+**What this covers.** Everything terrace writes to a terminal: the runs (`plan`, `apply`, `destroy`, `watch`), home and its search, `show`, and the lists (`runs`, `accounts`, `ls`, `output`). It also covers the two texts terrace writes for Claude Code: the compact summary the agent pastes into chat, and the one-line summary in the approval prompt.
 
 **Plain output.** When stdout isn't a terminal, terrace prints plain text:
 - The same lines a terminal gets once they've settled, in the same words and marks, drawn at 120 columns, the widest form.
 - No colour and no escape codes of any kind.
 - No live region. A run prints each line once, as it settles: the run's title and its line as it starts, since no block shows them, then each round's plan once, at its question, the answers, each round's rows as its apply ends, the close and next. Spinners and running units aren't printed (decision 70).
 - No questions. A question needs stdin and stdout to be terminals. A run that waits for approval prints its round's plan, then `k7f2 waits for your click and sign-in · expires 15:02`, then a `next` item with `terrace watch k7f2`, and the command ends. The run keeps waiting, because runs are detached.
-- `show` prints the level asked for as lines: the summary, a unit's changes, one resource, or the log verbatim. Bare `terrace` prints home's runs going or waiting and the account logins.
+- `show` prints the same lines it prints in a terminal, as a run's plain output does, and the log verbatim. Bare `terrace` prints home's runs going or waiting and the account logins.
 
 **Machine output.** `--json` returns the summary and the run's code, never the log (`docs/design.md` §4.6). It never asks and never draws, whether stdout is a terminal or not. Its shape belongs to the CLI's own spec and doesn't change with the look: no field holds a colour, a style or a width. The summary in it carries the compact summary as one text field, which the agent pastes unchanged. Sensitive values are masked, as everywhere.
 
@@ -25,11 +25,10 @@ terrace draws in three ways (decision 23). A run prints into the terminal's norm
 
 ## The frame
 
-**The margin.** Every line has a one-space margin on the left and leaves the last column of its layout blank. Columns count from 0: column 0 is the margin, and a line's text starts at column 1. The drill-down's box is the one exception and runs from column 0 to the last column.
+**The margin.** Every line has a one-space margin on the left and leaves the last column of its layout blank. Columns count from 0: column 0 is the margin, and a line's text starts at column 1.
 
 **The header.** Every view but a run's opens on one header line: ` terrace ─ ` with `terrace` bold in the accent and `─` faint, then what the view is:
 - home: the repo root, shortened to `~/…` (`~/infra`)
-- the drill-down: `show` bold, then the code and what's open (`show k7f2 api/database`)
 - a list or watch: its name bold (`runs`, `accounts`, `watch`)
 
 On the right, faint, is where it stands: `~/infra · today` for runs, `~/infra · 3 accounts` for accounts, `3 accounts · 63 units` for home, `~/infra` for watch. Short of room, the right side gives way to its last part (`today`, `3 accounts`, `63 units`).
@@ -64,14 +63,12 @@ Every state has a mark of its own, so a frame read as `.txt` says all a coloured
 | `✖` | red | a red flag; `✖1` counts them |
 | `▲` | yellow | an amber flag; drift on a unit; `▲3` counts them |
 | `·` | cyan | a note flag, in a flag's place at column 1. Faint everywhere else, parting the items of a line |
-| `┃` | faint | the gutter before the tools' own words in the drill-down |
-| `─` | faint | the header's rule; the drill-down box's edges |
+| `─` | faint | the header's rule |
 | `▌` | accent bold | the cursor's row, with the band behind it |
 | `›` | accent bold | the open folder in a column. Faint between breadcrumbs, and in a one-column title |
 | `▼` | faint | rows out of view below: `▼ 3 more`, `▼ 10 more below` |
-| `│` | faint | parts the columns; the gutter of the agent's note; the drill-down box's sides |
+| `│` | faint | parts the columns; the gutter of the agent's note |
 | `├─` `└─` `│` | faint | the search tree's guides |
-| `┌` `┐` `└` `┘` | faint | the drill-down box's corners |
 | `…` | as its text | text cut short |
 | `↑↓` `←→` `⏎` `/` `esc` `a` | accent bold | keys, in a key line or beside a field |
 | `(sensitive)` | yellow | a masked value |
@@ -82,7 +79,7 @@ Every state has a mark of its own, so a frame read as `.txt` says all a coloured
 
 ## Rows
 
-**A unit's row in a run** is its status row, under Progress (decision 70). The rows below are those of terrace's own summary, which `show` draws.
+**A unit's row in a run** is its status row, under Progress (decision 70). The rows below are those of terrace's own summary, which no view draws since decision 72.
 
 **A unit's changes.** Most serious first (`±`, `-`, `~`, `+`, `←`, `→`, `⊖`): each change's mark in its kind's colour, its address faint, then the attributes that change in the normal ink (`~ aws_iam_role.deploy max_session_duration`). Two spaces part the changes. What doesn't fit ends in `+3 more`, faint; below 90 columns it's `+3`. Short of room, a change gives way in this order:
 1. Below 90 columns, the provider's prefix goes from the address (`aws_`).
@@ -157,7 +154,7 @@ Short of room, a live row's latest line gives way first, then the name, cut from
 
 ## The summary
 
-In a run's view, the summary is the round's plan in OpenTofu's own words (decision 70). terrace's own summary, `docs/design.md` §8, is `show`'s, and the agent's compact and one-line texts (see Text outside the terminal).
+In a run's view, the summary is the round's plan in OpenTofu's own words (decision 70). `show` prints it as the run's view did (decision 72). terrace's own summary, `docs/design.md` §8, is the agent's compact and one-line texts (see Text outside the terminal).
 
 **When it prints.** Once, at the round's question, into the scrollback, and never again (`question-*`, `question-click-*`). A round with nothing to change and nothing to ask prints none.
 
@@ -251,7 +248,7 @@ Where the run goes on, after a detach, a detach while it waits, or a click-only 
 
 ## The full-screen views
 
-**What they share.** Home and the drill-down use the terminal's alternate screen, fill it, and leave the terminal as it was on exit. The library that draws them is the implementer's call. They draw from the same elements as the flow (marks, counts, change items), so a unit reads the same in both.
+**What they share.** Home uses the terminal's alternate screen, fills it, and leaves the terminal as it was on exit. The library that draws it is the implementer's call. It draws from the same elements as the flow (marks, counts, change items), so a unit reads the same in both.
 - **The key line** is the last row: keys bold in the accent, what each does faint, three spaces between. Short of room, the hints each view names go first, in its order, then hints from the right. The last, `q quit`, always stays.
 - **The cursor's row** has `▌` in the accent and a band behind it, with the name bold.
 - **What's out of view** is said: `▼ 3 more`, `▼ 15 more below`.
@@ -302,32 +299,7 @@ A line's second part joins it where there's room, goes under it where there are 
 
 The guides are faint. From 100 columns the tree shows tier, applied, by and flags. From 70, applied and flags. Below 70, flags alone, and the rollup leaves out the unit count. From 160, the tree keeps the form it has at 108 columns, and the unit under the cursor shows beside it. Under the tree, the search: `/` bold in the accent, the text bold, the cursor a reversed cell, and on the right `7 of 63 units match · esc clears` (`esc` bold in the accent), or `7 match · esc clears`. Short of rows, search gives way in this order, each only as far as the tree needs to keep 10 rows: the blank row above the keys, the blank row above the logins, the headings, the blank row above the search. Past that, the tree scrolls with `▼ 15 more below`. Esc clears the search and goes back to the columns.
 
-**The drill-down (`show`; `unit-*`, `resource-*`).** Three levels: a run's summary, a unit's changes, one resource. Enter goes down, Esc goes back, and Esc at the top leaves: to the question or the live block when it was opened from a run, else to the shell.
-- **The header**: ` terrace ─ show k7f2 api/database`, with `eu-west-1 · k7f2` on the right. On the next line: `apply acme-prod/production · waits for your click and sign-in · expires in 52m`, the state yellow and the expiry faint, wrapping as whole groups. On a terminal under 20 rows, that line joins the header where it fits (`unit-138x15`).
-- **The box**: faint, the full width, from the row after a blank row (straight under the header when short) to the row above the breadcrumbs. Its title is centred on its top edge: ` changes · api/database [4 resources] `, the level's name bold in the accent, the unit bold, the count faint. A blank row opens the inside, except when short. What's below the box's foot is said at the right of its bottom edge, faint: ` ▼ 18 more ─┘`.
-- **The breadcrumbs**, at column 2 on the row under the box: `k7f2 › api/database › changes`, the last bold, the rest faint, `›` faint. On the right, faint: `unit 3 of 24 in k7f2`, or `3 of 24`, or nothing.
-- **The key line** on the last row.
-
-**A unit's changes.** Each resource opens on `± aws_db_instance.main  replace · ✖ holds data`: the mark and the verb in the kind's colour, the address bold, a flag after ` · `. Then each attribute that changes, its name at column 6 and its value from column 28:
-- old to new: `"15.4" → "16.1"`, the old red, the arrow faint, the new green, and why three spaces on, red (`forces replacement`)
-- a set's members: one removed is red with why in yellow (`added outside terrace`); one kept is faint with `unchanged`
-- a JSON value: `policy`, then `JSON · 3 lines change` faint, then the document from column 10, each removed line red with `-` at column 8, each added line green with `+`, the rest faint
-- `· 6 more known only after apply`, faint
-
-Below 70 columns, each old and new value stacks under its attribute's name: `- "15.4"` red and `+ "16.1"` green, with why beside the name. Keys: `↑↓ scroll   ⏎ resource   esc back   l log   n next unit   a approve   q quit`. Short of room, `l`, `n`, `↑↓` and `⏎` go first.
-
-**One resource.** Titled ` aws_db_instance.main · api/database [28 attributes] `, or ` aws_db_instance.main ` where that doesn't fit. It opens on `± replace · ✖ holds data · 2 change, 6 known only after apply, 20 unchanged`, on two lines where it doesn't fit on one. Then:
-- **From 90 columns,** where the before column gets 30 cells: faint headings `attribute`, `before`, `after`, then each attribute that changes: `~`, its name, the before value red, the after value green or `known after apply` faint, and why red. A long before value wraps in its column after a space, `.`, `:`, `/` or `-`.
-- **Below 90,** each attribute's name, with why or `known after apply` beside it, then `- before` red and `+ after` green stacked under it.
-- Then `20 unchanged` faint, and each attribute that doesn't change with its value faint. A masked value reads `(sensitive)`, yellow.
-
-Keys: `↑↓ scroll   esc back   n next resource   l log   a approve   q quit`. Short of room, `l`, `n` and `↑↓` go first. The breadcrumb's right side reads `resource 1 of 4 in api/database`, or `1 of 4`, or nothing. Short of room, the header's right side keeps only the code (`resource-138x15`).
-
-**The summary** (`show-summary-*`). The level `show <code>` opens at. The box, titled ` summary · k7f2 [24 units] `, holds the run's summary as `docs/design.md` §8 has it, from the flags down; the view's header carries what the summary's header and line say. The cursor moves over the rows that open something: a flag or a destroyed resource opens the resource, a unit its changes. Keys: `↑↓ move   ⏎ open   l log   a approve   q quit`. The breadcrumbs read `k7f2 › summary`.
-
-**The log** (`show-log-*`; `show <code> --log`, or `l` at any level). The header reads `show k7f2 log`, and the box ` log · k7f2 [40 units] `. It holds each unit's log in run order: the unit's name bold, the time it started faint at the right edge, then its lines verbatim behind a faint `┃`, wrapping with every character kept. Keys: `↑↓ scroll   n next unit   esc back   q quit`. The breadcrumbs read `k7f2 › log`, with `unit 1 of 40` or `1 of 40` on the right.
-
-**`a approve` in the drill-down** shows while the run waits for approval, and approves it as the question's `a` does.
+**`show` has no full-screen view** (decision 72). It prints a run as its view settled it, into the flow; see Per command.
 
 ## The lists
 
@@ -364,7 +336,7 @@ The agent's read follows it in chat, labelled as its own (`My read, as the agent
 - **Names are bold.** Metadata is faint (SGR 2): times, counts, reasons, ages, ids. Rules, borders, guides and separators are faint too. A line that says what happened is in the normal ink.
 - **The search cursor** is a reversed cell.
 
-**The accent** (decision 27) is blue: `#62A3FB` on a dark background, `#296BBD` on a light one. It's in 24-bit where `COLORTERM` is `truecolor` or `24bit`, as xterm-256 colours 75 and 25 where `TERM` says 256, and as the terminal's blue otherwise. It marks `terrace` in the header, spinners, the bar's done part, `◆`, keys, the cursor's `▌`, the open folder's `›`, the letters a search matches, and the drill-down's level name. It never carries a meaning alone: every state has its mark.
+**The accent** (decision 27) is blue: `#62A3FB` on a dark background, `#296BBD` on a light one. It's in 24-bit where `COLORTERM` is `truecolor` or `24bit`, as xterm-256 colours 75 and 25 where `TERM` says 256, and as the terminal's blue otherwise. It marks `terrace` in the header, spinners, the bar's done part, `◆`, keys, the cursor's `▌`, the open folder's `›`, and the letters a search matches. It never carries a meaning alone: every state has its mark.
 
 **Dark or light.** Before it draws, terrace asks the terminal its background (OSC 11), followed by a device-attributes query (DA1) that every terminal answers, with the terminal in raw mode for up to 150 ms. Answers that come late are read and dropped. With no answer it reads `COLORFGBG`, and with neither it takes the dark shade. It never asks when output isn't a terminal or the process is in the background.
 
@@ -381,12 +353,12 @@ The agent's read follows it in chat, labelled as its own (`My read, as the agent
 | Width | Views in the flow | Full-screen views |
 |---|---|---|
 | 120 and up | drawn at 120 | home: four columns from 160; search: the unit under the cursor beside the tree from 160 |
-| 90 to 119 | the full form | home: three columns from 100; search: tier, applied, by and flags from 100; a resource's before and after side by side |
-| 70 to 89 | a run's view as in full; `show`'s summary: the provider's prefix goes from change items, `+3` for `+3 more`, the need takes its own line, the totals lose their right side, and the reason leaves destroyed or replaced | home: two columns, the unit under the cursor below; search: applied and flags; a resource's values stacked |
-| 52 to 69 | a run's view as in full, its rows' detail giving way as under Progress; `show`'s summary: a unit's changes, a rollup's names and a round-2 unit's words go under the name, and a flag's unit goes under it; the accounts' and runs' rows take more lines | home: one column, titled by a breadcrumb; search: flags alone; a unit's values stacked |
+| 90 to 119 | the full form | home: three columns from 100; search: tier, applied, by and flags from 100 |
+| 70 to 89 | a run's view as in full | home: two columns, the unit under the cursor below; search: applied and flags |
+| 52 to 69 | a run's view as in full, its rows' detail giving way as under Progress; the accounts' and runs' rows take more lines | home: one column, titled by a breadcrumb; search: flags alone |
 | below 52 | drawn at 52, with no live region | drawn as at 52 |
 
-**What wraps.** Flag details and a run's risks, the agent's note, the sign-in's words, meta lines and the close (as whole ` · `-parted groups), a settled unit row's name and status (under its status's column), the line of units with no changes once it settles (under its first name), and the tools' own output (every character kept). A run's plan text is OpenTofu's, printed whole into the scrollback, and left for the terminal to wrap, as OpenTofu's own output is (decision 70). Long values in the drill-down wrap in their column.
+**What wraps.** Flag details and a run's risks, the agent's note, the sign-in's words, meta lines and the close (as whole ` · `-parted groups), a settled unit row's name and status (under its status's column), the line of units with no changes once it settles (under its first name), and the tools' own output (every character kept). A run's plan text is OpenTofu's, printed whole into the scrollback, and left for the terminal to wrap, as OpenTofu's own output is (decision 70).
 
 **What's cut.** Every row of a run's live block, a cell short of the terminal's edge, and nothing a run settles into the scrollback (decision 70). A running unit's latest line, from the end. The live line of a run's units with no changes, at the edge. Change items, as under Rows. Titles that don't fit. A name is cut only where its row has no room left, with `…`; a path is cut from the start, keeping its last folders (`…/web/cdn`).
 
@@ -407,7 +379,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 | `output <target>` | a list | `output-*` | the outputs |
 | `watch [code]` | in the flow: the run as `apply` draws it; with none going, it waits | as apply, `watch-join-*`, and `idle-*` | — |
 | `wait <code>` | the agent's; draws nothing | — | blocks until the run ends or needs approval |
-| `show <code> [unit \| address] [--log]` | full screen: the drill-down | `show-summary-*`, `unit-*`, `resource-*`, `show-log-*` | the summary, or one unit's changes |
+| `show <code> [unit \| address] [--log]` | prints the run as its view settled it, a unit's plans, one resource's block, or the log | `show-*` in `internal/flow/testdata/show` | the run, one unit's changes, or one resource in full |
 | `runs` | a list | `runs-*`, `runs-empty-*` | the same runs |
 | `note <code> "…"` | the agent's; one line | `note-*` | — |
 | `approve <code>` | a question, in the flow | `approve-*`; to the agent, `approved-click-*`, `approved-signin-*` | blocked |
@@ -429,7 +401,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 
 **`wait <code>`.** The agent's. With `--json` it returns the run's state and summary when the run ends or needs approval. It draws nothing.
 
-**`show <code>`.** The drill-down, opened at the summary; `show <code> <unit>` opens at the unit, `show <code> <address>` at the resource, and `show <code> --log` at the log (`show-summary-*`, `show-log-*`). After an apply it adds each unit's result, time and failure, and anything left unapplied. Not a terminal: the level as lines (see Scope).
+**`show <code>`** (`show-*`, decision 72). Prints the run as its view settled it, and exits: the title and its line, each round's plan in OpenTofu's words with its risks and its outcome, the apply's rows, and the close, the same lines `watch` prints of it with no live block. The only difference between a terminal and plain output is colour. A run still going prints what has settled and its live rows as they stand, then `k7f2 still running` and next, `follow the apply` with `terrace watch k7f2`; one waiting on a person ends on what it waits for, as watch's plain output does. `show <code> <unit>` prints the unit's row and OpenTofu's text of its plan for each round that planned it, under `round 1 of 2` where the run has more than one. `show <code> <address>` prints the unit's row and the block headed `# <address> …` in its latest text, to the next heading at that indent or the end of its section, every such block where a deposed object or a drift's names it too; where no heading names it, the unit's whole text, under one faint line, `no block of its own for <address> · its unit's whole plan`. `show <code> --log` prints the tools' own output, verbatim.
 
 **`runs`** and **`accounts`.** As under The lists.
 
@@ -441,7 +413,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 
 **`ls [path]`** (`ls-*`). A list that prints and exits, `~/infra · 63 units` on the header's right: the folder tree under the path, as search draws it with no query, every folder open. Under faint headings `target`, `tier` and `applied`: each account bold with its tier and rollup; each folder with its count and drift; each unit with its tier, its last apply and the run that applied it, faint, then `▲ drift`, a run that holds it (`? k7f2 +1 ~2 ±1`, `⠋ planning in m3q9`) and `◌ excluded`. It takes search's forms at each width.
 
-**The flags** `--with-deps`, `--local` and `--affected` aren't named in a run's view since decision 70; `runs` and `show` name them. With `--with-deps`, a unit outside the target is named from the folder the run's units share, as every unit then is: `platform/vpc` in a run of `acme-staging/staging/api`.
+**The flags** `--with-deps`, `--local` and `--affected` aren't named in a run's view since decision 70; `runs` and `--json` name them. With `--with-deps`, a unit outside the target is named from the folder the run's units share, as every unit then is: `platform/vpc` in a run of `acme-staging/staging/api`.
 
 ## The output seam
 
@@ -526,7 +498,7 @@ A flow view wider than 120 is judged at 120. What the design draws on purpose th
 - `home`, a still: `terrace` at 108 × 24
 - `signin`, a clip: an apply that replaces, through `a` to the sign-in and the apply
 - `failure`, a still: the failure switch on
-- `show`, a clip: `show k7f2`, into a unit, into a resource
+- `show`, a still: `show` of the tour's apply, at 108
 - `runs` and `accounts`, stills
 
 **Review tapes.** Each build slice records review tapes into `demo/out/review/<tape>/` at the sizes it changes (52, 73, 108 and 138 for the flow; 52×30 to 173×53 for full screen), looks at every frame, fixes what reads wrong, and shows Lee the screenshots before review. `demo/out/` is never committed. Art goes to `art/` and is committed with the change it shows.
@@ -559,7 +531,7 @@ The slices go in order as a stack of PRs, at spec level; the milestone plan come
 2. **The demo world and tapes,** beside slice 1: `world.sh`, `profile.sh`, `look.tape`, the record, finalize and review scripts, and the tapes, recording whatever terrace draws so far.
 3. **The in-flow renderer and its live region:** colour depths, the accent's shades and the background query; the width forms; every flow element (header, rows, change items, rollups, progress, running units, the failure and its error, the close and next); the live region writer; plain output; the virtual terminal and the golden-frame harness. Its frames: `plan-*`, `apply-*`, `apply-free-*`, `round2-plan-*`, `short-*`, `ctrlc-*`, `detached-*`, `failure-*`, `idle-*`, `watch-join-*`.
 4. **The summary and questions:** the summary, the question and its keys, answers, the sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `question-*`, `question-click-*` (decision 70), `destroy-*`, `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `done-*`, `one-round-*`, `expired-*`, `rejected-*`, `cancelled-*`, `detached-waiting-*`, `run-*`, `approve-*`, and the text goldens with `approved-*`.
-5. **The full-screen views:** home with its recent runs, search, the drill-down at all three levels and the log, the band, and the capture tool with its fixtures. Its frames: `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*`, `show-summary-*`, `unit-*`, `resource-*`, `show-log-*`.
+5. **The full-screen views:** home with its recent runs, search, the band, and the capture tool with its fixtures. Its frames: `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*`. `show` has no full-screen view (decision 72): the drill-down built for it is dropped.
 6. **The lists:** `runs`, `accounts`, `ls` and `output`, with `cancel`'s and `note`'s lines. Its frames: `runs-*`, `runs-empty-*`, `accounts-*`, `accounts-delete-*`, `ls-*`, `output-*`, `cancel-*`, `note-*`.
 
 Slices 1 and 2 run in parallel. Slice 3 needs 1. Slices 4, 5 and 6 run in parallel once 3 lands. Home's recent runs take their rows from slice 6, so that part of slice 5 lands after 6. The last slice puts the art in the README.

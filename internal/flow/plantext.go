@@ -128,3 +128,67 @@ func bold(line string) bool {
 	return slices.Contains(sectionOpens, line) || strings.HasPrefix(line, "Plan:") ||
 		strings.HasPrefix(line, "  # ") && !strings.HasPrefix(line, "  # (")
 }
+
+// resourceBlocks are the blocks of a unit's plan text that OpenTofu heads
+// with address, in order (decision 72.3): each from its heading, `# ` and
+// the address, to the next heading at its indent, or to the first line at
+// a shallower one, which ends its section. A deposed object's heading, a
+// drift's and a move's name the address too. A comment deeper in a block,
+// as in a heredoc, is the block's own, and so is a closing brace at the
+// section's indent, where OpenTofu ends a block it forgets.
+func resourceBlocks(plan []string, address string) []string {
+	var out []string
+	in, indent := false, 0
+	for _, l := range plan {
+		head, at := heading(l)
+		switch {
+		case head && (!in || at <= indent):
+			in, indent = names(l[at+len("# "):], address), at
+		case in && !blank(l) && at < indent && strings.TrimSpace(l) != "}":
+			in = false
+		}
+		if in {
+			out = append(out, l)
+		}
+	}
+	for len(out) > 0 && blank(out[len(out)-1]) {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+// heading reports whether line heads a resource's block, a comment but for
+// one in brackets, such as why, and is the indent it's at.
+func heading(line string) (bool, int) {
+	body := strings.TrimLeft(line, " ")
+	return strings.HasPrefix(body, "# ") && !strings.HasPrefix(body, "# ("), len(line) - len(body)
+}
+
+// names reports whether a heading's text names address: as the address it
+// opens with, or the one a move's heading says it has moved to.
+func names(text, address string) bool {
+	if headingAddress(text) == address {
+		return true
+	}
+	_, to, moved := strings.Cut(text, " has moved to ")
+	return moved && to == address
+}
+
+// headingAddress is the address a heading's text names: the text up to its
+// first space outside a key's quotes.
+func headingAddress(text string) string {
+	quoted, escaped := false, false
+	for i, r := range text {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && r == '\\':
+			escaped = true
+		case r == '"':
+			quoted = !quoted
+		case r == ' ' && !quoted:
+			return text[:i]
+		}
+	}
+	return text
+}

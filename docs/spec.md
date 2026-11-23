@@ -21,7 +21,7 @@ Examples use the frames' world: a repo at `~/infra` with the accounts acme-prod,
 - §4 A run's life
 - §5 Policy and approval
 - §6 Credentials and the environment
-- §7 The summary and the drill-down
+- §7 The summary and `show`
 - §8 The terminal UI
 - §9 The agent's side
 - §10 Run records
@@ -334,7 +334,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.1.10 `terrace wait <code>` is the agent's. It blocks until the run ends or needs approval, then returns the run's state and summary (§9.2). It draws nothing. [decisions 17, 20]
 
-3.1.11 `terrace show <code> [unit | address] [--log]` opens the drill-down: the summary, a unit's changes, one resource, or the log (§7.6). [decision 22]
+3.1.11 `terrace show <code> [unit | address] [--log]` prints the run as its view settled it, a unit's plans, one resource's block, or the log (§7.6). [decision 22; decision 72]
 
 3.1.12 `terrace runs` lists today's runs, newest first. [decision 39; design/terminal-ui.md, "The lists"]
 
@@ -742,7 +742,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.1.1 None: tiers that allow the verb. The run applies with no question. [decision 20]
 
-5.1.2 Click: a human tier. The approval is the person's Yes on Claude Code's permission prompt for `terrace approve <code>`, `terrace approve` run by the person, the approve key at the run's question in a terminal (its own view or `watch`), or `a` in the drill-down. [decision 20; docs/design.md §6; design/terminal-ui.md, "The full-screen views"]
+5.1.2 Click: a human tier. The approval is the person's Yes on Claude Code's permission prompt for `terrace approve <code>`, `terrace approve` run by the person, or the approve key at the run's question in a terminal (its own view or `watch`). [decision 20; docs/design.md §6; design/terminal-ui.md, "The full-screen views"; decision 72]
 
 5.1.3 Click and sign-in: in a human tier, any plan that deletes or replaces a resource, and any destroy. The approval is the click, then the delete sign-in (§5.5). [decisions 20, 21]
 
@@ -982,11 +982,11 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 6.S4 Given k7f2 needs the sign-in, when the person signs in as acme-prod-delete, then the apply runs with those credentials, the plan phase having used `acme-prod`, and the credentials are gone once its apply ends. (4.5.8, 5.5.2, 5.5.9, 6.1.1)
 
-## 7. The summary and the drill-down
+## 7. The summary and `show`
 
 ### 7.1 Where the summary appears
 
-7.1.1 The summary appears in the chat, where the agent pastes terrace's compact summary unchanged and adds its own read, labelled as its own; in the approval prompt, as the one-line summary; and in `terrace show <code>`. In the run's view and `terrace watch`, the round's plan takes its place (7.1.2). [decision 22; decision 70]
+7.1.1 The summary appears in the chat, where the agent pastes terrace's compact summary unchanged and adds its own read, labelled as its own; in the approval prompt, as the one-line summary; and in `terrace show <code> --json`. In the run's view, `terrace watch` and `terrace show <code>`, the round's plan takes its place (7.1.2). [decision 22; decision 70; decision 72]
 
 7.1.2 In the run's view and `terrace watch`, the round's plan prints once, at the round's question, into the scrollback: the run's title and its line, each changing unit's status row with OpenTofu's own plan text for it, whole, the units with no changes on one line, and the risks, only where there are any, by 7.3's flags and 7.3.6's folding. The question follows it. [decision 70]
 
@@ -1040,25 +1040,25 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 7.5.5 Every copy of a value in a plan counts: a part any copy marks is hidden in every copy, across the change's two sides, `planned_values`, `prior_state` and drift. [decision 54; Claude's call]
 
-### 7.6 The drill-down
+### 7.6 `show`
 
-7.6.1 `show <code>` gives the summary. [decision 22]
+7.6.1 `show <code>` prints the run as its view settled it, in a terminal and as plain output alike, colour aside: the title and its line, each round's plan in OpenTofu's words with its risks and its outcome, the apply's rows, and the close. A run still going prints what has settled so far and its live rows as they stand, then `k7f2 still running` and `terrace watch <code>` as next; one waiting on a person ends as watch's plain output does. [decision 22; decision 72]
 
-7.6.2 `show <code> <unit>` gives each resource in the unit, with only the attributes that change, old to new. [docs/design.md §8]
+7.6.2 `show <code> <unit>` prints the unit's row and OpenTofu's text of its plan, bounded by OpenTofu's own markers, for each round that planned it, under the round where the run has more than one. [docs/design.md §8; decision 72; decision 73]
 
-7.6.3 `show <code> <address>` gives one resource in full, before and after. [docs/design.md §8]
+7.6.3 `show <code> <address>` prints its unit's row, then each block of the unit's latest plan text headed with exactly that address, a key with spaces, a deposed object and a drift's included: from its `# <address> …` heading to the next heading at the same indent, or the end of its section. Where no heading names it, the unit's whole text follows a faint line, `no block of its own for <address> · its unit's whole plan`. [docs/design.md §8; decision 72]
 
-7.6.4 `show <code> --log` gives the tools' own output. [docs/design.md §8]
+7.6.4 `show <code> --log` prints the tools' own output, verbatim. [docs/design.md §8; decision 72]
 
-7.6.5 In a terminal these are drill-downs: summary, then unit, then resource, with the log a key away. [decision 22]
+7.6.5 `show` has no full-screen view: it prints and exits, and the terminal's scrollback and pager do the scrolling. [decision 22; decision 72]
 
-7.6.6 After an apply, `show` adds each unit's result, how long it took, any failure verbatim, and anything left unapplied. [decision 22]
+7.6.6 After an apply, `show` gives each unit's result, how long it took, any failure verbatim, and anything left unapplied, as the close the run's view prints. [decision 22; decision 72]
 
-7.6.7 An argument that names a unit of the run opens the unit; otherwise it's read as an address. An address held by more than one unit is refused, naming the units, with `terrace show <code> <unit> <address>` as next. [Claude's proposal]
+7.6.7 An argument that names a unit of the run gives the unit; otherwise it's read as an address. An address held by more than one unit is refused, naming the units, with `terrace show <code> <unit> <address>` as next. [Claude's proposal; decision 72]
 
-7.6.8 `show` works on every kept run, for 30 days. [decision 41; Claude's derivation]
+7.6.8 `show` works on every kept run, for 30 days, from its record alone. [decision 41; Claude's derivation; decision 72]
 
-7.6.9 When its output isn't a terminal, `show` prints the level asked for as lines, and the log verbatim. [design/terminal-ui.md, "Scope"]
+7.6.9 When its output isn't a terminal, `show` prints the same lines at 120 columns with no colour and no escape codes, and the log verbatim. `--json` gives the run, a unit's changes, or one resource in full, as before. [design/terminal-ui.md, "Scope"; decision 72]
 
 ### 7.7 The compact and one-line summaries
 
@@ -1110,7 +1110,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 8.2.1 Runs (`plan`, `apply`, `destroy`, `watch`) draw in the terminal's normal flow. They redraw only a live region at the foot, and print each round's plan once into the scrollback. Approval is a question at the end of the round. [decision 23; decision 70]
 
-8.2.2 Home and `show`'s drill-down run full screen on the alternate screen, and leave the terminal as it was on exit. [decision 23]
+8.2.2 Home runs full screen on the alternate screen, and leaves the terminal as it was on exit. `show` prints in the flow (7.6.5). [decision 23; decision 72]
 
 8.2.3 The lists (`runs`, `accounts`, `ls`, `output`) print and exit. [decision 23; design/terminal-ui.md, "Scope"]
 
@@ -1246,7 +1246,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 9.S3 Given the agent's approve of k7f2 got a Yes and the run waits for the sign-in, when the agent waits on k7f2, then `wait` doesn't return until the run applies and ends, or asks again. (9.2.4)
 
-9.S4 Given the agent runs `terrace note k7f2 "The upgrade is why this replaces the database."`, then `watch` and the drill-down show it under `the agent's note` with its time. (9.3.1, 9.3.2)
+9.S4 Given the agent runs `terrace note k7f2 "The upgrade is why this replaces the database."`, then `watch` and `show` print it under `the agent's note` with its time. (9.3.1, 9.3.2) [decision 72]
 
 9.S5 Given a repo whose `.claude/settings.json` already has other rules, when the person runs `terrace setup` twice, then the first run adds terrace's rules and hook and keeps the rest, and the second changes nothing. (9.4.1, 9.4.3)
 
@@ -1400,9 +1400,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 13.4.3 In parallel: with M2. The hook's reason uses slice 4's one-line summary, so the hook lands after slice 4. [Claude's proposal]
 
-### 13.5 M4: home, the drill-down and the lists
+### 13.5 M4: home and the lists
 
-13.5.1 Delivers: slices 5 and 6: home with search and recent runs, the drill-down at all three levels and the log, `runs`, `accounts` with the delete sign-in and the write-access warning, `ls`, `output`, and the lines of `cancel` and `note`. [design/terminal-ui.md, "Build"; Claude's proposal]
+13.5.1 Delivers: slices 5 and 6: home with search and recent runs, `runs`, `accounts` with the delete sign-in and the write-access warning, `ls`, `output`, and the lines of `cancel` and `note`. `show` prints in the flow, and has no drill-down. [design/terminal-ui.md, "Build"; Claude's proposal; decision 72]
 
 13.5.2 Done when: the golden frames of slices 5 and 6 pass, the width sweep is clean, and the `home`, `show`, `runs` and `accounts` tapes are checked by eye at Lee's sizes. [design/terminal-ui.md, "Build"; Claude's proposal]
 

@@ -196,19 +196,27 @@ func writeSteps(s *sheet, steps []step) {
 // follow it; or where the run waits on the person, in the question's
 // place, what it waits for, and where to approve it.
 func (v *View) Detach(at time.Time, width int) []ink.Row {
-	s := newSheet(v.form(width))
 	defer func() { v.detaching = false }()
 	if v.waitsOnPerson() {
+		s := newSheet(v.form(width))
 		v.space(s)
 		v.waitsLine(s, &at)
 		return v.settled(s)
 	}
+	return v.goesOn(at, width, group{ink.S("detached "+Clock(at, v.opt.Zone), ink.Faint)})
+}
+
+// goesOn is the rows that settle where the view stops following a run
+// still going, at at: the live rows as they stand, then a line saying the
+// run goes on, with more, and where to follow it.
+func (v *View) goesOn(at time.Time, width int, more ...group) []ink.Row {
+	s := newSheet(v.form(width))
 	if v.phase.live {
 		v.settleBlock(s, Tick{Now: at})
 	}
 	v.space(s)
 	code := string(v.run.Code)
-	s.groups(1, []group{{ink.S(code+" still running", ink.Faint)}, {ink.S("detached "+Clock(at, v.opt.Zone), ink.Faint)}})
+	s.groups(1, append([]group{{ink.S(code+" still running", ink.Faint)}}, more...))
 	what := string(v.run.Verb)
 	switch {
 	case v.phase.kind == seam.PhasePlan:

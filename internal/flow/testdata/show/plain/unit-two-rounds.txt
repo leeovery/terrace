@@ -1,0 +1,26 @@
+ terrace  apply acme-prod/production                                                                               k7f2
+ tier production · eu-west-1 · started 14:00
+
+ round 1 of 2
+ · data/etl  waits for round 2 · needs data/stream applied first                                                     9s
+     # aws_glue_job.events will be created
+     + resource "aws_glue_job" "events" {
+         + id = (known after apply)
+       }
+     # aws_glue_trigger.hourly will be created
+     + resource "aws_glue_trigger" "hourly" {
+         + id = (known after apply)
+       }
+   Plan: 2 to add, 0 to change, 0 to destroy.
+
+ round 2 of 2
+ ◆ data/etl  planned · 2 to add                                                                                     20s
+     # aws_glue_job.events will be created
+     + resource "aws_glue_job" "events" {
+         + id = (known after apply)
+       }
+     # aws_glue_trigger.hourly will be created
+     + resource "aws_glue_trigger" "hourly" {
+         + id = (known after apply)
+       }
+   Plan: 2 to add, 0 to change, 0 to destroy.

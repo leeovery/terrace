@@ -91,7 +91,13 @@ func factsLine(s *sheet, facts []string) {
 // known: the round, where there's more than one, the tier, the region and
 // when the run started.
 func (v *View) startFacts() []string {
-	return slices.Concat(v.roundFacts(), []string{"tier " + ink.Verbatim(string(v.run.Tier))}, v.regionFacts(),
+	return append(v.roundFacts(), v.runFacts()...)
+}
+
+// runFacts are the line under the title of the run as a whole: its tier,
+// the region and when it started.
+func (v *View) runFacts() []string {
+	return slices.Concat([]string{"tier " + ink.Verbatim(string(v.run.Tier))}, v.regionFacts(),
 		[]string{"started " + Clock(v.started, v.opt.Zone)})
 }
 

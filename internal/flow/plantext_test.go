@@ -37,7 +37,7 @@ func tofuLines(t *testing.T, name string) []string {
 // value that read as paths or as OpenTofu's hints are the plan's own.
 func TestAUnitsPlanTextIsOpenTofusOwn(t *testing.T) {
 	t.Parallel()
-	for _, capture := range []string{"apply", "destroy", "outputs", "drift", "spaced-key", "deposed", "heredoc"} {
+	for _, capture := range []string{"apply", "destroy", "outputs", "drift", "spaced-key", "deposed", "heredoc", "forget", "moved"} {
 		t.Run(capture, func(t *testing.T) {
 			t.Parallel()
 			got := flow.PlanText(tofuLines(t, capture))

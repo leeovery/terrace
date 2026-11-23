@@ -1,0 +1,36 @@
+terraform_data.read_only: Refreshing state... [id=9d7e2bbd-396d-5904-1865-9fc8d9f623ae]
+terraform_data.read_only_policy: Refreshing state... [id=3477ddc3-dca5-8fc0-c0a8-47d757d86bfc]
+
+OpenTofu used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  ~ update in-place (current -> planned)
+
+OpenTofu will perform the following actions:
+
+  # terraform_data.readonly has moved to terraform_data.read_only
+    resource "terraform_data" "read_only" {
+        id     = "9d7e2bbd-396d-5904-1865-9fc8d9f623ae"
+        # (2 unchanged attributes hidden)
+    }
+
+  # terraform_data.read_only_policy will be updated in-place
+  ~ resource "terraform_data" "read_only_policy" {
+        id     = "3477ddc3-dca5-8fc0-c0a8-47d757d86bfc"
+      ~ input  = {
+          ~ inline_policy  = "deny:iam:*" -> "deny:iam:*,deny:organizations:*"
+            # (1 unchanged attribute hidden)
+        }
+      ~ output = {
+          - inline_policy  = "deny:iam:*"
+          - permission_set = "arn:aws:sso:::permissionSet/ssoins-7223e1c7f2a91d4b/ps-3f0c9a2b7d1e4c58"
+        } -> (known after apply)
+    }
+
+Plan: 0 to add, 1 to change, 0 to destroy.
+
+─────────────────────────────────────────────────────────────────────────────
+
+Saved the plan to: tfplan
+
+To perform exactly these actions, run the following command to apply:
+    tofu apply "tfplan"

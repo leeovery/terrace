@@ -1,0 +1,57 @@
+ [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-shared/shared             [0;1mh3w8
+[0m [0;2mtier shared · eu-west-1 · started 11:20
+
+[0m [0;2mplanned 11:21 · expires 12:21
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mecr/repos[0m     planned · [0;32m1[0m to add, [0;33m1[0m to        [0;2m5s
+[0m                 change
+     [0;1m# aws_ecr_repository.etl will be created
+[0m     [0;32m+[0m resource "aws_ecr_repository" "etl" {
+         [0;32m+[0m id = (known after apply)
+       }
+     [0;1m# aws_ecr_lifecycle_policy.default will be upda
+ted in-place
+[0m     [0;33m~[0m resource "aws_ecr_lifecycle_policy" "default"
+ {
+           id = "default"
+         [0;33m~[0m policy = (known after apply)
+       }
+   [0;1mPlan: 1 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1miam/sso[0m       planned · [0;33m1[0m to change, [0;36m1[0m to     [0;2m5s
+[0m                 move
+     [0;1m# aws_ssoadmin_permission_set.readonly has move
+d to aws_ssoadmin_permission_set.read_only
+[0m       resource "aws_ssoadmin_permission_set" "read_
+only" {
+           id = "read_only"
+       }
+     [0;1m# aws_ssoadmin_permission_set_inline_policy.rea
+d_only will be updated in-place
+[0m     [0;33m~[0m resource "aws_ssoadmin_permission_set_inline_
+policy" "read_only" {
+           id = "read_only"
+         [0;33m~[0m inline_policy = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mlogs/archive[0m  planned · [0;36m1[0m to forget           [0;2m5s
+[0m     [0;1m# aws_s3_bucket.cloudtrail_2019 will be removed
+ from the OpenTofu state but will not be destroyed
+[0m     . resource "aws_s3_bucket" "cloudtrail_2019" {
+       }
+   [0;1mPlan: 0 to add, 0 to change, 0 to destroy, 1 to f
+orget.
+
+[0m [0;2m–[0m [0;2mno changes  dns/zones
+[0m [0;2m◌[0m network/transit  excluded[0;2m · its exclude block
+[0m     [0;2mleaves it out
+
+[0m [0;36m·[0m moves aws_ssoadmin_permission_set.readonly to
+   read_only (iam/sso)
+ [0;36m·[0m removes aws_s3_bucket.cloudtrail_2019 from state
+   (logs/archive) · the bucket stays in AWS;
+   OpenTofu stops managing it
+
+ [0;2m◷[0m expired 12:21 · nothing applied · 1h 01m
+   [0;36mterrace apply acme-shared/shared[0m

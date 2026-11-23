@@ -12,6 +12,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/listview"
 	"github.com/leeovery/terrace/internal/record"
@@ -187,10 +188,11 @@ func (c commands) cancelled(cmd *cobra.Command, out format, r runs.Repo, run *re
 		Options: flow.Options{Zone: c.deps.Now().Location(), Target: r.Target}}.Rows)
 }
 
-// showCommand gives a run, a unit's changes, one resource in full, or the
-// log (7.6). Of a run whose record it can't read in full, it gives what it
-// can, and exits 1, saying why on stderr without --json, where the run
-// it gives says why with it.
+// showCommand prints a run as its view settled it, a unit's plans, one
+// resource's block, or the log (7.6; decision 72); with --json, the run,
+// a unit's changes or one resource in full. Of a run whose record it
+// can't read in full, it gives what it can, and exits 1, saying why on
+// stderr without --json, where the run it gives says why with it.
 func (c commands) showCommand() *cobra.Command {
 	var (
 		out format
@@ -198,7 +200,7 @@ func (c commands) showCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "show <code> [unit | address] [address]",
-		Short: "Show a run, a unit's changes, one resource in full, or the log",
+		Short: "Print a run as its view settled it, a unit's plans, one resource's, or the log",
 		Args:  cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if out.json && log {
@@ -217,6 +219,13 @@ func (c commands) showCommand() *cobra.Command {
 			st, err := runs.State(cmd.Context(), run)
 			if err != nil {
 				return within(r, err)
+			}
+			if !out.json && st.Unreadable == nil {
+				rows, err := c.showRows(r, st, run, args[1:])
+				if err != nil {
+					return within(r, err)
+				}
+				return c.printed(cmd, rows)
 			}
 			v, err := c.shown(cmd.Context(), r, st, run, args[1:])
 			if err != nil {
@@ -239,10 +248,31 @@ func (c commands) showCommand() *cobra.Command {
 	return cmd
 }
 
-// shown is what show gives of the run in st for args: the run, a unit of
-// it, or one resource, in the unit args names first where they name two
-// (7.6.7). Of a run whose record it can't read in full, it gives the run
-// alone.
+// showRows are what show prints of the run in st for args, read from its
+// record, laid out at a width: the run as its view settled it, a unit's
+// plans, or one resource's block (decision 72).
+func (c commands) showRows(r runs.Repo, st record.RunState, run *record.Run, args []string) (func(width int) []ink.Row, error) {
+	entries, err := run.Entries()
+	if err != nil {
+		return nil, err
+	}
+	rec := flow.Record{Entries: entries, Options: flow.Options{Zone: c.deps.Now().Location(), Target: r.Target, Now: c.deps.Now}}
+	if len(args) == 0 {
+		return rec.Rows, nil
+	}
+	u, found, err := showArgs(run, st, args)
+	switch {
+	case err != nil:
+		return nil, err
+	case found != nil:
+		return func(width int) []ink.Row { return rec.ResourceRows(found.Unit.Path, found.Change.Address, width) }, nil
+	}
+	return func(width int) []ink.Row { return rec.UnitRows(u.Path, width) }, nil
+}
+
+// shown is what show gives with --json of the run in st for args: the
+// run, a unit of it, or one resource. Of a run whose record it can't read
+// in full, it gives the run alone.
 func (c commands) shown(ctx context.Context, r runs.Repo, st record.RunState, run *record.Run, args []string) (any, error) {
 	sh := c.shapes(ctx, r)
 	switch {
@@ -251,28 +281,43 @@ func (c commands) shown(ctx context.Context, r runs.Repo, st record.RunState, ru
 	case st.Unreadable != nil:
 		return nil, st.Unreadable
 	}
-	u, isUnit := runs.FindUnit(st, args[0])
+	u, found, err := showArgs(run, st, args)
 	switch {
-	case len(args) == 1 && isUnit:
-		p, err := runs.PlanOf(run, u)
-		if err != nil {
-			return nil, err
-		}
-		return sh.unit(st.Code, p), nil
-	case len(args) == 1:
-		found, err := runs.FindResource(run, st, unit.Path{}, args[0])
-		if err != nil {
-			return nil, err
-		}
-		return sh.resource(st.Code, found), nil
-	case !isUnit:
-		return nil, usageError{fmt.Errorf("%q is no unit of run %s: before an address, only a unit fits", args[0], st.Code)}
+	case err != nil:
+		return nil, err
+	case found != nil:
+		return sh.resource(st.Code, *found), nil
 	}
-	found, err := runs.FindResource(run, st, u.Path, args[1])
+	p, err := runs.PlanOf(run, u)
 	if err != nil {
 		return nil, err
 	}
-	return sh.resource(st.Code, found), nil
+	return sh.unit(st.Code, p), nil
+}
+
+// showArgs is what show's arguments after the code name in the run in st
+// (7.6.7): a unit; or a resource, nil for none, in the unit they name
+// first where they name two.
+func showArgs(run *record.Run, st record.RunState, args []string) (seam.Unit, *runs.Resource, error) {
+	u, isUnit := runs.FindUnit(st, args[0])
+	var (
+		found runs.Resource
+		err   error
+	)
+	switch {
+	case len(args) == 1 && isUnit:
+		return u, nil, nil
+	case len(args) == 1:
+		found, err = runs.FindResource(run, st, unit.Path{}, args[0])
+	case !isUnit:
+		return seam.Unit{}, nil, usageError{fmt.Errorf("%q is no unit of run %s: before an address, only a unit fits", args[0], st.Code)}
+	default:
+		found, err = runs.FindResource(run, st, u.Path, args[1])
+	}
+	if err != nil {
+		return seam.Unit{}, nil, err
+	}
+	return found.Unit, &found, nil
 }
 
 // copyLog writes the run's log to w, verbatim (7.6.4).
