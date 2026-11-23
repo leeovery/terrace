@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/plan"
 	"github.com/leeovery/terrace/internal/seam"
@@ -29,9 +30,14 @@ type round struct {
 	// applyBegan is when its apply began, which its finish counts from.
 	applyBegan time.Time
 	need       seam.Need
-	facts      map[unit.Path]plan.Unit
-	waits      map[unit.Path]seam.Wait
-	mocked     map[unit.Path]seam.Mocks
+	// keyed is whether it applies with the delete sign-in's keys, as its
+	// plan needs the sign-in (6.1.1), and keys are the keys taken for it
+	// once its apply begins.
+	keyed  bool
+	keys   *cloud.Keys
+	facts  map[unit.Path]plan.Unit
+	waits  map[unit.Path]seam.Wait
+	mocked map[unit.Path]seam.Mocks
 	// applies are the units it applies: those whose plan changes something,
 	// that don't wait and weren't planned against mocks from outside.
 	applies []terragrunt.Unit

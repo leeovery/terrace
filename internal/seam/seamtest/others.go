@@ -231,7 +231,7 @@ func LongNamesSummarised() Run {
 		Excluded: []seam.UnitExcluded{{Unit: p2g7Path(longName + "-legacy"), Reason: "exclude block"}},
 	}
 	s.at(planned, sum)
-	s.at(planned, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: sum.ExpiresAt})
+	s.at(planned, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: sum.ExpiresAt, SignIn: "acme-staging-delete"})
 	return s.run(map[int]time.Time{1: LongNamesAsking})
 }
 

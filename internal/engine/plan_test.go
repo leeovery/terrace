@@ -99,9 +99,7 @@ func TestAPlansOfferAsksAtTheApplysLevel(t *testing.T) {
 
 				w.approve()
 				if tt.want == seam.NeedClickAndSignin {
-					if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
-						t.Fatal(err)
-					}
+					w.signIn()
 				}
 				close := w.finish(done)
 

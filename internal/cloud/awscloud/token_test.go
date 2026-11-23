@@ -6,12 +6,14 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/leeovery/terrace/internal/cloud"
 )
 
 func TestASecretNeverPrints(t *testing.T) {
-	s := newSecret("tok-acme")
+	s := cloud.NewSecret("tok-acme")
 	tok := ssoToken{value: s, signedInUntil: validUntil}
-	cached := cachedSignIn{path: "/cache/acme.json", token: cachedToken{AccessToken: s, RefreshToken: newSecret("tok-acme"), ExpiresAt: validUntil}}
+	cached := cachedSignIn{path: "/cache/acme.json", token: cachedToken{AccessToken: s, RefreshToken: cloud.NewSecret("tok-acme"), ExpiresAt: validUntil}}
 	holder := struct {
 		tok    ssoToken
 		cached cachedSignIn
@@ -29,8 +31,8 @@ func TestASecretNeverPrints(t *testing.T) {
 	if strings.Contains(logged.String(), "tok-acme") {
 		t.Errorf("a log line shows the secret: %s", logged.String())
 	}
-	if s.reveal() != "tok-acme" {
-		t.Errorf("reveal() = %q, want the value", s.reveal())
+	if s.Reveal() != "tok-acme" {
+		t.Errorf("reveal() = %q, want the value", s.Reveal())
 	}
 }
 
@@ -50,7 +52,7 @@ func FuzzParseToken(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if !tok.AccessToken.present() {
+		if !tok.AccessToken.Present() {
 			t.Errorf("parseToken(%q) = %v, want an access token, or an error", data, tok)
 		}
 	})

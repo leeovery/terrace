@@ -261,7 +261,7 @@ func R6D9() Run {
 	}
 	sum.Flags = append(sum.Flags, seam.Flag{Level: seam.FlagLevelAmber, Kind: seam.FlagKindDestroy, Count: amber})
 	s.at(sum.PlannedAt, sum)
-	s.at(sum.PlannedAt, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: sum.ExpiresAt})
+	s.at(sum.PlannedAt, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: sum.ExpiresAt, SignIn: "acme-staging-delete"})
 	return s.run(map[int]time.Time{1: R6D9Asking})
 }
 

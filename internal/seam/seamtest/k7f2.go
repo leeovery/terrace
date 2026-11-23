@@ -293,7 +293,7 @@ func k7f2Asks(s *script) {
 func k7f2Summarised(s *script) {
 	planned := At(14, 2, 0)
 	s.at(planned, k7f2Summary(planned))
-	s.at(planned, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: At(15, 2, 0)})
+	s.at(planned, seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: At(15, 2, 0), SignIn: "acme-prod-delete"})
 }
 
 // k7f2Clicked is k7f2's click and its delete sign-in.

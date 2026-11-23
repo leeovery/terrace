@@ -59,6 +59,10 @@ type life struct {
 	// record's errors over the tools and their log, and Terragrunt's own
 	// errors of an apply.
 	failures []error
+	// door is where the run listens for the delete sign-in's keys while it
+	// waits for them, nil where it doesn't; signIn holds the keys it took.
+	door   *door
+	signIn signIn
 }
 
 // stopGrace is how long a run's process that's stopping has to write what
@@ -210,8 +214,10 @@ func (l *life) isApply() bool { return l.st.Applies() }
 // before the run has handed an apply to Terragrunt, the record closes the
 // run once it has gone (4.6.6). From then on, the close is written as it
 // stops, so what applied is kept, saying what the run was doing where the
-// stop cut it short, as a cause that's ctx's end says it did.
+// stop cut it short, as a cause that's ctx's end says it did. Keys taken
+// for a round that never applied go as the run closes.
 func (l *life) close(ctx, out context.Context, end seam.State, cause error) error {
+	l.signIn.drop()
 	if cause != nil && ctx.Err() != nil && !l.applyStarted {
 		return cause
 	}
@@ -377,6 +383,9 @@ type call struct {
 	units   []terragrunt.Unit
 	dir     string
 	profile config.ProfileName
+	// keyed, where it's set, is the delete sign-in's keys, which an apply
+	// runs with in profile's place (6.1.1).
+	keyed *terragrunt.Keyed
 	// mayWait is whether a plan's units may wait for the next round: every
 	// plan's but a destroy's (4.3.5).
 	mayWait bool
@@ -459,6 +468,7 @@ func (l *life) terragrunt(ctx, lines context.Context, c call, do func(context.Co
 		Root:        l.spec.Root,
 		Units:       c.units,
 		Profile:     c.profile,
+		Keyed:       c.keyed,
 		SourceMap:   l.spec.SourceMap,
 		Parallelism: l.spec.Parallelism,
 		Dir:         c.dir,

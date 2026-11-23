@@ -71,8 +71,10 @@ demo/review.sh               # every review tape's screenshots, in demo/out/revi
 - **The cloud:** `home/.aws/config` holds an `acme` SSO session at AWS's documentation start URL
   and the profiles the tiers name, one for plans, applies and the delete sign-in in each account.
   No tool in the world reaches AWS, and `AWS_EC2_METADATA_DISABLED=true` keeps the SDKs off the
-  instance metadata service. terrace's demo build reads its cloud from a stand-in,
-  `~/.aws/terrace-demo.json`, which comes with the slice that builds terrace's cloud checks.
+  instance metadata service. terrace's demo build reads its cloud from a stand-in that answers
+  from the config, and answers the delete sign-in a few seconds after it starts, with a link and
+  code of its own. `~/.aws/terrace-demo.json` changes its answers: `internal/cloud/democloud`'s
+  doc says how.
 - **The environment:** the world's `env` file holds its whole environment, one `KEY=VALUE` a line,
   the same whoever builds it: `DEMO_WORLD`, `HOME`, `PATH=<world>/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
   `TMPDIR=<world>/tmp`, `USER=demo`, `LOGNAME=demo`, `SHELL=/bin/bash`,

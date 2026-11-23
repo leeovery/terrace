@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/engine"
 	"github.com/leeovery/terrace/internal/plan"
@@ -28,7 +29,15 @@ type wireSpec struct {
 	SourceMap    map[string]string      `json:"source_map,omitempty"`
 	Parallelism  int                    `json:"parallelism,omitzero"`
 	DataHolding  []string               `json:"data_holding,omitempty"`
-	DeleteSignIn bool                   `json:"delete_signin"`
+	DeleteSignIn *wireSignIn            `json:"delete_signin,omitempty"`
+}
+
+// wireSignIn is the delete sign-in where it's set up.
+type wireSignIn struct {
+	Profile       config.ProfileName `json:"profile"`
+	Account       account.ID         `json:"account,omitempty"`
+	PermissionSet string             `json:"permission_set,omitempty"`
+	Region        cloud.Region       `json:"region,omitempty"`
 }
 
 type wireUnit struct {
@@ -57,13 +66,15 @@ type wireAccount struct {
 // is always the same bytes.
 func encodeSpec(s engine.Spec) ([]byte, error) {
 	w := wireSpec{
-		Root:         s.Root,
-		Units:        make([]wireUnit, len(s.Units)),
-		Policy:       policyToWire(s.Policy),
-		SourceMap:    s.SourceMap,
-		Parallelism:  s.Parallelism,
-		DataHolding:  s.Holding.Added,
-		DeleteSignIn: s.DeleteSignIn,
+		Root:        s.Root,
+		Units:       make([]wireUnit, len(s.Units)),
+		Policy:      policyToWire(s.Policy),
+		SourceMap:   s.SourceMap,
+		Parallelism: s.Parallelism,
+		DataHolding: s.Holding.Added,
+	}
+	if d := s.DeleteSignIn; d.SetUp() {
+		w.DeleteSignIn = &wireSignIn{Profile: d.Profile, Account: d.Account, PermissionSet: d.PermissionSet, Region: d.Region}
 	}
 	for i, u := range s.Units {
 		w.Units[i] = wireUnit{Path: u.Path.String(), Dependencies: slashPaths(u.Dependencies)}
@@ -113,12 +124,14 @@ func decodeSpec(b []byte) (engine.Spec, error) {
 
 func specFromWire(w wireSpec) (engine.Spec, error) {
 	s := engine.Spec{
-		Root:         w.Root,
-		Units:        make([]terragrunt.Unit, len(w.Units)),
-		SourceMap:    w.SourceMap,
-		Parallelism:  w.Parallelism,
-		Holding:      plan.DataHolding{Added: w.DataHolding},
-		DeleteSignIn: w.DeleteSignIn,
+		Root:        w.Root,
+		Units:       make([]terragrunt.Unit, len(w.Units)),
+		SourceMap:   w.SourceMap,
+		Parallelism: w.Parallelism,
+		Holding:     plan.DataHolding{Added: w.DataHolding},
+	}
+	if d := w.DeleteSignIn; d != nil {
+		s.DeleteSignIn = engine.DeleteSignIn{Profile: d.Profile, Account: d.Account, PermissionSet: d.PermissionSet, Region: d.Region}
 	}
 	for i, u := range w.Units {
 		p, err := unit.ParsePath(u.Path)

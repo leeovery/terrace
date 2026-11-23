@@ -36,10 +36,16 @@
 // close: its result, unchanged, or left out by Terragrunt. A plan that
 // applied nothing has no results: its summary says what each unit planned.
 //
-// The delete sign-in is M2's: a round that needs it records the click,
-// then waits for a sign-in nothing here gives, until the run is cancelled
-// or its plan expires. M2 hands the sign-in's credentials to the account
-// guard and the apply alike (6.1.1).
+// A round whose plan deletes or replaces needs the delete sign-in too.
+// Once its click lands, the run's process listens for the sign-in's keys,
+// which a view in the person's terminal takes and hands over without
+// touching disk; it takes them only once AWS says they act as the delete
+// sign-in profile's permission set in its account, and records the
+// sign-in itself (5.5.8). Nothing else unlocks the round: a sign-in on the
+// record with no keys taken applies nothing. The round's account guard and
+// apply use those keys in the apply profile's place (6.1.1), and the run
+// drops them once that apply ends: each round that deletes asks for the
+// click and a sign-in of its own (4.5.8).
 package engine
 
 import (
@@ -65,11 +71,20 @@ type Terragrunt interface {
 	Apply(ctx context.Context, in terragrunt.ApplyInput) (terragrunt.Outcome, error)
 }
 
-// Logins says whose credentials a profile holds, as cloud.Cloud does: its
-// error is a *cloud.SignedOutError where they don't work, with the command
-// that signs the profile in where signing in mends them.
+// Logins says whose credentials a profile, or keys, hold, as cloud.Cloud
+// does: its error is a *cloud.SignedOutError where they don't work, with
+// the command that signs the profile in where signing in mends them.
 type Logins interface {
 	Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error)
+}
+
+// Handoff is where a run that waits for the delete sign-in takes the keys
+// a view in the person's terminal took, as *handoff.Listener is: Serve has
+// take check each set sent, and take them or say why not, until ctx ends
+// or it's closed, and returns once no set is being taken.
+type Handoff interface {
+	Serve(ctx context.Context, take func(context.Context, cloud.Keys) error) error
+	Close() error
 }
 
 // Engine takes a started run from its plan to its close.
@@ -84,6 +99,9 @@ type Engine struct {
 	// nil. It's read in UTC with no monotonic reading, as a Mac's monotonic
 	// clock stops while it sleeps.
 	Now func() time.Time
+	// Listen listens for the delete sign-in's keys in dir, a folder of the
+	// run's own; handoff.Listen where nil.
+	Listen func(dir string) (Handoff, error)
 }
 
 // Spec is what a started run's process needs beyond its record's start.
@@ -114,12 +132,30 @@ type Spec struct {
 	Parallelism int
 	// Holding says which resource types hold data (7.4).
 	Holding plan.DataHolding
-	// DeleteSignIn is whether the delete sign-in is set up: the run's tier
+	// DeleteSignIn is the delete sign-in, where it's set up: the run's tier
 	// names one, and the AWS config has its profile. Where it isn't, a round
 	// that needs it can't be approved, and waits until the run is cancelled
 	// or its plan expires (5.1.6).
-	DeleteSignIn bool
+	DeleteSignIn DeleteSignIn
 }
+
+// DeleteSignIn is the delete sign-in's profile, and the role whose keys
+// alone the run takes for it: the account and permission set of the
+// profile's own Identity Center sign-in, each empty for a profile with
+// none, whose keys nothing can give (5.5.1). The zero value is a sign-in
+// that isn't set up.
+type DeleteSignIn struct {
+	Profile       config.ProfileName
+	Account       account.ID
+	PermissionSet string
+	// Region is where the keys act, for an environment that names no
+	// region of its own: the apply profile's, as a normal apply's, or
+	// failing that the profile's.
+	Region cloud.Region
+}
+
+// SetUp reports whether the delete sign-in is set up.
+func (d DeleteSignIn) SetUp() bool { return d.Profile != "" }
 
 const (
 	// tick is how often a wait reads the record, which expires a lapsed

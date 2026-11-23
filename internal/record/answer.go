@@ -51,11 +51,11 @@ func (r *Run) Approve(ctx context.Context, q seam.Question, by seam.By, via seam
 	return r.land(ctx, answer{kind: answerKindApprove, q: q, by: by, via: via})
 }
 
-// Reject lands a no on question q: the click or a plan's offer. Only a
-// person rejects: from the agent, its error is ErrAgentReject (5.2.4). On a
-// run that doesn't ask q now, its sign-in under way included, as the yes
-// that took it there won, its error is a *NotWaitingError (4.4.8); a person
-// stops that by cancelling.
+// Reject lands a no on question q: the click or a plan's offer, or once
+// the click has taken the run on to its sign-in, that sign-in, which ends
+// the run rejected (4.4.10). Only a person rejects: from the agent, its
+// error is ErrAgentReject (5.2.4). On a run that doesn't ask q now, its
+// error is a *NotWaitingError (4.4.8).
 func (r *Run) Reject(ctx context.Context, q seam.Question, by seam.By, via seam.Via) (RunState, error) {
 	if err := answerer(answerKindReject, by, via); err != nil {
 		return RunState{}, err
@@ -158,7 +158,7 @@ func (a answer) decide(st RunState) (seam.Event, error) {
 			return seam.Answered{Question: a.q, Answer: seam.AnswerApproved, By: a.by, Via: a.via}, nil
 		}
 	case answerKindReject:
-		if asked && st.AwaitsApproval() {
+		if asked && (st.AwaitsApproval() || st.State == seam.StateSigningIn) {
 			return seam.Answered{Question: a.q, Answer: seam.AnswerRejected, By: a.by, Via: a.via}, nil
 		}
 	case answerKindCancel:

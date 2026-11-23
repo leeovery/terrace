@@ -138,9 +138,12 @@ func TestRunFramesDrawAsTheirGoldenFrames(t *testing.T) {
 		drawn[name("summary")] = asking(t, w, nordfox, k7f2, seamtest.K7F2Asking)
 		drawn[name("summary-click")] = asking(t, w, nordfox, seamtest.H3W8(), seamtest.H3W8Asking)
 		drawn[name("done")] = draw(t, w, tall, nordfox).of(k7f2).play(k7f2.Entries).fromLastHeader()
+		drawn[name("signin")] = signingInAt(t, w, tall, k7f2, nil).fromLastHeader()
 		if w == 138 {
 			continue
 		}
+		drawn[name("signin-expired")] = signingInAt(t, w, tall, k7f2, &flow.SignInError{End: flow.SignInExpired}).fromLastHeader()
+		drawn[name("signin-done")] = draw(t, w, tall, nordfox).of(k7f2).play(throughFirst[seam.SignedIn](k7f2)).fromLastHeader()
 		for stem, run := range map[string]seamtest.Run{
 			"expired": seamtest.H3W8(), "rejected": seamtest.K7F2Rejected(), "one-round": seamtest.U3K9(),
 			"plan-withdrawn": seamtest.K7F2Withdrawn(), "plan-none": seamtest.B6M3(),
@@ -182,6 +185,40 @@ func asking(t *testing.T, w int, pal ink.Palette, run seamtest.Run, at time.Time
 	t.Helper()
 	d := draw(t, w, tall, pal).of(run).play(run.Until(at)).at(at)
 	return d.withCursor(d.fromLastHeader())
+}
+
+// k7f2SignIn is k7f2's delete sign-in as its view's cloud gives it.
+var k7f2SignIn = flow.DeviceSignIn{
+	Link:     "https://device.sso.eu-west-1.amazonaws.com/?user_code=QRVM-XKTB",
+	BaseLink: "https://device.sso.eu-west-1.amazonaws.com/",
+	Code:     "QRVM-XKTB", ExpiresAt: seamtest.At(14, 20, 0),
+}
+
+// signingInAt is k7f2 clicked at 14:10, its view's sign-in showing its
+// link and code, at 14:10:20, on a terminal w by h; or where ended is set,
+// that sign-in come to nothing as ended says once its code expired, at
+// 14:20:30.
+func signingInAt(t *testing.T, w, h int, k7f2 seamtest.Run, ended error) *drawing {
+	t.Helper()
+	at := seamtest.At(14, 10, 20)
+	d := draw(t, w, h, nordfox).of(k7f2).play(k7f2.Until(at))
+	try := d.view.StartSignIn()
+	d.view.SignInShown(try, k7f2SignIn)
+	if ended != nil {
+		at = seamtest.At(14, 20, 30)
+		d.view.SignInEnded(try, ended, seamtest.At(14, 20, 0))
+	}
+	return d.at(at)
+}
+
+// throughFirst is run's events up to and including its first of type E.
+func throughFirst[E seam.Event](run seamtest.Run) []seam.Entry {
+	for i, e := range run.Entries {
+		if _, ok := e.Event.(E); ok {
+			return run.Entries[:i+1]
+		}
+	}
+	return run.Entries
 }
 
 // cancelledAt is k7f2 cancelled with c at Ctrl-C's question, 6m 41s into

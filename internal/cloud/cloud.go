@@ -92,6 +92,14 @@ type Cloud interface {
 	// are Identity's, and an *AccountMismatchError for credentials that
 	// reach another account than q's.
 	WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error)
+	// StartSignIn starts a device sign-in for the named profile, an
+	// Identity Center one whose own settings name its start URL and region,
+	// from its sso_session or its legacy keys, its account and its
+	// permission set (spec 5.5.1). Its errors: ErrNoDeviceSignIn, wrapped,
+	// for a profile the AWS config doesn't have, or that names no such
+	// sign-in; ErrBadProfile and ErrOutOfReach, wrapped; and ctx's own
+	// error where it ends.
+	StartSignIn(ctx context.Context, name config.ProfileName) (DeviceSignIn, error)
 }
 
 // Config is what a driver needs.
@@ -122,11 +130,13 @@ func (c Config) Check() error {
 }
 
 // Credentials are whose credentials a question is asked with: a named
-// profile's, or the environment's own. The zero value is neither, and every
-// question refuses it with ErrNoCredentialsNamed.
+// profile's, the environment's own, or keys held in memory. The zero value
+// is none of them, and every question refuses it with
+// ErrNoCredentialsNamed.
 type Credentials struct {
 	profile     config.ProfileName
 	environment bool
+	keys        Keys
 }
 
 // ProfileCredentials are the named profile's. An empty name is the zero
@@ -139,6 +149,15 @@ func ProfileCredentials(name config.ProfileName) Credentials {
 // and roles the AWS SDK finds when no profile is named (spec 6.1.3).
 func EnvironmentCredentials() Credentials {
 	return Credentials{environment: true}
+}
+
+// KeyCredentials are keys held in memory, as the delete sign-in's are
+// (spec 6.1.1). Keys that aren't Complete are the zero Credentials.
+func KeyCredentials(k Keys) Credentials {
+	if !k.Complete() {
+		return Credentials{}
+	}
+	return Credentials{keys: k}
 }
 
 // CredentialsFor are the named profile's credentials, or the
@@ -159,12 +178,19 @@ func (c Credentials) Profile() (config.ProfileName, bool) {
 // IsEnvironment reports whether c are the environment's own credentials.
 func (c Credentials) IsEnvironment() bool { return c.environment }
 
+// Keys are the keys c hold, and false where c are a profile's or the
+// environment's.
+func (c Credentials) Keys() (Keys, bool) { return c.keys, c.keys.Complete() }
+
+// String names c, and never a key's value.
 func (c Credentials) String() string {
 	switch {
 	case c.profile != "":
 		return "profile " + string(c.profile)
 	case c.environment:
 		return "the environment's credentials"
+	case c.keys.Complete():
+		return "temporary keys"
 	}
 	return "no credentials"
 }
@@ -182,6 +208,9 @@ type Identity struct {
 	Account     account.ID
 	// ARN is the principal the credentials act as.
 	ARN ARN
+	// PermissionSet is the Identity Center permission set whose role the
+	// credentials act as, empty where they act as no such role.
+	PermissionSet string
 	// SignedInUntil is when the Identity Center sign-in behind the
 	// credentials ends, zero where that can't be known: for credentials of
 	// no sign-in, and for a sign-in that renews its own access token.

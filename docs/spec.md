@@ -582,11 +582,11 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.4.7 Before applying, terrace checks the apply profile's login again. If it has expired, the run doesn't apply: it says to log in, gives the command, and holds the click until the plan expires. [Claude's proposal]
 
-4.4.8 Two answers can't both land: the first wins, and a later one is told what happened (`already approved 14:10`). [Claude's derivation]
+4.4.8 Two answers can't both land: the first wins, and a later one is told what happened (`already approved 14:10`). The one exception is `r` at the delete sign-in, which rejects after the click (4.4.10). [Claude's derivation]
 
 4.4.9 When 4.4.7 holds the click, the run reads `waiting` with the click recorded and the login command among its facts, and it goes on holding its units. Once the login is fixed it goes on to apply. At the plan's expiry it closes as `expired`. [Claude's derivation, from 4.4.7 and 4.4.4]
 
-4.4.10 A reject while the delete sign-in is under way is refused, since the click was the first answer (4.4.8). Cancel still stops the run (4.8.3). [Claude's derivation]
+4.4.10 A reject at the delete sign-in, after the click, ends the run rejected: it lands though the click was the question's first answer (4.4.8), and every view's sign-in stops. Cancel still stops the run (4.8.3). [Lee's ruling, as the sign-in's frames show `r reject`]
 
 4.4.11 A click on a plan's offer takes it, whether the delete sign-in has come or not. From then the run is an apply: its close carries results, and its next steps run it again as `apply`. [decision 60; Claude's call]
 
@@ -606,7 +606,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.5.7 The `m` of a run's `round n of m` is one more than the layers of dependency among the units that wait. It grows if a later round finds more units waiting. [Claude's proposal]
 
-4.5.8 A delete sign-in holds for every round of its run while its credentials last. A later round that deletes asks only for the click while they're live, and for the sign-in again once they've expired. [decision 21; Claude's proposal]
+4.5.8 Each round that deletes asks for the click and the delete sign-in, whatever an earlier round signed in. A round's sign-in credentials are dropped once its apply ends. [Lee, 2026-11-23]
 
 4.5.9 Plan files are deleted once applied or expired. [decision 41]
 
@@ -758,7 +758,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.2.3 An approval given elsewhere (Claude Code's prompt, `terrace approve`, another `watch`) answers the question the same way in every view. [design/terminal-ui.md, "Questions"]
 
-5.2.4 Only a person rejects, with `r` at a question in a terminal. The agent has no reject; it can cancel. [Claude's derivation]
+5.2.4 Only a person rejects, with `r` at a question in a terminal, or at the delete sign-in, after the click (4.4.10). The agent has no reject; it can cancel. [Claude's derivation]
 
 ### 5.3 Claude Code's prompt
 
@@ -790,21 +790,21 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.1 The code for the click-and-sign-in level is the cloud's own sign-in. For AWS, terrace starts an IAM Identity Center device sign-in for the profile the tier's delete sign-in names, whose permission set can delete. The person approves it in a browser, as the user who holds that permission set, with whatever MFA their organisation requires. [decision 21]
 
-5.5.2 terrace holds the credentials in memory for that one run and never writes them to disk. AWS does the check, so terrace keeps no secret of its own. [decision 21]
+5.5.2 terrace holds the credentials in memory for that one round's apply (4.5.8) and never writes them to disk. AWS does the check, so terrace keeps no secret of its own. [decision 21]
 
 5.5.3 The sign-in's link and code appear only in terrace's own views in the person's terminal: the run's view, `watch`, and `approve` run by the person. Nothing returned to the agent holds them, `--json` included. [decision 36]
 
 5.5.4 The sign-in view says to enter only a code shown there, never one from chat. [decision 36]
 
-5.5.5 Once the click is recorded, each view of the run in the person's terminal, open then or opened later, starts the sign-in itself (5.5.8). The first sign-in to finish unlocks the run, and the others clear. [Claude's proposal]
+5.5.5 Once the click is recorded, each view of the run in the person's terminal, open then or opened later, starts the sign-in itself (5.5.8). The first sign-in to finish unlocks the round, and the others clear. [Claude's proposal]
 
 5.5.6 When the code expires unused, the click holds until the plan expires, and `s` starts a new sign-in with a new link and code. [decision 39]
 
 5.5.7 A sign-in by a user who can't take the delete permission set in the run's account approves nothing. terrace says who signed in and that the delete user must, and `s` starts again. [Claude's proposal]
 
-5.5.8 The sign-in's link and code come only from the terrace process in the person's own terminal: the view that shows them (the run's view, `watch`, or `approve` run by the person) starts the device sign-in itself and shows what AWS returned to it, never a link or code read from the run's record, which the agent can write. The record holds only that a sign-in is under way; the seam's `SignInStarted` carries the link and code within that view alone. The device code that collects the token stays in that process, and the credentials pass from it to the run's process without touching disk. [decision 36; Claude's proposal]
+5.5.8 The sign-in's link and code come only from the terrace process in the person's own terminal: the view that shows them (the run's view, `watch`, or `approve` run by the person) starts the device sign-in itself and shows what AWS returned to it, never a link or code read from the run's record, which the agent can write. The record holds only that a sign-in is under way: the seam's `SignInStarted` holds who it's for, what the run deletes and when the code expires, never the link or the code, which travel only in that view's own `flow.DeviceSignIn`. The device code that collects the token stays in that process, and the credentials pass from it to the run's process without touching disk. [decision 36; Claude's proposal]
 
-5.5.9 When the run closes, terrace drops the credentials and signs the delete user's session out of AWS. A known limit where Setup 2 isn't in place (5.5.11): signing out ends the sign-in's session, but doesn't revoke the role credentials already issued, which stay valid until they expire. [decisions 21, 47; signing out is Claude's proposal]
+5.5.9 As soon as the view that signed in has the delete permission set's role credentials, it signs the delete user's session out of AWS and drops the sign-in's token, which never leaves that view. The run's process holds only the role credentials, and drops them once the round's apply ends (4.5.8). A known limit where Setup 2 isn't in place (5.5.11): signing out ends the sign-in's session, but doesn't revoke the role credentials already issued, which stay valid until they expire. [decisions 21, 47; signing out is Claude's proposal, brought forward to when the credentials are taken]
 
 5.5.10 A known limit where Setup 2 isn't in place (5.5.11): while a delete applies, its credentials are in the tools' environment, where any process of the same user, the agent's included, can read them and use them until they expire. The delete user's MFA guards their issuing, not their use. A short session for the delete permission set (6.4.7) shortens that window; it doesn't close it. [docs/design.md §6; decisions 21, 47]
 
@@ -812,7 +812,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment, which signing out doesn't revoke (5.5.9, 5.5.10); and the agent writing terrace's records, so that a record can't be trusted to say who approved what (5.5.8 already keeps the sign-in's link and code out of them). If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
 
-5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
+5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits, and a third that follows from the second: a run's folder the agent writes, its record or its socket, can send a genuine sign-in's keys to a listener of its own. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
 
 ### 5.6 The hook
 
@@ -904,7 +904,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 6.1 Profiles
 
-6.1.1 Each run uses the profiles its tier names: the plan profile while it plans, the apply profile while it applies, and the delete sign-in's credentials where its approval needed the sign-in. [decisions 21, 46; which phase uses which is Claude's derivation]
+6.1.1 Each run uses the profiles its tier names: the plan profile while it plans, the apply profile while it applies, and, for a round whose approval needed the sign-in, that round's delete sign-in credentials. [decisions 21, 46; which phase uses which is Claude's derivation]
 
 6.1.2 `output` uses the plan profile. [Claude's proposal]
 
@@ -978,7 +978,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 6.S3 Given no `terrace.hcl` and credentials in the environment, when the agent plans, then the plan runs with those credentials, and the record says the run used the environment's own. (6.1.3, 6.2.3)
 
-6.S4 Given k7f2 needs the sign-in, when the person signs in as acme-prod-delete, then the apply runs with those credentials, the plan phase having used `acme-prod`, and the credentials are gone when the run closes. (5.5.2, 5.5.9, 6.1.1)
+6.S4 Given k7f2 needs the sign-in, when the person signs in as acme-prod-delete, then the apply runs with those credentials, the plan phase having used `acme-prod`, and the credentials are gone once its apply ends. (4.5.8, 5.5.2, 5.5.9, 6.1.1)
 
 ## 7. The summary and the drill-down
 
