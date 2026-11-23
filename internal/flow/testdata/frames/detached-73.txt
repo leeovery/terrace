@@ -284,21 +284,21 @@ ace
  · ops/iam             applying                                   1m 11s
  ✓ platform/nodes      applied                                       34s
  · api/database        applying                                   4m 09s
- ◆ api/cache           planned · 1 to change                          9s
+ · api/cache           queued
  ✓ api/queue           applied                                        2s
  ✓ data/stream         applied                                       48s
  ✓ web/bucket          applied                                        2s
- ◆ auth/lambda         planned · 1 to change                          7s
- ◆ api/service         planned · 2 to change                          9s
- ◆ api/alb             planned · 1 to change, 1 to destroy            8s
+ · auth/lambda         queued
+ · api/service         queued
+ · api/alb             queued
  · data/warehouse      applying                                   1m 33s
- · data/etl            waits for round 2 · needs data/stream applie…  9s
+ · data/etl            queued for round 2
  · web/cdn             applying                                   2m 21s
- ◆ api/dns             planned · 1 to add, 1 to destroy               5s
- ◆ web/service         planned · 1 to change                          7s
- ◆ web/dns             planned · 1 to change                          4s
- ◆ data/alarms         planned · 4 to add                             3s
- ◆ ops/alarms          planned · 1 to change                          4s
+ · api/dns             queued
+ · web/service         queued
+ · web/dns             queued
+ · data/alarms         queued
+ · ops/alarms          queued
 
  k7f2 still running · detached 14:17
 

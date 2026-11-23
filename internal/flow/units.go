@@ -339,8 +339,8 @@ func (v *View) statusWords(u *unitState) []ink.Span {
 	case statusStarting:
 		return []ink.Span{ink.S("starting OpenTofu", ink.Faint)}
 	case statusQueued:
-		if u.wait != nil && v.round > 1 {
-			return []ink.Span{ink.S("queued for round "+itoa(v.round), ink.Faint)}
+		if u.wait != nil {
+			return []ink.Span{ink.S("queued for round "+itoa(u.round+1), ink.Faint)}
 		}
 		return []ink.Span{ink.S("queued", ink.Faint)}
 	case statusPlanning:

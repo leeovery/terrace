@@ -99,3 +99,13 @@ func TestApprovesViewPrintsOnlyTheRoundItOpensAt(t *testing.T) {
 		t.Errorf("approve at round 2 drew round 2's plan %d times, want once:\n%s", n, text)
 	}
 }
+
+// A round's line too long for the terminal wraps as whole facts, none cut:
+// round 2's, at 52 columns, keeps when its plan expires.
+func TestARoundsLineWrapsAsWholeFacts(t *testing.T) {
+	t.Parallel()
+	text := liveText(t, seamtest.K7F2(), flow.LeastWidth)
+	if !strings.Contains(text, " round 2 of 2 · eu-west-1 · planned 14:24\n expires 15:24\n") {
+		t.Errorf("at %d the run drew\n%s\nwant round 2's line wrapped as whole facts", flow.LeastWidth, text)
+	}
+}

@@ -1,6 +1,6 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mplan[0m acme-prod/production            [0;1mk7f2
-[0m [0;2mround[0m [0;2m1[0m [0;2mof[0m [0;2m2[0m [0;2m·[0m [0;2meu-west-1[0m [0;2m·[0m [0;2mplanned[0m [0;2m14:02[0m [0;2m·[0m [0;2mexpires
-[0m [0;2m15:02
+[0m [0;2mround 1 of 2 · eu-west-1 · planned 14:02
+[0m [0;2mexpires 15:02
 
 [0m [0;38;2;98;163;251m◆[0m [0;1mplatform/ecr[0m       planned · [0;32m1[0m to add         [0;2m5s
 [0m     [0;1m# aws_ecr_repository.worker will be created

@@ -1,6 +1,6 @@
  terrace  apply acme-prod/production           k7f2
- round 1 of 2 · eu-west-1 · planned 14:02 · expires
- 15:02
+ round 1 of 2 · eu-west-1 · planned 14:02
+ expires 15:02
 
  ◆ platform/ecr       planned · 1 to add         5s
      # aws_ecr_repository.worker will be created
@@ -344,7 +344,8 @@ xx" {
  ✓ ops/alarms         applied                    2s
 
  ✓ round 1 applied · 39 changes · 13m 26s
- round 2 of 2 · eu-west-1 · planned 14:24 · expire…
+ round 2 of 2 · eu-west-1 · planned 14:24
+ expires 15:24
 
  ◆ data/etl  planned · 2 to add                 20s
      # aws_glue_job.events will be created

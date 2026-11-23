@@ -1,10 +1,10 @@
-# The summary and its questions in the flow at 52 × 40: a click-only apply
-# from its plan through its summary, a, the apply, to its close; a plan's
-# offer, taken; and an apply that replaces, through its summary and a to
+# The plans and their questions in the flow at 52 × 40: a click-only apply
+# from its plan through its question, a, the apply, to its close; a plan's
+# offer, taken; and an apply that replaces, through its plan and a to
 # the delete sign-in, which the demo's stand-in answers a few seconds on,
 # then the apply, round 2's click alone, as its plan deletes nothing, and
 # the close. Paper's cell, so the screenshots compare with the frames. vhs's
-# screen match reads the window's first rows, so it never sees a summary
+# screen match reads the window's first rows, so it never sees a plan
 # once the output runs past them: the tape sleeps at each question, and
 # waits for the prompt where a command ends.
 Source "demo/look.tape"
@@ -22,11 +22,11 @@ Wait
 Show
 
 Type 'TERRACE_DEMO_SLOW=3 terrace apply acme-shared/shared' Enter
-Wait+Screen /planned/
+Wait+Screen /planning/
 Sleep 1s
 Screenshot "demo/out/review/tour-52/01-plan-live.png"
 Sleep 20s
-Screenshot "demo/out/review/tour-52/02-summary-click.png"
+Screenshot "demo/out/review/tour-52/02-question-click.png"
 Enter
 Sleep 1s
 Type 'a'
@@ -50,7 +50,7 @@ Type 'clear' Enter
 Wait
 Type 'TERRACE_DEMO_SLOW=3 terrace apply acme-prod/production' Enter
 Sleep 30s
-Screenshot "demo/out/review/tour-52/06-summary-signin.png"
+Screenshot "demo/out/review/tour-52/06-question-signin.png"
 Type 'a'
 Sleep 2s
 Screenshot "demo/out/review/tour-52/07-signing-in.png"

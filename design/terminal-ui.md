@@ -119,7 +119,7 @@ The question, the sign-in and the detach-or-cancel question are live too, each i
 **Its height.** The block is never taller than the terminal less one row (24 rows when the terminal gives none), because the cursor can't go back into lines scrolled away. Each of its rows is cut a cell short of the terminal's edge, so none wraps and its height is its line count. Short of rows, it gives way in this order; the title, what the apply does and the key line stay:
 1. the blank row above the keys
 2. the blank row under the title
-3. the rows that say least, folded into one faint line that counts them by where they stand: `· 14 more · 4 applied · 9 planned · 1 waiting`. A failed unit keeps its row longest, then the busy ones.
+3. the rows that say least, folded into one faint line that counts them by where they stand: `· 14 more · 4 applied · 10 queued`. A failed unit keeps its row longest, then the busy ones.
 
 `short-*` draws the steps.
 
@@ -135,7 +135,7 @@ The question, the sign-in and the detach-or-cancel question are live too, each i
 - the mark at column 1: the spinner while it plans or applies, `◆` planned with changes, `✓` applied, `✗` failed, `·` for the rest
 - the name bold from column 3, in a column as wide as the longest name among the rows, but no wider than a third of the line, and never narrower than 16 cells
 - its status in words, two columns after the name column:
-  - `starting OpenTofu`, faint, until Terragrunt starts its first unit; from then, a unit not yet started reads `queued`, or `queued for round 2`
+  - `starting OpenTofu`, faint, until Terragrunt starts its first unit; from then, a unit not yet started reads `queued`, or `queued for round 2` where it waits for that round. As a round's apply begins, each of its units reads `queued` again until it starts.
   - `planning`, `applying`
   - `planned · 1 to add, 2 to change`, the counts as OpenTofu words them, each in its kind's colour, kinds with none left out; `planned · changes its outputs` where only its outputs change
   - `waits for round 2 · needs data/stream applied first`, cyan, or `· reads data/stream's new outputs`

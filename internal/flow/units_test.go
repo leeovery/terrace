@@ -117,3 +117,19 @@ func TestALongRiskKeepsItsNames(t *testing.T) {
 		}
 	}
 }
+
+// Decision 70.1: as a round's apply begins, each of its units waits its
+// turn, queued, until it starts, and one waiting for the next round reads
+// queued for it.
+func TestAnApplysUnitsQueueUntilTheyStart(t *testing.T) {
+	t.Parallel()
+	got := blockText(k7f2Applying(t), seamtest.K7F2Applying)
+	for _, want := range []string{" · api/cache           queued", " · data/etl            queued for round 2", " ⠋ api/database        applying"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the apply's block reads\n%s\nwant %q", got, want)
+		}
+	}
+	if strings.Contains(got, "planned") {
+		t.Errorf("the apply's block reads\n%s\nwant no unit still planned", got)
+	}
+}

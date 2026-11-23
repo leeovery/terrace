@@ -3,7 +3,6 @@ package flow
 import (
 	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/leeovery/terrace/internal/ink"
 )
@@ -52,14 +51,26 @@ func hint(line string) bool {
 
 // latestLine is an OpenTofu line as a unit's status shows it, the id it
 // names a resource by left off; false for one that says nothing of
-// progress: a hint, or the plan's own text, which is indented.
+// progress. Progress is a resource's own line, `aws_vpc.main: Creating...`,
+// or the line that sums the plan or the apply up; the plan's own text,
+// the hints, warnings and outputs are not.
 func latestLine(line string) (string, bool) {
-	indented := strings.HasPrefix(line, " ") || isReplaceMark(line)
-	if hint(line) || indented || line == outputsHeading || !strings.ContainsFunc(line, unicode.IsLetter) {
+	progress := resourceProgress.MatchString(line)
+	for _, p := range sumPrefixes {
+		progress = progress || strings.HasPrefix(line, p)
+	}
+	if !progress {
 		return "", false
 	}
 	return idSuffix.ReplaceAllString(strings.TrimSpace(line), ""), true
 }
+
+// resourceProgress is a resource's own line of progress: its address, a
+// provisioner's name in brackets where one speaks, then a colon.
+var resourceProgress = regexp.MustCompile(`^[A-Za-z0-9_][^\s:]*\.[^\s:]+( \([^)]+\))?: `)
+
+// sumPrefixes open the lines that sum a plan or an apply up.
+var sumPrefixes = []string{"Plan: ", "No changes.", "Apply complete!", "Destroy complete!"}
 
 // isReplaceMark reports whether line opens a replaced resource's block,
 // which OpenTofu writes at the line's start.

@@ -8,7 +8,7 @@
 [0m [0;38;2;98;163;251m⠋[0m [0;1mapi/database[0m       applying  [0;2maws_db_ins…[0m  [0;2m4m 50s
 [0m [0;38;2;98;163;251m⠋[0m [0;1mdata/warehouse[0m     applying  [0;2maws_redshi…[0m  [0;2m2m 14s
 [0m [0;38;2;98;163;251m⠋[0m [0;1mweb/cdn[0m            applying  [0;2maws_cloudf…[0m  [0;2m3m 02s
-[0m [0;2m·[0m [0;2m14 more · 4 applied · 9 planned · 1 waiting
+[0m [0;2m·[0m [0;2m14 more · 4 applied · 10 queued
 [0m [0;38;2;98;163;251m⠋[0m applying across 24 units…
  [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel
 [0m

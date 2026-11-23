@@ -17,8 +17,7 @@ import (
 func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 	facts := v.plannedFacts(sum)
 	if v.titled {
-		s.line().Put(1, ink.Cut(facts, s.f.end()-1), ink.Faint)
-		s.next()
+		factsLine(s, facts)
 	} else {
 		v.space(s)
 		v.title(s, facts)
@@ -52,7 +51,7 @@ func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 // title is the run's title, once (decision 70.1): terrace, its verb and
 // target, and its code at the right edge; then facts, faint, on the line
 // under it.
-func (v *View) title(s *sheet, facts string) {
+func (v *View) title(s *sheet, facts []string) {
 	code := ink.S(string(v.run.Code), ink.Bold)
 	row := s.line()
 	row.Right(s.f.end(), code)
@@ -61,25 +60,35 @@ func (v *View) title(s *sheet, facts string) {
 	room := s.f.end() - x - ink.Width(verb) - 1 - 2 - ink.Width(code.Text)
 	row.Run(x, ink.S(verb, ink.Bold), ink.S(" "+ink.CutPath(v.target(v.run.Target), room), ink.Plain))
 	s.next()
-	s.groups(1, []group{{ink.S(facts, ink.Faint)}})
+	factsLine(s, facts)
+}
+
+// factsLine is facts, faint, parted by " · ", a fact that won't fit
+// starting the next line.
+func factsLine(s *sheet, facts []string) {
+	gs := make([]group, len(facts))
+	for i, f := range facts {
+		gs[i] = group{ink.S(f, ink.Faint)}
+	}
+	s.groups(1, gs)
 }
 
 // startFacts are the line under the title before the round's plan is
 // known: the round, where there's more than one, the tier, the region and
 // when the run started.
-func (v *View) startFacts() string {
+func (v *View) startFacts() []string {
 	facts := v.roundFacts()
 	facts = append(facts, "tier "+ink.Verbatim(string(v.run.Tier)))
 	if r := ink.Verbatim(v.run.Region); r != "" {
 		facts = append(facts, r)
 	}
-	return strings.Join(append(facts, "started "+Clock(v.started, v.opt.Zone)), " · ")
+	return append(facts, "started "+Clock(v.started, v.opt.Zone))
 }
 
 // plannedFacts are the line over a round's plan: the round, where there's
 // more than one, the region its units' names leave out (decision 32), when
 // it was planned, and when it expires.
-func (v *View) plannedFacts(sum seam.Summary) string {
+func (v *View) plannedFacts(sum seam.Summary) []string {
 	facts := v.roundFacts()
 	if r := ink.Verbatim(v.run.Region); r != "" {
 		facts = append(facts, r)
@@ -88,7 +97,7 @@ func (v *View) plannedFacts(sum seam.Summary) string {
 	if !sum.ExpiresAt.IsZero() {
 		facts = append(facts, "expires "+Clock(sum.ExpiresAt, v.opt.Zone))
 	}
-	return strings.Join(facts, " · ")
+	return facts
 }
 
 func (v *View) roundFacts() []string {

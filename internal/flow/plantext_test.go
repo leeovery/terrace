@@ -94,8 +94,10 @@ func TestAPlanWithNoChangesHasNoPlanText(t *testing.T) {
 }
 
 // Decision 70.1: a unit's latest line is OpenTofu's latest that says
-// anything of its progress, the id it names a resource by left off; the
-// plan's own text, the hints and how to apply the saved plan never show.
+// anything of its progress, the id it names a resource by left off: a
+// resource's own line, or the line that sums its plan or apply up. The
+// plan's own text, the hints, warnings, outputs and how to apply the saved
+// plan never show.
 func TestAUnitsLatestLineSaysOnlyItsProgress(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -104,7 +106,16 @@ func TestAUnitsLatestLineSaysOnlyItsProgress(t *testing.T) {
 	}{
 		{"terraform_data.main: Refreshing state... [id=a5ecf135-8967-cf54-cb91-f4b589a6f5e1]", "terraform_data.main: Refreshing state..."},
 		{"aws_db_instance.main: Still creating... [4m30s elapsed]", "aws_db_instance.main: Still creating... [4m30s elapsed]"},
+		{`module.api.aws_ecs_service.this["web"]: Modifying...`, `module.api.aws_ecs_service.this["web"]: Modifying...`},
+		{"data.aws_iam_policy_document.task: Reading...", "data.aws_iam_policy_document.task: Reading..."},
+		{"terraform_data.main (local-exec): Executing: Suppressed by quiet=true", "terraform_data.main (local-exec): Executing: Suppressed by quiet=true"},
 		{"Plan: 2 to add, 1 to change, 2 to destroy.", "Plan: 2 to add, 1 to change, 2 to destroy."},
+		{"Apply complete! Resources: 0 added, 1 changed, 0 destroyed.", "Apply complete! Resources: 0 added, 1 changed, 0 destroyed."},
+		{"No changes. Your infrastructure matches the configuration.", "No changes. Your infrastructure matches the configuration."},
+		{"Warning: Resource will be removed from the state", ""},
+		{"In case you want to manage the resource again, you will have to import it.", ""},
+		{"Outputs:", ""},
+		{`endpoint = "acme-prod-api.eu-west-1"`, ""},
 		{`  ~ resource "terraform_data" "listener" {`, ""},
 		{`-/+ resource "terraform_data" "main" {`, ""},
 		{"Changes to Outputs:", ""},

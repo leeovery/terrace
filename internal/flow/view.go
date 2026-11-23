@@ -327,10 +327,16 @@ func (v *View) summarised(s *sheet, sum seam.Summary, now time.Time) {
 // applyStarted begins a round's apply, its plan ended: the notes held for
 // a plan it never printed print first. Its live block holds the units the
 // round's plan changes, or with none, as where Terragrunt plans as it
-// applies, every unit of the run.
+// applies, every unit of the run; each planned waits its turn, queued, as
+// one that waits for a later round does for that round.
 func (v *View) applyStarted(s *sheet, ev seam.ApplyStarted) {
 	v.releaseNotes(s)
 	v.begin(seam.PhaseApply, ev.Round, v.applying(ev.Round))
+	for _, u := range v.units {
+		if v.phase.units[u.path] && (u.status == statusPlanned || u.status == statusWaits) {
+			u.status = statusQueued
+		}
+	}
 }
 
 // applying are the units a round's apply takes, in run order: those its

@@ -278,21 +278,21 @@
 [0m [0;2m·[0m [0;1mops/iam[0m             applying                                                                      [0;2m1m 11s
 [0m [0;32m✓[0m [0;1mplatform/nodes[0m      [0;32mapplied[0m                                                                          [0;2m34s
 [0m [0;2m·[0m [0;1mapi/database[0m        applying                                                                      [0;2m4m 09s
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/cache[0m           planned · [0;33m1[0m to change                                                             [0;2m9s
+[0m [0;2m·[0m [0;1mapi/cache[0m           [0;2mqueued
 [0m [0;32m✓[0m [0;1mapi/queue[0m           [0;32mapplied[0m                                                                           [0;2m2s
 [0m [0;32m✓[0m [0;1mdata/stream[0m         [0;32mapplied[0m                                                                          [0;2m48s
 [0m [0;32m✓[0m [0;1mweb/bucket[0m          [0;32mapplied[0m                                                                           [0;2m2s
-[0m [0;38;2;98;163;251m◆[0m [0;1mauth/lambda[0m         planned · [0;33m1[0m to change                                                             [0;2m7s
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/service[0m         planned · [0;33m2[0m to change                                                             [0;2m9s
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/alb[0m             planned · [0;33m1[0m to change, [0;31m1[0m to destroy                                               [0;2m8s
+[0m [0;2m·[0m [0;1mauth/lambda[0m         [0;2mqueued
+[0m [0;2m·[0m [0;1mapi/service[0m         [0;2mqueued
+[0m [0;2m·[0m [0;1mapi/alb[0m             [0;2mqueued
 [0m [0;2m·[0m [0;1mdata/warehouse[0m      applying                                                                      [0;2m1m 33s
-[0m [0;2m·[0m [0;1mdata/etl[0m            [0;36mwaits for round 2 · needs data/stream applied first[0m                               [0;2m9s
+[0m [0;2m·[0m [0;1mdata/etl[0m            [0;2mqueued for round 2
 [0m [0;2m·[0m [0;1mweb/cdn[0m             applying                                                                      [0;2m2m 21s
-[0m [0;38;2;98;163;251m◆[0m [0;1mapi/dns[0m             planned · [0;32m1[0m to add, [0;31m1[0m to destroy                                                  [0;2m5s
-[0m [0;38;2;98;163;251m◆[0m [0;1mweb/service[0m         planned · [0;33m1[0m to change                                                             [0;2m7s
-[0m [0;38;2;98;163;251m◆[0m [0;1mweb/dns[0m             planned · [0;33m1[0m to change                                                             [0;2m4s
-[0m [0;38;2;98;163;251m◆[0m [0;1mdata/alarms[0m         planned · [0;32m4[0m to add                                                                [0;2m3s
-[0m [0;38;2;98;163;251m◆[0m [0;1mops/alarms[0m          planned · [0;33m1[0m to change                                                             [0;2m4s
+[0m [0;2m·[0m [0;1mapi/dns[0m             [0;2mqueued
+[0m [0;2m·[0m [0;1mweb/service[0m         [0;2mqueued
+[0m [0;2m·[0m [0;1mweb/dns[0m             [0;2mqueued
+[0m [0;2m·[0m [0;1mdata/alarms[0m         [0;2mqueued
+[0m [0;2m·[0m [0;1mops/alarms[0m          [0;2mqueued
 
 [0m [0;2mk7f2 still running · detached 14:17
 
