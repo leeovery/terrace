@@ -177,6 +177,22 @@ func TestSummaryApplyingIsTheUnitsItsRoundApplies(t *testing.T) {
 	}
 }
 
+// A summary from a record written before summaries named the units their
+// round applies names none: its round applies every unit of its Units.
+func TestAnOldSummaryAppliesEveryUnitItChanges(t *testing.T) {
+	s := seam.Summary{Units: []seam.UnitChanges{
+		{Unit: path("api/database"), Changes: []seam.Change{change(seam.ChangeKindReplace, "aws_db_instance.main")}},
+		{Unit: path("data/etl"), Changes: []seam.Change{change(seam.ChangeKindDestroy, "aws_glue_job.old")}},
+	}}
+
+	if got, want := s.ApplyUnits(), []unit.Path{path("api/database"), path("data/etl")}; !slices.Equal(got, want) {
+		t.Errorf("Summary.ApplyUnits() = %v, want %v", got, want)
+	}
+	if got := s.Applying().Units; len(got) != 2 {
+		t.Errorf("Summary.Applying().Units = %v, want both units", got)
+	}
+}
+
 func TestChangeForcedByNamesTheAttributesThatForceReplacement(t *testing.T) {
 	c := replaceDatabase()
 	if got, want := c.ForcedBy(), []string{"engine_version"}; !slices.Equal(got, want) {

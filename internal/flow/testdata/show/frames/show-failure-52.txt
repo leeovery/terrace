@@ -37,8 +37,8 @@ apply)
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- ◆ data/bucket        planned · 1 to change, 1   7s
-                      to import
+ ◆ data/bucket        planned · 1 to change,     7s
+                      1 to import
      # aws_s3_bucket_policy.raw will be updated in-p
 lace
      ~ resource "aws_s3_bucket_policy" "raw" {
@@ -91,8 +91,8 @@ ace
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/database       planned · 1 to add, 2 to  18s
-                      change, 1 to replace
+ ◆ api/database       planned · 1 to add,       18s
+                      2 to change, 1 to replace
      # aws_db_instance.main must be replaced
    -/+ resource "aws_db_instance" "main" {
          ~ engine_version = "15.4" -> "16.1" # force
@@ -196,8 +196,8 @@ d in-place
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/alb            planned · 1 to change, 1   8s
-                      to destroy
+ ◆ api/alb            planned · 1 to change,     8s
+                      1 to destroy
      # aws_lb_listener_rule.legacy_redirect will be
 destroyed
      - resource "aws_lb_listener_rule" "legacy_redir
@@ -235,8 +235,8 @@ ly)
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- ◆ api/dns            planned · 1 to add, 1 to   5s
-                      destroy
+ ◆ api/dns            planned · 1 to add,        5s
+                      1 to destroy
      # aws_route53_record.old_api will be destroyed
      - resource "aws_route53_record" "old_api" {
          - id = "old_api" -> null
@@ -338,8 +338,8 @@ xx" {
  ✓ auth/pool          applied                    5s
  ✓ ops/iam            applied                2m 06s
  ✓ platform/nodes     applied                   34s
- ✗ api/database       failed · 3 of 4        6m 12s
-                      changes applied ·
+ ✗ api/database       failed                 6m 12s
+                      3 of 4 changes applied
                       aws_db_instance.main not
                       replaced
  ✓ api/cache          applied                3m 12s
@@ -350,8 +350,8 @@ xx" {
  · api/service        not run · needs api/database
  ✓ api/alb            applied                    4s
  ✓ data/warehouse     applied                2m 31s
- · data/etl           not reached · its round never
-                      ran
+ · data/etl           not reached
+                      its round never ran
  ✓ web/cdn            applied                4m 47s
  ✓ api/dns            applied                   38s
  ✓ web/service        applied                1m 21s

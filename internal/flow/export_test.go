@@ -18,3 +18,6 @@ func PlanText(lines []string) []string { return planText(lines) }
 
 // LatestLine is latestLine: an OpenTofu line as a unit's status shows it.
 func LatestLine(line string) (string, bool) { return latestLine(line) }
+
+// SignInFor is signInFor: why the run needs the delete sign-in.
+func (v *View) SignInFor() string { return v.signInFor() }

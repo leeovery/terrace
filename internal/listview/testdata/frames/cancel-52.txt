@@ -9,31 +9,31 @@
  ✓ ops/iam            applied                2m 06s
  ✓ platform/nodes     applied                   34s
  ✓ api/database       applied                9m 52s
- · api/cache          not run · cancelled before it
-                      started
+ · api/cache          not run
+                      cancelled before it started
  ✓ api/queue          applied                    2s
  ✓ data/stream        applied                   48s
  ✓ web/bucket         applied                    2s
- · auth/lambda        not run · cancelled before it
-                      started
- · api/service        not run · cancelled before it
-                      started
- · api/alb            not run · cancelled before it
-                      started
+ · auth/lambda        not run
+                      cancelled before it started
+ · api/service        not run
+                      cancelled before it started
+ · api/alb            not run
+                      cancelled before it started
  ✓ data/warehouse     applied                2m 31s
- · data/etl           not reached · its round never
-                      ran
+ · data/etl           not reached
+                      its round never ran
  ✓ web/cdn            applied                4m 47s
- · api/dns            not run · cancelled before it
-                      started
- · web/service        not run · cancelled before it
-                      started
- · web/dns            not run · cancelled before it
-                      started
- · data/alarms        not run · cancelled before it
-                      started
- · ops/alarms         not run · cancelled before it
-                      started
+ · api/dns            not run
+                      cancelled before it started
+ · web/service        not run
+                      cancelled before it started
+ · web/dns            not run
+                      cancelled before it started
+ · data/alarms        not run
+                      cancelled before it started
+ · ops/alarms         not run
+                      cancelled before it started
 
  ■ cancelled 14:17 by you · 24 changes applied
    9m 52s

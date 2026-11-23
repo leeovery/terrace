@@ -34,10 +34,13 @@ func tofuLines(t *testing.T, name string) []string {
 // as written, from what changed outside it, or the line after the actions
 // it will take, or the outputs' changes where it takes none, to the rule
 // that ends it. A key with a space, a deposed object, and lines inside a
-// value that read as paths or as OpenTofu's hints are the plan's own.
+// value that read as paths or as OpenTofu's hints are the plan's own, as is
+// a check's warning within the actions. A plan that met a problem part way
+// runs from the line after the actions OpenTofu planned, which no rule
+// ends.
 func TestAUnitsPlanTextIsOpenTofusOwn(t *testing.T) {
 	t.Parallel()
-	for _, capture := range []string{"apply", "destroy", "outputs", "drift", "spaced-key", "deposed", "heredoc", "forget", "moved"} {
+	for _, capture := range []string{"apply", "destroy", "outputs", "drift", "spaced-key", "deposed", "heredoc", "check", "partial", "forget", "moved"} {
 		t.Run(capture, func(t *testing.T) {
 			t.Parallel()
 			got := flow.PlanText(tofuLines(t, capture))
@@ -75,6 +78,35 @@ func TestAPlansBlankLinesCloseUp(t *testing.T) {
 	}
 	if got := flow.PlanText(lines); !slices.Equal(got, want) {
 		t.Errorf("the plan text reads\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A section that opens while one is open, but for the outputs within the
+// actions, or that comes no later in OpenTofu's order than one already
+// read, begins another attempt's plan, as Terragrunt's retry gives where
+// the record doesn't say the unit started over: the plan text is the last
+// attempt's alone.
+func TestAPlansTextIsItsLastAttempts(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		first, second string
+	}{
+		{"a whole plan, then another", "apply", "apply"},
+		{"a plan that met a problem part way, its section open, then a whole one", "partial", "check"},
+		{"a plan of what changed outside OpenTofu, then another", "drift", "drift"},
+		{"a plan of outputs alone, then another", "outputs", "outputs"},
+		{"a plan of outputs alone, then one of actions", "outputs", "apply"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			second := tofuLines(t, tt.second)
+			got := flow.PlanText(append(tofuLines(t, tt.first), second...))
+			if want := flow.PlanText(second); !slices.Equal(got, want) {
+				t.Errorf("the plan text reads\n%s\nwant the last attempt's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
 	}
 }
 

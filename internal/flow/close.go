@@ -33,10 +33,16 @@ func (v *View) close(s *sheet, ev seam.RunFinished, at time.Time) {
 }
 
 // closing is a close's mark, facts and pen for how the run ended: when,
-// what applied, and the run's time.
+// what applied, and the run's time. What applied counts a change for each
+// resource, as the question asked and each unit's result counts them,
+// where the run's totals count each kind: a resource moved and changed is
+// one change, as OpenTofu's Plan line says.
 func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, ink.Pen) {
 	took := elapsed(ev.Duration)
-	n := total(ev.Totals)
+	n := 0
+	for _, r := range ev.Results {
+		n += r.Applied
+	}
 	switch ev.End {
 	case seam.StateDone:
 		if v.run.Verb == config.VerbPlan && !v.offerTaken() {
@@ -85,19 +91,18 @@ func (v *View) doneFacts(verb string, at time.Time, much, took string) []string 
 }
 
 // plannedWords are how much a plan that ended planned: how many changes,
-// counted as its units' rows and its question count them, its outputs'
+// a change for each resource, as its question counts them, its outputs'
 // changes where it has no other, or no changes.
 func (v *View) plannedWords() string {
-	var t seam.Totals
-	outputs := false
+	n, outputs := 0, false
 	for _, u := range v.units {
-		t = t.Plus(seam.Count(u.changes))
+		n += len(u.changes)
 		outputs = outputs || u.outputs
 	}
-	if total(t) == 0 && outputs {
+	if n == 0 && outputs {
 		return "output changes"
 	}
-	return changesWords(total(t))
+	return changesWords(n)
 }
 
 // changesWords are n changes as a close counts them, none as no changes.

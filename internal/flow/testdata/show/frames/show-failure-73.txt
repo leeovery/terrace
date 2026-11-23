@@ -82,8 +82,8 @@
        }
    Plan: 0 to add, 2 to change, 0 to destroy.
 
- ◆ api/database        planned · 1 to add, 2 to change, 1 to         18s
-                       replace
+ ◆ api/database        planned · 1 to add, 2 to change,              18s
+                       1 to replace
      # aws_db_instance.main must be replaced
    -/+ resource "aws_db_instance" "main" {
          ~ engine_version = "15.4" -> "16.1" # forces replacement
@@ -195,8 +195,8 @@ ace
        }
    Plan: 0 to add, 1 to change, 0 to destroy.
 
- · data/etl            waits for round 2 · needs data/stream applied  9s
-                       first
+ · data/etl            waits for round 2                              9s
+                       needs data/stream applied first
  ◆ web/cdn             planned · 1 to change                         44s
      # aws_cloudfront_distribution.main will be updated in-place
      ~ resource "aws_cloudfront_distribution" "main" {
@@ -290,7 +290,7 @@ ace
  ✓ auth/pool           applied                                        5s
  ✓ ops/iam             applied                                    2m 06s
  ✓ platform/nodes      applied                                       34s
- ✗ api/database        failed · 3 of 4 changes applied ·          6m 12s
+ ✗ api/database        failed · 3 of 4 changes applied            6m 12s
                        aws_db_instance.main not replaced
  ✓ api/cache           applied                                    3m 12s
  ✓ api/queue           applied                                        2s

@@ -72,8 +72,9 @@ type unitState struct {
 	excluded  string
 }
 
-// start begins a step: an apply's is applying from the first, and a
-// plan's is starting OpenTofu until OpenTofu says anything.
+// start begins a step, or begins it over as Terragrunt retries it, what
+// OpenTofu said before let go: an apply's is applying from the first, and
+// a plan's is starting OpenTofu until OpenTofu says anything.
 func (u *unitState) start(ph seam.Phase, at time.Time) {
 	u.since, u.took, u.lines, u.latest = at, 0, nil, ""
 	u.status = statusStarting
@@ -106,6 +107,14 @@ func (u *unitState) planned(ev seam.UnitPlanned) {
 	default:
 		u.status = statusPlanned
 	}
+}
+
+// planRead reports whether its plan's text was read whole: there is one,
+// and where it changes a resource, it has the Plan line OpenTofu always
+// sums the resources' changes up with.
+func (u *unitState) planRead() bool {
+	sums := func(l string) bool { return strings.HasPrefix(l, "Plan:") }
+	return len(u.plan) > 0 && (len(u.changes) == 0 || slices.ContainsFunc(u.plan, sums))
 }
 
 // applied settles its apply; one that changed nothing, and had nothing to
@@ -485,13 +494,4 @@ func countPen(k seam.ChangeKind) ink.Pen {
 		return ink.YellowPen
 	}
 	return mark(k).Pen
-}
-
-// total is how many changes t counts.
-func total(t seam.Totals) int {
-	n := 0
-	for _, k := range seam.ChangeKinds() {
-		n += t.Of(k)
-	}
-	return n
 }
