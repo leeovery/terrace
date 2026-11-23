@@ -1505,3 +1505,76 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Considered.**
 - **Keeping terrace's own summary and fixing it:** the title once, values shown, no zero counts.
 - **Folding a big plan to a line per unit, with the text behind `d` in a pager.** This was the replay's first version. Lee found the pager hard to leave, and doubted `d` was worth having.
+
+---
+
+## 71. Claude makes terrace's product calls, and logs where each comes from
+
+**Date:** 2026-11-23 · **Status:** agreed (Lee). It replaces the working rule that sent every product question back to Lee.
+
+**Context.** Through M2, Claude put choices to Lee: which direction, what a command does in a terminal, which words. Lee said these questions give him too little context to answer well, and slow the build. terrace is meant to be Claude's creation, built from the early design conversations.
+
+**Decision.**
+1. **Claude makes the product calls:** what terrace shows, its words, how each view behaves, and what each command does.
+2. **Each call is logged here,** marked as Claude's, with its source and its why. The source is the earlier decision, Lee's words, or the finding that led to it. If Lee is surprised later, the reasoning can be found and discussed.
+3. **Whenever Lee is handed something to try,** a tape, a replay or a run, the calls made since the last one are listed with it.
+4. **Lee is still asked for what only he can do,** such as a run in his own terminal, and for anything that touches a real estate.
+
+**Why.** Lee judges best by trying the thing. Claude holds the context for each call; Lee often doesn't.
+
+---
+
+## 72. `show` prints the run as its screen settled; no full-screen drill-down
+
+**Date:** 2026-11-23 · **Status:** Claude's call (decision 71). It reopens decision 23's full-screen drill-down for `show`, and spec 7.6.5.
+
+**Source.**
+- Decision 70: the run screen prints each round's plan in OpenTofu's words, with no `d details`.
+- Lee, 2026-11-23, on the replay's `d`: "I don't know if there's value in the D for details anymore. Plus, it opened up a full-screen page that was difficult to get out of."
+- Decision 22's detail commands: `show <code>`, `<unit>`, `<address>` and `--log`.
+
+**Decision.**
+1. **`terrace show <code>` prints the run as its screen settled it,** in a terminal and as plain output alike. That is the title and its line, each round's plan in OpenTofu's words with its risks and its outcome, the apply's rows, and the close. A run still going prints what has settled so far, then `terrace watch <code>` as next.
+2. **`show <code> <unit>`** prints that unit's OpenTofu text, for each round that planned it.
+3. **`show <code> <address>`** prints that resource's block from its unit's OpenTofu text: from its own `# <address> …` heading to the next heading at the same depth.
+   - Where no heading names it, the unit's whole text is printed, under a line that says so.
+   - 7.6.7's rule for an address held by more than one unit stands.
+4. **`show <code> --log`** stays as it is: the tools' own output.
+5. **There is no full-screen view for `show`.** The drill-down built for it (M4 slice 5a, never merged) is dropped.
+
+**Why.**
+- One way of reading a run, the way Lee judged better than raw Terragrunt.
+- Nothing to learn and nothing to escape.
+- The scrollback and the pager Lee already uses do the scrolling.
+
+**Considered.**
+- **Keeping the full-screen drill-down for `show` alone.** It re-renders changes in terrace's own layout, which is what decision 70 moved away from, and it needs keys to leave.
+
+---
+
+## 73. The plan's text is bounded by OpenTofu's own markers, and each round counts what it applies
+
+**Date:** 2026-11-23 · **Status:** Claude's call (decision 71). It amends decision 70.6.
+
+**Source.** Two reviews of the run screen's rebuild.
+- The filter matched resource headings. So a key with a space, a deposed object, or a heredoc line starting with `/` lost OpenTofu's text.
+- The question counted units waiting for the next round, so it asked to apply 41 changes and then applied 39.
+
+**Decision.**
+1. **A unit's plan text is bounded by OpenTofu's section markers,** never by matching resources.
+   - It runs to OpenTofu's closing rule from whichever comes first:
+     - `Note: Objects have changed outside of OpenTofu`;
+     - the line after `OpenTofu will perform the following actions:`;
+     - `Changes to Outputs:`.
+   - Everything inside is kept as written, except that runs of blank lines close up to one.
+   - The drift section is kept, its explanation included. The drift flag alone misses drift under `ignore_changes` that another resource reads.
+2. **A unit with changes whose text can't be read** says so under its row, with `terrace show <code> --log`. It is never printed bare.
+3. **Each round's summary carries the units the engine applies in it.**
+   - The question, the apply block and the round's close count those units alone.
+   - The agent's compact summary still counts every unit that changes in the run.
+
+**Why.**
+- OpenTofu's markers are few and fixed. Resource headings are a grammar without end.
+- A question has to ask for exactly what the click does.
+
+**Accepted.** The record carries no blank lines from OpenTofu's output, so resource blocks print with no blank line between them.

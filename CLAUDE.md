@@ -4,14 +4,14 @@ A Go tool over Terragrunt, which runs OpenTofu or Terraform: shared live runs fo
 
 - `docs/spec.md`: the build spec v1 is built from, one checkable point to a numbered line, with the milestones.
 - `docs/design.md`: the preliminary design. Each point is marked agreed, proposed or open.
-- `design/terminal-ui.md`: the terminal UI. It's a draft until Lee picks a look in Paper.
+- `design/terminal-ui.md`: the terminal UI. The run screen's look follows decision 70, signed off on a replay of real runs; its frames come from the build.
 - `docs/decisions.md`: the decision log. Add an entry whenever a decision is made: date, context, decision, why, and what else was considered. Reopened decisions get a new entry that points back to the old one.
 - `spikes/`: throwaway experiments. Not maintained.
 
 ## Working rules
 
-- Settle decisions one at a time with Lee, and record each one in `docs/decisions.md` when it's made. Update `docs/design.md` to match.
-- Anything product-specific goes back to Lee to shape: what terrace shows, what it asks, and how it behaves for him or the agent. Implementation detail is the implementer's call.
+- Claude makes the product calls: what terrace shows, its words, and how it behaves for Lee or the agent (decision 71). Don't put design choices to Lee. Record each call in `docs/decisions.md` when it's made, marked as Claude's, with its source (an earlier decision, Lee's words, or the finding behind it) and its why. Update `docs/design.md` to match. Whenever Lee is handed something to try, list the calls made since the last one.
+- Ask Lee only for what only he can do, such as a run in his own terminal, and for anything that touches a real estate. Implementation detail is the implementer's call.
 - terrace is Lee's open-source project, not his employer's. Keep the specifics of the estate it's proven on out of this repo: account IDs, account and repo names, and that estate's rules. Describe it only as "a real multi-account Terragrunt estate".
 - Never put "Terraform" or "Terragrunt" in terrace's name or branding.
 - **Don't reinvent the tools.** terrace adds visibility and policy over Terragrunt; it never re-derives what Terragrunt, OpenTofu or git already do: ordering units, filtering, excludes, change detection, config search. Where a tool can do it, call the tool, even at a small cost in exactness. Where it can't, stop and take the trade-off to Lee rather than building terrace's own version. A fix that adds such logic is a red flag, even when a review asks for it.
