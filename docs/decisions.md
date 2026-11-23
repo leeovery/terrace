@@ -1578,3 +1578,48 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 - A question has to ask for exactly what the click does.
 
 **Accepted.** The record carries no blank lines from OpenTofu's output, so resource blocks print with no blank line between them.
+
+---
+
+## 74. What the run screen and `show` do at the edges
+
+**Date:** 2026-11-23 · **Status:** Claude's calls (decision 71). They settle the edge cases that reviews of decisions 70, 72 and 73 found.
+
+**Source.** Three rounds of review on the run screen and `show`. Each item names the finding it answers.
+
+**Decision.**
+1. **A Terragrunt retry starts the unit over.**
+   - The engine writes `UnitStarted` again, once per retry, for a unit that has started and not settled. The unit's text and clock begin again, so the plan shows only the last attempt.
+   - The record's format is unchanged.
+   - For a record written by an older build, the plan's text also starts over at a resource progress line seen after a section began.
+
+   *Source:* a retried plan printed the earlier attempt's text above the real one.
+2. **What each round applies.**
+   - A summary with no `applies` reads as every unit it changes, when its round asks anything. That is a record from before decision 73.
+   - A round whose `needs` is none asks nothing, so it reads as applying nothing.
+
+   *Source:* an old record asked to apply "the output changes across 0 units" while its click would apply 39.
+3. **A round's risks name only the changes it applies.**
+   - A unit that waits for a later round, or was planned against mocks, has its destroys, replaces, drift, forgets and imports raised with its own round.
+   - Its next-round, mocked and error flags stay.
+   - The question's "N destroyed" and the sign-in's wording count the same set.
+
+   *Source:* a destroy listed just above "Nothing is destroyed."
+4. **Changes are counted per resource,** in the question, the round's line and the close. A resource moved and changed is one change, as OpenTofu's `Plan:` line has it. The record's totals stay by kind, for the lists and the agent's texts.
+5. **What settles into the scrollback is never cut.**
+   - It is laid out fact by fact. A count such as `2 to change` and each ` · ` fact stay whole wherever they fit a line, and a word wider than a line breaks rather than cuts.
+   - The run's title is the one settled line that is cut, from its target's start.
+6. **A unit with changes whose text has no `Plan:` line** prints `OpenTofu's plan text couldn't be read · terrace show <code> --log` in place of the partial text. Its address does the same in `show`.
+7. **A unit that fails while planning.**
+   - The run's view prints its diagnostic, as before.
+   - `show <code> <unit>` also prints the partial plan OpenTofu wrote before the problem, under the failed row and above the diagnostic.
+8. **A resource's block in `show`.**
+   - It runs from its own heading to the next resource heading, or to a line OpenTofu writes at the section's margin.
+   - A move's block is matched by the address it moves to.
+   - The block is printed from the round in which the address was found.
+9. **Home's `s` key** leaves home and prints `show` for the run under the cursor (decision 72).
+10. **An apply of output changes alone** closes, and its round's line reads, `output changes`, never `no changes`.
+
+**Why.**
+- Each case keeps the screen's promise: the question asks for exactly what the click does, in OpenTofu's own words, with nothing lost or cut.
+- Where the text can't be trusted whole, the screen says so rather than show a part as if it were all.
