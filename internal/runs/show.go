@@ -112,17 +112,29 @@ func PlanOf(run *record.Run, u seam.Unit) (UnitPlan, error) {
 }
 
 // FindResource is the resource at address in the latest plans of run's
-// units, in the unit in alone where in isn't the zero Path, read in full:
-// the attributes that change as the record's facts hold them, the rest as
-// the unit's kept plan JSON does, its sensitive values masked when it was
-// kept (7.5.2). Its current object is taken over a deposed one at the same
-// address. An address no plan changes is a *NoSuchError, and one more than
-// one unit changes an *AmbiguousError.
+// units, as LocateResource finds it, read in full: the attributes that
+// change as the record's facts hold them, the rest as the unit's kept plan
+// JSON does, its sensitive values masked when it was kept (7.5.2).
 func FindResource(run *record.Run, st record.RunState, in unit.Path, address string) (Resource, error) {
-	summaries, err := summariesOf(run)
+	entries, err := run.Entries()
 	if err != nil {
 		return Resource{}, err
 	}
+	r, err := LocateResource(entries, st, in, address)
+	if err != nil {
+		return Resource{}, err
+	}
+	return inFull(run, r)
+}
+
+// LocateResource is the resource at address in the latest plans, as the
+// record's entries hold them, of the units of the run in st, in the unit in
+// alone where in isn't the zero Path: its change as the record's facts
+// hold it, with the attributes that change. Its current object is taken
+// over a deposed one at the same address. An address no plan changes is a
+// *NoSuchError, and one more than one unit changes an *AmbiguousError.
+func LocateResource(entries []seam.Entry, st record.RunState, in unit.Path, address string) (Resource, error) {
+	summaries := summariesIn(entries)
 	var found []Resource
 	for _, u := range st.Units {
 		if !in.IsZero() && u.Path != in {
@@ -137,7 +149,7 @@ func FindResource(run *record.Run, st record.RunState, in unit.Path, address str
 	case 0:
 		return Resource{}, &NoSuchError{Code: st.Code, Unit: in, Address: address}
 	case 1:
-		return inFull(run, found[0])
+		return found[0], nil
 	}
 	units := make([]Named, len(found))
 	for i, r := range found {
@@ -176,13 +188,18 @@ func summariesOf(run *record.Run) ([]seam.Summary, error) {
 	if err != nil {
 		return nil, err
 	}
+	return summariesIn(entries), nil
+}
+
+// summariesIn are the round summaries among entries, newest first.
+func summariesIn(entries []seam.Entry) []seam.Summary {
 	var out []seam.Summary
 	for _, e := range slices.Backward(entries) {
 		if s, ok := e.Event.(seam.Summary); ok {
 			out = append(out, s)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // latest is u's part in the newest of summaries that planned it.

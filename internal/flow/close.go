@@ -219,7 +219,7 @@ func (v *View) goesOn(at time.Time, width int, more ...group) []ink.Row {
 	s.groups(1, append([]group{{ink.S(code+" still running", ink.Faint)}}, more...))
 	what := string(v.run.Verb)
 	switch {
-	case v.phase.kind == seam.PhasePlan:
+	case v.phase.kind == seam.PhasePlan && !v.roundApproved():
 		what = "plan"
 	case v.offerTaken():
 		what = string(config.VerbApply)
@@ -227,6 +227,17 @@ func (v *View) goesOn(at time.Time, width int, more ...group) []ink.Row {
 	writeSteps(s, []step{{"follow the " + what, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
 	v.phase.live = false
 	return v.settled(s)
+}
+
+// roundApproved reports whether the round under way has its question
+// approved, its sign-in done where it needed one: the apply comes next,
+// though it hasn't started.
+func (v *View) roundApproved() bool {
+	if v.answer == nil || v.signingIn {
+		return false
+	}
+	a, ok := v.answer.Event.(seam.Answered)
+	return ok && a.Answer == seam.AnswerApproved && a.Question.Round == v.round
 }
 
 // waitsOnPerson reports whether the run waits on a person now: for the

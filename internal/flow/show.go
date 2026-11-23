@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"slices"
 	"time"
 
 	"github.com/leeovery/terrace/internal/ink"
@@ -67,6 +68,9 @@ func (r Record) now() time.Time {
 func (r Record) UnitRows(p unit.Path, width int) []ink.Row {
 	v, plans := r.plansOf(p)
 	s := v.titleSheet(width)
+	if len(plans) == 0 {
+		v.unplanned(s, p, r.now())
+	}
 	for i := range plans {
 		u := &plans[i]
 		v.planRow(s, u)
@@ -74,35 +78,34 @@ func (r Record) UnitRows(p unit.Path, width int) []ink.Row {
 			v.planLines(s, u)
 		}
 	}
-	if len(plans) == 0 {
-		s.gap(1)
-		v.lone(s, v.unit(p), Tick{Now: r.now()})
-	}
 	return s.done()
 }
 
 // ResourceRows are the resource at address in unit p laid out at a
-// terminal width columns wide, under the run's title: the unit's row in
-// the latest round that planned it, then each block of OpenTofu's text of
-// that plan headed with the address. Where no heading names it, the
-// unit's whole text follows a faint line that says so.
-func (r Record) ResourceRows(p unit.Path, address string, width int) []ink.Row {
+// terminal width columns wide, under the run's title: the unit's row as
+// round planned it, then each block of OpenTofu's text of that plan
+// headed with the address. Where no heading names it, the unit's whole
+// text follows a faint line that says so. Where round didn't plan the
+// unit, its row is as the run left it.
+func (r Record) ResourceRows(p unit.Path, round int, address string, width int) []ink.Row {
 	v, plans := r.plansOf(p)
 	s := v.titleSheet(width)
-	if len(plans) == 0 {
-		s.gap(1)
-		v.lone(s, v.unit(p), Tick{Now: r.now()})
+	var u *unitState
+	for i := range slices.Backward(plans) {
+		if plans[i].round == round {
+			u = &plans[i]
+			break
+		}
+	}
+	if u == nil {
+		v.unplanned(s, p, r.now())
 		return s.done()
 	}
-	u := &plans[len(plans)-1]
 	v.planRow(s, u)
 	blocks := resourceBlocks(u.plan, address)
 	switch {
 	case len(blocks) > 0:
-		for _, l := range blocks {
-			s.line().Run(3, planSpans(l)...)
-			s.next()
-		}
+		textLines(s, blocks)
 		return s.done()
 	case len(u.plan) > 0:
 		s.groups(3, []group{
@@ -136,6 +139,13 @@ func (v *View) titleSheet(width int) *sheet {
 	return s
 }
 
+// unplanned lays out unit p, which no plan of the run's settled, as the
+// run left it at now, after a blank row.
+func (v *View) unplanned(s *sheet, p unit.Path, now time.Time) {
+	s.gap(1)
+	v.lone(s, v.unit(p), Tick{Now: now})
+}
+
 // planRow lays out a unit's row as a plan of it settled it, after a blank
 // row, and under the round that planned it where the run has more than
 // one.
@@ -147,10 +157,20 @@ func (v *View) planRow(s *sheet, u *unitState) {
 	v.lone(s, u, Tick{})
 }
 
-// lone lays out a unit's settled row on its own, its names' column its
+// lone lays out a unit on its own as the view settles it at t: one with
+// no changes on the line of units with no changes, one left out on its
+// excluded row with why, and any other on its row, its names' column its
 // own name's.
 func (v *View) lone(s *sheet, u *unitState, t Tick) {
-	v.settledRow(s, u, t, nameColumn(s.f, v.nameOf, []*unitState{u}))
+	switch u.status {
+	case statusUnchanged:
+		noChangesRow(s, noChangesHead+v.name(u.path))
+	case statusExcluded:
+		v.excludedRow(s, u.path, u.excluded)
+	case statusStarting, statusQueued, statusPlanning, statusPlanned, statusWaits, statusApplying, statusApplied,
+		statusFailed, statusSkipped, statusCancelled, statusNotReached, statusUnknown:
+		v.settledRow(s, u, t, nameColumn(s.f, v.nameOf, []*unitState{u}))
+	}
 }
 
 // changesAny reports whether the unit's plan changes anything: a

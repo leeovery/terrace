@@ -285,9 +285,15 @@ func (v *View) noChanges() string {
 // faint, wrapped under its first name.
 func (v *View) noChangesSettled(s *sheet) {
 	if text := v.noChanges(); text != "" {
-		s.line().Put(1, markNoChanges.Text, markNoChanges.Pen)
-		s.wrapSpans(3, 3+ink.Width(noChangesHead), s.f.end(), []ink.Span{ink.S(text, ink.Faint)})
+		noChangesRow(s, text)
 	}
+}
+
+// noChangesRow settles a line of units with no changes, text, faint,
+// wrapped under its first name.
+func noChangesRow(s *sheet, text string) {
+	s.line().Put(1, markNoChanges.Text, markNoChanges.Pen)
+	s.wrapSpans(3, 3+ink.Width(noChangesHead), s.f.end(), []ink.Span{ink.S(text, ink.Faint)})
 }
 
 // nameColumn is the width of the names' column among us: the longest,

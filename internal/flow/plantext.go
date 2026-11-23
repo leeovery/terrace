@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/leeovery/terrace/internal/ink"
 )
@@ -122,29 +124,38 @@ func planSpans(line string) []ink.Span {
 }
 
 // bold reports whether OpenTofu draws line bold: a section's first line,
-// the Plan line, or a resource's heading, a comment at the resources'
-// indent, but for one in brackets under it, such as why.
+// the Plan line, or a resource's heading.
 func bold(line string) bool {
-	return slices.Contains(sectionOpens, line) || strings.HasPrefix(line, "Plan:") ||
-		strings.HasPrefix(line, "  # ") && !strings.HasPrefix(line, "  # (")
+	return slices.Contains(sectionOpens, line) || strings.HasPrefix(line, "Plan:") || resourceHeading(line)
 }
 
+// resourceHeading reports whether line heads a resource's block: a comment
+// at the two spaces OpenTofu writes every heading at, but for one in
+// brackets under it, such as why. A comment deeper, as in a heredoc, is a
+// block's own line.
+func resourceHeading(line string) bool {
+	return strings.HasPrefix(line, headingIndent+"# ") && !strings.HasPrefix(line, headingIndent+"# (")
+}
+
+// headingIndent is the indent OpenTofu writes a resource's heading at.
+const headingIndent = "  "
+
 // resourceBlocks are the blocks of a unit's plan text that OpenTofu heads
-// with address, in order (decision 72.3): each from its heading, `# ` and
-// the address, to the next heading at its indent, or to the first line at
-// a shallower one, which ends its section. A deposed object's heading, a
-// drift's and a move's name the address too. A comment deeper in a block,
-// as in a heredoc, is the block's own, and so is a closing brace at the
-// section's indent, where OpenTofu ends a block it forgets.
+// with address, in order (decision 72.3): each from its heading to the
+// next resource's heading, or to a line OpenTofu writes at the section's
+// margin, which starts with a letter at column 0: the Plan line, the
+// outputs' heading, the drift's closing words, a warning. A resource's
+// body never starts with a letter there, though a replacement's `-/+` and
+// a forget's closing brace sit at column 0. A deposed object's heading and
+// a drift's name the address too, and a move's names where it moves to.
 func resourceBlocks(plan []string, address string) []string {
 	var out []string
-	in, indent := false, 0
+	in := false
 	for _, l := range plan {
-		head, at := heading(l)
 		switch {
-		case head && (!in || at <= indent):
-			in, indent = names(l[at+len("# "):], address), at
-		case in && !blank(l) && at < indent && strings.TrimSpace(l) != "}":
+		case resourceHeading(l):
+			in = names(l[len(headingIndent+"# "):], address)
+		case in && atMargin(l):
 			in = false
 		}
 		if in {
@@ -157,21 +168,21 @@ func resourceBlocks(plan []string, address string) []string {
 	return out
 }
 
-// heading reports whether line heads a resource's block, a comment but for
-// one in brackets, such as why, and is the indent it's at.
-func heading(line string) (bool, int) {
-	body := strings.TrimLeft(line, " ")
-	return strings.HasPrefix(body, "# ") && !strings.HasPrefix(body, "# ("), len(line) - len(body)
+// atMargin reports whether line starts with a letter at column 0, as the
+// lines that end a section's resources do.
+func atMargin(line string) bool {
+	r, _ := utf8.DecodeRuneInString(line)
+	return unicode.IsLetter(r)
 }
 
 // names reports whether a heading's text names address: as the address it
-// opens with, or the one a move's heading says it has moved to.
+// opens with, or for a move, only as the address it has moved to.
 func names(text, address string) bool {
-	if headingAddress(text) == address {
-		return true
+	head := headingAddress(text)
+	if to, moved := strings.CutPrefix(text[len(head):], " has moved to "); moved {
+		return to == address
 	}
-	_, to, moved := strings.Cut(text, " has moved to ")
-	return moved && to == address
+	return head == address
 }
 
 // headingAddress is the address a heading's text names: the text up to its

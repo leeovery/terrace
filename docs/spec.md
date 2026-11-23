@@ -742,7 +742,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.1.1 None: tiers that allow the verb. The run applies with no question. [decision 20]
 
-5.1.2 Click: a human tier. The approval is the person's Yes on Claude Code's permission prompt for `terrace approve <code>`, `terrace approve` run by the person, or the approve key at the run's question in a terminal (its own view or `watch`). [decision 20; docs/design.md §6; design/terminal-ui.md, "The full-screen views"; decision 72]
+5.1.2 Click: a human tier. The approval is the person's Yes on Claude Code's permission prompt for `terrace approve <code>`, `terrace approve` run by the person, or the approve key at the run's question in a terminal (its own view or `watch`). [decision 20; docs/design.md §6; design/terminal-ui.md, "Questions"; decision 72]
 
 5.1.3 Click and sign-in: in a human tier, any plan that deletes or replaces a resource, and any destroy. The approval is the click, then the delete sign-in (§5.5). [decisions 20, 21]
 
@@ -1030,7 +1030,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 7.5 Sensitive values
 
-7.5.1 Sensitive values are masked everywhere, `--json` included. A masked value reads `(sensitive)`. [decision 22; design/terminal-ui.md, "The full-screen views"]
+7.5.1 Sensitive values are masked everywhere, `--json` included. A masked value reads `(sensitive)`. [decision 22; design/terminal-ui.md, "Per command"; decision 72]
 
 7.5.2 The record keeps each unit's plan JSON with its sensitive values masked, so `show` works after the plan files are deleted. [Claude's derivation]
 
@@ -1046,7 +1046,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 7.6.2 `show <code> <unit>` prints the unit's row and OpenTofu's text of its plan, bounded by OpenTofu's own markers, for each round that planned it, under the round where the run has more than one. [docs/design.md §8; decision 72; decision 73]
 
-7.6.3 `show <code> <address>` prints its unit's row, then each block of the unit's latest plan text headed with exactly that address, a key with spaces, a deposed object and a drift's included: from its `# <address> …` heading to the next heading at the same indent, or the end of its section. Where no heading names it, the unit's whole text follows a faint line, `no block of its own for <address> · its unit's whole plan`. [docs/design.md §8; decision 72]
+7.6.3 `show <code> <address>` prints its unit's row in the round the address was found in, then each block of that plan's text headed with exactly that address, a key with spaces, a deposed object and a drift's included, and a move by the address it moves to, never the one it moves from: from its `  # <address> …` heading to the next resource's heading, or to a line OpenTofu writes at the section's margin, a letter at column 0, such as the Plan line. Where no heading names it, the unit's whole text follows a faint line, `no block of its own for <address> · its unit's whole plan`. [docs/design.md §8; decision 72]
 
 7.6.4 `show <code> --log` prints the tools' own output, verbatim. [docs/design.md §8; decision 72]
 

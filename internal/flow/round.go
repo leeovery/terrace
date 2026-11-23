@@ -7,6 +7,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // printRound settles a round's plan as it prints at its question, once
@@ -38,7 +39,7 @@ func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 	v.space(s)
 	v.noChangesSettled(s)
 	for _, x := range sum.Excluded {
-		v.excludedRow(s, x)
+		v.excludedRow(s, x.Unit, ink.Verbatim(x.Reason))
 	}
 	v.space(s)
 	v.risks(s, sum)
@@ -56,7 +57,13 @@ func (v *View) planLines(s *sheet, u *unitState) {
 		})
 		return
 	}
-	for _, l := range u.plan {
+	textLines(s, u.plan)
+}
+
+// textLines are lines of OpenTofu's plan text, in its colours, from
+// column 3.
+func textLines(s *sheet, lines []string) {
+	for _, l := range lines {
 		s.line().Run(3, planSpans(l)...)
 		s.next()
 	}
@@ -128,11 +135,12 @@ func (v *View) roundFacts() []string {
 	return []string{"round " + itoa(v.round) + " of " + itoa(v.rounds)}
 }
 
-// excludedRow is a unit its exclude block leaves out, and why.
-func (v *View) excludedRow(s *sheet, x seam.UnitExcluded) {
+// excludedRow is unit p, which its exclude block leaves out, and why, as
+// the view shows it.
+func (v *View) excludedRow(s *sheet, p unit.Path, why string) {
 	s.line().Put(1, "◌", ink.Faint)
 	s.wrapSpans(3, 5, s.f.end(), []ink.Span{
-		ink.S(v.name(x.Unit)+"  excluded", ink.Plain), sep, ink.S(ink.Verbatim(x.Reason), ink.Faint),
+		ink.S(v.name(p)+"  excluded", ink.Plain), sep, ink.S(why, ink.Faint),
 	})
 }
 

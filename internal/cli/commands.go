@@ -200,7 +200,7 @@ func (c commands) showCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "show <code> [unit | address] [address]",
-		Short: "Print a run as its view settled it, a unit's plans, one resource's, or the log",
+		Short: "Print a run as its view settled it, a unit's plans, one resource's block, or the log",
 		Args:  cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if out.json && log {
@@ -250,7 +250,8 @@ func (c commands) showCommand() *cobra.Command {
 
 // showRows are what show prints of the run in st for args, read from its
 // record, laid out at a width: the run as its view settled it, a unit's
-// plans, or one resource's block (decision 72).
+// plans, or one resource's block (decision 72). The lookup and the rows
+// share one read of the record.
 func (c commands) showRows(r runs.Repo, st record.RunState, run *record.Run, args []string) (func(width int) []ink.Row, error) {
 	entries, err := run.Entries()
 	if err != nil {
@@ -260,12 +261,17 @@ func (c commands) showRows(r runs.Repo, st record.RunState, run *record.Run, arg
 	if len(args) == 0 {
 		return rec.Rows, nil
 	}
-	u, found, err := showArgs(run, st, args)
+	locate := func(in unit.Path, address string) (runs.Resource, error) {
+		return runs.LocateResource(entries, st, in, address)
+	}
+	u, found, err := showArgs(st, args, locate)
 	switch {
 	case err != nil:
 		return nil, err
 	case found != nil:
-		return func(width int) []ink.Row { return rec.ResourceRows(found.Unit.Path, found.Change.Address, width) }, nil
+		return func(width int) []ink.Row {
+			return rec.ResourceRows(found.Unit.Path, found.Round, found.Change.Address, width)
+		}, nil
 	}
 	return func(width int) []ink.Row { return rec.UnitRows(u.Path, width) }, nil
 }
@@ -281,7 +287,10 @@ func (c commands) shown(ctx context.Context, r runs.Repo, st record.RunState, ru
 	case st.Unreadable != nil:
 		return nil, st.Unreadable
 	}
-	u, found, err := showArgs(run, st, args)
+	locate := func(in unit.Path, address string) (runs.Resource, error) {
+		return runs.FindResource(run, st, in, address)
+	}
+	u, found, err := showArgs(st, args, locate)
 	switch {
 	case err != nil:
 		return nil, err
@@ -296,9 +305,9 @@ func (c commands) shown(ctx context.Context, r runs.Repo, st record.RunState, ru
 }
 
 // showArgs is what show's arguments after the code name in the run in st
-// (7.6.7): a unit; or a resource, nil for none, in the unit they name
-// first where they name two.
-func showArgs(run *record.Run, st record.RunState, args []string) (seam.Unit, *runs.Resource, error) {
+// (7.6.7): a unit; or a resource, nil for none, as locate finds it, in
+// the unit they name first where they name two.
+func showArgs(st record.RunState, args []string, locate func(in unit.Path, address string) (runs.Resource, error)) (seam.Unit, *runs.Resource, error) {
 	u, isUnit := runs.FindUnit(st, args[0])
 	var (
 		found runs.Resource
@@ -308,11 +317,11 @@ func showArgs(run *record.Run, st record.RunState, args []string) (seam.Unit, *r
 	case len(args) == 1 && isUnit:
 		return u, nil, nil
 	case len(args) == 1:
-		found, err = runs.FindResource(run, st, unit.Path{}, args[0])
+		found, err = locate(unit.Path{}, args[0])
 	case !isUnit:
 		return seam.Unit{}, nil, usageError{fmt.Errorf("%q is no unit of run %s: before an address, only a unit fits", args[0], st.Code)}
 	default:
-		found, err = runs.FindResource(run, st, u.Path, args[1])
+		found, err = locate(u.Path, args[1])
 	}
 	if err != nil {
 		return seam.Unit{}, nil, err

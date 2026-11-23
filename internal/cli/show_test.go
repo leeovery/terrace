@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +135,25 @@ func TestShowOfAUnitOrAnAddressPrintsOpenTofusText(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Decision 72.3: show of an address prints from OpenTofu's text alone, so
+// a plan JSON it can't read, which --json would need, fails nothing.
+func TestShowOfAnAddressReadsNoPlanJSON(t *testing.T) {
+	w := newWorld(t)
+	run := w.waitingWithText()
+	dir := filepath.Join(run.Dir(), "plan-json", "1", filepath.FromSlash(database.String()))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tfplan.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, stderr := w.terrace("show", "k7f2", "terraform_data.whole")
+
+	if code != 0 || stderr != "" || !strings.Contains(out, "  # terraform_data.whole will be updated in-place") {
+		t.Errorf("terrace show k7f2 terraform_data.whole = %d,\n%s\nstderr %q; want 0 and its block", code, out, stderr)
 	}
 }
