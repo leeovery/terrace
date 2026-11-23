@@ -214,8 +214,8 @@ func (l *life) isApply() bool { return l.st.Applies() }
 // before the run has handed an apply to Terragrunt, the record closes the
 // run once it has gone (4.6.6). From then on, the close is written as it
 // stops, so what applied is kept, saying what the run was doing where the
-// stop cut it short, as a cause that's ctx's end says it did. The run lets
-// the delete sign-in's keys go as it closes.
+// stop cut it short, as a cause that's ctx's end says it did. Keys taken
+// for a round that never applied go as the run closes.
 func (l *life) close(ctx, out context.Context, end seam.State, cause error) error {
 	l.signIn.drop()
 	if cause != nil && ctx.Err() != nil && !l.applyStarted {

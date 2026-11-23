@@ -2,7 +2,7 @@
 # from its plan through its summary, a, the apply, to its close; a plan's
 # offer, taken; and an apply that replaces, through its summary and a to
 # the delete sign-in, which the demo's stand-in answers a few seconds on,
-# then the apply, round 2's click alone while the sign-in's keys live, and
+# then the apply, round 2's click alone, as its plan deletes nothing, and
 # the close. Paper's cell, so the screenshots compare with the frames. vhs's
 # screen match reads the window's first rows, so it never sees a summary
 # once the output runs past them: the tape sleeps at each question, and

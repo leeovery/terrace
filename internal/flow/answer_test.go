@@ -374,27 +374,23 @@ func TestAQuestionAnsweredHereTakesNoMoreKeys(t *testing.T) {
 	})
 }
 
-// 4.5.8: a summary's header says what its round's question asks for: a
-// later round within the delete sign-in's keys' life asks for the click
-// alone, though its plan needs the sign-in.
-func TestASummarySaysWhatItsQuestionAsksFor(t *testing.T) {
+// A round's summary settles as it comes, before the question that follows
+// it is put: its header says what its plan needs.
+func TestASummarySettlesAsItComes(t *testing.T) {
 	run := seamtest.K7F2().Needing(seam.NeedClickAndSignin)
-	for i, e := range run.Entries {
-		if q, ok := e.Event.(seam.ApprovalWaiting); ok && q.Round == 1 {
-			q.Needs = seam.NeedClick
-			run.Entries[i].Event = q
-		}
-	}
 	var out bytes.Buffer
 	lines := flow.NewLines(&out, ink.None)
 	view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
-	for _, e := range run.Until(seamtest.K7F2Asking) {
+	for _, e := range run.Entries {
 		if err := lines.Draw(view.Settle(e, flow.MostWidth), nil); err != nil {
 			t.Fatal(err)
 		}
+		if _, ok := e.Event.(seam.Summary); ok {
+			break
+		}
 	}
 
-	if text := out.String(); !strings.Contains(text, "needs your click\n") || strings.Contains(text, "needs your click and sign-in") {
-		t.Errorf("the summary settled\n%s\nwant it to need the click alone, as its question asks", text)
+	if text := out.String(); !strings.Contains(text, "needs your click and sign-in") {
+		t.Errorf("settled up to the summary\n%s\nwant the summary, needing the click and sign-in", text)
 	}
 }

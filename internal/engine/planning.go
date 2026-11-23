@@ -31,8 +31,8 @@ type round struct {
 	applyBegan time.Time
 	need       seam.Need
 	// keyed is whether it applies with the delete sign-in's keys, as its
-	// plan needs the sign-in (6.1.1), and keys are those keys once its
-	// apply begins.
+	// plan needs the sign-in (6.1.1), and keys are the keys taken for it
+	// once its apply begins.
 	keyed  bool
 	keys   *cloud.Keys
 	facts  map[unit.Path]plan.Unit

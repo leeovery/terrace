@@ -16,22 +16,18 @@ import (
 // is how the run closes instead, or "": a round that needs nothing begins
 // at once, but a plan's offer, which always asks (4.7.2). Otherwise it asks
 // at the round's level and waits on the record for the answer (4.4), for
-// the delete sign-in where the question asks for it, then where the round
+// the delete sign-in where the round needs it, then where the round
 // applies with the apply profile, for its login to work (4.4.7). A round
-// whose plan needs the sign-in applies with its keys (6.1.1): those of an
-// earlier round where they're live as it asks, which it then asks only
-// the click for (4.5.8).
+// whose plan needs the sign-in asks for the click and a sign-in of its
+// own, whatever an earlier round signed in, and applies with its keys
+// (4.5.8, 6.1.1).
 func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 	if r.need == seam.NeedNone && !l.offers(r) {
 		return l.startApply(ctx, r)
 	}
 	r.keyed = r.need == seam.NeedClickAndSignin
-	asks := r.need
-	if _, live := l.signIn.live(l.e.now()); r.keyed && live {
-		asks = seam.NeedClick
-	}
-	q := seam.ApprovalWaiting{Round: r.n, Needs: asks, ExpiresAt: r.expiresAt}
-	if asks == seam.NeedClickAndSignin {
+	q := seam.ApprovalWaiting{Round: r.n, Needs: r.need, ExpiresAt: r.expiresAt}
+	if r.keyed {
 		q.SignInMissing, q.SignIn = !l.spec.DeleteSignIn.SetUp(), l.spec.DeleteSignIn.Profile
 	}
 	st, err := l.record(ctx, q)

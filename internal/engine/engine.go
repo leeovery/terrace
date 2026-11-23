@@ -43,9 +43,9 @@
 // sign-in profile's permission set in its account, and records the
 // sign-in itself (5.5.8). Nothing else unlocks the round: a sign-in on the
 // record with no keys taken applies nothing. The round's account guard and
-// apply use those keys in the apply profile's place (6.1.1), as does a
-// later round that deletes while they last, which asks for the click alone
-// (4.5.8). The run drops them as it closes.
+// apply use those keys in the apply profile's place (6.1.1), and the run
+// drops them once that apply ends: each round that deletes asks for the
+// click and a sign-in of its own (4.5.8).
 package engine
 
 import (

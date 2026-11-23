@@ -207,73 +207,54 @@ func TestTheSignInsKeysNeverLandOnDisk(t *testing.T) {
 	})
 }
 
-// 4.5.8: while the sign-in's keys last, a later round that deletes asks
-// for the click alone, and applies with them; once they've expired, as
-// round 1's apply took two minutes, it asks for the sign-in again, and
-// applies with the new keys.
-func TestALaterRoundThatDeletesAsksForTheSignInOnlyOnceItsKeysExpire(t *testing.T) {
-	tests := []struct {
-		name  string
-		lasts time.Duration
-		asks  seam.Need
-	}{
-		{"while the keys last", 2 * time.Hour, seam.NeedClick},
-		{"once they've expired", time.Minute, seam.NeedClickAndSignin},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				applying := make(chan struct{})
-				w := twoDeletingRounds(t, applying)
-				done := w.start()
-				settle(time.Second)
-				w.approve()
-				first := w.deleteKeys(tt.lasts, cloud.Identity{})
-				if err := w.give(first); err != nil {
-					t.Fatal(err)
-				}
-				settle(2 * time.Minute)
-				close(applying)
-				settle(time.Second)
-				second := w.state()
-				w.approve()
-				if tt.asks == seam.NeedClickAndSignin {
-					w.signIn()
-				}
-				end := w.finish(done)
-
-				if second.Question.Round != 2 || second.Needs != tt.asks || second.Summary.Needs != seam.NeedClickAndSignin {
-					t.Errorf("round %d asks for %s, its plan needing %s; want round 2 asking for %s", second.Question.Round, second.Needs, second.Summary.Needs, tt.asks)
-				}
-				applied := w.tg.Applied()
-				if end.End != seam.StateDone || len(applied) != 2 || applied[1].Keyed == nil {
-					t.Fatalf("the close = %s after %v, want done, both rounds applied with keys", end.End, applied)
-				}
-				if reused := applied[1].Keyed.Keys == first; reused != (tt.asks == seam.NeedClick) {
-					t.Errorf("round 2 applied with round 1's keys: %t, want %t", reused, tt.asks == seam.NeedClick)
-				}
-			})
-		})
-	}
-}
-
-// 4.5.8: keys that lapse between a later round's question and its click
-// apply nothing: the round fails rather than apply with keys gone.
-func TestKeysThatLapseBeforeALaterClickApplyNothing(t *testing.T) {
+// 4.5.8: every round that deletes asks for the click and a sign-in of its
+// own: round 2 asks for both though round 1's keys still last, its door
+// takes a new set, and it applies with that set, never round 1's.
+func TestEachRoundThatDeletesAsksForASignInOfItsOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := twoDeletingRounds(t, nil)
 		done := w.start()
 		settle(time.Second)
 		w.approve()
-		if err := w.give(w.deleteKeys(10*time.Minute, cloud.Identity{})); err != nil {
+		if err := w.give(w.deleteKeys(2*time.Hour, cloud.Identity{})); err != nil {
 			t.Fatal(err)
 		}
-		settle(time.Minute)
-		if st := w.state(); st.Question.Round != 2 || st.Needs != seam.NeedClick {
-			t.Fatalf("the run asks %+v for %s, want round 2 for the click", st.Question, st.Needs)
-		}
-		settle(10 * time.Minute)
+		settle(time.Second)
 		w.approve()
+		keys := w.otherKeys(2 * time.Hour)
+		if err := w.give(keys); err != nil {
+			t.Fatalf("round 2's door refused a new set of keys: %v", err)
+		}
+		end := w.finish(done)
+
+		want := seam.ApprovalWaiting{Round: 2, Needs: seam.NeedClickAndSignin, SignIn: deleteSignIn.Profile}
+		if asked := events[seam.ApprovalWaiting](w); len(asked) != 2 || asked[1].Round != want.Round || asked[1].Needs != want.Needs || asked[1].SignIn != want.SignIn {
+			t.Errorf("the questions put = %+v, want round 2's asking for the click and the sign-in, as %+v", asked, want)
+		}
+		applied := w.tg.Applied()
+		if end.End != seam.StateDone || len(applied) != 2 || applied[1].Keyed == nil || applied[1].Keyed.Keys != keys {
+			t.Errorf("the close = %s after %v, want done, round 2 applied with its own keys", end.End, applied)
+		}
+	})
+}
+
+// 4.5.8: a round's keys go once its apply ends: round 2's sign-in landing
+// on the record with no keys taken for it applies nothing, though round
+// 1's keys would still last.
+func TestARoundsKeysGoOnceItsApplyEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := twoDeletingRounds(t, nil)
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		if err := w.give(w.deleteKeys(2*time.Hour, cloud.Identity{})); err != nil {
+			t.Fatal(err)
+		}
+		settle(time.Second)
+		w.approve()
+		if _, err := w.run.SignIn(t.Context(), string(deleteSignIn.Profile)); err != nil {
+			t.Fatal(err)
+		}
 		close := w.finishGiving(done, engine.ErrNoSignInKeys)
 
 		if close.End != seam.StateFailed || len(w.tg.Applied()) != 1 {
@@ -382,8 +363,7 @@ func TestTheFirstKeysTakenAreTheOnesTheRunAppliesWith(t *testing.T) {
 		w.approve()
 		settle(time.Second)
 		first := w.deleteKeys(time.Hour, cloud.Identity{})
-		second := cloud.NewKeys("ASIASECOND", "second-secret", "second-token", time.Now().Add(time.Hour))
-		w.cloud.SetIdentity(cloud.Identity{Credentials: cloud.KeyCredentials(second), Account: deleteSignIn.Account, PermissionSet: deleteSignIn.PermissionSet})
+		second := w.otherKeys(time.Hour)
 
 		h.given <- [2]cloud.Keys{first, second}
 		errs := <-h.errs

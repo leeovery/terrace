@@ -187,6 +187,15 @@ func (w *world) deleteKeys(d time.Duration, id cloud.Identity) cloud.Keys {
 	return k
 }
 
+// otherKeys are keys for the delete sign-in, as deleteKeys' are, but a set
+// of their own, lasting d from now.
+func (w *world) otherKeys(d time.Duration) cloud.Keys {
+	w.t.Helper()
+	k := cloud.NewKeys("ASIAOTHER", "other-secret", "other-token", time.Now().Add(d))
+	w.cloud.SetIdentity(cloud.Identity{Credentials: cloud.KeyCredentials(k), Account: deleteSignIn.Account, PermissionSet: deleteSignIn.PermissionSet})
+	return k
+}
+
 // signIn does the delete sign-in, its keys lasting an hour, failing the
 // test where the run doesn't take them.
 func (w *world) signIn() cloud.Keys {

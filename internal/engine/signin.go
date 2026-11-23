@@ -15,8 +15,8 @@ import (
 
 // ErrNoSignInKeys is a round that needs the delete sign-in's keys to
 // apply, as its plan deletes, where the run holds none that are live: its
-// record says the sign-in landed with no keys taken, or the keys of an
-// earlier round lapsed before its click came.
+// record says the round's sign-in landed with no keys taken, or the keys
+// lapsed before its apply began.
 var ErrNoSignInKeys = errors.New("the round needs the delete sign-in's keys, and the run holds none that are live")
 
 // signIn is the delete sign-in's keys the run took, which the handoff's

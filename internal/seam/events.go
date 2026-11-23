@@ -210,9 +210,8 @@ type NoteAttached struct {
 // destroy, or the offer of a plan (4.7).
 type ApprovalWaiting struct {
 	Round int `json:"round"`
-	// Needs is what this question asks for, which is less than its plan's
-	// Summary needs where a sign-in from an earlier round still holds: the
-	// click alone (4.5.8).
+	// Needs is what this question asks for: what its plan's Summary needs,
+	// the delete sign-in each time a round deletes (4.5.8).
 	Needs     Need      `json:"needs"`
 	ExpiresAt time.Time `json:"expires_at"`
 	// SignInMissing is whether the question asks for the delete sign-in and

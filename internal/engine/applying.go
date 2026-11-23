@@ -33,8 +33,10 @@ func (l *life) applyFree(ctx, out, lines context.Context) (seam.State, error) {
 // applies with are recorded before Terragrunt starts (6.1.3, 6.2.1). Once
 // Terragrunt is started, all it writes is on out, however the run's
 // process stops: each unit's result and the round's finish; its lines, and
-// each unit's apply as OpenTofu says it's done, are on lines. It is how the
-// run closes after it, or "" where units wait for the next round.
+// each unit's apply as OpenTofu says it's done, are on lines. The delete
+// sign-in's keys it applied with go as Terragrunt ends: a later round that
+// deletes signs in again (4.5.8). It is how the run closes after it, or ""
+// where units wait for the next round.
 func (l *life) applyRound(ctx, out, lines context.Context, r *round, planned changes) (seam.State, error) {
 	r.applyBegan = l.e.now()
 	in := terragrunt.ApplyInput{Verb: l.applyVerb(), Plans: r.planDir}
@@ -48,6 +50,7 @@ func (l *life) applyRound(ctx, out, lines context.Context, r *round, planned cha
 		l.applyStarted = true
 		return l.e.Terragrunt.Apply(ctx, in)
 	})
+	l.signIn.drop()
 	if err != nil {
 		return "", err
 	}
@@ -385,9 +388,9 @@ func (toldChanges) unfinished(u unit.Path, tofu *tofuLines) (int, int, seam.Fail
 // startApply begins round r's apply, which every round's apply records
 // before anything applies (4.4.7), once the account guard lets it (2.5.3).
 // A round that applies with the delete sign-in's keys begins only with
-// keys the run took, still live: a sign-in on the record with none taken,
-// or keys that lapsed before the click came, apply nothing, and fail the
-// run.
+// keys the run took for it, still live: a sign-in on the record with none
+// taken, or keys that lapsed before its apply began, apply nothing, and
+// fail the run.
 func (l *life) startApply(ctx context.Context, r *round) (seam.State, error) {
 	if r.keyed {
 		k, ok := l.signIn.live(l.e.now())

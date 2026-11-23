@@ -21,9 +21,8 @@ import (
 type Brief struct {
 	Run     seam.RunStarted
 	Summary seam.Summary
-	// Needs is what the run's question asks for: the plan's need, but for
-	// a later round within the delete sign-in's keys' life, which asks for
-	// the click alone (4.5.8). Empty, it's the plan's.
+	// Needs is what the run's question asks for, as the record has it.
+	// Empty, it's the plan's.
 	Needs         seam.Need
 	Target        string
 	Zone          *time.Location

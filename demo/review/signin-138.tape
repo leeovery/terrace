@@ -3,8 +3,8 @@
 # answers as a wrong user can, approving nothing; Ctrl-C's question there,
 # and the detach, which leaves the run waiting for the sign-in; then watch
 # joining it, starting a sign-in of its own, which the stand-in approves a
-# few seconds on, the apply, round 2's click alone while the sign-in's keys
-# live, and the close. The stand-in's answer is set out of sight, in its
+# few seconds on, the apply, round 2's click alone, as its plan deletes
+# nothing, and the close. The stand-in's answer is set out of sight, in its
 # HOME/.aws/terrace-demo.json. Paper's cell, so the screenshots compare
 # with the frames.
 Source "demo/look.tape"

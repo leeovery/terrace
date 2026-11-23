@@ -479,12 +479,11 @@ func (sh shapes) summary(st record.RunState) summaryJSON {
 }
 
 // asks is what the question on st's latest plan asks for: the run's need
-// while it's still at that plan's round, which once the question is put is
-// the question's, and a later round within the delete sign-in's keys' life
-// asks for the click alone (4.5.8); the plan's own once the run has moved
-// past it.
+// while the run is live at that plan's round, which once the question is
+// put is the question's; the plan's own once the run has moved past it, or
+// ended, when the run's need is the last that any round asked (3.4.3).
 func asks(st record.RunState) seam.Need {
-	if st.Summary != nil && (st.Needs == "" || st.Round > st.Summary.Round) {
+	if st.Summary != nil && (st.Needs == "" || st.Round > st.Summary.Round || !st.Live()) {
 		return st.Summary.Needs
 	}
 	return st.Needs
