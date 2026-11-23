@@ -146,12 +146,12 @@ troyed
        }
    [0;1mPlan: 0 to add, 0 to change, 5 to destroy.
 
-[0m [0;31m✖[0m [0;31mdestroys aws_s3_bucket.raw (bucket) · it holds
-[0m   [0;31mdata
-[0m [0;31m✖[0m [0;31mdestroys aws_db_instance.main (database) · it
-[0m   [0;31mholds data
-[0m [0;31m✖[0m [0;31mdestroys aws_kms_key.db (database) · it holds
-[0m   [0;31mdata
+[0m [0;31m✖[0m [0;31mdestroys aws_s3_bucket.raw (bucket)
+[0m   [0;31mit holds data
+[0m [0;31m✖[0m [0;31mdestroys aws_db_instance.main (database)
+[0m   [0;31mit holds data
+[0m [0;31m✖[0m [0;31mdestroys aws_kms_key.db (database)
+[0m   [0;31mit holds data
 [0m [0;31m✖[0m [0;31mdestroys aws_secretsmanager_secret.db_password
 [0m   [0;31m(database) · it holds data
 [0m [0;33m▲[0m [0;33m24 resources destroyed

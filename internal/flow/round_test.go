@@ -3,6 +3,7 @@ package flow_test
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -502,5 +503,132 @@ func TestAnApplyWithNoApprovalKeepsItsUnitsWithNoChanges(t *testing.T) {
 	}
 	if out := plainOf(t, nothing); !strings.Contains(out, " ✓ applied 14:46 · no changes · 1m 47s") {
 		t.Errorf("an apply with nothing to change printed\n%s\nwant it to close on no changes", out)
+	}
+}
+
+// Decision 74: a round that applies nothing, its summary needing nothing,
+// names no applies, yet isn't an old record's round of every unit: it
+// raises no change, as none of its units applies one.
+func TestARoundApplyingNothingRaisesNoChange(t *testing.T) {
+	t.Parallel()
+	run := seamtest.K7F2Started()
+	p := run.Units[0].Path
+	run.Code, run.Units, run.Count = "z9z9", run.Units[:1], 1
+	e := &entriesAt{at: seamtest.At(14, 0, 0)}
+	e.add(0, run)
+	e.add(time.Second, seam.UnitStarted{Unit: p, Phase: seam.PhasePlan, Round: 1})
+	destroys := []seam.Change{{Kind: seam.ChangeKindDestroy, Address: "aws_glue_job.old"}}
+	mocks := &seam.Mocks{Folders: []string{"../outside"}}
+	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: e.at.Add(3 * time.Second), Needs: seam.NeedNone,
+		Units: []seam.UnitChanges{{Unit: p, Changes: destroys}},
+		Flags: []seam.Flag{
+			{Level: seam.FlagLevelAmber, Kind: seam.FlagKindDestroy, Address: "aws_glue_job.old", Unit: p},
+			{Level: seam.FlagLevelNote, Kind: seam.FlagKindMocked, Unit: p, Mocks: mocks},
+		}}
+	e.add(3*time.Second, seam.UnitPlanned{Unit: p, Round: 1, Changes: destroys, Duration: 2 * time.Second, Mocks: mocks}, sum)
+	if out := plainOf(t, e.entries); strings.Contains(out, "destroys aws_glue_job.old") {
+		t.Errorf("a round that applies nothing drew\n%s\nwant no destroy raised, as it applies none", out)
+	}
+}
+
+// An apply that changes outputs alone closes as its plan's close does, on
+// its output changes, never on no changes.
+func TestAnApplyOfOutputsAloneClosesOnItsOutputChanges(t *testing.T) {
+	t.Parallel()
+	e := &entriesAt{at: seamtest.At(14, 0, 0)}
+	for _, en := range oneUnitPlanned(tofuLines(t, "outputs"), nil) {
+		if planned, ok := en.Event.(seam.UnitPlanned); ok {
+			planned.Outputs = []string{"endpoint"}
+			en.Event = planned
+		}
+		e.entries = append(e.entries, en)
+	}
+	p := e.entries[0].Event.(seam.RunStarted).Units[0].Path
+	e.add(4*time.Second,
+		seam.Answered{Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal},
+		seam.ApplyStarted{Round: 1}, seam.UnitStarted{Unit: p, Phase: seam.PhaseApply, Round: 1})
+	e.add(9*time.Second,
+		seam.UnitApplied{Unit: p, Round: 1, Duration: 5 * time.Second},
+		seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 9 * time.Second,
+			Results: []seam.Result{{Unit: p, Outcome: seam.OutcomeApplied, Round: 1}}})
+	if out := plainOf(t, e.entries); !strings.Contains(out, "✓ applied 14:00 · output changes · 9s") {
+		t.Errorf("an apply of outputs alone drew\n%s\nwant it closed on its output changes", out)
+	}
+}
+
+// A round's line counts a change for each resource it applied, as the
+// question did: a resource moved and changed is one change.
+func TestARoundsLineCountsEachResourceItApplied(t *testing.T) {
+	t.Parallel()
+	run := seamtest.K7F2Started()
+	a, b := run.Units[0].Path, run.Units[1].Path
+	run.Code, run.Units, run.Count = "z9z9", run.Units[:2], 2
+	e := &entriesAt{at: seamtest.At(14, 0, 0)}
+	e.add(0, run)
+	e.add(time.Second, seam.UnitStarted{Unit: a, Phase: seam.PhasePlan, Round: 1}, seam.UnitStarted{Unit: b, Phase: seam.PhasePlan, Round: 1})
+	moved := []seam.Change{{Kind: seam.ChangeKindChange, Address: "aws_iam_role.deploy", From: "aws_iam_role.old"}}
+	wait := seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{a}}
+	sum := seam.Summary{Round: 1, Rounds: 2, PlannedAt: e.at.Add(3 * time.Second), ExpiresAt: e.at.Add(time.Hour), Needs: seam.NeedClick,
+		Units: []seam.UnitChanges{{Unit: a, Changes: moved}}, Applies: []unit.Path{a},
+		Flags: []seam.Flag{{Level: seam.FlagLevelNote, Kind: seam.FlagKindNextRound, Unit: b, Wait: &wait}}}
+	e.add(3*time.Second,
+		seam.UnitPlanned{Unit: a, Round: 1, Changes: moved, Duration: 2 * time.Second},
+		seam.UnitPlanned{Unit: b, Round: 1, Duration: 2 * time.Second, Wait: &wait},
+		sum,
+		seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: sum.ExpiresAt})
+	e.add(4*time.Second,
+		seam.Answered{Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal},
+		seam.ApplyStarted{Round: 1}, seam.UnitStarted{Unit: a, Phase: seam.PhaseApply, Round: 1})
+	e.add(9*time.Second,
+		seam.UnitApplied{Unit: a, Round: 1, Changes: moved, Duration: 5 * time.Second},
+		seam.RoundFinished{Round: 1, Applied: []unit.Path{a}, Totals: seam.Count(moved), Duration: 5 * time.Second,
+			Waiting: []seam.UnitWait{{Unit: b, Wait: wait}}})
+	if out := plainOf(t, e.entries); !strings.Contains(out, "✓ round 1 applied · 1 change · 5s") {
+		t.Errorf("a round applying a resource moved and changed drew\n%s\nwant its line to count the one resource", out)
+	}
+}
+
+// A record written before summaries named the units their round applies
+// applies as it always did: every unit its round changes takes its turn,
+// data/etl's among them.
+func TestAnOldRecordsApplyTakesEveryUnitItChanges(t *testing.T) {
+	t.Parallel()
+	v := flow.NewView(flow.Options{Zone: seamtest.Zone})
+	for _, e := range seamtest.K7F2().Until(seamtest.K7F2Applying) {
+		if s, ok := e.Event.(seam.Summary); ok {
+			s.Applies = nil
+			e.Event = s
+		}
+		v.Settle(e, flow.MostWidth)
+	}
+	got := blockText(v, seamtest.K7F2Applying)
+	for _, want := range []string{"applying across 24 units…", "data/etl"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("an old record's apply reads\n%s\nwant %q", got, want)
+		}
+	}
+}
+
+// Decision 74: a risk's line wraps fact by fact, as the sheet's other
+// lines do, and the question's at its parts: at any width, no line ends
+// on a " ·", a replacement's attribute never parts from what forces it,
+// and the question keeps where it applies whole.
+func TestRisksAndTheQuestionWrapAsWholeFacts(t *testing.T) {
+	t.Parallel()
+	for _, w := range []int{flow.LeastWidth, 53, 54, 55, 56, 57, 58, 60, 62, 64, 66, 73, 90, 108, flow.MostWidth} {
+		t.Run(strconv.Itoa(w), func(t *testing.T) {
+			t.Parallel()
+			text := liveText(t, seamtest.K7F2(), w) + "\n" + liveText(t, seamtest.U3K9(), w)
+			for line := range strings.SplitSeq(text, "\n") {
+				if strings.HasSuffix(strings.TrimRight(line, " "), " ·") {
+					t.Errorf("the run drew %q, a line ending on its parting", line)
+				}
+			}
+			for _, whole := range []string{"engine_version 15.4 → 16.1 forces replacement", "across 23 units?", "across 2 units?"} {
+				if !strings.Contains(text, whole) {
+					t.Errorf("the run drew\n%s\nwant %q whole", text, whole)
+				}
+			}
+		})
 	}
 }

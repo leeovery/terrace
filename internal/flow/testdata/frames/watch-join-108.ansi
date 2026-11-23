@@ -256,8 +256,8 @@
 [0m               [0;2mapi/secrets, web/certs, web/waf, auth/dns, data/database, api/bucket, data/catalog,
 [0m               [0;2mdata/backups, auth/alarms, ops/dashboards
 
-[0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds
-[0m   [0;31mdata
+[0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement
+[0m   [0;31mit holds data
 [0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect (api/alb)
 [0m [0;33m▲[0m [0;33mdestroys aws_route53_record.old_api (api/dns)
 [0m [0;33m▲[0m [0;33mdrift: aws_security_group.db changed outside terrace (api/database) · this apply puts it back

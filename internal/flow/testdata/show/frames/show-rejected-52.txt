@@ -309,8 +309,8 @@ xx" {
                data/catalog, data/backups,
                auth/alarms, ops/dashboards
 
- ✖ replaces aws_db_instance.main (api/database) ·
-   engine_version 15.4 → 16.1 forces replacement ·
+ ✖ replaces aws_db_instance.main (api/database)
+   engine_version 15.4 → 16.1 forces replacement
    it holds data
  ▲ destroys aws_lb_listener_rule.legacy_redirect
    (api/alb)

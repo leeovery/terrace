@@ -82,7 +82,7 @@ func (r *Region) Draw(settled, block []ink.Row) error {
 	block = r.fitted(block, cols)
 	var drawing strings.Builder
 	writeLines(&drawing, block, r.pal, cols)
-	if len(settled) == 0 && drawing.String() == r.last && (cols == r.lastCols || len(r.drawn) == 0) {
+	if !r.syncing && len(settled) == 0 && drawing.String() == r.last && (cols == r.lastCols || len(r.drawn) == 0) {
 		return nil
 	}
 	var b strings.Builder

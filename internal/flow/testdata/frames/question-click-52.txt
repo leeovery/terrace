@@ -51,7 +51,7 @@ orget.
    (logs/archive) · the bucket stays in AWS;
    OpenTofu stops managing it
 
- Nothing is destroyed. Apply 5 changes across 3
- units?
+ Nothing is destroyed. Apply 5 changes
+ across 3 units?
  a approve   r reject
 

@@ -35,8 +35,8 @@
  ◌ network/transit  excluded · its exclude block leaves it out
 
  · moves aws_ssoadmin_permission_set.readonly to read_only (iam/sso)
- · removes aws_s3_bucket.cloudtrail_2019 from state (logs/archive) · the bucket stays in AWS; OpenTofu stops managing
-   it
+ · removes aws_s3_bucket.cloudtrail_2019 from state (logs/archive)
+   the bucket stays in AWS; OpenTofu stops managing it
 
  Nothing is destroyed. Apply 5 changes across 3 units?   a approve   r reject
 

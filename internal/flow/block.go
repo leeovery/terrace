@@ -178,7 +178,7 @@ func (v *View) foot(s *sheet) {
 	case v.detaching:
 		v.ask(s)
 	case v.cancelledAt != nil:
-		answered(s, v.detachQuestion(), "cancelled "+Clock(*v.cancelledAt, v.opt.Zone))
+		answered(s, []string{v.detachQuestion()}, "cancelled "+Clock(*v.cancelledAt, v.opt.Zone))
 	default:
 		s.keyLine(runKeys)
 	}

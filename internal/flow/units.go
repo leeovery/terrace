@@ -131,8 +131,13 @@ func (u *unitState) applied(ev seam.UnitApplied) {
 	}
 }
 
+// failedWith settles its step failed. A plan that failed part way keeps
+// the text OpenTofu wrote of it, which show prints (decision 74).
 func (u *unitState) failedWith(ev seam.UnitFailed) {
 	u.took, u.status, u.failure = ev.Duration, statusFailed, &ev
+	if ev.Phase == seam.PhasePlan {
+		u.plan = planText(u.lines)
+	}
 }
 
 // ended takes how its part in the run ended, where it never ran.

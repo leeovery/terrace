@@ -81,23 +81,29 @@ var resourceProgress = regexp.MustCompile(`^[A-Za-z0-9_](?:[^\s:"]|"[^"]*")*\.(?
 // changes to the outputs. Each section runs from the line OpenTofu opens it
 // with to the rule it ends it with, or to the unit's last line; what lies
 // outside them is the refresh lines, how to read the plan's symbols, and
-// how to save or apply it, which terrace does itself. A section opened
-// while one is open, but for the outputs within the actions, or no later
-// in OpenTofu's order than one already read, begins another attempt's
-// plan, as Terragrunt's retry does: the text starts over from it.
+// how to save or apply it, which terrace does itself. Another attempt's
+// plan, as Terragrunt's retry makes, starts the text over: a section no
+// later in OpenTofu's order than one already read, but for the outputs
+// within the actions, starts it over from itself; and a resource's line of
+// progress, which OpenTofu writes before its sections and never in them,
+// starts it over from nothing, as a record that doesn't say the unit
+// started again needs.
 func planText(lines []string) []string {
 	var out []string
 	in, last := false, -1
 	for _, l := range lines {
 		sec, opens := sectionOpenedBy(l)
 		switch {
+		case last >= 0 && resourceProgress.MatchString(l):
+			out, in, last = nil, false, -1
+			continue
 		case in && planRule.MatchString(l):
 			in = false
 			continue
 		case opens && in && sec == sectionOutputs && last == sectionActions:
 			last = sec
 		case opens:
-			if in || sec <= last {
+			if sec <= last {
 				out = nil
 			}
 			in, last = true, sec

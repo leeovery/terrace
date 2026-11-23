@@ -151,7 +151,10 @@ func (v *View) excludedRow(s *sheet, p unit.Path, why string) {
 // the round doesn't apply are raised with the round that does. A blank row
 // follows them.
 func (v *View) risks(s *sheet, sum seam.Summary) {
-	applies := sum.ApplyUnits()
+	applies := sum.Applies
+	if len(applies) == 0 && sum.Needs != seam.NeedNone {
+		applies = sum.ApplyUnits()
+	}
 	n := 0
 	for _, f := range sorted(sum.Flags) {
 		if f.Kind == seam.FlagKindNextRound || f.Kind.OfChange() && !f.Unit.IsZero() && !slices.Contains(applies, f.Unit) {
@@ -185,10 +188,7 @@ func (v *View) risk(s *sheet, f said) {
 	case seam.FlagLevelNote:
 	}
 	s.line().Put(1, f.mark.Text, f.mark.Pen)
-	for _, line := range ink.HardWrap(text, s.f.end()-3) {
-		s.line().Put(3, line, pen)
-		s.next()
-	}
+	s.wrapSpans(3, 3, s.f.end(), []ink.Span{ink.S(text, pen)})
 	diagnostic(s, f.diagnostic)
 }
 

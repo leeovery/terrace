@@ -36,8 +36,8 @@ on" "raw" {
                data/alarms, ops/alarms,
                ops/dashboards
 
- Nothing is destroyed. Apply 2 changes across 2
- units?
+ Nothing is destroyed. Apply 2 changes
+ across 2 units?
  approved 12:12
 
  ✓ data/bucket  applied                          9s

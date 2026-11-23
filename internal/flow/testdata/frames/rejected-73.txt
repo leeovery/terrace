@@ -263,11 +263,11 @@ ace
                web/waf, auth/dns, data/database, api/bucket,
                data/catalog, data/backups, auth/alarms, ops/dashboards
 
- ✖ replaces aws_db_instance.main (api/database) · engine_version 15.4 →
-   16.1 forces replacement · it holds data
+ ✖ replaces aws_db_instance.main (api/database)
+   engine_version 15.4 → 16.1 forces replacement · it holds data
  ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
  ▲ destroys aws_route53_record.old_api (api/dns)
- ▲ drift: aws_security_group.db changed outside terrace (api/database) ·
+ ▲ drift: aws_security_group.db changed outside terrace (api/database)
    this apply puts it back
  · imports aws_s3_bucket.logs cleanly (data/bucket)
 

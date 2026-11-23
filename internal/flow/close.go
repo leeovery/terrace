@@ -52,7 +52,7 @@ func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, i
 		if v.run.Verb == config.VerbDestroy {
 			verb = "destroyed"
 		}
-		return markApplied, v.doneFacts(verb, at, changesWords(n), took), ink.Plain
+		return markApplied, v.doneFacts(verb, at, v.appliedChanges(n), took), ink.Plain
 	case seam.StateFailed:
 		var names []string
 		for _, u := range v.units {
@@ -99,18 +99,30 @@ func (v *View) plannedWords() string {
 		n += len(u.changes)
 		outputs = outputs || u.outputs
 	}
-	if n == 0 && outputs {
-		return "output changes"
-	}
-	return changesWords(n)
+	return changesWords(n, outputs)
 }
 
-// changesWords are n changes as a close counts them, none as no changes.
-func changesWords(n int) string {
-	if n == 0 {
-		return "no changes"
+// appliedChanges are how much a done apply applied: its n changes, the
+// outputs' changes of the units it applied where it has no other, or no
+// changes.
+func (v *View) appliedChanges(n int) string {
+	outputs := false
+	for _, u := range v.units {
+		outputs = outputs || u.status == statusApplied && u.outputs
 	}
-	return Plural(n, "change", "changes")
+	return changesWords(n, outputs)
+}
+
+// changesWords are n changes as a close counts them: none as output
+// changes where outputs change, else as no changes.
+func changesWords(n int, outputs bool) string {
+	switch {
+	case n > 0:
+		return Plural(n, "change", "changes")
+	case outputs:
+		return "output changes"
+	}
+	return "no changes"
 }
 
 // appliedWords are how many changes a run that ended early applied.

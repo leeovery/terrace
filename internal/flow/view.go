@@ -361,15 +361,15 @@ func (v *View) roundFinished(s *sheet, ev seam.RoundFinished, at time.Time) {
 	v.round = ev.Round + 1
 	v.rounds = max(v.rounds, v.round)
 	v.settleBlock(s, Tick{Now: at})
-	n := 0
+	n, outputs := 0, false
 	for _, p := range ev.Applied {
-		n += len(v.unit(p).changes)
+		n, outputs = n+len(v.unit(p).changes), outputs || v.unit(p).outputs
 	}
 	s.gap(1)
 	s.line().Put(1, markApplied.Text, markApplied.Pen)
 	s.groups(3, []group{
 		{ink.S("round "+itoa(ev.Round)+" applied", ink.Plain)},
-		{ink.S(changesWords(n), ink.Plain)},
+		{ink.S(changesWords(n, outputs), ink.Plain)},
 		{ink.S(elapsed(ev.Duration), ink.Plain)},
 	}, PartedBy(ink.S(" · ", ink.Plain)))
 	v.begin(seam.PhasePlan, v.round, next)

@@ -144,11 +144,12 @@ func factsOf(spans []ink.Span) []fact {
 
 // nextFact is text up to its first parting, what goes before the fact
 // after it, and the text after it: all of text, and nothing, where it has
-// no parting.
+// no parting. A " · " that starts right after a comma parts there, the
+// comma kept with the fact before it.
 func nextFact(text string) (part, before, rest string) {
 	dot, comma := strings.Index(text, " · "), strings.Index(text, ", ")
 	switch {
-	case dot >= 0 && (comma < 0 || dot < comma):
+	case dot >= 0 && (comma < 0 || dot <= comma+1):
 		return text[:dot], " · ", text[dot+len(" · "):]
 	case comma >= 0:
 		return text[:comma+1], " ", text[comma+len(", "):]
@@ -162,7 +163,7 @@ func nextFact(text string) (part, before, rest string) {
 func (s *sheet) lay(x, indent, first, end int, facts []fact) {
 	l := &layout{s: s, row: s.line(), at: x, end: first, indent: indent, restEnd: end}
 	for _, f := range facts {
-		if len(f.spans) > 0 {
+		if ink.SpansWidth(f.spans) > 0 {
 			l.fact(f)
 		}
 	}

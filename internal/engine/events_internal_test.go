@@ -233,6 +233,22 @@ func TestARetriedUnitStartsOver(t *testing.T) {
 	}
 }
 
+// One retry is one start over: Terragrunt's warning of it is two lines,
+// each an EventRetry, the second the attempt it makes.
+func TestOneRetryStartsOverOnce(t *testing.T) {
+	c := &clock{at: time.Date(2026, 11, 20, 14, 2, 0, 0, time.UTC)}
+	app := at(t, "acme-prod/app")
+	w := &scripted{}
+	s := newStream(w, call{phase: seam.PhasePlan, round: 1, command: "plan", units: []terragrunt.Unit{{Path: app}}, planned: toldChanges{}}, c.now)
+	s.see(t.Context(), tofuLine(app, "plan", "OpenTofu will perform the following actions:"))
+	for _, line := range []string{"Encountered retryable error: transient", "Attempt 1 of 2. Waiting 1 second(s) before retrying..."} {
+		s.see(t.Context(), terragrunt.Event{Kind: terragrunt.EventRetry, Unit: app, Level: terragrunt.LevelWarn, Command: "plan", Text: line})
+	}
+	if started := startsIn(w.written); !slices.Equal(started, []unit.Path{app, app}) {
+		t.Errorf("the units started = %v, want app, then app over again once", started)
+	}
+}
+
 // startsIn are the units written started.
 func startsIn(written []seam.Event) []unit.Path {
 	var out []unit.Path

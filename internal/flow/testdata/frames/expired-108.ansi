@@ -35,8 +35,8 @@
 [0m [0;2m◌[0m network/transit  excluded[0;2m · its exclude block leaves it out
 
 [0m [0;36m·[0m moves aws_ssoadmin_permission_set.readonly to read_only (iam/sso)
- [0;36m·[0m removes aws_s3_bucket.cloudtrail_2019 from state (logs/archive) · the bucket stays in AWS; OpenTofu
-   stops managing it
+ [0;36m·[0m removes aws_s3_bucket.cloudtrail_2019 from state (logs/archive)
+   the bucket stays in AWS; OpenTofu stops managing it
 
  [0;2m◷[0m expired 12:21 · nothing applied · 1h 01m
    [0;36mterrace apply acme-shared/shared[0m

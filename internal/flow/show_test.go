@@ -555,3 +555,79 @@ func shownText(t *testing.T, rows []ink.Row) []string {
 	}
 	return out
 }
+
+// Decision 72.3: an address in a text the run's view holds unread, here
+// a drift with no Plan line, prints as the view prints it: the line that
+// says it couldn't be read, never a block of it.
+func TestShowOfAnAddressInATextNotReadWholeSaysSo(t *testing.T) {
+	t.Parallel()
+	entries := oneUnitPlanned([]string{
+		"Note: Objects have changed outside of OpenTofu",
+		"  # aws_iam_role.deploy has changed",
+		`  ~ resource "aws_iam_role" "deploy" {`,
+		"      ~ max_session_duration = 3600 -> 7200",
+		"    }",
+		strings.Repeat("─", 77),
+	}, []seam.Change{{Kind: seam.ChangeKindChange, Address: "aws_iam_role.deploy"}})
+	p := entries[0].Event.(seam.RunStarted).Units[0].Path
+	out := linesOf(t, record(entries).ResourceRows(p, 1, "aws_iam_role.deploy", flow.MostWidth))
+	if !strings.Contains(out, "OpenTofu's plan text couldn't be read · terrace show z9z9 --log") ||
+		strings.Contains(out, "has changed") || strings.Contains(out, "no block of its own") {
+		t.Errorf("show of an address in a text not read whole prints\n%s\nwant the line saying it couldn't be read alone", out)
+	}
+}
+
+// Decision 74: a unit whose plan failed part way keeps the text OpenTofu
+// wrote before it failed: show of the unit prints it under the failed
+// row, then the tools' diagnostic. The run's own view prints the
+// diagnostic alone, and show of the run agrees with it.
+func TestShowOfAUnitThatFailedToPlanPrintsItsPartialPlan(t *testing.T) {
+	t.Parallel()
+	run := seamtest.K7F2Started()
+	p := run.Units[0].Path
+	run.Code, run.Units, run.Count = "z9z9", []seam.Unit{{Path: p, Name: "iam/roles"}}, 1
+	e := &entriesAt{at: seamtest.At(14, 0, 0)}
+	e.add(0, run)
+	e.add(time.Second, seam.UnitStarted{Unit: p, Phase: seam.PhasePlan, Round: 1})
+	for _, l := range tofuLines(t, "partial") {
+		e.add(2*time.Second, seam.UnitOutput{Unit: p, Line: l})
+	}
+	diag := []string{"Error: Resource precondition failed", `  on main.tf line 10, in resource "terraform_data" "b":`}
+	e.add(3*time.Second,
+		seam.UnitFailed{Unit: p, Phase: seam.PhasePlan, Round: 1, Duration: 2 * time.Second, Diagnostic: diag},
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: e.at, NotPlanned: []seam.UnitNotPlanned{{Unit: p}},
+			Flags: []seam.Flag{{Level: seam.FlagLevelError, Kind: seam.FlagKindError, Unit: p, Diagnostic: diag}}},
+		seam.RunFinished{End: seam.StateFailed, Round: 1, Rounds: 1, Duration: 3 * time.Second,
+			Results: []seam.Result{{Unit: p, Outcome: seam.OutcomeFailed, Round: 1, Diagnostic: diag}}})
+	unitOut := linesOf(t, record(e.entries).UnitRows(p, flow.MostWidth))
+	text := strings.Index(unitOut, "  # terraform_data.a will be created")
+	said := strings.LastIndex(unitOut, "Error: Resource precondition failed")
+	if !strings.Contains(unitOut, "iam/roles  failed") || text < 0 || said < text {
+		t.Errorf("show of a unit that failed to plan prints\n%s\nwant its failed row, its partial plan, then the diagnostic", unitOut)
+	}
+	runOut := linesOf(t, record(e.entries).Rows(flow.MostWidth))
+	if strings.Contains(runOut, "terraform_data.a will be created") {
+		t.Errorf("show of the run prints\n%s\nwant the failed unit's diagnostic alone, as its view has it", runOut)
+	}
+	if viewed := plainOf(t, e.entries); runOut != viewed {
+		t.Errorf("show of the run prints\n%s\nwant it as the run's view settled it\n%s", runOut, viewed)
+	}
+}
+
+// Show of a unit Terragrunt retried, and of an address in it, prints its
+// last attempt's text alone, as the run's view does.
+func TestShowOfARetriedUnitPrintsItsLastAttempt(t *testing.T) {
+	t.Parallel()
+	changes := []seam.Change{{Kind: seam.ChangeKindAdd, Address: "terraform_data.a"}}
+	entries := oneUnitPlannedIn([][]string{tofuLines(t, "partial"), tofuLines(t, "check")}, changes)
+	p := entries[0].Event.(seam.RunStarted).Units[0].Path
+	rec := record(entries)
+	for _, out := range []string{
+		linesOf(t, rec.UnitRows(p, flow.MostWidth)),
+		linesOf(t, rec.ResourceRows(p, 1, "terraform_data.a", flow.MostWidth)),
+	} {
+		if strings.Contains(out, "precondition") || strings.Count(out, "# terraform_data.a will be created") != 1 {
+			t.Errorf("show of a retried unit prints\n%s\nwant its last attempt's text alone", out)
+		}
+	}
+}

@@ -130,8 +130,8 @@ troyed
 [0m [0;31m✖[0m [0;31mdestroys aws_s3_bucket.raw (bucket) · it holds data
 [0m [0;31m✖[0m [0;31mdestroys aws_db_instance.main (database) · it holds data
 [0m [0;31m✖[0m [0;31mdestroys aws_kms_key.db (database) · it holds data
-[0m [0;31m✖[0m [0;31mdestroys aws_secretsmanager_secret.db_password (database) · it holds
-[0m   [0;31mdata
+[0m [0;31m✖[0m [0;31mdestroys aws_secretsmanager_secret.db_password (database)
+[0m   [0;31mit holds data
 [0m [0;33m▲[0m [0;33m24 resources destroyed
 
 [0m [0;1;33mDestroy 28 resources across 4 units?

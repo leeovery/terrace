@@ -146,12 +146,12 @@ troyed
        }
    Plan: 0 to add, 0 to change, 5 to destroy.
 
- ✖ destroys aws_s3_bucket.raw (bucket) · it holds
-   data
- ✖ destroys aws_db_instance.main (database) · it
-   holds data
- ✖ destroys aws_kms_key.db (database) · it holds
-   data
+ ✖ destroys aws_s3_bucket.raw (bucket)
+   it holds data
+ ✖ destroys aws_db_instance.main (database)
+   it holds data
+ ✖ destroys aws_kms_key.db (database)
+   it holds data
  ✖ destroys aws_secretsmanager_secret.db_password
    (database) · it holds data
  ▲ 24 resources destroyed

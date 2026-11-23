@@ -165,3 +165,35 @@ func TestAUnitsLatestLineSaysOnlyItsProgress(t *testing.T) {
 		})
 	}
 }
+
+// Decision 74: where the record doesn't say a unit started over, as an
+// older engine's doesn't, a resource's line of progress after a section
+// began starts the text over: OpenTofu writes none inside its sections,
+// so the text is the last attempt's alone, whatever sections the first
+// read.
+func TestARetryTheRecordDoesntMarkStartsTheTextOver(t *testing.T) {
+	t.Parallel()
+	drift := tofuLines(t, "drift")
+	rule := slices.IndexFunc(drift, func(l string) bool { return strings.HasPrefix(l, "─") })
+	driftThenError := append(slices.Clone(drift[:rule+1]), "Error: Provider produced inconsistent result")
+	partialNoOutputs := slices.DeleteFunc(tofuLines(t, "partial"), func(l string) bool {
+		return l == "Changes to Outputs:" || strings.HasPrefix(l, "  + o =")
+	})
+	tests := []struct {
+		name          string
+		first, second []string
+	}{
+		{"drift and its rule, then an error, then actions with no drift", driftThenError, tofuLines(t, "apply")},
+		{"a partial plan with no outputs, then outputs alone", partialNoOutputs, tofuLines(t, "outputs")},
+		{"a partial plan, then outputs alone", tofuLines(t, "partial"), tofuLines(t, "outputs")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := flow.PlanText(slices.Concat(tt.first, tt.second))
+			if want := flow.PlanText(tt.second); !slices.Equal(got, want) {
+				t.Errorf("the text of both attempts reads\n%s\nwant the last attempt's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	}
+}

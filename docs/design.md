@@ -357,7 +357,7 @@ a approve, then sign in   r reject
 
 **The detail behind it** (decision 72):
 - `terrace show <code>` prints the run as its view settled it: each round's plan in OpenTofu's words with its risks and outcome, the apply's rows, and the close, which gives each unit's result, how long it took, any failure verbatim, and anything left unapplied.
-- `terrace show <code> <unit>` prints the unit's OpenTofu text for each round that planned it.
+- `terrace show <code> <unit>` prints the unit's OpenTofu text for each round that planned it; a unit that failed as it planned prints the text OpenTofu wrote before it failed, then the diagnostic.
 - `terrace show <code> <address>` prints that resource's block from its unit's OpenTofu text.
 - `terrace show <code> --log` gives the tools' own output.
 - `show` prints and exits: there is no full-screen drill-down. `--json` gives the run, a unit's changes, or one resource in full.

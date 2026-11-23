@@ -211,3 +211,44 @@ func TestLinesWriteTheRowsThatSettleAlone(t *testing.T) {
 		t.Errorf("wrote %q, want %q", got, want)
 	}
 }
+
+// A frame that failed part of the way leaves its synchronized update open,
+// so the next frame is written whatever it draws, its end with it: one
+// that repeats the last block, settling nothing, still ends the update. A
+// write that then fails before writing anything leaves it open, for Close
+// to end.
+func TestAFrameAfterAHalfWrittenOneEndsItsUpdate(t *testing.T) {
+	t.Parallel()
+	out := &halfWriter{whole: 1, n: len(begun) + 3}
+	r := flow.NewRegion(out, ink.None, fixed(40))
+	if err := r.Draw(nil, rows(" keys")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Draw(rows(" settled"), rows(" keys")); err == nil {
+		t.Fatal("the frame's write failed, and Draw returned no error")
+	}
+	out.out.Reset()
+	if err := r.Draw(nil, rows(" keys")); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.out.String(); !strings.HasSuffix(got, synced) {
+		t.Errorf("the frame after the half-written one wrote %q, want it written through its update's end", got)
+	}
+
+	failed := &halfWriter{n: len(begun) + 3}
+	r = flow.NewRegion(failed, ink.None, fixed(40))
+	if err := r.Draw(rows(" settled"), rows(" keys")); err == nil {
+		t.Fatal("the frame's write failed, and Draw returned no error")
+	}
+	failed.n, failed.writes = 0, 0
+	if err := r.Draw(rows(" settled"), rows(" keys")); err == nil {
+		t.Fatal("the frame's write failed, and Draw returned no error")
+	}
+	failed.out.Reset()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := failed.out.String(); !strings.HasPrefix(got, synced) {
+		t.Errorf("Close after a half-written frame, then one that wrote nothing, wrote %q, want the update ended", got)
+	}
+}

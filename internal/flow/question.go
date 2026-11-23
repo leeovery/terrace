@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -49,10 +50,14 @@ func (v *View) offer() bool { return v.run.Verb == config.VerbPlan && !v.taken }
 // questionWords is the question as it's put, one plain sentence (decision
 // 70.2): what it destroys, then what it applies, and where. A destroy's
 // says what it destroys, and where.
-func (v *View) questionWords() string {
+func (v *View) questionWords() string { return strings.Join(v.questionParts(), " ") }
+
+// questionParts are the question's sentence in the parts a line keeps
+// whole where they fit: what it destroys, what it applies, and where.
+func (v *View) questionParts() []string {
 	sum := v.summary
 	if sum == nil {
-		return "Apply " + string(v.run.Code) + " to " + v.target(v.run.Target) + "?"
+		return []string{"Apply " + string(v.run.Code), "to " + v.target(v.run.Target) + "?"}
 	}
 	applying := sum.Applying()
 	n := 0
@@ -64,7 +69,7 @@ func (v *View) questionWords() string {
 		where = "to " + v.name(applying.Units[0].Unit)
 	}
 	if v.run.Verb == config.VerbDestroy {
-		return "Destroy " + Plural(n, "resource", "resources") + " " + where + "?"
+		return []string{"Destroy " + Plural(n, "resource", "resources"), where + "?"}
 	}
 	first := "Nothing is destroyed."
 	if gone := len(applying.Deletions()); gone > 0 {
@@ -74,7 +79,7 @@ func (v *View) questionWords() string {
 	if n == 0 {
 		what = "the output changes"
 	}
-	return first + " Apply " + what + " " + where + "?"
+	return []string{first, "Apply " + what, where + "?"}
 }
 
 // questionKeys are the question's keys: the offer's a and q, or the
@@ -134,7 +139,7 @@ func (v *View) questionBlock(s *sheet) {
 		s.line().Run(1, append([]ink.Span{ink.S(words, ink.YellowBold), ink.S("   ", ink.Plain)}, keys...)...)
 		s.next()
 	} else {
-		wrapped(s, 1, words, ink.YellowBold)
+		sentence(s, 1, v.questionParts(), ink.YellowBold)
 		keys = nil
 	}
 	if v.question.SignInMissing {
@@ -178,16 +183,17 @@ func (v *View) AskQuestion(width int) []ink.Row {
 // QuestionAsked reports whether the question up has settled as rows.
 func (v *View) QuestionAsked() bool { return v.questionAsRows == v.asks }
 
-// answered writes a question with its answer: the question bold, the
-// answer faint two spaces after it, or on the line under it where it
-// doesn't fit.
-func answered(s *sheet, question, answer string) {
+// answered writes a question, its parts, with its answer: the question
+// bold, the answer faint two spaces after it, or on the line under it
+// where it doesn't fit.
+func answered(s *sheet, parts []string, answer string) {
+	question := strings.Join(parts, " ")
 	if 1+ink.Width(question)+2+ink.Width(answer) <= s.f.end() {
 		s.line().Run(1, ink.S(question, ink.Bold), ink.S("  ", ink.Plain), ink.S(answer, ink.Faint))
 		s.next()
 		return
 	}
-	wrapped(s, 1, question, ink.Bold)
+	sentence(s, 1, parts, ink.Bold)
 	s.line().Put(1, answer, ink.Faint)
 	s.next()
 }
@@ -227,7 +233,7 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 		s.next()
 	case ev.Answer == seam.AnswerApproved:
 		v.space(s)
-		answered(s, v.questionWordsOf(q), answer)
+		answered(s, v.questionPartsOf(q), answer)
 	}
 	if ev.Answer != seam.AnswerApproved {
 		return
@@ -242,12 +248,22 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	v.approvedHere(s, q.Round)
 }
 
-// questionWordsOf is question q as it was put.
-func (v *View) questionWordsOf(q *seam.ApprovalWaiting) string {
+// questionPartsOf is question q as it was put, in its parts.
+func (v *View) questionPartsOf(q *seam.ApprovalWaiting) []string {
 	was := v.question
 	v.question = q
 	defer func() { v.question = was }()
-	return v.questionWords()
+	return v.questionParts()
+}
+
+// sentence lays a sentence's parts out from column x in pen, parted by a
+// space, each kept whole on a line where it fits one.
+func sentence(s *sheet, x int, parts []string, pen ink.Pen) {
+	facts := make([]fact, len(parts))
+	for i, p := range parts {
+		facts[i] = fact{before: ink.S(" ", pen), spans: []ink.Span{ink.S(p, pen)}}
+	}
+	s.lay(x, x, s.f.end(), s.f.end(), facts)
 }
 
 // signedIn settles the delete sign-in done: the block's place takes one

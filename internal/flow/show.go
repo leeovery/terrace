@@ -63,8 +63,9 @@ func (r Record) now() time.Time {
 // UnitRows are unit p's plans laid out at a terminal width columns wide,
 // under the run's title: for each round that planned it, its row, with
 // OpenTofu's text of its plan under it where the plan changes anything,
-// the round named where the run has more than one. A unit no round
-// planned has its row as the run left it.
+// the round named where the run has more than one. A plan that failed
+// part way has the text OpenTofu wrote before it failed, then the tools'
+// diagnostic. A unit no round planned has its row as the run left it.
 func (r Record) UnitRows(p unit.Path, width int) []ink.Row {
 	v, plans := r.plansOf(p)
 	s := v.titleSheet(width)
@@ -74,7 +75,10 @@ func (r Record) UnitRows(p unit.Path, width int) []ink.Row {
 	for i := range plans {
 		u := &plans[i]
 		v.planRow(s, u)
-		if u.changesAny() {
+		switch {
+		case u.status == statusFailed:
+			v.failedPlan(s, u)
+		case u.changesAny():
 			v.planLines(s, u)
 		}
 	}
@@ -104,10 +108,10 @@ func (r Record) ResourceRows(p unit.Path, round int, address string, width int) 
 	v.planRow(s, u)
 	blocks := resourceBlocks(u.plan, address)
 	switch {
-	case len(blocks) > 0:
+	case len(blocks) > 0 && u.planRead():
 		textLines(s, blocks)
 		return s.done()
-	case len(u.plan) > 0:
+	case u.planRead():
 		s.groups(3, []group{
 			{ink.S("no block of its own for "+ink.Verbatim(address), ink.Faint)},
 			{ink.S("its unit's whole plan", ink.Faint)},
@@ -118,17 +122,40 @@ func (r Record) ResourceRows(p unit.Path, round int, address string, width int) 
 }
 
 // plansOf is the run's view at its record's end, and unit p as each of
-// its plans settled it, in order.
+// its plans settled it, in order, a plan that failed among them.
 func (r Record) plansOf(p unit.Path) (*View, []unitState) {
 	v := r.view()
 	var plans []unitState
 	for _, e := range r.Entries {
 		v.Settle(e, MostWidth)
-		if ev, ok := e.Event.(seam.UnitPlanned); ok && ev.Unit == p {
+		if plannedIn(e.Event, p) {
 			plans = append(plans, *v.unit(p))
 		}
 	}
 	return v, plans
+}
+
+// plannedIn reports whether ev ends a plan of unit p: planned, or failed
+// while planning.
+func plannedIn(ev seam.Event, p unit.Path) bool {
+	switch ev := ev.(type) {
+	case seam.UnitPlanned:
+		return ev.Unit == p
+	case seam.UnitFailed:
+		return ev.Unit == p && ev.Phase == seam.PhasePlan
+	}
+	return false
+}
+
+// failedPlan lays out what a plan that failed part way left: OpenTofu's
+// text of it, where it wrote any, then the tools' diagnostic, after a
+// blank row.
+func (v *View) failedPlan(s *sheet, u *unitState) {
+	textLines(s, u.plan)
+	if u.failure != nil && len(u.failure.Diagnostic) > 0 {
+		s.gap(1)
+		diagnostic(s, trimBlank(u.failure.Diagnostic))
+	}
 }
 
 // titleSheet is a sheet at a terminal width columns wide that opens on the

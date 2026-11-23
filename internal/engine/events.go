@@ -97,7 +97,9 @@ func (s *stream) see(ctx context.Context, e terragrunt.Event) {
 	case terragrunt.EventMockOutputs:
 		s.mocked[e.Unit] = true
 	case terragrunt.EventRetry:
-		s.restart(ctx, e.Unit)
+		if e.StartsRetry() {
+			s.restart(ctx, e.Unit)
+		}
 	case terragrunt.EventLog, terragrunt.EventText:
 	}
 	if e.Kind == terragrunt.EventOutput {

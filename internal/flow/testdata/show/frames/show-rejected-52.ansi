@@ -309,8 +309,8 @@ xx" {
 [0m               [0;2mdata/catalog, data/backups,
 [0m               [0;2mauth/alarms, ops/dashboards
 
-[0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) ·
-[0m   [0;31mengine_version 15.4 → 16.1 forces replacement ·
+[0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database)
+[0m   [0;31mengine_version 15.4 → 16.1 forces replacement
 [0m   [0;31mit holds data
 [0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect
 [0m   [0;33m(api/alb)
