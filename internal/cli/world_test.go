@@ -196,6 +196,7 @@ func (w *world) deps() cli.Deps {
 		Now:        func() time.Time { return w.clock.Now().In(zone) },
 		Terminals:  w.terminals,
 		Profiles:   w.cloud,
+		SignIns:    w.cloud,
 		Terminated: w.terminated,
 		Screen:     w.screen,
 		Getenv:     w.getenv,

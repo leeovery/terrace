@@ -52,9 +52,7 @@ func TestAFailedRoundSaysWhatAppliedFailedAndWasntReached(t *testing.T) {
 		done := w.start()
 		settle(time.Second)
 		w.approve()
-		if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
-			t.Fatal(err)
-		}
+		w.signIn()
 		close := w.finish(done)
 
 		db := resultFor(t, close, database)

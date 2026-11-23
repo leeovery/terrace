@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -59,13 +60,16 @@ const applyProfile config.ProfileName = "acme-prod"
 // world is a run's world: a real record store in a folder of its own,
 // Terragrunt's and the cloud's fakes, the run started, and its spec.
 type world struct {
-	t      *testing.T
-	store  *record.Store
-	run    *record.Run
-	tg     *terragrunttest.Fake
-	cloud  *cloudtest.Fake
-	spec   engine.Spec
-	engine engine.Engine
+	t     *testing.T
+	store *record.Store
+	// stateDir is the store's folder.
+	stateDir string
+	run      *record.Run
+	tg       *terragrunttest.Fake
+	cloud    *cloudtest.Fake
+	door     *door
+	spec     engine.Spec
+	engine   engine.Engine
 }
 
 // option shapes a world's run before it starts.
@@ -82,8 +86,126 @@ func withFlags(f seam.Flags) option {
 	return func(ev *seam.RunStarted, _ *engine.Spec) { ev.Flags = f }
 }
 
+// deleteSignIn is the tests' tier's delete sign-in, set up: its profile,
+// the permission set it takes in the units' account, and its region.
+var deleteSignIn = engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-1"}
+
 // signInSetUp is a run whose tier's delete sign-in is set up.
-func signInSetUp(_ *seam.RunStarted, spec *engine.Spec) { spec.DeleteSignIn = true }
+func signInSetUp(_ *seam.RunStarted, spec *engine.Spec) { spec.DeleteSignIn = deleteSignIn }
+
+// door is the run's handoff as the tests fake it, in the bubble: the keys
+// given are taken as a view's would be over the socket, and each folder
+// the run listened in is kept.
+type door struct {
+	mu      sync.Mutex
+	dirs    []string
+	serving int
+	sends   chan sent
+}
+
+// sent is a set of keys given, and where the run's answer to it goes.
+type sent struct {
+	keys   cloud.Keys
+	answer chan error
+}
+
+func (d *door) listen(dir string) (engine.Handoff, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.dirs = append(d.dirs, dir)
+	return &handoffFake{d: d, closed: make(chan struct{})}, nil
+}
+
+// listening reports whether the run listens for keys now.
+func (d *door) listening() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.serving > 0
+}
+
+func (d *door) serve(n int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.serving += n
+}
+
+// handoffFake is one listening of the run's.
+type handoffFake struct {
+	d      *door
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (h *handoffFake) Serve(ctx context.Context, take func(context.Context, cloud.Keys) error) error {
+	h.d.serve(1)
+	defer h.d.serve(-1)
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-h.closed:
+			return nil
+		case s := <-h.d.sends:
+			s.answer <- take(ctx, s.keys)
+		}
+	}
+}
+
+func (h *handoffFake) Close() error {
+	h.once.Do(func() { close(h.closed) })
+	return nil
+}
+
+// errNotListening is keys given where the run doesn't listen for them.
+var errNotListening = errors.New("the run isn't listening for the sign-in")
+
+// give hands k to the run, as a view in the person's terminal does once
+// its sign-in is done, a second after it was asked, so the run has read
+// its record since; and is the run's answer.
+func (w *world) give(k cloud.Keys) error {
+	w.t.Helper()
+	settle(time.Second)
+	if !w.door.listening() {
+		return errNotListening
+	}
+	s := sent{keys: k, answer: make(chan error, 1)}
+	w.door.sends <- s
+	return <-s.answer
+}
+
+// deleteKeys are keys for the delete sign-in, lasting d from now, which
+// the cloud says act as whose and as what id says, the delete sign-in's
+// own where it's zero.
+func (w *world) deleteKeys(d time.Duration, id cloud.Identity) cloud.Keys {
+	w.t.Helper()
+	k := cloud.NewKeys("ASIADELETE", "delete-secret", "delete-token", time.Now().Add(d))
+	if id == (cloud.Identity{}) {
+		id = cloud.Identity{Account: deleteSignIn.Account, PermissionSet: deleteSignIn.PermissionSet}
+	}
+	id.Credentials = cloud.KeyCredentials(k)
+	w.cloud.SetIdentity(id)
+	return k
+}
+
+// otherKeys are keys for the delete sign-in, as deleteKeys' are, but a set
+// of their own, lasting d from now.
+func (w *world) otherKeys(d time.Duration) cloud.Keys {
+	w.t.Helper()
+	k := cloud.NewKeys("ASIAOTHER", "other-secret", "other-token", time.Now().Add(d))
+	w.cloud.SetIdentity(cloud.Identity{Credentials: cloud.KeyCredentials(k), Account: deleteSignIn.Account, PermissionSet: deleteSignIn.PermissionSet})
+	return k
+}
+
+// signIn does the delete sign-in, its keys lasting an hour, failing the
+// test where the run doesn't take them.
+func (w *world) signIn() cloud.Keys {
+	w.t.Helper()
+	k := w.deleteKeys(time.Hour, cloud.Identity{})
+	if err := w.give(k); err != nil {
+		w.t.Fatalf("the run refused the delete sign-in's keys: %v", err)
+	}
+	return k
+}
 
 // newWorld starts a run of verb over units, in a tier where apply and
 // destroy need a person, with an hour's plan expiry, and the apply
@@ -97,8 +219,9 @@ func newWorld(t *testing.T, verb config.Verb, units []terragrunt.Unit, opts ...o
 // newWorldOf is newWorld, its run started with facts, at the world's root.
 func newWorldOf(t *testing.T, verb config.Verb, units []terragrunt.Unit, facts record.Facts, opts ...option) *world {
 	t.Helper()
+	stateDir := t.TempDir()
 	store, err := record.Open(record.Config{
-		Dir:               t.TempDir(),
+		Dir:               stateDir,
 		Identity:          repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()},
 		Host:              seam.Host{Name: "build-01", Boot: "8b3c6a1e-2f4d-4e5a-9c7b-1d2e3f4a5b6c"},
 		LongestPlanExpiry: config.DefaultPlanExpiry,
@@ -138,11 +261,11 @@ func newWorldOf(t *testing.T, verb config.Verb, units []terragrunt.Unit, facts r
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lease.Close() })
-	tg, cl := terragrunttest.New(), cloudtest.New()
+	tg, cl, d := terragrunttest.New(), cloudtest.New(), &door{sends: make(chan sent)}
 	cl.SetIdentity(cloud.Identity{Credentials: cloud.ProfileCredentials(applyProfile), Account: "111122223333"})
 	return &world{
-		t: t, store: store, run: run, tg: tg, cloud: cl, spec: spec,
-		engine: engine.Engine{Terragrunt: tg, Logins: cl},
+		t: t, store: store, stateDir: stateDir, run: run, tg: tg, cloud: cl, door: d, spec: spec,
+		engine: engine.Engine{Terragrunt: tg, Logins: cl, Listen: d.listen},
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/leeovery/terrace/internal/childenv"
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 )
 
@@ -68,10 +69,51 @@ func removedPrefixes() []string {
 // own, as the package's doc says. A profile names the AWS profile the run
 // uses; the empty one keeps the credentials environ holds.
 func CleanEnvironment(environ []string, profile config.ProfileName) Environment {
+	env := clean(environ, func(name string) bool { return removed(name, profile != "") })
+	if profile != "" {
+		env.Vars = append(env.Vars, "AWS_PROFILE="+string(profile))
+	}
+	return env
+}
+
+// Keyed is a run's credentials as keys, in a profile's place: the delete
+// sign-in's (spec 6.1.1), and the region a profile would have named, for
+// an environment that names none.
+type Keyed struct {
+	Keys   cloud.Keys
+	Region cloud.Region
+}
+
+// KeyedEnvironment is the environment of a run that uses keys, as the
+// delete sign-in's apply does (spec 6.1.1): cleaned from environ as a
+// profile's run is, and the keys in the profile's place, as
+// AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN, with no
+// AWS_PROFILE; and where environ names no region, the keys' as AWS_REGION.
+// Its Vars hold the keys: they go to the run's process alone.
+func KeyedEnvironment(environ []string, k Keyed) Environment {
+	env := clean(environ, func(name string) bool { return removed(name, true) })
+	id, secret, token := k.Keys.Reveal()
+	env.Vars = append(env.Vars, "AWS_ACCESS_KEY_ID="+id, "AWS_SECRET_ACCESS_KEY="+secret, "AWS_SESSION_TOKEN="+token)
+	if k.Region != "" && !namesRegion(env.Vars) {
+		env.Vars = append(env.Vars, "AWS_REGION="+string(k.Region))
+	}
+	return env
+}
+
+// namesRegion reports whether vars name an AWS region.
+func namesRegion(vars []string) bool {
+	return slices.ContainsFunc(vars, func(kv string) bool {
+		name, value, _ := strings.Cut(kv, "=")
+		return (name == "AWS_REGION" || name == "AWS_DEFAULT_REGION") && value != ""
+	})
+}
+
+// clean is environ less the variables gone says a run goes without.
+func clean(environ []string, gone func(name string) bool) Environment {
 	var env Environment
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if removed(name, profile) {
+		if gone(name) {
 			if !slices.Contains(env.Removed, name) {
 				env.Removed = append(env.Removed, name)
 			}
@@ -79,21 +121,19 @@ func CleanEnvironment(environ []string, profile config.ProfileName) Environment 
 		}
 		env.Vars = append(env.Vars, kv)
 	}
-	if profile != "" {
-		env.Vars = append(env.Vars, "AWS_PROFILE="+string(profile))
-	}
 	slices.Sort(env.Removed)
 	return env
 }
 
-// removed reports whether a run with profile goes without the variable
-// called name.
-func removed(name string, profile config.ProfileName) bool {
+// removed reports whether a run goes without the variable called name,
+// the environment's stray credentials among them where named says the
+// run names credentials of its own.
+func removed(name string, named bool) bool {
 	switch {
 	case strings.HasPrefix(name, "TG_"), strings.HasPrefix(name, "TERRAGRUNT_"):
 		return !slices.Contains(passedTerragrunt(), name)
 	case childenv.IsStrayCredentialVariable(name):
-		return profile != ""
+		return named
 	}
 	return slices.Contains(removedTools(), name) || slices.Contains(removedGit(), name) ||
 		slices.ContainsFunc(removedPrefixes(), func(prefix string) bool { return strings.HasPrefix(name, prefix) })

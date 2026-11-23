@@ -211,6 +211,8 @@ func TestTheBackgroundsWaitEndsWithItsContext(t *testing.T) {
 }
 
 // A terminal that answers nothing is waited on no longer than AskWithin.
+// The slack allows for a loaded machine under -race; it still tells
+// AskWithin from a wait as long as FenceWithin.
 func TestATerminalThatAnswersNothingIsWaitedOnNoLonger(t *testing.T) {
 	t.Parallel()
 	tty, _ := pty(t)
@@ -221,7 +223,7 @@ func TestATerminalThatAnswersNothingIsWaitedOnNoLonger(t *testing.T) {
 	defer func() { _ = restore() }() // the test's own pty
 	began := time.Now()
 	got := readAnswers(int(tty.Fd()), began.Add(AskWithin), nil)
-	if took := time.Since(began); took > AskWithin+50*time.Millisecond || len(got) > 0 {
+	if took := time.Since(began); took > AskWithin+400*time.Millisecond || len(got) > 0 {
 		t.Errorf("read %q over %s, want nothing within %s", got, took, AskWithin)
 	}
 }

@@ -28,6 +28,10 @@ type RunInput struct {
 	// Profile is the AWS profile the run uses; the empty one keeps the
 	// credentials the environment holds.
 	Profile config.ProfileName
+	// Keyed, where it's set, is the run's credentials in Profile's place:
+	// the delete sign-in's keys, which an apply its approval needed the
+	// sign-in for uses (spec 6.1.1).
+	Keyed *Keyed
 	// SourceMap maps module sources to local checkouts, for --local.
 	SourceMap map[string]string
 	// Parallelism caps how many units run at once; 0 leaves Terragrunt's
@@ -59,6 +63,15 @@ type RunInput struct {
 	// OnInterrupt is: what records that it's sent, so that nothing sends it
 	// a second (spec 4.8.9).
 	OnInterrupt func()
+}
+
+// environment is the run's environment, cleaned from environ, with its
+// keys where it has them, else its profile.
+func (in RunInput) environment(environ []string) Environment {
+	if in.Keyed != nil {
+		return KeyedEnvironment(environ, *in.Keyed)
+	}
+	return CleanEnvironment(environ, in.Profile)
 }
 
 // PlanInput is a plan of units, each saving its plan to a file.
@@ -449,7 +462,7 @@ func (c Client) stream(ctx context.Context, in RunInput, extra runArgs) (Outcome
 	if err != nil {
 		return Outcome{}, err
 	}
-	env := CleanEnvironment(c.Environ, in.Profile)
+	env := in.environment(c.Environ)
 	l := newLogCollector(logReader{Root: in.Root, Units: paths(in.Units)}, extra.command(), in.Events)
 	if extra.Secret {
 		l.stdout = map[unit.Path]*printing{}

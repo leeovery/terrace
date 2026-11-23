@@ -298,24 +298,26 @@ func TestRejectEndsARunThatAsks(t *testing.T) {
 	}
 }
 
-// 4.4.8, 4.8.3: once the click has taken a run on to its sign-in, the first
-// answer has won: a reject is refused, the run signs in still, and a person
-// who wants it stopped cancels it.
-func TestRejectDuringTheSignInIsRefused(t *testing.T) {
+// 4.4.10: once the click has taken a run on to its sign-in, a reject still
+// lands, and ends the run rejected, its plan files deleted; nothing then
+// signs it in.
+func TestARejectAtTheSignInEndsTheRunRejected(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClickAndSignin, api)
 	approve(t, run, q1)
 
-	_, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+	st, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
 
-	refusal := notWaiting(t, err)
-	if refusal.Run.State != seam.StateSigningIn || refusal.Answered == nil ||
-		refusal.Answered.Answered.Answer != seam.AnswerApproved {
-		t.Errorf("Reject() while signing in refused a run %s, answered %+v, want signing_in, approved",
-			refusal.Run.State, refusal.Answered)
+	if err != nil || st.State != seam.StateRejected {
+		t.Fatalf("Reject() while signing in = %s, %v, want rejected", st.State, err)
 	}
-	st, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal)
-	if err != nil || st.State != seam.StateCancelled {
-		t.Errorf("Cancel() after = %s, %v, want cancelled", st.State, err)
+	if a := st.AnswerTo(q1); a == nil || a.Answered.Answer != seam.AnswerRejected {
+		t.Errorf("the answer to q1 = %+v, want the reject", a)
+	}
+	if plansLeft(t, run) {
+		t.Error("a run rejected at its sign-in kept its plan files, want them deleted")
+	}
+	if _, err := run.SignIn(t.Context(), "acme-prod-delete"); notWaiting(t, err).Run.State != seam.StateRejected {
+		t.Errorf("SignIn() after the reject = %v, want refused, the run rejected", err)
 	}
 }
 
@@ -693,7 +695,8 @@ func TestAnswersLandOnARunWhoseLeaseCantBeProbed(t *testing.T) {
 }
 
 // 4.4.8: two answers can't both land; the first wins, and the other is told
-// what happened.
+// what happened. A click that takes the run on to its sign-in is followed
+// by one reject at most, which ends it (4.4.10).
 func TestAnswersRacingLetTheFirstWin(t *testing.T) {
 	for _, need := range []seam.Need{seam.NeedClick, seam.NeedClickAndSignin} {
 		t.Run(string(need), func(t *testing.T) {
@@ -720,7 +723,7 @@ func TestAnswersRacingLetTheFirstWin(t *testing.T) {
 				close(ready)
 				wg.Wait()
 
-				final := stateOf(t, run)
+				recorded := answersOf(t, run)
 				var landed int
 				for i, err := range errs {
 					if err == nil {
@@ -728,12 +731,16 @@ func TestAnswersRacingLetTheFirstWin(t *testing.T) {
 						continue
 					}
 					refusal, ok := errors.AsType[*record.NotWaitingError](err)
-					if !ok || refusal.Answered == nil || *refusal.Answered != *final.Answer {
-						t.Errorf("race %d: answer %d's error = %v, want told of the answer that landed, %+v", race, i, err, final.Answer)
+					if !ok || refusal.Answered == nil || !slices.Contains(recorded, refusal.Answered.Answered) {
+						t.Errorf("race %d: answer %d's error = %v, want told of an answer that landed, of %+v", race, i, err, recorded)
 					}
 				}
-				if landed != 1 || count(t, run, seam.TypeAnswered) != 1 {
-					t.Errorf("race %d: %d answers landed, %d recorded, want exactly one", race, landed, count(t, run, seam.TypeAnswered))
+				want := 1
+				if need == seam.NeedClickAndSignin && len(recorded) > 0 && recorded[0].Answer == seam.AnswerApproved {
+					want = 2
+				}
+				if landed != want || len(recorded) != want || want == 2 && recorded[1].Answer != seam.AnswerRejected {
+					t.Errorf("race %d: %d answers landed, recorded %+v; want the first alone, or the click and one reject at its sign-in", race, landed, recorded)
 				}
 			}
 		})
@@ -788,4 +795,20 @@ func TestAnAnswerToARunWhoseProcessHasGoneFindsItFailed(t *testing.T) {
 	if got := notWaiting(t, err).Run.State; got != seam.StateFailed {
 		t.Errorf("Approve() refused a run that's %s, want failed, its process gone", got)
 	}
+}
+
+// answersOf are the answers run's record holds, in order.
+func answersOf(t *testing.T, run *record.Run) []seam.Answered {
+	t.Helper()
+	entries, err := run.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []seam.Answered
+	for _, e := range entries {
+		if a, ok := e.Event.(seam.Answered); ok {
+			out = append(out, a)
+		}
+	}
+	return out
 }

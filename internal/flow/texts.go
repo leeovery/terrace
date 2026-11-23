@@ -19,13 +19,24 @@ import (
 // plan's offer, not yet taken; and whether nothing can approve it, as its
 // delete sign-in wasn't set up when the run started (5.1.6).
 type Brief struct {
-	Run           seam.RunStarted
-	Summary       seam.Summary
+	Run     seam.RunStarted
+	Summary seam.Summary
+	// Needs is what the run's question asks for, as the record has it.
+	// Empty, it's the plan's.
+	Needs         seam.Need
 	Target        string
 	Zone          *time.Location
 	Standing      bool
 	Offer         bool
 	SignInMissing bool
+}
+
+// needs is what the run's question asks for.
+func (b Brief) needs() seam.Need {
+	if b.Needs != "" {
+		return b.Needs
+	}
+	return b.Summary.Needs
 }
 
 // name is a unit of the brief's run as views show it.
@@ -56,8 +67,8 @@ func Compact(b Brief) string {
 	if !sum.ExpiresAt.IsZero() {
 		when = append(when, "expires "+Clock(sum.ExpiresAt, b.zone()))
 	}
-	if sum.Needs != seam.NeedNone && sum.Needs != "" {
-		when = append(when, "needs "+NeedWords(sum.Needs))
+	if needs := b.needs(); needs != seam.NeedNone && needs != "" {
+		when = append(when, "needs "+NeedWords(needs))
 	}
 	lines = append(lines, strings.Join(when, " · "))
 	if flags := sorted(sum.Flags); len(flags) > 0 {
@@ -205,7 +216,7 @@ func (b Brief) leadsTo() string {
 	if b.SignInMissing {
 		return "nothing can approve it: its delete sign-in wasn't set up when it started"
 	}
-	if b.Summary.Needs == seam.NeedClickAndSignin {
+	if b.needs() == seam.NeedClickAndSignin {
 		return "then the delete sign-in"
 	}
 	if b.Run.Verb == config.VerbDestroy {

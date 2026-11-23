@@ -210,9 +210,8 @@ type NoteAttached struct {
 // destroy, or the offer of a plan (4.7).
 type ApprovalWaiting struct {
 	Round int `json:"round"`
-	// Needs is what this question asks for, which is less than its plan's
-	// Summary needs where a sign-in from an earlier round still holds: the
-	// click alone (4.5.8).
+	// Needs is what this question asks for: what its plan's Summary needs,
+	// the delete sign-in each time a round deletes (4.5.8).
 	Needs     Need      `json:"needs"`
 	ExpiresAt time.Time `json:"expires_at"`
 	// SignInMissing is whether the question asks for the delete sign-in and
@@ -220,6 +219,10 @@ type ApprovalWaiting struct {
 	// its profile. Nothing can approve such a question; it waits until it's
 	// rejected, cancelled or expired (5.1.6).
 	SignInMissing bool `json:"signin_missing,omitzero"`
+	// SignIn is the delete sign-in's profile, which a view in the person's
+	// terminal signs in to, where the question asks for the sign-in and it's
+	// set up.
+	SignIn config.ProfileName `json:"signin,omitzero"`
 }
 
 // ApplyStarted is a round's apply begun. The run's process records it as

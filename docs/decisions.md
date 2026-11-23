@@ -1416,3 +1416,42 @@ They also found that a run needing the delete sign-in, where none was set up, co
 - Patching each width case as reviews found it.
 - Keeping M1's plain lines beside the drawn ones.
 - Naming the delete permission set in `terrace.hcl`, so the set-up help could give it. That's new config, and it could come later.
+
+
+---
+
+## 69. The delete sign-in: the view signs in, the run checks the keys with AWS
+
+**Date:** 2026-11-23 · **Status:** items 5 and 6 and the words are Lee's (2026-11-22 and 2026-11-23). The rest are Claude's calls, under Lee's handover of the build.
+
+**Context.** Slice 4b builds the delete sign-in from start to finish (spec 5.5). Until it landed, a round that needed the click and the sign-in was approved by the click alone wherever a sign-in was set up.
+
+**Decision.**
+1. **The view signs in.** A view of the run in the person's terminal starts an IAM Identity Center device sign-in for the delete profile. That view is the run's own, `watch`, or `approve` run by the person. The link and code stay in that view alone, never in the record or anything the agent reads.
+2. **The token is signed out at once.** As soon as the view has the role keys, it signs the token out. This brings 5.5.9's sign-out forward from the run's close. The run holds only the role keys.
+3. **The handoff.** The keys pass to the run's process over a unix socket, in a 0700 folder under the run, never on disk.
+   - The run checks the peer's uid, takes one set per round, and bounds every read and check.
+   - It checks the keys with STS: the account and the permission set must be exactly the delete profile's.
+   - Only then does it record `SignedIn`. So a socket any of the user's processes can reach unlocks only with keys that can already delete.
+4. **The apply.** The round applies with the keys in the tools' environment, with no `AWS_PROFILE`. The region is the apply profile's, as a normal apply's would be, else the delete profile's.
+5. **Every round that deletes asks for the click and a new sign-in** (Lee, 2026-11-23; 4.5.8). A round's keys are dropped once its apply ends.
+6. **`r` at the sign-in rejects the run,** after the click (Lee, 2026-11-22; 4.4.10 amended).
+7. **AWS can't say who signed in.** The device flow gives no ID token, and the SSO API names no user. So a sign-in by the wrong user says it can't take the permission set, without naming the user (5.5.7 amended). Only AWS's `ForbiddenException` and `AccessDeniedException` mean the wrong user.
+8. **The words no frame drew** are Lee's: the wrong user, denied, failed, why it's needed, and detached at the sign-in.
+
+**Why.**
+- The person's own process shows the link and code, so the agent can't plant one.
+- AWS checks the keys, so terrace keeps no secret of its own.
+- The token lives seconds.
+- Fresh keys for each deleting round keep the prompt honest and never start an apply on keys about to lapse.
+
+**Accepted** (known limits, 5.5.10 and 5.5.13):
+- the keys are readable in the apply's environment while it runs;
+- a run folder the agent writes, its record or its socket, can send a genuine sign-in's keys to a listener of the agent's own.
+
+**Considered.**
+- **The run's process doing the device sign-in.** Its link would reach the person through the record, which the agent can write.
+- **Handing the run the SSO token.** That gives wider power for longer.
+- **A credentials file,** or a `credential_process`. Both are on disk.
+- **A local container-credentials endpoint.** It's more machinery for the same reach.
+- **Reusing round 1's keys** while they last, with a margin. Lee chose a new sign-in each time.

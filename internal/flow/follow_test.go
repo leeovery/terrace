@@ -63,6 +63,14 @@ func (r *recorder) shows(text string) bool {
 	return strings.Contains(strings.Join(r.block, "\n"), text)
 }
 
+// reads reports whether the block holds text, its lines wrapped as they
+// may be.
+func (r *recorder) reads(text string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Contains(strings.Join(strings.Fields(strings.Join(r.block, " ")), " "), text)
+}
+
 // drawnBlocks is how many times a block has been drawn.
 func (r *recorder) drawnBlocks() int {
 	r.mu.Lock()

@@ -29,7 +29,9 @@ func (l *life) applyProfile() config.ProfileName {
 // are, nothing applies: the round's units are held back, those the guard
 // refuses with the mismatch its close names, and the error is the cloud's,
 // the first *cloud.AccountMismatchError where the account is another. The
-// run's process stopping as the cloud is asked cuts the run short.
+// run's process stopping as the cloud is asked cuts the run short. A round
+// that applies with the delete sign-in's keys has them checked as a
+// profile is.
 func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 	var checked []unit.Path
 	for _, u := range r.applies {
@@ -40,8 +42,11 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 	if len(checked) == 0 {
 		return nil
 	}
-	profile := l.applyProfile()
-	id, err := l.e.Logins.Identity(ctx, cloud.CredentialsFor(profile))
+	profile, creds := l.applyProfile(), cloud.CredentialsFor(l.applyProfile())
+	if r.keys != nil {
+		profile, creds = l.spec.DeleteSignIn.Profile, cloud.KeyCredentials(*r.keys)
+	}
+	id, err := l.e.Logins.Identity(ctx, creds)
 	if ctx.Err() != nil {
 		return l.stop(ctx)
 	}
@@ -62,14 +67,23 @@ func (l *life) ensureAccounts(ctx context.Context, r *round) error {
 	return first
 }
 
-// recordPhase records the credentials the run applies with, profile, on its
-// record, where its start didn't know them, as for a plan's offer taken
-// (6.1.3): the profile, the names of the variables the apply's clean
-// environment removes, cleaned as the Terragrunt client cleans it (6.2.1),
-// and, where it applies with the environment's own credentials, what the
-// start's login check found of them, as a phase of the start's with them
-// records it.
-func (l *life) recordPhase(profile config.ProfileName) error {
+// recordPhase records the credentials the run applies with, as in, the
+// apply's run, has them, on its record, where its start didn't know them,
+// as for a plan's offer taken (6.1.3): the profile, the names of the
+// variables the apply's clean environment removes, cleaned as the
+// Terragrunt client cleans it (6.2.1), and, where it applies with the
+// environment's own credentials, what the start's login check found of
+// them, as a phase of the start's with them records it. An apply with the
+// delete sign-in's keys is that phase's, under its profile's name, and
+// never records the keys.
+func (l *life) recordPhase(in terragrunt.RunInput) error {
+	if in.Keyed != nil {
+		return l.run.AddPhase(record.PhaseFacts{
+			Phase: config.PhaseDeleteSignin, Profile: l.spec.DeleteSignIn.Profile,
+			Unset: terragrunt.KeyedEnvironment(l.e.Environ, *in.Keyed).Removed,
+		})
+	}
+	profile := in.Profile
 	p := record.PhaseFacts{Phase: config.PhaseApply, Profile: profile, Unset: terragrunt.CleanEnvironment(l.e.Environ, profile).Removed}
 	if profile == "" {
 		facts, err := l.run.Facts()

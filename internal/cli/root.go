@@ -50,6 +50,9 @@ type Deps struct {
 	// Profiles reads the AWS config, for the login command a held click
 	// gives; nil gives none.
 	Profiles Profiles
+	// SignIns starts the delete sign-in's device sign-ins, for a run's
+	// view in the person's terminal; nil starts none.
+	SignIns SignIns
 	// Terminated is ctx, ended too as the process is sent SIGTERM or
 	// SIGHUP, which the lists take as an interrupt; nil ends it no more.
 	// A start and a run's process don't: a run outlives what started it.

@@ -100,11 +100,11 @@ func TestDemoIdentityIsTheProfilesAccount(t *testing.T) {
 		want  cloud.Identity
 	}{
 		{"a profile, signed in until the demo's fixed time", cloud.ProfileCredentials("acme-prod"), "",
-			cloud.Identity{Account: prodID, ARN: prodReadOnly, SignedInUntil: fixedUntil}},
+			cloud.Identity{Account: prodID, ARN: prodReadOnly, PermissionSet: "ReadOnly", SignedInUntil: fixedUntil}},
 		{"a profile, signed in until the file's time", cloud.ProfileCredentials("acme-prod"), `{"signed_in_until": "2026-11-17T18:00:00Z"}`,
-			cloud.Identity{Account: prodID, ARN: prodReadOnly, SignedInUntil: time.Date(2026, time.November, 17, 18, 0, 0, 0, time.UTC)}},
+			cloud.Identity{Account: prodID, ARN: prodReadOnly, PermissionSet: "ReadOnly", SignedInUntil: time.Date(2026, time.November, 17, 18, 0, 0, 0, time.UTC)}},
 		{"the environment's own credentials, the default profile", cloud.EnvironmentCredentials(), "",
-			cloud.Identity{Account: sharedID, ARN: sharedDefault, SignedInUntil: fixedUntil}},
+			cloud.Identity{Account: sharedID, ARN: sharedDefault, PermissionSet: "ReadOnly", SignedInUntil: fixedUntil}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -487,7 +487,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 | `Progress` | done of total and its verb; running, queued, no changes and waiting for the next round; the estimate |
 | `Summary` | the round, n of m; when it was planned and when it expires; the approval it needs (none, click, or click and sign-in); the flags (level, kind, address, unit, the facts of the detail); the totals by kind; what's destroyed or replaced (kind, address, unit, why); the units with changes; the unchanged and excluded units |
 | `NoteAttached` | the agent's text and the time |
-| `ApprovalWaiting` | the round, the need, the expiry |
+| `ApprovalWaiting` | the round, the need, the expiry; where it asks for the delete sign-in, the sign-in's profile (`signin`), or that none is set up (`signin_missing`) |
 | `Answered` | approved, rejected or expired; when; by whom; from where (a terminal, `approve`, Claude Code's prompt) |
 | `SignInStarted` | the sign-in's user, what the plan deletes or replaces, and when the code expires. The link and code never enter the record: the sign-in view in the person's terminal gets them from the device sign-in it starts itself (decisions 36, 47) |
 | `SignedIn` | the time |

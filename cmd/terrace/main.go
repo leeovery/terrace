@@ -81,6 +81,7 @@ func run(ctx context.Context, p process) int {
 		Now:        time.Now,
 		Terminals:  p.terminals,
 		Profiles:   a,
+		SignIns:    a,
 		Terminated: terminated,
 		Screen:     screenOf(p),
 		Getenv:     p.app.Getenv,

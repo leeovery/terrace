@@ -354,9 +354,7 @@ func TestADeleteWaitsForTheSignInAfterItsClick(t *testing.T) {
 			t.Fatalf("the run once clicked is %s after %d applies, want signing in, nothing applied", st.State, len(w.tg.Applied()))
 		}
 
-		if _, err := w.run.SignIn(t.Context(), "acme-prod-delete"); err != nil {
-			t.Fatal(err)
-		}
+		w.signIn()
 		close := w.finish(done)
 
 		if close.End != seam.StateDone || len(w.tg.Applied()) != 1 {

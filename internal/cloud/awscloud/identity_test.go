@@ -42,8 +42,8 @@ func TestIdentityIsWhoseCredentialsAProfileHolds(t *testing.T) {
 		profile config.ProfileName
 		want    cloud.Identity
 	}{
-		{"an Identity Center profile, until its sign-in ends", "acme-prod", cloud.Identity{Account: prodID, ARN: prodRO, SignedInUntil: validUntil}},
-		{"a legacy Identity Center profile", "acme-staging", cloud.Identity{Account: stagingID, SignedInUntil: validUntil,
+		{"an Identity Center profile, until its sign-in ends", "acme-prod", cloud.Identity{Account: prodID, ARN: prodRO, PermissionSet: "ReadOnly", SignedInUntil: validUntil}},
+		{"a legacy Identity Center profile", "acme-staging", cloud.Identity{Account: stagingID, PermissionSet: "ReadOnly", SignedInUntil: validUntil,
 			ARN: "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee"}},
 		{"static keys, with no end known", "acme-keys", cloud.Identity{Account: stagingID, ARN: "arn:aws:iam::444455556666:user/ci/deployer"}},
 		{"static keys that win over the profile's Identity Center settings", "acme-keys-sso", cloud.Identity{Account: prodID, ARN: builderARN}},

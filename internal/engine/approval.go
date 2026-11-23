@@ -16,21 +16,31 @@ import (
 // is how the run closes instead, or "": a round that needs nothing begins
 // at once, but a plan's offer, which always asks (4.7.2). Otherwise it asks
 // at the round's level and waits on the record for the answer (4.4), for
-// the delete sign-in where the round needs it, then for the apply profile's
-// login to work (4.4.7).
+// the delete sign-in where the round needs it, then where the round
+// applies with the apply profile, for its login to work (4.4.7). A round
+// whose plan needs the sign-in asks for the click and a sign-in of its
+// own, whatever an earlier round signed in, and applies with its keys
+// (4.5.8, 6.1.1).
 func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 	if r.need == seam.NeedNone && !l.offers(r) {
 		return l.startApply(ctx, r)
 	}
-	st, err := l.record(ctx, seam.ApprovalWaiting{
-		Round: r.n, Needs: r.need, ExpiresAt: r.expiresAt,
-		SignInMissing: r.need == seam.NeedClickAndSignin && !l.spec.DeleteSignIn,
-	})
+	r.keyed = r.need == seam.NeedClickAndSignin
+	q := seam.ApprovalWaiting{Round: r.n, Needs: r.need, ExpiresAt: r.expiresAt}
+	if r.keyed {
+		q.SignInMissing, q.SignIn = !l.spec.DeleteSignIn.SetUp(), l.spec.DeleteSignIn.Profile
+	}
+	st, err := l.record(ctx, q)
 	if err != nil {
 		return interrupted(err)
 	}
-	if end, err := l.wait(ctx, l.approved(r)); end != "" || err != nil {
+	end, err := l.wait(ctx, l.approved)
+	l.closeDoor()
+	if end != "" || err != nil {
 		return end, err
+	}
+	if r.keyed {
+		return l.startApply(ctx, r)
 	}
 	if end, err := l.holdForLogin(ctx, st.Question); end != "" || err != nil {
 		return end, err
@@ -43,17 +53,16 @@ func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 // started it (4.7.7, 4.7.8).
 func (l *life) offers(r *round) bool { return l.st.Verb == config.VerbPlan && r.n == 1 }
 
-// approved is whether round r's question has been approved: its click
-// landed, and where the round needs it, the delete sign-in, which is the
-// one place the sign-in is waited for. Nothing in M1 lands the sign-in
-// (5.5), and where it isn't set up, none can approve the round (5.1.6).
-// M2's sign-in hands its credentials to the account guard and the apply
-// alike (6.1.1).
-func (l *life) approved(r *round) func(context.Context, record.RunState) (bool, error) {
-	return func(_ context.Context, st record.RunState) (bool, error) {
-		signedIn := r.need != seam.NeedClickAndSignin || l.spec.DeleteSignIn
-		return st.State == st.ApplyState() && signedIn, nil
+// approved is whether the run's question has been approved: its click
+// landed, and where the question asks for it, the delete sign-in, which
+// the run listens for once the click lands, and which only the keys it
+// takes record (5.5.8). Where the sign-in isn't set up, none can approve
+// it (5.1.6).
+func (l *life) approved(ctx context.Context, st record.RunState) (bool, error) {
+	if st.State == seam.StateSigningIn {
+		return false, l.openDoor(ctx)
 	}
+	return st.State == st.ApplyState(), nil
 }
 
 // holdForLogin checks the apply profile's login just before an approved
