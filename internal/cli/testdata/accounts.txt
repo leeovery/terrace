@@ -1,0 +1,18 @@
+ terrace ─ accounts                                                                             /srv/infra · 3 accounts
+
+ ▲ acme-prod: your everyday credentials can delete here, so the agent could delete without your sign-in
+     give them read-only and an apply role that can't delete in production
+ · acme-shared: can't check whether your everyday credentials can delete
+ · acme-staging: can't check whether your everyday credentials can delete: the cloud is out of reach
+
+ ✗ acme-prod      111122223333   signed out · expired 13:00                         production · 40 units
+   to sign in:
+     aws sso login --profile acme-prod-apply
+   delete sign-in  acme-prod-delete  set up
+ ✗ acme-shared    777788889999   signed in to 444455556666, not this one            shared
+   delete sign-in  acme-shared-delete  not set up
+   to set it up, add to ~/.aws/config:
+     [profile acme-shared-delete]
+     sso_account_id = 777788889999
+     sso_role_name = <the permission set that can delete>
+ · acme-staging   444455556666   can't check the login: the cloud is out of reach   staging

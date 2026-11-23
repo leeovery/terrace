@@ -568,6 +568,24 @@ func TestCancelPrintsTheRunsClose(t *testing.T) {
 	})
 }
 
+// 3.1.15, decision 39: without --json, cancel prints the run's close
+// under its own header, as the run's view draws the close, outside a
+// terminal as plain text.
+func TestCancelPrintsTheCloseAsTheRunsViewDrawsIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		run := w.waiting(seam.NeedClick)
+		alongside(t, func() { closeOnceCancelled(t, run) })
+
+		code, stdout, _ := w.terrace("cancel", "k7f2")
+
+		if code != 0 {
+			t.Errorf("terrace cancel = %d, want 0", code)
+		}
+		golden(t, "cancel.txt", stdout)
+	})
+}
+
 // A cancel of a run that has ended is refused, naming how and when it
 // ended.
 func TestCancelOfAnEndedRunIsRefused(t *testing.T) {

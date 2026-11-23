@@ -256,7 +256,7 @@ func (v *View) start(s *sheet, ev seam.RunStarted, at time.Time) {
 	rest := v.runHeader(s)
 	s.gap(1)
 	started := []group{
-		{ink.S("started "+Clock(at, v.opt.Zone)+" by "+who(ev.By), ink.Plain)},
+		{ink.S("started "+Clock(at, v.opt.Zone)+" by "+Who(ev.By), ink.Plain)},
 		{ink.S("tier "+ink.Verbatim(string(ev.Tier)), ink.Plain)},
 	}
 	for _, flag := range flagWords(ev.Flags) {
@@ -371,7 +371,7 @@ func (v *View) unitPlanned(s *sheet, ev seam.UnitPlanned) {
 	if ev.Round != 1 {
 		return
 	}
-	counts := countSpans(seam.Count(ev.Changes))
+	counts := CountSpans(seam.Count(ev.Changes))
 	switch {
 	case ev.Wait != nil:
 		v.phase.waiting = append(v.phase.waiting, ev.Unit)
@@ -399,7 +399,7 @@ func (v *View) unitApplied(s *sheet, ev seam.UnitApplied) {
 		v.phase.noChanges = append(v.phase.noChanges, ev.Unit)
 		return
 	}
-	unitRow{mark: markApplied, name: v.name(ev.Unit), pen: ink.Bold, counts: countSpans(seam.Count(ev.Changes)),
+	unitRow{mark: markApplied, name: v.name(ev.Unit), pen: ink.Bold, counts: CountSpans(seam.Count(ev.Changes)),
 		items: changeItems(ev.Changes), time: Duration(ev.Duration)}.write(s)
 }
 
@@ -415,13 +415,13 @@ func (v *View) unitFailed(s *sheet, ev seam.UnitFailed) {
 	for _, c := range ev.NotApplied {
 		words = append(words, group{ink.S(ink.Verbatim(c.Address)+" "+notDone(c.Kind), ink.Plain)})
 	}
-	unitRow{mark: markFailed, name: v.name(ev.Unit), pen: ink.RedBold, counts: countSpans(v.plannedTotals(ev.Unit)),
+	unitRow{mark: markFailed, name: v.name(ev.Unit), pen: ink.RedBold, counts: CountSpans(v.plannedTotals(ev.Unit)),
 		groups: words, time: Duration(ev.Duration)}.write(s)
 	diagnostic(s, ev.Diagnostic)
 }
 
 func appliedOf(applied, planned int) string {
-	return strconv.Itoa(applied) + " of " + plural(planned, "change", "changes") + " applied"
+	return strconv.Itoa(applied) + " of " + Plural(planned, "change", "changes") + " applied"
 }
 
 // diagnostic writes the tools' diagnostic under a failed unit: a red
@@ -488,7 +488,7 @@ func (v *View) applyStarted(s *sheet, ev seam.ApplyStarted, at time.Time) {
 	}
 	if v.summary != nil {
 		line = append(line,
-			group{ink.S(plural(len(v.summary.Units), "unit to apply", "units to apply"), ink.Plain)},
+			group{ink.S(Plural(len(v.summary.Units), "unit to apply", "units to apply"), ink.Plain)},
 			group{ink.S(strconv.Itoa(len(v.summary.Unchanged))+" unchanged", ink.Faint)})
 	}
 	s.groups(1, append(line, rest...))
@@ -539,7 +539,7 @@ func (v *View) roundFinished(s *sheet, ev seam.RoundFinished) {
 		rounds = max(rounds, v.summary.Rounds)
 	}
 	applied := append(group{ink.S(units(len(ev.Applied))+" applied", ink.Plain), ink.S("  ", ink.Plain)},
-		countSpans(ev.Totals)...)
+		CountSpans(ev.Totals)...)
 	s.groups(3, []group{{ink.S("round "+strconv.Itoa(ev.Round)+" of "+strconv.Itoa(rounds)+" done", ink.Bold)}, applied},
 		firstEnd(s.f.end()-ink.Width(took)-2))
 	s.gap(1)

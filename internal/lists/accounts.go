@@ -24,8 +24,13 @@ type Account struct {
 	// ID is the account its guard file names, or without the guard, the
 	// one its profile reaches; empty where that's unknown.
 	ID account.ID
-	// Tiers are the tiers its units take, in the order its units come.
+	// Tiers are the tiers its units take, in the order its units come, and
+	// Gated those of them where a human approves, where the write-access
+	// check holds (5.7.2).
 	Tiers []config.TierName
+	Gated []config.TierName
+	// Units is how many of the surveyed units are its.
+	Units int
 	// Profiles are the everyday profiles its tiers plan and apply with,
 	// each once, in the order its units come.
 	Profiles []Profile
@@ -84,6 +89,10 @@ func (l Login) Told() bool {
 type DeleteSignin struct {
 	Profile config.ProfileName
 	SetUp   bool
+	// Session is, for one not set up, the sso-session its account's
+	// everyday profiles sign in with, the Identity Center it would sign in
+	// through too; empty where they name none.
+	Session string
 }
 
 // Write is the write-access check's answer for an everyday profile (5.7):
@@ -207,6 +216,8 @@ type group struct {
 	key      rowKey
 	account  account.Account
 	tiers    []config.TierName
+	gated    []config.TierName
+	units    int
 	everyday []everyday
 	deletes  []config.ProfileName
 }
@@ -255,13 +266,21 @@ func groupsOf(sv start.Survey) ([]group, error) {
 	}
 	for i, u := range units {
 		tier := sv.Config.TierFor(u.Path)
+		var its []*group
 		for _, phase := range everydayPhases(tier) {
 			a := sv.Accounts[u.Path]
 			key := rowKey{account: a.Dir}
 			if !guarded {
 				key = rowKey{profile: profiles[i][phase]}
 			}
-			rowOf(key, a).add(tier, phase, profiles[i])
+			g := rowOf(key, a)
+			g.add(tier, phase, profiles[i])
+			if !slices.Contains(its, g) {
+				its = append(its, g)
+			}
+		}
+		for _, g := range its {
+			g.units++
 		}
 	}
 	out := make([]group, len(groups))
@@ -282,6 +301,9 @@ func everydayPhases(tier config.Tier) []config.Phase {
 func (g *group) add(tier config.Tier, phase config.Phase, profiles map[config.Phase]config.ProfileName) {
 	if !slices.Contains(g.tiers, tier.Name) {
 		g.tiers = append(g.tiers, tier.Name)
+		if gates(tier) {
+			g.gated = append(g.gated, tier.Name)
+		}
 	}
 	s, ok := profiles[config.PhaseDeleteSignin]
 	if ok && slices.Contains(tier.Phases(), config.PhaseDeleteSignin) && !slices.Contains(g.deletes, s) {
@@ -320,7 +342,7 @@ type login struct {
 
 // account is g's account, asked of the cloud.
 func (a asking) account(ctx context.Context, g group) (Account, error) {
-	out := Account{Name: g.account.Name, ID: g.account.ID, Tiers: g.tiers}
+	out := Account{Name: g.account.Name, ID: g.account.ID, Tiers: g.tiers, Gated: g.gated, Units: g.units}
 	for _, e := range g.everyday {
 		l, err := a.login(ctx, e.profile)
 		if err != nil {
@@ -341,9 +363,33 @@ func (a asking) account(ctx context.Context, g group) (Account, error) {
 		if err != nil {
 			return Account{}, err
 		}
+		if !d.SetUp {
+			if d.Session, err = a.session(ctx, g.everyday); err != nil {
+				return Account{}, err
+			}
+		}
 		out.DeleteSignins = append(out.DeleteSignins, d)
 	}
 	return out, nil
+}
+
+// session is the sso-session the first of everyday that names one signs
+// in with, read from the AWS config without signing in; empty where none
+// does.
+func (a asking) session(ctx context.Context, everyday []everyday) (string, error) {
+	for _, e := range everyday {
+		if e.profile == "" {
+			continue
+		}
+		p, ok, err := a.lister.Cloud.Profile(ctx, e.profile)
+		if err != nil {
+			return "", err
+		}
+		if ok && p.IdentityCenter != nil && p.IdentityCenter.Session != "" {
+			return p.IdentityCenter.Session, nil
+		}
+	}
+	return "", nil
 }
 
 // reaches is the account id, credentials that work, reach where the guard

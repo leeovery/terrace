@@ -545,7 +545,7 @@ func TestE2EPlanWithChanges(t *testing.T) {
 	if planned.State != seam.StatePlanned || planned.Summary == nil || planned.Summary.Totals.Add == 0 {
 		t.Fatalf("the plan once waited on = %s, %+v; want planned, with additions", planned.State, planned.Summary)
 	}
-	if code, out := w.terrace("note", string(r.Code), "one VPC, as expected"); code != 0 || !strings.HasPrefix(out, "✓ note attached to "+string(r.Code)+" at ") {
+	if code, out := w.terrace("note", string(r.Code), "one VPC, as expected"); code != 0 || !strings.HasPrefix(out, " ✓ note attached to "+string(r.Code)+" at ") {
 		t.Errorf("terrace note = %d, %q", code, out)
 	}
 	code, out := w.terrace("show", string(r.Code), "--json")

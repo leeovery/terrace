@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"time"
@@ -19,26 +20,66 @@ const backgroundQuery = "\x1b]11;?\x07\x1b[c"
 // AskWithin is how long terrace waits for a terminal's answer.
 const AskWithin = 150 * time.Millisecond
 
+// pollEvery is how long a wait for an answer goes before it looks whether
+// it's been ended.
+const pollEvery = 10 * time.Millisecond
+
+// closed reports whether done is closed; a nil done never is.
+func closed(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+// Background asks the terminal out is its background colour, in, a
+// terminal whose foreground the process is in, set to take keys only while
+// it waits for the answer, as a view that prints and exits asks it: no key
+// is read after, and no bracketed paste set. It's false where the terminal
+// gave no colour, or isn't asked, being no terminal or in the background.
+// What's typed meanwhile is read with the answer, and dropped. ctx ending
+// ends the wait, the terminal put back.
+func Background(ctx context.Context, in, out *os.File) (ink.RGB, bool, error) {
+	if !IsTerminal(in) || !Foreground(in) {
+		return ink.RGB{}, false, nil
+	}
+	return background(ctx, in, out)
+}
+
+// background is Background of a terminal in whose foreground the process
+// is.
+func background(ctx context.Context, in, out *os.File) (ink.RGB, bool, error) {
+	restore, err := keysMode(in)
+	if err != nil {
+		return ink.RGB{}, false, err
+	}
+	bg, ok, _ := askBackground(int(in.Fd()), out, ctx.Done())
+	return bg, ok, restore()
+}
+
 // askBackground asks the terminal out is its background colour and reads
 // its answers from fd, set to take keys, until it answers DA1 or AskWithin
 // passes, each read waiting no longer than the time left. It's the colour,
 // false where the terminal gave none, and every byte read, keys typed
 // meanwhile among the answers, for the keys' decoder to read.
-func askBackground(fd int, out *os.File) (ink.RGB, bool, []byte) {
+func askBackground(fd int, out *os.File, done <-chan struct{}) (ink.RGB, bool, []byte) {
 	if _, err := out.WriteString(backgroundQuery); err != nil {
 		return ink.RGB{}, false, nil
 	}
-	got := readAnswers(fd, time.Now().Add(AskWithin))
+	got := readAnswers(fd, time.Now().Add(AskWithin), done)
 	bg, ok := ParseAnswer(got)
 	return bg, ok, got
 }
 
-// readAnswers reads from fd until DA1's answer is in or deadline passes.
-func readAnswers(fd int, deadline time.Time) []byte {
+// readAnswers reads from fd until DA1's answer is in, deadline passes or
+// done, where it's set, is closed, which it's looked at every pollEvery.
+func readAnswers(fd int, deadline time.Time, done <-chan struct{}) []byte {
 	var got []byte
 	buf := make([]byte, 256)
-	for !hasDA1(got) {
-		left := time.Until(deadline)
+	for !hasDA1(got) && !closed(done) {
+		left := min(time.Until(deadline), pollEvery)
 		if left <= 0 {
 			break
 		}

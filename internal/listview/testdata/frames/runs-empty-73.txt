@@ -1,0 +1,4 @@
+ terrace ─ runs                                          ~/infra · today
+
+ no runs today
+   last run k7f2 · apply acme-prod/production · ✓ done 19h ago

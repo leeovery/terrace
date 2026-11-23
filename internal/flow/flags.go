@@ -82,7 +82,7 @@ func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
 	case seam.FlagKindDestroy:
 		s.what = "destroys " + addr
 		if f.Count > 0 {
-			s.what = plural(f.Count, "resource", "resources") + " destroyed"
+			s.what = Plural(f.Count, "resource", "resources") + " destroyed"
 		}
 	case seam.FlagKindImport:
 		s.what = "imports " + addr + importThen(f.Then)

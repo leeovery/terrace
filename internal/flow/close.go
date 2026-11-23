@@ -130,7 +130,7 @@ func (v *View) byAt(when time.Time, by seam.By) string {
 	if by == "" {
 		return Clock(when, v.opt.Zone)
 	}
-	return Clock(when, v.opt.Zone) + " by " + who(by)
+	return Clock(when, v.opt.Zone) + " by " + Who(by)
 }
 
 // answeredAt is when the run's last question was answered and by whom,
@@ -189,7 +189,7 @@ func (v *View) appliedRow(full, failed []seam.Result, totals seam.Totals, f form
 	if len(full) == 0 && len(part) == 0 {
 		return closeRow{}, false
 	}
-	counted := countSpans(totals)
+	counted := CountSpans(totals)
 	two := ink.S("  ", ink.Plain)
 	if len(part) == 0 {
 		one := append(group{ink.S(units(len(full)), ink.Plain), two}, counted...)
@@ -313,10 +313,10 @@ func (v *View) notApplied(ev seam.RunFinished, f form) []closeRow {
 	var rows []closeRow
 	if v.summary != nil && len(v.summary.Units) > 0 {
 		one := append(group{ink.S(units(len(v.summary.Units)), ink.Plain), ink.S("  ", ink.Plain)},
-			countSpans(v.summary.Totals())...)
+			CountSpans(v.summary.Totals())...)
 		val := []group{one}
 		if closeValue+ink.SpansWidth(one) > f.end() {
-			val = []group{{ink.S(units(len(v.summary.Units)), ink.Plain)}, countSpans(v.summary.Totals())}
+			val = []group{{ink.S(units(len(v.summary.Units)), ink.Plain)}, CountSpans(v.summary.Totals())}
 		}
 		rows = append(rows, closeRow{"not applied", val})
 	}
@@ -434,8 +434,8 @@ func (v *View) Waits(width int) []ink.Row {
 	return v.settled(s)
 }
 
-// needWords is what a question waits for.
-func needWords(n seam.Need) string {
+// NeedWords is what a question waits for.
+func NeedWords(n seam.Need) string {
 	switch n {
 	case seam.NeedClickAndSignin:
 		return "your click and sign-in"

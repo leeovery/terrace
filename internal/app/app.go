@@ -72,20 +72,20 @@ func (a App) Launch(ctx context.Context, in start.Input) (record.RunState, error
 }
 
 // Outputs reads each output of the units under in's folder (spec 3.1.7).
-func (a App) Outputs(ctx context.Context, in start.SurveyInput) ([]terragrunt.UnitOutputs, error) {
+func (a App) Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error) {
 	l, err := a.lister()
 	if err != nil {
-		return nil, err
+		return lists.Listing[terragrunt.UnitOutputs]{}, err
 	}
 	return l.Outputs(ctx, in)
 }
 
 // Units lists the units under in's folder, with what the kept runs say of
 // them (spec 3.1.17).
-func (a App) Units(ctx context.Context, in start.SurveyInput) ([]lists.Unit, error) {
+func (a App) Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
 	l, err := a.lister()
 	if err != nil {
-		return nil, err
+		return lists.Listing[lists.Unit]{}, err
 	}
 	return l.Units(ctx, in)
 }

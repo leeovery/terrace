@@ -1,0 +1,15 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mcancel[0m k7f2   [0;2mapply acme-prod/production[0m
+
+ [0;2m■[0m [0;1mk7f2 cancelled 14:17 by you[0m               [0;2m9m 52s[0m
+   round 1 of 2
+   [0;2mapplied[0m      14 units  [0;32m+10[0m ~12 [0;31m±1[0m [0;36m←1[0m
+   [0;2mdidn't run[0m   9 units
+                [0;2mcancelled before they started[0m
+   [0;2mnot reached[0m  data/etl[0;2m · cancelled before round 2[0m
+   [0;2munchanged[0m    [0;2m16 units[0m
+
+ [0;1mnext[0m
+   what applied, and its log
+     [0;36mterrace show k7f2[0m
+   plan what's left and ask again
+     [0;36mterrace apply acme-prod/production[0m

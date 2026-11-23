@@ -36,6 +36,20 @@ type LastRun struct {
 	At     time.Time
 }
 
+// Groups are the last run as a line names it, in lines room cells wide:
+// its code, its verb and target, and how it stands, with when it ended, or
+// stands from, as when. A target too long for a line is cut from its start.
+func (l LastRun) Groups(room int, when string) [][]ink.Span {
+	m, word := RunMark(l.State)
+	verb := string(l.Verb)
+	target := ink.CutPath(ink.Verbatim(l.Target), room-ink.Width(verb)-1)
+	return [][]ink.Span{
+		{ink.S("last run", ink.Faint), ink.S(" ", ink.Plain), ink.S(string(l.Code), ink.Bold)},
+		{ink.S(verb+" "+target, ink.Plain)},
+		{ink.S(m.Text+" ", m.Pen), ink.S(word+" "+when, ink.Plain)},
+	}
+}
+
 // idleKeys are watch's keys while it waits.
 var idleKeys = []key{{"ctrl-c", "stop"}}
 
@@ -64,14 +78,7 @@ func (i Idle) Block(screen Screen, t Tick) []ink.Row {
 	row.Right(s.f.end(), ink.S(waited, ink.Faint))
 	s.next()
 	if l := i.Last; l != nil {
-		m, word := runMark(l.State)
-		verb := string(l.Verb)
-		target := ink.CutPath(ink.Verbatim(l.Target), s.f.end()-3-ink.Width(verb)-1)
-		s.groups(3, []group{
-			{ink.S("last run", ink.Faint), ink.S(" ", ink.Plain), ink.S(string(l.Code), ink.Bold)},
-			{ink.S(verb+" "+target, ink.Plain)},
-			{ink.S(m.Text+" ", m.Pen), ink.S(word+" "+Clock(l.At, i.zone()), ink.Plain)},
-		})
+		s.groups(3, l.Groups(s.f.end()-3, Clock(l.At, i.zone())))
 	}
 	s.gap(1)
 	s.keyLine(idleKeys)
@@ -89,8 +96,8 @@ func (i Idle) zone() *time.Location {
 	return i.Zone
 }
 
-// runMark is a run's mark by where it stands, and the word for it.
-func runMark(st seam.State) (ink.Span, string) {
+// RunMark is a run's mark by where it stands, and the word for it.
+func RunMark(st seam.State) (ink.Span, string) {
 	switch st {
 	case seam.StateDone:
 		return markApplied, "done"

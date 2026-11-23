@@ -1,0 +1,27 @@
+ terrace ─ runs                     ~/infra · today
+
+ ? k7f2  apply                                14:00
+   acme-prod/production
+   waits for your sign-in · agent
+   +17 ~20 ±1 -2 ←1
+ ⠋ m3q9  plan                                 14:08
+   acme-staging/staging/api
+   planning · 5 of 6 planned · agent
+ ✓ f9t1  apply                                13:07
+   acme-prod/production/api/service
+   done 13:09 · you · ~2
+ ✓ u3k9  apply                                12:06
+   acme-prod/production
+   done 12:14 · 2 units affected · agent · ~2
+ ◷ h3w8  apply                                11:20
+   acme-shared/shared
+   expired 12:21 · not approved · agent
+   +1 ~2 →1 ⊖1
+ ■ w2j5  destroy                              10:39
+   acme-staging/staging/web/cdn
+   cancelled 10:42 by you · agent · -3
+ ✗ d8x3  apply                                09:51
+   acme-staging/staging/data
+   failed 09:58 · data/etl failed · agent · +4 ~1
+
+ 7 runs today

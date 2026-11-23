@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"os"
 
 	"github.com/leeovery/terrace/internal/ink"
@@ -51,6 +52,12 @@ func (s Screen) OpenKeys(ask Ask) (KeySource, error) {
 		return nil, err
 	}
 	return k, nil
+}
+
+// Background is the terminal's background colour, asked alone, as a view
+// that prints and exits asks it; false where it gave none.
+func (s Screen) Background(ctx context.Context) (ink.RGB, bool, error) {
+	return Background(ctx, s.In, s.Out)
 }
 
 // TakeStops makes the person's Ctrl-Z the view's until released; nil where

@@ -1,0 +1,58 @@
+package listview_test
+
+import (
+	"github.com/leeovery/terrace/internal/account"
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/listview"
+	"github.com/leeovery/terrace/internal/seam/seamtest"
+)
+
+// frameAccounts are the frames' accounts at 14:11 (accounts-*): acme-prod
+// and acme-staging signed in until 21:00, and acme-shared signed out since
+// 13:02, its login command given. No tier of theirs has a human approve,
+// so none is asked whether it can delete.
+func frameAccounts() []listview.Account {
+	rows := []struct {
+		name, id, tier string
+		units          int
+		signedIn       bool
+	}{
+		{"acme-prod", "111122223333", "production", 40, true},
+		{"acme-staging", "444455556666", "staging", 18, true},
+		{"acme-shared", "777788889999", "shared", 5, false},
+	}
+	out := make([]listview.Account, len(rows))
+	for i, r := range rows {
+		login := lists.Login{SignedIn: true, Until: seamtest.At(21, 0, 0), Command: "aws sso login --profile " + r.name}
+		if !r.signedIn {
+			login = lists.Login{ExpiredAt: seamtest.At(13, 2, 0), Command: "aws sso login --profile " + r.name}
+		}
+		out[i] = listview.Account{Units: r.units,
+			Name: account.Name(r.name), ID: account.ID(r.id), Tiers: []config.TierName{config.TierName(r.tier)},
+			Profiles: []lists.Profile{{Profile: config.ProfileName(r.name), Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
+				Login: login, Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}
+	}
+	return out
+}
+
+// deletingAccounts are the frames' accounts with their delete sign-ins
+// (accounts-delete-*): acme-shared's not set up, in the acme sso-session,
+// its permission set DeleteAccess; and acme-prod's and acme-shared's tiers
+// have a human approve, acme-prod's everyday credentials can delete, and
+// acme-shared's couldn't be checked, signed out.
+func deletingAccounts() []listview.Account {
+	out := frameAccounts()
+	out[0].Profiles[0].Write = lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}}
+	out[2].Profiles[0].Write = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}
+	for _, i := range []int{0, 2} {
+		out[i].Gated = out[i].Tiers
+	}
+	for i, a := range out {
+		deleting := config.ProfileName(string(a.Name) + "-delete")
+		out[i].DeleteSignins = []lists.DeleteSignin{{Profile: deleting, SetUp: a.Profiles[0].Login.SignedIn, Session: "acme"}}
+		out[i].DeleteRole = "DeleteAccess"
+	}
+	return out
+}

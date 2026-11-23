@@ -307,10 +307,14 @@ func TestTodayListsTheRunsStartedToday(t *testing.T) {
 		codes = append(codes, startRun(t, s, started(config.VerbPlan)).Code())
 	}
 
-	got, err := runs.Today(t.Context(), s, time.Date(2026, 11, 17, 12, 0, 0, 0, zone))
+	all, err := s.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runs.Today(all, time.Date(2026, 11, 17, 12, 0, 0, 0, zone))
 
-	if err != nil || len(got) != 2 || got[0].Code != codes[2] || got[1].Code != codes[1] {
-		t.Errorf("Today() = %v, %v, want %s then %s", got, err, codes[2], codes[1])
+	if len(got) != 2 || got[0].Code != codes[2] || got[1].Code != codes[1] {
+		t.Errorf("Today() = %v, want %s then %s", got, codes[2], codes[1])
 	}
 }
 
@@ -331,9 +335,13 @@ func TestTodayListsAnUnreadableRunWhenever(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := runs.Today(t.Context(), s, epoch)
+	all, err := s.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runs.Today(all, epoch)
 
-	if err != nil || len(got) != 1 || got[0].Code != run.Code() || got[0].Unreadable == nil {
-		t.Errorf("Today() = %v, %v, want the unreadable run", got, err)
+	if len(got) != 1 || got[0].Code != run.Code() || got[0].Unreadable == nil {
+		t.Errorf("Today() = %v, want the unreadable run", got)
 	}
 }

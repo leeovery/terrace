@@ -21,7 +21,8 @@ func SpansWidth(spans []Span) int {
 }
 
 // CutSpans is spans in at most n cells, the last one that doesn't fit cut
-// to an ellipsis and the rest left off.
+// and the rest left off, the cut always marked by an ellipsis: a span that
+// would fit whole before spans left off gives up a cell for it.
 func CutSpans(spans []Span, n int) []Span {
 	if SpansWidth(spans) <= n {
 		return spans
@@ -36,7 +37,7 @@ func CutSpans(spans []Span, n int) []Span {
 			continue
 		}
 		if n-used >= 1 {
-			out = append(out, Span{Text: Cut(s.Text, n-used), Pen: s.Pen})
+			out = append(out, Span{Text: cut(s.Text, n-used), Pen: s.Pen})
 		}
 		break
 	}

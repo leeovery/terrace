@@ -57,7 +57,7 @@ func Compact(b Brief) string {
 		when = append(when, "expires "+Clock(sum.ExpiresAt, b.zone()))
 	}
 	if sum.Needs != seam.NeedNone && sum.Needs != "" {
-		when = append(when, "needs "+needWords(sum.Needs))
+		when = append(when, "needs "+NeedWords(sum.Needs))
 	}
 	lines = append(lines, strings.Join(when, " · "))
 	if flags := sorted(sum.Flags); len(flags) > 0 {
@@ -67,7 +67,7 @@ func Compact(b Brief) string {
 		}
 	}
 	lines = append(lines, "", strings.Join(totalWords(sum.Totals()), " · "))
-	change := plural(len(sum.Units), "unit", "units") + " change"
+	change := Plural(len(sum.Units), "unit", "units") + " change"
 	if n := len(sum.Unchanged); n > 0 {
 		change += ", " + strconv.Itoa(n) + " unchanged"
 	}

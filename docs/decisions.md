@@ -1376,3 +1376,43 @@ They also found that a run needing the delete sign-in, where none was set up, co
 - **Extending the lists of wrappers and git cases** each round. The rounds showed it never ends.
 - **Running each command in a sandbox and checking what it wrote.** Decision 63 keeps sandboxes out of v1.
 - **Modelling git's checkout, reset, rebase and stash in terrace.** That redoes git.
+
+
+---
+
+## 68. The lists draw as their frames, within bounds a sweep holds
+
+**Date:** 2026-11-23 · **Status:** Lee agreed the lists' new words. The rest are Claude's calls, under Lee's handover of the build.
+
+**Context.** Slice 6 draws `runs`, `accounts`, `ls`, `output`, and the lines `cancel` and `note` print. M1 built their data and `--json`, with one stand-in line per item as plain text. Two review rounds found the `ls` tree's layout breaking at width after width:
+- names lost;
+- run codes cut;
+- rows past the last column;
+- a wider terminal drawing a worse tree.
+
+**Decision.**
+1. **The tree's layout is bounded by rules:**
+   - **Items are whole.** A row's flags are whole items: the live run, the drift, each holder, the exclusion, and each run in a folder's rollup.
+   - **The form comes from the width alone:** full from 100, medium from 70, narrow below.
+   - **Rows that don't fit wrap.** A row that doesn't fit lays its items on the lines under its name, from the name's column, wrapping onto further lines.
+   - **What's never cut:** a run's code. A unit's name is cut only from its start.
+   - **Every cut is marked with `…`,** `ink.CutSpans` included.
+
+   A seeded sweep checks the rules over 160 trees at every width from 40 to 140.
+2. **Plain output** is the drawn rows at 120 columns with no pens, in place of M1's stand-in lines. `--json` is unchanged.
+3. **Rollups:** the folders directly under the one listed name any run that holds one of their units. Deeper folders name only a run that holds all of theirs. A live run takes a unit's applied column.
+4. **The print-and-exit lists ask the terminal's background and nothing more.** They read no keys and take no bracketed paste, so keys typed while `accounts` checks AWS are left for the shell.
+5. **Speed:** the tree and long output values lay out in linear time. Tests bound the work they allocate, not their wall time.
+6. **Where the data comes from:**
+   - A target comes from the survey's resolved target, as `plan` finds it.
+   - An account's unit count is in the text only.
+   - The delete sign-in's set-up help takes `sso_session` from the everyday profile. Its `sso_role_name` line is a placeholder, since nothing terrace reads names the delete permission set.
+7. **Ages:** a week to the day reads `1w ago`, as the frames draw it.
+8. **The words no frame drew:** for runs, accounts, `output`, `ls`, `cancel` and ages. Lee approved them.
+
+**Why.** Each round found new width breaks of one kind. Rules a sweep checks at every width end that, where patching each case didn't.
+
+**Considered.**
+- Patching each width case as reviews found it.
+- Keeping M1's plain lines beside the drawn ones.
+- Naming the delete permission set in `terrace.hcl`, so the set-up help could give it. That's new config, and it could come later.

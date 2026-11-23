@@ -108,7 +108,7 @@ func newKeys(in, out *os.File, ask Ask, restore func() error) *Keys {
 func (k *Keys) open() error {
 	if k.ask == AskBackground {
 		k.asked = 1
-		k.bg, k.bgOK, k.read = askBackground(int(k.in.Fd()), k.out)
+		k.bg, k.bgOK, k.read = askBackground(int(k.in.Fd()), k.out, nil)
 	}
 	if err := k.paste(pasteOn); err != nil {
 		return err
