@@ -1,29 +1,31 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mapply[0m acme-prod/production                                                      [0;2meu-west-1 · [0;1mk7f2[0m
+ [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production                                                                   [0;1mk7f2
+[0m [0;2mtier production · eu-west-1 · started 14:00
 
- started 14:00 by the agent[0;2m · [0mtier production[0;2m · [0m40 units
+[0m [0;38;2;98;163;251m◆[0m [0;1mplatform/ecr[0m        planned · [0;32m1[0m to add                                                                [0;2m5s
+[0m [0;38;2;98;163;251m◆[0m [0;1mops/sns[0m             planned · [0;32m1[0m to add                                                                [0;2m4s
+[0m [0;38;2;98;163;251m◆[0m [0;1mplatform/endpoints[0m  planned · [0;32m2[0m to add                                                                [0;2m9s
+[0m [0;38;2;98;163;251m◆[0m [0;1mplatform/cluster[0m    planned · [0;33m1[0m to change                                                            [0;2m12s
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/bucket[0m         planned · [0;33m1[0m to change, [0;36m1[0m to import                                                [0;2m7s
+[0m [0;38;2;98;163;251m◆[0m [0;1mauth/pool[0m           planned · [0;33m1[0m to change                                                             [0;2m6s
+[0m [0;38;2;98;163;251m◆[0m [0;1mops/iam[0m             planned · [0;33m2[0m to change                                                             [0;2m8s
+[0m [0;38;2;98;163;251m◆[0m [0;1mplatform/nodes[0m      planned · [0;33m2[0m to change                                                            [0;2m14s
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/database[0m        planned · [0;32m1[0m to add, [0;33m2[0m to change, [0;31m1[0m to replace                                    [0;2m18s
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/cache[0m           planned · [0;33m1[0m to change                                                             [0;2m9s
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/queue[0m           planned · [0;32m2[0m to add                                                                [0;2m6s
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/stream[0m         planned · [0;32m3[0m to add                                                               [0;2m10s
+[0m [0;38;2;98;163;251m◆[0m [0;1mweb/bucket[0m          planned · [0;33m1[0m to change                                                             [0;2m5s
+[0m [0;38;2;98;163;251m◆[0m [0;1mauth/lambda[0m         planned · [0;33m1[0m to change                                                             [0;2m7s
+[0m [0;38;2;98;163;251m⠋[0m [0;1mapi/service[0m         planning  [0;2mdata.aws_iam_policy_document.task_execution: Reading...[0m                 [0;2m7s
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/alb[0m             planned · [0;33m1[0m to change, [0;31m1[0m to destroy                                               [0;2m8s
+[0m [0;38;2;98;163;251m⠋[0m [0;1mdata/warehouse[0m      planning  [0;2maws_redshift_cluster.main: Refreshing state...[0m                          [0;2m9s
+[0m [0;2m·[0m [0;1mdata/etl[0m            [0;36mwaits for round 2 · needs data/stream applied first[0m                               [0;2m9s
+[0m [0;38;2;98;163;251m⠋[0m [0;1mweb/cdn[0m             planning  [0;2maws_cloudfront_distribution.main: Refreshing state...[0m                  [0;2m39s
+[0m [0;2m·[0m [0;1mapi/dns[0m             [0;2mqueued
+[0m [0;2m·[0m [0;1mweb/service[0m         [0;2mqueued
+[0m [0;2m·[0m [0;1mweb/dns[0m             [0;2mqueued
+[0m [0;2m·[0m [0;1mdata/alarms[0m         [0;2mqueued
+[0m [0;2m·[0m [0;1mops/alarms[0m          [0;2mqueued
+[0m [0;2m·[0m [0;1mops/dashboards[0m      [0;2mqueued
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/sec…
 
- ● [0;1mops/sns[0m            [0;32m+1[0m        [0;32m+[0m [0;2maws_sns_topic.oncall[0m                                                 [0;2m4.1s[0m
- ● [0;1mplatform/ecr[0m       [0;32m+1[0m        [0;32m+[0m [0;2maws_ecr_repository.worker[0m                                            [0;2m5.3s[0m
- ● [0;1mauth/pool[0m          ~1        ~ [0;2maws_cognito_user_pool.main[0m password_policy                           [0;2m6.1s[0m
- ● [0;1mdata/bucket[0m        ~1 [0;36m←1[0m     ~ [0;2maws_s3_bucket_policy.raw[0m policy  [0;36m←[0m [0;2maws_s3_bucket.logs[0m                [0;2m7.2s[0m
- ● [0;1mops/iam[0m            ~2        ~ [0;2maws_iam_role.deploy[0m max_session_duration  [0;2m+1 more[0m                    [0;2m8.8s[0m
- ● [0;1mplatform/cluster[0m   ~1        ~ [0;2maws_eks_cluster.main[0m enabled_cluster_log_types                      [0;2m12.4s[0m
- ● [0;1mplatform/endpoints[0m [0;32m+2[0m        [0;32m+[0m [0;2maws_vpc_endpoint.ssm[0m  [0;32m+[0m [0;2maws_vpc_endpoint.ssmmessages[0m                 [0;2m9.7s[0m
- ● [0;1mweb/bucket[0m         ~1        ~ [0;2maws_s3_bucket_lifecycle_configuration.assets[0m rule                    [0;2m5.5s[0m
- ● [0;1mapi/queue[0m          [0;32m+2[0m        [0;32m+[0m [0;2maws_sqs_queue.jobs[0m  [0;32m+[0m [0;2maws_sqs_queue.jobs_dlq[0m                         [0;2m6.3s[0m
- ● [0;1mauth/lambda[0m        ~1        ~ [0;2maws_lambda_function.pre_signup[0m runtime, source_code_hash             [0;2m7.9s[0m
- ● [0;1mapi/cache[0m          ~1        ~ [0;2maws_elasticache_replication_group.main[0m engine_version                [0;2m9.1s[0m
- ● [0;1mdata/stream[0m        [0;32m+3[0m        [0;32m+[0m [0;2maws_kinesis_stream.events[0m  [0;32m+[0m [0;2maws_iam_role.firehose[0m  [0;2m+1 more[0m         [0;2m10.6s[0m
- ● [0;1mplatform/nodes[0m     ~2        ~ [0;2maws_eks_node_group.general[0m scaling_config  [0;2m+1 more[0m                  [0;2m14.8s[0m
- ● [0;1mapi/database[0m       [0;32m+1[0m ~2 [0;31m±1[0m  [0;31m±[0m [0;2maws_db_instance.main[0m engine_version, parameter_group_name  [0;2m+3 more[0m  [0;2m18.2s[0m
- ● [0;1mapi/alb[0m            ~1 [0;31m-1[0m     [0;31m-[0m [0;2maws_lb_listener_rule.legacy_redirect[0m  [0;2m+1 more[0m                        [0;2m8.4s[0m
- [0;36m↻[0m [0;1mdata/etl[0m           [0;32m+2[0m        waits for round 2[0;2m · planned against mock outputs from data/stream[0m      [0;2m9.8s[0m
-
- [0;1m31 of 40[0m planned  [0;38;2;98;163;251m━━━━━━━━━━━━━━━━[0;2m────[0m  3 planning[0;2m · [0m6 queued[0;2m · [0m15 no changes      1m 22s[0;2m · about 25s left[0m
- [0;38;2;98;163;251m⠋[0m [0;1mweb/cdn[0m          [0;33m◇[0m [0;2m┃[0m [0;2maws_cloudfront_distribution.main: Refreshing state... [id=E2Q4M8ZK1XW7P…[0m  [0;33mquiet 38s[0m
- [0;38;2;98;163;251m⠋[0m [0;1mdata/warehouse[0m   [0;38;2;98;163;251m◆[0m [0;2m┃[0m aws_redshift_cluster.main: Refreshing state... [id=acme-prod-warehouse]        [0;2m9.1s[0m
- [0;38;2;98;163;251m⠋[0m [0;1mapi/service[0m        [0;2m┃[0m [0;2mdata.aws_iam_policy_document.task_execution: Reading...[0m                        [0;2m7.4s[0m
- [0;2m=[0m [0;2m15 no changes[0m        [0;2mplatform/vpc · platform/kms · ops/budgets · auth/secrets · platform/logs · +10 more[0m
- [0;2m○[0m [0;2m6 queued[0m             [0;2mapi/dns · web/service · web/dns · data/alarms · ops/alarms · ops/dashboards[0m
-
- [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m   [0;1;38;2;98;163;251ml[0m [0;2mlog[0m   [0;1;38;2;98;163;251ms[0m [0;2mshow[0m
+[0m [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m

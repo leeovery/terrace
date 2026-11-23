@@ -19,8 +19,8 @@ import (
 // "The width sweep").
 var sweepSizes = [][2]int{{73, 61}, {73, 36}, {138, 30}, {138, 15}, {108, 44}, {108, 24}, {173, 53}, {109, 53}, {52, 30}}
 
-// folded matches a row that folds running units or joins the rollups.
-var folded = regexp.MustCompile(`more running|no changes · .* queued`)
+// folded matches the row that folds the units with no room for a row.
+var folded = regexp.MustCompile(`^ · \d+ more`)
 
 // drawsARun is whether a view's rows draw what it's for: a row naming one
 // of the runs or their units, or watch.
@@ -81,8 +81,8 @@ func TestTheWidthSweepFindsNoBreak(t *testing.T) {
 		"detached":         func(w, h int) *frametest.Terminal { return detachedAt(t, w, h, k7f2).term },
 		"failure":          func(w, h int) *frametest.Terminal { return draw(t, w, h, nordfox).play(failed.Entries).term },
 		"done":             played(k7f2),
-		"summary":          asked(k7f2, seamtest.K7F2Asking),
-		"summary-click":    asked(h3w8, seamtest.H3W8Asking),
+		"question":         asked(k7f2, seamtest.K7F2Asking),
+		"question-click":   asked(h3w8, seamtest.H3W8Asking),
 		"destroy":          asked(r6d9, seamtest.R6D9Asking),
 		"plan-offer":       asked(offer, seamtest.K7F2Asking),
 		"plan-none":        played(seamtest.B6M3()),
@@ -93,7 +93,7 @@ func TestTheWidthSweepFindsNoBreak(t *testing.T) {
 		"cancelled":        func(w, h int) *frametest.Terminal { return cancelledAt(t, w, h).term },
 		"detached-waiting": func(w, h int) *frametest.Terminal { return detachedWaitingAt(t, w, h, k7f2).term },
 		"approve":          func(w, h int) *frametest.Terminal { return approvedAt(t, w, h).term },
-		"summary-long":     asked(longSum, seamtest.LongNamesAsking),
+		"question-long":    asked(longSum, seamtest.LongNamesAsking),
 		"signin-unset":     asked(r6d9.SignInMissing(), seamtest.R6D9Asking),
 		"signing-in":       asked(k7f2, seamtest.At(14, 10, 30)),
 		"signin":           func(w, h int) *frametest.Terminal { return signingInAt(t, w, h, k7f2, nil).term },
@@ -128,20 +128,22 @@ func TestTheWidthSweepFindsNoBreak(t *testing.T) {
 			return draw(t, w, h, nordfox).play(seamtest.LongNamesApplied().Entries).term
 		},
 		"long-names-planned": func(w, h int) *frametest.Terminal {
-			return draw(t, w, h, nordfox).play(seamtest.LongNamesPlanned().Entries).term
+			run := seamtest.LongNamesPlanned()
+			return draw(t, w, h, nordfox).play(run.Entries).at(seamtest.At(15, 0, 8)).term
 		},
 		"short-names": func(w, h int) *frametest.Terminal {
 			return draw(t, w, h, nordfox).play(short.Until(seamtest.ShortNamesRunning)).at(seamtest.ShortNamesRunning).term
 		},
 	}
+	said := tofuSaid(k7f2, failed, p2g7, long, short, h3w8, r6d9, offer, longSum, seamtest.B6M3(), seamtest.U3K9(), seamtest.LongNamesApplied())
 	sweep := frametest.Sweep{Names: names, Fold: folded, Draws: drawsARun(names), Most: 120}
 	seen := map[string]bool{}
 	for view, drawn := range views {
 		for _, size := range sweepSizes {
 			w, h := size[0], size[1]
 			term := drawn(w, h)
-			if n := term.Wraps(); n > 0 {
-				t.Errorf("%s %dx%d: a row wrapped %d times, want every row within the width", view, w, h, n)
+			for _, row := range ownWraps(term, said) {
+				t.Errorf("%s %dx%d: a row of terrace's own wrapped: %q", view, w, h, row)
 			}
 			for _, b := range sweep.CheckView(term.Grid(), term.ScreenGrid(), w) {
 				key := fmt.Sprintf("%s %dx%d: %s", view, w, h, b.Rule)

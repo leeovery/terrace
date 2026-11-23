@@ -15,49 +15,25 @@ const (
 	// LeastWidth is the narrowest: narrower terminals draw it at this width,
 	// with no live region.
 	LeastWidth = 52
-	// shortWidth is where, below it, the provider's prefix goes from change
-	// items and the header's line takes two.
-	shortWidth = 90
-	// narrowWidth is where, below it, a unit's detail moves under its name.
+	// narrowWidth is where, below it, a page's detail moves under its name.
 	narrowWidth = 70
-	// counts is the width of a unit row's counts column.
-	counts = 10
 )
 
 // form is the shape a view takes at a terminal's width: the width it draws
-// at, whether it's short of room or narrow, and the columns of a unit's
-// row, set by the run's longest name.
+// at, and whether it's narrow.
 type form struct {
 	width  int
-	short  bool
 	narrow bool
-	// xc and xi are where a unit row's counts and its changes start.
-	xc, xi int
 }
 
-// What a unit's row keeps room for beside its name: its time, "1h 05m"
-// and the two spaces before it, and where its changes share the row, a
-// few cells of them. The name column is never narrower than leastNames,
-// so a short name never reaches a running unit's mark.
-const (
-	timeRoom   = 8
-	itemRoom   = 20
-	leastNames = 16
-)
+// leastNames is the narrowest a unit row's names' column is, so a short
+// name is never cut.
+const leastNames = 16
 
-// formAt is the form at a terminal w columns wide, for a run whose longest
-// unit name is names cells. The name column is as wide as the longest
-// name, but for the room the row keeps, where a name past it is cut, and
-// never narrower than leastNames.
-func formAt(w, names int) form {
+// formAt is the form at a terminal w columns wide.
+func formAt(w int) form {
 	l := min(max(w, LeastWidth), MostWidth)
-	narrow := l < narrowWidth
-	most := l - 1 - 3 - 1 - counts - timeRoom
-	if !narrow {
-		most -= itemRoom
-	}
-	xc := 3 + max(min(names, most), leastNames) + 1
-	return form{width: l, short: l < shortWidth, narrow: narrow, xc: xc, xi: xc + counts}
+	return form{width: l, narrow: l < narrowWidth}
 }
 
 // end is the column what's set on the right ends before: every line leaves
@@ -110,23 +86,12 @@ type group = []ink.Span
 // sep parts the groups of a line, and the items of one.
 var sep = ink.S(" · ", ink.Faint)
 
-func joined(groups []group) []ink.Span {
-	var out []ink.Span
-	for i, g := range groups {
-		if i > 0 {
-			out = append(out, sep)
-		}
-		out = append(out, g...)
-	}
-	return out
-}
-
 // groups lays out groups parted by sep from column x on the sheet's row,
-// a group that won't fit before end starting the next line at indent,
-// the first line ending before firstEnd. A group of one span too wide for
+// a group that won't fit before end starting the next line at indent. A
+// group of one span too wide for
 // any line breaks at its spaces. The sheet moves to the row after.
 func (s *sheet) groups(x int, gs []group, opts ...GroupsOption) {
-	o := groupsOptions{indent: x, end: s.f.end(), firstEnd: s.f.end(), sep: sep}
+	o := groupsOptions{indent: x, end: s.f.end(), sep: sep}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -147,49 +112,39 @@ func (s *sheet) groups(x int, gs []group, opts ...GroupsOption) {
 		items = append(items, item{g, o.sep})
 	}
 	var line []ink.Span
-	at, first := x, true
-	limit := func() int {
-		if first {
-			return o.firstEnd
-		}
-		return o.end
-	}
+	at := x
 	for _, it := range items {
 		more := append([]ink.Span{}, line...)
 		if len(line) > 0 {
 			more = append(more, it.before)
 		}
 		more = append(more, it.parts...)
-		if len(line) > 0 && at+ink.SpansWidth(more) > limit() {
-			s.line().Run(at, ink.CutSpans(line, limit()-at)...)
+		if len(line) > 0 && at+ink.SpansWidth(more) > o.end {
+			s.line().Run(at, ink.CutSpans(line, o.end-at)...)
 			s.next()
-			at, line, first = o.indent, append([]ink.Span{}, it.parts...), false
+			at, line = o.indent, append([]ink.Span{}, it.parts...)
 			continue
 		}
 		line = more
 	}
 	if len(line) > 0 {
-		s.line().Run(at, ink.CutSpans(line, limit()-at)...)
+		s.line().Run(at, ink.CutSpans(line, o.end-at)...)
 		s.next()
 	}
 }
 
 type groupsOptions struct {
-	indent, end, firstEnd int
-	sep                   ink.Span
+	indent, end int
+	sep         ink.Span
 }
 
 // GroupsOption sets how groups are laid out.
 type GroupsOption func(*groupsOptions)
 
-// firstEnd sets where the first line ends, short of something set on its
-// right.
-func firstEnd(e int) GroupsOption { return func(o *groupsOptions) { o.firstEnd = e } }
-
 // EndBefore sets the column every line ends before, in the sheet's end's
 // place, so groups drawn at a terminal's own width wrap there.
 func EndBefore(e int) GroupsOption {
-	return func(o *groupsOptions) { o.end, o.firstEnd = e, e }
+	return func(o *groupsOptions) { o.end = e }
 }
 
 // indent sets the column the lines after the first start at.

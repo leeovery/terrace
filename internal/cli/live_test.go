@@ -173,7 +173,7 @@ func TestAStartInATerminalShowsItsRunLive(t *testing.T) {
 	if code != 0 {
 		t.Errorf("terrace plan = %d, want 0", code)
 	}
-	for _, want := range []string{hideCursor, "\x1b[J", "\x1b[0;38;2;98;163;251m", showCursor, "k7f2 planned"} {
+	for _, want := range []string{hideCursor, "\x1b[J", "\x1b[0;38;2;98;163;251m", showCursor, "planned 14:00 · 1 change"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("terrace plan wrote no %q, want the live block drawn in colour, then the close:\n%q", want, out)
 		}

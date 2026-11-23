@@ -128,6 +128,20 @@ func compactFlag(f said) string {
 	return line + after + strings.Join(f.detail, "; ")
 }
 
+// totalKinds are the kinds the totals always count; the others join them
+// only where there are any.
+var totalKinds = []seam.ChangeKind{
+	seam.ChangeKindAdd, seam.ChangeKindChange, seam.ChangeKindReplace, seam.ChangeKindDestroy, seam.ChangeKindImport,
+}
+
+// kindName is what the totals call changes of kind k.
+func kindName(k seam.ChangeKind) string {
+	if k == seam.ChangeKindForget {
+		return "removed"
+	}
+	return string(k)
+}
+
 // totalWords are the totals' counts, each with its kind's name: the five
 // kinds always, a move and a removal where there are any.
 func totalWords(t seam.Totals) []string {

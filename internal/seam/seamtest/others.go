@@ -106,7 +106,7 @@ func H3W8() Run {
 		}
 		p := h3w8Path(n)
 		s.at(at, seam.UnitStarted{Unit: p, Phase: seam.PhasePlan, Round: 1})
-		s.at(at.Add(5*time.Second), seam.UnitPlanned{Unit: p, Round: 1, Changes: plan[n], Duration: 5 * time.Second})
+		s.plannedAt(p, at, 5*time.Second, plan[n])
 		at = at.Add(6 * time.Second)
 		if changes, ok := plan[n]; ok {
 			sum.Units = append(sum.Units, seam.UnitChanges{Unit: p, Changes: changes})
@@ -191,10 +191,8 @@ func LongNamesPlanned() Run {
 	at := At(15, 0, 1)
 	s.at(at, seam.UnitStarted{Unit: db, Phase: seam.PhasePlan, Round: 1})
 	s.at(at, seam.UnitStarted{Unit: long, Phase: seam.PhasePlan, Round: 1})
-	s.at(at.Add(4*time.Second), seam.UnitPlanned{
-		Unit: db, Round: 1, Changes: []seam.Change{update("aws_db_instance.main", "instance_class")}, Duration: 4 * time.Second,
-	})
-	s.at(at.Add(6*time.Second), seam.UnitPlanned{
+	s.plannedAt(db, at, 4*time.Second, []seam.Change{update("aws_db_instance.main", "instance_class")})
+	s.planned(at, seam.UnitPlanned{
 		Unit: long, Round: 1, Changes: []seam.Change{update("aws_api_gateway_rest_api.main", "body")}, Duration: 6 * time.Second,
 		Wait: &seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{db}},
 	})
@@ -215,8 +213,8 @@ func LongNamesSummarised() Run {
 	s.at(at, seam.UnitStarted{Unit: db, Phase: seam.PhasePlan, Round: 1})
 	s.at(at, seam.UnitStarted{Unit: long, Phase: seam.PhasePlan, Round: 1})
 	dbGone, stageGone := destroy("aws_db_instance.main"), destroy("aws_api_gateway_stage.production_v1_legacy")
-	s.at(at.Add(4*time.Second), seam.UnitPlanned{Unit: db, Round: 1, Changes: []seam.Change{dbGone}, Duration: 4 * time.Second})
-	s.at(at.Add(6*time.Second), seam.UnitPlanned{Unit: long, Round: 1, Changes: []seam.Change{stageGone}, Duration: 6 * time.Second})
+	s.plannedAt(db, at, 4*time.Second, []seam.Change{dbGone})
+	s.plannedAt(long, at, 6*time.Second, []seam.Change{stageGone})
 	planned := at.Add(6 * time.Second)
 	sum := seam.Summary{
 		Round: 1, Rounds: 1, PlannedAt: planned, ExpiresAt: planned.Add(time.Hour), Needs: seam.NeedClickAndSignin,

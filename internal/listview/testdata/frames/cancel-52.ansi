@@ -1,15 +1,30 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mcancel[0m k7f2   [0;2mapply acme-prod/production[0m
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mcancel[0m k7f2   [0;2mapply acme-prod/production
 
- [0;2m■[0m [0;1mk7f2 cancelled 14:17 by you[0m               [0;2m9m 52s[0m
-   round 1 of 2
-   [0;2mapplied[0m      14 units  [0;32m+10[0m ~12 [0;31m±1[0m [0;36m←1[0m
-   [0;2mdidn't run[0m   9 units
-                [0;2mcancelled before they started[0m
-   [0;2mnot reached[0m  data/etl[0;2m · cancelled before round 2[0m
-   [0;2munchanged[0m    [0;2m16 units[0m
+[0m [0;32m✓[0m [0;1mplatform/ecr[0m       [0;32mapplied[0m                    [0;2m6s
+[0m [0;32m✓[0m [0;1mops/sns[0m            [0;32mapplied[0m                    [0;2m4s
+[0m [0;32m✓[0m [0;1mplatform/endpoints[0m  [0;32mapplied[0m               [0;2m1m 38s
+[0m [0;32m✓[0m [0;1mplatform/cluster[0m   [0;32mapplied[0m                   [0;2m41s
+[0m [0;32m✓[0m [0;1mdata/bucket[0m        [0;32mapplied[0m                    [0;2m3s
+[0m [0;32m✓[0m [0;1mauth/pool[0m          [0;32mapplied[0m                    [0;2m5s
+[0m [0;32m✓[0m [0;1mops/iam[0m            [0;32mapplied[0m                [0;2m2m 06s
+[0m [0;32m✓[0m [0;1mplatform/nodes[0m     [0;32mapplied[0m                   [0;2m34s
+[0m [0;32m✓[0m [0;1mapi/database[0m       [0;32mapplied[0m                [0;2m9m 52s
+[0m [0;2m·[0m [0;1mapi/cache[0m          [0;2mnot run · cancelled before i…
+[0m [0;32m✓[0m [0;1mapi/queue[0m          [0;32mapplied[0m                    [0;2m2s
+[0m [0;32m✓[0m [0;1mdata/stream[0m        [0;32mapplied[0m                   [0;2m48s
+[0m [0;32m✓[0m [0;1mweb/bucket[0m         [0;32mapplied[0m                    [0;2m2s
+[0m [0;2m·[0m [0;1mauth/lambda[0m        [0;2mnot run · cancelled before i…
+[0m [0;2m·[0m [0;1mapi/service[0m        [0;2mnot run · cancelled before i…
+[0m [0;2m·[0m [0;1mapi/alb[0m            [0;2mnot run · cancelled before i…
+[0m [0;32m✓[0m [0;1mdata/warehouse[0m     [0;32mapplied[0m                [0;2m2m 31s
+[0m [0;2m·[0m [0;1mdata/etl[0m           [0;2mnot reached · its round neve…
+[0m [0;32m✓[0m [0;1mweb/cdn[0m            [0;32mapplied[0m                [0;2m4m 47s
+[0m [0;2m·[0m [0;1mapi/dns[0m            [0;2mnot run · cancelled before i…
+[0m [0;2m·[0m [0;1mweb/service[0m        [0;2mnot run · cancelled before i…
+[0m [0;2m·[0m [0;1mweb/dns[0m            [0;2mnot run · cancelled before i…
+[0m [0;2m·[0m [0;1mdata/alarms[0m        [0;2mnot run · cancelled before i…
+[0m [0;2m·[0m [0;1mops/alarms[0m         [0;2mnot run · cancelled before i…
 
- [0;1mnext[0m
-   what applied, and its log
-     [0;36mterrace show k7f2[0m
-   plan what's left and ask again
-     [0;36mterrace apply acme-prod/production[0m
+[0m [0;33m■[0m cancelled 14:17 by you · 24 changes applied · 9…
+   [0;36mterrace show k7f2
+[0m   [0;36mterrace apply acme-prod/production[0m

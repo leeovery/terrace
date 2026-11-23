@@ -1,61 +1,161 @@
- terrace ─ destroy acme-staging/staging/data   r6d9
- planned 15:06 · expires 16:06, in 59m
- tier staging · eu-west-1
- needs your click and sign-in
+ terrace  destroy acme-staging/staging/data    r6d9
+ eu-west-1 · planned 15:06 · expires 16:06
 
- ✖ destroys aws_s3_bucket.raw
-     bucket · it holds data
- ✖ destroys aws_db_instance.main
-     database · it holds data
- ✖ destroys aws_kms_key.db
-     database · it holds data
+ ◆ bucket    planned · 7 to destroy              1s
+     # aws_s3_bucket.raw will be destroyed
+     - resource "aws_s3_bucket" "raw" {
+         - id = "raw" -> null
+       }
+     # aws_s3_bucket_policy.raw will be destroyed
+     - resource "aws_s3_bucket_policy" "raw" {
+         - id = "raw" -> null
+       }
+     # aws_s3_bucket_versioning.raw will be destroye
+d
+     - resource "aws_s3_bucket_versioning" "raw" {
+         - id = "raw" -> null
+       }
+     # aws_s3_bucket_server_side_encryption_configur
+ation.raw will be destroyed
+     - resource "aws_s3_bucket_server_side_encryptio
+n_configuration" "raw" {
+         - id = "raw" -> null
+       }
+     # aws_s3_bucket_public_access_block.raw will be
+ destroyed
+     - resource "aws_s3_bucket_public_access_block"
+"raw" {
+         - id = "raw" -> null
+       }
+     # aws_s3_bucket_lifecycle_configuration.raw wil
+l be destroyed
+     - resource "aws_s3_bucket_lifecycle_configurati
+on" "raw" {
+         - id = "raw" -> null
+       }
+     # aws_s3_bucket_notification.raw will be destro
+yed
+     - resource "aws_s3_bucket_notification" "raw" {
+         - id = "raw" -> null
+       }
+   Plan: 0 to add, 0 to change, 7 to destroy.
+
+ ◆ database  planned · 11 to destroy             1s
+     # aws_db_instance.main will be destroyed
+     - resource "aws_db_instance" "main" {
+         - id = "main" -> null
+       }
+     # aws_kms_key.db will be destroyed
+     - resource "aws_kms_key" "db" {
+         - id = "db" -> null
+       }
+     # aws_secretsmanager_secret.db_password will be
+ destroyed
+     - resource "aws_secretsmanager_secret" "db_pass
+word" {
+         - id = "db_password" -> null
+       }
+     # aws_db_subnet_group.main will be destroyed
+     - resource "aws_db_subnet_group" "main" {
+         - id = "main" -> null
+       }
+     # aws_db_parameter_group.pg16 will be destroyed
+     - resource "aws_db_parameter_group" "pg16" {
+         - id = "pg16" -> null
+       }
+     # aws_security_group.db will be destroyed
+     - resource "aws_security_group" "db" {
+         - id = "db" -> null
+       }
+     # aws_vpc_security_group_ingress_rule.db_from_a
+pp will be destroyed
+     - resource "aws_vpc_security_group_ingress_rule
+" "db_from_app" {
+         - id = "db_from_app" -> null
+       }
+     # aws_kms_alias.db will be destroyed
+     - resource "aws_kms_alias" "db" {
+         - id = "db" -> null
+       }
+     # aws_secretsmanager_secret_version.db_password
+ will be destroyed
+     - resource "aws_secretsmanager_secret_version"
+"db_password" {
+         - id = "db_password" -> null
+       }
+     # aws_iam_role.rds_monitoring will be destroyed
+     - resource "aws_iam_role" "rds_monitoring" {
+         - id = "rds_monitoring" -> null
+       }
+     # aws_iam_role_policy_attachment.rds_monitoring
+ will be destroyed
+     - resource "aws_iam_role_policy_attachment" "rd
+s_monitoring" {
+         - id = "rds_monitoring" -> null
+       }
+   Plan: 0 to add, 0 to change, 11 to destroy.
+
+ ◆ stream    planned · 5 to destroy              1s
+     # aws_kinesis_stream.events will be destroyed
+     - resource "aws_kinesis_stream" "events" {
+         - id = "events" -> null
+       }
+     # aws_kinesis_firehose_delivery_stream.events w
+ill be destroyed
+     - resource "aws_kinesis_firehose_delivery_strea
+m" "events" {
+         - id = "events" -> null
+       }
+     # aws_iam_role.firehose will be destroyed
+     - resource "aws_iam_role" "firehose" {
+         - id = "firehose" -> null
+       }
+     # aws_iam_role_policy.firehose will be destroye
+d
+     - resource "aws_iam_role_policy" "firehose" {
+         - id = "firehose" -> null
+       }
+     # aws_cloudwatch_log_group.firehose will be des
+troyed
+     - resource "aws_cloudwatch_log_group" "firehose
+" {
+         - id = "firehose" -> null
+       }
+   Plan: 0 to add, 0 to change, 5 to destroy.
+
+ ◆ etl       planned · 5 to destroy              1s
+     # aws_glue_job.events will be destroyed
+     - resource "aws_glue_job" "events" {
+         - id = "events" -> null
+       }
+     # aws_glue_trigger.hourly will be destroyed
+     - resource "aws_glue_trigger" "hourly" {
+         - id = "hourly" -> null
+       }
+     # aws_iam_role.glue will be destroyed
+     - resource "aws_iam_role" "glue" {
+         - id = "glue" -> null
+       }
+     # aws_iam_role_policy.glue will be destroyed
+     - resource "aws_iam_role_policy" "glue" {
+         - id = "glue" -> null
+       }
+     # aws_s3_object.etl_script will be destroyed
+     - resource "aws_s3_object" "etl_script" {
+         - id = "etl_script" -> null
+       }
+   Plan: 0 to add, 0 to change, 5 to destroy.
+
+ ✖ destroys aws_s3_bucket.raw (bucket) · it holds
+   data
+ ✖ destroys aws_db_instance.main (database) · it
+   holds data
+ ✖ destroys aws_kms_key.db (database) · it holds
+   data
  ✖ destroys aws_secretsmanager_secret.db_password
-     database · it holds data
+   (database) · it holds data
  ▲ 24 resources destroyed
 
- +0 add   ~0 change   ±0 replace   -28 destroy
- ←0 import
-
- destroyed or replaced  28
- - aws_s3_bucket.raw                         bucket
- - aws_s3_bucket_policy.raw                  bucket
- - aws_s3_bucket_versioning.raw              bucket
- - …side_encryption_configuration.raw        bucket
- - aws_s3_bucket_public_access_block.raw     bucket
- - …s3_bucket_lifecycle_configuration.raw    bucket
- - aws_s3_bucket_notification.raw            bucket
- - aws_db_instance.main                    database
- - aws_kms_key.db                          database
- - aws_secretsmanager_secret.db_password   database
- - aws_db_subnet_group.main                database
- - aws_db_parameter_group.pg16             database
- - aws_security_group.db                   database
- - …group_ingress_rule.db_from_app         database
- - aws_kms_alias.db                        database
- - …secret_version.db_password             database
- - aws_iam_role.rds_monitoring             database
- - …role_policy_attachment.rds_monitoring  database
- - aws_glue_job.events                          etl
- - aws_glue_trigger.hourly                      etl
- - aws_iam_role.glue                            etl
- - aws_iam_role_policy.glue                     etl
- - aws_s3_object.etl_script                     etl
- - aws_kinesis_stream.events                 stream
- - …kinesis_firehose_delivery_stream.events  stream
- - aws_iam_role.firehose                     stream
- - aws_iam_role_policy.firehose              stream
- - aws_cloudwatch_log_group.firehose         stream
-
- units  4 change
- bucket   -7
-   - s3_bucket.raw  - s3_bucket_policy.raw  +5
- database -11
-   - db_instance.main  - kms_key.db  +9
- etl      -5
-   - glue_job.events  - glue_trigger.hourly  +3
- stream   -5
-   - kinesis_stream.events  +4
-
- Destroy acme-staging/staging/data with r6d9?
- a approve, then sign in   r reject   d details
+ Destroy 28 resources across 4 units?
+ a approve, then sign in   r reject
 

@@ -17,8 +17,9 @@ import (
 // newlines through the output processing a terminal's driver does (a newline is a
 // carriage return and a line feed), and holds the first thing it can't apply as one,
 // an escape or control character it doesn't model included, as its error rather than
-// a guess. It keeps whether the cursor is hidden, as a live region hides it. Writes
-// from goroutines are taken one at a time.
+// a guess. It keeps whether the cursor is hidden, as a live region hides it, and
+// whether a synchronized update is open, which it refuses to open twice or close
+// unopened. Writes from goroutines are taken one at a time.
 type Terminal struct {
 	mu            sync.Mutex
 	width, height int
@@ -27,7 +28,9 @@ type Terminal struct {
 	row, col      int
 	pen           Pen
 	hidden        bool
+	syncing       bool
 	wraps         int
+	wrapped       []string
 	err           error
 }
 
@@ -37,6 +40,22 @@ func (t *Terminal) Wraps() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.wraps
+}
+
+// Wrapped is the text of each row as it stood when a glyph that didn't fit it
+// wrapped onto the next, in the order they wrapped.
+func (t *Terminal) Wrapped() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.wrapped...)
+}
+
+// Syncing reports whether a synchronized update is open: a frame begun and not
+// yet ended.
+func (t *Terminal) Syncing() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.syncing
 }
 
 // CursorHidden reports whether the cursor is hidden now.
@@ -246,8 +265,9 @@ func (t *Terminal) apply(s string) error {
 
 // escape applies the CSI sequence s starts with, and returns its length in bytes:
 // SGR, the cursor up (A) or forward (C), the erase from the cursor to the end of
-// the screen (J), the moves a live region makes, and the cursor hidden (?25l) and
-// shown (?25h). Any other is an error.
+// its line (K) or of the screen (J), the moves a live region makes, the cursor
+// hidden (?25l) and shown (?25h), and a synchronized update begun (?2026h) and
+// ended (?2026l). Any other is an error.
 func (t *Terminal) escape(s string) (int, error) {
 	if !strings.HasPrefix(s, "\x1b[") {
 		return 0, fmt.Errorf("escape %q isn't CSI", s[:min(len(s), 2)])
@@ -266,6 +286,9 @@ func (t *Terminal) escape(s string) (int, error) {
 	if params == "?25" && (final == 'l' || final == 'h') {
 		t.hidden = final == 'l'
 		return size, nil
+	}
+	if params == "?2026" && (final == 'l' || final == 'h') {
+		return size, t.sync(final == 'h')
 	}
 	return size, t.move(params, final, s[:size])
 }
@@ -292,6 +315,12 @@ func (t *Terminal) move(params string, final byte, seq string) error {
 		}
 		t.eraseBelow()
 		return nil
+	case 'K':
+		if params != "" && params != "0" {
+			return fmt.Errorf("escape %q erases more than from the cursor to the line's end", seq)
+		}
+		t.eraseRight()
+		return nil
 	}
 	return fmt.Errorf("escape %q isn't modelled", seq)
 }
@@ -307,6 +336,26 @@ func count(params string) (int, error) {
 		return 0, fmt.Errorf("count %q isn't a number of 1 or more", params)
 	}
 	return n, nil
+}
+
+// sync opens a synchronized update, or closes the one open.
+func (t *Terminal) sync(begin bool) error {
+	switch {
+	case begin && t.syncing:
+		return errors.New("a synchronized update begun inside another")
+	case !begin && !t.syncing:
+		return errors.New("a synchronized update ended that never began")
+	}
+	t.syncing = begin
+	return nil
+}
+
+// eraseRight erases from the cursor to the end of its row. A cursor resting past
+// the last column, waiting to wrap, erases that column, as a terminal's does.
+func (t *Terminal) eraseRight() {
+	for c := min(t.col, t.width-1); c < t.width; c++ {
+		t.screen[t.row][c] = blank
+	}
 }
 
 func (t *Terminal) eraseBelow() {
@@ -333,6 +382,7 @@ func (t *Terminal) put(cluster string, width int) error {
 		return fmt.Errorf("%q takes %d cells", cluster, width)
 	}
 	if t.col+width > t.width {
+		t.wrapped = append(t.wrapped, Grid{trimmed(t.screen[t.row])}.Text()[0])
 		t.col = 0
 		t.lineFeed()
 		t.wraps++

@@ -100,8 +100,7 @@ func (f *Follower) heard(n signInNews) error {
 
 // signInKey takes a key at the sign-in: s starts a new one where the last
 // came to nothing; and r rejects the run, which ends it rejected (4.4.10),
-// as a key typed once the sign-in could be seen. d opens nothing until the
-// drill-down is built.
+// as a key typed once the sign-in could be seen.
 func (f *Follower) signInKey(ctx context.Context, k terminal.Key) (bool, Ending, error) {
 	v := f.View
 	switch {

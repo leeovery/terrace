@@ -1,7 +1,6 @@
- terrace ─ plan acme-prod/production           b6m3
+ terrace  plan acme-prod/production            b6m3
+ tier production · eu-west-1 · started 14:45
 
- started 14:45 by you · tier production · 40 units
- eu-west-1
+ – no changes  platform/vpc, platform/kms, platfor…
 
- ✓ b6m3 planned · no changes                 1m 47s
-   unchanged    40 units
+ ✓ planned 14:46 · no changes · 1m 47s

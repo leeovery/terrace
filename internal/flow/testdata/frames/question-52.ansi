@@ -1,0 +1,317 @@
+ [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production           [0;1mk7f2
+[0m [0;2mround[0m [0;2m1[0m [0;2mof[0m [0;2m2[0m [0;2m·[0m [0;2meu-west-1[0m [0;2m·[0m [0;2mplanned[0m [0;2m14:02[0m [0;2m·[0m [0;2mexpires
+[0m [0;2m15:02
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mplatform/ecr[0m       planned · [0;32m1[0m to add         [0;2m5s
+[0m     [0;1m# aws_ecr_repository.worker will be created
+[0m     [0;32m+[0m resource "aws_ecr_repository" "worker" {
+         [0;32m+[0m id = (known after apply)
+       }
+   [0;1mPlan: 1 to add, 0 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mops/sns[0m            planned · [0;32m1[0m to add         [0;2m4s
+[0m     [0;1m# aws_sns_topic.oncall will be created
+[0m     [0;32m+[0m resource "aws_sns_topic" "oncall" {
+         [0;32m+[0m id = (known after apply)
+       }
+   [0;1mPlan: 1 to add, 0 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mplatform/endpoints[0m  planned · [0;32m2[0m to add        [0;2m9s
+[0m     [0;1m# aws_vpc_endpoint.ssm will be created
+[0m     [0;32m+[0m resource "aws_vpc_endpoint" "ssm" {
+         [0;32m+[0m id = (known after apply)
+       }
+     [0;1m# aws_vpc_endpoint.ssmmessages will be created
+[0m     [0;32m+[0m resource "aws_vpc_endpoint" "ssmmessages" {
+         [0;32m+[0m id = (known after apply)
+       }
+   [0;1mPlan: 2 to add, 0 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mplatform/cluster[0m   planned · [0;33m1[0m to change     [0;2m12s
+[0m     [0;1m# aws_eks_cluster.main will be updated in-place
+[0m     [0;33m~[0m resource "aws_eks_cluster" "main" {
+           id = "main"
+         [0;33m~[0m enabled_cluster_log_types = (known after
+apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/bucket[0m        planned · [0;33m1[0m to change, [0;36m1[0m…  [0;2m7s
+[0m     [0;1m# aws_s3_bucket_policy.raw will be updated in-p
+lace
+[0m     [0;33m~[0m resource "aws_s3_bucket_policy" "raw" {
+           id = "raw"
+         [0;33m~[0m policy = (known after apply)
+       }
+     [0;1m# aws_s3_bucket.logs will be imported
+[0m       resource "aws_s3_bucket" "logs" {
+           id = "logs"
+       }
+   [0;1mPlan: 1 to import, 0 to add, 1 to change, 0 to de
+stroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mauth/pool[0m          planned · [0;33m1[0m to change      [0;2m6s
+[0m     [0;1m# aws_cognito_user_pool.main will be updated in
+-place
+[0m     [0;33m~[0m resource "aws_cognito_user_pool" "main" {
+           id = "main"
+         [0;33m~[0m password_policy = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mops/iam[0m            planned · [0;33m2[0m to change      [0;2m8s
+[0m     [0;1m# aws_iam_role.deploy will be updated in-place
+[0m     [0;33m~[0m resource "aws_iam_role" "deploy" {
+           id = "deploy"
+         [0;33m~[0m max_session_duration = (known after apply
+)
+       }
+     [0;1m# aws_iam_role_policy.deploy will be updated in
+-place
+[0m     [0;33m~[0m resource "aws_iam_role_policy" "deploy" {
+           id = "deploy"
+         [0;33m~[0m policy = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 2 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mplatform/nodes[0m     planned · [0;33m2[0m to change     [0;2m14s
+[0m     [0;1m# aws_eks_node_group.general will be updated in
+-place
+[0m     [0;33m~[0m resource "aws_eks_node_group" "general" {
+           id = "general"
+         [0;33m~[0m scaling_config = (known after apply)
+       }
+     [0;1m# aws_eks_node_group.spot will be updated in-pl
+ace
+[0m     [0;33m~[0m resource "aws_eks_node_group" "spot" {
+           id = "spot"
+         [0;33m~[0m scaling_config = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 2 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/database[0m       planned · [0;32m1[0m to add, [0;33m2[0m t…  [0;2m18s
+[0m     [0;1m# aws_db_instance.main must be replaced
+[0m   [0;31m-[0m/[0;32m+[0m resource "aws_db_instance" "main" {
+         [0;33m~[0m engine_version = "15.4" -> "16.1" [0;31m# force
+s replacement
+[0m         [0;33m~[0m parameter_group_name = "acme-prod-api-pg1
+5" -> "acme-prod-api-pg16"
+         [0;33m~[0m arn = "arn:aws:rds:eu-west-1:111122223333
+:db:acme-prod-api" -> (known after apply)
+         [0;33m~[0m endpoint = "acme-prod-api.c9x2k4mzt1qa.eu
+-west-1.rds.amazonaws.com:5432" -> (known after appl
+y)
+       }
+     [0;1m# aws_security_group.db will be updated in-plac
+e
+[0m     [0;33m~[0m resource "aws_security_group" "db" {
+           id = "db"
+         [0;33m~[0m ingress = (known after apply)
+       }
+     [0;1m# aws_iam_role_policy.snapshot_export will be u
+pdated in-place
+[0m     [0;33m~[0m resource "aws_iam_role_policy" "snapshot_expo
+rt" {
+           id = "snapshot_export"
+         [0;33m~[0m policy = (known after apply)
+       }
+     [0;1m# aws_db_parameter_group.pg16 will be created
+[0m     [0;32m+[0m resource "aws_db_parameter_group" "pg16" {
+         [0;32m+[0m id = (known after apply)
+       }
+   [0;1mPlan: 2 to add, 2 to change, 1 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/cache[0m          planned · [0;33m1[0m to change      [0;2m9s
+[0m     [0;1m# aws_elasticache_replication_group.main will b
+e updated in-place
+[0m     [0;33m~[0m resource "aws_elasticache_replication_group"
+"main" {
+           id = "main"
+         [0;33m~[0m engine_version = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/queue[0m          planned · [0;32m2[0m to add         [0;2m6s
+[0m     [0;1m# aws_sqs_queue.jobs will be created
+[0m     [0;32m+[0m resource "aws_sqs_queue" "jobs" {
+         [0;32m+[0m id = (known after apply)
+       }
+     [0;1m# aws_sqs_queue.jobs_dlq will be created
+[0m     [0;32m+[0m resource "aws_sqs_queue" "jobs_dlq" {
+         [0;32m+[0m id = (known after apply)
+       }
+   [0;1mPlan: 2 to add, 0 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/stream[0m        planned · [0;32m3[0m to add        [0;2m10s
+[0m     [0;1m# aws_kinesis_stream.events will be created
+[0m     [0;32m+[0m resource "aws_kinesis_stream" "events" {
+         [0;32m+[0m id = (known after apply)
+       }
+     [0;1m# aws_iam_role.firehose will be created
+[0m     [0;32m+[0m resource "aws_iam_role" "firehose" {
+         [0;32m+[0m id = (known after apply)
+       }
+     [0;1m# aws_kinesis_firehose_delivery_stream.events w
+ill be created
+[0m     [0;32m+[0m resource "aws_kinesis_firehose_delivery_strea
+m" "events" {
+         [0;32m+[0m id = (known after apply)
+       }
+   [0;1mPlan: 3 to add, 0 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mweb/bucket[0m         planned · [0;33m1[0m to change      [0;2m5s
+[0m     [0;1m# aws_s3_bucket_lifecycle_configuration.assets
+will be updated in-place
+[0m     [0;33m~[0m resource "aws_s3_bucket_lifecycle_configurati
+on" "assets" {
+           id = "assets"
+         [0;33m~[0m rule = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mauth/lambda[0m        planned · [0;33m1[0m to change      [0;2m7s
+[0m     [0;1m# aws_lambda_function.pre_signup will be update
+d in-place
+[0m     [0;33m~[0m resource "aws_lambda_function" "pre_signup" {
+           id = "pre_signup"
+         [0;33m~[0m runtime = (known after apply)
+         [0;33m~[0m source_code_hash = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/service[0m        planned · [0;33m2[0m to change      [0;2m9s
+[0m     [0;1m# aws_ecs_service.api will be updated in-place
+[0m     [0;33m~[0m resource "aws_ecs_service" "api" {
+           id = "api"
+         [0;33m~[0m desired_count = (known after apply)
+       }
+     [0;1m# aws_appautoscaling_policy.cpu will be updated
+ in-place
+[0m     [0;33m~[0m resource "aws_appautoscaling_policy" "cpu" {
+           id = "cpu"
+         [0;33m~[0m target_value = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 2 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/alb[0m            planned · [0;33m1[0m to change, [0;31m1[0m…  [0;2m8s
+[0m     [0;1m# aws_lb_listener_rule.legacy_redirect will be
+destroyed
+[0m     [0;31m-[0m resource "aws_lb_listener_rule" "legacy_redir
+ect" {
+         [0;31m-[0m id = "legacy_redirect" -> null
+       }
+     [0;1m# aws_lb_listener.https will be updated in-plac
+e
+[0m     [0;33m~[0m resource "aws_lb_listener" "https" {
+           id = "https"
+         [0;33m~[0m ssl_policy = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 1 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/warehouse[0m     planned · [0;33m1[0m to change     [0;2m12s
+[0m     [0;1m# aws_redshift_cluster.main will be updated in-
+place
+[0m     [0;33m~[0m resource "aws_redshift_cluster" "main" {
+           id = "main"
+         [0;33m~[0m number_of_nodes = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;2m·[0m [0;1mdata/etl[0m           [0;36mwaits for round 2 · need…[0m  [0;2m9s
+[0m [0;38;2;98;163;251m◆[0m [0;1mweb/cdn[0m            planned · [0;33m1[0m to change     [0;2m44s
+[0m     [0;1m# aws_cloudfront_distribution.main will be upda
+ted in-place
+[0m     [0;33m~[0m resource "aws_cloudfront_distribution" "main"
+ {
+           id = "main"
+         [0;33m~[0m default_cache_behavior = (known after app
+ly)
+         [0;33m~[0m price_class = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mapi/dns[0m            planned · [0;32m1[0m to add, [0;31m1[0m to…  [0;2m5s
+[0m     [0;1m# aws_route53_record.old_api will be destroyed
+[0m     [0;31m-[0m resource "aws_route53_record" "old_api" {
+         [0;31m-[0m id = "old_api" -> null
+       }
+     [0;1m# aws_route53_record.api_v2 will be created
+[0m     [0;32m+[0m resource "aws_route53_record" "api_v2" {
+         [0;32m+[0m id = (known after apply)
+       }
+   [0;1mPlan: 1 to add, 0 to change, 1 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mweb/service[0m        planned · [0;33m1[0m to change      [0;2m7s
+[0m     [0;1m# aws_ecs_service.web will be updated in-place
+[0m     [0;33m~[0m resource "aws_ecs_service" "web" {
+           id = "web"
+         [0;33m~[0m task_definition = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mweb/dns[0m            planned · [0;33m1[0m to change      [0;2m4s
+[0m     [0;1m# aws_route53_record.www will be updated in-pla
+ce
+[0m     [0;33m~[0m resource "aws_route53_record" "www" {
+           id = "www"
+         [0;33m~[0m alias = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mdata/alarms[0m        planned · [0;32m4[0m to add         [0;2m3s
+[0m     [0;1m# aws_cloudwatch_metric_alarm.stream_lag will b
+e created
+[0m     [0;32m+[0m resource "aws_cloudwatch_metric_alarm" "strea
+m_lag" {
+         [0;32m+[0m id = (known after apply)
+       }
+     [0;1m# aws_cloudwatch_metric_alarm.etl_failures will
+ be created
+[0m     [0;32m+[0m resource "aws_cloudwatch_metric_alarm" "etl_f
+ailures" {
+         [0;32m+[0m id = (known after apply)
+       }
+     [0;1m# aws_cloudwatch_metric_alarm.warehouse_cpu wil
+l be created
+[0m     [0;32m+[0m resource "aws_cloudwatch_metric_alarm" "wareh
+ouse_cpu" {
+         [0;32m+[0m id = (known after apply)
+       }
+     [0;1m# aws_cloudwatch_metric_alarm.warehouse_disk wi
+ll be created
+[0m     [0;32m+[0m resource "aws_cloudwatch_metric_alarm" "wareh
+ouse_disk" {
+         [0;32m+[0m id = (known after apply)
+       }
+   [0;1mPlan: 4 to add, 0 to change, 0 to destroy.
+
+[0m [0;38;2;98;163;251m◆[0m [0;1mops/alarms[0m         planned · [0;33m1[0m to change      [0;2m4s
+[0m     [0;1m# aws_cloudwatch_metric_alarm.api_5xx will be u
+pdated in-place
+[0m     [0;33m~[0m resource "aws_cloudwatch_metric_alarm" "api_5
+xx" {
+           id = "api_5xx"
+         [0;33m~[0m threshold = (known after apply)
+       }
+   [0;1mPlan: 0 to add, 1 to change, 0 to destroy.
+
+[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platfor…
+
+[0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) ·
+[0m   [0;31mengine_version 15.4 → 16.1 forces replacement ·
+[0m   [0;31mit holds data
+[0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect
+[0m   [0;33m(api/alb)
+[0m [0;33m▲[0m [0;33mdestroys aws_route53_record.old_api (api/dns)
+[0m [0;33m▲[0m [0;33mdrift: aws_security_group.db changed outside
+[0m   [0;33mterrace (api/database) · this apply puts it back
+[0m [0;36m·[0m imports aws_s3_bucket.logs cleanly (data/bucket)
+
+ [0;1mthe agent's note[0m  [0;2m14:04
+[0m [0;2m│[0m The Postgres 16 upgrade is what this change is
+ [0;2m│[0m for, so replacing api/database is expected; a
+ [0;2m│[0m snapshot was taken at 13:58. The drifted rule
+ [0;2m│[0m opened port 5432 to 0.0.0.0/0 and should go.
+
+ [0;1;33m3 destroyed. Apply 41 changes across 24 units?
+[0m [0;1;38;2;98;163;251ma[0m [0;2mapprove, then sign in[0m   [0;1;38;2;98;163;251mr[0m [0;2mreject[0m

@@ -10,7 +10,7 @@ type Page struct {
 }
 
 // NewPage is a page for a terminal width columns wide.
-func NewPage(width int) *Page { return &Page{s: newSheet(formAt(width, 0))} }
+func NewPage(width int) *Page { return &Page{s: newSheet(formAt(width))} }
 
 // Width is the width the page draws at.
 func (p *Page) Width() int { return p.s.f.width }

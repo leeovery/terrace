@@ -219,7 +219,7 @@ func (c commands) follow(ctx context.Context, r runs.Repo, run *record.Run, d di
 	defer stop()
 	f := flow.Follower{
 		View: flow.NewView(flow.Options{Zone: c.deps.Now().Location(), Target: r.Target, Run: st.RunStarted,
-			Below: v.below, KeysUnread: d.keys == nil, Now: c.deps.Now, From: v.from, Approving: v.approving}),
+			Below: v.below, KeysUnread: d.keys == nil, Blockless: !d.out.Live(), Now: c.deps.Now, From: v.from, Approving: v.approving}),
 		Out:      d.out,
 		Screen:   d.screen,
 		Now:      c.deps.Now,

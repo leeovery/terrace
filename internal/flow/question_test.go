@@ -85,7 +85,7 @@ func TestOneKeypressAnswersTheQuestion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fw, got, ended, cancel := asked(t, seamtest.K7F2(), at)
-				if !fw.out.shows("Apply k7f2 to acme-prod/production?") || !fw.out.shows("a approve, then sign in   r reject") {
+				if !fw.out.shows("3 destroyed. Apply 41 changes across 24 units?   a approve, then sign in   r reject") {
 					t.Fatalf("the block reads %q, want the question and its keys", fw.out.block)
 				}
 				for _, k := range tt.keys {
@@ -133,7 +133,7 @@ func TestKeysTypedBeforeTheQuestionIsDrawnAreThrownAway(t *testing.T) {
 
 // 5.2.3: an approval given anywhere else, Claude Code's prompt among them,
 // answers the question in the view the same way, live: the keys go, the
-// question stays with its answer beside it, and the wait for the sign-in
+// question settles with its answer beside it, and the wait for the sign-in
 // follows.
 func TestAnApprovalGivenElsewhereAnswersTheQuestionLive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -144,7 +144,7 @@ func TestAnApprovalGivenElsewhereAnswersTheQuestionLive(t *testing.T) {
 			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt,
 		}}}
 		synctest.Wait()
-		if want := "Apply k7f2 to acme-prod/production?  approved 14:10"; !strings.Contains(fw.out.settledText(), want) {
+		if want := "3 destroyed. Apply 41 changes across 24 units?  approved 14:10"; !strings.Contains(fw.out.settledText(), want) {
 			t.Errorf("the rows settled end\n%s\nwant %q", fw.out.settledText(), want)
 		}
 		if fw.out.shows("a approve") || !fw.out.shows("waiting for your sign-in") {
@@ -160,9 +160,9 @@ func TestAnApprovalGivenElsewhereAnswersTheQuestionLive(t *testing.T) {
 	})
 }
 
-// decision 40: Ctrl-C at the question, then d, leaves the run waiting: the
-// question stays, answered by nothing, then what the run waits for, and
-// where to approve it.
+// decision 40, 70.3: Ctrl-C at the question, then d, leaves the run
+// waiting: in the question's place, what the run waits for, and where to
+// approve it.
 func TestDetachingAtTheQuestionSaysWhatTheRunWaitsFor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := seamtest.K7F2DetachedWaiting
@@ -178,7 +178,10 @@ func TestDetachingAtTheQuestionSaysWhatTheRunWaitsFor(t *testing.T) {
 		if end != flow.EndDetached || err != nil {
 			t.Errorf("Run() = %d, %v; want a detach", end, err)
 		}
-		for _, want := range []string{"Apply k7f2 to acme-prod/production?", "k7f2 waits for your click and sign-in · expires 15:02 · detached 14:05", "terrace watch k7f2"} {
+		if strings.Contains(fw.out.settledText(), "3 destroyed. Apply 41 changes across 24 units?") {
+			t.Errorf("the rows settled end\n%s\nwant the question gone, what the run waits for in its place", fw.out.settledText())
+		}
+		for _, want := range []string{"k7f2 waits for your click and sign-in · expires 15:02 · detached 14:05", "terrace watch k7f2"} {
 			if !strings.Contains(fw.out.settledText(), want) {
 				t.Errorf("the rows settled end\n%s\nwant %q", fw.out.settledText(), want)
 			}
@@ -193,7 +196,7 @@ func TestQLeavesAPlansOfferStanding(t *testing.T) {
 		at := seamtest.K7F2Asking
 		fw, got, ended, cancel := asked(t, seamtest.K7F2Offer(), at)
 		defer cancel()
-		if !fw.out.shows("Apply k7f2's plan to acme-prod/production?") || !fw.out.shows("a apply, then sign in   q done") {
+		if !fw.out.shows("3 destroyed. Apply 41 changes across 24 units?   a apply, then sign in   q done") {
 			t.Fatalf("the block reads %q, want the offer and its keys", fw.out.block)
 		}
 		fw.keys <- typed('r', at, time.Second)
@@ -244,7 +247,7 @@ func TestALaterRoundOfAnOfferTakenIsAnApproval(t *testing.T) {
 		at := k7f2Round2
 		fw, got, ended, cancel := asked(t, seamtest.K7F2().AsPlan(), at)
 		defer cancel()
-		if !fw.out.shows("Apply round 2 of k7f2 to") || !fw.out.shows("a approve   r reject   d details") || fw.out.shows("q done") {
+		if !fw.out.shows("Nothing is destroyed. Apply 2 changes to data/etl?   a approve   r reject") || fw.out.shows("q done") || fw.out.shows("details") {
 			t.Errorf("the block reads %q, want round 2's approval, with its reject", fw.out.block)
 		}
 		fw.keys <- typed('r', at, time.Second)
@@ -276,7 +279,7 @@ func TestWithNoRoomTheQuestionPrintsOnceAndIsAnsweredBelow(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(3 * flow.SpinnerFrame)
 		synctest.Wait()
-		if n := strings.Count(fw.out.settledText(), "Apply k7f2 to acme-prod/production?"); n != 1 {
+		if n := strings.Count(fw.out.settledText(), "3 destroyed. Apply 41 changes across 24 units?"); n != 1 {
 			t.Errorf("the question settled %d times, want once", n)
 		}
 		fw.keys <- typed('a', at, time.Second)
@@ -313,14 +316,14 @@ func lastNonBlank(rows []string) string {
 // flow's least width every question's keys fit whole.
 func TestTheHintsDropInTheirOrder(t *testing.T) {
 	t.Parallel()
-	keys := [][2]string{{"a", "approve, then sign in"}, {"r", "reject"}, {"d", "details"}}
+	keys := [][2]string{{"s", "sign in again"}, {"r", "reject"}, {"ctrl-c", "detach"}}
 	tests := []struct {
 		width int
 		want  string
 	}{
-		{flow.LeastWidth, " a approve, then sign in   r reject   d details"},
-		{40, " a approve, then sign in   d details"},
-		{30, " d details"},
+		{flow.LeastWidth, " s sign in again   r reject   ctrl-c detach"},
+		{40, " s sign in again   ctrl-c detach"},
+		{30, " ctrl-c detach"},
 	}
 	for _, tt := range tests {
 		if got := flow.KeyLineText(tt.width, keys...); got != tt.want {

@@ -280,7 +280,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 2.7 Unit names
 
-2.7.1 A unit's name is its path from the run's target, less any segment every unit in the run shares at the same depth. The header names that segment once: `api/database`, with `eu-west-1` on the header's right. [decision 32]
+2.7.1 A unit's name is its path from the run's target, less any segment every unit in the run shares at the same depth. The view names that segment once: `api/database`, with `eu-west-1` on the line under a run's title. [decision 32; decision 70]
 
 2.7.2 In the columns, a chain of folders that each hold one folder shows as one row, `api · eu-west-1`. The search tree folds into "folders", never "projects". [decision 32]
 
@@ -306,7 +306,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.S9 Given a repo with a `terragrunt.stack.hcl`, when a person runs `terrace ls`, then the stack's generated units are listed and matched to tiers by their generated paths. (2.6.2)
 
-2.S10 Given a run of acme-prod/production whose units all sit under `eu-west-1`, when its summary prints, then the units read `api/database` and the header names `eu-west-1` once. (2.7.1)
+2.S10 Given a run of acme-prod/production whose units all sit under `eu-west-1`, when its plan prints, then the units read `api/database` and the line under its title names `eu-west-1` once. (2.7.1)
 
 2.S11 Given units in tiers "legacy" (`plan_args = ["-lock=false"]`) and "production" (none), when the agent plans their common folder, then every unit plans with `-lock=false`. (2.4.4)
 
@@ -378,7 +378,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.3.1 What a command draws depends on where its output goes. A terminal gets the views of §8, output that isn't a terminal gets plain text, and `--json` gets one JSON document. The run, its record, its exit status and its words don't change with the mode. [design/terminal-ui.md, "Scope"]
 
-3.3.2 A question needs stdin and stdout to be terminals. Without them terrace never asks: a run that waits prints its summary, what it waits for and `terrace watch <code>`, and the command ends while the run goes on waiting. [design/terminal-ui.md, "Scope"]
+3.3.2 A question needs stdin and stdout to be terminals. Without them terrace never asks: a run that waits prints its round's plan, what it waits for and `terrace watch <code>`, and the command ends while the run goes on waiting. [design/terminal-ui.md, "Scope"; decision 70]
 
 3.3.3 `--json` never asks and never draws, whether stdout is a terminal or not. [design/terminal-ui.md, "Scope"]
 
@@ -568,7 +568,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 4.4 Waiting for approval
 
-4.4.1 A run that needs a person stops after planning, shows its summary and waits. [decision 19]
+4.4.1 A run that needs a person stops after planning, shows its round's plan and waits. [decision 19; decision 70]
 
 4.4.2 terrace sets the approval level from the plan JSON, never from anyone noticing (§5.1). [decision 20]
 
@@ -638,7 +638,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 4.7.1 `terrace plan` saves its plan files, as an apply does. [decision 34]
 
-4.7.2 In a terminal, a plan with changes ends with its summary and `Apply k7f2's plan to acme-prod/production?`: `a` applies and `q` finishes, with no default. [decision 34]
+4.7.2 In a terminal, a plan with changes ends with its plan and its question, such as `3 destroyed. Apply 41 changes across 24 units?`: `a` applies and `q` finishes, with no default. [decision 34; decision 70]
 
 4.7.3 The offer's approval is the tier's, as for `apply`: `a` is the click, and a delete or replacement goes on to the sign-in. [decision 34]
 
@@ -772,7 +772,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 5.4 approve
 
-5.4.1 Run by the person in a terminal, `approve` prints the run's summary under the run's own header and asks the question, then follows to the sign-in where one is needed. After a click-only approval it ends on next: `follow the apply`, `terrace watch <code>`. [design/terminal-ui.md, "Per command"]
+5.4.1 Run by the person in a terminal, `approve` prints the round's plan under the run's title and asks the question, then follows to the sign-in where one is needed. After a click-only approval it ends on next: `follow the apply`, `terrace watch <code>`. [design/terminal-ui.md, "Per command"; decision 70]
 
 5.4.2 Run by the agent, with no terminal, `approve` records the click. The ask rule and the hook put every `approve` the agent runs through Claude Code's tools behind Claude Code's prompt. That stops mistakes and accidental approvals, not a hostile agent: an `approve` run inside a script, or by another agent or process running as the same user, reaches terrace with no prompt. That's why deletes and replacements also need the delete sign-in, whose credentials only the person can obtain, with their MFA (1.4.9, 5.5.1). While a delete applies, those credentials are open to the agent's commands unless Setup 2 is in place (5.5.10, 5.5.11). [decisions 20, 21, 47; docs/design.md §6; design/terminal-ui.md, "Per command"]
 
@@ -984,7 +984,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 7.1 Where the summary appears
 
-7.1.1 The summary appears in the run's view and `terrace watch`, with the approve action when the run needs one; in the chat, where the agent pastes terrace's compact summary unchanged and adds its own read, labelled as its own; in the approval prompt, as the one-line summary; and in `terrace show <code>`. [decision 22]
+7.1.1 The summary appears in the chat, where the agent pastes terrace's compact summary unchanged and adds its own read, labelled as its own; in the approval prompt, as the one-line summary; and in `terrace show <code>`. In the run's view and `terrace watch`, the round's plan takes its place (7.1.2). [decision 22; decision 70]
+
+7.1.2 In the run's view and `terrace watch`, the round's plan prints once, at the round's question, into the scrollback: the run's title and its line, each changing unit's status row with OpenTofu's own plan text for it, whole, the units with no changes on one line, and the risks, only where there are any, by 7.3's flags and 7.3.6's folding. The question follows it. [decision 70]
 
 ### 7.2 Content
 
@@ -1094,15 +1096,17 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 8.1.1 `design/terminal-ui.md` and its golden frames are the terminal UI's spec. This spec doesn't restate them. [design/terminal-ui.md]
 
-8.1.2 The frames are the truth. `design/paper/round3/round3.py` is the generator of record, and every frame it draws for terrace's own output is a golden frame. Where the doc and a frame differ, the frame is right. [decisions 28, 39; design/terminal-ui.md]
+8.1.2 The frames are the truth. `design/paper/round3/round3.py` is the generator of record, and every frame it draws for terrace's own output is a golden frame, but for a run's view (8.1.5). Where the doc and a frame differ, the frame is right. [decisions 28, 39; design/terminal-ui.md; decision 70]
 
 8.1.3 A change to the look starts in `round3.py`: change it, regenerate, redraw in Paper, check the rows, then change the doc. [design/terminal-ui.md]
 
 8.1.4 The frames held as goldens leave out the legends (`readme`, `readme4`) and `chat-*`, `prompt-*` and `approved-*`, which Claude Code draws. [design/terminal-ui.md, "Testing"]
 
+8.1.5 A run's view is signed off on a replay of real runs, not in Paper. Its golden frames come from the build, written by its frames test, and Lee checks them as tapes by eye. [decision 70]
+
 ### 8.2 Three ways of drawing
 
-8.2.1 Runs (`plan`, `apply`, `destroy`, `watch`) draw in the terminal's normal flow. They redraw only a live region at the foot, and settle into the summary, which stays in the scrollback. Approval is a question at the end of the run. [decision 23]
+8.2.1 Runs (`plan`, `apply`, `destroy`, `watch`) draw in the terminal's normal flow. They redraw only a live region at the foot, and print each round's plan once into the scrollback. Approval is a question at the end of the round. [decision 23; decision 70]
 
 8.2.2 Home and `show`'s drill-down run full screen on the alternate screen, and leave the terminal as it was on exit. [decision 23]
 
@@ -1111,6 +1115,18 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 8.2.4 Every view of a run reads the same record, so `terrace apply` in one pane and `terrace watch` in another draw the same. [docs/design.md §4.5; design/terminal-ui.md, "The output seam"]
 
 8.2.5 Nothing opens unasked. A run shows where someone is watching, and the person opens the detail. [docs/design.md §4.6]
+
+8.2.6 While units plan or apply, a run's live block is small: the run's title once, `terrace  <verb> <target>` with the code at the right; a line in words under it, the tier and when it started, then planned and expires, with `round N of M` in a run of several rounds; and a status row per unit: its mark, its name, its status in words, OpenTofu's latest meaningful line, and a clock. [decision 70]
+
+8.2.7 Until Terragrunt starts its first unit, every unit reads `starting OpenTofu`. Once it has, a unit not yet started reads `queued`. [decision 70]
+
+8.2.8 After the round's plan (7.1.2), the question is live at the bottom, one plain sentence with its keys, such as `Nothing is destroyed. Apply 1 change to s3?   a approve   r reject`. After the answer, the apply's rows are a new small live block, ending on one close line and its next step. A rejection, an expiry or a detach puts its outcome in place of the question's line. [decision 70]
+
+8.2.9 Nothing that says nothing: no zero counts, no `none` headings, no `d details` and no key that does nothing, no pager and no folding of the plan, and never OpenTofu's `tofu apply "<planfile>"` hint or its saved-plan notes. A plan too big for the screen is read by scrolling back. [decision 70]
+
+8.2.10 The plan text is OpenTofu's, read from the run's own log as OpenTofu wrote it: it keeps each resource's block, the `Plan:` line and the outputs' changes, and drops the refresh lines and the hints. [decision 70]
+
+8.2.11 The live block redraws only when its frame changes. A frame writes each line over the last, then clears it to its end, never erasing first, and the whole frame is one synchronized update. Each block row is cut a cell short of the terminal's edge; the printed plan text is left for the terminal to wrap. [decision 70]
 
 ### 8.3 Colour
 
@@ -1131,6 +1147,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 8.4.3 Plain output draws at 120 columns, with no colour, no escape codes and no live region. [design/terminal-ui.md, "Scope"]
 
 8.4.4 Every view reflows to the width the terminal has now, which changes with device and orientation. The width sweep covers Lee's sizes, from 73 to 173 columns, and 52. [docs/design.md §4.6; design/terminal-ui.md, "Testing"]
+
+8.4.5 A run's plain output is what its view settles: its title and the line under it as it starts, each round's plan printed once, then the outcome's lines. [decision 70]
 
 ### 8.5 Home
 

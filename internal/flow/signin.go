@@ -75,8 +75,8 @@ type signInEnded struct {
 // The keys at the sign-in: while it's under way, and once it came to
 // nothing, when s starts another.
 var (
-	signInKeys      = []key{{"r", "reject"}, {"d", "details"}, {"ctrl-c", "detach"}}
-	signInAgainKeys = []key{{"s", "sign in again"}, {"r", "reject"}, {"d", "details"}, {"ctrl-c", "detach"}}
+	signInKeys      = []key{{"r", "reject"}, {"ctrl-c", "detach"}}
+	signInAgainKeys = []key{{"s", "sign in again"}, {"r", "reject"}, {"ctrl-c", "detach"}}
 )
 
 // signInWaits is what the block says the run waits for.
@@ -164,9 +164,7 @@ func (v *View) SignInToSettle() bool { return v.SigningIn() && v.signIn.asRows <
 func (v *View) SettleSignIn(width int, now time.Time) []ink.Row {
 	v.signIn.asRows = v.signIn.shown
 	s := newSheet(v.form(width))
-	if !v.blankAbove {
-		s.gap(1)
-	}
+	v.space(s)
 	v.signInBlock(s, Tick{Now: now})
 	return v.settled(s)
 }

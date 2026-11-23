@@ -12,3 +12,9 @@ func KeyLineText(width int, keys ...[2]string) string {
 	row := s.done()[0]
 	return row.Text()
 }
+
+// PlanText is planText: OpenTofu's plan text among a unit's lines.
+func PlanText(lines []string) []string { return planText(lines) }
+
+// LatestLine is latestLine: an OpenTofu line as a unit's status shows it.
+func LatestLine(line string) (string, bool) { return latestLine(line) }

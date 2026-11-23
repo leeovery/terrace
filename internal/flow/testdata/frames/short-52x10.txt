@@ -1,10 +1,10 @@
- 10 of 24 applied  ━━━─────  6m 41s · about 5m left
- 4 running · 9 queued · 1 for round 2
- ⠋ api/database                              4m 50s
- ⠋ 3 more running
- ○ 9 queued
- ↻ data/etl
-     waits for round 2
-     planned against mock outputs from data/stream
- ctrl-c detach or cancel   l log   s show
+ ✓ platform/ecr       applied                    6s
+ ✓ ops/sns            applied                    4s
+ ⠋ ops/iam            applying               1m 52s
+ ⠋ api/database       applying  aws_db_ins…  4m 50s
+ ⠋ data/warehouse     applying  aws_redshi…  2m 14s
+ ⠋ web/cdn            applying  aws_cloudf…  3m 02s
+ · 18 more · 8 applied · 9 planned · 1 waiting
+ ⠋ applying across 24 units…
+ ctrl-c detach or cancel
 

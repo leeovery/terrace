@@ -13,9 +13,9 @@ import (
 	"github.com/leeovery/terrace/internal/seam/seamtest"
 )
 
-// framesDir holds the golden frames, copied from design/paper/round3's
-// frames: `go test ./internal/flow -run Frames -update` writes them again
-// from what the tests draw.
+// framesDir holds the golden frames, drawn by the build: `go test
+// ./internal/flow -run Frames -update` writes them again from what the
+// tests draw.
 const framesDir = "testdata/frames"
 
 // tall is a terminal tall enough that nothing a frame draws scrolls away.
@@ -102,15 +102,16 @@ func (d *drawing) must(err error) {
 	}
 }
 
-// fromLastHeader is the terminal's text and cells from the last row that
-// opens on the run's header: the frame of a run's last phase.
-func (d *drawing) fromLastHeader() string {
+// fromTitle is the terminal's text and cells from the run's title, which
+// prints once: the run as the view drew it, less what printed before it.
+func (d *drawing) fromTitle() string {
 	d.t.Helper()
 	g := d.term.Grid()
 	from := 0
 	for i, text := range g.Text() {
-		if strings.HasPrefix(text, " terrace ─ ") {
+		if strings.HasPrefix(text, " terrace  ") {
 			from = i
+			break
 		}
 	}
 	return g[from:].ANSI()
@@ -132,45 +133,45 @@ func TestRunFramesDrawAsTheirGoldenFrames(t *testing.T) {
 		drawn[name("plan")] = draw(t, w, tall, nordfox).
 			play(k7f2.Until(seamtest.K7F2Planning)).at(seamtest.K7F2Planning).term.ANSI()
 		drawn[name("apply")] = draw(t, w, tall, nordfox).of(k7f2).
-			play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying).fromLastHeader()
-		drawn[name("failure")] = draw(t, w, tall, nordfox).of(failed).play(failed.Entries).fromLastHeader()
+			play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying).fromTitle()
+		drawn[name("failure")] = draw(t, w, tall, nordfox).of(failed).play(failed.Entries).fromTitle()
 		drawn[name("idle")] = idleAt(t, w, tall).ANSI()
-		drawn[name("summary")] = asking(t, w, nordfox, k7f2, seamtest.K7F2Asking)
-		drawn[name("summary-click")] = asking(t, w, nordfox, seamtest.H3W8(), seamtest.H3W8Asking)
-		drawn[name("done")] = draw(t, w, tall, nordfox).of(k7f2).play(k7f2.Entries).fromLastHeader()
-		drawn[name("signin")] = signingInAt(t, w, tall, k7f2, nil).fromLastHeader()
+		drawn[name("question")] = asking(t, w, nordfox, k7f2, seamtest.K7F2Asking)
+		drawn[name("question-click")] = asking(t, w, nordfox, seamtest.H3W8(), seamtest.H3W8Asking)
+		drawn[name("done")] = draw(t, w, tall, nordfox).of(k7f2).play(k7f2.Entries).fromTitle()
+		drawn[name("signin")] = signingInAt(t, w, tall, k7f2, nil).fromTitle()
 		if w == 138 {
 			continue
 		}
-		drawn[name("signin-expired")] = signingInAt(t, w, tall, k7f2, &flow.SignInError{End: flow.SignInExpired}).fromLastHeader()
-		drawn[name("signin-done")] = draw(t, w, tall, nordfox).of(k7f2).play(throughFirst[seam.SignedIn](k7f2)).fromLastHeader()
+		drawn[name("signin-expired")] = signingInAt(t, w, tall, k7f2, &flow.SignInError{End: flow.SignInExpired}).fromTitle()
+		drawn[name("signin-done")] = draw(t, w, tall, nordfox).of(k7f2).play(throughFirst[seam.SignedIn](k7f2)).fromTitle()
 		for stem, run := range map[string]seamtest.Run{
 			"expired": seamtest.H3W8(), "rejected": seamtest.K7F2Rejected(), "one-round": seamtest.U3K9(),
 			"plan-withdrawn": seamtest.K7F2Withdrawn(), "plan-none": seamtest.B6M3(),
 		} {
-			drawn[name(stem)] = draw(t, w, tall, nordfox).of(run).play(run.Entries).fromLastHeader()
+			drawn[name(stem)] = draw(t, w, tall, nordfox).of(run).play(run.Entries).fromTitle()
 		}
 		drawn[name("plan-offer")] = asking(t, w, nordfox, seamtest.K7F2Offer(), seamtest.K7F2Asking)
 		drawn[name("destroy")] = asking(t, w, nordfox, seamtest.R6D9(), seamtest.R6D9Asking)
 		drawn[name("run")] = draw(t, w, tall, nordfox).of(k7f2).play(k7f2.Entries).term.ANSI()
-		drawn[name("cancelled")] = cancelledAt(t, w, tall).fromLastHeader()
-		drawn[name("detached-waiting")] = detachedWaitingAt(t, w, tall, k7f2).fromLastHeader()
+		drawn[name("cancelled")] = cancelledAt(t, w, tall).fromTitle()
+		drawn[name("detached-waiting")] = detachedWaitingAt(t, w, tall, k7f2).fromTitle()
 		drawn[name("approve")] = approvedAt(t, w, tall).term.ANSI()
 		drawn[name("apply-free")] = draw(t, w, tall, nordfox).
 			play(p2g7.Until(seamtest.P2G7Applying)).at(seamtest.P2G7Applying).term.ANSI()
 		drawn[name("round2-plan")] = draw(t, w, tall, nordfox).
-			play(k7f2.Until(seamtest.K7F2Round2Planning)).at(seamtest.K7F2Round2Planning).fromLastHeader()
+			play(k7f2.Until(seamtest.K7F2Round2Planning)).at(seamtest.K7F2Round2Planning).fromTitle()
 		ctrlc := draw(t, w, tall, nordfox).play(k7f2.Until(seamtest.K7F2Applying))
 		ctrlc.view.PutQuestion()
-		drawn[name("ctrlc")] = ctrlc.at(seamtest.K7F2Applying).fromLastHeader()
-		drawn[name("detached")] = detachedAt(t, w, tall, k7f2).fromLastHeader()
+		drawn[name("ctrlc")] = ctrlc.at(seamtest.K7F2Applying).fromTitle()
+		drawn[name("detached")] = detachedAt(t, w, tall, k7f2).fromTitle()
 		drawn[name("watch-join")] = draw(t, w, tall, nordfox).of(k7f2).
 			play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying).term.ANSI()
 	}
 	dayfox := ink.Palette{Depth: ink.DepthTrue, Shade: ink.ShadeLight}
 	drawn["apply-108-dayfox"] = draw(t, 108, tall, dayfox).
-		play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying).fromLastHeader()
-	drawn["summary-108-dayfox"] = asking(t, 108, dayfox, k7f2, seamtest.K7F2Asking)
+		play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying).fromTitle()
+	drawn["question-108-dayfox"] = asking(t, 108, dayfox, k7f2, seamtest.K7F2Asking)
 	for _, size := range [][2]int{{138, 15}, {73, 11}, {73, 10}, {52, 14}, {52, 10}} {
 		d := draw(t, size[0], size[1], nordfox).play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying)
 		drawn["short-"+itoa(size[0])+"x"+itoa(size[1])] = d.term.ScreenANSI()
@@ -178,13 +179,13 @@ func TestRunFramesDrawAsTheirGoldenFrames(t *testing.T) {
 	frametest.Check(t, framesDir, drawn, disagreeing)
 }
 
-// asking is run's summary and its question as they stand at at, on a
-// terminal w wide: from the summary's header to the row the cursor waits
-// on, under the question's keys.
+// asking is run's plan and its question as they stand at at, on a
+// terminal w wide: from the run's title to the row the cursor waits on,
+// after the question's keys.
 func asking(t *testing.T, w int, pal ink.Palette, run seamtest.Run, at time.Time) string {
 	t.Helper()
 	d := draw(t, w, tall, pal).of(run).play(run.Until(at)).at(at)
-	return d.withCursor(d.fromLastHeader())
+	return d.withCursor(d.fromTitle())
 }
 
 // k7f2SignIn is k7f2's delete sign-in as its view's cloud gives it.

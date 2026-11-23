@@ -125,8 +125,8 @@ func planEvery(s *script, names []string, at time.Time, pathOf func(string) unit
 	for _, n := range names {
 		p := pathOf(n)
 		s.at(at, seam.UnitStarted{Unit: p, Phase: seam.PhasePlan, Round: 1})
+		s.plannedAt(p, at, time.Second, plan[n])
 		at = at.Add(time.Second)
-		s.at(at, seam.UnitPlanned{Unit: p, Round: 1, Changes: plan[n], Duration: time.Second})
 	}
 	return at
 }

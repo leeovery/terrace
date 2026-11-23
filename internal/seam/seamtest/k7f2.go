@@ -278,7 +278,7 @@ func k7f2PlanUnit(s *script, plan map[string][]seam.Change, name string, start t
 	if from, ok := k7f2Waits[name]; ok {
 		planned.Wait = &seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{k7f2Path(from)}}
 	}
-	s.at(start.Add(took), planned)
+	s.planned(start, planned)
 }
 
 // k7f2Asks is k7f2's summary, its question, and the agent's note.
@@ -429,7 +429,7 @@ func k7f2Round2(s *script) {
 	s.at(K7F2Round2Planning.Add(-time.Millisecond), seam.Progress{
 		Phase: seam.PhasePlan, Round: 2, Total: 1, Running: 1, Estimate: 30 * time.Second,
 	})
-	s.at(At(14, 24, 52), seam.UnitPlanned{Unit: etl, Round: 2, Changes: plan["data/etl"], Duration: seconds(20.2)})
+	s.planned(began, seam.UnitPlanned{Unit: etl, Round: 2, Changes: plan["data/etl"], Duration: seconds(20.2)})
 	planned := At(14, 24, 52)
 	s.at(planned, seam.Summary{
 		Round: 2, Rounds: 2, PlannedAt: planned, ExpiresAt: planned.Add(time.Hour), Needs: seam.NeedClick,

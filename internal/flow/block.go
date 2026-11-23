@@ -2,12 +2,10 @@ package flow
 
 import (
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/seam"
-	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Screen is the terminal a block is drawn for: its size, a height of 0
@@ -43,15 +41,8 @@ func (s Screen) cap() int {
 	return h - 1
 }
 
-// How long a running unit's output marks it: a line within freshFor is
-// new, and none for quietAfter is quiet.
-const (
-	freshFor   = 2 * time.Second
-	quietAfter = 30 * time.Second
-)
-
-// runKeys are the keys a run's view takes while its block is live.
-var runKeys = []key{{"ctrl-c", "detach or cancel"}, {"l", "log"}, {"s", "show"}}
+// runKeys are the keys a run's view takes while its rows are live.
+var runKeys = []key{{"ctrl-c", "detach or cancel"}}
 
 // detachKeys are the Ctrl-C question's keys.
 var detachKeys = []key{{"d", "detach"}, {"c", "cancel"}, {"esc", "back"}}
@@ -107,222 +98,87 @@ func (v *View) Block(screen Screen, t Tick) []ink.Row {
 	return rows
 }
 
-// phaseBlock is a round's live block, giving way short of rows in the
-// order the design gives.
+// giving is what the block has given way, short of rows.
+type giving uint8
+
+// What a block gives way, in order (design/terminal-ui.md, "Its height"),
+// before its rows fold.
+const (
+	giveFootBlank  giving = 1 << iota // the blank row above the keys
+	giveTitleBlank                    // the blank row under the title
+)
+
+// phaseBlock is a round's live block, giving way short of rows: its blank
+// rows, then the rows that say least, folded into one line.
 func (v *View) phaseBlock(screen Screen, t Tick) []ink.Row {
 	f := v.form(screen.Width)
 	limit := screen.cap()
+	keep := len(v.shown())
 	var gave giving
-	keep := len(v.phase.running)
 	rows := v.block(f, t, gave, keep)
-	for _, step := range []giving{giveBlank, giveLines, giveRunning, giveRollups} {
+	for _, step := range []giving{giveFootBlank, giveTitleBlank} {
 		if len(rows) <= limit {
-			break
-		}
-		if step == giveLines && !f.narrow {
-			continue
+			return rows
 		}
 		gave |= step
 		rows = v.block(f, t, gave, keep)
-		for step == giveRunning && len(rows) > limit && keep > 0 {
-			keep--
-			rows = v.block(f, t, gave, keep)
-		}
 	}
-	// The joined line frees rows: running units folded give them back.
-	for gave&giveRollups != 0 && keep < len(v.phase.running) {
-		more := v.block(f, t, gave, keep+1)
-		if len(more) > limit {
-			break
-		}
-		keep, rows = keep+1, more
+	for len(rows) > limit && keep > 0 {
+		keep = max(keep-(len(rows)-limit)-1, 0)
+		rows = v.block(f, t, gave, keep)
 	}
 	return rows
 }
 
-// giving is what the block has given way, short of rows.
-type giving uint8
-
-// What a block gives way, in order (design/terminal-ui.md, "Its height").
-const (
-	giveBlank   giving = 1 << iota // the blank row above the keys
-	giveLines                      // below the narrow width, running units' output and rollups' names
-	giveRunning                    // the running units past the room, folded into one line
-	giveRollups                    // the queued, no-changes and round-2 lines, joined into one
-)
-
-// block lays the block out at f and t, having given way gave, keeping keep
-// of its running units on lines of their own.
+// block lays the block out at f and t, having given way gave, keeping
+// keep of its units on rows of their own: the run's title until it has
+// settled, the units' rows, then, after a blank row, what the apply is
+// doing, and the key line.
 func (v *View) block(f form, t Tick, gave giving, keep int) []ink.Row {
 	s := newSheet(f)
-	v.progress(t).write(s)
-	names := v.namesOf
-	if gave&giveLines != 0 {
-		names = func([]unit.Path) []string { return nil }
-	}
-	running := v.phase.running
-	for _, u := range running[:min(keep, len(running))] {
-		l := v.live(u, t)
-		l.showLine = gave&giveLines == 0
-		l.write(s, t.Frame)
-	}
-	if folded := running[min(keep, len(running)):]; len(folded) > 0 {
-		label := strconv.Itoa(len(folded)) + " running"
-		if keep > 0 {
-			label = strconv.Itoa(len(folded)) + " more running"
+	if !v.titled {
+		v.title(s, v.startFacts())
+		if gave&giveTitleBlank == 0 {
+			s.gap(1)
 		}
-		rollup(s, spin(t.Frame), label, ink.Faint, names(folded))
 	}
-	if gave&giveRollups != 0 {
-		v.joinedRollups(s)
-	} else {
-		v.rollups(s, names)
-	}
-	if v.opt.KeysUnread {
-		return s.done()
-	}
-	if gave&giveBlank == 0 {
+	v.unitRows(s, t, true, keep)
+	if gave&giveFootBlank == 0 && (!v.opt.KeysUnread || v.phase.kind == seam.PhaseApply) {
 		s.gap(1)
 	}
-	v.foot(s)
+	if v.phase.kind == seam.PhaseApply {
+		row := s.line()
+		sp := spin(t.Frame)
+		row.Put(1, sp.Text, sp.Pen)
+		row.Put(3, ink.Cut("applying "+v.across()+"…", f.end()-3), ink.Plain)
+		s.next()
+	}
+	if !v.opt.KeysUnread {
+		v.foot(s)
+	}
 	return s.done()
 }
 
-// progress is the phase's progress line at t: its counts from the
-// engine's progress where it has one, which has the final word, else from
-// what has settled; and the engine's estimate of what's left, counted
-// down from when it came, gone once it's run out.
-func (v *View) progress(t Tick) progress {
-	ph := v.phase
-	p := progress{done: len(ph.settled), total: len(ph.units), verb: "planned", elapsed: t.Now.Sub(ph.began)}
-	running, queued, noChanges := len(ph.running), len(v.queued()), len(ph.noChanges)
-	if pr := ph.progress; pr != nil {
-		p.done, p.total = pr.Done, pr.Total
-		running, queued, noChanges = pr.Running, pr.Queued, pr.NoChanges
-		if left := pr.Estimate - t.Now.Sub(ph.progressAt); pr.Estimate > 0 && left.Round(time.Second) > 0 {
-			p.estimate = left
-		}
+// across is what an apply takes in: its one unit's name, or how many.
+func (v *View) across() string {
+	us := v.shown()
+	if len(us) == 1 {
+		return v.name(us[0].path)
 	}
-	working := "planning"
-	if ph.kind == seam.PhaseApply {
-		p.verb, working = "applied", "running"
-	}
-	counts := []struct {
-		n    int
-		word string
-	}{
-		{running, working},
-		{queued, "queued"},
-		{noChanges, "no changes"},
-		{len(v.blockWaiting()), "for round 2"},
-	}
-	for _, c := range counts {
-		if c.n > 0 {
-			p.middle = append(p.middle, strconv.Itoa(c.n)+" "+c.word)
-		}
-	}
-	return p
-}
-
-// live is a running unit as it stands at t.
-func (v *View) live(u unit.Path, t Tick) liveUnit {
-	r := v.phase.started[u]
-	l := liveUnit{name: v.name(u), line: r.line, showLine: true, took: t.Now.Sub(r.started)}
-	last := r.started
-	if !r.lineAt.IsZero() {
-		last = r.lineAt
-		l.fresh = t.Now.Sub(r.lineAt) < freshFor
-	}
-	if since := t.Now.Sub(last); since >= quietAfter {
-		l.quiet = since
-	}
-	return l
-}
-
-// queued are the phase's units not started, settled or waiting, in run
-// order.
-func (v *View) queued() []unit.Path {
-	ph := v.phase
-	var out []unit.Path
-	for _, u := range ph.units {
-		if _, started := ph.started[u]; started || ph.settled[u] || slices.Contains(ph.waiting, u) {
-			continue
-		}
-		out = append(out, u)
-	}
-	return out
-}
-
-// blockWaiting are the units the block shows waiting for the next round:
-// an apply's. A plan's have settled above it already.
-func (v *View) blockWaiting() []unit.Path {
-	if v.phase.kind != seam.PhaseApply {
-		return nil
-	}
-	return v.phase.waiting
-}
-
-// namesOf are the names of us.
-func (v *View) namesOf(us []unit.Path) []string {
-	names := make([]string, len(us))
-	for i, u := range us {
-		names[i] = v.name(u)
-	}
-	return names
-}
-
-// rollups are the block's folded lines: the units with no changes, the
-// queue, then an apply's units waiting for round 2.
-func (v *View) rollups(s *sheet, names func([]unit.Path) []string) {
-	if n := v.phase.noChanges; len(n) > 0 {
-		rollup(s, markNoChanges, strconv.Itoa(len(n))+" no changes", ink.Faint, names(n))
-	}
-	if q := v.queued(); len(q) > 0 {
-		rollup(s, markQueued, strconv.Itoa(len(q))+" queued", ink.Faint, names(q))
-	}
-	for _, u := range v.blockWaiting() {
-		why := "waits for the next round"
-		if p, ok := v.planned[u]; ok && p.Wait != nil {
-			why = waits(p.Wait, v.name)
-		}
-		round2Row(s, v.name(u), nil, "", why)
-	}
-}
-
-// joinedRollups are the block's folded lines joined into one, short of
-// rows.
-func (v *View) joinedRollups(s *sheet) {
-	var parts []ink.Span
-	add := func(m ink.Span, label string, pen ink.Pen) {
-		if len(parts) > 0 {
-			parts = append(parts, sep)
-		}
-		parts = append(parts, m, ink.S(" "+label, pen))
-	}
-	if n := len(v.phase.noChanges); n > 0 {
-		add(markNoChanges, strconv.Itoa(n)+" no changes", ink.Faint)
-	}
-	if n := len(v.queued()); n > 0 {
-		add(markQueued, strconv.Itoa(n)+" queued", ink.Faint)
-	}
-	if n := len(v.blockWaiting()); n > 0 {
-		add(markRound2, strconv.Itoa(n)+" for round 2", ink.Plain)
-	}
-	if len(parts) > 0 {
-		s.line().Run(1, parts...)
-		s.next()
-	}
+	return "across " + Plural(len(us), "unit", "units")
 }
 
 // foot is the block's last lines: the key line, or the Ctrl-C question in
-// its place; where the question has settled as rows above, the keys that
-// answer it alone.
+// its place, or that question answered as the cancel landed; where the
+// question has settled as rows above, the keys that answer it alone.
 func (v *View) foot(s *sheet) {
 	switch {
 	case v.detaching && v.askedAsRows:
 		s.keyLine(detachKeys)
 	case v.detaching:
 		v.ask(s)
+	case v.cancelledAt != nil:
+		answered(s, v.detachQuestion(), "cancelled "+Clock(*v.cancelledAt, v.opt.Zone))
 	default:
 		s.keyLine(runKeys)
 	}
@@ -347,9 +203,7 @@ func (v *View) ask(s *sheet) {
 func (v *View) Ask(width int) []ink.Row {
 	v.askedAsRows = true
 	s := newSheet(v.form(width))
-	if !v.blankAbove {
-		s.gap(1)
-	}
+	v.space(s)
 	v.ask(s)
 	return v.settled(s)
 }
@@ -360,9 +214,9 @@ func (v *View) detachQuestion() string {
 }
 
 // CancelAsked takes Ctrl-C's question down as the person cancels at it:
-// its answer settles as the cancel lands.
+// its answer shows in its place as the cancel lands.
 func (v *View) CancelAsked() {
-	v.cancelAsked = true
+	v.cancelAsked, v.cancelAskedAsRows = true, v.askedAsRows
 	v.TakeQuestionDown()
 }
 
@@ -372,12 +226,35 @@ func (v *View) detachWhy() string {
 	if v.waitsOnPerson() && !v.phase.live {
 		return "detach leaves it waiting; cancel ends it now"
 	}
-	switch n := len(v.phase.running); n {
+	n := 0
+	for _, u := range v.shown() {
+		if u.status.working() && (u.status != statusStarting || v.begun) {
+			n++
+		}
+	}
+	switch n {
 	case 0:
 		return "detach leaves it running; cancel starts no more units"
 	case 1:
 		return "detach leaves it running; cancel lets the running unit finish, and starts no more"
-	default:
-		return "detach leaves it running; cancel lets the " + strconv.Itoa(n) + " running units finish, and starts no more"
 	}
+	return "detach leaves it running; cancel lets the " + itoa(n) + " running units finish, and starts no more"
+}
+
+// cancelled takes a cancel landing at at: on a question up, it ends the
+// question, the run's close taking its place; where the person cancelled
+// at Ctrl-C's question, its answer shows in that question's place, below
+// it where that settled as rows.
+func (v *View) cancelled(s *sheet, at time.Time) {
+	switch {
+	case v.question != nil:
+		v.question, v.heldBy = nil, ""
+	case v.cancelAsked && v.cancelAskedAsRows:
+		v.space(s)
+		s.line().Put(1, "cancelled "+Clock(at, v.opt.Zone), ink.Faint)
+		s.next()
+	case v.cancelAsked:
+		v.cancelledAt = &at
+	}
+	v.cancelAsked, v.signingIn = false, false
 }

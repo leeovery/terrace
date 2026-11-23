@@ -104,7 +104,7 @@ type following struct {
 }
 
 func newFollowing(now time.Time) *following {
-	fw := &following{out: &recorder{}, events: make(chan flow.Event, 512), keys: make(chan terminal.Key)}
+	fw := &following{out: &recorder{}, events: make(chan flow.Event, 4096), keys: make(chan terminal.Key)}
 	fw.resize(108, 40)
 	fw.f = &flow.Follower{
 		View:     flow.NewView(flow.Options{Zone: seamtest.Zone}),
@@ -160,14 +160,14 @@ func TestAFollowerReplaysThenDrawsTheBlock(t *testing.T) {
 		}
 		ended := fw.run(ctx)
 		synctest.Wait()
-		if fw.out.drawnBlocks() != 0 || !strings.Contains(fw.out.settledText(), "✓ api/queue") {
+		if fw.out.drawnBlocks() != 0 || !strings.Contains(fw.out.settledText(), "✓ signed in 14:11") {
 			t.Fatalf("replaying, %d blocks drawn and rows settled\n%s\nwant every row so far and no block", fw.out.drawnBlocks(), fw.out.settledText())
 		}
 
 		fw.events <- flow.Event{CaughtUp: true}
 		synctest.Wait()
-		if !fw.out.shows("ctrl-c detach or cancel") {
-			t.Errorf("caught up, the block reads %q, want it with its keys", fw.out.block)
+		if !fw.out.shows("✓ api/queue") || !fw.out.shows("ctrl-c detach or cancel") {
+			t.Errorf("caught up, the block reads %q, want the apply's rows with its keys", fw.out.block)
 		}
 		drawn := fw.out.drawnBlocks()
 		time.Sleep(flow.SpinnerFrame)
@@ -239,7 +239,7 @@ func TestAFollowerEndsAtTheCloseOrTheQuestion(t *testing.T) {
 		want    flow.Ending
 		says    []string
 	}{
-		{"the close", seamtest.K7F2().Entries, flow.EndClosed, []string{"✓ k7f2 done · 2 rounds"}},
+		{"the close", seamtest.K7F2().Entries, flow.EndClosed, []string{"✓ applied 14:26 · 41 changes · 15m 02s"}},
 		{"the question", seamtest.K7F2().Until(seamtest.At(14, 3, 0)), flow.EndWaits,
 			[]string{"k7f2 waits for your click and sign-in · expires 15:02", "to see it in full, and approve it there"}},
 		{"the sign-in", seamtest.K7F2().Until(seamtest.At(14, 10, 30)), flow.EndWaits,

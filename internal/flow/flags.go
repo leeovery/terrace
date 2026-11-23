@@ -28,18 +28,6 @@ type said struct {
 	diagnostic []string
 }
 
-// cut is what the flag says in room cells: where it doesn't fit, its
-// resource's address is cut from its start first, as cutAddress keeps a
-// resource's name, and then the rest from its end.
-func (s said) cut(room int) string {
-	over := ink.Width(s.what) - room
-	if over <= 0 || s.address == "" {
-		return ink.Cut(s.what, room)
-	}
-	short := cutAddress(s.address, max(ink.Width(s.address)-over, 1))
-	return ink.Cut(strings.Replace(s.what, s.address, short, 1), room)
-}
-
 // unitLeads reports whether what the flag says names no resource, so the
 // texts outside the terminal lead it with its unit: data/etl waits for
 // round 2.

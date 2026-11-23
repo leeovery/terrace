@@ -1,0 +1,119 @@
+package flow_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/seam/seamtest"
+)
+
+// blockText is v's block at now on a terminal wide enough for every part
+// of it, a line a row.
+func blockText(v *flow.View, now time.Time) string {
+	rows := v.Block(flow.Screen{Width: flow.MostWidth, Height: 60}, flow.Tick{Now: now})
+	lines := make([]string, len(rows))
+	for i := range rows {
+		lines[i] = rows[i].Text()
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Decision 70.1: a unit's row says where it stands in words: planning,
+// with OpenTofu's latest line that says anything of progress, the id it
+// names a resource by left off and its plan's own text never shown there;
+// then planned, with its counts as OpenTofu words them.
+func TestAUnitsRowSaysWhereItStandsInWords(t *testing.T) {
+	t.Parallel()
+	started := seamtest.At(14, 0, 0)
+	run := seamtest.K7F2Started()
+	u := run.Units[0]
+	v := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
+	settle := func(after time.Duration, ev seam.Event) {
+		v.Settle(seam.Entry{Time: started.Add(after), Event: ev}, flow.MostWidth)
+	}
+	settle(0, run)
+	settle(time.Second, seam.UnitStarted{Unit: u.Path, Phase: seam.PhasePlan, Round: 1})
+	steps := []struct {
+		line string
+		want string
+	}{
+		{"aws_vpc.main: Refreshing state... [id=vpc-0a1b2c3d4e5f60718]", "planning  aws_vpc.main: Refreshing state..."},
+		{`  ~ resource "aws_vpc" "main" {`, "planning  aws_vpc.main: Refreshing state..."},
+		{"Plan: 0 to add, 1 to change, 0 to destroy.", "planning  Plan: 0 to add, 1 to change, 0 to destroy."},
+		{`    tofu apply "tfplan"`, "planning  Plan: 0 to add, 1 to change, 0 to destroy."},
+	}
+	for _, step := range steps {
+		settle(2*time.Second, seam.UnitOutput{Unit: u.Path, Line: step.line})
+		if got := blockText(v, started.Add(2*time.Second)); !strings.Contains(got, step.want) || strings.Contains(got, "[id=") {
+			t.Errorf("after %q the block reads\n%s\nwant %q", step.line, got, step.want)
+		}
+	}
+	settle(3*time.Second, seam.UnitPlanned{Unit: u.Path, Round: 1, Duration: 2 * time.Second, Changes: []seam.Change{
+		{Kind: seam.ChangeKindChange, Address: "aws_vpc.main"}, {Kind: seam.ChangeKindAdd, Address: "aws_subnet.a"},
+	}})
+	if got, want := blockText(v, started.Add(3*time.Second)), "◆ "+u.Name+"        planned · 1 to add, 1 to change"; !strings.Contains(got, want) {
+		t.Errorf("planned, the block reads\n%s\nwant %q", got, want)
+	}
+}
+
+// A unit's later word in the same round replaces its earlier one: a unit
+// that planned with no changes, then failed, leaves the no-changes line,
+// and its row says it failed.
+func TestAUnitsLaterWordReplacesItsEarlier(t *testing.T) {
+	t.Parallel()
+	started := seamtest.At(14, 0, 0)
+	run := seamtest.K7F2Started()
+	u := run.Units[0]
+	v := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
+	v.Settle(seam.Entry{Time: started, Event: run}, flow.MostWidth)
+	v.Settle(seam.Entry{Time: started.Add(time.Second), Event: seam.UnitStarted{Unit: u.Path, Phase: seam.PhasePlan, Round: 1}}, flow.MostWidth)
+	v.Settle(seam.Entry{Time: started.Add(2 * time.Second), Event: seam.UnitPlanned{Unit: u.Path, Round: 1, Duration: time.Second}}, flow.MostWidth)
+	if got := blockText(v, started.Add(2*time.Second)); !strings.Contains(got, "– no changes  "+u.Name) {
+		t.Fatalf("planned with no changes, the block reads\n%s\nwant it among the no changes", got)
+	}
+	v.Settle(seam.Entry{Time: started.Add(3 * time.Second), Event: seam.UnitFailed{
+		Unit: u.Path, Phase: seam.PhasePlan, Round: 1, Duration: 2 * time.Second,
+	}}, flow.MostWidth)
+	got := blockText(v, started.Add(3*time.Second))
+	if strings.Contains(got, "no changes") || !strings.Contains(got, "✗ "+u.Name) || !strings.Contains(got, "failed") {
+		t.Errorf("failed after it planned, the block reads\n%s\nwant it out of the no changes, its row failed", got)
+	}
+}
+
+// A risk too long for its line wraps under itself, every character of it
+// kept: its resource's name and its unit's are never cut
+// (design/terminal-ui.md, "The summary").
+func TestALongRiskKeepsItsNames(t *testing.T) {
+	t.Parallel()
+	run := seamtest.LongNamesSummarised()
+	long := run.Entries[0].Event.(seam.RunStarted).Units[1]
+	address := "aws_api_gateway_stage.production_v1_legacy_kept_for_the_partner_integration"
+	v := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
+	var rows []ink.Row
+	for _, e := range run.Entries {
+		if sum, ok := e.Event.(seam.Summary); ok {
+			sum.Flags = []seam.Flag{{Level: seam.FlagLevelRed, Kind: seam.FlagKindDestroy, Address: address, Unit: long.Path, HoldsData: true}}
+			e.Event = sum
+		}
+		rows = append(rows, v.Settle(e, 73)...)
+	}
+	var risk []string
+	for _, r := range rows {
+		if r.Width() > 72 {
+			t.Errorf("a row is %d wide, past 72: %q", r.Width(), r.Text())
+		}
+		if text := r.Text(); strings.HasPrefix(text, " ✖ ") || len(risk) > 0 && strings.HasPrefix(text, "   ") {
+			risk = append(risk, strings.TrimSpace(strings.TrimPrefix(text, " ✖ ")))
+		}
+	}
+	joined := strings.Join(risk, "")
+	for _, want := range []string{address, long.Name, "it holds data"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the risk reads\n%s\nwant %q whole", strings.Join(risk, "\n"), want)
+		}
+	}
+}

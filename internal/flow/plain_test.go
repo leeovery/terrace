@@ -41,7 +41,7 @@ func TestPlainOutputOfEachFramesRun(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			lines := flow.NewLines(&out, ink.None)
-			view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true})
+			view := flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true, Blockless: true})
 			for _, e := range run.Entries {
 				if err := lines.Draw(view.Settle(e, flow.MostWidth), view.Block(flow.Screen{Width: flow.MostWidth}, flow.Tick{Now: e.Time})); err != nil {
 					t.Fatal(err)
