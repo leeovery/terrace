@@ -18,12 +18,14 @@ if [ "${DEMO_CLEAN_SHELL:-}" = "$$" ] && [ -n "$(declare -F)" ]; then
 	return 1
 fi
 
-# All a demo script takes of its caller's environment: where things are, the
-# terminal, and what the build needs to find its tools and fetch modules:
-# PATH, mise's variables and folders, Go's caches, proxy, toolchain and
-# config file, and the HTTP proxy. A pattern ending in * takes every name it
-# starts. GOFLAGS stays out, so the caller's flags can't change the build.
+# All a demo script takes of its caller's environment: where things are,
+# claude.sh's world and Claude Code among them, the terminal, and what the
+# build needs to find its tools and fetch modules: PATH, mise's variables
+# and folders, Go's caches, proxy, toolchain and config file, and the HTTP
+# proxy. A pattern ending in * takes every name it starts. GOFLAGS stays
+# out, so the caller's flags can't change the build.
 demo_inputs=(HOME PATH TMPDIR DEMO_WORLD DEMO_SKIP_BUILD TERM TERMINFO TERMINFO_DIRS
+	DEMO_CLAUDE DEMO_CLAUDE_WORLD
 	'MISE_*' XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 	GOPATH GOMODCACHE GOCACHE GOPROXY GOTOOLCHAIN GOENV
 	HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy)
