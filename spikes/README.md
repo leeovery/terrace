@@ -11,7 +11,7 @@ A Claude Code mod with an `/infra` sidebar, built against a real multi-account T
 - **accounts tab:** real SSO status per account, with the login command for an expired one.
 - **band, status line and toasts:** work at narrow widths when the sidebar is closed.
 
-`ROOT` and `LOGS` in `hooks/register.tsx` point at one machine's checkout and scratch directory. The `.claude-plugin/types/` folder Claude Code generates isn't copied.
+`ROOT` and `LOGS` in `hooks/register.tsx` are placeholders: set them to an estate's checkout and a folder for logs before use. The `.claude-plugin/types/` folder Claude Code generates isn't copied.
 
 Findings are in `docs/design.md` §4.6.
 

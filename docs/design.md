@@ -389,5 +389,5 @@ The build follows the milestones in `docs/spec.md` §13. The sketch below is kep
 
 ## 11. Spikes
 
-- **`spikes/claude-mod/`** (2 October 2026): a Claude Code mod with a `/infra` sidebar (run, targets and accounts tabs), live Terragrunt plans of real units, real SSO status, and a simulated production approval after a real plan. An "ask Claude" button hands a run to the agent. Its paths point at one machine's checkout.
+- **`spikes/claude-mod/`** (2 October 2026): a Claude Code mod with a `/infra` sidebar (run, targets and accounts tabs), live Terragrunt plans of real units, real SSO status, and a simulated production approval after a real plan. An "ask Claude" button hands a run to the agent. Its paths are placeholders, set before use.
 - **`spikes/stacks-probe/`** (3 October 2026): a two-unit Terragrunt stack on local state and `terraform_data`, used to establish the findings in §4.4.

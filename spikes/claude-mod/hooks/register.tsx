@@ -3,6 +3,7 @@ import type { Engine, Register } from 'claude-code'
 
 import type { Account, Entry, Run, Tab, Tier, Unit } from '../types'
 
+// Set before use: the estate's checkout, and a folder for the runs' logs.
 const ROOT = '/path/to/estate'
 const LOGS = '/tmp'
 const PANE = 'infra'
