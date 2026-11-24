@@ -1,7 +1,8 @@
 # art: still
 # home: terrace at 108 × 24, in a world applied, with an apply of
 # acme-shared/shared left waiting at its question, detached, so home
-# shows a run waiting above its columns and recent runs below them.
+# shows a run waiting above its columns. At 24 rows, recent runs have no
+# room under them, as home-108x24 has none.
 Source "demo/look.tape"
 Output "demo/out/home/"
 
