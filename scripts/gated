@@ -2,18 +2,18 @@
 #
 # The release's gate, mint's pre_tag: passes the commit at HEAD when
 # scripts/gate has recorded its tree as passing every gate, or the tree of a
-# commit before it from which only inert paths have changed: the README,
-# CLAUDE.md, CHANGELOG.md, LICENSE, .mint.toml, .press.toml and the release
-# shim at the root, and docs/, design/ and art/, but for docs/guide.md,
-# which a test reads, and any Go file, which gofmt reads wherever it is.
-# Anything else, demo/README.md, spikes/ and .claude/'s skills among them,
-# gofmt or another gate reads or may. The walk back, along first parents,
-# stops at a commit that changes anything else, at a merge, at the first
-# commit, or after 50 commits, and then the gates run in full, through
-# scripts/gate, as they do when the checkout has changes of its own outside
-# the inert paths, untracked files included. A tree it passes has
-# govulncheck run on it again, as a vulnerability published since the tree
-# was gated isn't in its record.
+# commit before it from which only inert paths have changed: prose and
+# pictures, which no gate reads. They are Markdown files anywhere, but for
+# those a test or the build reads, named one by one; images under art/; and
+# LICENSE. Anything else, .mint.toml, .press.toml, the release shim, and
+# any file under docs/ or design/ that isn't Markdown among them, runs the
+# gates in full: a config-only change costs a full gate, and that's rare.
+# The walk back, along first parents, stops at a commit that changes
+# anything else, at a merge, at the first commit, or after 50 commits, and
+# then the gates run in full, through scripts/gate, as they do when the
+# checkout has changes of its own outside the inert paths, untracked files
+# included. A tree it passes has govulncheck run on it again, as a
+# vulnerability published since the tree was gated isn't in its record.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -22,12 +22,15 @@ cd "$repo"
 record=$(git rev-parse --path-format=absolute --git-common-dir)/terrace/gated
 bound=50
 
-# inert reports whether the path given is one no gate reads. git quotes a
-# path with unusual characters, which then matches none of these.
+# inert reports whether the path given is one no gate reads: the Markdown
+# files denied first are, internal/guide/guide.md embedded in the binary and
+# docs/guide.md checked against it by a test. git quotes a path with unusual
+# characters, which then matches none of these.
 inert() {
 	case $1 in
-	*.go | docs/guide.md) return 1 ;;
-	README.md | CLAUDE.md | CHANGELOG.md | LICENSE | .mint.toml | .press.toml | release | docs/* | design/* | art/*) return 0 ;;
+	internal/guide/guide.md | docs/guide.md) return 1 ;;
+	*.md | LICENSE) return 0 ;;
+	art/*.webp | art/*.gif | art/*.png | art/*.jpg | art/*.jpeg | art/*.svg | art/*.mp4) return 0 ;;
 	esac
 	return 1
 }

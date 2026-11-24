@@ -482,7 +482,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ## 3-S. Scenarios for §3
 
-3.S1 Given the agent, when it runs `terrace apply acme-prod/production --json`, then terrace returns at once a run with its code, its state as it stands, `planning` unless it has moved on already, and `watch`, exits 0, and the run goes on detached. (3.3.4, 3.4.3, 3.5.1)
+3.S1 Given the agent, when it runs `terrace apply acme-prod/production --json`, then terrace returns at once a run with its code, state `planning` and `watch`, exits 0, and the run goes on detached. (3.3.4, 3.4.3, 3.5.1)
 
 3.S2 Given `terrace apply` with its output piped to a file, when the run reaches its question, then the file holds the settled lines, the round's plan, `k7f2 waits for your click and sign-in · expires 15:02` and `terrace watch k7f2`, with no escape codes, and the command exits 4. (3.3.2, 3.5.5) [decision 70]
 
@@ -493,6 +493,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 3.S5 Given a run rejected at its question, when the agent's `wait --json` returns, then its state is `rejected`, not `cancelled`, and `wait` exits 5. (3.4.5, 3.5.6)
 
 3.S6 Given an apply whose summary masks a database password, when the agent reads `show k7f2 api/database --json`, then the attribute has `"sensitive": true` and its value appears nowhere in the output. (3.4.2, 3.4.12)
+
+3.S7 It amends 3.S1: the run returned is the run as it stands once its process has started, `planning` unless it has moved on already, as an apply in an allow tier may on a loaded machine. (3.3.4, 3.4.3) [decision 78]
 
 ## 4. A run's life
 
@@ -1348,27 +1350,31 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 12.1.1 `mint` makes each release: its notes, its version (semver, from `v0.1.0`) and its tag. [decision 45]
 
-12.1.2 `press prepare`, in `mint`'s `pre_tag`, builds on Lee's Mac before the tag, with no CI release job, so a failed build stops the release before anything is public. [decisions 45, 78]
+12.1.2 `scripts/release-build` builds on Lee's Mac before the tag, with no CI release job, so a failed build stops the release before anything is public. [decision 45]
 
 12.1.3 It builds two targets: macOS arm64 and amd64, signed and notarised. [decisions 45, 48]
 
-12.1.4 `press upload`, in `mint`'s `post_release`, attaches the binaries to the GitHub release and moves the Homebrew formula in `leeovery/homebrew-tools`. [decisions 45, 78]
+12.1.4 `scripts/release-upload` attaches the binaries to the GitHub release and moves the Homebrew formula in `leeovery/homebrew-tools`. [decision 45]
 
 12.1.5 terrace installs with `brew install leeovery/tools/terrace`, or with `go install`. [decision 45]
 
 12.1.6 The proving run comes before each release. [decision 45]
 
-12.1.7 The build sets the version `terrace --version` prints from the tag `mint` makes; a `go install` prints the module's version, and a build with none stamped `devel`. [Claude's proposal; decision 78]
+12.1.7 The build sets the version `terrace --version` prints from the tag `mint` makes. [Claude's proposal]
 
 12.1.8 The docs are the README and a page each for the config (`docs/config.md`), the credentials setup (`docs/credentials.md`) and the agent's side (`docs/agents.md`, holding the guide's text). [Claude's proposal]
 
 12.1.9 The repo goes public with v0.1.0, once the spikes carry no machine's paths. [decision 5; spikes/README.md; Claude's proposal]
 
-12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. `press` does the build and the upload, as `.mint.toml` and `.press.toml` say. It amends 12.1.2 and 12.1.4. [decisions 48, 78]
+12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. The details settle at the release milestone. It amends 12.1.2 and 12.1.4. [decision 48]
+
+12.1.12 `press` settles 12.1.10's details. `press prepare`, which `mint`'s `pre_tag` runs after `scripts/gated`, builds, signs and notarises; `press upload`, which `post_release` runs, attaches the binaries and moves the formula, as `.mint.toml` and `.press.toml` say. It amends 12.1.2, 12.1.4 and 12.S1, which name `scripts/release-build` and `scripts/release-upload`. [decision 78]
+
+12.1.13 A `go install` prints the module's version without its `v`, and a build with no version stamped prints `devel`. It amends 12.1.7. [decision 78]
 
 ## 12-S. Scenarios for §12
 
-12.S1 Given the notarisation of the macOS arm64 build fails, when Lee releases, then `press prepare` stops, no tag is pushed, and nothing is public. (12.1.2, 12.1.3)
+12.S1 Given the notarisation of the macOS arm64 build fails, when Lee releases, then `scripts/release-build` stops, no tag is pushed, and nothing is public. (12.1.2, 12.1.3)
 
 ## 13. Milestones
 
@@ -1418,6 +1424,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 13.6 M5: release v0.1.0
 
-13.6.1 Delivers: the README with its art, the docs pages, the release tooling (`.mint.toml`, `.press.toml`, `scripts/gate` and `scripts/gated`) and the Homebrew formula, and v0.1.0. [decisions 45, 78; Claude's proposal]
+13.6.1 Delivers: the README with its art, the docs pages, the release scripts and the Homebrew formula, and v0.1.0. [decision 45; Claude's proposal]
 
 13.6.2 Done when: the proving run passes on a real multi-account estate; `brew install leeovery/tools/terrace` installs the signed binary on a clean Mac and `go install` builds; and the estate terrace came from adopts it and retires its predecessor. [decisions 44, 45; docs/design.md §10; Claude's proposal]
+
+13.6.3 The release scripts are `.mint.toml`, `.press.toml`, `scripts/gate` and `scripts/gated`, with `press` doing the build and the upload (12.1.12). It amends 13.6.1. [decision 78]

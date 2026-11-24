@@ -613,6 +613,9 @@ func TestE2EApplyApprovedThenApplied(t *testing.T) {
 	r := w.start("apply", prodVPC)
 
 	waiting := w.waitBegun(r.Code, hold, 4)
+	if r.State != seam.StatePlanning {
+		t.Errorf("the held apply as started = %s, want planning", r.State)
+	}
 	if waiting.State != seam.StateWaiting || waiting.Needs != seam.NeedClick {
 		t.Fatalf("the apply once waited on = %s needing %s; want waiting for the click", waiting.State, waiting.Needs)
 	}

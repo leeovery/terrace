@@ -28,10 +28,11 @@ diff_exclude = [
 # No CI job runs the tests or builds a release (decision 48): both happen on
 # this Mac, before the irreversible tag and push. press check (preflight)
 # fails in seconds where the signing keychain won't open or the notary login
-# has lapsed, before mint writes notes. scripts/gated passes at once a commit
-# whose tree scripts/gate recorded as passing every gate, or one that changes
-# only docs and the like since such a tree; anything else runs every gate in
-# full, as CLAUDE.md lists them. Then press prepare builds the binaries
+# has lapsed, before mint writes notes. scripts/gated passes a commit whose
+# tree scripts/gate recorded as passing every gate, or one that changes only
+# prose and pictures since such a tree, once govulncheck, which needs the
+# network, finds nothing; anything else runs every gate in full, as
+# CLAUDE.md lists them. Then press prepare builds the binaries
 # .press.toml names, signed with this Mac's Developer ID and notarised, and
 # keeps them, so a failure about the binary, the certificate or Apple's
 # answer stops the release before its tag, with nothing public yet.

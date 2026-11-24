@@ -12,15 +12,21 @@ How a release is made, in order (decision 78). `mint` makes the release: its not
 
 1. **The proving run** (spec 11.1.6, 12.1.6). By hand, on a real multi-account estate: read-only plans, a summary, and a click-level approval of something harmless.
 2. **The tap,** for the first release only. In `leeovery/homebrew-tools`:
-   - Add `Formula/terrace.rb`, in `switchboard.rb`'s shape:
-     - `depends_on :macos` and `license "MIT"`;
-     - an `on_arm` and an `on_intel` block, each with its `url` line, `…/releases/download/v#{version}/terrace_#{version}_darwin_arm64.tar.gz` or `…_darwin_amd64.tar.gz`, and its `sha256` on the very next line, where the update workflow's `sed` looks for it;
+   - Copy `Formula/switchboard.rb` to `Formula/terrace.rb` and rename its class to `Terrace`. Then change:
+     - `desc`, in terrace's own words, and `homepage`, to `https://github.com/leeovery/terrace`;
+     - `version "0.1.0"`;
+     - the two `url` lines, to `…/terrace/releases/download/v#{version}/terrace_#{version}_darwin_arm64.tar.gz` and `…_darwin_amd64.tar.gz`, each with its `sha256` on the very next line, where the update workflow's `sed` looks for it. Placeholder sums do: the workflow writes the real ones;
      - `bin.install "terrace"`;
-     - a test that `terrace --version` prints `terrace #{version}`.
+     - the test, to `assert_match "terrace #{version}", shell_output("#{bin}/terrace --version")`, and drop the caveats.
+
+     `depends_on :macos` and `license "MIT"` stay.
    - In `.github/workflows/update-formula.yml`, add a `terrace` branch to both steps, the update and the commit, as `switchboard`'s, and add `terrace` to the supported tools the error names.
-   - Add `terrace` to the tap's README.
-3. **The repo public** (spec 12.1.9), so the formula can download the release. The first commit's history still holds a machine's paths in a spike; whether to rewrite it is Lee's call.
-4. **The gates on main's tip:** `scripts/gate` on a clean checkout of main, so `pre_tag`'s `scripts/gated` passes at once. It still runs `govulncheck` then.
+   - Add `terrace` to the tap's README, and to its `CLAUDE.md`: the formula list, the public tools' line, and the workflow's "Handles …" line.
+3. **The repo public** (spec 12.1.9), so the formula can download the release.
+   - A spike, `spikes/claude-mod/hooks/register.tsx`, holds a machine's paths, one of which names the proving estate's repo. They are in the tree today and in every commit's tree from 9d9328e on, until a commit replaces them with placeholders.
+   - Rewriting the history to take them out is Lee's call. A rewrite changes every commit's hash, so it comes before the v0.1.0 tag.
+   - Also for Lee's eye before going public: `CLAUDE.md`, line 15, and `docs/decisions.md`, line 57, name the employer the project isn't.
+4. **The gates on main's tip:** `scripts/gate` on a clean checkout of main, so `pre_tag`'s `scripts/gated` passes at once. It still runs `govulncheck` then. Release from the clone whose record holds that tree, as the record lives in its git folder: any other clone falls back to every gate, some 40 minutes.
 
 ## The release
 
@@ -37,7 +43,9 @@ It needs, on this Mac:
 - the notarytool profile, signed in;
 - `gh`, signed in with write access to `leeovery/terrace` and the right to dispatch to `leeovery/homebrew-tools`;
 - Rosetta, as `press` runs the amd64 binary to check its version;
-- `mint` (`brew install leeovery/tools/mint`) and `press`, both on the PATH.
+- `mint` (`brew install leeovery/tools/mint`) and `press`, both on the PATH, with what `press` needs itself: Go, `uv` and Xcode's command-line tools, which `press check` reports;
+- the network, for `govulncheck`, which `scripts/gated` runs even on a tree it passes;
+- where `scripts/gated` falls back to every gate, every gate's tools: `golangci-lint`, and `mise` with the pinned `shellcheck`, `tofu` and `terragrunt` the demo world's checks run, and macOS's own bash 3.2 at `/bin/bash`.
 
 ## After
 

@@ -41,7 +41,7 @@ demo/check.sh
 PATH=/bin:$PATH demo/check.sh
 ```
 
-`scripts/gate` is the one command for the whole list: every gate above, the demo world's checks among them, stopping at the first that fails. On a clean checkout that passes, it records the tree, which `scripts/gated`, the release's gate, then passes without running them again, as it passes changes since to the paths it holds inert, such as `docs/`. A test that reads a file under an inert path takes that path off `scripts/gated`'s inert list, as `docs/guide.md` is.
+`scripts/gate` is the one command for the whole list: every gate above, the demo world's checks among them, stopping at the first that fails. On a clean checkout that passes, it records the tree, which `scripts/gated`, the release's gate, then passes without running them again, as it passes changes since to the files it holds inert: prose and pictures, Markdown and `art/`'s images. A test or build that reads a file `scripts/gated` holds inert takes that file off its inert list by name, as `docs/guide.md` and `internal/guide/guide.md` are.
 
 ## House rules
 

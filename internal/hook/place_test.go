@@ -18,7 +18,9 @@ import (
 // times the CPU time, where reading each word from every start would take
 // sixteen; a line read quickly either way passes, as such short times are
 // noise. It counts CPU time, not the clock's, as the time a machine under
-// load gives to other processes swamps the clock's.
+// load gives to other processes swamps the clock's. It and the
+// package's other tests must stay serial, as RUSAGE_SELF counts the CPU
+// time of the whole process.
 func TestReadsALineInTimeNearLinearInItsLength(t *testing.T) {
 	tests := []struct {
 		name string
