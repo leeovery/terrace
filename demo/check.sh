@@ -37,6 +37,10 @@
 #                  exported cd
 #   copy           a copy of a world runs as itself, under a caller's
 #                  exported sed too, and leaves the original's state alone
+#   claude         claude.sh opens a stand-in Claude Code in a world of its
+#                  own, its token on a descriptor and in no environment, and
+#                  a login shell's PATH naming the world's tools alone; it
+#                  stops before Claude Code starts where world.sh refuses
 #   determinism    worlds built at two paths make the commits and stage the
 #                  tree whose hashes this file holds
 #   lint           shellcheck passes the scripts, and OpenTofu and Terragrunt
@@ -58,7 +62,7 @@ set -euo pipefail
 expected_head=d100b7040c12fc6e3c0faad883774b5b28336be5
 expected_tree=68f1f91e51e88cfdfb5a1b793b521e814416f279
 
-all_checks="fresh applied output-change hold cancel slow failure guard env copy determinism lint"
+all_checks="fresh applied output-change hold cancel slow failure guard env copy claude determinism lint"
 
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 
@@ -511,6 +515,62 @@ check_determinism() {
 	new_folder other
 	got="$(DEMO_WORLD="$other" && world applied && hashes)" || fail "determinism: building a world at $other failed"
 	[ "$got" = "$expected" ] || fail "determinism: a world at another path has the hashes"$'\n'"$got"
+}
+
+# Runs claude.sh in a home of its own, $1, whose native Claude Code is a
+# stand-in, with the world DEMO_CLAUDE_WORLD names $2 and the token file $3,
+# its output in claude.out under $1.
+run_claude() {
+	env -u DEMO_CLAUDE HOME="$1" DEMO_CLAUDE_WORLD="$2" DEMO_CLAUDE_TOKEN_FILE="$3" \
+		"$here/claude.sh" </dev/null >"$1/claude.out" 2>&1
+}
+
+# claude.sh opens Claude Code, a stand-in recording what it was given, in
+# a world of its own with a stand-in terrace, its token on a descriptor and
+# in no environment, and the world's tools alone on a login shell's PATH;
+# and in a folder world.sh refuses, it stops before anything starts.
+check_claude() {
+	local home session token record line tools refused before
+	new_folder home
+	new_folder session
+	(DEMO_WORLD="$session" && world applied)
+	# shellcheck disable=SC2016 # expanded by the stand-in
+	printf '#!/bin/sh\n[ "$1" = setup ]\n' >"$session/bin/terrace"
+	chmod +x "$session/bin/terrace"
+	token="sk-ant-oat01-$(printf 'x%.0s' {1..90})"
+	printf '%s' "$token" >"$home/token"
+	record="$home/record"
+	mkdir -p "$home/.local/bin"
+	# shellcheck disable=SC2016 # expanded by the stand-in
+	printf '%s\n' '#!/bin/bash' '{' \
+		'echo "args=$*"' 'echo "pwd=$PWD"' 'env | sed "s/^/env:/"' \
+		'for fd in 3 4 5 6 7 8 9; do [ ! -e "/dev/fd/$fd" ] || echo "open=$fd"; done' \
+		'[ -z "${CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR:-}" ] || echo "token=$(cat <&"$CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")"' \
+		"/bin/bash -c -l 'command -v terrace terragrunt tofu git' | sed s/^/tool:/" \
+		"} >'$record'" >"$home/.local/bin/claude"
+	chmod +x "$home/.local/bin/claude"
+
+	run_claude "$home" "$session" "$home/token" || fail "claude: claude.sh failed:"$'\n'"$(cat "$home/claude.out")"
+	[ -f "$record" ] || fail "claude: claude.sh didn't start Claude Code"
+	tools="$(sed -n 's/^tool://p' "$record")"
+	[ "$tools" = "$session/bin/terrace"$'\n'"$session/bin/terragrunt"$'\n'"$session/bin/tofu"$'\n'"$session/bin/git" ] ||
+		fail "claude: a login shell's PATH in the session finds:"$'\n'"$tools"
+	grep -qxF "token=$token" "$record" || fail "claude: the token didn't arrive on its descriptor"
+	! grep '^env:' "$record" | grep -qF -- "$token" || fail "claude: the token is in the session's environment"
+	for line in "env:HOME=$session/home" "env:USER=demo" "pwd=$session/home/infra" "env:SHELL=/bin/bash"; do
+		grep -qxF -- "$line" "$record" || fail "claude: the session lacks $line"
+	done
+
+	rm -f -- "$record"
+	new_folder refused
+	touch "$refused/foreign"
+	before="$(fingerprint "$refused")"
+	! run_claude "$home" "$refused" "$home/token" || fail "claude: claude.sh opened a world world.sh refuses"
+	grep -qF "holds something other than a demo world" "$home/claude.out" ||
+		fail "claude: claude.sh stopped without world.sh's refusal:"$'\n'"$(cat "$home/claude.out")"
+	[ ! -e "$record" ] || fail "claude: Claude Code started in a world world.sh refused"
+	[ "$(fingerprint "$refused")" = "$before" ] || fail "claude: claude.sh wrote into a folder world.sh refused"
+	rm -r -- "$refused/foreign" "$home/.local" "$home/token" "$home/claude.out"
 }
 
 # The gates the demo's files pass before a merge: shellcheck on the
