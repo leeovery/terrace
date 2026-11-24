@@ -1156,7 +1156,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 8.5.1 Home shows recent runs where rows are spare, with the rows `terrace runs` prints, newest first and reaching past today, and only where there's room for a blank row, the title and two runs. [decisions 29, 31, 39]
 
-8.5.2 `q`, Esc and Ctrl-C leave home at once. `s`, `w`, `p` and `a` leave it to show, watch, plan or apply what's under the cursor, as that command would, once the terminal is put back. [decision 75]
+8.5.2 `q`, Esc and Ctrl-C leave home at once. `s`, `w`, `p` and `a` leave it to show, watch, plan or apply what's under the cursor, as that command would, once the terminal is put back. In the search, Esc goes back to the columns and letters type into it, `q`, `s`, `w`, `p` and `a` among them; Ctrl-C leaves home. [decisions 75, 76]
 
 8.5.3 While discovery runs, home shows the units the last discovery kept, its header reading `⠋ finding units`, the spinner turning with the clock; with none kept, the spinner over empty columns. One discovery serves the units and the logins, whose clouds home asks again each minute. [decision 76]
 
