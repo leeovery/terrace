@@ -23,7 +23,7 @@ How a release is made, in order (decision 78). `mint` makes the release: its not
    - In `.github/workflows/update-formula.yml`, add a `terrace` branch to both steps, the update and the commit, as `switchboard`'s, and add `terrace` to the supported tools the error names.
    - Add `terrace` to the tap's README, and to its `CLAUDE.md`: the formula list, the public tools' line, and the workflow's "Handles …" line.
 3. **The repo public** (spec 12.1.9), so the formula can download the release.
-   - A spike, `spikes/claude-mod/hooks/register.tsx`, holds a machine's paths, one of which names the proving estate's repo. They are in the tree today and in every commit's tree from 9d9328e on, until a commit replaces them with placeholders.
+   - A spike, `spikes/claude-mod/hooks/register.tsx`, holds a machine's paths, one of which names the proving estate's repo. They are in every commit's tree from 9d9328e until 90a6c2f, which replaces them with placeholders.
    - Rewriting the history to take them out is Lee's call. A rewrite changes every commit's hash, so it comes before the v0.1.0 tag.
    - Also for Lee's eye before going public: `CLAUDE.md`, line 15, and `docs/decisions.md`, line 57, name the employer the project isn't.
 4. **The gates on main's tip:** `scripts/gate` on a clean checkout of main, so `pre_tag`'s `scripts/gated` passes at once. It still runs `govulncheck` then. Release from the clone whose record holds that tree, as the record lives in its git folder: any other clone falls back to every gate, some 40 minutes.

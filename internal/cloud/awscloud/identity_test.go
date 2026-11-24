@@ -19,7 +19,7 @@ import (
 )
 
 func TestNewRefusesAHomeThatIsntAbsolute(t *testing.T) {
-	for _, home := range []string{"", "home/lee"} {
+	for _, home := range []string{"", "home/alex"} {
 		t.Run(home, func(t *testing.T) {
 			_, err := New(cloud.Config{Home: home, Now: time.Now})
 
@@ -31,7 +31,7 @@ func TestNewRefusesAHomeThatIsntAbsolute(t *testing.T) {
 }
 
 const (
-	prodRO      cloud.ARN = "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee"
+	prodRO      cloud.ARN = "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/alex"
 	deployerARN cloud.ARN = "arn:aws:sts::111122223333:assumed-role/Deployer/terrace"
 	builderARN  cloud.ARN = "arn:aws:iam::111122223333:user/ci/builder"
 )
@@ -44,7 +44,7 @@ func TestIdentityIsWhoseCredentialsAProfileHolds(t *testing.T) {
 	}{
 		{"an Identity Center profile, until its sign-in ends", "acme-prod", cloud.Identity{Account: prodID, ARN: prodRO, PermissionSet: "ReadOnly", SignedInUntil: validUntil}},
 		{"a legacy Identity Center profile", "acme-staging", cloud.Identity{Account: stagingID, PermissionSet: "ReadOnly", SignedInUntil: validUntil,
-			ARN: "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee"}},
+			ARN: "arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/alex"}},
 		{"static keys, with no end known", "acme-keys", cloud.Identity{Account: stagingID, ARN: "arn:aws:iam::444455556666:user/ci/deployer"}},
 		{"static keys that win over the profile's Identity Center settings", "acme-keys-sso", cloud.Identity{Account: prodID, ARN: builderARN}},
 		{"a role assumed from static keys", "acme-shared", cloud.Identity{Account: sharedID, ARN: "arn:aws:sts::777788889999:assumed-role/Deployer/terrace"}},
@@ -555,7 +555,7 @@ func TestTheFingerprintChangesWithWhatTheCredentialsResolveTo(t *testing.T) {
 		change  func(f *fakeAWS, home string)
 	}{
 		{"another user signs in to the profile", "acme-prod", func(f *fakeAWS, _ string) {
-			f.callers["AKIDPRODRO"] = strings.Replace(f.callers["AKIDPRODRO"], "/lee", "/sam", 1)
+			f.callers["AKIDPRODRO"] = strings.Replace(f.callers["AKIDPRODRO"], "/alex", "/sam", 1)
 		}},
 		{"the profile is edited to assume another role", "acme-chain", func(f *fakeAWS, home string) {
 			writeFile(f.t, filepath.Join(home, ".aws", "config"), strings.Replace(testConfig,
@@ -645,8 +645,8 @@ func TestLastingDropsAnAssumedRolesSessionAlone(t *testing.T) {
 		{"another role's, which keeps its role's name",
 			"arn:aws:sts::111122223333:assumed-role/Builder/run-1", "arn:aws:sts::111122223333:assumed-role/Builder"},
 		{"a permission set's session, which names the user",
-			"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee",
-			"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/lee"},
+			"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/alex",
+			"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/alex"},
 		{"a user", "arn:aws:iam::111122223333:user/ci/deployer", "arn:aws:iam::111122223333:user/ci/deployer"},
 	}
 	for _, tt := range tests {

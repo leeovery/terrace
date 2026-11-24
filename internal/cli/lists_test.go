@@ -495,7 +495,7 @@ func someAccounts() []lists.Account {
 					Login: lists.Login{ExpiredAt: epoch.Add(-time.Hour), Command: "aws sso login --profile acme-prod-apply"},
 					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}},
 			},
-			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete", SetUp: true}},
+			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete"}},
 		},
 		{
 			Name: "acme-shared", ID: "777788889999", Tiers: []config.TierName{"shared"},
@@ -503,7 +503,7 @@ func someAccounts() []lists.Account {
 				{Phases: []config.Phase{config.PhasePlan, config.PhaseApply}, Login: lists.Login{SignedIn: true, Reaches: "444455556666"},
 					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: "444455556666"}}},
 			},
-			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete"}},
+			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", NotSetUp: lists.SigninMissing}},
 		},
 		{
 			Name: "acme-staging", ID: "444455556666", Tiers: []config.TierName{"staging"},

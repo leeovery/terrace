@@ -5,6 +5,10 @@ package guide
 
 import _ "embed"
 
+// docs/guide.md is a copy of guide.md, for readers of the repo; a test
+// holds the two the same.
+//go:generate cp guide.md ../../docs/guide.md
+
 //go:embed guide.md
 var text string
 

@@ -222,6 +222,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.3.22 A config terrace can't read stops every command that starts a run or reads the estate. `show`, `wait`, `cancel`, `note` and `runs` read past it, so a run under way can still be followed and cancelled (4.8.8). It amends 2.3.19 and 2.S5. [decision 61; Claude's call]
 
+2.3.23 `watch` and `approve` read past a config terrace can't read too, so a run under way can still be watched and approved. It amends 2.3.22. [Claude's call, from the code]
+
 ### 2.4 Tiers across a run
 
 2.4.1 Tiers match units, not targets. A run over a folder takes, for each verb, the strictest setting across its units: `never` over `human` over `allow`. A target above the environment level takes the strictest tier beneath it. [decision 9; docs/design.md §5]
@@ -754,6 +756,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.1.6 Where a run needs the sign-in and its tier names no delete sign-in, or the AWS config has no such profile, the run can't be approved. Its question says the sign-in isn't set up and how to set it up, offers no approve key, and the run waits until it's rejected or cancelled or expires. [decision 30; Claude's proposal]
 
+5.1.7 A delete sign-in is set up only where the AWS config makes its profile an Identity Center sign-in of its own: one whose own settings name its start URL, region, account and permission set, with no role assumed on top and no sign-in taken from another profile, since the device sign-in's keys are the permission set's own (5.5.1). Where a run's tier names a delete sign-in that isn't set up, the run can't be approved, as where it names none. It amends 5.1.6. [Claude's call]
+
 ### 5.2 The question
 
 5.2.1 Only `a` and `r` answer the approval question, and `a` and `q` a plan's offer. Enter answers nothing, and keys typed before it's drawn are thrown away. [decision 38; decision 70]
@@ -817,6 +821,12 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 5.5.12 v1 brings Setup 2 in as the recommended setup, after a spike proves the sandbox closes both gaps: the agent reading the delete credentials from the apply's environment, which signing out doesn't revoke (5.5.9, 5.5.10); and the agent writing terrace's records, so that a record can't be trusted to say who approved what (5.5.8 already keeps the sign-in's link and code out of them). If it can't, both are documented as known limits of v1. Without Setup 2, the gate still stops mistakes and a careless agent. [decision 47]
 
 5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits, and a third that follows from the second: a run's folder the agent writes, its record or its socket, can send a genuine sign-in's keys to a listener of its own. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
+
+5.5.14 A sign-in by a user who can't take the delete permission set says the delete user must sign in, and how to sign in as another user, without naming the user who signed in. It amends 5.5.7. [decision 69; Claude's call]
+
+5.5.15 The known limits of 5.5.13 live on a page of their own, `docs/known-limits.md`, with every other known limit; `docs/credentials.md` points to it. It amends 5.5.13. [Claude's call]
+
+5.5.16 An agent that drives a view through a pseudo-terminal, as `script` or `tmux` does, reads the sign-in's link and code as the person would, and can press its keys. 5.5.3 and 5.5.8 hold for what terrace returns to the agent, not for a terminal the agent drives; this is a known limit, stated in `docs/known-limits.md`. It amends 5.5.3 and 5.5.8. [Claude's call]
 
 ### 5.6 The hook
 
@@ -1367,6 +1377,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 12.1.9 The repo goes public with v0.1.0, once the spikes carry no machine's paths. [decision 5; spikes/README.md; Claude's proposal]
 
 12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. The details settle at the release milestone. It amends 12.1.2 and 12.1.4. [decision 48]
+
+12.1.11 The guide's text is `docs/guide.md`, a page of its own that `docs/agents.md` links to, held by a test byte for byte the same as the text `terrace guide` prints. It amends 12.1.8. [decision 77; Claude's call]
 
 12.1.12 `press` settles 12.1.10's details. `press prepare`, which `mint`'s `pre_tag` runs after `scripts/gated`, builds, signs and notarises; `press upload`, which `post_release` runs, attaches the binaries and moves the formula, as `.mint.toml` and `.press.toml` say. It amends 12.1.2, 12.1.4 and 12.S1, which name `scripts/release-build` and `scripts/release-upload`. [decision 78]
 

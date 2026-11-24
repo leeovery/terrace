@@ -179,17 +179,17 @@ func TestSpecOfMapsTheStart(t *testing.T) {
 }
 
 // 5.1.6, 5.5.1: the delete sign-in is set up where the tier its apply runs
-// under names one, and the AWS config has that profile; a plan's is its
-// offer's. Its keys must act as the permission set the profile's own
-// Identity Center sign-in names, in its account: a profile with none, one
-// that assumes a role on top, or one that signs in through another's, has
-// no role whose keys the run takes. The keys act in the apply profile's
+// under names one, and the AWS config makes that profile an Identity
+// Center sign-in of its own; a plan's is its offer's. A profile with no
+// sign-in, one that assumes a role on top, one that signs in through
+// another's, or one whose sign-in is incomplete, isn't set up, so nothing
+// can approve the run's deletes, rather than its sign-in failing after the
+// click. The keys act in the apply profile's
 // region, as a normal apply does, or failing that the profile's own.
 func TestSpecOfSaysWhetherTheDeleteSignInIsSetUp(t *testing.T) {
 	unnamed := production()
 	delete(unnamed.Profiles, config.PhaseDeleteSignin)
 	setUp := engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-2"}
-	unlocking := engine.DeleteSignIn{Profile: "acme-prod-delete", Region: "eu-west-2"}
 	tests := []struct {
 		name     string
 		started  start.Started
@@ -198,11 +198,13 @@ func TestSpecOfSaysWhetherTheDeleteSignInIsSetUp(t *testing.T) {
 	}{
 		{"named, and in the AWS config", start.Started{Policy: production()}, profilesOf("acme-prod-delete"), setUp},
 		{"named, and in the AWS config with no sign-in of its own", start.Started{Policy: production()},
-			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.IdentityCenter = nil }), unlocking},
+			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.IdentityCenter = nil }), engine.DeleteSignIn{}},
 		{"named, assuming a role on top", start.Started{Policy: production()},
-			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.RoleARN = "arn:aws:iam::111122223333:role/Delete" }), unlocking},
+			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.RoleARN = "arn:aws:iam::111122223333:role/Delete" }), engine.DeleteSignIn{}},
 		{"named, signing in through another profile's", start.Started{Policy: production()},
-			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.IdentityCenter.Profile = "acme-sso" }), unlocking},
+			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.IdentityCenter.Profile = "acme-sso" }), engine.DeleteSignIn{}},
+		{"named, with a sign-in that names no permission set", start.Started{Policy: production()},
+			profilesOf("acme-prod-delete").as(func(p *cloud.Profile) { p.IdentityCenter.RoleName = "" }), engine.DeleteSignIn{}},
 		{"named, beside an apply profile naming a region, in the apply profile's", start.Started{Policy: production()},
 			profilesOf("acme-prod-delete", "acme-prod-apply"), engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-1"}},
 		{"named, beside an apply profile naming none, in its own", start.Started{Policy: production()},
@@ -267,7 +269,7 @@ func (f fakeProfiles) Profile(_ context.Context, name config.ProfileName) (cloud
 	p := cloud.Profile{Name: name, Region: "eu-west-1"}
 	if name == "acme-prod-delete" {
 		p.Region = "eu-west-2"
-		p.IdentityCenter = &cloud.IdentityCenter{Profile: name, AccountID: "111122223333", RoleName: "DeleteAccess"}
+		p.IdentityCenter = &cloud.IdentityCenter{Profile: name, Session: "acme", StartURL: "https://my-sso-portal.awsapps.com/start", Region: "eu-west-1", AccountID: "111122223333", RoleName: "DeleteAccess"}
 	}
 	if f.shape != nil {
 		f.shape(&p)

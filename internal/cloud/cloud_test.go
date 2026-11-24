@@ -101,7 +101,7 @@ func TestLoginCommandQuotesAnUnusualProfileName(t *testing.T) {
 	}{
 		{"acme-prod", "aws sso login --profile acme-prod"},
 		{"acme prod", "aws sso login --profile 'acme prod'"},
-		{"lee's", `aws sso login --profile 'lee'\''s'`},
+		{"alex's", `aws sso login --profile 'alex'\''s'`},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.profile), func(t *testing.T) {
@@ -139,6 +139,36 @@ func TestLoginCommandIsNoneForAnIncompleteSetup(t *testing.T) {
 	}
 }
 
+// 5.1.7, 5.5.1: a delete sign-in's profile is an Identity Center sign-in
+// of its own, whole, with no role on top; a role chained from another
+// profile's sign-in is no sign-in of its own.
+func TestOwnSignInIsAProfilesWholeSignInWithNoRoleOnTop(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile cloud.Profile
+		want    bool
+	}{
+		{"its own sign-in", cloud.Profile{Name: "acme-prod-delete", IdentityCenter: identityCenter("acme-prod-delete")}, true},
+		{"no sign-in", cloud.Profile{Name: "acme-prod-delete"}, false},
+		{"a role on top of its own sign-in", cloud.Profile{Name: "acme-prod-delete", RoleARN: "arn:aws:iam::111122223333:role/Delete", IdentityCenter: identityCenter("acme-prod-delete")}, false},
+		{"a role chained from another's sign-in", cloud.Profile{Name: "acme-prod-delete", RoleARN: "arn:aws:iam::111122223333:role/Delete", IdentityCenter: identityCenter("acme-prod")}, false},
+		{"an incomplete sign-in", cloud.Profile{Name: "acme-prod-delete", IdentityCenter: &cloud.IdentityCenter{Profile: "acme-prod-delete", AccountID: "111122223333"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ic, got := tt.profile.OwnSignIn()
+
+			want := (*cloud.IdentityCenter)(nil)
+			if tt.want {
+				want = tt.profile.IdentityCenter
+			}
+			if got != tt.want || ic != want {
+				t.Errorf("OwnSignIn() = %v, %t, want %v, %t", ic, got, want, tt.want)
+			}
+		})
+	}
+}
+
 // identityCenter is a complete Identity Center setup for profile.
 func identityCenter(profile config.ProfileName) *cloud.IdentityCenter {
 	return &cloud.IdentityCenter{
@@ -152,10 +182,10 @@ func TestConfigCheckRefusesWhatADriverCantUse(t *testing.T) {
 		cfg  cloud.Config
 		want error
 	}{
-		{"an absolute home and a clock", cloud.Config{Home: "/home/lee", Now: time.Now}, nil},
+		{"an absolute home and a clock", cloud.Config{Home: "/home/alex", Now: time.Now}, nil},
 		{"no home", cloud.Config{Now: time.Now}, cloud.ErrBadConfig},
 		{"a relative home", cloud.Config{Home: "home", Now: time.Now}, cloud.ErrBadConfig},
-		{"no clock", cloud.Config{Home: "/home/lee"}, cloud.ErrBadConfig},
+		{"no clock", cloud.Config{Home: "/home/alex"}, cloud.ErrBadConfig},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
