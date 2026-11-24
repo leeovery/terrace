@@ -270,7 +270,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.6.6 The engine talks to Terragrunt through one narrow internal interface: list units, plan, apply, read results. Terragrunt's CLI details live in one place, and engine tests run against a fake. [decision 16; docs/design.md §4.3]
 
-2.6.7 Left to the builder: whether and how discovery is cached between commands, provided every run takes its units, and so its tiers, from a discovery made as it starts, never from a cache; a cache may serve home's browsing alone, and home shows what it has found while discovery runs. [design/terminal-ui.md, "The full-screen views"; the proviso on runs is Claude's derivation, from 1.1.7]
+2.6.7 Left to the builder: whether and how discovery is cached between commands, provided every run takes its units, and so its tiers, from a discovery made as it starts, never from a cache; a cache may serve home's browsing alone. Home keeps its last discovery of each repo in the state folder, written whole, and opens on it while a fresh discovery runs. [design/terminal-ui.md, "The full-screen views"; the proviso on runs is Claude's derivation, from 1.1.7; decision 76]
 
 2.6.8 Every unit under the target counts toward the run's tier policy (2.4.1), whether or not its exclude block leaves it out. Exclusions come from Terragrunt's own report as the run goes, and the summary lists them with their reasons (2.6.4). [decision 50]
 
@@ -1155,6 +1155,14 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 ### 8.5 Home
 
 8.5.1 Home shows recent runs where rows are spare, with the rows `terrace runs` prints, newest first and reaching past today, and only where there's room for a blank row, the title and two runs. [decisions 29, 31, 39]
+
+8.5.2 `q`, Esc and Ctrl-C leave home at once. `s`, `w`, `p` and `a` leave it to show, watch, plan or apply what's under the cursor, as that command would, once the terminal is put back. [decision 75]
+
+8.5.3 While discovery runs, home shows the units the last discovery kept, its header reading `⠋ finding units`, the spinner turning with the clock; with none kept, the spinner over empty columns. One discovery serves the units and the logins, whose clouds home asks again each minute. [decision 76]
+
+8.5.4 `s`, `w`, `p` and `a` act only on a row the person can see: never where the cursor's row isn't drawn, never in a burst, and never from a key read before the frame that showed what they'd act on. [decision 76, after decision 38]
+
+8.5.5 In the search, letters type into the query, and its key line names only the keys that work there. A name wider than its column is cut with `…`, a unit's path from its start, so every column, and the unit under the cursor, keep their room. [decision 76]
 
 ### 8.6 The build
 
