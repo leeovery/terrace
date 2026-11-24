@@ -101,7 +101,7 @@ func TestLoginCommandQuotesAnUnusualProfileName(t *testing.T) {
 	}{
 		{"acme-prod", "aws sso login --profile acme-prod"},
 		{"acme prod", "aws sso login --profile 'acme prod'"},
-		{"lee's", `aws sso login --profile 'lee'\''s'`},
+		{"alex's", `aws sso login --profile 'alex'\''s'`},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.profile), func(t *testing.T) {
@@ -152,10 +152,10 @@ func TestConfigCheckRefusesWhatADriverCantUse(t *testing.T) {
 		cfg  cloud.Config
 		want error
 	}{
-		{"an absolute home and a clock", cloud.Config{Home: "/home/lee", Now: time.Now}, nil},
+		{"an absolute home and a clock", cloud.Config{Home: "/home/alex", Now: time.Now}, nil},
 		{"no home", cloud.Config{Now: time.Now}, cloud.ErrBadConfig},
 		{"a relative home", cloud.Config{Home: "home", Now: time.Now}, cloud.ErrBadConfig},
-		{"no clock", cloud.Config{Home: "/home/lee"}, cloud.ErrBadConfig},
+		{"no clock", cloud.Config{Home: "/home/alex"}, cloud.ErrBadConfig},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

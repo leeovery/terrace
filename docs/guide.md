@@ -74,7 +74,7 @@ Times are RFC 3339 with their offset, durations seconds, unit paths slash paths 
 | `results` | optional: each unit's outcome, once it has applied |
 | `unchanged`, `excluded` | optional, once closed: the units with nothing to change; those Terragrunt left out, each `unit` and `reason` |
 
-### summary
+### `summary`
 
 | field | holds |
 |---|---|
@@ -89,7 +89,7 @@ Times are RFC 3339 with their offset, durations seconds, unit paths slash paths 
 
 A change is a `kind`, an `address`, and optional `deposed`, `from` (where a move takes it from), `imports`, `why` (the plan's reason) and `attributes`. An attribute is a `name`, optional `before` and `after`, optional `why` (`forces_replacement`, `drift`), `sensitive` and `known_after_apply`.
 
-### results
+### `results`
 
 | field | holds |
 |---|---|
@@ -102,11 +102,11 @@ A change is a `kind`, an `address`, and optional `deposed`, `from` (where a move
 | `mocks`, `account_mismatch` | optional: the mock outputs that kept it from applying; the account guard holding it back, `expected`, `found`, `profile` |
 | `not_applied`, `standing`, `diagnostic` | optional: the changes that didn't apply, the resources that stand as they were, OpenTofu's lines where it failed |
 
-### show <code> <unit> and show <code> <address>
+### `show <code> <unit>` and `show <code> <address>`
 
 `show <code> <unit> --json` gives `code`, `unit`, `name`, `round`, the unit's `flags`, its `resources` and its `outputs`. `show <code> <address> --json` gives `code`, `unit`, `name`, `round` and one `resource` with every attribute. A resource is a change, as above, with its `flags`.
 
-### ls, accounts, output
+### `ls`, `accounts` and `output`
 
 `ls --json` gives `units`, a list:
 
