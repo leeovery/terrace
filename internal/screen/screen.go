@@ -43,6 +43,15 @@ type View interface {
 	Tick(ctx context.Context, now time.Time) error
 }
 
+// ShownView is a view told when the frame it last drew is on the screen:
+// once the frame's write returns, or once it's found the same as the frame
+// on the screen and written again not at all. A key read before then was
+// typed at the frame before.
+type ShownView interface {
+	View
+	Shown(at time.Time)
+}
+
 // The escapes the surface writes: the alternate screen entered and left,
 // the cursor hidden and shown, the cursor home, the rest of a row erased,
 // and a frame's writes held together, as terminals that know synchronized
@@ -98,6 +107,9 @@ type Surface struct {
 	// written is the frame last written, so one the same isn't written
 	// again; empty where the screen was taken afresh.
 	written string
+	// writtenAt is the terminal's size the frame on the screen was written
+	// at.
+	writtenAt Size
 	// shownAt is when the frame first written since the screen was last
 	// taken, or the terminal resized, was on it: a key read before then
 	// was typed at what the person couldn't see, and is thrown away
@@ -131,7 +143,7 @@ func (s *Surface) Run(ctx context.Context, v View) (err error) {
 	}()
 	tick := time.NewTicker(TickEvery)
 	defer tick.Stop()
-	s.retaken = true
+	s.retake()
 	if err := s.draw(v); err != nil {
 		return err
 	}
@@ -155,7 +167,7 @@ func (s *Surface) next(ctx context.Context, v View, tick <-chan time.Time) (bool
 	case k := <-s.Keyboard.Keys:
 		return s.key(ctx, v, k)
 	case <-s.Resizes:
-		s.retaken = true
+		s.retake()
 	case <-tick:
 		if s.away {
 			return false, s.comeBack(ctx, v)
@@ -172,22 +184,35 @@ func (s *Surface) next(ctx context.Context, v View, tick <-chan time.Time) (bool
 }
 
 // key gives v k, where it was read once the frame that took the screen
-// was on it. A resize waiting as k comes is drawn first, as what k was
-// typed at had moved.
+// was on it. Where the terminal was resized and the frame at its new size
+// isn't written yet, as a resize waiting as k comes says, or a size other
+// than the frame's was written at, k was typed at what had moved: the
+// frame is drawn, and k thrown away.
 func (s *Surface) key(ctx context.Context, v View, k terminal.Key) (bool, error) {
-	select {
-	case <-s.Resizes:
-		s.retaken = true
-		if err := s.draw(v); err != nil {
-			return false, err
-		}
-	default:
+	if s.resized() {
+		s.retake()
+		return false, s.draw(v)
 	}
 	if s.away || s.retaken || k.At.Before(s.shownAt) {
 		return false, nil
 	}
 	return v.Key(ctx, k)
 }
+
+// resized reports whether the terminal was resized since the frame on the
+// screen was written: a resize waiting, or its size now another.
+func (s *Surface) resized() bool {
+	select {
+	case <-s.Resizes:
+		return true
+	default:
+	}
+	return !s.away && s.Size() != s.writtenAt
+}
+
+// retake has the next frame take the screen: written whole, and stamped as
+// on it once written.
+func (s *Surface) retake() { s.retaken, s.written = true, "" }
 
 // suspend answers a Ctrl-Z: the alternate screen left and the cursor
 // shown, the process stopped with the terminal as it was, and once
@@ -206,7 +231,8 @@ func (s *Surface) suspend(ctx context.Context, v View) error {
 	if s.Foreground != nil && !s.Foreground() {
 		return nil
 	}
-	s.away, s.retaken = false, true
+	s.away = false
+	s.retake()
 	if _, err := io.WriteString(s.Out, Enter); err != nil {
 		return err
 	}
@@ -219,7 +245,8 @@ func (s *Surface) comeBack(ctx context.Context, v View) error {
 	if !s.Foreground() {
 		return nil
 	}
-	s.away, s.retaken = false, true
+	s.away = false
+	s.retake()
 	if s.Resume != nil {
 		if err := s.Resume(); err != nil {
 			return err
@@ -232,9 +259,10 @@ func (s *Surface) comeBack(ctx context.Context, v View) error {
 }
 
 // draw writes v's frame at the terminal's size now, but where it's the
-// frame last written, or the screen is the shell's. The first frame since
-// the screen was taken is stamped as on it once its write returns, and the
-// keys fenced, so every key typed before it could be seen is thrown away.
+// frame last written, or the screen is the shell's; and tells v, where it
+// asks, once the frame is on the screen. The first frame since the screen
+// was taken is stamped as on it once its write returns, and the keys
+// fenced, so every key typed before it could be seen is thrown away.
 func (s *Surface) draw(v View) error {
 	if s.away {
 		return nil
@@ -245,7 +273,10 @@ func (s *Surface) draw(v View) error {
 		if _, err := io.WriteString(s.Out, w); err != nil {
 			return err
 		}
-		s.written = w
+		s.written, s.writtenAt = w, size
+	}
+	if sv, ok := v.(ShownView); ok {
+		sv.Shown(s.Now())
 	}
 	if !s.retaken {
 		return nil

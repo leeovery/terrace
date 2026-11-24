@@ -3,7 +3,6 @@ package listview
 import (
 	"fmt"
 	"math/rand/v2"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -183,15 +182,11 @@ func sweepTree(t *testing.T, i int, tree Tree, widths []int) int {
 }
 
 // sweptWidths are the widths the sweep lays each tree at: every one from
-// leastSwept to mostSwept; under the race detector, which runs it some ten
-// times slower, every one to 60, those each side of the tree's
-// breakpoints, 70 and 100, and of 108, and every seventh between.
+// leastSwept to mostSwept.
 func sweptWidths() []int {
-	var out []int
+	out := make([]int, 0, mostSwept-leastSwept+1)
 	for w := leastSwept; w <= mostSwept; w++ {
-		if !raced || w <= 60 || w%7 == 0 || w == mostSwept || slices.Contains([]int{69, 70, 71, 99, 100, 101, 107, 108, 109}, w) {
-			out = append(out, w)
-		}
+		out = append(out, w)
 	}
 	return out
 }

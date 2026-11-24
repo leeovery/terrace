@@ -114,11 +114,11 @@ func TestShowAndWatchActOnTheRunTheFrameShowed(t *testing.T) {
 		for _, key := range []rune{'s', 'w'} {
 			src := &worlds{homeWorld(), held}
 			h := home.New(src, src.next())
-			h.Draw(size, at1410)
+			onScreen(h, size, at1410)
 			if err := h.Tick(t.Context(), at1410.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			h.Draw(size, at1410.Add(time.Second))
+			onScreen(h, size, at1410.Add(time.Second))
 			if left, _ := h.Key(t.Context(), terminal.Key{Rune: key, At: at1410.Add(time.Second / 2)}); left {
 				t.Errorf("%c read before the frame that showed z9z9 left home to %+v, want nothing", key, h.Left())
 			}
@@ -128,7 +128,7 @@ func TestShowAndWatchActOnTheRunTheFrameShowed(t *testing.T) {
 		t.Parallel()
 		src := &worlds{homeWorld(), held}
 		h := home.New(src, src.next())
-		h.Draw(size, at1410)
+		onScreen(h, size, at1410)
 		if err := h.Tick(t.Context(), at1410.Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}

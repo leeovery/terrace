@@ -7,11 +7,20 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/home"
+	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/screen"
 	"github.com/leeovery/terrace/internal/screen/screentest"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terminal"
 )
+
+// onScreen is h's frame at size, drawn and on the screen from at, as the
+// surface puts it there.
+func onScreen(h *home.Home, size screen.Size, at time.Time) []ink.Row {
+	rows := h.Draw(size, at)
+	h.Shown(at)
+	return rows
+}
 
 // pressed is home over w after names are pressed, each read once the frame
 // before it is drawn at 173x53, and whether a key left it, the keys after
@@ -20,7 +29,7 @@ func pressed(t *testing.T, w home.World, names ...string) (*home.Home, bool) {
 	t.Helper()
 	h := home.New(nil, w)
 	size := screen.Size{Cols: 173, Rows: 53}
-	h.Draw(size, at1410)
+	onScreen(h, size, at1410)
 	for _, n := range names {
 		k, err := screentest.Key(n)
 		if err != nil {
@@ -34,7 +43,7 @@ func pressed(t *testing.T, w home.World, names ...string) (*home.Home, bool) {
 		if done {
 			return h, true
 		}
-		h.Draw(size, at1410)
+		onScreen(h, size, at1410)
 	}
 	return h, false
 }
@@ -159,7 +168,7 @@ func TestATickReadsTheWorldAgain(t *testing.T) {
 	if err := h.Tick(t.Context(), at1431); err != nil {
 		t.Fatal(err)
 	}
-	h.Draw(screen.Size{Cols: 173, Rows: 53}, at1431)
+	onScreen(h, screen.Size{Cols: 173, Rows: 53}, at1431)
 	k, _ := screentest.Key("w")
 	k.At = at1431
 	if left, _ := h.Key(t.Context(), k); left {
@@ -194,7 +203,7 @@ func TestAnActionKeyActsOnlyWhereTheCursorsRowIsDrawn(t *testing.T) {
 	for _, cols := range []int{52, 73, 108, 138, 173} {
 		for rows := 3; rows <= 16; rows++ {
 			h := home.New(nil, homeWorld())
-			drawn := h.Draw(screen.Size{Cols: cols, Rows: rows}, at1410)
+			drawn := onScreen(h, screen.Size{Cols: cols, Rows: rows}, at1410)
 			sighted := false
 			for _, r := range drawn {
 				sighted = sighted || (strings.Contains(r.Text(), "▌") && strings.Contains(r.Text(), "vpc"))
@@ -238,14 +247,14 @@ func TestAnActionKeyActsOnlyOnWhatsBeenSeen(t *testing.T) {
 		{"read before the frame after a move", terminal.Key{Rune: 'a', At: at1410}, func(t *testing.T, h *home.Home) {
 			t.Helper()
 			down(t, h)
-			h.Draw(size, at1410.Add(time.Second))
+			onScreen(h, size, at1410.Add(time.Second))
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h := home.New(nil, homeWorld())
-			h.Draw(size, at1410)
+			onScreen(h, size, at1410)
 			tt.moved(t, h)
 			if left, _ := h.Key(t.Context(), tt.key); left {
 				t.Errorf("a left home for %v, want it to act on nothing", h.Left().Target)
@@ -263,14 +272,14 @@ func TestAnActionKeyWaitsOutTheJumpWhenDiscoveryLands(t *testing.T) {
 	opening := home.World{Repo: "~/infra", Finding: true, Zone: homeWorld().Zone}
 	src := &worlds{opening, homeWorld()}
 	h := home.New(src, src.next())
-	h.Draw(size, at1410)
+	onScreen(h, size, at1410)
 	if err := h.Tick(t.Context(), at1410.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := h.Key(t.Context(), terminal.Key{Rune: 'a', At: at1410.Add(time.Second)}); left {
 		t.Errorf("a left home for %v before the first unit was drawn, want nothing", h.Left().Target)
 	}
-	h.Draw(size, at1410.Add(2*time.Second))
+	onScreen(h, size, at1410.Add(2*time.Second))
 	if left, _ := h.Key(t.Context(), terminal.Key{Rune: 'a', At: at1410.Add(time.Second)}); left {
 		t.Errorf("a read before the frame that drew it left home for %v, want nothing", h.Left().Target)
 	}

@@ -55,12 +55,15 @@ type Home struct {
 	// drawnAt is the moment home was last drawn at.
 	drawnAt time.Time
 	// sight is what s, w, p and a act on (decision 76): the cursor's row as
-	// the last frame drew it, zero where it drew none; and since is the
-	// moment a frame first showed it so. drawing is the cursor's row as the
-	// frame being drawn draws it.
+	// the frame on the screen drew it, zero where it drew none; and since
+	// is, for each action key, the moment a frame on the screen first
+	// showed what it would act on there. drawing is the cursor's row as the
+	// frame last drawn draws it, in sight once that frame is on the screen.
 	sight, drawing sighted
-	since          time.Time
+	since          map[Action]time.Time
 }
+
+var _ screen.ShownView = (*Home)(nil)
 
 // sighted is the cursor's row as a frame drew it, and what each action key
 // would act on there: its path, which p and a plan or apply, and the runs s
@@ -72,7 +75,7 @@ type sighted struct {
 
 // New is home over src, its world w as first read.
 func New(src Source, w World) *Home {
-	h := &Home{source: src, level: levelUnits}
+	h := &Home{source: src, level: levelUnits, since: map[Action]time.Time{}}
 	h.take(w)
 	return h
 }
@@ -130,7 +133,7 @@ func (h *Home) Tick(ctx context.Context, _ time.Time) error {
 
 // Draw lays home out at size, at now: the columns, or the search. It
 // keeps the row under the cursor and what it would act on, where it draws
-// it, and since when a frame has shown them so.
+// it, for Shown.
 func (h *Home) Draw(size screen.Size, now time.Time) []ink.Row {
 	h.drawnAt, h.drawing = now, sighted{}
 	c := newCanvas(size)
@@ -139,10 +142,25 @@ func (h *Home) Draw(size screen.Size, now time.Time) []ink.Row {
 	} else {
 		h.drawColumns(c, now)
 	}
-	if h.drawing != h.sight {
-		h.sight, h.since = h.drawing, now
-	}
 	return c.rows
+}
+
+// Shown takes the frame last drawn as on the screen from at: what it drew
+// under the cursor is what the action keys act on, each from at where what
+// it would act on changed, and from when it was first shown where it
+// didn't, however often the frame is drawn again.
+func (h *Home) Shown(at time.Time) {
+	d, was := h.drawing, h.sight
+	moved := d.path != was.path
+	changed := map[Action]bool{
+		ActionPlan: moved, ActionApply: moved, ActionShow: moved || d.show != was.show, ActionWatch: moved || d.watch != was.watch,
+	}
+	for a, c := range changed {
+		if c {
+			h.since[a] = at
+		}
+	}
+	h.sight = d
 }
 
 // Key takes k: q, Esc and Ctrl-C leave at once; s, w, p and a leave to show,
@@ -183,18 +201,18 @@ func (h *Home) rune(k terminal.Key) bool {
 		return false
 	}
 	actions := map[rune]Action{'s': ActionShow, 'w': ActionWatch, 'p': ActionPlan, 'a': ActionApply}
-	if a, ok := actions[k.Rune]; ok && h.seen(k) {
+	if a, ok := actions[k.Rune]; ok && h.seen(k, a) {
 		return h.leave(a, h.sight)
 	}
 	return false
 }
 
-// seen reports whether k, a key that starts something, acts on what the
-// person can see (decision 76): the cursor's row drawn where it is now, k
-// read once a frame showed it, and what it would act on there, as they
-// stand, and typed alone, never in a burst.
-func (h *Home) seen(k terminal.Key) bool {
-	return !k.Burst && !h.sight.path.IsZero() && h.sight.path == h.cursor() && !k.At.Before(h.since)
+// seen reports whether k, a key that does a, acts on what the person can
+// see (decision 76): the cursor's row on the screen where the cursor is
+// now, k read once a frame on the screen showed what a would act on there,
+// and typed alone, never in a burst.
+func (h *Home) seen(k terminal.Key, a Action) bool {
+	return !k.Burst && !h.sight.path.IsZero() && h.sight.path == h.cursor() && !k.At.Before(h.since[a])
 }
 
 // leave leaves home to do a with the row as the frame drew it, and reports

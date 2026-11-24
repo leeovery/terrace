@@ -61,7 +61,7 @@ func Keys(names ...string) ([]terminal.Key, error) {
 // frame drawn as the terminal shows it, in pal, a line a row. A view done
 // before its last key is an error.
 func Capture(ctx context.Context, v screen.View, f Fixture, pal ink.Palette) (string, error) {
-	rows := v.Draw(f.Size, f.Now)
+	rows := drawn(v, f)
 	ks, err := Keys(f.Keys...)
 	if err != nil {
 		return "", err
@@ -75,9 +75,19 @@ func Capture(ctx context.Context, v screen.View, f Fixture, pal ink.Palette) (st
 		if done {
 			return "", fmt.Errorf("the view was done at key %s", f.Keys[i])
 		}
-		rows = v.Draw(f.Size, f.Now)
+		rows = drawn(v, f)
 	}
 	return ANSI(rows, pal), nil
+}
+
+// drawn is v's frame at f's size and moment, on the screen from that
+// moment, as the surface puts it there.
+func drawn(v screen.View, f Fixture) []ink.Row {
+	rows := v.Draw(f.Size, f.Now)
+	if sv, ok := v.(screen.ShownView); ok {
+		sv.Shown(f.Now)
+	}
+	return rows
 }
 
 // ANSI is rows as a frame keeps them: each as the terminal draws it in
