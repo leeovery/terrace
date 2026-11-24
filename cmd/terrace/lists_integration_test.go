@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -95,6 +96,24 @@ func TestE2ELsSaysWhatTheNewestRunLeftOut(t *testing.T) {
 	if x := units[transit].Excluded; code != 0 || x == nil || x.Reason != "exclude block" || x.Run != string(r.Code) ||
 		units["acme-shared/shared/dns/eu-west-1/zones"].Excluded != nil {
 		t.Errorf("terrace ls --json = %d, %s; want transit left out of %s by its exclude block, zones not", code, out, r.Code)
+	}
+}
+
+// 3.1.3: bare terrace with stdout no terminal prints that no run is going
+// and each account's login, the signed-out one's command under them.
+func TestE2EBareTerracePrintsTheLogins(t *testing.T) {
+	w := newWorld(t, "fresh")
+	demo := `{"signed_out": ["acme-shared-apply"]}`
+	if err := os.WriteFile(filepath.Join(w.dir, "home", ".aws", "terrace-demo.json"), []byte(demo), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out := w.terrace()
+
+	for _, want := range []string{"no runs going or waiting", "✓ acme-prod", "✗ acme-shared signed out; to sign in:", "aws sso login"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("terrace = %d, printed\n%s\nwant %q in it", code, out, want)
+		}
 	}
 }
 
