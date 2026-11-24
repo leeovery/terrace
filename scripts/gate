@@ -19,20 +19,29 @@ cd "$repo"
 record=$(git rev-parse --path-format=absolute --git-common-dir)/terrace/gated
 
 # clean reports whether the checkout has no changes, untracked files
-# included, ignored ones not.
+# included, ignored ones not. A status git can't give isn't clean.
 clean() {
-	[ -z "$(git status --porcelain)" ]
+	local changes
+	changes=$(git status --porcelain --untracked-files=normal) || return 1
+	[ -z "$changes" ]
 }
 
-# run runs a gate, and on its failure says so and exits with its status.
-run() {
-	local status=0
-	echo "gate: $*"
+# named runs a gate under the name given, and on its failure says so and
+# exits with its status.
+named() {
+	local name=$1 status=0
+	shift
+	echo "gate: $name"
 	"$@" || status=$?
 	if [ "$status" != 0 ]; then
-		echo "gate: $* failed, so nothing is recorded" >&2
+		echo "gate: $name failed, so nothing is recorded" >&2
 		exit "$status"
 	fi
+}
+
+# run runs a gate, named as its command.
+run() {
+	named "$*" "$@"
 }
 
 tree=$(git rev-parse 'HEAD^{tree}')
@@ -60,7 +69,8 @@ done
 run go mod tidy -diff
 run go tool govulncheck ./...
 run demo/check.sh
-run env PATH="/bin:$PATH" demo/check.sh
+# shellcheck disable=SC2016 # the name shows the command as CLAUDE.md gives it
+named 'PATH=/bin:$PATH demo/check.sh' env PATH="/bin:$PATH" demo/check.sh
 
 short=$(git rev-parse --short "$tree")
 if [ "$began_clean" = false ]; then

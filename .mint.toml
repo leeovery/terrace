@@ -4,14 +4,19 @@
 
 # Tracked churn that isn't what terrace does, kept out of the AI release notes
 # and commit messages so they describe the CLI: agent config and contributor
-# rules, the spec, design and decision log, the gate and release tooling,
+# rules, the build record (the spec, design, decision log and release steps;
+# the user's pages under docs/ stay in), the gate and release tooling,
 # lockfile noise, and test scaffolding. Tests and their golden frames are the
 # bulk of any change's diff, enough to crowd the behaviour out of the notes.
 diff_exclude = [
     '.claude/**',
     '.agntc/**',
     'CLAUDE.md',
-    'docs/**',
+    'docs/spec.md',
+    'docs/spec.review.md',
+    'docs/design.md',
+    'docs/decisions.md',
+    'docs/releasing.md',
     'design/**',
     'scripts/**',
     'go.sum',

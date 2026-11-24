@@ -1693,7 +1693,7 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 
 ---
 
-## 77. How a release is made, and the version terrace prints
+## 78. How a release is made, and the version terrace prints
 
 **Date:** 2026-11-24 · **Status:** Claude's calls (decision 71). They settle the details decision 48 left to the release milestone.
 
@@ -1704,12 +1704,20 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
    - `preflight` runs `press check`, which fails in seconds where the signing keychain won't open or the notary login has lapsed;
    - `pre_tag` runs `scripts/gated`, then `press prepare`, which builds macOS arm64 and amd64 as `.press.toml` says, signs, notarises and keeps them;
    - `post_release` runs `press upload`, which attaches the archives to the GitHub release and moves the formula in `leeovery/homebrew-tools`.
-2. **The release's gate is `scripts/gated`.** It passes a commit whose tree `scripts/gate` recorded as passing every gate CLAUDE.md lists, or one that changes only docs and the like since such a tree. Anything else runs `scripts/gate` in full.
+2. **The release's gate is `scripts/gated`.**
+   - It passes a commit whose tree `scripts/gate` recorded as passing every gate CLAUDE.md lists, or one that changes only docs and the like since such a tree. A Go file anywhere, and a file a test reads, such as `docs/guide.md`, is never "docs and the like".
+   - A tree it passes has `govulncheck` run on it again, as a vulnerability published since the tree was gated isn't in its record.
+   - Anything else runs `scripts/gate` in full.
 3. **`terrace --version` prints `terrace <version>`:**
    - a release's version as mint makes it, set at build time: `terrace 0.1.0`;
    - a `go install` of a tag, the module's version without its `v`: `terrace 0.1.0` as well;
-   - a build from a checkout, the pseudo-version Go stamps, without its `v`;
+   - a build from a checkout, the version Go stamps from git, without its `v`: the tag's at a clean tag, else a pseudo-version;
    - with nothing stamped, `terrace devel`.
+4. **The steps of a release are in `docs/releasing.md`.**
+   - Before: the proving run, the tap's formula, the repo public, and `scripts/gate` on main's tip.
+   - The release: `./release --set-version 0.1.0` for the first, as mint would otherwise propose 0.0.1.
+   - After: `brew install` and `go install` each print `terrace 0.1.0`.
+5. **A start with `--json` returns the run as it stands once its process has started:** `planning`, unless it has moved on already, as an apply in an allow tier may on a loaded machine. Spec 3.S1 says so. It's what the launcher has always returned. A start never reports a state its record has left. *Source:* the release's gate failed on an end-to-end test that wanted `planning` from such an apply.
 
 **Why.** One release process across Lee's tools. A release and a `go install` of the same tag print the same thing.
 

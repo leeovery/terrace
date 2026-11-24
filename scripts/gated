@@ -4,13 +4,16 @@
 # scripts/gate has recorded its tree as passing every gate, or the tree of a
 # commit before it from which only inert paths have changed: the README,
 # CLAUDE.md, CHANGELOG.md, LICENSE, .mint.toml, .press.toml and the release
-# shim at the root, and docs/, design/ and art/, which no gate reads.
+# shim at the root, and docs/, design/ and art/, but for docs/guide.md,
+# which a test reads, and any Go file, which gofmt reads wherever it is.
 # Anything else, demo/README.md, spikes/ and .claude/'s skills among them,
 # gofmt or another gate reads or may. The walk back, along first parents,
 # stops at a commit that changes anything else, at a merge, at the first
 # commit, or after 50 commits, and then the gates run in full, through
 # scripts/gate, as they do when the checkout has changes of its own outside
-# the inert paths, untracked files included.
+# the inert paths, untracked files included. A tree it passes has
+# govulncheck run on it again, as a vulnerability published since the tree
+# was gated isn't in its record.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -23,6 +26,7 @@ bound=50
 # path with unusual characters, which then matches none of these.
 inert() {
 	case $1 in
+	*.go | docs/guide.md) return 1 ;;
 	README.md | CLAUDE.md | CHANGELOG.md | LICENSE | .mint.toml | .press.toml | release | docs/* | design/* | art/*) return 0 ;;
 	esac
 	return 1
@@ -44,6 +48,17 @@ full() {
 
 short() {
 	git rev-parse --short "$1"
+}
+
+# passed runs govulncheck, then passes the commit, saying why.
+passed() {
+	echo "gated: go tool govulncheck ./..."
+	if ! go tool govulncheck ./...; then
+		echo "gated: go tool govulncheck ./... failed on a tree the gates passed" >&2
+		exit 1
+	fi
+	echo "gated: $1 ✓"
+	exit 0
 }
 
 changed=$(git diff --name-only --no-renames HEAD)
@@ -83,11 +98,9 @@ head=
 while read -r commit tree parent others; do
 	if [[ $known == *$'\n'"$tree"$'\n'* ]]; then
 		if [ -z "$head" ]; then
-			echo "gated: gates passed on tree $(short "$tree") ✓"
-		else
-			echo "gated: gates passed on tree $(short "$tree"), at $(short "$commit"), and nothing since changes code ✓"
+			passed "gates passed on tree $(short "$tree")"
 		fi
-		exit 0
+		passed "gates passed on tree $(short "$tree"), at $(short "$commit"), and nothing since changes code"
 	fi
 	head=${head:-$commit}
 	if [ -z "$parent" ]; then

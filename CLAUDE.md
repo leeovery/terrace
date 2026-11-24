@@ -23,7 +23,7 @@ While working, run these with the tests of what you changed alone, as `go test -
 The five run under each build-tag set: the default build, `demo` (the demo world's build), and `integration` (the suite that runs real binaries, as the real git):
 
 ```bash
-gofmt -l .                                   # must print nothing
+gofmt -l .                                   # must print nothing; scripts/gate passes over .claude/worktrees
 for tags in "" demo integration; do
   go vet -tags "$tags" ./...
   go test -race -tags "$tags" ./...
@@ -41,7 +41,7 @@ demo/check.sh
 PATH=/bin:$PATH demo/check.sh
 ```
 
-`scripts/gate` is the one command for the whole list: every gate above, the demo world's checks among them, stopping at the first that fails. On a clean checkout that passes, it records the tree, which `scripts/gated`, the release's gate, then passes without running them again.
+`scripts/gate` is the one command for the whole list: every gate above, the demo world's checks among them, stopping at the first that fails. On a clean checkout that passes, it records the tree, which `scripts/gated`, the release's gate, then passes without running them again, as it passes changes since to the paths it holds inert, such as `docs/`. A test that reads a file under an inert path takes that path off `scripts/gated`'s inert list, as `docs/guide.md` is.
 
 ## House rules
 
