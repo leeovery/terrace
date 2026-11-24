@@ -80,12 +80,15 @@ for name in "$@"; do
 	if $still; then
 		# The screen is as tall as the run's tallest moment, so its last frame
 		# can end in empty rows: cut them, leaving under the last row drawn the
-		# margin above the first.
+		# margin above the first. A full-screen view draws to the screen's
+		# foot, which keeps the frame whole.
 		shot=("$frames"/f*.png)
 		last="${shot[${#shot[@]} - 1]}"
 		rows="$(drawn_rows "$last" $((w + 2 * pad)) $((h + 2 * pad)))"
 		read -r top bottom <<<"$rows"
-		cwebp -quiet -lossless -m 6 -crop 0 0 $((w + 2 * pad)) $((bottom + 1 + top)) "$last" -o "$art/$name.webp"
+		tall=$((bottom + 1 + top))
+		[ "$tall" -le $((h + 2 * pad)) ] || tall=$((h + 2 * pad))
+		cwebp -quiet -lossless -m 6 -crop 0 0 $((w + 2 * pad)) "$tall" "$last" -o "$art/$name.webp"
 		printf "   %-30s %s\n" "art/$name.webp" "$(du -h "$art/$name.webp" | cut -f1)"
 		continue
 	fi
