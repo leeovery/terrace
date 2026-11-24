@@ -38,9 +38,10 @@
 #   copy           a copy of a world runs as itself, under a caller's
 #                  exported sed too, and leaves the original's state alone
 #   claude         claude.sh opens a stand-in Claude Code in a world of its
-#                  own, its token on a descriptor and in no environment, and
-#                  a login shell's PATH naming the world's tools alone; it
-#                  stops before Claude Code starts where world.sh refuses
+#                  own, its token on a descriptor and in no environment or
+#                  argument, and a login bash's, zsh's and sh's PATH naming
+#                  the world's tools first; it stops before Claude Code
+#                  starts where world.sh refuses or fails
 #   determinism    worlds built at two paths make the commits and stage the
 #                  tree whose hashes this file holds
 #   lint           shellcheck passes the scripts, and OpenTofu and Terragrunt
@@ -127,8 +128,19 @@ stop_held() {
 	held="" held_file=""
 }
 
+# The home the claude check runs claude.sh in, while it holds the check's
+# token: emptied as check.sh exits, however the check ends.
+claude_home=""
+
+empty_claude_home() {
+	[ -n "$claude_home" ] || return 0
+	find "$claude_home" -mindepth 1 -delete
+	claude_home=""
+}
+
 on_exit() {
 	stop_held
+	empty_claude_home
 	remove_all_made
 }
 trap on_exit EXIT
@@ -517,60 +529,83 @@ check_determinism() {
 	[ "$got" = "$expected" ] || fail "determinism: a world at another path has the hashes"$'\n'"$got"
 }
 
-# Runs claude.sh in a home of its own, $1, whose native Claude Code is a
-# stand-in, with the world DEMO_CLAUDE_WORLD names $2 and the token file $3,
-# its output in claude.out under $1.
+# Runs claude.sh in claude_home, whose native Claude Code is a stand-in,
+# with the world DEMO_CLAUDE_WORLD names $1 and the variables after it, its
+# output in claude.out there.
 run_claude() {
-	env -u DEMO_CLAUDE HOME="$1" DEMO_CLAUDE_WORLD="$2" DEMO_CLAUDE_TOKEN_FILE="$3" \
-		"$here/claude.sh" </dev/null >"$1/claude.out" 2>&1
+	local world="$1"
+	shift
+	env -u DEMO_CLAUDE HOME="$claude_home" DEMO_CLAUDE_WORLD="$world" \
+		DEMO_CLAUDE_TOKEN_FILE="$claude_home/token" "$@" \
+		"$here/claude.sh" </dev/null >"$claude_home/claude.out" 2>&1
+}
+
+# Fails unless claude.sh, with DEMO_CLAUDE_WORLD the folder $2 and the
+# variables after it, stops saying $1, before the stand-in Claude Code
+# starts, and leaves the folder as it was.
+expect_claude_stops() {
+	local says="$1" folder="$2" before
+	shift 2
+	before="$(fingerprint "$folder")"
+	! run_claude "$folder" "$@" || fail "claude: claude.sh opened the session in $folder"
+	grep -qF -- "$says" "$claude_home/claude.out" ||
+		fail "claude: claude.sh stopped at $folder without saying '$says':"$'\n'"$(cat "$claude_home/claude.out")"
+	[ ! -e "$claude_home/record" ] || fail "claude: Claude Code started in $folder"
+	[ "$(fingerprint "$folder")" = "$before" ] || fail "claude: claude.sh changed $folder"
 }
 
 # claude.sh opens Claude Code, a stand-in recording what it was given, in
-# a world of its own with a stand-in terrace, its token on a descriptor and
-# in no environment, and the world's tools alone on a login shell's PATH;
-# and in a folder world.sh refuses, it stops before anything starts.
+# a world of its own with a stand-in terrace: its token on a descriptor and
+# in no environment or argument, and the world's tools first on the PATH of
+# a login bash, zsh and sh. Where world.sh refuses the folder, or fails to
+# build, it stops before anything starts.
 check_claude() {
-	local home session token record line tools refused before
-	new_folder home
+	local session token record shell tools want line refused failed
+	new_folder claude_home
 	new_folder session
 	(DEMO_WORLD="$session" && world applied)
 	# shellcheck disable=SC2016 # expanded by the stand-in
 	printf '#!/bin/sh\n[ "$1" = setup ]\n' >"$session/bin/terrace"
 	chmod +x "$session/bin/terrace"
 	token="sk-ant-oat01-$(printf 'x%.0s' {1..90})"
-	printf '%s' "$token" >"$home/token"
-	record="$home/record"
-	mkdir -p "$home/.local/bin"
+	printf '%s' "$token" >"$claude_home/token"
+	record="$claude_home/record"
+	mkdir -p "$claude_home/.local/bin"
 	# shellcheck disable=SC2016 # expanded by the stand-in
 	printf '%s\n' '#!/bin/bash' '{' \
 		'echo "args=$*"' 'echo "pwd=$PWD"' 'env | sed "s/^/env:/"' \
-		'for fd in 3 4 5 6 7 8 9; do [ ! -e "/dev/fd/$fd" ] || echo "open=$fd"; done' \
 		'[ -z "${CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR:-}" ] || echo "token=$(cat <&"$CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")"' \
-		"/bin/bash -c -l 'command -v terrace terragrunt tofu git' | sed s/^/tool:/" \
-		"} >'$record'" >"$home/.local/bin/claude"
-	chmod +x "$home/.local/bin/claude"
+		'for shell in bash zsh sh; do' \
+		'	"/bin/$shell" -l -c "command -v terrace terragrunt tofu git" | sed "s/^/$shell:/"' \
+		'done' \
+		"} >'$record'" >"$claude_home/.local/bin/claude"
+	chmod +x "$claude_home/.local/bin/claude"
 
-	run_claude "$home" "$session" "$home/token" || fail "claude: claude.sh failed:"$'\n'"$(cat "$home/claude.out")"
+	run_claude "$session" || fail "claude: claude.sh failed:"$'\n'"$(cat "$claude_home/claude.out")"
 	[ -f "$record" ] || fail "claude: claude.sh didn't start Claude Code"
-	tools="$(sed -n 's/^tool://p' "$record")"
-	[ "$tools" = "$session/bin/terrace"$'\n'"$session/bin/terragrunt"$'\n'"$session/bin/tofu"$'\n'"$session/bin/git" ] ||
-		fail "claude: a login shell's PATH in the session finds:"$'\n'"$tools"
+	want="$session/bin/terrace"$'\n'"$session/bin/terragrunt"$'\n'"$session/bin/tofu"$'\n'"$session/bin/git"
+	for shell in bash zsh sh; do
+		tools="$(sed -n "s/^$shell://p" "$record")"
+		[ "$tools" = "$want" ] || fail "claude: a login $shell's PATH in the session finds:"$'\n'"$tools"
+	done
 	grep -qxF "token=$token" "$record" || fail "claude: the token didn't arrive on its descriptor"
-	! grep '^env:' "$record" | grep -qF -- "$token" || fail "claude: the token is in the session's environment"
+	! grep -E '^(env|args)' "$record" | grep -qF -- "$token" ||
+		fail "claude: the token is in the session's environment or arguments"
 	for line in "env:HOME=$session/home" "env:USER=demo" "pwd=$session/home/infra" "env:SHELL=/bin/bash"; do
 		grep -qxF -- "$line" "$record" || fail "claude: the session lacks $line"
 	done
+	rm -- "$record"
 
-	rm -f -- "$record"
 	new_folder refused
 	touch "$refused/foreign"
-	before="$(fingerprint "$refused")"
-	! run_claude "$home" "$refused" "$home/token" || fail "claude: claude.sh opened a world world.sh refuses"
-	grep -qF "holds something other than a demo world" "$home/claude.out" ||
-		fail "claude: claude.sh stopped without world.sh's refusal:"$'\n'"$(cat "$home/claude.out")"
-	[ ! -e "$record" ] || fail "claude: Claude Code started in a world world.sh refused"
-	[ "$(fingerprint "$refused")" = "$before" ] || fail "claude: claude.sh wrote into a folder world.sh refused"
-	rm -r -- "$refused/foreign" "$home/.local" "$home/token" "$home/claude.out"
+	expect_claude_stops "holds something other than a demo world" "$refused"
+	rm -- "$refused/foreign"
+	# In the caller's home, where mise finds its tools and trust, and Go its
+	# toolchain but for the one named.
+	new_folder failed
+	expect_claude_stops "building terrace failed" "$failed" \
+		HOME="$HOME" DEMO_CLAUDE="$claude_home/.local/bin/claude" GOTOOLCHAIN=bogus
+	empty_claude_home
 }
 
 # The gates the demo's files pass before a merge: shellcheck on the

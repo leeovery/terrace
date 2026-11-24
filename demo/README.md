@@ -264,10 +264,11 @@ to use instead. It reads plan JSON with jq.
   the original's state alone.
 - **claude:** `claude.sh`, in a home of its own whose native Claude Code is a stand-in, opens it
   in a world of its own with a stand-in terrace: its token, from `DEMO_CLAUDE_TOKEN_FILE`, on the
-  descriptor `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` names and in no environment variable; `HOME`,
-  `USER`, `SHELL` and the folder the world's; and a login shell's `PATH` naming the world's
-  terrace, Terragrunt, OpenTofu and git. In a folder `world.sh` refuses, it stops before Claude
-  Code starts, the folder unchanged.
+  descriptor `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` names and in no environment variable or
+  argument; `HOME`, `USER`, `SHELL` and the folder the world's; and a login bash's, zsh's and
+  sh's `PATH` naming the world's terrace, Terragrunt, OpenTofu and git first. In a folder
+  `world.sh` refuses, or where its build of terrace fails, it stops before Claude Code starts, the
+  folder unchanged. The home holding the check's token is emptied however the check ends.
 - **determinism:** worlds built at two paths make the commit and stage the tree whose hashes
   `check.sh` holds, so every build makes the same world. A change to `demo/estate/` or
   `demo/change/` changes them.
@@ -292,11 +293,14 @@ demo/claude.sh new           # build it afresh first: every check below assumes 
   `world-exec`: the world's environment and home, so none of your Claude Code settings, hooks,
   plugins or MCP servers load, and the agent's commands reach only the world's terrace, tools,
   git and AWS stand-in.
-- **The agent's shell.** Claude Code's Bash tool takes its `PATH` from a login shell (`$SHELL -c
-  -l`), whose `/etc/profile` runs `path_helper`, putting `/etc/paths` and `/etc/paths.d`,
-  Homebrew's among them, before the world's tools. So the session's shell is `/bin/bash`, and
-  `claude.sh` gives the world's home a `.bash_profile`, and a `.zprofile` for zsh, that put the
-  world's `PATH` back, as `world-exec` gives it, with `~/.claude-bin` after it.
+- **The agent's shell.** Claude Code runs the agent's commands as `/bin/bash -c`, each sourcing a
+  shell snapshot whose `PATH` is Claude Code's own, the world's as the launch sets it. It builds
+  the snapshot with a login shell (`$SHELL -c -l`), and runs commands in one where there's no
+  snapshot; a login shell's `/etc/profile` runs `path_helper`, which puts `/etc/paths` and
+  `/etc/paths.d`, Homebrew's among them, before the world's tools. So the session's shell is
+  `/bin/bash`, and `claude.sh` gives the world's home a `.bash_profile`, a `.zprofile` and a
+  `.profile` that put the world's `PATH` back, as `world-exec` gives it, with `~/.claude-bin`
+  after it, and leave the `PATH` alone where `world-exec` fails.
 - **Claude Code** is the native install's, `~/.local/bin/claude`, or the binary `DEMO_CLAUDE`
   names; never the first `claude` on the `PATH`, where a wrapper would bring your settings with it.
   It's linked alone into the world's `~/.claude-bin`. `claude.sh` marks the world's Claude Code
@@ -309,10 +313,11 @@ demo/claude.sh new           # build it afresh first: every check below assumes 
   (`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`), in no environment and no argument, and `claude.sh`
   refuses to run traced. A locked keychain stops it, saying so.
 
-**Once:** `demo/claude.sh token`. It runs `claude setup-token` inside the world, which opens the
-browser to sign in. Copy the token it prints and press Enter: `claude.sh` takes it from the
-clipboard, so a line wrapped on screen can't cut it, checks it's whole, and keeps it in the
-keychain.
+**Once:** `demo/claude.sh token`, in a terminal at least 120 columns wide: `setup-token` wraps
+the token at the terminal's width, so a narrower one is refused. It runs `claude setup-token`
+inside the world, which opens the browser to sign in. Copy the token it prints and press Enter:
+`claude.sh` takes it from the clipboard, checks it looks whole, keeps it in the keychain, and
+clears the clipboard. A clipboard-history app may still hold it.
 
 ### The runbook
 

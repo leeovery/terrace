@@ -51,8 +51,17 @@ esac
 here="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 token_item=terrace-demo-claude-token
 
+# Refuses a world path .claude.json can't take as written: one holding a "
+# or a \.
+plain_path() {
+	case "$1" in
+	*'"'* | *\\*) die "$1 holds a \" or a \\, which .claude.json can't take as written" ;;
+	esac
+}
+
 DEMO_WORLD="${DEMO_CLAUDE_WORLD-/tmp/terrace-claude}"
 [ -n "$DEMO_WORLD" ] || die "DEMO_CLAUDE_WORLD is set but empty"
+plain_path "$DEMO_WORLD"
 export DEMO_WORLD
 unset DEMO_SKIP_BUILD
 
@@ -92,13 +101,13 @@ ensure_world() {
 # folder the session's PATH adds; the estate onboarded and trusted, which a
 # new home would ask about at every build; and login shells' profiles that
 # put the world's PATH back, which /etc/profile's path_helper puts behind
-# the system's folders, Homebrew's among them. Claude Code's Bash tool takes
-# its PATH from a login shell.
+# the system's folders, Homebrew's among them. Claude Code builds its shell
+# snapshot in a login shell, and runs commands in one where it has none. A
+# world-exec that fails leaves the PATH as it was, never with an empty
+# entry, which would name the current folder.
 prepare_claude() {
-	local world="$1" home="$1/home" profile
-	case "$world" in
-	*'"'* | *\\*) die "$world holds a \" or a \\, which .claude.json can't take as written" ;;
-	esac
+	local world="$1" home="$1/home" profile file
+	plain_path "$world"
 	mkdir -p -- "$home/.claude-bin"
 	ln -sfn -- "$2" "$home/.claude-bin/claude"
 	[ -e "$home/.claude.json" ] ||
@@ -106,10 +115,11 @@ prepare_claude() {
 			"$home/infra" >"$home/.claude.json"
 	# shellcheck disable=SC2016 # expanded by the world's login shells
 	profile='# demo/claude.sh: the world'\''s PATH, after /etc/profile'\''s path_helper.
-PATH="$("${HOME%/home}/bin/world-exec" printenv PATH):$HOME/.claude-bin"
-export PATH'
-	printf '%s\n' "$profile" >"$home/.bash_profile"
-	printf '%s\n' "$profile" >"$home/.zprofile"
+p="$("${HOME%/home}/bin/world-exec" printenv PATH)" && PATH="$p:$HOME/.claude-bin" && export PATH
+unset p'
+	for file in .bash_profile .zprofile .profile; do
+		printf '%s\n' "$profile" >"$home/$file"
+	done
 }
 
 # What runs claude in the world: its folder on the PATH, bash as its shell,
@@ -126,9 +136,14 @@ exec claude "$@"'
 # The token, from DEMO_CLAUDE_TOKEN_FILE or the keychain, or nothing where
 # the keychain holds none. A keychain that can't be read fails.
 read_token() {
-	local status=0
+	local status=0 token
 	if [ -n "${DEMO_CLAUDE_TOKEN_FILE:-}" ]; then
-		cat -- "$DEMO_CLAUDE_TOKEN_FILE"
+		token="$(cat -- "$DEMO_CLAUDE_TOKEN_FILE")" || return 1
+		[ -n "$token" ] || {
+			echo "claude.sh: DEMO_CLAUDE_TOKEN_FILE's $DEMO_CLAUDE_TOKEN_FILE holds no token" >&2
+			return 1
+		}
+		printf '%s' "$token"
 		return
 	fi
 	/usr/bin/security find-generic-password -s "$token_item" -w 2>/dev/null || status=$?
@@ -141,8 +156,8 @@ read_token() {
 	esac
 }
 
-# Why $1 isn't a whole token as setup-token prints it, or nothing where it
-# is one.
+# Why $1 doesn't look like a whole token as setup-token prints it, or
+# nothing where it does.
 token_fault() {
 	case "$1" in
 	"") echo "the clipboard is empty" ;;
@@ -153,13 +168,27 @@ token_fault() {
 	esac
 }
 
+# Refuses a terminal narrower than 120 columns: setup-token wraps the token
+# at the terminal's width, where a copy of its first row could look whole.
+wide_terminal() {
+	local size cols
+	size="$(stty size 2>/dev/null </dev/tty)" || die "can't tell the terminal's width: run it in a terminal"
+	cols="${size#* }"
+	case "$cols" in
+	"" | *[!0-9]*) die "can't tell the terminal's width from stty's '$size'" ;;
+	esac
+	[ "$cols" -ge 120 ] ||
+		die "the terminal is $cols columns wide, and setup-token wraps the token at its width: widen it to 120 or more and run demo/claude.sh token again"
+}
+
 # Runs claude setup-token in the world, so it writes nothing of the user's,
-# then keeps the token copied from it, taken from the clipboard, which a
-# line wrapped on screen doesn't cut. security -i reads its command on
-# stdin, so the token is never an argument another process can list.
+# then keeps the token copied from it, taken from the clipboard, which is
+# cleared once read. security -i reads its command on stdin, so the token
+# is never an argument another process can list.
 store_token() {
 	local claude world token fault
 	claude="$(find_claude)" || exit 1
+	wide_terminal
 	world="$(ensure_world open)" || die "no world to make the token in"
 	prepare_claude "$world" "$claude"
 	"$world/bin/world-exec" /bin/bash -c "$launch" claude setup-token || die "claude setup-token failed"
@@ -175,12 +204,14 @@ store_token() {
 		[ -n "$fault" ] || break
 		echo "$fault"
 	done
+	printf '' | /usr/bin/pbcopy
 	printf 'add-generic-password -U -a "%s" -s "%s" -w "%s"\n' "$(id -un)" "$token_item" "$token" |
 		/usr/bin/security -i || die "couldn't keep the token in the keychain"
 	echo "kept in the login keychain as $token_item"
 }
 
-# Opens Claude Code in the world's estate, once it's set up.
+# Opens Claude Code in the world's estate, once it's set up, in this
+# script's place, so no shell holds the token for the session's life.
 open_session() {
 	local claude token world
 	claude="$(find_claude)" || exit 1
@@ -189,7 +220,7 @@ open_session() {
 	world="$(ensure_world "$1")" || die "no world to open the session in"
 	prepare_claude "$world" "$claude"
 	"$world/bin/world-exec" terrace setup </dev/null || die "terrace setup failed in $world"
-	"$world/bin/world-exec" /bin/bash -c "$launch" claude --token 3< <(printf '%s' "$token")
+	exec "$world/bin/world-exec" /bin/bash -c "$launch" claude --token 3< <(printf '%s' "$token")
 }
 
 case "$action" in
