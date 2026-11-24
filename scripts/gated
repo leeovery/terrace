@@ -22,9 +22,9 @@ cd "$repo"
 record=$(git rev-parse --path-format=absolute --git-common-dir)/terrace/gated
 bound=50
 
-# inert reports whether the path given is one no gate reads: the Markdown
-# files denied first are, internal/guide/guide.md embedded in the binary and
-# docs/guide.md checked against it by a test. git quotes a path with unusual
+# inert reports whether no gate reads the path given. The two guide files
+# are denied first: the binary embeds internal/guide/guide.md, and a test
+# checks docs/guide.md against it. git quotes a path with unusual
 # characters, which then matches none of these.
 inert() {
 	case $1 in
