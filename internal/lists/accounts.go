@@ -19,8 +19,10 @@ import (
 // profile its units' tiers name; without it, a profile the tiers name
 // (2.5.6).
 type Account struct {
-	// Name is the account's, empty without the account guard.
+	// Name is the account's, empty without the account guard, and Dir the
+	// folder its guard file is in.
 	Name account.Name
+	Dir  unit.Path
 	// ID is the account its guard file names, or without the guard, the
 	// one its profile reaches; empty where that's unknown.
 	ID account.ID
@@ -342,7 +344,7 @@ type login struct {
 
 // account is g's account, asked of the cloud.
 func (a asking) account(ctx context.Context, g group) (Account, error) {
-	out := Account{Name: g.account.Name, ID: g.account.ID, Tiers: g.tiers, Gated: g.gated, Units: g.units}
+	out := Account{Name: g.account.Name, Dir: g.account.Dir, ID: g.account.ID, Tiers: g.tiers, Gated: g.gated, Units: g.units}
 	for _, e := range g.everyday {
 		l, err := a.login(ctx, e.profile)
 		if err != nil {

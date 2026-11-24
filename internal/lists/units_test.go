@@ -2,6 +2,7 @@ package lists_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -116,6 +117,33 @@ func TestUnitsListsEachUnitWithItsTierAndHistory(t *testing.T) {
 	}
 	if x := got[3].Excluded; x == nil || x.Run != excluding || x.Reason != "exclude block" || got[0].Excluded != nil {
 		t.Errorf("tools/ci's exclusion = %+v, api's %+v; want tools/ci's by %s's exclude block, api's none", x, got[0].Excluded, excluding)
+	}
+}
+
+// Each unit listed carries, for home, the folder of its account, none
+// without one; what its tier needs of a person for each verb; and the
+// units it reads outputs from, as Terragrunt's discovery found them.
+func TestUnitsCarryTheirAccountLevelsAndTheUnitsTheyRead(t *testing.T) {
+	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: prod, stagingAPI: staging}, prodAPI, stagingAPI, toolsCI)}
+	s.survey.Units[0].Dependencies = []unit.Path{stagingAPI}
+	s.survey.Target = unit.Root()
+	listed, err := lister(s, &tg{}, nil, records(t, func() time.Time { return epoch })).Units(t.Context(), start.SurveyInput{Cwd: root, Target: "."})
+	if err != nil {
+		t.Fatalf("Units() error = %v", err)
+	}
+	want := []struct {
+		account unit.Path
+		levels  seam.TierLevels
+		needs   []unit.Path
+	}{
+		{prod.Dir, seam.TierLevels{Apply: config.LevelHuman, Destroy: config.LevelNever}, []unit.Path{stagingAPI}},
+		{staging.Dir, seam.TierLevels{Apply: config.LevelAllow, Destroy: config.LevelHuman}, nil},
+		{unit.Path{}, seam.TierLevels{Apply: config.LevelAllow, Destroy: config.LevelAllow}, nil},
+	}
+	for i, w := range want {
+		if got := listed.Units[i]; got.Account != w.account || got.Levels != w.levels || !slices.Equal(got.Needs, w.needs) {
+			t.Errorf("Units()[%d] in %v needs %+v and reads %v; want %v, %+v and %v", i, got.Account, got.Levels, got.Needs, w.account, w.levels, w.needs)
+		}
 	}
 }
 

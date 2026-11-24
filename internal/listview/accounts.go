@@ -62,7 +62,7 @@ func (a Accounts) Rows(width int) []ink.Row {
 // ▲ where its everyday credentials can delete, and what fixes it; a note
 // where that couldn't be checked. It reports whether it wrote one.
 func (acc Account) warn(p *flow.Page) bool {
-	name := acc.label()
+	name := acc.Label()
 	switch acc.CanDelete() {
 	case cloud.CanDeleteYes:
 		p.Line().Put(1, "▲", ink.YellowPen)
@@ -155,7 +155,7 @@ func (c accountColumns) stacked(words string) bool {
 func (a Accounts) columns(p *flow.Page) accountColumns {
 	var name, id, state, env int
 	for _, acc := range a.Accounts {
-		name = max(name, ink.Width(acc.label()))
+		name = max(name, ink.Width(acc.Label()))
 		id = max(id, ink.Width(string(acc.ID)))
 	}
 	c := accountColumns{id: 3 + name + accountGap, end: p.End(), narrow: p.Narrow()}
@@ -185,7 +185,7 @@ func (acc Account) row(p *flow.Page, c accountColumns, w When) {
 	env := acc.environment()
 	if c.stacked(st.words) {
 		id := string(acc.ID)
-		row.Put(3, ink.Cut(acc.label(), p.End()-ink.Width(id)-accountGap-3), ink.Bold)
+		row.Put(3, ink.Cut(acc.Label(), p.End()-ink.Width(id)-accountGap-3), ink.Bold)
 		row.Right(p.End(), ink.S(id, ink.Faint))
 		p.Next()
 		groups := [][]ink.Span{{ink.S(st.words, st.pen)}}
@@ -197,7 +197,7 @@ func (acc Account) row(p *flow.Page, c accountColumns, w When) {
 		}
 		p.Groups(3, groups)
 	} else {
-		row.Put(3, acc.label(), ink.Bold)
+		row.Put(3, acc.Label(), ink.Bold)
 		row.Put(c.id, string(acc.ID), ink.Faint)
 		row.Put(c.state, st.words, st.pen)
 		if c.envFits {
@@ -260,9 +260,9 @@ func (acc Account) deleteSignin(p *flow.Page, d lists.DeleteSignin) {
 	}
 }
 
-// label names acc: by its name, or without the account guard, its
+// Label names acc: by its name, or without the account guard, its
 // profile's, or the environment's credentials.
-func (acc Account) label() string {
+func (acc Account) Label() string {
 	switch {
 	case acc.Name != "":
 		return ink.Verbatim(string(acc.Name))
@@ -275,12 +275,29 @@ func (acc Account) label() string {
 }
 
 // standing is how an account's login stands: its mark, its words and
-// their pen, and the commands that sign it in where it's signed out.
+// their pen, whether it's signed in, and the commands that sign it in
+// where it's signed out.
 type standing struct {
-	mark   ink.Span
-	words  string
-	pen    ink.Pen
-	logins []string
+	mark     ink.Span
+	words    string
+	pen      ink.Pen
+	signedIn bool
+	logins   []string
+}
+
+// Login is how an account's everyday logins stand together, as its row
+// says: its mark, whether every one is signed in to the account the guard
+// expects, and the commands that sign in those signed out.
+type Login struct {
+	Mark     ink.Span
+	SignedIn bool
+	Logins   []string
+}
+
+// Login is how acc's everyday logins stand together at w.
+func (acc Account) Login(w When) Login {
+	st := acc.standing(w)
+	return Login{Mark: st.mark, SignedIn: st.signedIn, Logins: st.logins}
 }
 
 // standing is how acc's everyday logins stand together at w: signed out
@@ -313,7 +330,7 @@ func (acc Account) standing(w When) standing {
 	if until := soonest(acc.Profiles); !until.IsZero() {
 		words += " · " + flow.Countdown(until.Sub(w.Now)) + " left"
 	}
-	return standing{mark: ink.S("✓", ink.GreenPen), words: words, pen: ink.Plain}
+	return standing{mark: ink.S("✓", ink.GreenPen), words: words, pen: ink.Plain, signedIn: true}
 }
 
 // signedOut is the standing of an account whose profiles out are signed

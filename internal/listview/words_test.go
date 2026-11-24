@@ -3,6 +3,7 @@ package listview_test
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +236,36 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 				if !strings.Contains(got, want) {
 					t.Errorf("accounts reads\n%s\nwant %q in it", got, want)
 				}
+			}
+		})
+	}
+}
+
+// An account's login stands as its row says, for home's login line: signed
+// in only where every profile is, in the account the guard expects; the
+// commands of those signed out.
+func TestAnAccountsLoginStandsAsItsRowSays(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		profiles []lists.Profile
+		want     listview.Login
+	}{
+		{"signed in", []lists.Profile{{Login: lists.Login{SignedIn: true}}},
+			listview.Login{Mark: ink.S("✓", ink.GreenPen), SignedIn: true}},
+		{"signed out", []lists.Profile{{Login: lists.Login{SignedIn: true}}, {Login: lists.Login{Command: "aws sso login --profile acme-prod"}}},
+			listview.Login{Mark: ink.S("✗", ink.RedPen), Logins: []string{"aws sso login --profile acme-prod"}}},
+		{"in another account", []lists.Profile{{Login: lists.Login{SignedIn: true, Reaches: "444455556666"}}},
+			listview.Login{Mark: ink.S("✗", ink.RedPen)}},
+		{"untold", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach}}}},
+			listview.Login{Mark: ink.S("·", ink.Faint)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := listview.Account{Name: "acme-prod", Profiles: tt.profiles}.Login(listedAt)
+			if got.Mark != tt.want.Mark || got.SignedIn != tt.want.SignedIn || !slices.Equal(got.Logins, tt.want.Logins) {
+				t.Errorf("Login() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

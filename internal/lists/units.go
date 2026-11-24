@@ -6,15 +6,22 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
+	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Unit is a unit as ls lists it (spec 3.4.14): its tier, and what the kept
-// runs say of it, Terragrunt's leaving it out among it.
+// runs say of it, Terragrunt's leaving it out among it; and for home, the
+// folder of the account it's in, the zero path without the account guard,
+// what its tier needs of a person, and the units it reads outputs from, as
+// Terragrunt's discovery found them.
 type Unit struct {
-	Path unit.Path
-	Tier config.TierName
+	Path    unit.Path
+	Tier    config.TierName
+	Account unit.Path
+	Levels  seam.TierLevels
+	Needs   []unit.Path
 	runs.History
 }
 
@@ -46,8 +53,10 @@ func (l Lister) Units(ctx context.Context, in start.SurveyInput) (Listing[Unit],
 		return Listing[Unit]{}, err
 	}
 	out := Listing[Unit]{Target: sv.Target, RootName: sv.Identity.Name(), Units: make([]Unit, len(sv.Units))}
-	for i, u := range sv.Paths() {
-		out.Units[i] = Unit{Path: u, Tier: sv.Config.TierFor(u).Name, History: histories[u]}
+	for i, u := range sv.Units {
+		tier := sv.Config.TierFor(u.Path)
+		out.Units[i] = Unit{Path: u.Path, Tier: tier.Name, Account: sv.Accounts[u.Path].Dir, Levels: seam.TierLevels{Apply: tier.Apply, Destroy: tier.Destroy},
+			Needs: u.Dependencies, History: histories[u.Path]}
 	}
 	return out, nil
 }
