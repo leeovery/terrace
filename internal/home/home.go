@@ -54,12 +54,20 @@ type Home struct {
 	left  Leave
 	// drawnAt is the moment home was last drawn at.
 	drawnAt time.Time
-	// sight is the row s, w, p and a act on (decision 76): the cursor's, as
+	// sight is what s, w, p and a act on (decision 76): the cursor's row as
 	// the last frame drew it, zero where it drew none; and since is the
-	// moment a frame first showed it. drawing is the cursor's row as the
+	// moment a frame first showed it so. drawing is the cursor's row as the
 	// frame being drawn draws it.
-	sight, drawing unit.Path
+	sight, drawing sighted
 	since          time.Time
+}
+
+// sighted is the cursor's row as a frame drew it, and what each action key
+// would act on there: its path, which p and a plan or apply, and the runs s
+// would show and w would watch, empty where there's none.
+type sighted struct {
+	path        unit.Path
+	show, watch seam.Code
 }
 
 // New is home over src, its world w as first read.
@@ -121,9 +129,10 @@ func (h *Home) Tick(ctx context.Context, _ time.Time) error {
 }
 
 // Draw lays home out at size, at now: the columns, or the search. It
-// keeps the row under the cursor where it draws it, and since when.
+// keeps the row under the cursor and what it would act on, where it draws
+// it, and since when a frame has shown them so.
 func (h *Home) Draw(size screen.Size, now time.Time) []ink.Row {
-	h.drawnAt, h.drawing = now, unit.Path{}
+	h.drawnAt, h.drawing = now, sighted{}
 	c := newCanvas(size)
 	if h.find != nil {
 		h.drawSearch(c, now)
@@ -175,31 +184,29 @@ func (h *Home) rune(k terminal.Key) bool {
 	}
 	actions := map[rune]Action{'s': ActionShow, 'w': ActionWatch, 'p': ActionPlan, 'a': ActionApply}
 	if a, ok := actions[k.Rune]; ok && h.seen(k) {
-		return h.leave(a, h.cursor())
+		return h.leave(a, h.sight)
 	}
 	return false
 }
 
 // seen reports whether k, a key that starts something, acts on what the
 // person can see (decision 76): the cursor's row drawn where it is now, k
-// read once a frame showed it there, and typed alone, never in a burst.
+// read once a frame showed it, and what it would act on there, as they
+// stand, and typed alone, never in a burst.
 func (h *Home) seen(k terminal.Key) bool {
-	return !k.Burst && !h.sight.IsZero() && h.sight == h.cursor() && !k.At.Before(h.since)
+	return !k.Burst && !h.sight.path.IsZero() && h.sight.path == h.cursor() && !k.At.Before(h.since)
 }
 
-// leave leaves home to do a with what's at p, and reports whether it can:
-// show needs a run that holds it or last applied it, and watch a run going
-// or waiting that holds it.
-func (h *Home) leave(a Action, p unit.Path) bool {
-	if p.IsZero() {
-		return false
-	}
-	l := Leave{Action: a, Target: p}
+// leave leaves home to do a with the row as the frame drew it, and reports
+// whether it can: show needs the run the frame had it show, and watch the
+// run it had it watch.
+func (h *Home) leave(a Action, at sighted) bool {
+	l := Leave{Action: a, Target: at.path}
 	switch a {
 	case ActionShow:
-		l.Code = h.shown(p)
+		l.Code = at.show
 	case ActionWatch:
-		l.Code = h.watched(p)
+		l.Code = at.watch
 	case ActionPlan, ActionApply, ActionNone:
 	}
 	if (a == ActionShow || a == ActionWatch) && l.Code == "" {

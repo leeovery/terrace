@@ -91,7 +91,8 @@ func TestHomeWithNoUnitsDrawsItsFrame(t *testing.T) {
 }
 
 // Decision 76: while discovery runs, home shows the units the last one
-// kept, uncounted, its header's spinner turning a frame with each second.
+// kept, uncounted, its header's spinner turning a frame with each second,
+// alone where its words don't fit.
 func TestWhileFindingTheSpinnerTurnsWithTheClock(t *testing.T) {
 	t.Parallel()
 	size := screen.Size{Cols: 108, Rows: 24}
@@ -101,6 +102,11 @@ func TestWhileFindingTheSpinnerTurnsWithTheClock(t *testing.T) {
 		if !strings.HasSuffix(header, want) {
 			t.Errorf("%ds on, the header reads %q, want it to end %q", i, header, want)
 		}
+	}
+	w := findingWorld()
+	w.Repo = "~/src/a-long-repository-name"
+	if header := home.New(nil, w).Draw(screen.Size{Cols: 52, Rows: 30}, at1410)[0].Text(); !strings.HasSuffix(header, " ⠋") || strings.Contains(header, "finding") {
+		t.Errorf("at 52 columns the header reads %q, want the spinner alone", header)
 	}
 }
 

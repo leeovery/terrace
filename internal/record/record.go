@@ -26,7 +26,7 @@ import (
 //
 //	lock                 the repo's lock, held while a run starts or an offer is taken
 //	identity             the repo's identity, in full
-//	found                what home's last discovery found, which no run reads
+//	found-<checkout>     what home's last discovery in a checkout found, which no run reads
 //	runs/.making-<code>/ a run's folder while its start writes it, out of readers' sight
 //	runs/<code>/
 //	  events.jsonl       the run's events, a line each

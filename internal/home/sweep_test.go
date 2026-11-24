@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/home"
 	"github.com/leeovery/terrace/internal/screen"
@@ -40,6 +41,23 @@ func longWorld() home.World {
 			w.Units[i].Needs[j] = path(strings.ReplaceAll(strings.ReplaceAll(n.String(), "/api/", "/customer-facing-api/"), "/platform/", "/shared-platform-services/"))
 		}
 	}
+	return w
+}
+
+// veryLongWorld is longWorld with an account, a folder, a unit and a tier
+// whose names are wider than any column, and without the account guard.
+func veryLongWorld() home.World {
+	w := longWorld()
+	for i, u := range w.Units {
+		p := u.Path.String()
+		p = strings.ReplaceAll(p, "acme-prod", "acme-production-account-with-a-very-long-name")
+		p = strings.ReplaceAll(p, "eu-west-1", "eu-west-1-region-folder-that-goes-on-and-on")
+		p = strings.ReplaceAll(p, "vpc", "vpc-with-an-extremely-long-unit-name-that-never-ends-at-all")
+		w.Units[i].Path = path(p)
+		w.Units[i].Tier = config.TierName("production-tier-with-a-long-name")
+		w.Units[i].Needs = nil
+	}
+	w.Accounts = nil
 	return w
 }
 
@@ -88,6 +106,7 @@ func TestTheWidthSweepFindsNoBreakInHome(t *testing.T) {
 		"home-signed": fixtures["home-signed"], "search": fixtures["search"],
 		"long":        {longWorld, at1410, []string{"←", "↓", "→"}},
 		"long-search": {longWorld, at1410, []string{"/", "d", "a", "t", "a", "b"}},
+		"very-long":   {veryLongWorld, at1410, nil},
 	}
 	seen := map[string]bool{}
 	for view, f := range views {

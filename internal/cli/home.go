@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/home"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/lists"
@@ -40,7 +41,8 @@ var errNoKeys = errors.New("the terminal's keys can't be read")
 // and stdout are a terminal that isn't dumb, its keys read; and else the
 // runs going or waiting and the accounts' logins, printed. A key that
 // leaves home for a run hands over to show, watch, plan or apply, as
-// though that command were typed, once the terminal is put back.
+// though that command were typed, once the terminal is put back; what home
+// gathered behind it, stopped as it ended, is waited for after.
 func (c commands) home(cmd *cobra.Command) error {
 	r, err := c.open(cmd.Context())
 	if err != nil {
@@ -51,6 +53,7 @@ func (c commands) home(cmd *cobra.Command) error {
 		return err
 	}
 	src := &homeSource{c: c, r: r, cwd: cwd}
+	defer src.wait()
 	if !c.deps.Terminals.asks() || c.deps.Screen == nil || c.getenv()("TERM") == "dumb" {
 		return c.homePlain(cmd, src)
 	}
@@ -85,11 +88,10 @@ func (c commands) homePlain(cmd *cobra.Command, src *homeSource) error {
 }
 
 // homeScreen draws home full screen until it's left, and is how. What it
-// gathers behind home is stopped as home ends, and waited for once the
-// terminal is put back, so its keys are given back at once.
+// gathers behind home is stopped as home ends, never waited for here, so
+// the terminal's keys are given back at once.
 func (c commands) homeScreen(cmd *cobra.Command, src *homeSource) (home.Leave, error) {
 	var left home.Leave
-	defer src.wait()
 	err := c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
 		if d.w == nil || d.keys == nil {
 			return errNoKeys
@@ -178,7 +180,7 @@ type homeSource struct {
 // stop is called. A panic behind home is home's error, so the terminal is
 // still put back.
 func (s *homeSource) start(ctx context.Context) (stop func()) {
-	if b, err := s.r.Store.Found(); err == nil {
+	if b, err := s.r.Store.Found(s.r.Root); err == nil {
 		if e, ok := estateKept(b); ok {
 			s.rootName, s.units = e.RootName, e.Units
 		}
@@ -187,7 +189,7 @@ func (s *homeSource) start(ctx context.Context) (stop func()) {
 	s.wg.Go(func() {
 		defer func() {
 			if p := recover(); p != nil {
-				s.fail(fmt.Errorf("home's discovery panicked: %v", p))
+				s.fail(panicError{value: p})
 			}
 		}()
 		e, err := s.c.deps.Lists.Estate(ctx, s.cwd)
@@ -200,6 +202,16 @@ func (s *homeSource) start(ctx context.Context) (stop func()) {
 	})
 	return cancel
 }
+
+// panicError is a panic behind home, as home's error: of the state kind,
+// as a panic reading a run's record is.
+type panicError struct{ value any }
+
+func (e panicError) Error() string {
+	return fmt.Sprintf("home's discovery or logins panicked: %v", e.value)
+}
+
+func (panicError) Kind() errkind.Kind { return errkind.KindState }
 
 // wait returns once what start began has stopped.
 func (s *homeSource) wait() { s.wg.Wait() }
@@ -216,7 +228,7 @@ func (s *homeSource) fail(err error) {
 // what was kept before.
 func (s *homeSource) keep(e lists.Estate) {
 	if b, err := keptOf(e); err == nil {
-		_ = s.r.Store.KeepFound(b)
+		_ = s.r.Store.KeepFound(s.r.Root, b)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

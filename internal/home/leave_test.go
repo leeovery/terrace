@@ -76,6 +76,7 @@ func TestHomeLeavesTheTerminalAsItWasHoweverItEnds(t *testing.T) {
 						if kerr != nil {
 							t.Fatal(kerr)
 						}
+						k.At = time.Now()
 						typed <- k
 					}
 				}

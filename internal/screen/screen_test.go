@@ -26,10 +26,11 @@ import (
 func TestMain(m *testing.M) { testguard.Main(m) }
 
 // view is a view that draws one row saying its size; it keeps how often
-// it was told of the time, and is done on q.
+// it was told of the time and the keys it took, and is done on q.
 type view struct {
 	mu     sync.Mutex
 	ticks  int
+	taken  []terminal.Key
 	panics bool
 	fails  error
 }
@@ -44,7 +45,16 @@ func (v *view) Draw(size screen.Size, _ time.Time) []ink.Row {
 }
 
 func (v *view) Key(_ context.Context, k terminal.Key) (bool, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.taken = append(v.taken, k)
 	return k.Kind == terminal.KeyRune && k.Rune == 'q', v.fails
+}
+
+func (v *view) took() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return len(v.taken)
 }
 
 func (v *view) Tick(context.Context, time.Time) error {
@@ -195,9 +205,9 @@ func TestTheSurfaceLeavesTheTerminalAsItWasHoweverItEnds(t *testing.T) {
 		panic bool
 		left  bool
 	}{
-		{"the view done", &view{}, func(ts *surface, _ context.CancelFunc) { ts.keys <- terminal.Key{Rune: 'q'} }, nil, false, true},
+		{"the view done", &view{}, func(ts *surface, _ context.CancelFunc) { ts.keys <- terminal.Key{Rune: 'q', At: time.Now()} }, nil, false, true},
 		{"a signal", &view{}, func(_ *surface, cancel context.CancelFunc) { cancel() }, nil, false, true},
-		{"the view's error", &view{fails: failed}, func(ts *surface, _ context.CancelFunc) { ts.keys <- terminal.Key{Rune: 'x'} }, failed, false, true},
+		{"the view's error", &view{fails: failed}, func(ts *surface, _ context.CancelFunc) { ts.keys <- terminal.Key{Rune: 'x', At: time.Now()} }, failed, false, true},
 		{"a hangup", &view{}, func(ts *surface, cancel context.CancelFunc) {
 			ts.out.mu.Lock()
 			ts.out.broken = true
@@ -288,6 +298,9 @@ func TestCtrlZGivesTheTerminalBackThenDrawsAgain(t *testing.T) {
 		}
 		if n := ts.suspends.Load(); n != 1 || v.ticked() != 1 {
 			t.Errorf("the process was stopped %d times and the view read %d; want once each", n, v.ticked())
+		}
+		if len(ts.fenced) != 2 {
+			t.Errorf("the keys were fenced %d times, want twice: once the first frame was written, and once the frame after fg was", len(ts.fenced))
 		}
 		cancel()
 		if err := ended(); err != nil {
@@ -450,4 +463,52 @@ func TestTheKeysAreFencedOnceTheFirstFrameIsWritten(t *testing.T) {
 			t.Errorf("the keys were fenced as %q was written, want once, as %q was", ts.fenced, want)
 		}
 	})
+}
+
+// Decision 76, after decision 38: a key read before the frame that took the
+// screen was on it is thrown away, whatever the key: typed ahead of the
+// first frame, q, / and an arrow among them; or read as the terminal was
+// resized, before the frame at its new size. A key read after, the view
+// takes.
+func TestAKeyReadBeforeTheFrameThatTookTheScreenIsThrownAway(t *testing.T) {
+	tests := []struct {
+		name string
+		// before sends keys read before the frame that took the screen.
+		before func(ts *surface, at time.Time)
+	}{
+		{"typed ahead of the first frame", func(ts *surface, at time.Time) {
+			for _, k := range []terminal.Key{{Rune: 'q'}, {Rune: '/'}, {Kind: terminal.KeyDown}} {
+				k.At = at.Add(-time.Second)
+				ts.keys <- k
+			}
+		}},
+		{"read as the terminal was resized", func(ts *surface, at time.Time) {
+			time.Sleep(time.Millisecond)
+			ts.resizes <- syscall.SIGWINCH
+			ts.keys <- terminal.Key{Rune: 'q', At: at.Add(time.Millisecond / 2)}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ts := newSurface()
+				ts.resizes = make(chan os.Signal, 1)
+				ts.s.Resizes = ts.resizes
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				v := &view{}
+				ended := ts.run(ctx, v)
+				synctest.Wait()
+				tt.before(ts, time.Now())
+				synctest.Wait()
+				if n := v.took(); n != 0 {
+					t.Errorf("the view took %d keys read before the frame that took the screen, want none", n)
+				}
+				ts.keys <- terminal.Key{Rune: 'q', At: time.Now()}
+				if err := ended(); err != nil || v.took() != 1 {
+					t.Errorf("q read once the frame was on screen: Run() = %v, the view took %d keys; want it done on q", err, v.took())
+				}
+			})
+		})
+	}
 }

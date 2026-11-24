@@ -98,11 +98,19 @@ type Surface struct {
 	// written is the frame last written, so one the same isn't written
 	// again; empty where the screen was taken afresh.
 	written string
+	// shownAt is when the frame first written since the screen was last
+	// taken, or the terminal resized, was on it: a key read before then
+	// was typed at what the person couldn't see, and is thrown away
+	// (decision 38). retaken is whether that frame is still to be written.
+	shownAt time.Time
+	retaken bool
 }
 
-// Run draws v until it's done or ctx ends. Every key typed before its
-// first frame could be seen is thrown away, as a question's are (decision
-// 38). A terminal that hung up, as a signal ending ctx says or as it did
+// Run draws v until it's done or ctx ends. Every key read before the
+// frame that took the screen was on it, as Run starts, as the process is
+// back in the foreground after Ctrl-Z, and as the terminal is resized, is
+// thrown away, as a question's are (decision 38); so is one read while the
+// screen is the shell's. A terminal that hung up, as a signal ending ctx says or as it did
 // while the process was stopped, is no failure: it's left as it can be. A
 // screen already given back to the shell isn't given back again.
 func (s *Surface) Run(ctx context.Context, v View) (err error) {
@@ -123,13 +131,9 @@ func (s *Surface) Run(ctx context.Context, v View) (err error) {
 	}()
 	tick := time.NewTicker(TickEvery)
 	defer tick.Stop()
+	s.retaken = true
 	if err := s.draw(v); err != nil {
 		return err
-	}
-	if s.Keyboard.Fence != nil {
-		if err := s.Keyboard.Fence(); err != nil {
-			return err
-		}
 	}
 	for {
 		done, err := s.next(ctx, v, tick.C)
@@ -149,8 +153,9 @@ func (s *Surface) next(ctx context.Context, v View, tick <-chan time.Time) (bool
 	case <-ctx.Done():
 		return true, nil
 	case k := <-s.Keyboard.Keys:
-		return v.Key(ctx, k)
+		return s.key(ctx, v, k)
 	case <-s.Resizes:
+		s.retaken = true
 	case <-tick:
 		if s.away {
 			return false, s.comeBack(ctx, v)
@@ -164,6 +169,24 @@ func (s *Surface) next(ctx context.Context, v View, tick <-chan time.Time) (bool
 		return false, err
 	}
 	return false, nil
+}
+
+// key gives v k, where it was read once the frame that took the screen
+// was on it. A resize waiting as k comes is drawn first, as what k was
+// typed at had moved.
+func (s *Surface) key(ctx context.Context, v View, k terminal.Key) (bool, error) {
+	select {
+	case <-s.Resizes:
+		s.retaken = true
+		if err := s.draw(v); err != nil {
+			return false, err
+		}
+	default:
+	}
+	if s.away || s.retaken || k.At.Before(s.shownAt) {
+		return false, nil
+	}
+	return v.Key(ctx, k)
 }
 
 // suspend answers a Ctrl-Z: the alternate screen left and the cursor
@@ -183,7 +206,7 @@ func (s *Surface) suspend(ctx context.Context, v View) error {
 	if s.Foreground != nil && !s.Foreground() {
 		return nil
 	}
-	s.away = false
+	s.away, s.retaken = false, true
 	if _, err := io.WriteString(s.Out, Enter); err != nil {
 		return err
 	}
@@ -196,7 +219,7 @@ func (s *Surface) comeBack(ctx context.Context, v View) error {
 	if !s.Foreground() {
 		return nil
 	}
-	s.away = false
+	s.away, s.retaken = false, true
 	if s.Resume != nil {
 		if err := s.Resume(); err != nil {
 			return err
@@ -209,20 +232,28 @@ func (s *Surface) comeBack(ctx context.Context, v View) error {
 }
 
 // draw writes v's frame at the terminal's size now, but where it's the
-// frame last written, or the screen is the shell's.
+// frame last written, or the screen is the shell's. The first frame since
+// the screen was taken is stamped as on it once its write returns, and the
+// keys fenced, so every key typed before it could be seen is thrown away.
 func (s *Surface) draw(v View) error {
 	if s.away {
 		return nil
 	}
 	size := s.Size()
 	w := Write(v.Draw(size.Laid(), s.Now()), size, s.Pal)
-	if w == s.written {
+	if w != s.written {
+		if _, err := io.WriteString(s.Out, w); err != nil {
+			return err
+		}
+		s.written = w
+	}
+	if !s.retaken {
 		return nil
 	}
-	if _, err := io.WriteString(s.Out, w); err != nil {
-		return err
+	s.retaken, s.shownAt = false, s.Now()
+	if s.Keyboard.Fence != nil {
+		return s.Keyboard.Fence()
 	}
-	s.written = w
 	return nil
 }
 

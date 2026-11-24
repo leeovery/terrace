@@ -314,10 +314,15 @@ type launcher struct {
 	// givenBack is, at each launch, whether the terminal's keys and Ctrl-Z
 	// were each given back by what took them before.
 	givenBack []bool
+	// launched is called at each launch, where it's set.
+	launched func()
 }
 
 func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
 	l.asked = append(l.asked, in)
+	if l.launched != nil {
+		l.launched()
+	}
 	if s, ok := l.w.screen.(*screen); ok {
 		l.givenBack = append(l.givenBack, s.givenBack())
 	}

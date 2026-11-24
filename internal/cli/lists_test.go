@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,10 +39,13 @@ type fakeLists struct {
 	// finding holds the estate back until it's closed, where it's set, deaf
 	// to its ctx's end where deaf is; panics is what the estate panics
 	// with; and logins counts the times the logins were asked.
-	finding chan struct{}
-	deaf    bool
-	panics  any
-	logins  int
+	finding     chan struct{}
+	deaf        bool
+	loginsPanic any
+	// found is whether an estate has returned.
+	found  atomic.Bool
+	panics any
+	logins int
 }
 
 // Outputs fails with ctx's error where ctx has ended, as a read stopped
@@ -98,6 +102,7 @@ func (f *fakeLists) Accounts(_ context.Context, cwd string) ([]lists.Account, er
 // first and the estate hears it; panicking with panics, where it's set.
 func (f *fakeLists) Estate(ctx context.Context, cwd string) (lists.Estate, error) {
 	f.ask(start.SurveyInput{Cwd: cwd, Whole: true})
+	defer f.found.Store(true)
 	if f.finding != nil {
 		select {
 		case <-f.finding:
@@ -120,8 +125,12 @@ func (f *fakeLists) heard(ctx context.Context) <-chan struct{} {
 	return ctx.Done()
 }
 
-// Logins are the accounts, asked again each time.
+// Logins are the accounts, asked again each time; panicking with
+// loginsPanic, where it's set.
 func (f *fakeLists) Logins(context.Context, lists.Estate) ([]lists.Account, error) {
+	if f.loginsPanic != nil {
+		panic(f.loginsPanic)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.logins++

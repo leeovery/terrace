@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -223,21 +224,57 @@ func TestQWhileDiscoveryRunsGivesTheKeysBackAtOnce(t *testing.T) {
 	}
 }
 
-// A discovery that fails, or panics, behind home ends home, the terminal
-// given back, with the discovery's error the command's.
+// Decision 76: p or a while discovery runs hands over to the run at once,
+// the discovery, stopped, waited for only after.
+func TestAnApplyWhileDiscoveryRunsHandsOverAtOnce(t *testing.T) {
+	w := newWorld(t)
+	w.lists.units = homeUnits()
+	inHome(t, w, homeStep{"vpc", terminal.Key{Rune: 'q'}})
+
+	w.lists.finding, w.lists.deaf = make(chan struct{}), true
+	w.lists.found.Store(false)
+	var once sync.Once
+	release := func() { once.Do(func() { close(w.lists.finding) }) }
+	running := false
+	w.launcher.err = errors.New("stopped once launched")
+	w.launcher.launched = func() {
+		running = !w.lists.found.Load()
+		release()
+	}
+	alongside(t, func() {
+		select {
+		case <-time.After(5 * time.Second):
+		case <-t.Context().Done():
+		}
+		release()
+	})
+
+	inHome(t, w, homeStep{"finding units", terminal.Key{Rune: 'a'}})
+
+	if len(w.launcher.asked) != 1 || !running {
+		t.Errorf("launched %+v, discovery still running then %v; want the apply launched before discovery ended", w.launcher.asked, running)
+	}
+}
+
+// A discovery that fails behind home, or a discovery or a logins' asking
+// that panics, ends home, the terminal given back, with its error the
+// command's.
 func TestADiscoveryThatFailsEndsHomeWithItsError(t *testing.T) {
 	tests := []struct {
-		name   string
-		err    error
-		panics any
+		name         string
+		err          error
+		panics       any
+		loginsPanics any
+		want         string
 	}{
-		{"fails", &lists.RefusedError{Err: errors.New("terrace.hcl: no tiers")}, nil},
-		{"panics", nil, "discovery broke"},
+		{"fails", &lists.RefusedError{Err: errors.New("terrace.hcl: no tiers")}, nil, nil, "terrace.hcl: no tiers"},
+		{"discovery panics", nil, "discovery broke", nil, "home's discovery or logins panicked: discovery broke"},
+		{"the logins panic", nil, nil, "logins broke", "home's discovery or logins panicked: logins broke"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newWorld(t)
-			w.lists.err, w.lists.panics, w.lists.finding = tt.err, tt.panics, make(chan struct{})
+			w.lists.err, w.lists.panics, w.lists.loginsPanic, w.lists.finding = tt.err, tt.panics, tt.loginsPanics, make(chan struct{})
 			out := &drawnOut{shown: make(chan struct{})}
 			alongside(t, func() {
 				if drawsIn(t.Context(), out, "finding units") {
@@ -249,12 +286,16 @@ func TestADiscoveryThatFailsEndsHomeWithItsError(t *testing.T) {
 			w.env = map[string]string{"TERM": "xterm-256color"}
 			root := cli.NewRootCommand(w.deps())
 			root.SetOut(out)
-			root.SetErr(io.Discard)
+			var stderr strings.Builder
+			root.SetErr(&stderr)
 
-			code := cli.Execute(t.Context(), root, nil, cli.Shower{Stderr: io.Discard, Zone: zone})
+			code := cli.Execute(t.Context(), root, nil, cli.Shower{Stderr: &stderr, Zone: zone})
 
 			if got := out.String(); code == 0 || !strings.HasPrefix(got, alternate) || !strings.HasSuffix(got, normal) {
 				t.Errorf("terrace = %d, wrote %q; want a failure, the terminal given back", code, got)
+			}
+			if !strings.Contains(stderr.String(), tt.want) {
+				t.Errorf("terrace said %q, want %q", stderr.String(), tt.want)
 			}
 		})
 	}

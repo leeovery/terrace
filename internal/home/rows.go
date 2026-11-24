@@ -148,7 +148,7 @@ func (h *Home) drawOpen(c *canvas, col column, y int, p place) {
 	}
 	if col.level == h.level {
 		if c.cursor(col.x-1, col.edge(), y) {
-			h.drawing = p.path
+			h.drawing = sighted{path: p.path, show: h.shown(p.path), watch: h.watched(p.path)}
 		}
 	}
 }

@@ -3,7 +3,10 @@ package listview
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -137,31 +140,60 @@ func partText(spans []ink.Span) string {
 func TestATreeKeepsItsRulesAtEveryWidth(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(17, 11))
-	checked := 0
+	widths := sweptWidths()
+	var checked atomic.Int64
+	t.Cleanup(func() {
+		if checked.Load() == 0 {
+			t.Error("the sweep checked no rows")
+		}
+		t.Logf("%d trees at %d widths, %d rows checked", sweptTrees, len(widths), checked.Load())
+	})
 	for i := range sweptTrees {
 		tree := sweptTree(r, i)
-		nodes := tree.nodes()
-		for width := leastSwept; width <= mostSwept; width++ {
-			end := width - 1
-			c := columns(nodes, formAt(width), end)
-			for _, row := range tree.Rows(width) {
-				if row.Width() > end {
-					t.Fatalf("tree %d at %d: %q passes column %d", i, width, row.Text(), end)
-				}
-			}
-			for _, n := range nodes {
-				rows := tree.row(n, c, end)
-				checked += len(rows)
-				where := fmt.Sprintf("tree %d at %d, %v", i, width, n.chain)
-				checkName(t, where, n, rows[0].Text())
-				checkHolders(t, where, n, sweptText(rows))
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			checked.Add(int64(sweepTree(t, i, tree, widths)))
+		})
+	}
+}
+
+// sweepTree holds tree, the i-th swept, to the rules at each of widths,
+// and is how many rows it checked.
+func sweepTree(t *testing.T, i int, tree Tree, widths []int) int {
+	t.Helper()
+	checked := 0
+	nodes := tree.nodes()
+	for _, width := range widths {
+		end := width - 1
+		c := columns(nodes, formAt(width), end)
+		for _, row := range tree.Rows(width) {
+			if row.Width() > end {
+				t.Fatalf("tree %d at %d: %q passes column %d", i, width, row.Text(), end)
 			}
 		}
+		for _, n := range nodes {
+			rows := tree.row(n, c, end)
+			checked += len(rows)
+			where := fmt.Sprintf("tree %d at %d, %v", i, width, n.chain)
+			checkName(t, where, n, rows[0].Text())
+			checkHolders(t, where, n, sweptText(rows))
+		}
 	}
-	if checked == 0 {
-		t.Fatal("the sweep checked no rows")
+	return checked
+}
+
+// sweptWidths are the widths the sweep lays each tree at: every one from
+// leastSwept to mostSwept; under the race detector, which runs it some ten
+// times slower, every one to 60, those each side of the tree's
+// breakpoints, 70 and 100, and of 108, and every seventh between.
+func sweptWidths() []int {
+	var out []int
+	for w := leastSwept; w <= mostSwept; w++ {
+		if !raced || w <= 60 || w%7 == 0 || w == mostSwept || slices.Contains([]int{69, 70, 71, 99, 100, 101, 107, 108, 109}, w) {
+			out = append(out, w)
+		}
 	}
-	t.Logf("%d trees at %d widths, %d rows checked", sweptTrees, mostSwept-leastSwept+1, checked)
+	return out
 }
 
 // checkName holds a node's name line to the rules: its name whole, or a
