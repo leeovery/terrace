@@ -30,13 +30,17 @@ The guide tells the agent never to apply this way. The hook stays bounded, so it
 
 ## Agents other than Claude Code get no hook
 
-The ask rule and the hook are Claude Code settings. Another agent can run terrace and read the guide, but nothing refuses its raw applies. Its plain `terrace approve` with no terminal is refused, but nothing stops it approving on purpose, by the routes on this page. Only the credentials it holds limit it.
+The ask rule and the hook are Claude Code settings. Another agent can run terrace and read the guide, but nothing refuses its raw applies. Its plain `terrace approve` with no terminal is refused, since it names no question. But in a repo set up for Claude Code, nothing refuses one that names its own `--question`, which only the hook would. Only the credentials it holds limit it.
 
 ## Claude Code started outside terrace's root
 
-Claude Code reads `.claude/settings.json` only from the folder a session starts in. Settings in a parent folder aren't inherited, and nor are settings below it. Started anywhere else, such as the git top when terrace's root sits below it, the ask rules and the hook don't load. Nothing then refuses a raw apply, or asks before an edit to `terrace.hcl`.
+Claude Code reads `.claude/settings.json` only from the session's working folder, where it starts or moves to with `/cd`. Settings in a parent folder aren't inherited, and nor are settings below it. In any other folder, such as the git top when terrace's root sits below it, the ask rules and the hook don't load. Nothing then refuses a raw apply, or asks before an edit to `terrace.hcl`.
 
-`terrace approve` with no terminal still refuses there, since no hook has written its question. Start Claude Code in terrace's root: the folder holding `terrace.hcl`, or the repo's top without one.
+A plain `terrace approve` with no terminal still refuses there, since it names no question. Nothing refuses one that names its question itself, which only the hook would. Start Claude Code in terrace's root: the folder holding `terrace.hcl`, or the repo's top without one.
+
+## A local settings file at the git top
+
+Started in a folder below the git top, Claude Code also reads `.claude/settings.local.json` at the top, from version 2.1.211. In a worktree, it reads the one at the main checkout's top. Where terrace's root sits below the git top, neither the ask rules nor the hook cover that file, so the agent can edit it with no ask. An edit there can undo the hook. `terrace approve` with no terminal reads that file too, so it refuses while the hook is undone.
 
 ## A destroy plans again as it runs
 
@@ -56,7 +60,7 @@ Claude Code's sandbox doesn't close these. terrace starts Terragrunt and OpenTof
 
 ## `terrace approve` from a script
 
-Claude Code's prompt covers the commands the agent runs through its own tools. An `approve` run from a script, or by another process of your user, reaches terrace with no prompt. This is why a delete needs your sign-in as well as the click.
+Claude Code's prompt covers a `terrace approve` the agent runs alone on its line. An `approve` run from a script, or by another process of your user, reaches terrace with no prompt. This is why a delete needs your sign-in as well as the click.
 
 ## Credentials terrace doesn't choose
 

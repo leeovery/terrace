@@ -70,29 +70,55 @@ func TestADeleteSigninNotSetUpNamesItsAccountsSession(t *testing.T) {
 
 	got := accounts(t, guarded(t), c)
 
-	if d := got[1].DeleteSignins; len(d) != 1 || d[0].SetUp || d[0].Session != "acme" {
+	if d := got[1].DeleteSignins; len(d) != 1 || d[0].SetUp() || d[0].Session != "acme" {
 		t.Errorf("acme-staging's delete sign-ins = %+v, want one not set up, in the acme session", d)
 	}
-	if d := got[0].DeleteSignins; len(d) != 1 || !d[0].SetUp || d[0].Session != "" {
+	if d := got[0].DeleteSignins; len(d) != 1 || !d[0].SetUp() || d[0].Session != "" {
 		t.Errorf("acme-prod's delete sign-ins = %+v, want one set up, naming no session", d)
 	}
 }
 
-// 6.4.6: a delete sign-in is set up only where its profile is an Identity
-// Center sign-in of its own. A role chained from another profile's
-// sign-in isn't, though its keys come from Identity Center, since the
-// device sign-in can't unlock it.
-func TestADeleteSigninChainedFromAnotherProfileIsntSetUp(t *testing.T) {
-	c := everyday()
-	c.SetProfile(cloud.Profile{Name: "acme-prod-delete", RoleARN: "arn:aws:iam::111122223333:role/Delete", IdentityCenter: &cloud.IdentityCenter{
-		Profile: "acme-prod", Session: "acme", StartURL: "https://my-sso-portal.awsapps.com/start", Region: "eu-west-1",
-		AccountID: prod.ID, RoleName: "ReadOnlyAccess",
-	}})
+// 5.1.7: a delete sign-in is set up only where its profile is an Identity
+// Center sign-in of its own, and says why where it isn't: a profile the
+// config doesn't have; one that assumes a role, chained from another
+// profile's sign-in or on top of its own, which the device sign-in can't
+// unlock though its keys come from Identity Center; or one that names no
+// whole sign-in.
+func TestADeleteSigninSaysWhyItIsntSetUp(t *testing.T) {
+	const deleting = "acme-staging-delete"
+	signIn := func(profile config.ProfileName, role string) *cloud.IdentityCenter {
+		return &cloud.IdentityCenter{Profile: profile, Session: "acme", StartURL: "https://my-sso-portal.awsapps.com/start",
+			Region: "eu-west-1", AccountID: staging.ID, RoleName: role}
+	}
+	const role = cloud.ARN("arn:aws:iam::444455556666:role/Delete")
+	tests := []struct {
+		name    string
+		profile *cloud.Profile
+		want    lists.SigninGap
+	}{
+		{"a profile the config doesn't have", nil, lists.SigninMissing},
+		{"a role chained from another profile's sign-in",
+			&cloud.Profile{Name: deleting, RoleARN: role, IdentityCenter: signIn("acme-staging", "ReadOnlyAccess")}, lists.SigninAssumesRole},
+		{"a role on top of its own sign-in",
+			&cloud.Profile{Name: deleting, RoleARN: role, IdentityCenter: signIn(deleting, "DeleteAccess")}, lists.SigninAssumesRole},
+		{"a sign-in that names no permission set",
+			&cloud.Profile{Name: deleting, IdentityCenter: signIn(deleting, "")}, lists.SigninIncomplete},
+		{"static keys", &cloud.Profile{Name: deleting}, lists.SigninIncomplete},
+		{"a sign-in of its own", &cloud.Profile{Name: deleting, IdentityCenter: signIn(deleting, "DeleteAccess")}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := everyday()
+			if tt.profile != nil {
+				c.SetProfile(*tt.profile)
+			}
 
-	got := accounts(t, guarded(t), c)
+			got := accounts(t, guarded(t), c)
 
-	if d := got[0].DeleteSignins; len(d) != 1 || d[0].SetUp {
-		t.Errorf("acme-prod's delete sign-ins = %+v, want one not set up", d)
+			if d := got[1].DeleteSignins; len(d) != 1 || d[0].NotSetUp != tt.want {
+				t.Errorf("acme-staging's delete sign-ins = %+v, want one not set up for %q", d, tt.want)
+			}
+		})
 	}
 }
 
@@ -119,7 +145,7 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 				{Profile: "acme-prod-sandbox", Phases: []config.Phase{config.PhasePlan}, Login: lists.Login{SignedIn: true}, Write: noGate},
 				{Profile: "", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true}, Write: noGate},
 			},
-			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete", SetUp: true}},
+			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete"}},
 		},
 		{
 			Name: "acme-staging", Dir: staging.Dir, ID: staging.ID, Tiers: []config.TierName{"staging"}, Gated: []config.TierName{"staging"}, Units: 1,
@@ -130,7 +156,7 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 				{Profile: "", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true, Reaches: prod.ID},
 					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: string(prod.ID)}}},
 			},
-			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-staging-delete"}},
+			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-staging-delete", NotSetUp: lists.SigninMissing}},
 		},
 	}
 	if !reflect.DeepEqual(got, want) {

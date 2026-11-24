@@ -363,7 +363,7 @@ func TestTheWriteAccessNoteSkipsAProfileNoGateNames(t *testing.T) {
 func TestADeleteSigninNotSetUpNamesItsSession(t *testing.T) {
 	t.Parallel()
 	acc := listview.Account{
-		Name: "acme-shared", ID: "777788889999", DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", Session: "acme"}}}
+		Name: "acme-shared", ID: "777788889999", DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", NotSetUp: lists.SigninMissing, Session: "acme"}}}
 
 	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))
 
@@ -393,7 +393,7 @@ func TestAnAccountCountsItsUnits(t *testing.T) {
 func TestADeleteSigninNotSetUpSaysWhatSetsItUp(t *testing.T) {
 	t.Parallel()
 	acc := listview.Account{
-		Name: "acme-shared", ID: "777788889999", DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete"}}}
+		Name: "acme-shared", ID: "777788889999", DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", NotSetUp: lists.SigninMissing}}}
 
 	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))
 
@@ -404,6 +404,41 @@ func TestADeleteSigninNotSetUpSaysWhatSetsItUp(t *testing.T) {
 		"     sso_role_name = <the permission set that can delete>"
 	if !strings.HasSuffix(got, want) {
 		t.Errorf("accounts reads\n%s\nwant it to end\n%s", got, want)
+	}
+}
+
+// A delete sign-in whose profile the AWS config has, but not as a sign-in
+// of its own, says to make that profile read the lines, not to add it
+// again, and where it assumes a role, says why it isn't set up and that it
+// takes no role_arn or source_profile (5.1.7).
+func TestADeleteSigninWhoseProfileExistsSaysWhatItShouldRead(t *testing.T) {
+	t.Parallel()
+	lines := "     sso_session = acme\n" +
+		"     sso_account_id = 777788889999\n" +
+		"     sso_role_name = <the permission set that can delete>"
+	tests := []struct {
+		name string
+		gap  lists.SigninGap
+		want string
+	}{
+		{"assumes a role", lists.SigninAssumesRole,
+			"   it assumes a role, which a delete sign-in can't\n" +
+				"   to set it up, make [profile acme-shared-delete] in ~/.aws/config read, with no role_arn or source_profile:\n"},
+		{"incomplete", lists.SigninIncomplete,
+			"   to set it up, make [profile acme-shared-delete] in ~/.aws/config read:\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			acc := listview.Account{Name: "acme-shared", ID: "777788889999",
+				DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", NotSetUp: tt.gap, Session: "acme"}}}
+
+			got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(160))
+
+			if want := "   delete sign-in  acme-shared-delete  not set up\n" + tt.want + lines; !strings.HasSuffix(got, want) {
+				t.Errorf("accounts reads\n%s\nwant it to end\n%s", got, want)
+			}
+		})
 	}
 }
 

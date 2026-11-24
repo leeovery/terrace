@@ -31,7 +31,7 @@ An agent that runs Terragrunt itself can apply whatever its credentials allow, a
 - **Deletes need your own sign-in.** A plan that deletes or replaces in a `human` tier also needs an AWS sign-in as your delete user, in your browser, with whatever MFA Identity Center asks for. [Credentials](docs/credentials.md)
 - **The wrong account is refused.** With the account guard set, terrace checks a run's credentials against the account ID in the unit's `account.hcl` before it touches state. [terrace.hcl](docs/config.md)
 
-With no `terrace.hcl` at all, plans run anywhere, and every apply and destroy waits for you. Until a tier names a delete sign-in, though, nothing can approve a delete, a replace or a destroy.
+With no `terrace.hcl` at all, plans run anywhere, and every apply and destroy waits for you. Until a tier names a delete sign-in that's set up, though, nothing can approve a delete, a replace or a destroy.
 
 ## Screens
 
@@ -56,7 +56,7 @@ go install \
   github.com/leeovery/terrace/cmd/terrace@latest
 ```
 
-To remove it, first take terrace's hook out of each repo's `.claude/settings.json`: it fails closed, so without terrace it blocks every shell command in Claude Code. Then run `brew uninstall terrace`, or for the `go install` route, delete `terrace` from `$(go env GOPATH)/bin`. Your run records stay in `~/.local/state/terrace`.
+To remove it, first take terrace's hook out of each repo's `.claude/settings.json`: it fails closed, so without terrace it blocks every shell command in Claude Code. Then run `brew uninstall terrace`. For the `go install` route, delete `terrace` from `$(go env GOBIN)`, or `$(go env GOPATH)/bin` where that's empty. Your run records stay in `~/.local/state/terrace`.
 
 ## A first run
 
@@ -83,7 +83,7 @@ What a run needs comes from its tiers and from the plan itself:
 | in a `human` tier | your click |
 | a delete or replace, in a `human` tier | your click, then your delete sign-in |
 | a destroy, in a `human` tier | your click, then your delete sign-in |
-| a delete, replace or destroy in a `human` tier, with no `delete_signin` | nothing can approve it |
+| a delete, replace or destroy in a `human` tier, with no `delete_signin` set up | nothing can approve it |
 | in a `never` tier | it's refused |
 
 An apply goes in rounds. A unit planned against mock outputs, or one that reads outputs the apply changes, waits for a second round, which plans it again, and asks again where its tier needs you. Tiers are set in [terrace.hcl](docs/config.md), and the sign-in in [Credentials](docs/credentials.md).

@@ -221,10 +221,11 @@ func TestADeviceSignInStopsAskingAsItsViewCloses(t *testing.T) {
 }
 
 // 5.1.6: a profile with no Identity Center sign-in of its own has no device
-// sign-in to start: static keys, a role assumed on top of a sign-in, and
-// a profile the config doesn't have.
+// sign-in to start: static keys, static keys that win over its Identity
+// Center settings, a role assumed on top of a sign-in, and a profile the
+// config doesn't have.
 func TestNoDeviceSignInStartsForAProfileThatNamesNone(t *testing.T) {
-	for _, name := range []config.ProfileName{"acme-keys", "acme-sso-role", "acme-chain", "acme-nowhere"} {
+	for _, name := range []config.ProfileName{"acme-keys", "acme-keys-sso", "acme-sso-role", "acme-chain", "acme-nowhere"} {
 		t.Run(string(name), func(t *testing.T) {
 			f := newFakeAWS(t)
 

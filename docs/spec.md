@@ -754,6 +754,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.1.6 Where a run needs the sign-in and its tier names no delete sign-in, or the AWS config has no such profile, the run can't be approved. Its question says the sign-in isn't set up and how to set it up, offers no approve key, and the run waits until it's rejected or cancelled or expires. [decision 30; Claude's proposal]
 
+5.1.7 A delete sign-in is set up only where the AWS config makes its profile an Identity Center sign-in of its own: one whose own settings name its start URL, region, account and permission set, with no role assumed on top and no sign-in taken from another profile, since the device sign-in's keys are the permission set's own (5.5.1). Where a run's tier names a delete sign-in that isn't set up, the run can't be approved, as where it names none. It amends 5.1.6. [Claude's call]
+
 ### 5.2 The question
 
 5.2.1 Only `a` and `r` answer the approval question, and `a` and `q` a plan's offer. Enter answers nothing, and keys typed before it's drawn are thrown away. [decision 38; decision 70]
@@ -821,6 +823,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 5.5.14 A sign-in by a user who can't take the delete permission set says the delete user must sign in, and how to sign in as another user, without naming the user who signed in. It amends 5.5.7. [decision 69; Claude's call]
 
 5.5.15 The known limits of 5.5.13 live on a page of their own, `docs/known-limits.md`, with every other known limit; `docs/credentials.md` points to it. It amends 5.5.13. [Claude's call]
+
+5.5.16 An agent that drives a view through a pseudo-terminal, as `script` or `tmux` does, reads the sign-in's link and code as the person would, and can press its keys. 5.5.3 and 5.5.8 hold for what terrace returns to the agent, not for a terminal the agent drives; this is a known limit, stated in `docs/known-limits.md`. It amends 5.5.3 and 5.5.8. [Claude's call]
 
 ### 5.6 The hook
 

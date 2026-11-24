@@ -30,8 +30,7 @@ type DeviceSignIn struct {
 // Why a device sign-in comes to nothing.
 var (
 	// ErrNoDeviceSignIn is a profile with no device sign-in to start: one
-	// the AWS config doesn't have, or that names no Identity Center start
-	// URL, region, account and permission set of its own.
+	// the AWS config doesn't have, or with no Profile.OwnSignIn.
 	ErrNoDeviceSignIn = errors.New("no Identity Center sign-in to start for the profile")
 	// ErrCodeExpired is a device sign-in whose code expired before anyone
 	// used it.

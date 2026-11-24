@@ -139,7 +139,7 @@ func TestLoginCommandIsNoneForAnIncompleteSetup(t *testing.T) {
 	}
 }
 
-// 5.5.1, 6.4.6: a delete sign-in's profile is an Identity Center sign-in
+// 5.1.7, 5.5.1: a delete sign-in's profile is an Identity Center sign-in
 // of its own, whole, with no role on top; a role chained from another
 // profile's sign-in is no sign-in of its own.
 func TestOwnSignInIsAProfilesWholeSignInWithNoRoleOnTop(t *testing.T) {
@@ -158,8 +158,12 @@ func TestOwnSignInIsAProfilesWholeSignInWithNoRoleOnTop(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ic, got := tt.profile.OwnSignIn()
 
-			if got != tt.want || (ic != nil) != tt.want {
-				t.Errorf("OwnSignIn() = %v, %t, want one: %t", ic, got, tt.want)
+			want := (*cloud.IdentityCenter)(nil)
+			if tt.want {
+				want = tt.profile.IdentityCenter
+			}
+			if got != tt.want || ic != want {
+				t.Errorf("OwnSignIn() = %v, %t, want %v, %t", ic, got, want, tt.want)
 			}
 		})
 	}

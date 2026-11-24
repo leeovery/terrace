@@ -92,12 +92,10 @@ type Cloud interface {
 	// are Identity's, and an *AccountMismatchError for credentials that
 	// reach another account than q's.
 	WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error)
-	// StartSignIn starts a device sign-in for the named profile, an
-	// Identity Center one whose own settings name its start URL and region,
-	// from its sso_session or its legacy keys, its account and its
-	// permission set (spec 5.5.1). Its errors: ErrNoDeviceSignIn, wrapped,
-	// for a profile the AWS config doesn't have, or that names no such
-	// sign-in; ErrBadProfile and ErrOutOfReach, wrapped; and ctx's own
+	// StartSignIn starts a device sign-in for the named profile, through
+	// its Profile.OwnSignIn (spec 5.5.1). Its errors: ErrNoDeviceSignIn,
+	// wrapped, for a profile the AWS config doesn't have, or that has no
+	// such sign-in; ErrBadProfile and ErrOutOfReach, wrapped; and ctx's own
 	// error where it ends.
 	StartSignIn(ctx context.Context, name config.ProfileName) (DeviceSignIn, error)
 }

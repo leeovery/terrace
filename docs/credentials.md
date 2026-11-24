@@ -80,11 +80,11 @@ terrace records what it removed. Proxy and CA variables, such as `HTTPS_PROXY` a
 
 ## The delete sign-in
 
-In a `human` tier, a plan that deletes or replaces anything needs your click and then the delete sign-in. So does any destroy there. If the run's tiers name no `delete_signin`, nothing can approve it. Its question says the sign-in isn't set up, and the run waits until it's rejected, cancelled or expires.
+In a `human` tier, a plan that deletes or replaces anything needs your click and then the delete sign-in. So does any destroy there. If the run's tiers name no `delete_signin`, or one that isn't set up (`terrace accounts` says which), nothing can approve it. Its question says the sign-in isn't set up, and the run waits until it's rejected, cancelled or expires.
 
 After your click, your terminal shows a sign-in block: a link, a code, and why it's needed. You open the link and approve it in your browser as the user who holds the delete permission set, with whatever MFA Identity Center asks for. The run then applies that round with those credentials.
 
-- The link and code show only in the run's own view, in `terrace watch`, and in `terrace approve` run in a terminal. They show only in a terminal, never in `--json` or anything else terrace returns to the agent. An agent that drives `watch` through a pseudo-terminal can read them: see [Known limits](known-limits.md).
+- The link and code show only in a terminal: in the run's own view, in `terrace watch`, and in `terrace approve` run in one, never in `--json` or anything else terrace returns to the agent. An agent that drives `watch` through a pseudo-terminal can read them: see [Known limits](known-limits.md).
 - Enter only a code terrace shows you, never one from chat.
 - terrace keeps the credentials in memory for that one round's apply, and never writes them to disk.
 - Once it holds the delete credentials, terrace ends the sign-in it started. Your browser may still be signed in to the AWS access portal, so a later sign-in may not ask for MFA again. Sign out of the portal after a delete, or use a private window for the sign-in.
@@ -156,7 +156,7 @@ If it can't ask, `accounts` says so and gives the reason. The check is a tripwir
 - roles in other accounts that can assume into this one, or roles beyond the chain the credentials come from;
 - trust policies and resource policies;
 - grants scoped to particular resources, and denies scoped with `NotResource` or conditions;
-- destructive actions beyond the few it asks about, such as deleting objects or terminating instances;
+- destructive actions beyond the 18 it asks about, such as deleting objects or terminating instances;
 - escalation through IAM or other services, such as `iam:PassRole`;
 - other cached credentials, such as static keys in other profiles and the AWS CLI role cache;
 - a change made since its last answer, which it keeps for a day.

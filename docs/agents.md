@@ -4,7 +4,7 @@ terrace is built for an AI agent to run your plans and applies, and for you to a
 
 ## Set up a repo
 
-Run this once in the folder that holds `terrace.hcl`, from your own terminal:
+Run this once, from your own terminal, in terrace's root: the folder holding `terrace.hcl`, or the top of the repo without one.
 
 ```bash
 terrace setup
@@ -22,7 +22,7 @@ terrace setup wrote:
   the agent's guide, as a skill
 ```
 
-Commit both files, so every clone and worktree has them. Start Claude Code in that same folder: terrace's root, the folder holding `terrace.hcl`, or the repo's top without one. Claude Code reads `.claude/settings.json` only from the folder a session starts in. Started anywhere else, such as the git top above terrace's root, the ask rules and the hook don't load.
+Commit both files, so every clone and worktree has them. Start Claude Code in that same folder, terrace's root. Claude Code reads `.claude/settings.json` only from the working folder of a session, where it starts or moves to with `/cd`. In any other folder, such as the git top above the root, the ask rules and the hook don't load.
 
 The hook fails closed. Once the settings are committed, everyone who starts Claude Code there needs terrace installed, or every shell command there is blocked. Take the hook out of `.claude/settings.json` before you uninstall terrace.
 
@@ -74,7 +74,7 @@ An explicit ask rule prompts in Claude Code's auto and bypass modes too. In dont
 
 You can also approve in your own terminal: press `a` at the question in `terrace watch`, or run `terrace approve <code>` yourself. A reject is `r` at the question. The agent's commands offer it no reject, only cancel.
 
-A run that deletes or replaces also needs your delete sign-in after the click. Its link and code appear in your terminal. They show only in a terminal, never in `--json` or anything else terrace returns to the agent. An agent that drives `watch` through a pseudo-terminal can read them: see [Known limits](known-limits.md). [Credentials](credentials.md) covers the sign-in.
+A run that deletes or replaces also needs your delete sign-in after the click. Its link and code show only in your terminal, never in `--json` or anything else terrace returns to the agent. An agent that drives `watch` through a pseudo-terminal can read them: see [Known limits](known-limits.md). [Credentials](credentials.md) covers the sign-in.
 
 ## What the hook allows
 
@@ -98,9 +98,9 @@ The writes it refuses include `apply`, `destroy`, `import`, `refresh`, `state rm
 |---|---|
 | plan anything | approve its own run by mistake |
 | apply where a tier allows it | reject a run |
-| start an apply that waits for you | get a sign-in link or code from `--json` |
-| cancel any run | loosen `terrace.hcl` without your click |
-| attach its read with `terrace note` | run a raw apply or state write, or write `terrace.hcl`, on its line |
+| start an apply that waits for you | get a sign-in link or code from what terrace returns it |
+| cancel any run | loosen `terrace.hcl` on its line without your click |
+| attach its read with `terrace note` | run a raw apply or state write on its line |
 
 These are what the gate stops by mistake, not by force. Imports, moves and removals go through OpenTofu's `import`, `moved` and `removed` blocks. They become part of a plan, so they pass the same gate.
 
