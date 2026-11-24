@@ -39,10 +39,10 @@ tree=$(git rev-parse 'HEAD^{tree}')
 began_clean=true
 clean || began_clean=false
 
-# gofmt is given the Go files git sees, as gofmt -l . would also read the
-# agents' worktrees git ignores under .claude/worktrees.
+# gofmt passes over .claude/worktrees, the agents' checkouts, each a
+# checkout of its own, which gofmt -l . would read too.
 echo "gate: gofmt -l ."
-if ! unformatted=$(git ls-files -z --cached --others --exclude-standard -- '*.go' | xargs -0 gofmt -l); then
+if ! unformatted=$(find . -path ./.claude/worktrees -prune -o -name '*.go' -type f -print0 | xargs -0 gofmt -l); then
 	echo "gate: gofmt -l . failed, so nothing is recorded" >&2
 	exit 1
 fi

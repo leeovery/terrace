@@ -4,13 +4,13 @@
 # scripts/gate has recorded its tree as passing every gate, or the tree of a
 # commit before it from which only inert paths have changed: the README,
 # CLAUDE.md, CHANGELOG.md, LICENSE, .mint.toml, .press.toml and the release
-# shim at the root, and docs/, design/, art/, .claude/ and .agntc/, which no
-# gate reads. Anything else, demo/README.md and spikes/ among them, is read
-# by a gate or may be. The walk back, along first parents, stops at a commit
-# that changes anything else, at a merge, at the first commit, or after 50
-# commits, and then the gates run in full, through scripts/gate, as they do
-# when the checkout has changes of its own outside the inert paths,
-# untracked files included.
+# shim at the root, and docs/, design/ and art/, which no gate reads.
+# Anything else, demo/README.md, spikes/ and .claude/'s skills among them,
+# gofmt or another gate reads or may. The walk back, along first parents,
+# stops at a commit that changes anything else, at a merge, at the first
+# commit, or after 50 commits, and then the gates run in full, through
+# scripts/gate, as they do when the checkout has changes of its own outside
+# the inert paths, untracked files included.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -23,7 +23,7 @@ bound=50
 # path with unusual characters, which then matches none of these.
 inert() {
 	case $1 in
-	README.md | CLAUDE.md | CHANGELOG.md | LICENSE | .mint.toml | .press.toml | release | docs/* | design/* | art/* | .claude/* | .agntc/*) return 0 ;;
+	README.md | CLAUDE.md | CHANGELOG.md | LICENSE | .mint.toml | .press.toml | release | docs/* | design/* | art/*) return 0 ;;
 	esac
 	return 1
 }
