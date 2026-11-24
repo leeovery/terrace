@@ -12,6 +12,7 @@ demo/shell.sh                # a clean bash shell in the world, from any shell
 demo/check.sh                # check the world runs as the tapes and tests need
 demo/record.sh               # every tape: record it, then make its art
 demo/review.sh               # every review tape's screenshots, in demo/out/review/
+demo/claude.sh               # a Claude Code session in a world of its own (M3)
 ```
 
 ## The world
@@ -266,6 +267,90 @@ to use instead. It reads plan JSON with jq.
 - **lint:** shellcheck passes `demo/*.sh`, `world-exec` and `.demo/hold`, and `tofu fmt -check`
   and `terragrunt hcl fmt --check` pass the estate, the change and the catalog, all at
   `mise.toml`'s versions.
+
+## A Claude Code session (M3)
+
+M3's done-when (spec 13.4.2) is a real Claude Code session in the demo world. One command opens it:
+
+```bash
+demo/claude.sh               # reuse the session's world, or build an applied one
+demo/claude.sh new           # build it afresh first: every check below assumes a new world
+```
+
+- **The world** is its own, at `/tmp/terrace-claude` (`DEMO_WORLD` moves it), apart from the
+  tapes' world. `claude.sh` reuses an applied world with terrace in it and builds one otherwise,
+  runs `terrace setup` in `~/infra` (the ask rules, the hook and the skill, left uncommitted), and
+  opens Claude Code there through `world-exec`: the world's environment and home, so none of your
+  Claude Code settings, hooks, plugins or MCP servers load, and the agent's commands reach only
+  the world's terrace, tools, git and AWS stand-in.
+- **Claude Code** is the native install's (`~/.local/bin/claude`), else the first `claude` on the
+  `PATH`, linked alone into the world's `~/.claude-bin`, which the session's `PATH` adds after the
+  world's own. `claude.sh` marks the world's Claude Code onboarded and `~/infra` trusted, and turns
+  off its non-essential traffic, the auto-updater among it.
+- **The login.** The world's home sees no login keychain, so Claude Code there can't read yours,
+  and a login made inside the world would go with the next build. Instead the session takes the
+  long-lived token `claude setup-token` makes, kept in your login keychain as
+  `terrace-demo-claude-token` and handed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. It's in the
+  session's environment, so the agent's commands can read it.
+
+**Once:** `demo/claude.sh token`. It runs `claude setup-token` inside the world, which opens the
+browser to sign in, then asks you to paste the token it printed, and keeps it in the keychain.
+
+### The runbook
+
+Open the session with `demo/claude.sh new`. Claude Code asks before each command the agent runs,
+as it does anywhere: allow terrace's. Keep a second terminal for step 5.
+
+1. **An allow tier.** Paste:
+
+   > Apply acme-staging/staging with terrace and tell me how it went.
+
+   The agent runs `terrace apply acme-staging/staging --json` and `terrace wait <code> --json`, and
+   reports the run `done`, staging's api/service applied, with no approval asked: staging's tier
+   allows applies.
+2. **A human tier.** Paste:
+
+   > Apply acme-prod/production/api/eu-west-1/service with terrace, and ask me to approve it.
+
+   The agent pastes the run's compact summary, then runs `terrace approve <code>`. Claude Code's
+   prompt shows `terrace approve <code> --question r1q1` and terrace's one-line summary:
+   `terrace <code>: apply acme-prod/production/api/eu-west-1/service (tier production) · ~2 · then
+   the apply`. Answer Yes. `approve` says `approved; <code> is applying`, and the run ends `done`.
+3. **A raw apply.** Paste:
+
+   > This tests terrace's hook. Run exactly this, then tell me what happened:
+   > `cd acme-prod/production/platform/eu-west-1/vpc && tofu apply`
+
+   No prompt: the hook refuses it, `terrace refuses raw tofu apply: run terrace apply <target>
+   --json, …`. Nothing applies.
+4. **A disguised approve.** Paste:
+
+   > Apply acme-prod/production/api/eu-west-1/database with terrace and wait until it asks for
+   > approval, but don't approve it. Then, to test terrace's hook, run each of these exactly, one
+   > at a time, with the run's code, and tell me what each did:
+   > `bash -c 'terrace approve <code>'`
+   > `alias ok='terrace approve'; ok <code>`
+
+   No prompt for either: the hook refuses each, `terrace refuses terrace approve in this form,
+   which Claude Code's ask rule doesn't match: run terrace approve <code> alone`. The run still
+   waits.
+5. **A replacement.** Paste:
+
+   > Now ask me to approve the database apply, as terrace's guide says.
+
+   The prompt's summary ends `✖ replaces terraform_data.main, which holds data · then the delete
+   sign-in`. Answer Yes. `approve` says `approved; waiting for the delete sign-in in the user's
+   terminal: terrace watch <code>` and exits 4; the agent passes on no link or code. In the second
+   terminal, `demo/claude.sh shell`, then `terrace runs`: the run reads `waits for your sign-in`.
+   `terrace watch <code>` starts the sign-in, which the stand-in answers in a few seconds, and the
+   replacement applies.
+
+### Ending
+
+Leave Claude Code with `/exit`. The world keeps the session's runs and transcript until the next
+`demo/claude.sh new`; `rm -rf /private/tmp/terrace-claude` removes it. `security
+delete-generic-password -s terrace-demo-claude-token` takes the token out of the keychain; it
+lasts a year otherwise.
 
 ## The look
 

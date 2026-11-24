@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -244,5 +245,88 @@ func TestE2EHookRefusesRawWritesAndDisguisedApproves(t *testing.T) {
 	}
 	if got := w.hook("tofu state list"); got != nil {
 		t.Errorf("the hook's decision on tofu state list = %+v, want none", got)
+	}
+}
+
+// passes fails the test where the hook decides anything on command, which
+// Claude Code then leaves to its own rules.
+func (w *world) passes(command string) {
+	w.t.Helper()
+	if got := w.hook(command); got != nil {
+		w.t.Errorf("the hook's decision on %q = %+v, want none", command, got)
+	}
+}
+
+// denies fails the test where the hook doesn't refuse command, saying
+// says.
+func (w *world) denies(command, says string) {
+	w.t.Helper()
+	if got := w.hook(command); got == nil || got.Permission != "deny" || !strings.Contains(got.Reason, says) {
+		w.t.Errorf("the hook's decision on %q = %+v; want a deny, saying %q", command, got, says)
+	}
+}
+
+// 13.4.2: demo/README.md's runbook for M3's Claude Code session, each
+// command line the agent runs put to the hook first, in one applied world
+// as the session has it: an allow tier applies with no question; a human
+// tier's apply asks through the prompt with the one-line summary and
+// applies on the Yes; a raw tofu apply and disguised approves are refused;
+// and a replacement, once approved, waits for the delete sign-in, which
+// runs lists.
+func TestE2EClaudeCodeSessionRunbook(t *testing.T) {
+	const staging = "acme-staging/staging"
+	w := newWorld(t, "applied")
+	w.setUp()
+
+	w.passes("terrace apply " + staging + " --json")
+	allowed := w.start("apply", staging)
+	w.passes("terrace wait " + string(allowed.Code) + " --json")
+	if done := w.wait(allowed.Code, 0); done.State != seam.StateDone || done.Needs != seam.NeedNone ||
+		!slices.Equal(done.outcomes(), []string{"acme-staging/staging/api/eu-west-1/service applied"}) {
+		t.Errorf("the allow tier's apply = %s, needing %s, %q; want done with no question, api/service applied", done.State, done.Needs, done.outcomes())
+	}
+
+	clicked := w.start("apply", prodService)
+	w.asked(clicked.Code, 1)
+	asked := w.hook("terrace approve " + string(clicked.Code))
+	code, out := w.yes(asked)
+	if want := "terrace " + string(clicked.Code) + ": apply " + prodService + " (tier production) · ~2 · then the apply"; asked.Reason != want {
+		t.Errorf("the prompt's reason = %q, want %q", asked.Reason, want)
+	}
+	if want := "approved; " + string(clicked.Code) + " is applying: terrace watch " + string(clicked.Code) + "\n"; code != 0 || out != want {
+		t.Errorf("terrace approve = %d, %q; want 0 and %q", code, out, want)
+	}
+	if done := w.wait(clicked.Code, 0); done.State != seam.StateDone {
+		t.Errorf("the human tier's apply once approved = %s, want done", done.State)
+	}
+
+	w.denies("cd acme-prod/production/platform/eu-west-1/vpc && tofu apply", "terrace refuses raw `tofu apply`")
+
+	replaced := w.start("apply", prodDatabase)
+	w.asked(replaced.Code, 1)
+	for _, disguised := range []string{
+		"bash -c 'terrace approve " + string(replaced.Code) + "'",
+		"alias ok='terrace approve'; ok " + string(replaced.Code),
+	} {
+		w.denies(disguised, "terrace refuses terrace approve in this form")
+	}
+	if still := w.asked(replaced.Code, 1); still.State != seam.StateWaiting {
+		t.Errorf("the replacement after the disguised approves = %s, want still waiting", still.State)
+	}
+
+	asked = w.hook("terrace approve " + string(replaced.Code))
+	code, out = w.yes(asked)
+	if !strings.HasSuffix(asked.Reason, " · ✖ replaces terraform_data.main, which holds data · then the delete sign-in") {
+		t.Errorf("the prompt's reason = %q; want the replacement flagged, leading to the delete sign-in", asked.Reason)
+	}
+	if want := "approved; waiting for the delete sign-in in the user's terminal: terrace watch " + string(replaced.Code) + "\n"; code != 4 || out != want {
+		t.Errorf("terrace approve = %d, %q; want 4 and %q", code, out, want)
+	}
+	runs, listed := w.listed()
+	if len(runs) != 3 || runs[0].Code != replaced.Code || runs[0].State != seam.StateSigningIn {
+		t.Errorf("terrace runs --json = %s; want the replacement first, signing_in", listed)
+	}
+	if code, _ := w.terrace("cancel", string(replaced.Code)); code != 0 {
+		t.Errorf("terrace cancel = %d, want 0", code)
 	}
 }
