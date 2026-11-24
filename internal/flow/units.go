@@ -386,9 +386,9 @@ func (v *View) mark(u *unitState, t Tick, live bool) ink.Span {
 func (v *View) clockOf(u *unitState, t Tick) string {
 	switch u.status {
 	case statusStarting, statusPlanning, statusApplying:
-		return elapsed(t.Now.Sub(u.since))
+		return Elapsed(t.Now.Sub(u.since))
 	case statusPlanned, statusWaits, statusApplied, statusFailed:
-		return elapsed(u.took)
+		return Elapsed(u.took)
 	case statusQueued, statusUnchanged, statusSkipped, statusCancelled, statusNotReached, statusUnknown, statusExcluded:
 	}
 	return ""
@@ -498,5 +498,5 @@ func countPen(k seam.ChangeKind) ink.Pen {
 	if k == seam.ChangeKindChange {
 		return ink.YellowPen
 	}
-	return mark(k).Pen
+	return ChangeMark(k).Pen
 }

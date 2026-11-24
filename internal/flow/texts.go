@@ -151,7 +151,7 @@ func totalWords(t seam.Totals) []string {
 		if n == 0 && !slices.Contains(totalKinds, k) {
 			continue
 		}
-		out = append(out, mark(k).Text+strconv.Itoa(n)+" "+kindName(k))
+		out = append(out, ChangeMark(k).Text+strconv.Itoa(n)+" "+kindName(k))
 	}
 	return out
 }

@@ -3,6 +3,7 @@ package listview
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/leeovery/terrace/internal/config"
@@ -170,7 +171,7 @@ func (c runCells) rows(form runForm, end int) []ink.Row {
 // cells are r's row's words at w.
 func (r Run) cells(w When) runCells {
 	mark, _ := flow.RunMark(r.State)
-	what, pen := r.stands(w)
+	what, pen := r.Stands(w)
 	c := runCells{
 		mark: mark, code: string(r.Code), verb: string(r.Verb), target: ink.Verbatim(r.Target),
 		what: ink.S(what, pen), at: w.when(r.StartedAt), by: string(r.By), changes: flow.CountSpans(r.changes()),
@@ -181,10 +182,10 @@ func (r Run) cells(w When) runCells {
 	return c
 }
 
-// stands is how r stands, in words, and the pen they're in: yellow where
+// Stands is how r stands, in words, and the pen they're in: yellow where
 // it waits on a person, red where it failed, faint where it ended
 // without applying.
-func (r Run) stands(w When) (string, ink.Pen) {
+func (r Run) Stands(w When) (string, ink.Pen) {
 	if r.Unreadable != nil {
 		return "unreadable", ink.RedPen
 	}
@@ -196,11 +197,11 @@ func (r Run) stands(w When) (string, ink.Pen) {
 	case seam.StatePlanned:
 		return "planned · offer open", ink.YellowPen
 	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying:
-		return parted(string(r.State), r.progress()), ink.Plain
+		return parted(string(r.State), r.Progressed()), ink.Plain
 	case seam.StateCancelling:
 		return string(r.State), ink.Plain
 	case seam.StateDone:
-		return parted(ended("done", w.clock(r.EndedAt)), r.affected()), ink.Plain
+		return r.done(w), ink.Plain
 	case seam.StateFailed:
 		return parted(ended("failed", w.clock(r.EndedAt)), r.failed()), ink.RedPen
 	case seam.StateExpired:
@@ -215,6 +216,18 @@ func (r Run) stands(w When) (string, ink.Pen) {
 		return r.stopped("rejected", w), ink.Faint
 	}
 	return string(r.State), ink.Plain
+}
+
+// done is how a run done reads: a plan, when it was planned; a run of
+// several rounds, how many; any other, how many units it affected.
+func (r Run) done(w When) string {
+	switch {
+	case r.Verb == config.VerbPlan:
+		return ended("planned", w.clock(r.EndedAt))
+	case r.Rounds > 1:
+		return parted(ended("done", w.clock(r.EndedAt)), strconv.Itoa(r.Rounds)+" rounds")
+	}
+	return parted(ended("done", w.clock(r.EndedAt)), r.affected())
 }
 
 // parted is words, then more after " · " where there's more.
@@ -250,9 +263,9 @@ func (r Run) stopped(how string, w When) string {
 	return words + " by " + flow.Who(by)
 }
 
-// progress is how far a run under way has come, as the engine last said,
+// Progressed is how far a run under way has come, as the engine last said,
 // empty where it hasn't.
-func (r Run) progress() string {
+func (r Run) Progressed() string {
 	p := r.Progress
 	if p == nil || p.Total == 0 {
 		return ""
@@ -311,9 +324,11 @@ func (r Run) name(res seam.Result) string {
 }
 
 // changes are the run's counts: what it applied, where it ended having
-// applied, and else what its latest plan would change.
+// applied, and else what its latest plan would change, as a plan whose
+// offer wasn't taken never applies.
 func (r Run) changes() seam.Totals {
-	if slices.Contains([]seam.State{seam.StateDone, seam.StateFailed, seam.StateCancelled}, r.State) {
+	applies := r.Verb != config.VerbPlan || r.OfferTaken
+	if applies && slices.Contains([]seam.State{seam.StateDone, seam.StateFailed, seam.StateCancelled}, r.State) {
 		if r.Finished != nil {
 			return r.Finished.Totals
 		}

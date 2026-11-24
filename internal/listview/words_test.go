@@ -63,8 +63,10 @@ func TestARunReadsAsItStands(t *testing.T) {
 			Finished: &seam.RunFinished{Results: applied(one)}}, "done 13:00  "},
 		{"done, units affected", listview.Run{RunStarted: two, State: seam.StateDone, EndedAt: at,
 			Finished: &seam.RunFinished{Results: applied(two)}}, "done 13:00 · 2 units affected"},
+		{"done after rounds", listview.Run{RunStarted: two, State: seam.StateDone, EndedAt: at, Rounds: 2,
+			Finished: &seam.RunFinished{Results: applied(two)}}, "done 13:00 · 2 rounds"},
 		{"a plan done", listview.Run{RunStarted: plan, State: seam.StateDone, EndedAt: at,
-			Finished: &seam.RunFinished{}}, "done 13:00  "},
+			Finished: &seam.RunFinished{}}, "planned 13:00  "},
 		{"failed, its failed units named", listview.Run{RunStarted: two, State: seam.StateFailed, EndedAt: at,
 			Finished: &seam.RunFinished{Results: failedBoth}}, "failed 13:00 · api/service, api/cache failed"},
 		{"failed, naming none", listview.Run{RunStarted: two, State: seam.StateFailed, EndedAt: at},
@@ -82,6 +84,35 @@ func TestARunReadsAsItStands(t *testing.T) {
 			tt.run.StartedAt = seamtest.At(12, 0, 0)
 			if got := text(listview.RunTable([]listview.Run{tt.run}, 120, listedAt)); !strings.Contains(got, tt.want) {
 				t.Errorf("the run's row reads\n%s\nwant %q in it", got, tt.want)
+			}
+		})
+	}
+}
+
+// A run done counts what it applied; a plan done, whose offer no one took,
+// counts what its plan would change.
+func TestARunDoneCountsWhatItAppliedAndAPlanWhatItPlanned(t *testing.T) {
+	t.Parallel()
+	summary := &seam.Summary{Units: []seam.UnitChanges{{Unit: path("acme-prod/production/api/service"), Changes: []seam.Change{
+		{Kind: seam.ChangeKindAdd, Address: "terraform_data.a"}, {Kind: seam.ChangeKindChange, Address: "terraform_data.b"},
+	}}}}
+	finished := &seam.RunFinished{Totals: seam.Totals{Destroy: 3}}
+	tests := []struct {
+		name string
+		verb config.Verb
+		want string
+	}{
+		{"an apply, what it applied", config.VerbApply, "-3"},
+		{"a plan, what it planned", config.VerbPlan, "+1 ~1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			run := listview.Run{RunStarted: started("a1b2", tt.verb, "acme-prod/production/api", seam.ByYou, "service"),
+				StartedAt: seamtest.At(12, 0, 0), State: seam.StateDone, EndedAt: seamtest.At(13, 0, 0), Summary: summary, Finished: finished}
+			got := text(listview.RunTable([]listview.Run{run}, 120, listedAt))
+			if !strings.HasSuffix(got, "  "+tt.want) {
+				t.Errorf("the run's row reads\n%s\nwant it to end %q", got, tt.want)
 			}
 		})
 	}

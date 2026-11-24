@@ -10,7 +10,7 @@ import (
 
 // CountSpans are t's counts, +1 ~2 ±1 -1 ←1 →1 ⊖1, each in its kind's pen.
 func CountSpans(t seam.Totals) []ink.Span {
-	return countsIn(t, func(k seam.ChangeKind) ink.Pen { return mark(k).Pen })
+	return countsIn(t, func(k seam.ChangeKind) ink.Pen { return ChangeMark(k).Pen })
 }
 
 // countsIn are t's counts in the order the totals read, each in the pen
@@ -25,7 +25,7 @@ func countsIn(t seam.Totals, pen func(seam.ChangeKind) ink.Pen) []ink.Span {
 		if len(out) > 0 {
 			out = append(out, ink.S(" ", ink.Plain))
 		}
-		out = append(out, ink.S(mark(k).Text+strconv.Itoa(n), pen(k)))
+		out = append(out, ink.S(ChangeMark(k).Text+strconv.Itoa(n), pen(k)))
 	}
 	return out
 }

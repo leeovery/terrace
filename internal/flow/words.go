@@ -29,10 +29,10 @@ func Duration(d time.Duration) string {
 	return fmt.Sprintf("%dh %02dm", d/time.Hour, d%time.Hour/time.Minute)
 }
 
-// elapsed reads how long a unit or a run has taken, as its row and its
+// Elapsed reads how long a unit or a run has taken, as its row and its
 // close give it (decision 70): whole seconds under a minute, the clock
 // standing still between them, then as Duration.
-func elapsed(d time.Duration) string {
+func Elapsed(d time.Duration) string {
 	if d = max(d, 0); d < time.Minute {
 		return fmt.Sprintf("%ds", d/time.Second)
 	}
@@ -131,8 +131,8 @@ func Plural(n int, one, many string) string {
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// mark is a change's mark, and the pen it's drawn in.
-func mark(k seam.ChangeKind) ink.Span {
+// ChangeMark is a change's mark, and the pen it's drawn in.
+func ChangeMark(k seam.ChangeKind) ink.Span {
 	switch k {
 	case seam.ChangeKindAdd:
 		return ink.S("+", ink.GreenPen)
