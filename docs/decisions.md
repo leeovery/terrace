@@ -1678,3 +1678,15 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
    - `p` and `a` on a folder or account planning or applying that folder.
 
 **Why.** The person should see home at once and never wait on a blank screen. A key that starts a run must act on what the person can see, as an approval does.
+
+**Amended 2026-11-24, after three rounds of review of home:**
+- **The kept discovery is per checkout,** keyed by the checkout's root, so a worktree on another branch never opens on another checkout's units. A kept file whose checkout is gone is cleared.
+- **Action keys are bound to the frame.**
+  - `Draw` records what `s`, `w`, `p` and `a` would act on for the drawn cursor row, and each key acts on that record alone.
+  - Each key counts only if it was read after the frame that first showed its own target had finished writing: the path for `p` and `a`, the run for `s` and `w`.
+  - Every time home takes the screen (its first frame, after `Ctrl-Z` then `fg`, after `bg` then `fg`, after a resize), the frame is written whole, every key read before it is dropped, and the keys are fenced.
+  - Accepted: the terminal's own render latency after the write returns, a frame of time every terminal program has.
+- **`p` and `a` hand over at once,** and discovery is stopped and waited for after the run starts. Accepted: that discovery's Terragrunt may overlap the run's own for a moment. Both only read the configs, as Terragrunt's own parallel runs do.
+- **Short of room, the finding header is `⠋` alone.**
+- **The search's key line reads** `↑↓ move   ⏎ open   esc back   ctrl-c quit`.
+- **A panic behind home ends it** with `home's discovery or logins panicked: <value>`, a state error, the terminal given back.
