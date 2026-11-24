@@ -41,6 +41,8 @@ demo/check.sh
 PATH=/bin:$PATH demo/check.sh
 ```
 
+`scripts/gate` is the one command for the whole list: every gate above, the demo world's checks among them, stopping at the first that fails. On a clean checkout that passes, it records the tree, which `scripts/gated`, the release's gate, then passes without running them again.
+
 ## House rules
 
 - **The Go skills are the house style.** `.claude/skills/go-*` come from `leeovery/agentic-skills` through agntc (`.agntc/manifest.json`). Read the ones that match the task before writing Go. `npx agntc@latest update` brings them up to date; never edit them here.

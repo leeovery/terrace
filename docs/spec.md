@@ -1358,13 +1358,13 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 12.1.6 The proving run comes before each release. [decision 45]
 
-12.1.7 The build sets the version `terrace --version` prints from the tag `mint` makes. [Claude's proposal]
+12.1.7 The build sets the version `terrace --version` prints from the tag `mint` makes; a `go install` prints the module's version, and a build with none stamped `devel`. [Claude's proposal; decision 77]
 
 12.1.8 The docs are the README and a page each for the config (`docs/config.md`), the credentials setup (`docs/credentials.md`) and the agent's side (`docs/agents.md`, holding the guide's text). [Claude's proposal]
 
 12.1.9 The repo goes public with v0.1.0, once the spikes carry no machine's paths. [decision 5; spikes/README.md; Claude's proposal]
 
-12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. The details settle at the release milestone. It amends 12.1.2 and 12.1.4. [decision 48]
+12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. `press` does the build and the upload, as `.mint.toml` and `.press.toml` say. It amends 12.1.2 and 12.1.4. [decisions 48, 77]
 
 ## 12-S. Scenarios for §12
 

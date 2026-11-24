@@ -1690,3 +1690,27 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 - **Short of room, the finding header is `⠋` alone.**
 - **The search's key line reads** `↑↓ move   ⏎ open   esc back   ctrl-c quit`.
 - **A panic behind home ends it** with `home's discovery or logins panicked: <value>`, a state error, the terminal given back.
+
+---
+
+## 77. How a release is made, and the version terrace prints
+
+**Date:** 2026-11-24 · **Status:** Claude's calls (decision 71). They settle the details decision 48 left to the release milestone.
+
+**Source.** Decision 48, spec 12.1.7 and 12.1.10, and how Lee's other tools now release: mint's hooks, with his `press` tool doing the build, signing, notarising and upload.
+
+**Decision.**
+1. **`press` does what `scripts/release-build` and `scripts/release-upload` were to do.** `.mint.toml`'s hooks:
+   - `preflight` runs `press check`, which fails in seconds where the signing keychain won't open or the notary login has lapsed;
+   - `pre_tag` runs `scripts/gated`, then `press prepare`, which builds macOS arm64 and amd64 as `.press.toml` says, signs, notarises and keeps them;
+   - `post_release` runs `press upload`, which attaches the archives to the GitHub release and moves the formula in `leeovery/homebrew-tools`.
+2. **The release's gate is `scripts/gated`.** It passes a commit whose tree `scripts/gate` recorded as passing every gate CLAUDE.md lists, or one that changes only docs and the like since such a tree. Anything else runs `scripts/gate` in full.
+3. **`terrace --version` prints `terrace <version>`:**
+   - a release's version as mint makes it, set at build time: `terrace 0.1.0`;
+   - a `go install` of a tag, the module's version without its `v`: `terrace 0.1.0` as well;
+   - a build from a checkout, the pseudo-version Go stamps, without its `v`;
+   - with nothing stamped, `terrace devel`.
+
+**Why.** One release process across Lee's tools. A release and a `go install` of the same tag print the same thing.
+
+**Considered.** Release scripts of terrace's own, as decision 45 had: a second copy of what `press` already does.
