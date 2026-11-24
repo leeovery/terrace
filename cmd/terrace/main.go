@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -17,12 +18,10 @@ import (
 	"github.com/leeovery/terrace/internal/terminal"
 )
 
-// version is set at build time with -ldflags "-X main.version=…".
-var version = "dev"
-
 func main() {
 	os.Exit(run(context.Background(), process{
-		args: os.Args[1:],
+		args:    os.Args[1:],
+		version: versionOf(version, debug.ReadBuildInfo),
 		app: app.Process{
 			Getenv: os.Getenv, Environ: os.Environ(), Executable: os.Executable,
 		},
@@ -37,6 +36,7 @@ func main() {
 // process is what run takes from the process terrace runs in.
 type process struct {
 	args           []string
+	version        string
 	app            app.Process
 	stdin          io.Reader
 	stdout, stderr io.Writer
@@ -69,7 +69,7 @@ func run(ctx context.Context, p process) int {
 
 	a := app.New(p.app)
 	root := cli.NewRootCommand(cli.Deps{ //nolint:contextcheck // each command's context is cmd.Context(), which Execute sets from ctx
-		Version:    version,
+		Version:    p.version,
 		Launcher:   a,
 		Records:    a,
 		Process:    a,

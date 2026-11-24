@@ -494,6 +494,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.S6 Given an apply whose summary masks a database password, when the agent reads `show k7f2 api/database --json`, then the attribute has `"sensitive": true` and its value appears nowhere in the output. (3.4.2, 3.4.12)
 
+3.S7 It amends 3.S1: the run returned is the run as it stands once its process has started, `planning` unless it has moved on already, as an apply in an allow tier may on a loaded machine. (3.3.4, 3.4.3) [decision 78]
+
 ## 4. A run's life
 
 ### 4.1 Start
@@ -1366,6 +1368,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. The details settle at the release milestone. It amends 12.1.2 and 12.1.4. [decision 48]
 
+12.1.12 `press` settles 12.1.10's details. `press prepare`, which `mint`'s `pre_tag` runs after `scripts/gated`, builds, signs and notarises; `press upload`, which `post_release` runs, attaches the binaries and moves the formula, as `.mint.toml` and `.press.toml` say. It amends 12.1.2, 12.1.4 and 12.S1, which name `scripts/release-build` and `scripts/release-upload`. [decision 78]
+
+12.1.13 A `go install` prints the module's version without its `v`, and a build with no version stamped prints `devel`. It amends 12.1.7. [decision 78]
+
 ## 12-S. Scenarios for §12
 
 12.S1 Given the notarisation of the macOS arm64 build fails, when Lee releases, then `scripts/release-build` stops, no tag is pushed, and nothing is public. (12.1.2, 12.1.3)
@@ -1421,3 +1427,5 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 13.6.1 Delivers: the README with its art, the docs pages, the release scripts and the Homebrew formula, and v0.1.0. [decision 45; Claude's proposal]
 
 13.6.2 Done when: the proving run passes on a real multi-account estate; `brew install leeovery/tools/terrace` installs the signed binary on a clean Mac and `go install` builds; and the estate terrace came from adopts it and retires its predecessor. [decisions 44, 45; docs/design.md §10; Claude's proposal]
+
+13.6.3 The release scripts are `.mint.toml`, `.press.toml`, `scripts/gate` and `scripts/gated`, with `press` doing the build and the upload (12.1.12). It amends 13.6.1. [decision 78]

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/signal"
 	"slices"
@@ -25,10 +26,14 @@ func runOn(t *testing.T, args ...string) (code int, stdout, stderr string) {
 }
 
 func TestRunPrintsTheVersion(t *testing.T) {
-	code, stdout, _ := runOn(t, "--version")
+	var out bytes.Buffer
+	p := process{args: []string{"--version"}, version: "0.1.0", stdout: &out, stderr: io.Discard}
+	p.app.Getenv = noEnv
 
-	if want := "terrace " + version + "\n"; code != 0 || stdout != want {
-		t.Errorf("run(--version) = %d, %q; want 0, %q", code, stdout, want)
+	code := run(t.Context(), p)
+
+	if want := "terrace 0.1.0\n"; code != 0 || out.String() != want {
+		t.Errorf("run(--version) = %d, %q; want 0, %q", code, out.String(), want)
 	}
 }
 

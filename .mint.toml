@@ -1,0 +1,67 @@
+# .mint.toml — mint configuration. Only keys that differ from mint's compiled
+# defaults are set; everything else rides on the defaults. Full key reference and
+# defaults: run `mint setup`.
+
+# Tracked churn that isn't what terrace does, kept out of the AI release notes
+# and commit messages so they describe the CLI: agent config and contributor
+# rules, the build record (the spec, design, decision log and release steps;
+# the user's pages under docs/ stay in), the gate and release tooling,
+# lockfile noise, and test scaffolding. Tests and their golden frames are the
+# bulk of any change's diff, enough to crowd the behaviour out of the notes.
+diff_exclude = [
+    '.claude/**',
+    '.agntc/**',
+    'CLAUDE.md',
+    'docs/spec.md',
+    'docs/spec.review.md',
+    'docs/design.md',
+    'docs/decisions.md',
+    'docs/releasing.md',
+    'design/**',
+    'scripts/**',
+    'go.sum',
+    '**/*_test.go',
+    '**/testdata/**',
+]
+
+[release.hooks]
+# No CI job runs the tests or builds a release (decision 48): both happen on
+# this Mac, before the irreversible tag and push. press check (preflight)
+# fails in seconds where the signing keychain won't open or the notary login
+# has lapsed, before mint writes notes. scripts/gated passes a commit whose
+# tree scripts/gate recorded as passing every gate, or one that changes only
+# prose and pictures since such a tree, once govulncheck, which needs the
+# network, finds nothing; anything else runs every gate in full, as
+# CLAUDE.md lists them. Then press prepare builds the binaries
+# .press.toml names, signed with this Mac's Developer ID and notarised, and
+# keeps them, so a failure about the binary, the certificate or Apple's
+# answer stops the release before its tag, with nothing public yet.
+preflight = ['press check']
+pre_tag = ['scripts/gated', 'press prepare']
+# Once the tag and the release are up: press upload uploads the kept binaries
+# to the release and moves the Homebrew formula on to them. mint only warns
+# when it fails, so press upload <version>, run by hand, finishes the release.
+post_release = ['press upload']
+
+[release]
+# Out of the release notes alone: the demo world and its tapes, the art, the
+# spikes, the tests' helper packages, and the release and lint config.
+diff_exclude = [
+    "demo/",
+    "art/",
+    "spikes/",
+    "internal/testguard/",
+    "internal/frametest/",
+    "internal/misetest/",
+    "internal/cloud/cloudtest/",
+    "internal/git/gittest/",
+    "internal/runner/runnertest/",
+    "internal/screen/screentest/",
+    "internal/seam/seamtest/",
+    "internal/terragrunt/terragrunttest/",
+    "release",
+    ".press.toml",
+    ".golangci.yml",
+    ".gitignore",
+    "mise.toml",
+]

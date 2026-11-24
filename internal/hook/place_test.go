@@ -4,6 +4,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -14,9 +15,12 @@ import (
 // may each start a command, or each name a file a writer writes, is read
 // in time near linear in its length: each word is read from once,
 // whatever reads past it. A line four times as long takes under ten
-// times as long, where reading each word from every start would take
-// sixteen; a line read quickly either way passes, as the time a machine
-// under load loses to others swamps it.
+// times the CPU time, where reading each word from every start would take
+// sixteen; a line read quickly either way passes, as such short times are
+// noise. It counts CPU time, not the clock's, as the time a machine under
+// load gives to other processes swamps the clock's. It and the
+// package's other tests must stay serial, as RUSAGE_SELF counts the CPU
+// time of the whole process.
 func TestReadsALineInTimeNearLinearInItsLength(t *testing.T) {
 	tests := []struct {
 		name string
@@ -32,23 +36,42 @@ func TestReadsALineInTimeNearLinearInItsLength(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			short, long := fastest(tt.line(1000)), fastest(tt.line(4000))
+			short, long := leastCPU(t, tt.line(1000), tt.line(4000))
 			if long > slowdown*50*time.Millisecond && long > 10*short {
-				t.Errorf("Read took %v of 4000 against %v of 1000, want under ten times as long", long, short)
+				t.Errorf("Read took %v of CPU time on 4000 against %v on 1000, want under ten times as much", long, short)
 			}
 		})
 	}
 }
 
-// fastest is the least time of three reads of line.
-func fastest(line string) time.Duration {
-	least := time.Duration(math.MaxInt64)
-	for range 3 {
-		start := time.Now()
-		hook.Read(line, places["linked"])
-		least = min(least, time.Since(start))
+// leastCPU is the least CPU time of five reads each of short and long,
+// read by turns, so load that comes and goes falls on both.
+func leastCPU(t *testing.T, short, long string) (time.Duration, time.Duration) {
+	t.Helper()
+	leastShort, leastLong := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+	for range 5 {
+		leastShort = min(leastShort, readCPU(t, short))
+		leastLong = min(leastLong, readCPU(t, long))
 	}
-	return least
+	return leastShort, leastLong
+}
+
+// readCPU is the CPU time the process spends reading line once.
+func readCPU(t *testing.T, line string) time.Duration {
+	t.Helper()
+	before := cpuTime(t)
+	hook.Read(line, places["linked"])
+	return cpuTime(t) - before
+}
+
+// cpuTime is the CPU time the process has used, in user and system mode.
+func cpuTime(t *testing.T) time.Duration {
+	t.Helper()
+	var usage syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
+		t.Fatalf("getrusage: %v", err)
+	}
+	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
 }
 
 // settings are the settings files Claude Code reads at the places below:
