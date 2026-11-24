@@ -1366,6 +1366,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. The details settle at the release milestone. It amends 12.1.2 and 12.1.4. [decision 48]
 
+12.1.11 The guide's text is `docs/guide.md`, a page of its own that `docs/agents.md` links to, held by a test byte for byte the same as the text `terrace guide` prints. It amends 12.1.8. [decision 77; Claude's call]
+
 ## 12-S. Scenarios for §12
 
 12.S1 Given the notarisation of the macOS arm64 build fails, when Lee releases, then `scripts/release-build` stops, no tag is pushed, and nothing is public. (12.1.2, 12.1.3)

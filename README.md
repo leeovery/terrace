@@ -1,7 +1,121 @@
+<div align="center">
+
 # terrace
 
-A safety and visibility layer over Terragrunt and OpenTofu/Terraform, for a human and an AI agent working on the same infrastructure. Both can watch every plan and apply as it runs. The tiers that matter need a human to approve before anything is applied there.
+**Shared, gated Terragrunt runs for you and your AI agent.**
 
-**Status: design.** No code yet. Start with [`docs/design.md`](docs/design.md); decisions are recorded in [`docs/decisions.md`](docs/decisions.md). Throwaway experiments that informed the design are in [`spikes/`](spikes/).
+Working on a Terragrunt estate with an AI agent? Every plan and apply becomes a shared run you can follow live from any terminal. The agent applies only where your tiers allow, and the rest waits for an approval only you can give.
 
-MIT licensed.
+You approve the plan in OpenTofu's own words, with every deletion of data flagged, and terrace applies exactly the plan you saw. A delete in production also needs your own cloud sign-in, with your MFA. Terragrunt still does the work: terrace adds the record, the policy and the gate.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.27+-00ADD8.svg)](https://go.dev)
+[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#install)
+
+[terrace.hcl](docs/config.md) · [Credentials](docs/credentials.md) · [Agents](docs/agents.md) · [Agent guide](docs/guide.md)
+
+<img src="art/tour.webp" alt="terrace apply acme-prod/production: its units planning, the plan in OpenTofu's words with two red flags, the question, the delete sign-in, the apply, round 2's question and the close" width="840">
+
+</div>
+
+---
+
+## Why terrace?
+
+An agent that runs Terragrunt itself can apply whatever its credentials allow, and you see only what it tells you afterwards. With terrace, every run is in view, and the risky ones wait for you.
+
+- **Every run, live, in any terminal.** The agent hands you `terrace watch k7f2`, and you follow its run in your own pane. Runs outlive the terminal that started them. [Agents](docs/agents.md)
+- **Policy by unit, not by command.** Tiers in `terrace.hcl` match units by path, and a folder run takes the strictest tier among its units. [terrace.hcl](docs/config.md)
+- **An approval the agent can't give.** A run in a `human` tier waits for your Yes on Claude Code's prompt, or `a` in your terminal. Words in chat never approve. [Agents](docs/agents.md)
+- **What you approve is what applies.** The question shows each unit's plan as OpenTofu writes it, and the apply uses exactly those saved plan files. A stale plan never applies. [Agents](docs/agents.md)
+- **Deletes need your MFA.** A plan that deletes or replaces in a `human` tier also needs an AWS sign-in as your delete user, in your browser. [Credentials](docs/credentials.md)
+- **The wrong account is refused.** Before a run touches state, terrace checks its credentials against the account ID in the unit's `account.hcl`. [terrace.hcl](docs/config.md)
+
+With no `terrace.hcl` at all, plans run anywhere, and every apply and destroy waits for you.
+
+## Screens
+
+|  |  |
+|:---:|:---:|
+| <a href="docs/agents.md"><img src="art/home.webp" alt="Home: the estate's accounts, folders and units in columns, a run waiting above them" width="420"></a><br>**Home**<br>The estate, its runs and its logins, in one place | <a href="docs/credentials.md"><img src="art/signin.webp" alt="The delete sign-in: a link and a code in the person's terminal, then the apply" width="420"></a><br>**The delete sign-in**<br>Deletes wait for your own sign-in |
+| <a href="docs/agents.md"><img src="art/show.webp" alt="terrace show of an applied run: its plan in OpenTofu's words, the apply and the close" width="420"></a><br>**show**<br>Any run of the last 30 days, as it happened | <a href="docs/agents.md"><img src="art/failure.webp" alt="A failed apply: OpenTofu's error under the unit, what didn't run, and the next steps" width="420"></a><br>**A failure**<br>What applied, what failed, and what to do next |
+| <a href="docs/agents.md"><img src="art/runs.webp" alt="terrace runs: today's runs, one waiting for approval, newest first" width="420"></a><br>**runs**<br>Today's runs, yours and the agent's | <a href="docs/credentials.md"><img src="art/accounts.webp" alt="terrace accounts: each account's login and delete sign-in, with a write-access warning" width="420"></a><br>**accounts**<br>Logins, delete sign-ins and write access |
+
+## Install
+
+You need macOS, and Terragrunt 1.1.6 or later on your `PATH`, running OpenTofu 1.7 or Terraform 1.7 or later. The cloud checks and the delete sign-in support AWS.
+
+```bash
+brew install leeovery/tools/terrace
+```
+
+Or, with Go 1.27 or later:
+
+```bash
+go install \
+  github.com/leeovery/terrace/cmd/terrace@latest
+```
+
+To remove it, run `brew uninstall terrace`. Your run records stay in `~/.local/state/terrace`.
+
+## A first run
+
+```bash
+# In your estate: set up Claude Code's gate
+terrace setup
+# Plan a folder, and watch it run
+terrace plan acme-prod/production
+# Browse the estate, its runs and logins
+terrace
+```
+
+`terrace setup` writes the ask rules and the hook that keep approval yours, and the guide the agent reads, as a skill.
+
+A plan shows a small live block while its units run, a line each, with OpenTofu's latest words. Then it prints each changing unit's plan into your scrollback, with the risks under them. A question follows, such as `Apply 11 changes across 5 units?` Press `a` to apply exactly what you read, or `q` to leave the offer standing until the plan expires.
+
+## The approval gate
+
+What a run needs comes from its tiers and from the plan itself:
+
+| The run | It needs |
+|---|---|
+| in a tier that allows it | nothing |
+| in a `human` tier | your click |
+| a delete or replace, in a `human` tier | your click, then your delete sign-in |
+| in a `never` tier | it's refused |
+
+A unit planned against mock outputs, or one that reads outputs the apply changes, waits for a second round, which asks again. Tiers are set in [terrace.hcl](docs/config.md), and the sign-in in [Credentials](docs/credentials.md).
+
+## The agent's side
+
+The agent starts each run with `--json`, gets its code back at once, and waits in the background with `terrace wait`. When a run needs you, it pastes the summary terrace gives, unchanged, adds its own read, and runs `terrace approve <code>`. Claude Code then asks you, showing terrace's one-line summary of the run.
+
+The hook refuses raw applies, destroys and state writes from the agent, and any disguised approve. [Agents](docs/agents.md) covers it, and [the guide](docs/guide.md) is what it reads.
+
+## Home
+
+`terrace` on its own opens home, full screen. It shows the estate in columns of accounts, folders and units, with each unit's tier, last apply and runs. Runs going or waiting sit above the columns, and the logins below.
+
+- `/` finds a unit.
+- `p` or `a` plans or applies what's under the cursor.
+- `s` or `w` shows or watches its run.
+- `q` leaves.
+
+## Questions you may have
+
+- **Does it replace Terragrunt?** No. Each run is `terragrunt run --all`, which orders the units and passes their outputs. terrace never re-derives what Terragrunt does. [terrace.hcl](docs/config.md)
+- **Can a determined agent get round it?** terrace guards against mistakes, not a hostile agent. The known limits are stated in full. [Credentials](docs/credentials.md)
+- **Does it work with agents other than Claude Code?** Any agent can read the guide and run terrace. The prompt and the hook are Claude Code's, so with another agent you approve in your own terminal. [Agents](docs/agents.md)
+- **Does it log in for me?** No. It checks each login before a run, and gives the command that fixes one. [Credentials](docs/credentials.md)
+- **Linux, or plain OpenTofu without Terragrunt?** Not in v1: macOS and Terragrunt only.
+
+## Where next
+
+- [terrace.hcl](docs/config.md): tiers, the account guard, profiles and every setting.
+- [Credentials](docs/credentials.md): the profiles, the delete sign-in, the write-access check and the known limits.
+- [Agents](docs/agents.md): `terrace setup`, the hook and approval from Claude Code.
+- [The guide](docs/guide.md): what the agent reads, with every `--json` field and exit status.
+
+## License
+
+MIT

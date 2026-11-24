@@ -1690,3 +1690,21 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 - **Short of room, the finding header is `⠋` alone.**
 - **The search's key line reads** `↑↓ move   ⏎ open   esc back   ctrl-c quit`.
 - **A panic behind home ends it** with `home's discovery or logins panicked: <value>`, a state error, the terminal given back.
+
+---
+
+## 77. The docs: three pages, and the guide on a page of its own
+
+**Date:** 2026-11-24 · **Status:** Claude's calls (decision 71), but for the tagline, which is Lee's to pick.
+
+**Source.** Spec 12.1.8, the docs' pages; Lee's process for READMEs and docs (`readme-and-docs`), whose measured limits every page meets; decision 63, the known limits.
+
+**Decision.**
+1. **The docs are the README, `docs/config.md`, `docs/credentials.md` and `docs/agents.md`,** as 12.1.8 has them, each written to the process's rules.
+2. **The guide's text is `docs/guide.md`, a page of its own that `docs/agents.md` links to,** rather than the foot of `docs/agents.md`. The guide is written for the agent: its sentences and tables run longer than a page people read on a phone may. A test holds `docs/guide.md` byte for byte the same as the guide the binary prints, and `go generate ./internal/guide` copies it. It amends 12.1.8.
+3. **The README leads with the `tour` clip,** recorded as `design/terminal-ui.md`'s "Pictures" names it, and shows `home`, `signin`, `show`, `failure`, `runs` and `accounts` in a grid. `accounts` is recorded with acme-prod's everyday credentials able to delete and acme-shared signed out, so it shows the warning and a login command.
+4. **The tagline in place is a candidate:** "Shared, gated Terragrunt runs for you and your AI agent." Lee picks it or another.
+
+**Why.** A page that holds the guide verbatim can't meet the limits without rewording the guide, and the guide's words are the agent's contract, pinned by its tests. A copy checked by a test can't drift.
+
+**Considered.** The guide at the foot of `docs/agents.md`, failing the measured limits there; the guide in a fenced block, unreadable on a phone.
