@@ -148,3 +148,28 @@ func TestAKeyReadBeforeTheFrameIsOnTheScreenIsThrownAway(t *testing.T) {
 		})
 	})
 }
+
+// Decision 38: a key read once the terminal was resized, its SIGWINCH not
+// yet on the channel, is thrown away: the size the frame was written at
+// says the screen moved.
+func TestAKeyReadBeforeItsResizesSignalIsThrownAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ts := newSurface()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		v := &view{}
+		ended := ts.run(ctx, v)
+		synctest.Wait()
+		time.Sleep(10 * time.Millisecond)
+		ts.size.Store(&screen.Size{Cols: 80, Rows: 20})
+		ts.keys <- terminal.Key{Rune: 'x', At: time.Now()}
+		synctest.Wait()
+		if v.took() != 0 {
+			t.Errorf("a key read after a resize whose SIGWINCH hadn't come was taken %d times, want none", v.took())
+		}
+		cancel()
+		if err := ended(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
