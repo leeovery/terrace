@@ -99,6 +99,24 @@ func (a App) Accounts(ctx context.Context, cwd string) ([]lists.Account, error) 
 	return l.Accounts(ctx, cwd)
 }
 
+// Estate surveys the whole repo cwd is in once, for home (decision 76).
+func (a App) Estate(ctx context.Context, cwd string) (lists.Estate, error) {
+	l, err := a.lister()
+	if err != nil {
+		return lists.Estate{}, err
+	}
+	return l.Estate(ctx, cwd)
+}
+
+// Logins asks the cloud of e's accounts' logins, as Accounts does.
+func (a App) Logins(ctx context.Context, e lists.Estate) ([]lists.Account, error) {
+	l, err := a.lister()
+	if err != nil {
+		return nil, err
+	}
+	return l.Logins(ctx, e)
+}
+
 func (a App) lister() (lists.Lister, error) {
 	records, err := a.records()
 	if err != nil {

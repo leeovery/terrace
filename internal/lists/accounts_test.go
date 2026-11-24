@@ -93,7 +93,7 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 	until := epoch.Add(8 * time.Hour)
 	want := []lists.Account{
 		{
-			Name: "acme-prod", ID: prod.ID, Tiers: []config.TierName{"production", "sandbox"}, Gated: []config.TierName{"production"}, Units: 3,
+			Name: "acme-prod", Dir: prod.Dir, ID: prod.ID, Tiers: []config.TierName{"production", "sandbox"}, Gated: []config.TierName{"production"}, Units: 3,
 			Profiles: []lists.Profile{
 				{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan},
 					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"}, Write: canDelete},
@@ -104,7 +104,7 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete", SetUp: true}},
 		},
 		{
-			Name: "acme-staging", ID: staging.ID, Tiers: []config.TierName{"staging"}, Gated: []config.TierName{"staging"}, Units: 1,
+			Name: "acme-staging", Dir: staging.Dir, ID: staging.ID, Tiers: []config.TierName{"staging"}, Gated: []config.TierName{"staging"}, Units: 1,
 			Profiles: []lists.Profile{
 				{Profile: "acme-staging", Phases: []config.Phase{config.PhasePlan},
 					Login: lists.Login{SignedIn: true, Until: until, Command: "aws sso login --profile acme-staging"},

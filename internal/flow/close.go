@@ -38,7 +38,7 @@ func (v *View) close(s *sheet, ev seam.RunFinished, at time.Time) {
 // where the run's totals count each kind: a resource moved and changed is
 // one change, as OpenTofu's Plan line says.
 func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, ink.Pen) {
-	took := elapsed(ev.Duration)
+	took := Elapsed(ev.Duration)
 	n := 0
 	for _, r := range ev.Results {
 		n += r.Applied

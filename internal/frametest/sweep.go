@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
 )
 
 // The width sweep's checks (design/terminal-ui.md, "The width sweep").
 const (
+	ColumnsMeet  = "a column run into the next"
 	CutWithRoom  = "a cut name with room"
 	FoldWithRoom = "a fold with rows spare"
 	NothingDrawn = "nothing drawn"
@@ -17,6 +20,8 @@ const (
 	foldSpare    = 3
 	leastView    = 6
 	ruleGlyphs   = "─━┄┅┈┉╌╍═│┃┆┊╎┬┴┼├┤╵╷╴╶"
+	columnGap    = "  "
+	opensWith    = 4
 )
 
 // A name cut at its end keeps its start before `…`; one cut from its start
@@ -41,6 +46,11 @@ type Sweep struct {
 	Draws func(rows []string) bool
 	// Most is the widest the view draws, zero where it fills the terminal.
 	Most int
+	// Columns are rows the view lays out in columns, each the texts its
+	// columns open with, in order: a row that opens as the first does, past
+	// its border and its mark, reads each whole, two cells clear of the
+	// next, the last two clear of what follows or the row's end.
+	Columns [][]string
 }
 
 // Break is a width check a view fails, and what shows it.
@@ -49,7 +59,8 @@ type Break struct {
 }
 
 // Check is the width checks g, a view width columns wide, breaks: a name
-// cut short on a row with more room at its end than the cut took; a fold
+// cut short on a row with more room at its end than the cut took; a column
+// run into the next; a fold
 // while three or more rows are blank at the view's foot; a view of six rows
 // or more that draws none of what it's for; and content that reaches less
 // than two thirds of the width.
@@ -66,6 +77,7 @@ func (s Sweep) CheckView(whole, screen Grid, width int) []Break {
 	var breaks []Break
 	for _, t := range whole.Text() {
 		breaks = append(breaks, s.cuts(t, width)...)
+		breaks = append(breaks, s.meets(t)...)
 	}
 	texts := screen.Text()
 	foot := 0
@@ -112,6 +124,53 @@ func (s Sweep) cuts(t string, width int) []Break {
 		check("…", s.took("", strings.HasSuffix, smaller), widestBlank(t, width))
 	}
 	return breaks
+}
+
+// meets are the columns on row t that run into the next, of the rows
+// laid out in columns that t opens as.
+func (s Sweep) meets(t string) []Break {
+	var breaks []Break
+	rest := opening(t)
+	for _, cols := range s.Columns {
+		if len(cols) == 0 || !strings.HasPrefix(rest, cols[0][:min(len(cols[0]), opensWith)]) {
+			continue
+		}
+		if !apart(rest, cols) {
+			breaks = append(breaks, Break{ColumnsMeet, fmt.Sprintf("%q reads %q", strings.Join(cols, columnGap), strings.TrimSpace(t))})
+		}
+	}
+	return breaks
+}
+
+// apart reports whether row t reads each of cols whole, in order, each
+// two cells clear of what follows it, or the last at the row's end.
+func apart(t string, cols []string) bool {
+	for i, c := range cols {
+		after, ok := strings.CutPrefix(t, c)
+		switch {
+		case !ok:
+			return false
+		case strings.TrimSpace(after) == "":
+			return i == len(cols)-1
+		case !strings.HasPrefix(after, columnGap):
+			return false
+		}
+		t = strings.TrimLeft(after, " ")
+	}
+	return true
+}
+
+// opening is row t from its first text: past its blanks, and the one-cell
+// glyphs that are its border or its mark.
+func opening(t string) string {
+	for {
+		t = strings.TrimLeft(t, " ")
+		r, size := utf8.DecodeRuneInString(t)
+		if size == 0 || unicode.IsLetter(r) || unicode.IsDigit(r) || len(t) > size && t[size] != ' ' {
+			return t
+		}
+		t = t[size:]
+	}
 }
 
 // widestBlank is the most blank cells in a row on t, a row width wide,

@@ -1623,3 +1623,70 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Why.**
 - Each case keeps the screen's promise: the question asks for exactly what the click does, in OpenTofu's own words, with nothing lost or cut.
 - Where the text can't be trusted whole, the screen says so rather than show a part as if it were all.
+
+---
+
+## 75. Home stays full screen, and leaving it is one key
+
+**Date:** 2026-11-24 · **Status:** Claude's call (decision 71).
+
+**Context.** Home is the one full-screen view left once `show`'s drill-down went (decision 72). Lee called that drill-down "a full-screen page that was difficult to get out of", and the run screen moved to the flow after his real run (decision 70). That raised whether home should leave the alternate screen too.
+
+**Decision.**
+- Home stays full screen, as decision 23 has it and as its frames were signed off (decisions 28 and 39). Browsing a tree of accounts, stacks and units in Miller columns needs the whole screen and its keys, and the alternate screen leaves the terminal as it was.
+- Leaving it is one key wherever the cursor is: `q`, `Esc` outside a search, and `Ctrl-C`. Each takes the screen down at once, the terminal as it was before.
+- Every key that does something else leaves home first and prints in the flow: `s` prints `show`, `w` follows the run, `p` and `a` start a plan or an apply. Nothing terrace prints after home is drawn on the alternate screen.
+
+**Source.** Decisions 23, 28 and 39 for the look; Lee's words on the drill-down for the way out; decision 72 for `s`.
+
+**Why.** What made the drill-down hard was getting out, not the full screen. Home is a browser and needs the room; a run, a plan and `show` are things to read and keep in the scrollback, so they print in the flow.
+
+**Considered.** An in-flow picker under the prompt, as fzf's `--height` draws one. Left out: four columns of a deep tree don't fit a few rows, and the signed-off frames would all be redrawn for it.
+
+---
+
+## 76. What home shows while it finds, and when its keys act
+
+**Date:** 2026-11-24 · **Status:** Claude's calls (decision 71).
+
+**Source.**
+- What the build of home found: `terragrunt find` returns its units whole, never as it goes, so home can't count them "so far" as `home-finding-*` draws.
+- Two reviews of home.
+- Lee's words on the run screen: "It takes 3-5 seconds for anything to happen."
+
+**Decision.**
+1. **Home opens on the last discovery it kept for the repo.** Spec 2.6.7 lets a cache serve home's browsing alone. Until a fresh discovery replaces it, the header reads `⠋ finding units`, the spinner turning with the clock.
+   - A first open, with nothing kept, shows the spinner over empty columns.
+   - A run never takes its units from what home kept (2.6.7, 1.1.7).
+   - The "found so far" counts of `home-finding-*` are left out, and those frames are held as disagreements.
+2. **One discovery serves the units and the logins.** Each minute home asks the clouds about the logins again, and runs no discovery for it.
+3. **`s`, `w`, `p` and `a` act only on a row the person can see:**
+   - never where the cursor's row isn't drawn;
+   - never in a burst;
+   - never from a key read before the frame that showed the target it would act on.
+
+   This is decision 38's rule, a key acts only once what it answers is in sight, applied to home's keys, which start runs.
+4. **In the search, letters type into the query.** The search's key line names only the keys that work there, so it no longer offers `q`, `s`, `w`, `p` or `a`; the `search-*` frames are held as disagreements for that line. `Esc` leaves the search, and `Ctrl-C` leaves home.
+5. **A name wider than its column is cut with `…`,** a unit's path from its start, so every column and the unit under the cursor keep their room.
+6. **The words the build chose and the doc left open stand.** Among them:
+   - `no runs going or waiting` in plain output;
+   - the tier's line, `production · apply and destroy need you`, or each verb's own level where they differ, wrapping under itself rather than cut;
+   - `applied 3d ago by n4p8 ✓` or `never`;
+   - `found by k7f2 at 14:02`;
+   - `in k7f2`, `needs` and `needed by`;
+   - `s` on a folder showing the first run holding a unit under it;
+   - `p` and `a` on a folder or account planning or applying that folder.
+
+**Why.** The person should see home at once and never wait on a blank screen. A key that starts a run must act on what the person can see, as an approval does.
+
+**Amended 2026-11-24, after three rounds of review of home:**
+- **The kept discovery is per checkout,** keyed by the checkout's root, so a worktree on another branch never opens on another checkout's units. A kept file whose checkout is gone is cleared.
+- **Action keys are bound to the frame.**
+  - `Draw` records what `s`, `w`, `p` and `a` would act on for the drawn cursor row, and each key acts on that record alone.
+  - Each key counts only if it was read after the frame that first showed its own target had finished writing: the path for `p` and `a`, the run for `s` and `w`.
+  - Every time home takes the screen (its first frame, after `Ctrl-Z` then `fg`, after `bg` then `fg`, after a resize), the frame is written whole, every key read before it is dropped, and the keys are fenced.
+  - Accepted: the terminal's own render latency after the write returns, a frame of time every terminal program has.
+- **`p` and `a` hand over at once,** and discovery is stopped and waited for after the run starts. Accepted: that discovery's Terragrunt may overlap the run's own for a moment. Both only read the configs, as Terragrunt's own parallel runs do.
+- **Short of room, the finding header is `⠋` alone.**
+- **The search's key line reads** `↑↓ move   ⏎ open   esc back   ctrl-c quit`.
+- **A panic behind home ends it** with `home's discovery or logins panicked: <value>`, a state error, the terminal given back.

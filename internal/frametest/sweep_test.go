@@ -18,7 +18,11 @@ func grid(t *testing.T, rows ...string) frametest.Grid {
 	return g
 }
 
-// Each of the width sweep's four checks, and a view in the flow judged at
+// columns is a sweep of a view whose rows lay out a heading, and a name
+// and its value, in columns.
+var columns = frametest.Sweep{Columns: [][]string{{"attribute", "before", "after"}, {"engine_version"}}}
+
+// Each of the width sweep's checks, and a view in the flow judged at
 // its most width (design/terminal-ui.md, "The width sweep").
 func TestTheSweepsChecks(t *testing.T) {
 	t.Parallel()
@@ -44,6 +48,11 @@ func TestTheSweepsChecks(t *testing.T) {
 			[]string{full, "", "", "", "", ""}, 40, []string{frametest.NothingDrawn}},
 		{"a wasted third", frametest.Sweep{}, []string{strings.Repeat("x", 20) + strings.Repeat("─", 20)}, 40, []string{frametest.WastedThird}},
 		{"judged at the flow's most width", frametest.Sweep{Most: 30}, []string{full}, 138, nil},
+		{"columns apart", columns, []string{full, "│   attribute  before  after   │", "│ ~ engine_version  \"15\" → \"16\"", "│ ~ engine_version"}, 40, nil},
+		{"a heading run into the next", columns, []string{full, "│   attributebefore  after"}, 40, []string{frametest.ColumnsMeet}},
+		{"a heading cut by the next", columns, []string{full, "  attribute  befoafter"}, 40, []string{frametest.ColumnsMeet}},
+		{"a name written over", columns, []string{full, "│ ~ engine_ver\"15\" → \"16\""}, 40, []string{frametest.ColumnsMeet}},
+		{"a name a cell from its value", columns, []string{full, "    engine_version \"15\""}, 40, []string{frametest.ColumnsMeet}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

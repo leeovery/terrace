@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,8 +26,9 @@ import (
 )
 
 // fakeLists gives the lists the test sets, or refuses with err, keeping
-// what it was asked.
+// what it was asked, from whichever goroutine asks.
 type fakeLists struct {
+	mu       sync.Mutex
 	outputs  []terragrunt.UnitOutputs
 	units    []lists.Unit
 	accounts []lists.Account
@@ -33,12 +36,22 @@ type fakeLists struct {
 	rootName string
 	err      error
 	asked    []start.SurveyInput
+	// finding holds the estate back until it's closed, where it's set, deaf
+	// to its ctx's end where deaf is; panics is what the estate panics
+	// with; and logins counts the times the logins were asked.
+	finding     chan struct{}
+	deaf        bool
+	loginsPanic any
+	// found is whether an estate has returned.
+	found  atomic.Bool
+	panics any
+	logins int
 }
 
 // Outputs fails with ctx's error where ctx has ended, as a read stopped
 // by it does.
 func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error) {
-	f.asked = append(f.asked, in)
+	f.ask(in)
 	if err := ctx.Err(); err != nil {
 		return lists.Listing[terragrunt.UnitOutputs]{}, err
 	}
@@ -46,8 +59,15 @@ func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) (lists.Li
 }
 
 func (f *fakeLists) Units(_ context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
-	f.asked = append(f.asked, in)
+	f.ask(in)
 	return lists.Listing[lists.Unit]{Target: f.targetOf(in), RootName: f.root(), Units: f.units}, f.err
+}
+
+// ask keeps in as asked.
+func (f *fakeLists) ask(in start.SurveyInput) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, in)
 }
 
 // root is the repo's name, as its identity gives it: infra, where the test
@@ -73,7 +93,47 @@ func (f *fakeLists) targetOf(in start.SurveyInput) unit.Path {
 }
 
 func (f *fakeLists) Accounts(_ context.Context, cwd string) ([]lists.Account, error) {
-	f.asked = append(f.asked, start.SurveyInput{Cwd: cwd})
+	f.ask(start.SurveyInput{Cwd: cwd})
+	return f.accounts, f.err
+}
+
+// Estate is the whole repo's units, as Units lists them: once finding is
+// closed, where it's set, and failing with ctx's error where ctx ends
+// first and the estate hears it; panicking with panics, where it's set.
+func (f *fakeLists) Estate(ctx context.Context, cwd string) (lists.Estate, error) {
+	f.ask(start.SurveyInput{Cwd: cwd, Whole: true})
+	defer f.found.Store(true)
+	if f.finding != nil {
+		select {
+		case <-f.finding:
+		case <-f.heard(ctx):
+			return lists.Estate{}, ctx.Err()
+		}
+	}
+	if f.panics != nil {
+		panic(f.panics)
+	}
+	return lists.Estate{RootName: f.root(), Units: f.units}, f.err
+}
+
+// heard is ctx's end, where the estate hears it: never, where it's deaf,
+// as a discovery stopped holds on through the runner's grace.
+func (f *fakeLists) heard(ctx context.Context) <-chan struct{} {
+	if f.deaf {
+		return nil
+	}
+	return ctx.Done()
+}
+
+// Logins are the accounts, asked again each time; panicking with
+// loginsPanic, where it's set.
+func (f *fakeLists) Logins(context.Context, lists.Estate) ([]lists.Account, error) {
+	if f.loginsPanic != nil {
+		panic(f.loginsPanic)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logins++
 	return f.accounts, f.err
 }
 

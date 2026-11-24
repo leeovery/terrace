@@ -199,7 +199,7 @@ func (v *View) signInBlock(s *sheet, t Tick) {
 func (v *View) signInWaiting(s *sheet, t Tick) {
 	d := v.signIn.device
 	row := s.line()
-	sp := spin(t.Frame)
+	sp := Spin(t.Frame)
 	row.Put(1, sp.Text, sp.Pen)
 	row.Put(3, signInWaits, ink.YellowBold)
 	if d != nil {

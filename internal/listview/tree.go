@@ -65,8 +65,18 @@ type node struct {
 	// siblings: they choose its guides.
 	lasts []bool
 	chain []string
+	path  unit.Path
 	unit  *lists.Unit
 	under []lists.Unit
+	// The rest are a search's (Search): a top row's units that match, and
+	// whether it was searched; the letters of the chain that match, by
+	// their place in it; and for a row that folds the rows that don't
+	// match, how many it folds, and whether they're all folders.
+	hits     int
+	searched bool
+	marks    map[letter]bool
+	folds    int
+	folders  bool
 }
 
 // index is a tree's units, looked up from one walk of each unit's
@@ -99,8 +109,12 @@ func (t Tree) units(places []int) []lists.Unit {
 }
 
 // nodes are the tree's rows, top to bottom.
-func (t Tree) nodes() []node {
-	ix := t.index()
+func (t Tree) nodes() []node { return t.walked(nil) }
+
+// walked are the tree's rows, top to bottom, trimmed to what m matches
+// where it's set.
+func (t Tree) walked(m *matcher) []node {
+	w := walker{t: t, ix: t.index(), m: m}
 	paths := make([]unit.Path, len(t.Units))
 	for i, u := range t.Units {
 		paths[i] = u.Path
@@ -110,33 +124,92 @@ func (t Tree) nodes() []node {
 		from = unit.Root()
 	}
 	from = unit.Names(t.RootName, from, paths).From
-	var out []node
-	var walk func(folder unit.Path, depth int, lasts []bool, top bool)
-	walk = func(folder unit.Path, depth int, lasts []bool, top bool) {
-		places := ix.under[folder]
-		inside := make([]unit.Path, len(places))
-		for i, at := range places {
-			inside[i] = t.Units[at].Path
+	if top, ok := w.ix.byPath[from]; ok {
+		n := node{chain: []string{t.nameOf(from)}, path: from, unit: top, under: t.units(w.ix.under[from])}
+		if w.searched(&n, from) {
+			w.walk(from, from, 1, nil, true)
 		}
-		rows := unit.Rows(inside, folder)
-		slices.SortStableFunc(rows, func(a, b unit.Row) int { return cmp.Compare(ix.under[a.Path][0], ix.under[b.Path][0]) })
-		for i, r := range rows {
-			n := node{depth: depth, chain: r.Chain, unit: ix.byPath[r.Path], under: t.units(ix.under[r.Path])}
-			n.top = top && n.unit == nil
-			if depth > 0 {
-				n.lasts = append(append([]bool{}, lasts...), i == len(rows)-1)
-			}
-			out = append(out, n)
-			walk(r.Path, depth+1, n.lasts, depth == 0 && n.unit != nil)
+		return w.out
+	}
+	w.walk(from, unit.Path{}, 0, nil, true)
+	return w.out
+}
+
+// walker lays a tree's rows out, top to bottom, trimmed to what m matches
+// where it's set.
+type walker struct {
+	t   Tree
+	ix  index
+	m   *matcher
+	out []node
+}
+
+// walk adds folder's rows, at depth, under the folders lasts says of, the
+// tree's top row at top, the zero path while it's walking the top rows:
+// those a search keeps, then a row folding the rest.
+func (w *walker) walk(folder, top unit.Path, depth int, lasts []bool, isTop bool) {
+	places := w.ix.under[folder]
+	inside := make([]unit.Path, len(places))
+	for i, at := range places {
+		inside[i] = w.t.Units[at].Path
+	}
+	rows := unit.Rows(inside, folder)
+	slices.SortStableFunc(rows, func(a, b unit.Row) int { return cmp.Compare(w.ix.under[a.Path][0], w.ix.under[b.Path][0]) })
+	kept, fold := w.kept(rows, top)
+	for i, r := range kept {
+		n := node{depth: depth, chain: r.Chain, path: r.Path, unit: w.ix.byPath[r.Path], under: w.t.units(w.ix.under[r.Path])}
+		n.top = isTop && n.unit == nil
+		if depth > 0 {
+			n.lasts = append(append([]bool{}, lasts...), i == len(kept)-1 && fold.folds == 0)
+		}
+		rowTop := top
+		if top.IsZero() {
+			rowTop = r.Path
+		}
+		if w.searched(&n, rowTop) {
+			w.walk(r.Path, rowTop, depth+1, n.lasts, depth == 0 && n.unit != nil)
 		}
 	}
-	if top, ok := ix.byPath[from]; ok {
-		out = append(out, node{chain: []string{t.nameOf(from)}, unit: top, under: t.units(ix.under[from])})
-		walk(from, 1, nil, true)
-		return out
+	if fold.folds > 0 {
+		fold.depth, fold.lasts = depth, append(append([]bool{}, lasts...), true)
+		w.out = append(w.out, fold)
 	}
-	walk(from, 0, nil, true)
-	return out
+}
+
+// kept are the rows a search keeps of rows under top, and a row folding
+// the rest, of no folds where it keeps them all: every top row, and below
+// them, the rows that hold a match.
+func (w *walker) kept(rows []unit.Row, top unit.Path) ([]unit.Row, node) {
+	if w.m == nil || top.IsZero() {
+		return rows, node{}
+	}
+	var kept []unit.Row
+	fold := node{folders: true}
+	for _, r := range rows {
+		if w.m.hits(w.t.units(w.ix.under[r.Path]), top) > 0 {
+			kept = append(kept, r)
+			continue
+		}
+		fold.folds++
+		fold.folders = fold.folders && !r.Unit
+	}
+	return kept, fold
+}
+
+// searched adds n, under top, to the rows, with what a search says of it,
+// and reports whether the rows under it are walked: a top row's are only
+// where it holds a match.
+func (w *walker) searched(n *node, top unit.Path) bool {
+	if w.m == nil {
+		w.out = append(w.out, *n)
+		return true
+	}
+	n.marks = w.m.marks(*n, top)
+	if n.depth == 0 {
+		n.searched, n.hits = true, w.m.hits(n.under, top)
+	}
+	w.out = append(w.out, *n)
+	return n.depth > 0 || n.hits > 0
 }
 
 // nameOf is a unit's name at the top of the tree: its own folder's, the
@@ -189,14 +262,48 @@ func (n node) stems() string {
 // " · "; a unit's own folder.
 func (n node) label() []ink.Span {
 	switch {
+	case n.folds > 0:
+		return faint(n.folded())
 	case n.depth == 0 && n.unit == nil:
 		return []ink.Span{ink.S(ink.Verbatim(strings.Join(n.chain, "/")), ink.Bold)}
 	case n.unit != nil:
-		return []ink.Span{ink.S(ink.Verbatim(n.chain[len(n.chain)-1]), ink.Plain)}
+		last := len(n.chain) - 1
+		return n.marked(last, ink.Verbatim(n.chain[last]), ink.Plain)
 	}
-	out := []ink.Span{ink.S(ink.Verbatim(n.chain[0]), ink.Plain)}
-	for _, name := range n.chain[1:] {
-		out = append(out, ink.S(" · "+ink.Verbatim(name), ink.Faint))
+	out := n.marked(0, ink.Verbatim(n.chain[0]), ink.Plain)
+	for i, name := range n.chain[1:] {
+		out = append(out, ink.S(" · ", ink.Faint))
+		out = append(out, n.marked(i+1, ink.Verbatim(name), ink.Faint)...)
+	}
+	return out
+}
+
+// folded is what a row folding the rows a search left out says: how many
+// folders, where they're all folders, else how many rows.
+func (n node) folded() string {
+	if n.folders {
+		return flow.Plural(n.folds, "more folder", "more folders")
+	}
+	return strconv.Itoa(n.folds) + " more"
+}
+
+// marked is name, the chain's at, in pen, its letters a search matched
+// bold in the accent.
+func (n node) marked(at int, name string, pen ink.Pen) []ink.Span {
+	if len(n.marks) == 0 {
+		return []ink.Span{ink.S(name, pen)}
+	}
+	var out []ink.Span
+	for i, r := range []rune(name) {
+		p := pen
+		if n.marks[letter{name: at, at: i}] {
+			p = ink.AccentBold
+		}
+		if len(out) > 0 && out[len(out)-1].Pen == p {
+			out[len(out)-1].Text += string(r)
+			continue
+		}
+		out = append(out, ink.S(string(r), p))
 	}
 	return out
 }
@@ -207,7 +314,13 @@ func (n node) labelEnd() int { return n.x() + ink.SpansWidth(n.label()) }
 // name, cut from its start, keeping its end; a chain from its end.
 func (n node) cut(room int) []ink.Span {
 	label := n.label()
-	if ink.SpansWidth(label) <= room || len(label) > 1 {
+	if ink.SpansWidth(label) <= room {
+		return label
+	}
+	if n.unit != nil {
+		return []ink.Span{ink.S(ink.CutPath(ink.Verbatim(n.chain[len(n.chain)-1]), room), ink.Plain)}
+	}
+	if len(label) > 1 {
 		return ink.CutSpans(label, room)
 	}
 	return []ink.Span{ink.S(ink.CutPath(label[0].Text, room), label[0].Pen)}
@@ -296,7 +409,7 @@ func columns(nodes []node, f treeForm, end int) treeColumns {
 	reach := func(most int, of func(node) bool) int {
 		far := 0
 		for _, n := range nodes {
-			if e := n.labelEnd() + partGap; of(n) && e <= most {
+			if e := n.labelEnd() + partGap; n.folds == 0 && of(n) && e <= most {
 				far = max(far, e)
 			}
 		}
@@ -328,22 +441,42 @@ func columns(nodes []node, f treeForm, end int) treeColumns {
 // Rows are the tree's headings and rows, a row width columns wide each,
 // in the form width takes: none passes the column before width.
 func (t Tree) Rows(width int) []ink.Row {
-	nodes := t.nodes()
+	l := t.laid(t.nodes(), width)
+	return append([]ink.Row{l.Heading}, l.Rows...)
+}
+
+// Laid is a tree laid out: its headings; its rows; and the unit each row
+// shows, the zero path for a folder's, a fold's, and the lines a row's
+// parts wrap onto.
+type Laid struct {
+	Heading ink.Row
+	Rows    []ink.Row
+	Units   []unit.Path
+}
+
+// laid is nodes laid out a row width columns wide each, in the form width
+// takes.
+func (t Tree) laid(nodes []node, width int) Laid {
 	end := width - 1
 	c := columns(nodes, formAt(width), end)
-	var head ink.Row
-	head.Put(3, "target", ink.Faint)
+	var l Laid
+	l.Heading.Put(3, "target", ink.Faint)
 	if c.tier >= 0 {
-		head.Put(c.tier, "tier", ink.Faint)
+		l.Heading.Put(c.tier, "tier", ink.Faint)
 	}
 	if c.apply >= 0 {
-		head.Put(c.apply, "applied", ink.Faint)
+		l.Heading.Put(c.apply, "applied", ink.Faint)
 	}
-	rows := []ink.Row{head}
 	for _, n := range nodes {
-		rows = append(rows, t.row(n, c, end)...)
+		rows := t.row(n, c, end)
+		l.Rows = append(l.Rows, rows...)
+		shows := make([]unit.Path, len(rows))
+		if n.unit != nil {
+			shows[0] = n.path
+		}
+		l.Units = append(l.Units, shows...)
 	}
-	return rows
+	return l
 }
 
 // part is a whole thing a row says after its name, set from column x: its
@@ -377,7 +510,10 @@ func (p part) gap() int {
 // parts are n's parts at c's columns: a unit's tier, last apply and flags;
 // or a top folder's tier, then a folder's rollup.
 func (t Tree) parts(n node, c treeColumns) []part {
-	if n.unit != nil {
+	switch {
+	case n.folds > 0:
+		return nil
+	case n.unit != nil:
 		return t.unitParts(n, c)
 	}
 	var parts []part
@@ -493,6 +629,12 @@ func rollup(n node, c treeColumns) []part {
 	var groups [][]ink.Span
 	if !n.top || c.counted {
 		groups = append(groups, faint(flow.Plural(len(n.under), "unit", "units")))
+	}
+	switch {
+	case n.searched && n.hits > 0:
+		groups = append(groups, []ink.Span{ink.S(strconv.Itoa(n.hits)+" match", ink.Plain)})
+	case n.searched:
+		groups = append(groups, faint("no match"))
 	}
 	drifted := 0
 	for _, u := range n.under {

@@ -69,7 +69,7 @@ func (i Idle) Block(screen Screen, t Tick) []ink.Row {
 	s := newSheet(formAt(screen.Width))
 	s.gap(1)
 	row := s.line()
-	sp := spin(t.Frame)
+	sp := Spin(t.Frame)
 	row.Put(1, sp.Text, sp.Pen)
 	const waiting = "waiting for the next run in "
 	waited := Duration(t.Now.Sub(i.Since))

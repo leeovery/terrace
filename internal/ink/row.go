@@ -93,6 +93,37 @@ func (r *Row) Right(end int, spans ...Span) {
 	r.Run(end-SpansWidth(spans), spans...)
 }
 
+// Paste writes from's cells on the row from column x, as from has them,
+// its blank cells too: a row laid out at its own columns, set in a wider
+// one.
+func (r *Row) Paste(x int, from Row) {
+	if len(from.cells) == 0 {
+		return
+	}
+	r.grow(x + len(from.cells))
+	copy(r.cells[x:], from.cells)
+}
+
+// Embolden draws the cells from column from to column to, which it
+// doesn't reach, bold: the name on the cursor's row.
+func (r *Row) Embolden(from, to int) {
+	for x := max(from, 0); x < min(to, len(r.cells)); x++ {
+		r.cells[x].pen.Bold = true
+	}
+}
+
+// Band puts the cursor row's band behind the cells from column from to
+// column to, which it doesn't reach, their glyphs and pens kept.
+func (r *Row) Band(from, to int) {
+	if to <= from {
+		return
+	}
+	r.grow(to)
+	for x := max(from, 0); x < to; x++ {
+		r.cells[x].pen.Band = true
+	}
+}
+
 // Width is the column after the row's last cell that isn't blank.
 func (r *Row) Width() int {
 	end := len(r.cells)
@@ -132,7 +163,7 @@ func (r *Row) Encode(pal Palette) string {
 		if c.rest {
 			continue
 		}
-		if c.pen != pen {
+		if c.pen = pal.shown(c.pen); c.pen != pen {
 			if pen != Plain {
 				b.WriteString(pal.Reset())
 			}
@@ -161,5 +192,5 @@ func (c cell) show() string {
 }
 
 func (c cell) blank() bool {
-	return !c.rest && (c.glyph == "" || c.glyph == " ") && !c.pen.Reverse
+	return !c.rest && (c.glyph == "" || c.glyph == " ") && !c.pen.Reverse && !c.pen.Band
 }

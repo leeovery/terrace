@@ -17,9 +17,11 @@ import (
 // newlines through the output processing a terminal's driver does (a newline is a
 // carriage return and a line feed), and holds the first thing it can't apply as one,
 // an escape or control character it doesn't model included, as its error rather than
-// a guess. It keeps whether the cursor is hidden, as a live region hides it, and
+// a guess. It keeps whether the cursor is hidden, as a live region hides it,
 // whether a synchronized update is open, which it refuses to open twice or close
-// unopened. Writes from goroutines are taken one at a time.
+// unopened, and whether the alternate screen is up, the main screen and its
+// cursor kept behind it as a terminal keeps them. Writes from goroutines are taken
+// one at a time.
 type Terminal struct {
 	mu            sync.Mutex
 	width, height int
@@ -29,9 +31,14 @@ type Terminal struct {
 	pen           Pen
 	hidden        bool
 	syncing       bool
-	wraps         int
-	wrapped       []string
-	err           error
+	// full is whether it takes what a full-screen view writes, and main the
+	// main screen and its cursor, kept while the alternate screen is up; nil
+	// while it isn't.
+	full    bool
+	main    *mainScreen
+	wraps   int
+	wrapped []string
+	err     error
 }
 
 // Wraps is how many times a glyph that didn't fit its row wrapped onto the
@@ -58,6 +65,20 @@ func (t *Terminal) Syncing() bool {
 	return t.syncing
 }
 
+// mainScreen is the main screen and where its cursor was, as the alternate
+// screen keeps them.
+type mainScreen struct {
+	screen   Grid
+	row, col int
+}
+
+// Alternate reports whether the alternate screen is up.
+func (t *Terminal) Alternate() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.main != nil
+}
+
 // CursorHidden reports whether the cursor is hidden now.
 func (t *Terminal) CursorHidden() bool {
 	t.mu.Lock()
@@ -72,6 +93,15 @@ func NewTerminal(width, height int) *Terminal {
 	for range height {
 		t.screen = append(t.screen, t.blankRow())
 	}
+	return t
+}
+
+// NewFullScreen is a blank terminal as NewTerminal is, that takes what a
+// full-screen view writes besides: the alternate screen taken and left, and the
+// cursor sent home. A live region writes neither, so NewTerminal refuses both.
+func NewFullScreen(width, height int) *Terminal {
+	t := NewTerminal(width, height)
+	t.full = true
 	return t
 }
 
@@ -266,8 +296,9 @@ func (t *Terminal) apply(s string) error {
 // escape applies the CSI sequence s starts with, and returns its length in bytes:
 // SGR, the cursor up (A) or forward (C), the erase from the cursor to the end of
 // its line (K) or of the screen (J), the moves a live region makes, the cursor
-// hidden (?25l) and shown (?25h), and a synchronized update begun (?2026h) and
-// ended (?2026l). Any other is an error.
+// hidden (?25l) and shown (?25h), a synchronized update begun (?2026h) and ended
+// (?2026l), and on a full screen, the cursor home (H) and the alternate screen
+// taken (?1049h) and left (?1049l). Any other is an error.
 func (t *Terminal) escape(s string) (int, error) {
 	if !strings.HasPrefix(s, "\x1b[") {
 		return 0, fmt.Errorf("escape %q isn't CSI", s[:min(len(s), 2)])
@@ -289,6 +320,10 @@ func (t *Terminal) escape(s string) (int, error) {
 	}
 	if params == "?2026" && (final == 'l' || final == 'h') {
 		return size, t.sync(final == 'h')
+	}
+	if t.full && params == "?1049" && (final == 'l' || final == 'h') {
+		t.alternate(final == 'h')
+		return size, nil
 	}
 	return size, t.move(params, final, s[:size])
 }
@@ -314,6 +349,15 @@ func (t *Terminal) move(params string, final byte, seq string) error {
 			return fmt.Errorf("escape %q erases more than from the cursor down", seq)
 		}
 		t.eraseBelow()
+		return nil
+	case 'H':
+		if !t.full {
+			break
+		}
+		if params != "" {
+			return fmt.Errorf("escape %q moves the cursor anywhere but home", seq)
+		}
+		t.row, t.col = 0, 0
 		return nil
 	case 'K':
 		if params != "" && params != "0" {
@@ -348,6 +392,24 @@ func (t *Terminal) sync(begin bool) error {
 	}
 	t.syncing = begin
 	return nil
+}
+
+// alternate takes the alternate screen, blank, keeping the main screen and its
+// cursor behind it; or leaves it, the main screen as it was. Taking it while it's
+// up, or leaving it while it isn't, changes nothing, as a terminal has it.
+func (t *Terminal) alternate(take bool) {
+	switch {
+	case take && t.main == nil:
+		t.main = &mainScreen{screen: t.screen, row: t.row, col: t.col}
+		t.screen = make(Grid, 0, t.height)
+		for range t.height {
+			t.screen = append(t.screen, t.blankRow())
+		}
+		t.row, t.col = 0, 0
+	case !take && t.main != nil:
+		t.screen, t.row, t.col = t.main.screen, t.main.row, t.main.col
+		t.main = nil
+	}
 }
 
 // eraseRight erases from the cursor to the end of its row. A cursor resting past

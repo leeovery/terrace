@@ -1,0 +1,53 @@
+ terrace ─ ~/infra                                                                                                                                     3 accounts · 63 units
+
+ ? k7f2  apply acme-prod/production       waits for your click and sign-in · ✖1 ▲3                                                                            expires in 52m
+ ⠋ m3q9  plan acme-staging/staging/api    agent · 4 of 6 planned                                                                                                      1m 12s
+
+ ~/infra                     │ acme-prod/production      │ api · eu-west-1                     │ api/database
+ 3 accounts                  │ 40 units · ? k7f2         │ 8 units · ▲1 drift                  │ acme-prod/production/api/eu-west-1
+                             │                           │   unit       tier        applied    │
+   acme-prod/production ? ›  │   platform 8 units        │▌  database   production  3d ago   ▲ │ tier       production · apply and destroy need you
+   acme-staging/staging ⠋    │   api      8 units  ▲1  › │   alb        production  3d ago     │ applied    3d ago by n4p8 ✓
+   acme-shared/shared        │   web      6 units        │   bucket     production  5w ago     │ drift      ▲ aws_security_group.db · found by k7f2 at 14:02
+                             │   data     8 units        │   cache      production  3d ago     │ in k7f2    +1 ~2 ±1  waits for you
+                             │   auth     5 units        │   dns        production  5w ago     │            ± aws_db_instance.main engine_version, parameter_group_name
+                             │   ops      5 units        │   queue      production  12d ago    │            ~ aws_security_group.db ingress
+                             │                           │   secrets    production  2w ago     │            ~ aws_iam_role_policy.snapshot_export policy
+                             │                           │   service    production  1h ago     │            + aws_db_parameter_group.pg16
+                             │                           │                                     │ needs      platform/kms, platform/vpc
+                             │                           │                                     │ needed by  api/service, ops/alarms
+
+ recent runs
+ ✓ f9t1  apply   acme-prod/production/api/service  done 13:09                      13:07    you    ~2
+ ✓ u3k9  apply   acme-prod/production              done 12:14 · 2 units affected   12:06    agent  ~2
+ ◷ h3w8  apply   acme-shared/shared                expired 12:21 · not approved    11:20    agent  +1 ~2 →1 ⊖1
+ ■ w2j5  destroy acme-staging/staging/web/cdn      cancelled 10:42 by you          10:39    agent  -3
+ ✗ d8x3  apply   acme-staging/staging/data         failed 09:58 · data/etl failed  09:51    agent  +4 ~1
+ ✓ n4p8  apply   acme-prod/production/api          done · 3 units affected         3d ago   agent  ~3
+ ✓ c6y0  apply   acme-prod/production/web          done · 2 units affected         4d ago   you    ~2
+ ✓ g2l8  apply   acme-prod/production/auth         done · 4 units affected         6d ago   agent  +1 ~3
+ ✓ e5b3  apply   acme-prod/production/ops          done · 3 units affected         1w ago   agent  +2 ~1
+ ✓ j4s7  apply   acme-prod/production/data         done · 4 units affected         9d ago   you    +3 ~2
+ ✓ x2w6  apply   acme-prod/production/api/queue    done                            12d ago  agent  +2
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ✓ acme-prod ▲   ✓ acme-staging   ✓ acme-shared
+
+ ↑↓ move   ←→ out, in   ⏎ open   / find   s show   w watch   p plan   a apply   q quit

@@ -1,0 +1,30 @@
+ terrace ─ ~/infra            3 accounts · 63 units
+
+ acme-prod/production › api · eu-west-1
+ 8 units
+   unit       tier        applied
+▌  database   production  10m ago
+   alb        production  12m ago
+   bucket     production  5w ago
+   cache      production  13m ago
+   dns        production  11m ago
+   queue      production  18m ago
+   secrets    production  2w ago
+   service    production  9m ago
+
+
+
+
+
+
+
+ api/database  acme-prod/production/api/eu-west-1
+ tier       production · apply and destroy need you
+ applied    10m ago by k7f2 ✓
+ needs      platform/kms, platform/vpc
+ needed by  api/service, ops/alarms
+
+ ✓ 2 signed in   ✗ acme-shared signed out:
+   aws sso login --profile acme-shared
+
+ ↑↓ move   ←→ out, in   ⏎ open   / find   q quit

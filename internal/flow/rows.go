@@ -21,6 +21,7 @@ var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "
 // SpinnerFrame is how long each of the spinner's frames shows.
 const SpinnerFrame = 80 * time.Millisecond
 
-func spin(frame int) ink.Span {
+// Spin is the spinner at its frame-th frame, counted on from the first.
+func Spin(frame int) ink.Span {
 	return ink.S(spinner[((frame%len(spinner))+len(spinner))%len(spinner)], ink.AccentPen)
 }

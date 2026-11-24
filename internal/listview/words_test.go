@@ -3,6 +3,7 @@ package listview_test
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,8 +64,12 @@ func TestARunReadsAsItStands(t *testing.T) {
 			Finished: &seam.RunFinished{Results: applied(one)}}, "done 13:00  "},
 		{"done, units affected", listview.Run{RunStarted: two, State: seam.StateDone, EndedAt: at,
 			Finished: &seam.RunFinished{Results: applied(two)}}, "done 13:00 · 2 units affected"},
+		{"done after rounds", listview.Run{RunStarted: two, State: seam.StateDone, EndedAt: at, Rounds: 2,
+			Finished: &seam.RunFinished{Results: applied(two)}}, "done 13:00 · 2 rounds"},
 		{"a plan done", listview.Run{RunStarted: plan, State: seam.StateDone, EndedAt: at,
-			Finished: &seam.RunFinished{}}, "done 13:00  "},
+			Finished: &seam.RunFinished{}}, "planned 13:00  "},
+		{"a plan whose offer was taken, done as the apply it became", listview.Run{RunStarted: plan, OfferTaken: true, State: seam.StateDone,
+			EndedAt: at, Finished: &seam.RunFinished{Results: applied(plan)}}, "done 13:00 · 2 units affected"},
 		{"failed, its failed units named", listview.Run{RunStarted: two, State: seam.StateFailed, EndedAt: at,
 			Finished: &seam.RunFinished{Results: failedBoth}}, "failed 13:00 · api/service, api/cache failed"},
 		{"failed, naming none", listview.Run{RunStarted: two, State: seam.StateFailed, EndedAt: at},
@@ -82,6 +87,39 @@ func TestARunReadsAsItStands(t *testing.T) {
 			tt.run.StartedAt = seamtest.At(12, 0, 0)
 			if got := text(listview.RunTable([]listview.Run{tt.run}, 120, listedAt)); !strings.Contains(got, tt.want) {
 				t.Errorf("the run's row reads\n%s\nwant %q in it", got, tt.want)
+			}
+		})
+	}
+}
+
+// A run done counts what it applied, a plan whose offer was taken among
+// them; a plan done, whose offer no one took, counts what its plan would
+// change.
+func TestARunDoneCountsWhatItAppliedAndAPlanWhatItPlanned(t *testing.T) {
+	t.Parallel()
+	summary := &seam.Summary{Units: []seam.UnitChanges{{Unit: path("acme-prod/production/api/service"), Changes: []seam.Change{
+		{Kind: seam.ChangeKindAdd, Address: "terraform_data.a"}, {Kind: seam.ChangeKindChange, Address: "terraform_data.b"},
+	}}}}
+	finished := &seam.RunFinished{Totals: seam.Totals{Destroy: 3}}
+	tests := []struct {
+		name  string
+		verb  config.Verb
+		taken bool
+		want  string
+	}{
+		{"an apply, what it applied", config.VerbApply, false, "-3"},
+		{"a plan, what it planned", config.VerbPlan, false, "+1 ~1"},
+		{"a plan whose offer was taken, what it applied", config.VerbPlan, true, "-3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			run := listview.Run{RunStarted: started("a1b2", tt.verb, "acme-prod/production/api", seam.ByYou, "service"),
+				StartedAt: seamtest.At(12, 0, 0), State: seam.StateDone, EndedAt: seamtest.At(13, 0, 0), Summary: summary, Finished: finished,
+				OfferTaken: tt.taken}
+			got := text(listview.RunTable([]listview.Run{run}, 120, listedAt))
+			if !strings.HasSuffix(got, "  "+tt.want) {
+				t.Errorf("the run's row reads\n%s\nwant it to end %q", got, tt.want)
 			}
 		})
 	}
@@ -204,6 +242,36 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 				if !strings.Contains(got, want) {
 					t.Errorf("accounts reads\n%s\nwant %q in it", got, want)
 				}
+			}
+		})
+	}
+}
+
+// An account's login stands as its row says, for home's login line: signed
+// in only where every profile is, in the account the guard expects; the
+// commands of those signed out.
+func TestAnAccountsLoginStandsAsItsRowSays(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		profiles []lists.Profile
+		want     listview.Login
+	}{
+		{"signed in", []lists.Profile{{Login: lists.Login{SignedIn: true}}},
+			listview.Login{Mark: ink.S("✓", ink.GreenPen), SignedIn: true}},
+		{"signed out", []lists.Profile{{Login: lists.Login{SignedIn: true}}, {Login: lists.Login{Command: "aws sso login --profile acme-prod"}}},
+			listview.Login{Mark: ink.S("✗", ink.RedPen), Logins: []string{"aws sso login --profile acme-prod"}}},
+		{"in another account", []lists.Profile{{Login: lists.Login{SignedIn: true, Reaches: "444455556666"}}},
+			listview.Login{Mark: ink.S("✗", ink.RedPen)}},
+		{"untold", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach}}}},
+			listview.Login{Mark: ink.S("·", ink.Faint)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := listview.Account{Name: "acme-prod", Profiles: tt.profiles}.Login(listedAt)
+			if got.Mark != tt.want.Mark || got.SignedIn != tt.want.SignedIn || !slices.Equal(got.Logins, tt.want.Logins) {
+				t.Errorf("Login() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

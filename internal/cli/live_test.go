@@ -30,6 +30,32 @@ type screen struct {
 	stops      *stops
 	asked      int
 	askedEnded bool
+
+	// mu guards opened and taken: every keys and Ctrl-Z taken, in turn.
+	mu     sync.Mutex
+	opened []*keys
+	taken  []*stops
+}
+
+// givenBack reports whether keys were read and Ctrl-Z taken, and every
+// one of them given back since.
+func (s *screen) givenBack() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.opened) == 0 || len(s.taken) == 0 {
+		return false
+	}
+	for _, k := range s.opened {
+		if !k.closed.Load() {
+			return false
+		}
+	}
+	for _, st := range s.taken {
+		if !st.released.Load() {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *screen) Background(ctx context.Context) (ink.RGB, bool, error) {
@@ -47,6 +73,9 @@ func (s *screen) Foreground() bool { return !s.background }
 
 func (s *screen) TakeStops() terminal.StopSource {
 	s.stops = &stops{}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taken = append(s.taken, s.stops)
 	return s.stops
 }
 
@@ -69,6 +98,9 @@ func (s *screen) OpenKeys(ask terminal.Ask) (terminal.KeySource, error) {
 	if ask == terminal.AskBackground {
 		s.keys.bg = s.bg
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.opened = append(s.opened, s.keys)
 	return s.keys, nil
 }
 

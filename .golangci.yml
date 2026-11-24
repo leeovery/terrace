@@ -162,6 +162,8 @@ linters:
               desc: "a virtual terminal and golden frames for tests; keep it out of every binary"
             - pkg: github.com/leeovery/terrace/internal/seam/seamtest
               desc: "fixed runs for tests; keep it out of every binary"
+            - pkg: github.com/leeovery/terrace/internal/screen/screentest
+              desc: "the full-screen views' capture tool, for tests; keep it out of every binary"
         cloud-drivers:
           # A build picks its cloud in cloudbuild alone, so no other code can
           # reach AWS from the demo build or the stand-in from the release.

@@ -1,0 +1,36 @@
+ terrace ─ ~/infra                                 3 accounts · 63 units
+
+ acme-prod/production      │ api · eu-west-1
+ 40 units                  │ 8 units
+                           │   unit       tier        applied
+   platform 8 units        │▌  database   production  10m ago
+   api      8 units      › │   alb        production  12m ago
+   web      6 units        │   bucket     production  5w ago
+   data     8 units        │   cache      production  13m ago
+   auth     5 units        │   dns        production  11m ago
+   ops      5 units        │   queue      production  18m ago
+                           │   secrets    production  2w ago
+                           │   service    production  9m ago
+
+ api/database  acme-prod/production/api/eu-west-1
+ tier       production · apply and destroy need you
+ applied    10m ago by k7f2 ✓
+ needs      platform/kms, platform/vpc
+ needed by  api/service, ops/alarms
+
+ recent runs
+ ✓ k7f2  apply   acme-prod/production                              14:00
+                 done 14:26 · 2 rounds · agent · +17 ~20 ±1 -2 ←1
+ ✓ m3q9  plan    acme-staging/staging/api                          14:08
+                 planned 14:12 · agent · +1 ~3
+ ✓ f9t1  apply   acme-prod/production/api/service                  13:07
+                 done 13:09 · you · ~2
+ ✓ u3k9  apply   acme-prod/production                              12:06
+                 done 12:14 · 2 units affected · agent · ~2
+   ▼ 9 more
+
+
+ ✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:
+   aws sso login --profile acme-shared
+
+ ↑↓ move   ←→ out, in   ⏎ open   / find   s show   w watch   q quit

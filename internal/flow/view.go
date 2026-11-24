@@ -370,7 +370,7 @@ func (v *View) roundFinished(s *sheet, ev seam.RoundFinished, at time.Time) {
 	s.groups(3, []group{
 		{ink.S("round "+itoa(ev.Round)+" applied", ink.Plain)},
 		{ink.S(changesWords(n, outputs), ink.Plain)},
-		{ink.S(elapsed(ev.Duration), ink.Plain)},
+		{ink.S(Elapsed(ev.Duration), ink.Plain)},
 	}, PartedBy(ink.S(" · ", ink.Plain)))
 	v.begin(seam.PhasePlan, v.round, next)
 }

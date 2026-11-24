@@ -61,7 +61,7 @@ func (c Cancel) Rows(width int) []ink.Row {
 // its code, and how it stands, as its row in runs words it.
 func (c Cancel) stands(p *flow.Page) {
 	mark, _ := flow.RunMark(c.State.State)
-	what, pen := Run{RunState: c.State}.stands(c.When)
+	what, pen := Run{RunState: c.State}.Stands(c.When)
 	p.Line().Put(1, mark.Text, mark.Pen)
 	p.Groups(3, [][]ink.Span{{ink.S(string(c.State.Code), ink.Bold), ink.S(" "+what, pen)}})
 }

@@ -1,0 +1,24 @@
+ terrace ─ ~/infra                                                                    3 accounts · 63 units
+
+ ? k7f2  apply acme-prod/production       waits for your click and sign-in · ✖1 ▲3           expires in 52m
+ ⠋ m3q9  plan acme-staging/staging/api    agent · 4 of 6 planned                                     1m 12s
+
+ acme-prod/production      │ api · eu-west-1                     │ api/database
+ 40 units · ? k7f2         │ 8 units · ▲1 drift                  │ acme-prod/production/api/eu-west-1
+                           │   unit       tier        applied    │
+   platform 8 units        │▌  database   production  3d ago   ▲ │ tier       production
+   api      8 units  ▲1  › │   alb        production  3d ago     │            apply and destroy need you
+   web      6 units        │   bucket     production  5w ago     │ applied    3d ago by n4p8 ✓
+   data     8 units        │   cache      production  3d ago     │ drift      ▲ aws_security_group.db
+   auth     5 units        │   dns        production  5w ago     │            found by k7f2 at 14:02
+   ops      5 units        │   queue      production  12d ago    │ in k7f2    +1 ~2 ±1  waits for you
+                           │   secrets    production  2w ago     │            ± aws_db_instance.main
+                           │   service    production  1h ago     │            ~ aws_security_group.db
+                           │                                     │            ~ …policy.snapshot_export
+                           │                                     │            + aws_db_parameter_group.pg16
+                           │                                     │ needs      platform/kms, platform/vpc
+                           │                                     │ needed by  api/service, ops/alarms
+
+ ✓ acme-prod ▲   ✓ acme-staging   ✓ acme-shared
+
+ ↑↓ move   ←→ out, in   ⏎ open   / find   s show   w watch   p plan   a apply   q quit
