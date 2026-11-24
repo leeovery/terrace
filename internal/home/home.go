@@ -54,6 +54,12 @@ type Home struct {
 	left  Leave
 	// drawnAt is the moment home was last drawn at.
 	drawnAt time.Time
+	// sight is the row s, w, p and a act on (decision 76): the cursor's, as
+	// the last frame drew it, zero where it drew none; and since is the
+	// moment a frame first showed it. drawing is the cursor's row as the
+	// frame being drawn draws it.
+	sight, drawing unit.Path
+	since          time.Time
 }
 
 // New is home over src, its world w as first read.
@@ -114,22 +120,26 @@ func (h *Home) Tick(ctx context.Context, _ time.Time) error {
 	return nil
 }
 
-// Draw lays home out at size, at now: the columns, or the search.
+// Draw lays home out at size, at now: the columns, or the search. It
+// keeps the row under the cursor where it draws it, and since when.
 func (h *Home) Draw(size screen.Size, now time.Time) []ink.Row {
-	h.drawnAt = now
+	h.drawnAt, h.drawing = now, unit.Path{}
 	c := newCanvas(size)
 	if h.find != nil {
 		h.drawSearch(c, now)
 	} else {
 		h.drawColumns(c, now)
 	}
+	if h.drawing != h.sight {
+		h.sight, h.since = h.drawing, now
+	}
 	return c.rows
 }
 
 // Key takes k: q, Esc and Ctrl-C leave at once; s, w, p and a leave to show,
 // watch, plan or apply what's under the cursor, where there's a run to show
-// or watch; / opens the search, which takes the keys while it's open; the
-// rest move the cursor.
+// or watch, and it's in sight; / opens the search, which takes the keys
+// while it's open; the rest move the cursor.
 func (h *Home) Key(_ context.Context, k terminal.Key) (bool, error) {
 	if h.find != nil {
 		return h.find.key(h, k), nil
@@ -146,7 +156,7 @@ func (h *Home) Key(_ context.Context, k terminal.Key) (bool, error) {
 	case terminal.KeyRight, terminal.KeyEnter:
 		h.in()
 	case terminal.KeyRune:
-		return h.rune(k.Rune), nil
+		return h.rune(k), nil
 	case terminal.KeyBackspace:
 	}
 	return false, nil
@@ -154,8 +164,8 @@ func (h *Home) Key(_ context.Context, k terminal.Key) (bool, error) {
 
 // rune takes a character typed at the columns, and reports whether home
 // is left.
-func (h *Home) rune(r rune) bool {
-	switch r {
+func (h *Home) rune(k terminal.Key) bool {
+	switch k.Rune {
 	case 'q':
 		return true
 	case '/':
@@ -164,10 +174,17 @@ func (h *Home) rune(r rune) bool {
 		return false
 	}
 	actions := map[rune]Action{'s': ActionShow, 'w': ActionWatch, 'p': ActionPlan, 'a': ActionApply}
-	if a, ok := actions[r]; ok {
+	if a, ok := actions[k.Rune]; ok && h.seen(k) {
 		return h.leave(a, h.cursor())
 	}
 	return false
+}
+
+// seen reports whether k, a key that starts something, acts on what the
+// person can see (decision 76): the cursor's row drawn where it is now, k
+// read once a frame showed it there, and typed alone, never in a burst.
+func (h *Home) seen(k terminal.Key) bool {
+	return !k.Burst && !h.sight.IsZero() && h.sight == h.cursor() && !k.At.Before(h.since)
 }
 
 // leave leaves home to do a with what's at p, and reports whether it can:

@@ -27,6 +27,8 @@ type Lists interface {
 	Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error)
 	Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error)
 	Accounts(ctx context.Context, cwd string) ([]lists.Account, error)
+	Estate(ctx context.Context, cwd string) (lists.Estate, error)
+	Logins(ctx context.Context, e lists.Estate) ([]lists.Account, error)
 }
 
 // emitList writes v where --json is set, and else the list's rows, as

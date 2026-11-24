@@ -54,10 +54,14 @@ func (c *canvas) rule(x, top, n int) {
 }
 
 // cursor marks row y as the cursor's: ▌ in the accent at column x, the
-// band behind the row from x to end, which it doesn't reach.
-func (c *canvas) cursor(x, end, y int) {
-	if r := c.row(y); r != nil {
-		r.Put(x, "▌", ink.AccentBold)
-		r.Band(x, end)
+// band behind the row from x to end, which it doesn't reach; and reports
+// whether the canvas has the row.
+func (c *canvas) cursor(x, end, y int) bool {
+	r := c.row(y)
+	if r == nil {
+		return false
 	}
+	r.Put(x, "▌", ink.AccentBold)
+	r.Band(x, end)
+	return true
 }

@@ -100,10 +100,11 @@ type Surface struct {
 	written string
 }
 
-// Run draws v until it's done or ctx ends. A terminal that hung up, as a
-// signal ending ctx says or as it did while the process was stopped, is no
-// failure: it's left as it can be. A screen already given back to the
-// shell isn't given back again.
+// Run draws v until it's done or ctx ends. Every key typed before its
+// first frame could be seen is thrown away, as a question's are (decision
+// 38). A terminal that hung up, as a signal ending ctx says or as it did
+// while the process was stopped, is no failure: it's left as it can be. A
+// screen already given back to the shell isn't given back again.
 func (s *Surface) Run(ctx context.Context, v View) (err error) {
 	if _, err := io.WriteString(s.Out, Enter); err != nil {
 		return err
@@ -124,6 +125,11 @@ func (s *Surface) Run(ctx context.Context, v View) (err error) {
 	defer tick.Stop()
 	if err := s.draw(v); err != nil {
 		return err
+	}
+	if s.Keyboard.Fence != nil {
+		if err := s.Keyboard.Fence(); err != nil {
+			return err
+		}
 	}
 	for {
 		done, err := s.next(ctx, v, tick.C)

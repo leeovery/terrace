@@ -65,19 +65,50 @@ func TestBareTerraceWithoutATerminalPrintsTheRunsGoingAndTheLogins(t *testing.T)
 	if strings.Contains(stdout, "\x1b") {
 		t.Errorf("terrace printed %q, want no escape", stdout)
 	}
-	if want := []start.SurveyInput{{Cwd: root}}; !slices.Equal(w.lists.asked, want) {
-		t.Errorf("terrace asked the lists %+v, want the accounts alone, %+v", w.lists.asked, want)
+	if want := []start.SurveyInput{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
+		t.Errorf("terrace surveyed %+v and asked the logins %d times, want %+v once each", w.lists.asked, w.lists.logins, want)
 	}
 }
 
-// inHome runs bare terrace in a terminal 108x24 in w, home's units those
+// 3.1.3: where its keys can't be read, as in a dumb terminal or a
+// background job, bare terrace prints its plain output.
+func TestBareTerraceWithoutKeysPrintsItsPlainOutput(t *testing.T) {
+	tests := []struct {
+		name       string
+		term       string
+		background bool
+	}{
+		{"a dumb terminal", "dumb", false},
+		{"a background job", "xterm-256color", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.lists.accounts = homeAccounts()
+			w.terminals = cli.Terminals{Stdin: true, Stdout: true}
+			w.screen = &screen{cols: 108, rows: 24, background: tt.background}
+			w.env = map[string]string{"TERM": tt.term}
+
+			code, stdout, _ := w.terrace()
+
+			if code != 0 || !strings.Contains(stdout, "no runs going or waiting") || strings.Contains(stdout, alternate) {
+				t.Errorf("terrace = %d, printed %q; want 0 and the plain output", code, stdout)
+			}
+		})
+	}
+}
+
+// inHome runs bare terrace in a terminal 108x24, or w's own screen, in w, home's units those
 // of w.lists, and once the frame draws each of the texts, types the key
 // after it, in turn; and is the exit status and stdout.
 func inHome(t *testing.T, w *world, steps ...homeStep) (int, string) {
 	t.Helper()
 	w.terminals = cli.Terminals{Stdin: true, Stdout: true}
-	scr := &screen{cols: 108, rows: 24}
-	w.screen = scr
+	scr, ok := w.screen.(*screen)
+	if !ok {
+		scr = &screen{cols: 108, rows: 24}
+		w.screen = scr
+	}
 	w.env = map[string]string{"TERM": "xterm-256color"}
 	out := &drawnOut{shown: make(chan struct{})}
 	alongside(t, func() {
@@ -85,20 +116,25 @@ func inHome(t *testing.T, w *world, steps ...homeStep) (int, string) {
 			if !drawsIn(t.Context(), out, s.drawn) {
 				return
 			}
-			scr.keys.c <- s.key
+			k := s.key
+			if k.At.IsZero() {
+				k.At = w.clock.Now().Add(time.Second)
+			}
+			scr.keys.c <- k
 		}
 	})
 	root := cli.NewRootCommand(w.deps())
 	root.SetOut(out)
 	root.SetErr(io.Discard)
 	code := cli.Execute(t.Context(), root, nil, cli.Shower{Stderr: io.Discard, Zone: zone})
-	if scr.keys == nil || !scr.keys.closed.Load() || scr.stops == nil || !scr.stops.released.Load() {
+	if !scr.givenBack() {
 		t.Error("home didn't put the terminal's keys back and hand Ctrl-Z back")
 	}
 	return code, out.String()
 }
 
-// homeStep is a key typed once the frame draws a text.
+// homeStep is a key typed once the frame draws a text, read a second after
+// the clock's now where it says no moment of its own.
 type homeStep struct {
 	drawn string
 	key   terminal.Key
@@ -118,39 +154,116 @@ func drawsIn(ctx context.Context, out *drawnOut, drawn string) bool {
 	return true
 }
 
-// 3.1.3, decision 75: bare terrace in a terminal opens home full screen on
-// the repo's units as discovery finds them, from the root, and q leaves
-// it at once, the terminal as it was.
+// 3.1.3, decisions 75 and 76: bare terrace in a terminal opens home full
+// screen on the repo's units as one discovery of the whole repo finds them,
+// and asks the cloud of the logins, with no discovery of their own; q
+// leaves it at once, the terminal as it was.
 func TestBareTerraceInATerminalOpensHome(t *testing.T) {
 	w := newWorld(t)
 	w.lists.units, w.lists.accounts = homeUnits(), homeAccounts()
 
-	code, out := inHome(t, w, homeStep{"database", terminal.Key{Rune: 'q'}})
+	code, out := inHome(t, w, homeStep{"acme-shared", terminal.Key{Rune: 'q'}})
 
 	if code != 0 || !strings.HasPrefix(out, alternate) || !strings.HasSuffix(out, normal) {
 		t.Errorf("terrace = %d, wrote %q; want 0, home on the alternate screen, then the terminal given back", code, out)
 	}
-	if !slices.Contains(w.lists.asked, start.SurveyInput{Cwd: root, Whole: true}) {
-		t.Errorf("home asked the lists %+v, want the whole repo's units", w.lists.asked)
+	if want := []start.SurveyInput{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
+		t.Errorf("home surveyed %+v and asked the logins %d times, want %+v once each", w.lists.asked, w.lists.logins, want)
 	}
 }
 
-// A discovery that fails ends home, the terminal given back, with the
-// discovery's error the command's.
-func TestADiscoveryThatFailsEndsHomeWithItsError(t *testing.T) {
+// Decision 76: home opens on the units its last discovery kept, saying
+// it's finding them, until a fresh discovery replaces them; a first home,
+// with none kept, opens on none.
+func TestHomeOpensOnTheLastDiscoveryItKept(t *testing.T) {
 	w := newWorld(t)
-	w.lists.err = &lists.RefusedError{Err: errors.New("terrace.hcl: no tiers")}
+	w.lists.finding = make(chan struct{})
+	_, first := inHome(t, w, homeStep{"finding units", terminal.Key{Rune: 'q'}})
+	if strings.Contains(first, "database") {
+		t.Errorf("a first home wrote %q, want no units before discovery has found them", first)
+	}
 
-	code, out := inHome(t, w)
+	w.lists.finding = nil
+	w.lists.units = homeUnits()
+	inHome(t, w, homeStep{"database", terminal.Key{Rune: 'q'}})
 
-	if code == 0 || !strings.HasPrefix(out, alternate) || !strings.HasSuffix(out, normal) {
-		t.Errorf("terrace = %d, wrote %q; want a failure, the terminal given back", code, out)
+	w.lists.finding, w.lists.units = make(chan struct{}), nil
+	code, again := inHome(t, w, homeStep{"finding units", terminal.Key{Rune: 'q'}})
+	if code != 0 || !strings.Contains(again, "database") {
+		t.Errorf("home again = %d, wrote %q; want database, as the last discovery kept it, while it finds", code, again)
+	}
+}
+
+// Decision 76: q while discovery runs gives the terminal's keys back at
+// once, before the discovery, stopped, has ended, as one holding on
+// through the runner's grace would.
+func TestQWhileDiscoveryRunsGivesTheKeysBackAtOnce(t *testing.T) {
+	w := newWorld(t)
+	scr := &screen{cols: 108, rows: 24}
+	w.screen = scr
+	w.lists.finding, w.lists.deaf = make(chan struct{}), true
+	var before bool
+	alongside(t, func() {
+		defer close(w.lists.finding)
+		deadline := time.After(5 * time.Second)
+		for !scr.givenBack() {
+			select {
+			case <-deadline:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		before = true
+	})
+
+	code, out := inHome(t, w, homeStep{"finding units", terminal.Key{Rune: 'q'}})
+
+	if code != 0 || !before || !strings.HasSuffix(out, normal) {
+		t.Errorf("terrace = %d, keys back before discovery ended %v; want 0, true", code, before)
+	}
+}
+
+// A discovery that fails, or panics, behind home ends home, the terminal
+// given back, with the discovery's error the command's.
+func TestADiscoveryThatFailsEndsHomeWithItsError(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		panics any
+	}{
+		{"fails", &lists.RefusedError{Err: errors.New("terrace.hcl: no tiers")}, nil},
+		{"panics", nil, "discovery broke"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.lists.err, w.lists.panics, w.lists.finding = tt.err, tt.panics, make(chan struct{})
+			out := &drawnOut{shown: make(chan struct{})}
+			alongside(t, func() {
+				if drawsIn(t.Context(), out, "finding units") {
+					close(w.lists.finding)
+				}
+			})
+			w.terminals = cli.Terminals{Stdin: true, Stdout: true}
+			w.screen = &screen{cols: 108, rows: 24}
+			w.env = map[string]string{"TERM": "xterm-256color"}
+			root := cli.NewRootCommand(w.deps())
+			root.SetOut(out)
+			root.SetErr(io.Discard)
+
+			code := cli.Execute(t.Context(), root, nil, cli.Shower{Stderr: io.Discard, Zone: zone})
+
+			if got := out.String(); code == 0 || !strings.HasPrefix(got, alternate) || !strings.HasSuffix(got, normal) {
+				t.Errorf("terrace = %d, wrote %q; want a failure, the terminal given back", code, got)
+			}
+		})
 	}
 }
 
 // Decision 75, 4.1.7: a key that leaves home for what's under the cursor
 // hands over, once the terminal is put back, to the command it names: s
-// shows the run holding the unit; p plans it, as the person.
+// shows the run holding the unit; p plans it and a applies it, as the
+// person, home's keys and Ctrl-Z given back before the run starts.
 func TestAKeyThatLeavesHomeHandsOverToItsCommand(t *testing.T) {
 	t.Run("s shows the run holding the unit", func(t *testing.T) {
 		w := newWorld(t)
@@ -164,17 +277,25 @@ func TestAKeyThatLeavesHomeHandsOverToItsCommand(t *testing.T) {
 			t.Errorf("terrace = %d, wrote after home %q; want 0 and k7f2 shown", code, after)
 		}
 	})
-	t.Run("p plans the unit, as the person", func(t *testing.T) {
-		w := newWorld(t)
-		w.lists.units = homeUnits()
-		w.launcher.then = planned(seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1})
+	for _, tt := range []struct {
+		key  rune
+		verb config.Verb
+	}{{'p', config.VerbPlan}, {'a', config.VerbApply}} {
+		t.Run(string(tt.key)+" "+string(tt.verb)+"s the unit, as the person", func(t *testing.T) {
+			w := newWorld(t)
+			w.lists.units = homeUnits()
+			w.launcher.err = errors.New("stopped once launched")
 
-		code, _ := inHome(t, w, homeStep{"vpc", terminal.Key{Rune: 'p'}})
+			inHome(t, w, homeStep{"vpc", terminal.Key{Rune: tt.key}})
 
-		want := start.Input{Verb: config.VerbPlan, Target: vpc.String(), By: seam.ByYou}
-		if code != 0 || len(w.launcher.asked) != 1 || w.launcher.asked[0].Verb != want.Verb ||
-			w.launcher.asked[0].Target != want.Target || w.launcher.asked[0].By != want.By {
-			t.Errorf("terrace = %d, launched %+v; want 0 and %+v", code, w.launcher.asked, want)
-		}
-	})
+			want := start.Input{Verb: tt.verb, Target: vpc.String(), By: seam.ByYou}
+			if len(w.launcher.asked) != 1 || w.launcher.asked[0].Verb != want.Verb ||
+				w.launcher.asked[0].Target != want.Target || w.launcher.asked[0].By != want.By {
+				t.Errorf("launched %+v; want %+v", w.launcher.asked, want)
+			}
+			if !slices.Equal(w.launcher.givenBack, []bool{true}) {
+				t.Errorf("at the launch, home's keys and Ctrl-Z given back: %v, want true", w.launcher.givenBack)
+			}
+		})
+	}
 }

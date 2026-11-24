@@ -52,11 +52,21 @@ func (l Lister) Units(ctx context.Context, in start.SurveyInput) (Listing[Unit],
 	if err != nil {
 		return Listing[Unit]{}, err
 	}
-	out := Listing[Unit]{Target: sv.Target, RootName: sv.Identity.Name(), Units: make([]Unit, len(sv.Units))}
-	for i, u := range sv.Units {
-		tier := sv.Config.TierFor(u.Path)
-		out.Units[i] = Unit{Path: u.Path, Tier: tier.Name, Account: sv.Accounts[u.Path].Dir, Levels: seam.TierLevels{Apply: tier.Apply, Destroy: tier.Destroy},
-			Needs: u.Dependencies, History: histories[u.Path]}
+	out := Listing[Unit]{Target: sv.Target, RootName: sv.Identity.Name(), Units: unitsOf(sv)}
+	for i := range out.Units {
+		out.Units[i].History = histories[out.Units[i].Path]
 	}
 	return out, nil
+}
+
+// unitsOf are sv's units, in its order, each with its account's folder,
+// its tier and what the tier needs of a person, and the units it reads.
+func unitsOf(sv start.Survey) []Unit {
+	out := make([]Unit, len(sv.Units))
+	for i, u := range sv.Units {
+		tier := sv.Config.TierFor(u.Path)
+		out[i] = Unit{Path: u.Path, Tier: tier.Name, Account: sv.Accounts[u.Path].Dir,
+			Levels: seam.TierLevels{Apply: tier.Apply, Destroy: tier.Destroy}, Needs: u.Dependencies}
+	}
+	return out
 }

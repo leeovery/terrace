@@ -369,7 +369,7 @@ func (v *View) settledRow(s *sheet, u *unitState, t Tick, nameW int) {
 func (v *View) mark(u *unitState, t Tick, live bool) ink.Span {
 	switch {
 	case u.status.working() && live:
-		return spin(t.Frame)
+		return Spin(t.Frame)
 	case u.status == statusApplied:
 		return markApplied
 	case u.status == statusFailed:

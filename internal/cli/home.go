@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -18,8 +19,6 @@ import (
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/screen"
-	"github.com/leeovery/terrace/internal/start"
-	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -74,16 +73,23 @@ func (c commands) homePlain(cmd *cobra.Command, src *homeSource) error {
 	if err != nil {
 		return err
 	}
-	if w.Logins, err = src.logins(ctx); err != nil {
+	e, err := c.deps.Lists.Estate(ctx, src.cwd)
+	if err != nil {
+		return within(src.r, err)
+	}
+	if w.Logins, err = src.logins(ctx, e); err != nil {
 		return within(src.r, err)
 	}
 	now := c.deps.Now()
 	return c.printed(cmd, func(width int) []ink.Row { return home.Plain(w, width, now) })
 }
 
-// homeScreen draws home full screen until it's left, and is how.
+// homeScreen draws home full screen until it's left, and is how. What it
+// gathers behind home is stopped as home ends, and waited for once the
+// terminal is put back, so its keys are given back at once.
 func (c commands) homeScreen(cmd *cobra.Command, src *homeSource) (home.Leave, error) {
 	var left home.Leave
+	defer src.wait()
 	err := c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
 		if d.w == nil || d.keys == nil {
 			return errNoKeys
@@ -141,101 +147,146 @@ func (c commands) leave(cmd *cobra.Command, r runs.Repo, l home.Leave) error {
 }
 
 // homeSource is home's world as the repo has it: its runs, read again at
-// each tick; its units, as Terragrunt's discovery finds them once, their
-// histories read again as the runs change; and the accounts' logins, read
-// again every LoginsEvery. What's gathered behind home is gathered once
-// start is called.
+// each tick; its units, as one discovery of the whole repo finds them,
+// those the last one kept shown until it has (decision 76), their
+// histories read again as the runs change; and the accounts' logins, asked
+// of the cloud again every LoginsEvery. What's gathered behind home is
+// gathered once start is called.
 type homeSource struct {
 	c   commands
 	r   runs.Repo
 	cwd string
+	wg  sync.WaitGroup
 
-	mu     sync.Mutex
-	found  *lists.Listing[lists.Unit]
-	failed error
-	signed []home.Login
+	mu       sync.Mutex
+	rootName string
+	units    []lists.Unit
+	// found is whether this discovery has found the units, and generation
+	// counts the times the units were replaced, so histories read for
+	// those replaced aren't kept.
+	found      bool
+	generation int
+	failed     error
+	signed     []home.Login
 	// seen are the runs as the units' histories were last read for them.
 	seen string
 }
 
-// start discovers the repo's units, and reads the accounts' logins, now
-// and every LoginsEvery after, until ctx ends or stop is called; stop
-// returns once they've stopped.
+// start shows the units the last discovery kept, then discovers the
+// repo's units and, once found, keeps them and asks the cloud of the
+// accounts' logins, now and every LoginsEvery after, until ctx ends or
+// stop is called. A panic behind home is home's error, so the terminal is
+// still put back.
 func (s *homeSource) start(ctx context.Context) (stop func()) {
+	if b, err := s.r.Store.Found(); err == nil {
+		if e, ok := estateKept(b); ok {
+			s.rootName, s.units = e.RootName, e.Units
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		found, err := s.c.deps.Lists.Units(ctx, start.SurveyInput{Cwd: s.cwd, Whole: true})
-		if _, none := errors.AsType[*terragrunt.NoUnitsError](err); none {
-			found, err = lists.Listing[lists.Unit]{}, nil
-		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.found, s.failed = &found, err
-	})
-	wg.Go(func() {
-		tick := time.NewTicker(LoginsEvery)
-		defer tick.Stop()
-		for {
-			// A login that can't be read leaves the logins as they were:
-			// accounts says why.
-			if l, err := s.logins(ctx); err == nil {
-				s.mu.Lock()
-				s.signed = l
-				s.mu.Unlock()
+	s.wg.Go(func() {
+		defer func() {
+			if p := recover(); p != nil {
+				s.fail(fmt.Errorf("home's discovery panicked: %v", p))
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-			}
+		}()
+		e, err := s.c.deps.Lists.Estate(ctx, s.cwd)
+		if err != nil {
+			s.fail(err)
+			return
 		}
+		s.keep(e)
+		s.watchLogins(ctx, e)
 	})
-	return func() {
-		cancel()
-		wg.Wait()
+	return cancel
+}
+
+// wait returns once what start began has stopped.
+func (s *homeSource) wait() { s.wg.Wait() }
+
+// fail makes err home's.
+func (s *homeSource) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failed = err
+}
+
+// keep makes e's units home's, and keeps them for the next home to open
+// on. A discovery that can't be kept is home's still: the next opens on
+// what was kept before.
+func (s *homeSource) keep(e lists.Estate) {
+	if b, err := keptOf(e); err == nil {
+		_ = s.r.Store.KeepFound(b)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rootName, s.units, s.found, s.seen = e.RootName, e.Units, true, ""
+	s.generation++
+}
+
+// watchLogins asks the cloud of e's logins now and every LoginsEvery after,
+// until ctx ends. A login that can't be asked leaves the logins as they
+// were: accounts says why.
+func (s *homeSource) watchLogins(ctx context.Context, e lists.Estate) {
+	tick := time.NewTicker(LoginsEvery)
+	defer tick.Stop()
+	for {
+		if l, err := s.logins(ctx, e); err == nil {
+			s.mu.Lock()
+			s.signed = l
+			s.mu.Unlock()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
 	}
 }
 
 // World is home's world now: its units still being found until discovery
-// ends; a discovery that failed is the error.
+// ends, those it last kept meanwhile; a discovery that failed is the
+// error. The units' histories are read again, out of the lock, once the
+// runs have changed.
 func (s *homeSource) World(ctx context.Context) (home.World, error) {
 	w, err := s.runs(ctx)
 	if err != nil {
 		return home.World{}, err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	w.Logins = s.signed
-	switch {
-	case s.found == nil:
-		w.Finding = true
-		return w, nil
-	case s.failed != nil:
-		return home.World{}, within(s.r, s.failed)
+	units, generation, seen := slices.Clone(s.units), s.generation, s.seen
+	w.RootName, w.Logins, w.Finding = s.rootName, s.signed, !s.found
+	failed := s.failed
+	s.mu.Unlock()
+	if failed != nil {
+		return home.World{}, within(s.r, failed)
 	}
-	if seen := fingerprint(w); seen != s.seen {
-		if err := s.histories(ctx); err != nil {
+	if now := fingerprint(w); now != seen {
+		if err := s.histories(ctx, units); err != nil {
 			return home.World{}, within(s.r, err)
 		}
-		s.seen = seen
+		s.mu.Lock()
+		if s.generation == generation {
+			s.units, s.seen = slices.Clone(units), now
+		}
+		s.mu.Unlock()
 	}
-	w.RootName, w.Units, w.Accounts = s.found.RootName, slices.Clone(s.found.Units), accountsOf(s.found.Units)
+	w.Units, w.Accounts = units, accountsOf(units)
 	return w, nil
 }
 
-// histories reads the found units' histories again.
-func (s *homeSource) histories(ctx context.Context) error {
-	paths := make([]unit.Path, len(s.found.Units))
-	for i, u := range s.found.Units {
+// histories reads units' histories again.
+func (s *homeSource) histories(ctx context.Context, units []lists.Unit) error {
+	paths := make([]unit.Path, len(units))
+	for i, u := range units {
 		paths[i] = u.Path
 	}
 	h, err := runs.Histories(ctx, s.r.Store, paths)
 	if err != nil {
 		return err
 	}
-	for i := range s.found.Units {
-		s.found.Units[i].History = h[paths[i]]
+	for i := range units {
+		units[i].History = h[paths[i]]
 	}
 	return nil
 }
@@ -291,9 +342,9 @@ func (s *homeSource) listed(st record.RunState) listview.Run {
 	return run
 }
 
-// logins are the accounts' logins, as accounts reads them.
-func (s *homeSource) logins(ctx context.Context) ([]home.Login, error) {
-	accounts, err := s.c.deps.Lists.Accounts(ctx, s.cwd)
+// logins are e's accounts' logins, asked of the cloud as accounts asks.
+func (s *homeSource) logins(ctx context.Context, e lists.Estate) ([]home.Login, error) {
+	accounts, err := s.c.deps.Lists.Logins(ctx, e)
 	if err != nil {
 		return nil, err
 	}

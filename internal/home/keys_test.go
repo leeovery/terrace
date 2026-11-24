@@ -2,15 +2,18 @@ package home_test
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/leeovery/terrace/internal/home"
 	"github.com/leeovery/terrace/internal/screen"
 	"github.com/leeovery/terrace/internal/screen/screentest"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/terminal"
 )
 
-// pressed is home over w after names are pressed, each once the frame
+// pressed is home over w after names are pressed, each read once the frame
 // before it is drawn at 173x53, and whether a key left it, the keys after
 // that unpressed.
 func pressed(t *testing.T, w home.World, names ...string) (*home.Home, bool) {
@@ -23,6 +26,7 @@ func pressed(t *testing.T, w home.World, names ...string) (*home.Home, bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		k.At = at1410
 		done, err := h.Key(t.Context(), k)
 		if err != nil {
 			t.Fatalf("key %s: %v", n, err)
@@ -155,11 +159,14 @@ func TestATickReadsTheWorldAgain(t *testing.T) {
 	if err := h.Tick(t.Context(), at1431); err != nil {
 		t.Fatal(err)
 	}
+	h.Draw(screen.Size{Cols: 173, Rows: 53}, at1431)
 	k, _ := screentest.Key("w")
+	k.At = at1431
 	if left, _ := h.Key(t.Context(), k); left {
 		t.Errorf("w left home for %+v once k7f2 is done, want it to stay", h.Left())
 	}
 	k, _ = screentest.Key("s")
+	k.At = at1431
 	if left, _ := h.Key(t.Context(), k); !left || h.Left() != (home.Leave{Action: home.ActionShow, Code: seam.Code("k7f2"), Target: prod("api/database")}) {
 		t.Errorf("s left as %+v, want to show k7f2, which last applied api/database", h.Left())
 	}
@@ -177,3 +184,97 @@ func (w *worlds) next() home.World {
 }
 
 func (w *worlds) World(_ context.Context) (home.World, error) { return w.next(), nil }
+
+// Decision 76: s, w, p and a act only on the row the cursor is on where a
+// frame drew it: short of rows, where the cursor's row isn't drawn, a
+// leaves home for nothing.
+func TestAnActionKeyActsOnlyWhereTheCursorsRowIsDrawn(t *testing.T) {
+	t.Parallel()
+	unseen := 0
+	for _, cols := range []int{52, 73, 108, 138, 173} {
+		for rows := 3; rows <= 16; rows++ {
+			h := home.New(nil, homeWorld())
+			drawn := h.Draw(screen.Size{Cols: cols, Rows: rows}, at1410)
+			sighted := false
+			for _, r := range drawn {
+				sighted = sighted || (strings.Contains(r.Text(), "▌") && strings.Contains(r.Text(), "vpc"))
+			}
+			if !sighted {
+				unseen++
+			}
+			k := terminal.Key{Rune: 'a', At: at1410}
+			if left, _ := h.Key(t.Context(), k); left != sighted {
+				t.Errorf("%dx%d: a left home %v for %v, the cursor's row drawn %v; want it left only where drawn",
+					cols, rows, left, h.Left().Target, sighted)
+			}
+		}
+	}
+	if unseen == 0 {
+		t.Error("every size drew the cursor's row; want some too short to")
+	}
+}
+
+// Decision 76: s, w, p and a act never in a burst, nor from a key read
+// before the frame that showed what they'd act on: typed ahead of home's
+// first frame, or read before the frame after a move.
+func TestAnActionKeyActsOnlyOnWhatsBeenSeen(t *testing.T) {
+	t.Parallel()
+	size := screen.Size{Cols: 108, Rows: 24}
+	down := func(t *testing.T, h *home.Home) {
+		t.Helper()
+		if _, err := h.Key(t.Context(), terminal.Key{Kind: terminal.KeyDown, At: at1410}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name string
+		key  terminal.Key
+		// moved is what happens between the first frame and the key.
+		moved func(t *testing.T, h *home.Home)
+	}{
+		{"typed ahead of the first frame", terminal.Key{Rune: 'a', At: at1410.Add(-time.Second)}, func(*testing.T, *home.Home) {}},
+		{"in a burst", terminal.Key{Rune: 'a', At: at1410, Burst: true}, func(*testing.T, *home.Home) {}},
+		{"after a move, its frame not drawn", terminal.Key{Rune: 'a', At: at1410}, down},
+		{"read before the frame after a move", terminal.Key{Rune: 'a', At: at1410}, func(t *testing.T, h *home.Home) {
+			t.Helper()
+			down(t, h)
+			h.Draw(size, at1410.Add(time.Second))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := home.New(nil, homeWorld())
+			h.Draw(size, at1410)
+			tt.moved(t, h)
+			if left, _ := h.Key(t.Context(), tt.key); left {
+				t.Errorf("a left home for %v, want it to act on nothing", h.Left().Target)
+			}
+		})
+	}
+}
+
+// Decision 76: as discovery lands, the cursor jumps to the first unit it
+// found; a key read before the frame that drew it there acts on nothing,
+// and one read after acts on it.
+func TestAnActionKeyWaitsOutTheJumpWhenDiscoveryLands(t *testing.T) {
+	t.Parallel()
+	size := screen.Size{Cols: 108, Rows: 24}
+	opening := home.World{Repo: "~/infra", Finding: true, Zone: homeWorld().Zone}
+	src := &worlds{opening, homeWorld()}
+	h := home.New(src, src.next())
+	h.Draw(size, at1410)
+	if err := h.Tick(t.Context(), at1410.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := h.Key(t.Context(), terminal.Key{Rune: 'a', At: at1410.Add(time.Second)}); left {
+		t.Errorf("a left home for %v before the first unit was drawn, want nothing", h.Left().Target)
+	}
+	h.Draw(size, at1410.Add(2*time.Second))
+	if left, _ := h.Key(t.Context(), terminal.Key{Rune: 'a', At: at1410.Add(time.Second)}); left {
+		t.Errorf("a read before the frame that drew it left home for %v, want nothing", h.Left().Target)
+	}
+	if left, _ := h.Key(t.Context(), terminal.Key{Rune: 'a', At: at1410.Add(2 * time.Second)}); !left || h.Left().Target != prod("platform/vpc") {
+		t.Errorf("a once vpc was drawn left %v for %v, want it to apply vpc", left, h.Left().Target)
+	}
+}

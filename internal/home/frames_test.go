@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
 
@@ -76,6 +77,10 @@ const (
 	etlNamed = `the frame names d8x3's failed unit "data/etl", its path from acme-staging/staging, where the engine names it from d8x3's target, acme-staging/staging/data, "etl"`
 	// foundLater is the unit under the cursor while discovery runs.
 	foundLater = `the frame names ops/alarms as needing api/database before discovery has found ops/alarms, as the frame's own 25 units of acme-prod/production leave it out`
+	// searchKeyed is the search's key line (decision 76).
+	searchKeyed = `the frame's key line offers the columns' keys, q, s, w, p and a among them, which type into the query in the search: its key line names only the keys that work there (decision 76)`
+	// keptUncounted is what home shows while discovery runs (decision 76).
+	keptUncounted = `the frame counts the units found "so far" and marks the folders still being read, where Terragrunt's discovery returns its units whole: home shows those the last discovery kept, its header saying only "⠋ finding units" (decision 76)`
 )
 
 // disagreeing are home's frames known to disagree with what draws them:
@@ -84,12 +89,20 @@ var disagreeing = map[string]frametest.Disagreement{
 	"home-173x53":         {Why: etlNamed, Held: etlRenamed},
 	"home-idle-173x53":    {Why: etlNamed, Held: etlRenamed},
 	"home-signed-173x53":  {Why: etlNamed, Held: etlRenamed},
-	"home-finding-52x30":  {Why: foundLater, Held: unfound},
-	"home-finding-73x36":  {Why: foundLater, Held: unfound},
-	"home-finding-108x24": {Why: foundLater, Held: unfound},
-	"home-finding-138x15": {Why: foundLater, Held: unfound},
-	"home-finding-173x53": {Why: foundLater + "; and " + etlNamed, Held: func(g frametest.Grid) frametest.Grid { return etlRenamed(unfound(g)) }},
+	"search-52x30":        {Why: searchKeyed, Held: searchKeys},
+	"search-73x36":        {Why: searchKeyed, Held: searchKeys},
+	"search-108x24":       {Why: searchKeyed, Held: searchKeys},
+	"search-138x15":       {Why: searchKeyed, Held: searchKeys},
+	"search-173x53":       {Why: searchKeyed, Held: searchKeys},
+	"home-finding-52x30":  {Why: keptUncounted + "; and " + foundLater, Held: finding},
+	"home-finding-73x36":  {Why: keptUncounted + "; and " + foundLater, Held: finding},
+	"home-finding-108x24": {Why: keptUncounted + "; and " + foundLater, Held: finding},
+	"home-finding-138x15": {Why: keptUncounted + "; and " + foundLater, Held: finding},
+	"home-finding-173x53": {Why: keptUncounted + "; and " + foundLater + "; and " + etlNamed, Held: func(g frametest.Grid) frametest.Grid { return etlRenamed(finding(g)) }},
 }
+
+// finding is a home-finding frame as home draws it over a discovery kept.
+func finding(g frametest.Grid) frametest.Grid { return uncounted(unfound(g)) }
 
 // blankCell is a cell nothing was written to.
 var blankCell = frametest.Cell{Glyph: " ", FG: frametest.Default, BG: frametest.Default}
@@ -127,6 +140,83 @@ func unfound(g frametest.Grid) frametest.Grid {
 		}
 	}
 	return out
+}
+
+// uncounted is a frame with its header saying only "⠋ finding units", at
+// the same right edge, no count saying "so far", the rest of its column
+// moved left as far, and no folder's count marked ⠋ as still being read.
+func uncounted(g frametest.Grid) frametest.Grid {
+	const old, now = "⠋ finding units · 41 so far", "⠋ finding units"
+	out := cloned(g)
+	x := column(out, 0, old)
+	end := x + utf8.RuneCountInString(old)
+	spin, word := out[0][x], out[0][x+2]
+	for i := x; i < end; i++ {
+		out[0][i] = blankCell
+	}
+	for i, r := range []rune(now) {
+		c := word
+		if i == 0 {
+			c = spin
+		}
+		c.Glyph = string(r)
+		out[0][end-utf8.RuneCountInString(now)+i] = c
+	}
+	for y := range out {
+		for x := column(out, y, " so far"); x >= 0; x = column(out, y, " so far") {
+			cut(out[y], x, len(" so far"))
+		}
+		if x := column(out, y, "units ⠋"); x >= 0 {
+			out[y][x+len("units")], out[y][x+len("units ")] = blankCell, blankCell
+		}
+	}
+	return out
+}
+
+// searchKeys is a frame with the search's own keys on its key line, each
+// key in the pen of the frame's first key, what it does in that of the
+// first key's words.
+func searchKeys(g frametest.Grid) frametest.Grid {
+	out := cloned(g)
+	last := out[len(out)-1]
+	key, does := last[1], last[4]
+	for i := range last {
+		last[i] = blankCell
+	}
+	x := 1
+	for i, k := range [][2]string{{"↑↓", "move"}, {"⏎", "open"}, {"esc", "back"}, {"ctrl-c", "quit"}} {
+		if i > 0 {
+			x += 3
+		}
+		for _, part := range []struct {
+			text string
+			pen  frametest.Cell
+		}{{k[0], key}, {" ", blankCell}, {k[1], does}} {
+			for _, r := range part.text {
+				c := part.pen
+				c.Glyph = string(r)
+				last[x] = c
+				x++
+			}
+		}
+	}
+	return out
+}
+
+// cut takes n cells out of row from x, moving the rest of its column, as
+// far as the next │, left to close them up.
+func cut(row []frametest.Cell, x, n int) {
+	end := len(row)
+	for i := x; i < len(row); i++ {
+		if row[i].Glyph == "│" {
+			end = i
+			break
+		}
+	}
+	copy(row[x:end-n], row[x+n:end])
+	for i := end - n; i < end; i++ {
+		row[i] = blankCell
+	}
 }
 
 // etlRenamed is a frame with recent runs' d8x3 naming its failed unit etl,

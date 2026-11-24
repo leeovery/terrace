@@ -99,6 +99,8 @@ type surface struct {
 	hangsUp    atomic.Bool
 	suspends   atomic.Int32
 	resumes    atomic.Int32
+	// fenced is what was written as the keys were each fenced.
+	fenced []string
 }
 
 func newSurface() *surface {
@@ -118,6 +120,10 @@ func newSurface() *surface {
 				if ts.hangsUp.Load() {
 					return terminal.ErrHungUp
 				}
+				return nil
+			},
+			Fence: func() error {
+				ts.fenced = append(ts.fenced, ts.out.String())
 				return nil
 			},
 		},
@@ -421,4 +427,27 @@ func TestAScreenGivenBackIsntGivenBackAgain(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Decision 76: every key typed before the view's first frame could be seen
+// is thrown away, the keys fenced once that frame is written, and only
+// then.
+func TestTheKeysAreFencedOnceTheFirstFrameIsWritten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ts := newSurface()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ended := ts.run(ctx, &view{})
+		synctest.Wait()
+		ts.keys <- terminal.Key{Rune: 'x'}
+		synctest.Wait()
+		cancel()
+		if err := ended(); err != nil {
+			t.Fatal(err)
+		}
+		want := screen.Enter + frame("60x20", screen.Size{Cols: 60, Rows: 20})
+		if len(ts.fenced) != 1 || ts.fenced[0] != want {
+			t.Errorf("the keys were fenced as %q was written, want once, as %q was", ts.fenced, want)
+		}
+	})
 }

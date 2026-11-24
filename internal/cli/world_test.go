@@ -311,10 +311,16 @@ type launcher struct {
 	failed func(record.RunState) error
 	then   []seam.Event
 	asked  []start.Input
+	// givenBack is, at each launch, whether the terminal's keys and Ctrl-Z
+	// were each given back by what took them before.
+	givenBack []bool
 }
 
 func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
 	l.asked = append(l.asked, in)
+	if s, ok := l.w.screen.(*screen); ok {
+		l.givenBack = append(l.givenBack, s.givenBack())
+	}
 	if l.err != nil {
 		return record.RunState{}, l.err
 	}

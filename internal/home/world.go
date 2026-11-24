@@ -10,7 +10,6 @@ package home
 
 import (
 	"cmp"
-	"slices"
 	"time"
 
 	"github.com/leeovery/terrace/internal/cloud"
@@ -32,10 +31,9 @@ type World struct {
 	// order their units come; nil without the guard, where the root's top
 	// folders stand in for them (spec 2.5.6).
 	Accounts []unit.Path
-	// Finding is whether discovery is still finding units, and Reading the
-	// folders whose units it hasn't all found yet.
+	// Finding is whether discovery is still finding units: Units are those
+	// the last discovery kept found, if any (decision 76).
 	Finding bool
-	Reading []unit.Path
 	// Going are the runs going or waiting, newest first, and Recent the
 	// rest, newest first.
 	Going, Recent []listview.Run
@@ -69,12 +67,6 @@ func LoginOf(acc listview.Account, w listview.When) Login {
 }
 
 func (w World) zone() *time.Location { return cmp.Or(w.Zone, time.UTC) }
-
-// reading reports whether discovery is still reading a folder at, above or
-// under p.
-func (w World) reading(p unit.Path) bool {
-	return slices.ContainsFunc(w.Reading, func(r unit.Path) bool { return r.Under(p) || p.Under(r) })
-}
 
 // running is the run going or waiting with code, nil where none is.
 func (w World) running(code seam.Code) *listview.Run {

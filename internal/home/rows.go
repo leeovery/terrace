@@ -13,19 +13,18 @@ import (
 // titleOf is the title and rollup of the column at level: the repo and how
 // many accounts; the open account and its units, with every run that holds
 // any; the open folder and its units, with its drift and the runs that
-// hold every one. A count still growing says so.
+// hold every one.
 func (h *Home) titleOf(level int) (name, rollup []ink.Span) {
 	switch level {
 	case levelAccounts:
-		n := h.accountsWord() + soFar[h.world.Finding]
-		return []ink.Span{ink.S(ink.Verbatim(h.world.Repo), ink.Bold)}, []ink.Span{faint(n)}
+		return []ink.Span{ink.S(ink.Verbatim(h.world.Repo), ink.Bold)}, []ink.Span{faint(h.accountsWord())}
 	case levelFolders:
 		a, ok := h.place(levelAccounts)
 		if !ok {
 			return nil, nil
 		}
 		name = []ink.Span{ink.S(ink.Verbatim(strings.Join(a.chain, "/")), ink.Bold)}
-		return name, joined([]ink.Span{faint(h.unitsOf(a))}, h.runsOf(a, 1))
+		return name, joined([]ink.Span{faint(unitsOf(a))}, h.runsOf(a, 1))
 	}
 	f, ok := h.place(levelFolders)
 	if !ok {
@@ -39,17 +38,11 @@ func (h *Home) titleOf(level int) (name, rollup []ink.Span) {
 	if n := h.drifted(f); n > 0 {
 		drift = []ink.Span{ink.S("▲"+strconv.Itoa(n)+" drift", ink.YellowPen)}
 	}
-	return name, joined([]ink.Span{faint(h.unitsOf(f))}, drift, h.runsOf(f, len(f.units)))
+	return name, joined([]ink.Span{faint(unitsOf(f))}, drift, h.runsOf(f, len(f.units)))
 }
 
-// unitsOf is how many units p holds, so far where discovery is still
-// reading them.
-func (h *Home) unitsOf(p place) string {
-	return flow.Plural(len(p.units), "unit", "units") + soFar[h.world.reading(p.path)]
-}
-
-// soFar is what follows a count, by whether it's still growing.
-var soFar = map[bool]string{true: " so far"}
+// unitsOf is how many units p holds.
+func unitsOf(p place) string { return flow.Plural(len(p.units), "unit", "units") }
 
 // place is the row open at level, false where there's none.
 func (h *Home) place(level int) (place, bool) {
@@ -137,11 +130,11 @@ func window(n, room, cursor int) (from, shown int) {
 func (h *Home) drawRow(c *canvas, col column, y int, p place, pen ink.Pen) {
 	switch col.level {
 	case levelAccounts:
-		h.accountRow(c, col.x, y, p, pen)
+		h.accountRow(c, col, y, p, pen)
 	case levelFolders:
-		h.folderRow(c, col.x, y, p, pen)
+		h.folderRow(c, col, y, p, pen)
 	default:
-		h.unitRow(c, col.x, y, p, pen)
+		h.unitRow(c, col, y, p, pen)
 	}
 }
 
@@ -151,40 +144,45 @@ func (h *Home) drawRow(c *canvas, col column, y int, p place, pen ink.Pen) {
 func (h *Home) drawOpen(c *canvas, col column, y int, p place) {
 	h.drawRow(c, col, y, p, ink.Bold)
 	if col.level != levelUnits {
-		c.put(col.x+h.openMark(col.level), y, "›", ink.AccentBold)
+		c.put(col.x+h.openMark(col), y, "›", ink.AccentBold)
 	}
 	if col.level == h.level {
-		c.cursor(col.x-1, col.edge(), y)
+		if c.cursor(col.x-1, col.edge(), y) {
+			h.drawing = p.path
+		}
 	}
 }
 
-// openMark is where the open row of the column at level puts its ›.
-func (h *Home) openMark(level int) int {
-	if level == levelAccounts {
-		return h.accountCols().open
+// openMark is where the open row of col puts its ›.
+func (h *Home) openMark(col column) int {
+	if col.level == levelAccounts {
+		return h.accountCols(col.width).open
 	}
-	return h.folderCols().open
+	return h.folderCols(col.width).open
 }
 
-// accountColumns are where an account's row puts its mark, and its open
-// mark.
-type accountColumns struct{ mark, open int }
+// accountColumns are how wide an account's name is drawn, and where its
+// row puts its mark and its open mark.
+type accountColumns struct{ name, mark, open int }
 
-func (h *Home) accountCols() accountColumns {
+// accountCols lays the accounts' rows out width wide, their names cut to
+// the room their marks leave.
+func (h *Home) accountCols(width int) accountColumns {
 	name := 0
 	for _, a := range h.est.accounts {
 		name = max(name, ink.Width(ink.Verbatim(strings.Join(a.chain, "/"))))
 	}
-	return accountColumns{mark: 2 + name + 1, open: 2 + name + 3}
+	name = min(name, width-6)
+	return accountColumns{name: name, mark: 2 + name + 1, open: 2 + name + 3}
 }
 
-// accountRow is an account's row from column x: its name in pen, and its
-// state's mark.
-func (h *Home) accountRow(c *canvas, x, y int, p place, pen ink.Pen) {
-	cols := h.accountCols()
-	c.put(x+2, y, ink.Verbatim(strings.Join(p.chain, "/")), pen)
+// accountRow is an account's row of col: its name in pen, and its state's
+// mark.
+func (h *Home) accountRow(c *canvas, col column, y int, p place, pen ink.Pen) {
+	cols := h.accountCols(col.width)
+	c.put(col.x+2, y, ink.Cut(ink.Verbatim(strings.Join(p.chain, "/")), cols.name), pen)
 	if m, ok := h.accountMark(p); ok {
-		c.run(x+cols.mark, y, m)
+		c.run(col.x+cols.mark, y, m)
 	}
 }
 
@@ -211,11 +209,13 @@ func (h *Home) accountMark(p place) (ink.Span, bool) {
 	return ink.Span{}, false
 }
 
-// folderColumns are where a folder's row puts its count, its drift and
-// its open mark.
-type folderColumns struct{ count, drift, open int }
+// folderColumns are how wide a folder's name is drawn, and where its row
+// puts its count, its drift and its open mark.
+type folderColumns struct{ name, count, drift, open int }
 
-func (h *Home) folderCols() folderColumns {
+// folderCols lays the open account's folders' rows out width wide, their
+// names cut to the room the rest of their rows leave.
+func (h *Home) folderCols(width int) folderColumns {
 	a, _ := h.place(levelAccounts)
 	name, count, drift := 0, 0, 2
 	for _, f := range h.est.folders[a.path] {
@@ -223,7 +223,8 @@ func (h *Home) folderCols() folderColumns {
 		count = max(count, ink.Width(flow.Plural(len(f.units), "unit", "units")))
 		drift = max(drift, ink.Width(folderDrift(h.drifted(f))))
 	}
-	f := folderColumns{count: 2 + name + 1}
+	name = min(name, width-2-1-count-2-drift-2-1)
+	f := folderColumns{name: name, count: 2 + name + 1}
 	f.drift = f.count + count + 2
 	f.open = f.drift + drift + 2
 	return f
@@ -238,23 +239,18 @@ func folderDrift(n int) string {
 	return "▲" + strconv.Itoa(n)
 }
 
-// folderRow is a folder's row from column x: its first folder's name in
-// pen, how many units it holds, ⠋ while they're still being found, and its
-// drift.
-func (h *Home) folderRow(c *canvas, x, y int, p place, pen ink.Pen) {
-	cols := h.folderCols()
-	c.put(x+2, y, ink.Verbatim(p.chain[0]), pen)
-	count := flow.Plural(len(p.units), "unit", "units")
-	c.put(x+cols.count, y, count, ink.Faint)
-	if h.world.reading(p.path) {
-		c.put(x+cols.count+ink.Width(count)+1, y, "⠋", ink.AccentPen)
-	}
-	c.put(x+cols.drift, y, folderDrift(h.drifted(p)), ink.YellowPen)
+// folderRow is a folder's row of col: its first folder's name in pen, how
+// many units it holds, and its drift.
+func (h *Home) folderRow(c *canvas, col column, y int, p place, pen ink.Pen) {
+	cols := h.folderCols(col.width)
+	c.put(col.x+2, y, ink.Cut(ink.Verbatim(p.chain[0]), cols.name), pen)
+	c.put(col.x+cols.count, y, unitsOf(p), ink.Faint)
+	c.put(col.x+cols.drift, y, folderDrift(h.drifted(p)), ink.YellowPen)
 }
 
-// unitColumns are where a unit's row puts its tier, its last apply and its
-// drift.
-type unitColumns struct{ tier, applied, drift int }
+// unitColumns are how wide a unit's name and tier are drawn, and where its
+// row puts its tier, its last apply and its drift.
+type unitColumns struct{ name, tierWidth, tier, applied, drift int }
 
 // The least widths of a unit row's name, tier and last apply.
 const (
@@ -263,37 +259,46 @@ const (
 	leastApplied = 7
 )
 
-func (h *Home) unitCols() unitColumns {
+// unitRest is what of a unit's row isn't its name or its tier: the gaps
+// around them, its last apply, and its drift's mark.
+const unitRest = 2 + 2 + 2 + leastApplied + 2 + 1
+
+// unitCols lays the open folder's units' rows out width wide: their names
+// cut to the room the rest leaves, as far as their least, then their
+// tiers.
+func (h *Home) unitCols(width int) unitColumns {
 	f, _ := h.place(levelFolders)
 	name, tier := leastName, leastTier
 	for _, u := range h.est.units[f.path] {
 		name = max(name, ink.Width(ink.Verbatim(u.chain[0])))
 		tier = max(tier, ink.Width(ink.Verbatim(string(h.world.Units[u.units[0]].Tier))))
 	}
-	cols := unitColumns{tier: 2 + name + 2}
+	name = min(name, max(leastName, width-unitRest-tier))
+	tier = min(tier, width-unitRest-name)
+	cols := unitColumns{name: name, tierWidth: tier, tier: 2 + name + 2}
 	cols.applied = cols.tier + tier + 2
 	cols.drift = cols.applied + leastApplied + 2
 	return cols
 }
 
-// unitHeadings draws the units' headings at row y.
-func (h *Home) unitHeadings(c *canvas, x, y int) {
-	cols := h.unitCols()
-	c.put(x+2, y, "unit", ink.Faint)
-	c.put(x+cols.tier, y, "tier", ink.Faint)
-	c.put(x+cols.applied, y, "applied", ink.Faint)
+// unitHeadings draws the units' headings of col at row y.
+func (h *Home) unitHeadings(c *canvas, col column, y int) {
+	cols := h.unitCols(col.width)
+	c.put(col.x+2, y, "unit", ink.Faint)
+	c.put(col.x+cols.tier, y, "tier", ink.Faint)
+	c.put(col.x+cols.applied, y, "applied", ink.Faint)
 }
 
-// unitRow is a unit's row from column x: its name in pen, its tier and its
-// last apply, faint, and ▲ where it has drifted.
-func (h *Home) unitRow(c *canvas, x, y int, p place, pen ink.Pen) {
-	cols := h.unitCols()
+// unitRow is a unit's row of col: its name in pen, cut from its start, its
+// tier and its last apply, faint, and ▲ where it has drifted.
+func (h *Home) unitRow(c *canvas, col column, y int, p place, pen ink.Pen) {
+	cols := h.unitCols(col.width)
 	u := h.world.Units[p.units[0]]
-	c.put(x+2, y, ink.Verbatim(p.chain[0]), pen)
-	c.put(x+cols.tier, y, ink.Verbatim(string(u.Tier)), ink.Faint)
-	c.put(x+cols.applied, y, h.age(u.LastApply), ink.Faint)
+	c.put(col.x+2, y, ink.CutPath(ink.Verbatim(p.chain[0]), cols.name), pen)
+	c.put(col.x+cols.tier, y, ink.Cut(ink.Verbatim(string(u.Tier)), cols.tierWidth), ink.Faint)
+	c.put(col.x+cols.applied, y, h.age(u.LastApply), ink.Faint)
 	if u.Drift != nil {
-		c.put(x+cols.drift, y, "▲", ink.YellowPen)
+		c.put(col.x+cols.drift, y, "▲", ink.YellowPen)
 	}
 }
 

@@ -187,9 +187,9 @@ func (a Account) SignedIn() (signedIn, told bool) {
 // in the wrong account or that couldn't be told is a fact of its
 // account's, never a refusal, as an AWS config that can't be read alone
 // fails the list; the write-access check informs and never blocks (5.7.5).
-// Profiles the
-// config can't make are refused as a run's are, with a *config.ProfilesError,
-// and a check that refuses the list is a *RefusedError.
+// Profiles the config can't make are refused as a run's are, with a
+// *config.ProfilesError, and a check that refuses the list is a
+// *RefusedError.
 func (l Lister) Accounts(ctx context.Context, cwd string) ([]Account, error) {
 	sv, err := l.Surveyor.Survey(ctx, start.SurveyInput{Cwd: cwd, Whole: true})
 	if _, none := errors.AsType[*terragrunt.NoUnitsError](err); none {
@@ -198,13 +198,20 @@ func (l Lister) Accounts(ctx context.Context, cwd string) ([]Account, error) {
 	if err != nil {
 		return nil, refused(err, nil)
 	}
-	groups, err := groupsOf(sv)
-	if err != nil {
-		return nil, refused(err, sv.Accounts)
+	return l.Logins(ctx, estateOf(sv))
+}
+
+// Logins asks the cloud of e's accounts, as Accounts lists them: each
+// everyday profile's login, its delete sign-ins and its write access.
+// Asked again, it asks again, of the accounts e found.
+func (l Lister) Logins(ctx context.Context, e Estate) ([]Account, error) {
+	if e.refusal != nil {
+		return nil, e.refusal
 	}
-	a := asking{lister: l, guard: sv.Config.Guard(), ids: map[cloud.Credentials]login{}}
-	out := make([]Account, len(groups))
-	for i, g := range groups {
+	a := asking{lister: l, guard: e.guard, ids: map[cloud.Credentials]login{}}
+	out := make([]Account, len(e.groups))
+	for i, g := range e.groups {
+		var err error
 		if out[i], err = a.account(ctx, g); err != nil {
 			return nil, err
 		}

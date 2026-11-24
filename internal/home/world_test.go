@@ -359,9 +359,8 @@ func signedWorld() home.World {
 	return w
 }
 
-// findingWorld is home at 14:10, the first time it opens in ~/infra: 41
-// units found so far, acme-prod/production's data folder still being read
-// (home-finding-*).
+// findingWorld is home at 14:10 while discovery runs in ~/infra, over the 41
+// units the last discovery kept (home-finding-*, decision 76).
 func findingWorld() home.World {
 	w := homeWorld()
 	var found []lists.Unit
@@ -378,7 +377,6 @@ func findingWorld() home.World {
 	}
 	w.Units, w.Finding = found, true
 	w.Accounts = w.Accounts[:2]
-	w.Reading = []unit.Path{path("acme-prod/production/data/eu-west-1"), path("acme-staging/staging/data/eu-west-1")}
 	return w
 }
 

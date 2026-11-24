@@ -194,19 +194,21 @@ type box struct {
 func (b box) room() int { return b.end - b.x - labelW }
 
 // laidOut are s's lines in b: what joins a line where there's room, else
-// under it where there are rows, else goes; its changes after the line of
-// the run that holds it, where rows are left for every one. A line's
-// second part going under it takes a row.
+// under it, wrapped under itself (decision 76), where there are rows for
+// it whole, else goes; its changes after the line of the run that holds
+// it, where rows are left for every one. Each row what goes under a line
+// wraps to takes a row.
 func (s shown) laidOut(b box) []line {
 	need := len(s.lines)
 	var out []line
 	for _, l := range s.lines {
+		under := wrapped(l.more, b.room())
 		switch {
 		case l.more != nil && ink.SpansWidth(l.parts)+ink.Width(sep.Text)+ink.SpansWidth(l.more) <= b.room():
 			out = append(out, line{label: l.label, parts: joined(l.parts, l.more)})
-		case l.more != nil && need < b.rows:
-			out = append(out, line{label: l.label, parts: l.parts}, line{parts: l.more})
-			need++
+		case l.more != nil && need+len(under) <= b.rows:
+			out = append(append(out, line{label: l.label, parts: l.parts}), under...)
+			need += len(under)
 		default:
 			out = append(out, line{label: l.label, parts: l.parts})
 		}
@@ -220,6 +222,19 @@ func (s shown) laidOut(b box) []line {
 		out = slices.Insert(out, at, items...)
 	}
 	return out[:min(len(out), max(b.rows, 0))]
+}
+
+// wrapped are the rows more takes in room cells, broken at its spaces, in
+// its first span's pen.
+func wrapped(more []ink.Span, room int) []line {
+	if len(more) == 0 {
+		return nil
+	}
+	var out []line
+	for _, w := range ink.Wrap(text(more), max(room, 1)) {
+		out = append(out, line{parts: []ink.Span{ink.S(w, more[0].Pen)}})
+	}
+	return out
 }
 
 // draw draws s's lines in b.

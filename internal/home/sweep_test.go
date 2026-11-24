@@ -69,11 +69,18 @@ var folded = regexp.MustCompile(`▼ \d+ more`)
 
 // sweepAccepted are the breaks home draws on purpose, each "view WxH:
 // rule" with its reason; the test fails on one no longer drawn.
-var sweepAccepted = map[string]string{}
+var sweepAccepted = map[string]string{
+	"long 109x53: a cut name with room": cutForThePreview,
+}
+
+// cutForThePreview is why a unit's long name is cut beside blank cells: the
+// blanks are the unit under the cursor's, whose room the columns keep
+// (decision 76).
+const cutForThePreview = "the unit under the cursor keeps its room, the units' names cut from their start"
 
 // TestTheWidthSweepFindsNoBreakInHome draws home and its search, in each
 // of the frames' worlds and the long-names world, at each sweep size, and
-// holds each to the width checks.
+// holds each to the width checks, no row wider than the screen.
 func TestTheWidthSweepFindsNoBreakInHome(t *testing.T) {
 	t.Parallel()
 	views := map[string]fixture{
@@ -90,9 +97,15 @@ func TestTheWidthSweepFindsNoBreakInHome(t *testing.T) {
 			return slices.ContainsFunc(rows, func(r string) bool { return strings.Contains(r, "acme-") })
 		}}
 		for _, size := range sweepSizes {
-			got, err := screentest.Capture(t.Context(), home.New(nil, w), screentest.Fixture{Size: size, Now: f.now, Keys: f.keys}, nordfox)
+			h := home.New(nil, w)
+			got, err := screentest.Capture(t.Context(), h, screentest.Fixture{Size: size, Now: f.now, Keys: f.keys}, nordfox)
 			if err != nil {
 				t.Fatalf("%s at %dx%d: %v", view, size.Cols, size.Rows, err)
+			}
+			for y, r := range h.Draw(size, f.now) {
+				if r.Width() > size.Cols {
+					t.Errorf("%s at %dx%d: row %d is %d cells wide, past the screen: %q", view, size.Cols, size.Rows, y, r.Width(), r.Text())
+				}
 			}
 			g, err := frametest.Parse(got)
 			if err != nil {

@@ -20,6 +20,12 @@ var (
 		{Key: "q", Does: "quit"},
 	}
 	keysDrop = []string{"p", "a", "w", "s", "←→"}
+	// searchKeys are the search's keys, which name only those that work
+	// there (decision 76).
+	searchKeys = []screen.Key{
+		{Key: "↑↓", Does: "move"}, {Key: "⏎", Does: "open"}, {Key: "esc", Does: "back"}, {Key: "ctrl-c", Does: "quit"},
+	}
+	searchKeysDrop = []string{"esc", "⏎"}
 )
 
 // sep parts the items of a line.
@@ -48,12 +54,13 @@ const oneRowRuns = 90
 
 // header draws home's header on row 0: terrace, the repo, and on the right
 // the first of its forms that fits: how many accounts and units, or while
-// discovery finds them, how many so far.
-func (h *Home) header(c *canvas) {
+// discovery finds them, that it's finding them, the spinner turning with
+// the clock (decision 76).
+func (h *Home) header(c *canvas, now time.Time) {
 	lead := []ink.Span{ink.S(" ", ink.Plain), ink.S("terrace", ink.AccentBold), ink.S(" ", ink.Plain), faint("─"),
 		ink.S(" ", ink.Plain), ink.S(ink.Verbatim(h.world.Repo), ink.Plain)}
 	c.run(0, 0, lead...)
-	for _, r := range h.headerRights() {
+	for _, r := range h.headerRights(now) {
 		if ink.SpansWidth(lead)+2+ink.SpansWidth(r) <= c.end() {
 			c.right(c.end(), 0, r...)
 			return
@@ -62,17 +69,12 @@ func (h *Home) header(c *canvas) {
 }
 
 // headerRights are the forms of the header's right side, widest first.
-func (h *Home) headerRights() [][]ink.Span {
+func (h *Home) headerRights(now time.Time) [][]ink.Span {
+	if h.world.Finding {
+		return [][]ink.Span{{flow.Spin(int(now.Unix())), faint(" finding units")}}
+	}
 	units := flow.Plural(len(h.world.Units), "unit", "units")
-	if !h.world.Finding {
-		return [][]ink.Span{{faint(h.accountsWord() + " · " + units)}, {faint(units)}}
-	}
-	spin := ink.S("⠋ ", ink.AccentPen)
-	if len(h.world.Units) == 0 {
-		return [][]ink.Span{{spin, faint("finding units")}}
-	}
-	found := strconv.Itoa(len(h.world.Units)) + " so far"
-	return [][]ink.Span{{spin, faint("finding units · " + found)}, {spin, faint(found)}}
+	return [][]ink.Span{{faint(h.accountsWord() + " · " + units)}, {faint(units)}}
 }
 
 // accountsWord is how many accounts the columns hold: without the account
@@ -95,7 +97,7 @@ const (
 // head draws the header and the runs going or waiting, and is the row the
 // view goes on from.
 func (h *Home) head(c *canvas, now time.Time) int {
-	h.header(c)
+	h.header(c, now)
 	if len(h.world.Going) > 0 {
 		h.going(c, 2, now)
 	}

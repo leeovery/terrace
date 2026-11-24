@@ -148,7 +148,7 @@ func (v *View) block(f form, t Tick, gave giving, keep int) []ink.Row {
 	}
 	if v.phase.kind == seam.PhaseApply {
 		row := s.line()
-		sp := spin(t.Frame)
+		sp := Spin(t.Frame)
 		row.Put(1, sp.Text, sp.Pen)
 		row.Put(3, ink.Cut("applying "+v.across()+"…", f.end()-3), ink.Plain)
 		s.next()

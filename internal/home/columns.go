@@ -1,6 +1,7 @@
 package home
 
 import (
+	"slices"
 	"time"
 
 	"github.com/leeovery/terrace/internal/ink"
@@ -18,9 +19,19 @@ const (
 
 // The least widths of the columns of accounts, folders and units, and the
 // gap between a column and the next, its rule at the gap's middle.
-var leastWidths = [levels]int{27, 25, 35}
+const (
+	leastAccounts = 27
+	leastFolders  = 25
+	leastUnits    = 35
+	columnGap     = 3
+)
 
-const columnGap = 3
+var leastWidths = [levels]int{leastAccounts, leastFolders, leastUnits}
+
+// leastPreview is the least room the unit under the cursor keeps beside
+// the columns: what the folders and units leave it at their least, three
+// columns at their narrowest.
+const leastPreview = threeColumns - 1 - 1 - leastFolders - columnGap - leastUnits - columnGap
 
 // column is a list column as it's laid out: its level, the column it
 // starts at, and how wide it is.
@@ -45,7 +56,8 @@ func (g grid) last(col column) bool { return col.level == g.cols[len(g.cols)-1].
 
 // gridAt lays the columns out width wide: as many list columns as the
 // width takes, the one the cursor is in among them, ending on the units
-// where it can.
+// where it can; and beside them, the unit under the cursor in the room
+// they leave, at least leastPreview.
 func (h *Home) gridAt(width int) grid {
 	lists, g := 1, grid{below: true}
 	switch {
@@ -56,9 +68,14 @@ func (h *Home) gridAt(width int) grid {
 	case width >= twoColumns:
 		lists = 2
 	}
+	first := min(h.level, levels-lists)
+	room := width - 1 - 1 - columnGap*(lists-1)
+	if !g.below {
+		room -= columnGap + leastPreview
+	}
 	x := 1
-	for l := min(h.level, levels-lists); len(g.cols) < lists; l++ {
-		col := column{level: l, x: x, width: h.widthOf(l)}
+	for i, w := range h.widths(first, lists, room) {
+		col := column{level: first + i, x: x, width: w}
 		g.cols = append(g.cols, col)
 		x = col.edge() + columnGap
 	}
@@ -66,16 +83,47 @@ func (h *Home) gridAt(width int) grid {
 	return g
 }
 
-// widthOf is how wide the column at level is: its least, or wider where
-// its rows need more.
-func (h *Home) widthOf(level int) int {
+// widths are how wide the lists columns from first are in room cells: each
+// as its rows need, at least its least, as far as its share of the room,
+// as its least is of theirs; the room a column doesn't need shared among
+// those that need more. Short of room, each is its least.
+func (h *Home) widths(first, lists, room int) []int {
+	out := make([]int, lists)
+	open := make([]int, 0, lists)
+	for i := range lists {
+		open = append(open, i)
+	}
+	for len(open) > 0 {
+		least := 0
+		for _, i := range open {
+			least += leastWidths[first+i]
+		}
+		share := func(i int) int { return max(leastWidths[first+i], room*leastWidths[first+i]/least) }
+		fits := slices.DeleteFunc(slices.Clone(open), func(i int) bool { return h.needs(first+i) > share(i) })
+		if len(fits) == 0 {
+			for _, i := range open {
+				out[i] = share(i)
+			}
+			break
+		}
+		for _, i := range fits {
+			out[i] = max(leastWidths[first+i], h.needs(first+i))
+			room -= out[i]
+		}
+		open = slices.DeleteFunc(open, func(i int) bool { return slices.Contains(fits, i) })
+	}
+	return out
+}
+
+// needs is how wide the column at level would be to draw its rows whole.
+func (h *Home) needs(level int) int {
 	switch level {
 	case levelAccounts:
-		return max(leastWidths[level], h.accountCols().open+1)
+		return h.accountCols(lots).open + 1
 	case levelFolders:
-		return max(leastWidths[level], h.folderCols().open+1)
+		return h.folderCols(lots).open + 1
 	}
-	return max(leastWidths[level], h.unitCols().drift+1)
+	return h.unitCols(lots).drift + 1
 }
 
 // The steps a full-screen view takes, short of rows, each freeing a row,
@@ -212,7 +260,7 @@ func (h *Home) drawColumns(c *canvas, now time.Time) {
 	for _, col := range l.cols {
 		h.title(c, col, l)
 		if l.give.headings > 0 && col.level == levelUnits {
-			h.unitHeadings(c, col.x, l.top+l.give.titleRows)
+			h.unitHeadings(c, col, l.top+l.give.titleRows)
 		}
 		h.list(c, col, l.listTop, l.listEnd-l.listTop)
 	}

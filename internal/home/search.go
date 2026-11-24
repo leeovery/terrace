@@ -169,7 +169,7 @@ func (h *Home) drawSearch(c *canvas, now time.Time) {
 	}
 	h.query(c, queryY, tree)
 	h.logins(c, loginsY)
-	h.keyLine(c)
+	h.searchKeyLine(c)
 }
 
 // searchSide draws the unit under the cursor beside the tree, past its
@@ -188,18 +188,20 @@ func (h *Home) searchSide(c *canvas, top, first, end int, now time.Time) {
 
 // query draws what's typed on row y: / in the accent, the text bold, the
 // cursor a reversed cell; and on the right how many units match, and that
-// Esc clears it.
+// Esc clears it. What's typed, wider than the room the rest leaves it, is
+// cut from its start, so the cursor stays in sight.
 func (h *Home) query(c *canvas, y int, tree listview.Search) {
 	q := ink.Verbatim(h.find.query)
-	c.put(1, y, "/", ink.AccentBold)
-	c.put(3, y, q, ink.Bold)
-	c.put(3+ink.Width(q), y, " ", ink.Pen{Reverse: true})
 	n := strconv.Itoa(tree.Matches())
 	clears := []ink.Span{sep, ink.S("esc", ink.AccentBold), faint(" clears")}
 	tail := append([]ink.Span{ink.S(n+" of "+strconv.Itoa(len(h.world.Units))+" units match", ink.Plain)}, clears...)
 	if 4+ink.Width(q)+2+ink.SpansWidth(tail) > c.end() {
 		tail = append([]ink.Span{ink.S(n+" match", ink.Plain)}, clears...)
 	}
+	q = ink.CutLeft(q, c.end()-4-2-ink.SpansWidth(tail))
+	c.put(1, y, "/", ink.AccentBold)
+	c.put(3, y, q, ink.Bold)
+	c.put(3+ink.Width(q), y, " ", ink.Pen{Reverse: true})
 	c.right(c.end(), y, tail...)
 }
 

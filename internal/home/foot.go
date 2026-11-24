@@ -35,25 +35,27 @@ var deletes = []ink.Span{ink.S(" ", ink.Plain), ink.S("▲", ink.YellowPen)}
 // logins draws the account logins on row y (design/terminal-ui.md, "The
 // logins"): each account's mark and name, as accounts marks it, ▲ where
 // its everyday credentials can delete, and those signed out saying so;
-// short of room, how many are signed in and those that aren't. Under them,
-// the first signed out's login command, alone on its line.
+// short of room, how many are signed in, ▲ where one of them can delete,
+// and those that aren't, each with its own ▲. Under them, the first signed
+// out's login command, alone on its line.
 func (h *Home) logins(c *canvas, y int) {
 	var full, short []ink.Span
 	in, warned := 0, false
 	for _, l := range h.world.Logins {
-		full = spaced(full, l.Mark, ink.S(" "+ink.Verbatim(l.Account), ink.Plain))
+		name := []ink.Span{l.Mark, ink.S(" "+ink.Verbatim(l.Account), ink.Plain)}
 		if l.CanDelete {
-			full = append(full, deletes...)
-			warned = true
+			name = append(name, deletes...)
 		}
+		full = spaced(full, name...)
 		if l.Command != "" {
 			full = append(full, faint(" signed out; to sign in:"))
 		}
 		if l.SignedIn {
 			in++
+			warned = warned || l.CanDelete
 			continue
 		}
-		short = spaced(short, l.Mark, ink.S(" "+ink.Verbatim(l.Account), ink.Plain))
+		short = spaced(short, name...)
 		if l.Command != "" {
 			short = append(short, faint(" signed out:"))
 		}
@@ -84,10 +86,17 @@ func spaced(spans []ink.Span, more ...ink.Span) []ink.Span {
 	return append(spans, more...)
 }
 
-// keyLine draws home's keys on the last row.
+// keyLine draws the columns' keys on the last row.
 func (h *Home) keyLine(c *canvas) {
 	if r := c.row(c.h - 1); r != nil {
 		*r = screen.KeyLine(c.w, keys, keysDrop...)
+	}
+}
+
+// searchKeyLine draws the search's keys on the last row.
+func (h *Home) searchKeyLine(c *canvas) {
+	if r := c.row(c.h - 1); r != nil {
+		*r = screen.KeyLine(c.w, searchKeys, searchKeysDrop...)
 	}
 }
 
