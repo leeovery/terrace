@@ -1642,3 +1642,39 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Why.** What made the drill-down hard was getting out, not the full screen. Home is a browser and needs the room; a run, a plan and `show` are things to read and keep in the scrollback, so they print in the flow.
 
 **Considered.** An in-flow picker under the prompt, as fzf's `--height` draws one. Left out: four columns of a deep tree don't fit a few rows, and the signed-off frames would all be redrawn for it.
+
+---
+
+## 76. What home shows while it finds, and when its keys act
+
+**Date:** 2026-11-24 · **Status:** Claude's calls (decision 71).
+
+**Source.**
+- What the build of home found: `terragrunt find` returns its units whole, never as it goes, so home can't count them "so far" as `home-finding-*` draws.
+- Two reviews of home.
+- Lee's words on the run screen: "It takes 3-5 seconds for anything to happen."
+
+**Decision.**
+1. **Home opens on the last discovery it kept for the repo.** Spec 2.6.7 lets a cache serve home's browsing alone. Until a fresh discovery replaces it, the header reads `⠋ finding units`, the spinner turning with the clock.
+   - A first open, with nothing kept, shows the spinner over empty columns.
+   - A run never takes its units from what home kept (2.6.7, 1.1.7).
+   - The "found so far" counts of `home-finding-*` are left out, and those frames are held as disagreements.
+2. **One discovery serves the units and the logins.** Each minute home asks the clouds about the logins again, and runs no discovery for it.
+3. **`s`, `w`, `p` and `a` act only on a row the person can see:**
+   - never where the cursor's row isn't drawn;
+   - never in a burst;
+   - never from a key read before the frame that showed the target it would act on.
+
+   This is decision 38's rule, a key acts only once what it answers is in sight, applied to home's keys, which start runs.
+4. **In the search, letters type into the query.** The search's key line names only the keys that work there, so it no longer offers `q`, `s`, `w`, `p` or `a`; the `search-*` frames are held as disagreements for that line. `Esc` leaves the search, and `Ctrl-C` leaves home.
+5. **A name wider than its column is cut with `…`,** a unit's path from its start, so every column and the unit under the cursor keep their room.
+6. **The words the build chose and the doc left open stand.** Among them:
+   - `no runs going or waiting` in plain output;
+   - the tier's line, `production · apply and destroy need you`, or each verb's own level where they differ, wrapping under itself rather than cut;
+   - `applied 3d ago by n4p8 ✓` or `never`;
+   - `found by k7f2 at 14:02`;
+   - `in k7f2`, `needs` and `needed by`;
+   - `s` on a folder showing the first run holding a unit under it;
+   - `p` and `a` on a folder or account planning or applying that folder.
+
+**Why.** The person should see home at once and never wait on a blank screen. A key that starts a run must act on what the person can see, as an approval does.
