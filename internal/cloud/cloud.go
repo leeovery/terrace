@@ -271,6 +271,19 @@ func (ic *IdentityCenter) Complete() bool {
 	return ic.StartURL != "" && ic.Region != "" && ic.AccountID != "" && ic.RoleName != ""
 }
 
+// OwnSignIn is the Identity Center sign-in p signs in with itself, whole,
+// with no role assumed on top, and whether it has one: the only kind of
+// profile a delete sign-in can be, since its device sign-in's keys are the
+// permission set's own (5.5.1). A profile that assumes a role, or signs
+// in through another's, has none.
+func (p Profile) OwnSignIn() (*IdentityCenter, bool) {
+	ic := p.IdentityCenter
+	if ic == nil || ic.Profile != p.Name || p.RoleARN != "" || !ic.Complete() {
+		return nil, false
+	}
+	return ic, true
+}
+
 // LoginCommand is the command that signs the profile in, empty where its
 // credentials come from no sign-in terrace knows, or from a setup too
 // incomplete for signing in to help.

@@ -139,6 +139,32 @@ func TestLoginCommandIsNoneForAnIncompleteSetup(t *testing.T) {
 	}
 }
 
+// 5.5.1, 6.4.6: a delete sign-in's profile is an Identity Center sign-in
+// of its own, whole, with no role on top; a role chained from another
+// profile's sign-in is no sign-in of its own.
+func TestOwnSignInIsAProfilesWholeSignInWithNoRoleOnTop(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile cloud.Profile
+		want    bool
+	}{
+		{"its own sign-in", cloud.Profile{Name: "acme-prod-delete", IdentityCenter: identityCenter("acme-prod-delete")}, true},
+		{"no sign-in", cloud.Profile{Name: "acme-prod-delete"}, false},
+		{"a role on top of its own sign-in", cloud.Profile{Name: "acme-prod-delete", RoleARN: "arn:aws:iam::111122223333:role/Delete", IdentityCenter: identityCenter("acme-prod-delete")}, false},
+		{"a role chained from another's sign-in", cloud.Profile{Name: "acme-prod-delete", RoleARN: "arn:aws:iam::111122223333:role/Delete", IdentityCenter: identityCenter("acme-prod")}, false},
+		{"an incomplete sign-in", cloud.Profile{Name: "acme-prod-delete", IdentityCenter: &cloud.IdentityCenter{Profile: "acme-prod-delete", AccountID: "111122223333"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ic, got := tt.profile.OwnSignIn()
+
+			if got != tt.want || (ic != nil) != tt.want {
+				t.Errorf("OwnSignIn() = %v, %t, want one: %t", ic, got, tt.want)
+			}
+		})
+	}
+}
+
 // identityCenter is a complete Identity Center setup for profile.
 func identityCenter(profile config.ProfileName) *cloud.IdentityCenter {
 	return &cloud.IdentityCenter{

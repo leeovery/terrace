@@ -466,14 +466,14 @@ func failedLogin(ctx context.Context, err error) (login, error) {
 }
 
 // deleteSignin is the delete sign-in profile names: set up where the AWS
-// config gives it an Identity Center setup that names all a sign-in needs
-// (6.4.6).
+// config makes it an Identity Center sign-in of its own (6.4.6).
 func (a asking) deleteSignin(ctx context.Context, profile config.ProfileName) (DeleteSignin, error) {
 	p, ok, err := a.lister.Cloud.Profile(ctx, profile)
 	if err != nil {
 		return DeleteSignin{}, err
 	}
-	return DeleteSignin{Profile: profile, SetUp: ok && p.IdentityCenter != nil && p.IdentityCenter.Complete()}, nil
+	_, own := p.OwnSignIn()
+	return DeleteSignin{Profile: profile, SetUp: ok && own}, nil
 }
 
 // write is the write-access check of e in the account with id, asked where

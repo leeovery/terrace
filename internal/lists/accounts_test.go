@@ -78,6 +78,24 @@ func TestADeleteSigninNotSetUpNamesItsAccountsSession(t *testing.T) {
 	}
 }
 
+// 6.4.6: a delete sign-in is set up only where its profile is an Identity
+// Center sign-in of its own. A role chained from another profile's
+// sign-in isn't, though its keys come from Identity Center, since the
+// device sign-in can't unlock it.
+func TestADeleteSigninChainedFromAnotherProfileIsntSetUp(t *testing.T) {
+	c := everyday()
+	c.SetProfile(cloud.Profile{Name: "acme-prod-delete", RoleARN: "arn:aws:iam::111122223333:role/Delete", IdentityCenter: &cloud.IdentityCenter{
+		Profile: "acme-prod", Session: "acme", StartURL: "https://my-sso-portal.awsapps.com/start", Region: "eu-west-1",
+		AccountID: prod.ID, RoleName: "ReadOnlyAccess",
+	}})
+
+	got := accounts(t, guarded(t), c)
+
+	if d := got[0].DeleteSignins; len(d) != 1 || d[0].SetUp {
+		t.Errorf("acme-prod's delete sign-ins = %+v, want one not set up", d)
+	}
+}
+
 // 2.5.6, 3.4.13, 5.7: with the guard set, each account is listed once, in
 // the order its units come, with every everyday profile its tiers plan and
 // apply with, the environment's own credentials where a tier names none,
