@@ -218,11 +218,12 @@ func (r Run) Stands(w When) (string, ink.Pen) {
 	return string(r.State), ink.Plain
 }
 
-// done is how a run done reads: a plan, when it was planned; a run of
-// several rounds, how many; any other, how many units it affected.
+// done is how a run done reads: a plan whose offer wasn't taken, when it
+// was planned; a run of several rounds, how many; any other, how many
+// units it affected.
 func (r Run) done(w When) string {
 	switch {
-	case r.Verb == config.VerbPlan:
+	case !r.Applies():
 		return ended("planned", w.clock(r.EndedAt))
 	case r.Rounds > 1:
 		return parted(ended("done", w.clock(r.EndedAt)), strconv.Itoa(r.Rounds)+" rounds")
@@ -278,9 +279,9 @@ func (r Run) Progressed() string {
 }
 
 // affected is how many units a run of several applied changes to, empty
-// for a plan, a run of one unit, and a run that changed none.
+// for a plan whose offer wasn't taken, a run of one unit, and a run that changed none.
 func (r Run) affected() string {
-	if r.Finished == nil || r.Verb == config.VerbPlan || r.Count <= 1 {
+	if r.Finished == nil || !r.Applies() || r.Count <= 1 {
 		return ""
 	}
 	n := 0
@@ -327,8 +328,7 @@ func (r Run) name(res seam.Result) string {
 // applied, and else what its latest plan would change, as a plan whose
 // offer wasn't taken never applies.
 func (r Run) changes() seam.Totals {
-	applies := r.Verb != config.VerbPlan || r.OfferTaken
-	if applies && slices.Contains([]seam.State{seam.StateDone, seam.StateFailed, seam.StateCancelled}, r.State) {
+	if r.Applies() && slices.Contains([]seam.State{seam.StateDone, seam.StateFailed, seam.StateCancelled}, r.State) {
 		if r.Finished != nil {
 			return r.Finished.Totals
 		}

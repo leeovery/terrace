@@ -7,6 +7,7 @@ package screen
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -90,8 +91,9 @@ type Surface struct {
 	Foreground func() bool
 	Resume     func() error
 
-	// away is whether the process was continued in the background, the
-	// screen left to the shell until it's brought back.
+	// away is whether the screen is the shell's: given back for Ctrl-Z, and
+	// left to the shell where the process is continued in the background,
+	// until it's brought back.
 	away bool
 	// written is the frame last written, so one the same isn't written
 	// again; empty where the screen was taken afresh.
@@ -99,12 +101,17 @@ type Surface struct {
 }
 
 // Run draws v until it's done or ctx ends. A terminal that hung up, as a
-// signal ending ctx says, is no failure: it's left as it can be.
+// signal ending ctx says or as it did while the process was stopped, is no
+// failure: it's left as it can be. A screen already given back to the
+// shell isn't given back again.
 func (s *Surface) Run(ctx context.Context, v View) (err error) {
 	if _, err := io.WriteString(s.Out, Enter); err != nil {
 		return err
 	}
 	defer func() {
+		if s.away {
+			return
+		}
 		_, lerr := io.WriteString(s.Out, Leave)
 		switch {
 		case ctx.Err() != nil:
@@ -144,7 +151,11 @@ func (s *Surface) next(ctx context.Context, v View, tick <-chan time.Time) (bool
 		}
 		return false, v.Tick(ctx, s.Now())
 	case <-s.Keyboard.Stops:
-		return false, s.suspend(ctx, v)
+		err := s.suspend(ctx, v)
+		if errors.Is(err, terminal.ErrHungUp) {
+			return true, nil
+		}
+		return false, err
 	}
 	return false, nil
 }
@@ -159,14 +170,14 @@ func (s *Surface) suspend(ctx context.Context, v View) error {
 	if _, err := io.WriteString(s.Out, Leave); err != nil {
 		return err
 	}
+	s.away, s.written = true, ""
 	if err := s.Keyboard.Suspend(); err != nil {
 		return err
 	}
-	s.written = ""
 	if s.Foreground != nil && !s.Foreground() {
-		s.away = true
 		return nil
 	}
+	s.away = false
 	if _, err := io.WriteString(s.Out, Enter); err != nil {
 		return err
 	}
@@ -211,9 +222,10 @@ func (s *Surface) draw(v View) error {
 
 // Write is rows as the surface writes them to a terminal of size, in one
 // write: from its top left, each row drawn and the rest of it erased, cut
-// to the terminal's width, as many as it has rows, and the screen erased
-// below them. A row that fills its line has nothing after it to erase: a
-// terminal waiting to wrap there would erase its last cell.
+// to the terminal's width, as many as it has rows, and where they're fewer,
+// the screen erased below them, from the row after. A row that fills its
+// line has nothing after it to erase: a terminal waiting to wrap there
+// would erase its last cell.
 func Write(rows []ink.Row, size Size, pal ink.Palette) string {
 	var b strings.Builder
 	b.WriteString(syncStart + home)
@@ -234,6 +246,12 @@ func Write(rows []ink.Row, size Size, pal ink.Palette) string {
 			b.WriteString(eraseRest)
 		}
 	}
-	b.WriteString(eraseBelow + syncEnd)
+	switch {
+	case n == 0:
+		b.WriteString(eraseBelow)
+	case size.Rows <= 0 || n < size.Rows:
+		b.WriteString("\r\n" + eraseBelow)
+	}
+	b.WriteString(syncEnd)
 	return b.String()
 }

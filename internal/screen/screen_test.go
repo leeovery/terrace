@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/screen"
 	"github.com/leeovery/terrace/internal/terminal"
@@ -94,6 +96,7 @@ type surface struct {
 	resizes    chan os.Signal
 	size       atomic.Pointer[screen.Size]
 	background atomic.Bool
+	hangsUp    atomic.Bool
 	suspends   atomic.Int32
 	resumes    atomic.Int32
 }
@@ -108,9 +111,15 @@ func newSurface() *surface {
 		Size: func() screen.Size { return *ts.size.Load() },
 		Now:  time.Now,
 		Keyboard: flow.Keyboard{
-			Keys:    ts.keys,
-			Stops:   ts.stops,
-			Suspend: func() error { ts.suspends.Add(1); return nil },
+			Keys:  ts.keys,
+			Stops: ts.stops,
+			Suspend: func() error {
+				ts.suspends.Add(1)
+				if ts.hangsUp.Load() {
+					return terminal.ErrHungUp
+				}
+				return nil
+			},
 		},
 		Resizes:    ts.resizes,
 		Foreground: func() bool { return !ts.background.Load() },
@@ -143,8 +152,8 @@ func frame(text string, size screen.Size) string {
 
 // The surface's writes, by their exact bytes: the alternate screen
 // entered and the cursor hidden, each frame from the top left, each row
-// drawn and the rest of it erased, the screen erased below, held together
-// as one; and on leaving, the alternate screen left and the cursor shown.
+// drawn and the rest of it erased, the screen erased from the row after
+// the last, held together as one; and on leaving, the alternate screen left and the cursor shown.
 func TestTheSurfaceWritesByTheirBytes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ts := newSurface()
@@ -154,7 +163,7 @@ func TestTheSurfaceWritesByTheirBytes(t *testing.T) {
 		if err := ended(); err != nil {
 			t.Fatal(err)
 		}
-		drawn := "\x1b[?2026h\x1b[H60x20\x1b[K\x1b[J\x1b[?2026l"
+		drawn := "\x1b[?2026h\x1b[H60x20\x1b[K\r\n\x1b[J\x1b[?2026l"
 		if got := frame("60x20", screen.Size{Cols: 60, Rows: 20}); got != drawn {
 			t.Errorf("a frame writes %q, want %q", got, drawn)
 		}
@@ -336,4 +345,80 @@ func TestAFrameTheSameIsNotWrittenAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// A row that fills the screen's width keeps its last cell, in the middle
+// and at the foot, as a terminal draws it, its cursor waiting to wrap
+// there; a frame of fewer rows than the last erases those under it.
+func TestAFullWidthRowKeepsItsLastCell(t *testing.T) {
+	rowsOf := func(texts ...string) []ink.Row {
+		rows := make([]ink.Row, len(texts))
+		for i, s := range texts {
+			rows[i].Put(0, s, ink.Plain)
+		}
+		return rows
+	}
+	tests := []struct {
+		name   string
+		frames [][]ink.Row
+		want   []string
+	}{
+		{"full rows in the middle and at the foot", [][]ink.Row{rowsOf("0123456789", "ab", "ABCDEFGHIJ")},
+			[]string{"0123456789", "ab", "ABCDEFGHIJ"}},
+		{"a full last row above rows erased", [][]ink.Row{rowsOf("xxxxxxxxxx", "xxxxxxxxxx", "xxxxxxxxxx"), rowsOf("ab", "ABCDEFGHIJ")},
+			[]string{"ab", "ABCDEFGHIJ", ""}},
+	}
+	size := screen.Size{Cols: 10, Rows: 3}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			term := frametest.NewFullScreen(size.Cols, size.Rows)
+			written := screen.Enter
+			for _, f := range tt.frames {
+				written += screen.Write(f, size, ink.Palette{})
+			}
+			if _, err := term.Write([]byte(written)); err != nil {
+				t.Fatal(err)
+			}
+			if got := term.Screen(); !slices.Equal(got, tt.want) {
+				t.Errorf("the screen reads %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// A terminal that hangs up while the process is stopped ends the view as
+// done, no failure, and the screen, given back for Ctrl-Z, isn't given
+// back again; nor is it once the process, continued in the background,
+// ends there.
+func TestAScreenGivenBackIsntGivenBackAgain(t *testing.T) {
+	tests := []struct {
+		name       string
+		hangsUp    bool
+		background bool
+	}{
+		{"a hang-up while stopped", true, false},
+		{"an end in the background", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ts := newSurface()
+				ts.hangsUp.Store(tt.hangsUp)
+				ts.background.Store(tt.background)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ended := ts.run(ctx, &view{})
+				synctest.Wait()
+				ts.stops <- syscall.SIGTSTP
+				synctest.Wait()
+				cancel()
+				if err := ended(); err != nil {
+					t.Errorf("Run() = %v, want nil", err)
+				}
+				if got := ts.out.String(); strings.Count(got, screen.Leave) != 1 || !strings.HasSuffix(got, screen.Leave) {
+					t.Errorf("wrote %q, want the screen given back once, for Ctrl-Z", got)
+				}
+			})
+		})
+	}
 }
