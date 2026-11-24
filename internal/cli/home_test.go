@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -131,6 +132,19 @@ func TestBareTerraceInATerminalOpensHome(t *testing.T) {
 	}
 	if !slices.Contains(w.lists.asked, start.SurveyInput{Cwd: root, Whole: true}) {
 		t.Errorf("home asked the lists %+v, want the whole repo's units", w.lists.asked)
+	}
+}
+
+// A discovery that fails ends home, the terminal given back, with the
+// discovery's error the command's.
+func TestADiscoveryThatFailsEndsHomeWithItsError(t *testing.T) {
+	w := newWorld(t)
+	w.lists.err = &lists.RefusedError{Err: errors.New("terrace.hcl: no tiers")}
+
+	code, out := inHome(t, w)
+
+	if code == 0 || !strings.HasPrefix(out, alternate) || !strings.HasSuffix(out, normal) {
+		t.Errorf("terrace = %d, wrote %q; want a failure, the terminal given back", code, out)
 	}
 }
 
