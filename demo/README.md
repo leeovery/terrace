@@ -27,8 +27,8 @@ demo/claude.sh               # a Claude Code session in a world of its own (M3)
   is, first runs itself again (`exec env -i`) in the same bash, holding none of its caller's
   shell: no options (`SHELLOPTS`, `BASHOPTS`), `GLOBIGNORE`, `CDPATH`, `BASH_ENV`, `ENV` or
   functions, any of which could change what a guard sees. Of the caller's environment it takes
-  only `HOME`, `PATH`, `TMPDIR`, `DEMO_WORLD`, `DEMO_SKIP_BUILD`, `claude.sh`'s `DEMO_CLAUDE`,
-  `DEMO_CLAUDE_WORLD` and `DEMO_CLAUDE_TOKEN_FILE`, the terminal (`TERM`,
+  only `HOME`, `PATH`, `TMPDIR`, `DEMO_WORLD`, `DEMO_SKIP_BUILD`, `claude.sh`'s `DEMO_CLAUDE`
+  and `DEMO_CLAUDE_WORLD`, the terminal (`TERM`,
   `TERMINFO`, `TERMINFO_DIRS`), and what the build needs to find its tools and fetch modules:
   `MISE_*`, the `XDG_*_HOME` folders mise keeps its tools and trust in, Go's `GOPATH`,
   `GOMODCACHE`, `GOCACHE`, `GOPROXY`, `GOTOOLCHAIN` and `GOENV`, and the HTTP proxy variables;
@@ -263,12 +263,12 @@ to use instead. It reads plan JSON with jq.
 - **copy:** a copy of a world runs as itself, under an exported `sed` too, and its apply leaves
   the original's state alone.
 - **claude:** `claude.sh`, in a home of its own whose native Claude Code is a stand-in, opens it
-  in a world of its own with a stand-in terrace: its token, from `DEMO_CLAUDE_TOKEN_FILE`, on the
-  descriptor `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` names and in no environment variable or
-  argument; `HOME`, `USER`, `SHELL` and the folder the world's; and a login bash's, zsh's and
-  sh's `PATH` naming the world's terrace, Terragrunt, OpenTofu and git first. In a folder
-  `world.sh` refuses, or where its build of terrace fails, it stops before Claude Code starts, the
-  folder unchanged. The home holding the check's token is emptied however the check ends.
+  in a world of its own with a stand-in terrace: with no argument, no descriptor past stderr and
+  no `CLAUDE_CODE_OAUTH_TOKEN` variable, and with no call to `security`, the keychain's tool,
+  whether run or named in the script; `HOME`, `USER`, `SHELL` and the folder the world's; and a
+  login bash's, zsh's and sh's `PATH` naming the world's terrace, Terragrunt, OpenTofu and git
+  first. In a folder `world.sh` refuses, or where its build of terrace fails, it stops before
+  Claude Code starts, the folder unchanged.
 - **determinism:** worlds built at two paths make the commit and stage the tree whose hashes
   `check.sh` holds, so every build makes the same world. A change to `demo/estate/` or
   `demo/change/` changes them.
@@ -306,23 +306,22 @@ demo/claude.sh new           # build it afresh first: every check below assumes 
   It's linked alone into the world's `~/.claude-bin`. `claude.sh` marks the world's Claude Code
   onboarded and `~/infra` trusted, and turns off its non-essential traffic, the auto-updater among
   it.
-- **The login.** The world's home sees no login keychain, so Claude Code there can't read yours,
-  and a login made inside the world would go with the next build. Instead the session takes the
-  long-lived token `claude setup-token` makes, kept in your login keychain as
-  `terrace-demo-claude-token`. It reaches Claude Code on a descriptor
-  (`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`), in no environment and no argument, and `claude.sh`
-  refuses to run traced. A locked keychain stops it, saying so.
+- **The login** lives in the world alone. The world's home sees no login keychain, so Claude Code
+  there can neither read yours nor write to it, and keeps the login it makes in the world's home,
+  `~/.claude/.credentials.json`, readable by you alone. `claude.sh` stores nothing outside the
+  world and never touches the keychain. Plain `demo/claude.sh` reuses the world, so the login
+  lasts across sessions; `demo/claude.sh new` or removing the world takes it away. Revoke it in
+  claude.ai's settings, as any login.
 
-**Once:** `demo/claude.sh token`, in a terminal at least 120 columns wide: `setup-token` wraps
-the token at the terminal's width, so a narrower one is refused. It runs `claude setup-token`
-inside the world, which opens the browser to sign in. Copy the token it prints and press Enter:
-`claude.sh` takes it from the clipboard, checks it looks whole, keeps it in the keychain, and
-clears the clipboard. A clipboard-history app may still hold it.
+**Once a world:** at the first session of a new world, type `/login` in Claude Code. It signs in
+through the browser, opened by macOS's `open`, on the world's `PATH`; where the browser doesn't
+open, Claude Code shows the link to open by hand.
 
 ### The runbook
 
-Open the session with `demo/claude.sh new`. Claude Code asks before each command the agent runs,
-as it does anywhere: allow terrace's. Keep a second terminal for step 5.
+Open the session with `demo/claude.sh new`, as the steps assume a new world, and `/login`. Claude
+Code asks before each command the agent runs, as it does anywhere: allow terrace's. Keep a second
+terminal for step 5.
 
 1. **An allow tier.** Paste:
 
@@ -374,10 +373,7 @@ as it does anywhere: allow terrace's. Keep a second terminal for step 5.
 ### Ending
 
 Leave Claude Code with `/exit`. The world keeps the session's runs and transcript until the next
-`demo/claude.sh new`; `rm -rf /private/tmp/terrace-claude` removes it. `security
-delete-generic-password -s terrace-demo-claude-token` takes the token out of the keychain, but
-the token itself stays good for a year: revoke it in claude.ai's settings, where `claude
-setup-token` says.
+`demo/claude.sh new`; `rm -rf /private/tmp/terrace-claude` removes it, the login with it.
 
 ## The look
 
