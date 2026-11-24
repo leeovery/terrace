@@ -1,0 +1,53 @@
+ terrace ─ ~/infra                                                                                                                                     3 accounts · 63 units
+
+ ? k7f2  apply acme-prod/production       waits for your click and sign-in · ✖1 ▲3                                                                            expires in 52m
+ ⠋ m3q9  plan acme-staging/staging/api    agent · 4 of 6 planned                                                                                                      1m 12s
+
+   target                                         tier          applied                                      │ api/database  acme-prod/production/api/eu-west-1
+   acme-prod/production                           production    40 units · 4 match · ▲1 · ? k7f2             │
+   ├─ api · eu-west-1                                           8 units · ▲1                                 │ tier       production · apply and destroy need you
+▌  │  ├─ database                                 production    3d ago   n4p8     ▲ drift  ? k7f2 +1 ~2 ±1   │ applied    3d ago by n4p8 ✓
+   │  └─ 7 more                                                                                              │ drift      ▲ aws_security_group.db · found by k7f2 at 14:02
+   ├─ data · eu-west-1                                          8 units                                      │ in k7f2    +1 ~2 ±1  waits for you
+   │  ├─ bucket                                   production    2h ago   u3k9              ? k7f2 ~1 ←1      │            ± aws_db_instance.main engine_version, …
+   │  ├─ database                                 production    9d ago   j4s7                                │            ~ aws_security_group.db ingress
+   │  ├─ backups                                  production    5w ago   m1r5                                │            ~ aws_iam_role_policy.snapshot_export policy
+   │  └─ 5 more                                                                                              │            + aws_db_parameter_group.pg16
+   └─ 4 more folders                                                                                         │ needs      platform/kms, platform/vpc
+   acme-staging/staging                           staging       18 units · 3 match · ⠋ m3q9                  │ needed by  api/service, ops/alarms
+   ├─ api · eu-west-1                                           6 units · ⠋ m3q9                             │
+   │  ├─ database                                 staging       ⠋ planning in m3q9                           │
+   │  └─ 5 more                                                                                              │
+   ├─ data · eu-west-1                                          4 units                                      │
+   │  ├─ bucket                                   staging       2d ago                                       │
+   │  ├─ database                                 staging       2d ago                                       │
+   │  └─ 2 more                                                                                              │
+   └─ 2 more folders                                                                                         │
+   acme-shared/shared                             shared        5 units · no match                           │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+                                                                                                             │
+
+ / datab                                                                                                                                    7 of 63 units match · esc clears
+
+ ✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:
+   aws sso login --profile acme-shared
+
+ ↑↓ move   ←→ out, in   ⏎ open   / find   s show   w watch   p plan   a apply   q quit

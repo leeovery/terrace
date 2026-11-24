@@ -65,19 +65,7 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  -v, --version   version for terrace\n" +
 		"\n" +
 		"Use \"terrace [command] --help\" for more information about a command.\n"
-	tests := []struct {
-		name string
-		args []string
-	}{
-		{"asked for with --help", []string{"--help"}},
-		{"given no command", nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := execute(t.Context(), t, tt.args...)
-			if code != 0 || stdout != usage || stderr != "" {
-				t.Errorf("terrace %q = %d, stdout %q, stderr %q; want 0 and the usage", tt.args, code, stdout, stderr)
-			}
-		})
+	if code, stdout, stderr := execute(t.Context(), t, "--help"); code != 0 || stdout != usage || stderr != "" {
+		t.Errorf("terrace --help = %d, stdout %q, stderr %q; want 0 and the usage", code, stdout, stderr)
 	}
 }

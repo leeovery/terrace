@@ -139,6 +139,7 @@ type Process interface {
 
 // NewRootCommand builds the command tree.
 func NewRootCommand(deps Deps) *cobra.Command {
+	c := commands{deps: deps}
 	root := &cobra.Command{
 		Use:               "terrace",
 		Short:             "Shared live runs over Terragrunt, with tiered policy and a human approval gate",
@@ -149,12 +150,11 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
+			return c.home(cmd)
 		},
 	}
 	root.Flags().BoolP("version", "v", false, "version for terrace")
 	root.SetHelpCommand(helpCommand())
-	c := commands{deps: deps}
 	root.AddCommand(
 		c.startCommand(config.VerbPlan, "Plan a target's units"),
 		c.startCommand(config.VerbApply, "Plan a target's units, then apply them once approved"),

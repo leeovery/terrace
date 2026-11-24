@@ -40,6 +40,11 @@ type Screen interface {
 type display struct {
 	out    flow.Output
 	screen func() flow.Screen
+	// w is the terminal itself, and pal its colours, for the full-screen
+	// view, which takes it whole; nil w where it's no terminal, or a dumb
+	// one.
+	w   io.Writer
+	pal ink.Palette
 	// keys are the keys typed at the terminal, nil where they aren't read:
 	// where stdin is no terminal in the foreground, Ctrl-C stays an
 	// interrupt.
@@ -75,11 +80,17 @@ func (c commands) display(w io.Writer) display {
 			background = d.keys.Background
 		}
 		pal.Shade = shade(getenv, background)
+		if background != nil {
+			if bg, ok := background(); ok {
+				pal = pal.WithBand(bg)
+			}
+		}
 	}
 	if dumb {
 		d.out = flow.NewLines(w, pal)
 	} else {
 		d.out = flow.NewRegion(w, pal, func() int { return d.screen().Width })
+		d.w, d.pal = w, pal
 	}
 	return d
 }

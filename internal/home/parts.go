@@ -1,0 +1,213 @@
+package home
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/listview"
+	"github.com/leeovery/terrace/internal/screen"
+	"github.com/leeovery/terrace/internal/seam"
+)
+
+// keys are home's keys, and the order they drop in short of room (design/
+// terminal-ui.md, "Home's keys").
+var (
+	keys = []screen.Key{
+		{Key: "↑↓", Does: "move"}, {Key: "←→", Does: "out, in"}, {Key: "⏎", Does: "open"}, {Key: "/", Does: "find"},
+		{Key: "s", Does: "show"}, {Key: "w", Does: "watch"}, {Key: "p", Does: "plan"}, {Key: "a", Does: "apply"},
+		{Key: "q", Does: "quit"},
+	}
+	keysDrop = []string{"p", "a", "w", "s", "←→"}
+)
+
+// sep parts the items of a line.
+var sep = ink.S(" · ", ink.Faint)
+
+func faint(text string) ink.Span { return ink.S(text, ink.Faint) }
+
+// joined is groups parted by sep.
+func joined(groups ...[]ink.Span) []ink.Span {
+	var out []ink.Span
+	for _, g := range groups {
+		if len(g) == 0 {
+			continue
+		}
+		if len(out) > 0 {
+			out = append(out, sep)
+		}
+		out = append(out, g...)
+	}
+	return out
+}
+
+// The narrowest a full-screen view draws its runs going on one row each,
+// with their state beside them.
+const oneRowRuns = 90
+
+// header draws home's header on row 0: terrace, the repo, and on the right
+// the first of its forms that fits: how many accounts and units, or while
+// discovery finds them, how many so far.
+func (h *Home) header(c *canvas) {
+	lead := []ink.Span{ink.S(" ", ink.Plain), ink.S("terrace", ink.AccentBold), ink.S(" ", ink.Plain), faint("─"),
+		ink.S(" ", ink.Plain), ink.S(ink.Verbatim(h.world.Repo), ink.Plain)}
+	c.run(0, 0, lead...)
+	for _, r := range h.headerRights() {
+		if ink.SpansWidth(lead)+2+ink.SpansWidth(r) <= c.end() {
+			c.right(c.end(), 0, r...)
+			return
+		}
+	}
+}
+
+// headerRights are the forms of the header's right side, widest first.
+func (h *Home) headerRights() [][]ink.Span {
+	units := flow.Plural(len(h.world.Units), "unit", "units")
+	if !h.world.Finding {
+		return [][]ink.Span{{faint(h.accountsWord() + " · " + units)}, {faint(units)}}
+	}
+	spin := ink.S("⠋ ", ink.AccentPen)
+	if len(h.world.Units) == 0 {
+		return [][]ink.Span{{spin, faint("finding units")}}
+	}
+	found := strconv.Itoa(len(h.world.Units)) + " so far"
+	return [][]ink.Span{{spin, faint("finding units · " + found)}, {spin, faint(found)}}
+}
+
+// accountsWord is how many accounts the columns hold: without the account
+// guard, folders, which stand in for them.
+func (h *Home) accountsWord() string {
+	if h.world.Accounts == nil {
+		return flow.Plural(len(h.est.accounts), "folder", "folders")
+	}
+	return flow.Plural(len(h.est.accounts), "account", "accounts")
+}
+
+// The columns the runs going put their code and their verb at, and the
+// least their state starts at on a row of their own.
+const (
+	goingCode  = 3
+	goingVerb  = 9
+	goingState = 42
+)
+
+// head draws the header and the runs going or waiting, and is the row the
+// view goes on from.
+func (h *Home) head(c *canvas, now time.Time) int {
+	h.header(c)
+	if len(h.world.Going) > 0 {
+		h.going(c, 2, now)
+	}
+	return h.headRows(c.w)
+}
+
+// headRows is the row a view goes on from below its head, a terminal width
+// wide: after the header's row and a blank one, and the runs going or
+// waiting and a blank one after them, where there are any.
+func (h *Home) headRows(width int) int {
+	if len(h.world.Going) == 0 {
+		return 2
+	}
+	return 2 + len(h.world.Going)*goingRows(width) + 1
+}
+
+// goingRows is how many rows a run going takes on a terminal width wide:
+// one, or two below oneRowRuns columns.
+func goingRows(width int) int {
+	if width < oneRowRuns {
+		return 2
+	}
+	return 1
+}
+
+// going draws the runs going or waiting from row y, each in goingRows
+// rows.
+func (h *Home) going(c *canvas, y int, now time.Time) {
+	two := goingRows(c.w) == 2
+	stateX := goingState
+	for _, r := range h.world.Going {
+		stateX = max(stateX, goingVerb+ink.Width(what(r))+2)
+	}
+	for _, r := range h.world.Going {
+		mark, _ := flow.RunMark(r.State)
+		c.run(1, y, mark)
+		c.put(goingCode, y, string(r.Code), ink.Bold)
+		at := faint(h.goingAt(r, now))
+		c.right(c.end(), y, at)
+		state := h.goingState(r)
+		if two {
+			c.put(goingVerb, y, cutWhat(r, c.end()-ink.Width(at.Text)-2-goingVerb), ink.Plain)
+			y++
+			c.run(goingVerb, y, ink.CutSpans(state, c.end()-goingVerb)...)
+		} else {
+			c.put(goingVerb, y, cutWhat(r, stateX-2-goingVerb), ink.Plain)
+			c.run(stateX, y, ink.CutSpans(state, c.end()-ink.Width(at.Text)-2-stateX)...)
+		}
+		y++
+	}
+}
+
+// cutWhat is r's verb and target in room cells, its target cut from its
+// start.
+func cutWhat(r listview.Run, room int) string {
+	verb := string(r.Verb) + " "
+	return verb + ink.CutPath(ink.Verbatim(r.Target), room-ink.Width(verb))
+}
+
+// what is r's verb and target.
+func what(r listview.Run) string { return string(r.Verb) + " " + ink.Verbatim(r.Target) }
+
+// goingAt is when r stands at now, on its row's right: how long until its
+// plan expires, where it waits; else how long it has run.
+func (h *Home) goingAt(r listview.Run, now time.Time) string {
+	if r.State.Asking() && !r.ExpiresAt.IsZero() {
+		return "expires in " + flow.Countdown(r.ExpiresAt.Sub(now))
+	}
+	return flow.Elapsed(now.Sub(r.StartedAt))
+}
+
+// goingState is how r stands: what it waits for, yellow, and its flags
+// counted by level; or who started it and how far it's come, faint.
+func (h *Home) goingState(r listview.Run) []ink.Span {
+	if r.State.Asking() {
+		words, pen := r.Stands(listview.When{})
+		return joined([]ink.Span{ink.S(words, pen)}, flagCounts(r.Summary))
+	}
+	words := string(r.By)
+	if p := r.Progressed(); p != "" {
+		words += " · " + p
+	} else if r.State == seam.StateCancelling {
+		words += " · " + string(r.State)
+	}
+	return []ink.Span{faint(words)}
+}
+
+// flagCounts are a plan's red and amber flags, each level counted after
+// its mark: ✖1 ▲3.
+func flagCounts(s *seam.Summary) []ink.Span {
+	if s == nil {
+		return nil
+	}
+	var red, amber int
+	for _, f := range s.Flags {
+		switch f.Level {
+		case seam.FlagLevelRed:
+			red++
+		case seam.FlagLevelAmber:
+			amber++
+		case seam.FlagLevelNote, seam.FlagLevelError:
+		}
+	}
+	var out []ink.Span
+	if red > 0 {
+		out = append(out, ink.S("✖"+strconv.Itoa(red), ink.RedPen))
+	}
+	if amber > 0 {
+		if len(out) > 0 {
+			out = append(out, ink.S(" ", ink.Plain))
+		}
+		out = append(out, ink.S("▲"+strconv.Itoa(amber), ink.YellowPen))
+	}
+	return out
+}

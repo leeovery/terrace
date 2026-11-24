@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,8 +25,9 @@ import (
 )
 
 // fakeLists gives the lists the test sets, or refuses with err, keeping
-// what it was asked.
+// what it was asked, from whichever goroutine asks.
 type fakeLists struct {
+	mu       sync.Mutex
 	outputs  []terragrunt.UnitOutputs
 	units    []lists.Unit
 	accounts []lists.Account
@@ -38,7 +40,7 @@ type fakeLists struct {
 // Outputs fails with ctx's error where ctx has ended, as a read stopped
 // by it does.
 func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error) {
-	f.asked = append(f.asked, in)
+	f.ask(in)
 	if err := ctx.Err(); err != nil {
 		return lists.Listing[terragrunt.UnitOutputs]{}, err
 	}
@@ -46,8 +48,15 @@ func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) (lists.Li
 }
 
 func (f *fakeLists) Units(_ context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
-	f.asked = append(f.asked, in)
+	f.ask(in)
 	return lists.Listing[lists.Unit]{Target: f.targetOf(in), RootName: f.root(), Units: f.units}, f.err
+}
+
+// ask keeps in as asked.
+func (f *fakeLists) ask(in start.SurveyInput) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, in)
 }
 
 // root is the repo's name, as its identity gives it: infra, where the test
@@ -73,7 +82,7 @@ func (f *fakeLists) targetOf(in start.SurveyInput) unit.Path {
 }
 
 func (f *fakeLists) Accounts(_ context.Context, cwd string) ([]lists.Account, error) {
-	f.asked = append(f.asked, start.SurveyInput{Cwd: cwd})
+	f.ask(start.SurveyInput{Cwd: cwd})
 	return f.accounts, f.err
 }
 
