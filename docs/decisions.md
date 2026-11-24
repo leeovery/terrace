@@ -1690,3 +1690,80 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 - **Short of room, the finding header is `⠋` alone.**
 - **The search's key line reads** `↑↓ move   ⏎ open   esc back   ctrl-c quit`.
 - **A panic behind home ends it** with `home's discovery or logins panicked: <value>`, a state error, the terminal given back.
+
+---
+
+## 77. The docs: three pages, and the guide on a page of its own
+
+**Date:** 2026-11-24 · **Status:** Claude's calls (decision 71), but for the tagline, which is Lee's to pick.
+
+**Source.** Spec 12.1.8, the docs' pages; Lee's process for READMEs and docs (`readme-and-docs`), whose measured limits every page meets; decision 63, the known limits.
+
+**Decision.**
+1. **The docs are the README, `docs/config.md`, `docs/credentials.md` and `docs/agents.md`,** as 12.1.8 has them, each written to the process's rules.
+2. **The guide's text is `docs/guide.md`, a page of its own that `docs/agents.md` links to,** rather than the foot of `docs/agents.md`. The guide is written for the agent: its sentences and tables run longer than a page people read on a phone may. A test holds `docs/guide.md` byte for byte the same as the guide the binary prints, and `go generate ./internal/guide` copies it. It amends 12.1.8.
+3. **The README leads with the `tour` clip,** recorded as `design/terminal-ui.md`'s "Pictures" names it, and shows `home`, `signin`, `show`, `failure`, `runs` and `accounts` in a grid. `accounts` is recorded with acme-prod's everyday credentials able to delete and acme-shared signed out, so it shows the warning and a login command.
+4. **The tagline in place is a candidate:** "Shared, gated infrastructure runs for you and your AI agent." Lee picks it or another. The others put to him: "Let your AI agent run your infrastructure, with you at the gate." and "An approval gate your AI agent can't click through by mistake." None names Terraform or Terragrunt, which CLAUDE.md keeps out of terrace's branding; the lead line under it names Terragrunt.
+
+**Why.** A page that holds the guide verbatim can't meet the limits without rewording the guide, and the guide's words are the agent's contract, pinned by its tests. A copy checked by a test can't drift.
+
+**Considered.** The guide at the foot of `docs/agents.md`, failing the measured limits there; the guide in a fenced block, unreadable on a phone.
+
+---
+
+## 78. How a release is made, and the version terrace prints
+
+**Date:** 2026-11-24 · **Status:** Claude's calls (decision 71). They settle the details decision 48 left to the release milestone.
+
+**Source.** Decision 48, spec 12.1.7 and 12.1.10, and how Lee's other tools now release: mint's hooks, with his `press` tool doing the build, signing, notarising and upload.
+
+**Decision.**
+1. **`press` does what `scripts/release-build` and `scripts/release-upload` were to do.** `.mint.toml`'s hooks:
+   - `preflight` runs `press check`, which fails in seconds where the signing keychain won't open or the notary login has lapsed;
+   - `pre_tag` runs `scripts/gated`, then `press prepare`, which builds macOS arm64 and amd64 as `.press.toml` says, signs, notarises and keeps them;
+   - `post_release` runs `press upload`, which attaches the archives to the GitHub release and moves the formula in `leeovery/homebrew-tools`.
+2. **The release's gate is `scripts/gated`.**
+   - It passes a commit whose tree `scripts/gate` recorded as passing every gate CLAUDE.md lists, or one that changes only prose and pictures since such a tree: Markdown files, images under `art/`, and `LICENSE`.
+   - A Markdown file a test or the build reads is named and never inert: `docs/guide.md`, which a test checks against the binary's guide, and `internal/guide/guide.md`, which the binary embeds.
+   - Everything else is code to the gate, `.mint.toml`, `.press.toml`, the release shim and any file under `docs/` or `design/` that isn't Markdown among them. A config-only change costs a full gate; that's rare, and a guess at what no gate reads has been wrong twice.
+   - A tree it passes has `govulncheck` run on it again, as a vulnerability published since the tree was gated isn't in its record.
+   - Anything else runs `scripts/gate` in full.
+3. **`terrace --version` prints `terrace <version>`:**
+   - a release's version as mint makes it, set at build time: `terrace 0.1.0`;
+   - a `go install` of a tag, the module's version without its `v`: `terrace 0.1.0` as well;
+   - a build from a checkout, the version Go stamps from git, without its `v`: the tag's at a clean tag, else a pseudo-version, with `+dirty` where the checkout has changes;
+   - with nothing stamped, `terrace devel`.
+4. **The steps of a release are in `docs/releasing.md`.**
+   - Before: the proving run, the tap's formula, the repo public, and `scripts/gate` on main's tip.
+   - The release: `./release --set-version 0.1.0` for the first, as mint would otherwise propose 0.0.1.
+   - After: `brew install` and `go install` each print `terrace 0.1.0`.
+5. **A start with `--json` returns the run as it stands once its process has started:** `planning`, unless it has moved on already, as an apply in an allow tier may on a loaded machine. Spec 3.S7 amends 3.S1 to say so. It's what the launcher has always returned. A start never reports a state its record has left. *Source:* the release's gate failed on an end-to-end test that wanted `planning` from such an apply.
+   - *Considered:* a start that always reports `planning`, a state the record may have left; and a start that waits for `planning`, which a run that has moved past it never shows again.
+
+**Why.** One release process across Lee's tools. A release and a `go install` of the same tag print the same thing.
+
+**Considered.** Release scripts of terrace's own, as decision 45 had: a second copy of what `press` already does.
+
+---
+
+## 79. What the docs promise, and how they state what terrace doesn't stop
+
+**Date:** 2026-11-24 · **Status:** Claude's calls (decision 71).
+
+**Source.** Three rounds of review of the v0.1.0 docs. They found the pages promised more than the code gives. The worst was an agent approving its own run by driving `terrace watch` through a pseudo-terminal (`script`, `tmux`), which the hook lets through and the record shows as the person's. Spec 5.4.2 and decision 63 already say terrace guards against mistakes, not a hostile agent.
+
+**Decision.**
+1. **The promise is "an approval the agent can't give by mistake",** never "only you can give" or "can't give". Every page says it that way.
+2. **Every known way round, and every gap, is on one page, `docs/known-limits.md`,** linked from the README, `docs/agents.md` and `docs/credentials.md`. Spec 5.5.15 moves 5.5.13's limits there.
+3. **The hook gets no rules for pseudo-terminal wrappers.** Any program can open a pseudo-terminal, so refusing `script` or `tmux` by name would move the gap, not close it, and the hook stays bounded (decision 67). The route is stated on the known-limits page instead, with what it shows the agent (spec 5.5.16).
+4. **A delete sign-in is set up only where its profile is an Identity Center sign-in of its own,** with no `role_arn` and no sign-in taken from another profile (spec 5.1.7). `terrace accounts`, the question's `a` and the sign-in all go by `cloud.Profile.OwnSignIn`. Before, a chained profile showed as set up and failed only after the click.
+5. **`terrace accounts` says why a delete sign-in isn't set up:** missing, assuming a role, or incomplete. For a profile that exists, it says what its block in `~/.aws/config` should read, rather than to add one, which would leave a `role_arn` in place.
+6. **The sign-in block keeps "with your MFA".** It tells the person what to do. That a browser still signed in to the access portal may not ask is a known limit, stated on that page.
+7. **A clip taller than its window ends its tape on its title,** since vhs's screen match reads only the buffer's first rows. A still that fits matches a line only its own path prints, as `failure` does.
+
+**Why.** A safety tool is trusted only as far as its docs are true. A page that overstates the gate is worse than none, and one page of limits lets a reader see the whole of them.
+
+**Considered.**
+- Refusing `terrace watch` under `script`, `tmux`, `screen`, `expect` and `unbuffer`: a list without end.
+- Leaving the limits at the foot of `docs/credentials.md`: the reader lands at the top of a long page.
+- Rewording the sign-in block to "with whatever MFA Identity Center asks for": longer, and the screen and its art were signed off.

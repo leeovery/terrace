@@ -133,16 +133,16 @@ type Spec struct {
 	// Holding says which resource types hold data (7.4).
 	Holding plan.DataHolding
 	// DeleteSignIn is the delete sign-in, where it's set up: the run's tier
-	// names one, and the AWS config has its profile. Where it isn't, a round
-	// that needs it can't be approved, and waits until the run is cancelled
-	// or its plan expires (5.1.6).
+	// names one, and the AWS config makes its profile one, as
+	// cloud.Profile.OwnSignIn says. Where it isn't, a round that needs it
+	// can't be approved, and waits until the run is cancelled or its plan
+	// expires (5.1.6).
 	DeleteSignIn DeleteSignIn
 }
 
 // DeleteSignIn is the delete sign-in's profile, and the role whose keys
 // alone the run takes for it: the account and permission set of the
-// profile's own Identity Center sign-in, each empty for a profile with
-// none, whose keys nothing can give (5.5.1). The zero value is a sign-in
+// profile's cloud.Profile.OwnSignIn (5.5.1). The zero value is a sign-in
 // that isn't set up.
 type DeleteSignIn struct {
 	Profile       config.ProfileName

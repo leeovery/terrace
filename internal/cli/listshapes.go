@@ -294,7 +294,7 @@ func (sh shapes) accounts(accounts []lists.Account) accountsJSON {
 			l.Profiles[k] = sh.profile(p)
 		}
 		for k, d := range a.DeleteSignins {
-			l.DeleteSignins[k] = deleteSigninJSON{Profile: d.Profile, SetUp: d.SetUp}
+			l.DeleteSignins[k] = deleteSigninJSON{Profile: d.Profile, SetUp: d.SetUp()}
 		}
 		j.Accounts[i] = l
 	}

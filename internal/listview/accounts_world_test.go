@@ -51,7 +51,11 @@ func deletingAccounts() []listview.Account {
 	}
 	for i, a := range out {
 		deleting := config.ProfileName(string(a.Name) + "-delete")
-		out[i].DeleteSignins = []lists.DeleteSignin{{Profile: deleting, SetUp: a.Profiles[0].Login.SignedIn, Session: "acme"}}
+		d := lists.DeleteSignin{Profile: deleting, Session: "acme"}
+		if !a.Profiles[0].Login.SignedIn {
+			d.NotSetUp = lists.SigninMissing
+		}
+		out[i].DeleteSignins = []lists.DeleteSignin{d}
 		out[i].DeleteRole = "DeleteAccess"
 	}
 	return out

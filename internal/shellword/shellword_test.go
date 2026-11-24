@@ -15,7 +15,7 @@ func TestQuoteLeavesAPlainWordAndQuotesAnyOther(t *testing.T) {
 	}{
 		{"a plain word", "acme-prod/production", "acme-prod/production"},
 		{"a space", "acme prod", "'acme prod'"},
-		{"a single quote", "lee's", `'lee'\''s'`},
+		{"a single quote", "alex's", `'alex'\''s'`},
 		{"nothing", "", "''"},
 		{"a glob", "a*", "'a*'"},
 		{"an equals sign within", "--profile=admin@acme-prod", "--profile=admin@acme-prod"},

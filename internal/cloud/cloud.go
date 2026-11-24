@@ -92,12 +92,10 @@ type Cloud interface {
 	// are Identity's, and an *AccountMismatchError for credentials that
 	// reach another account than q's.
 	WriteAccess(ctx context.Context, q WriteAccessQuery) (WriteAccess, error)
-	// StartSignIn starts a device sign-in for the named profile, an
-	// Identity Center one whose own settings name its start URL and region,
-	// from its sso_session or its legacy keys, its account and its
-	// permission set (spec 5.5.1). Its errors: ErrNoDeviceSignIn, wrapped,
-	// for a profile the AWS config doesn't have, or that names no such
-	// sign-in; ErrBadProfile and ErrOutOfReach, wrapped; and ctx's own
+	// StartSignIn starts a device sign-in for the named profile, through
+	// its Profile.OwnSignIn (spec 5.5.1). Its errors: ErrNoDeviceSignIn,
+	// wrapped, for a profile the AWS config doesn't have, or that has no
+	// such sign-in; ErrBadProfile and ErrOutOfReach, wrapped; and ctx's own
 	// error where it ends.
 	StartSignIn(ctx context.Context, name config.ProfileName) (DeviceSignIn, error)
 }
@@ -269,6 +267,19 @@ type IdentityCenter struct {
 // region, account and permission set.
 func (ic *IdentityCenter) Complete() bool {
 	return ic.StartURL != "" && ic.Region != "" && ic.AccountID != "" && ic.RoleName != ""
+}
+
+// OwnSignIn is the Identity Center sign-in p signs in with itself, whole,
+// with no role assumed on top, and whether it has one: the only kind of
+// profile a delete sign-in can be, since its device sign-in's keys are the
+// permission set's own (5.5.1). A profile that assumes a role, or signs
+// in through another's, has none.
+func (p Profile) OwnSignIn() (*IdentityCenter, bool) {
+	ic := p.IdentityCenter
+	if ic == nil || ic.Profile != p.Name || p.RoleARN != "" || !ic.Complete() {
+		return nil, false
+	}
+	return ic, true
 }
 
 // LoginCommand is the command that signs the profile in, empty where its

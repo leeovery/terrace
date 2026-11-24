@@ -33,11 +33,11 @@ func specOf(ctx context.Context, profiles Profiles, s start.Started) (engine.Spe
 }
 
 // deleteSignIn is s's delete sign-in, where it's set up (5.1.6): the tier
-// its apply runs under names one, and the AWS config has that profile,
-// whose own Identity Center sign-in names the account and permission set
-// its keys must act as. A profile that assumes a role on top, or signs in
-// through another's, names neither, as the view's sign-in refuses it: no
-// keys unlock its run. The keys act in the region the apply profile names,
+// its apply runs under names one, and the AWS config makes that profile an
+// Identity Center sign-in of its own, which names the account and
+// permission set its keys must act as. Any other profile is no sign-in at
+// all, as the view's sign-in refuses it, so nothing can approve the run.
+// The keys act in the region the apply profile names,
 // as a normal apply does, so a saved plan's deletes go where its apply
 // would have; failing that, in the delete sign-in profile's. An apply or
 // destroy's policy names it; a plan's, which reaches its plan profile
@@ -51,18 +51,15 @@ func deleteSignIn(ctx context.Context, profiles Profiles, s start.Started) (engi
 	if err != nil {
 		return engine.DeleteSignIn{}, fmt.Errorf("read the delete sign-in's profile %s: %w", name, err)
 	}
-	if !ok {
+	ic, own := p.OwnSignIn()
+	if !ok || !own {
 		return engine.DeleteSignIn{}, nil
 	}
 	region, err := applyRegion(ctx, profiles, s)
 	if err != nil {
 		return engine.DeleteSignIn{}, err
 	}
-	d := engine.DeleteSignIn{Profile: name, Region: cmp.Or(region, p.Region)}
-	if ic := p.IdentityCenter; ic != nil && ic.Profile == name && p.RoleARN == "" {
-		d.Account, d.PermissionSet = ic.AccountID, ic.RoleName
-	}
-	return d, nil
+	return engine.DeleteSignIn{Profile: name, Account: ic.AccountID, PermissionSet: ic.RoleName, Region: cmp.Or(region, p.Region)}, nil
 }
 
 // applyRegion is the region of the profile s applies with, empty where it

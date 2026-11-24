@@ -231,21 +231,19 @@ func (acc Account) environment() []ink.Span {
 }
 
 // deleteSignin writes a delete sign-in's row: its profile, set up or not,
-// and where it isn't, what to add to the AWS config.
+// and where it isn't, what its profile in the AWS config should read.
 func (acc Account) deleteSignin(p *flow.Page, d lists.DeleteSignin) {
 	profile := ink.Verbatim(string(d.Profile))
 	state := ink.S("set up", ink.Faint)
-	if !d.SetUp {
+	if !d.SetUp() {
 		state = ink.S("not set up", ink.YellowPen)
 	}
 	p.Groups(3, [][]ink.Span{{ink.S("delete sign-in", ink.Faint)}, {ink.S(profile, ink.Plain)}, {state}},
 		flow.PartedBy(ink.S("  ", ink.Plain)))
-	if d.SetUp {
+	if d.SetUp() {
 		return
 	}
-	p.Line().Put(3, "to set it up, add to ~/.aws/config:", ink.Faint)
-	p.Next()
-	lines := []string{"[profile " + profile + "]"}
+	lines := signinLead(p, d.NotSetUp, "[profile "+profile+"]")
 	for _, kv := range [][2]string{
 		{"sso_session", d.Session}, {"sso_account_id", string(acc.ID)},
 	} {
@@ -258,6 +256,24 @@ func (acc Account) deleteSignin(p *flow.Page, d lists.DeleteSignin) {
 		p.Line().Put(5, l, ink.CyanPen)
 		p.Next()
 	}
+}
+
+// signinLead writes what sets a delete sign-in up, header its profile's
+// line in the AWS config: add the profile where the config has none, and
+// otherwise make it read the lines that follow, saying why where it
+// assumes a role. It's the lines that lead those.
+func signinLead(p *flow.Page, gap lists.SigninGap, header string) []string {
+	switch gap {
+	case lists.SigninMissing:
+		wrapAt(p, 3, "to set it up, add to ~/.aws/config:", ink.Faint)
+		return []string{header}
+	case lists.SigninAssumesRole:
+		wrapAt(p, 3, "it assumes a role, which a delete sign-in can't", ink.Faint)
+		wrapAt(p, 3, "to set it up, make "+header+" in ~/.aws/config read, with no role_arn or source_profile:", ink.Faint)
+	case lists.SigninIncomplete:
+		wrapAt(p, 3, "to set it up, make "+header+" in ~/.aws/config read:", ink.Faint)
+	}
+	return nil
 }
 
 // Label names acc: by its name, or without the account guard, its

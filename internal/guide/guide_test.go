@@ -1,6 +1,8 @@
 package guide_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -100,5 +102,18 @@ func TestTheSkillIsTheGuideUnderItsFrontMatter(t *testing.T) {
 
 	if !strings.HasPrefix(skill, "---\nname: terrace\ndescription: ") || !strings.HasSuffix(skill, "---\n\n"+guide.Text()) {
 		t.Errorf("Skill() =\n%s\nwant the guide under front matter naming the skill terrace", skill)
+	}
+}
+
+// 12.1.11: docs/guide.md is the guide's text, the same text `terrace guide`
+// prints.
+func TestTheDocsCarryTheGuideAsTheBinaryHasIt(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("..", "..", "docs", "guide.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(page) != guide.Text() {
+		t.Error("docs/guide.md differs from the guide terrace prints: run go generate ./internal/guide")
 	}
 }

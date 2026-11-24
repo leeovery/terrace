@@ -370,7 +370,7 @@ a approve, then sign in   r reject
 |---|---|
 | Run records (§4.5): location and overlapping runs agreed (decision log 41, 42); the format is the implementer's | Agreed |
 | Testing without a cloud account: parsing tested on fixtures from real runs at pinned versions; real Terragrunt and OpenTofu on a local fixture estate (`terraform_data`, local state), run with the local gates (no CI, decision log 48); the cloud behind one interface with a fake; one proving run on a real multi-account estate before each release (decision log 44) | Agreed |
-| Release: as Mint is. `mint` makes the release (notes, semver from `v0.1.0`, the tag); mint's `pre_tag` hook builds on the Mac before the tag, for macOS arm64 and amd64 (signed and notarised), and its `post_release` hook attaches them to the GitHub release and moves the formula in `leeovery/homebrew-tools`, as Lee's other tools now do; `go install` works too. terrace is macOS only (decision log 45, amended by 48) | Agreed |
+| Release: as Mint is. `mint` makes the release (notes, semver from `v0.1.0`, the tag); mint's `pre_tag` hook builds on the Mac before the tag, for macOS arm64 and amd64 (signed and notarised), and its `post_release` hook attaches them to the GitHub release and moves the formula in `leeovery/homebrew-tools`, as Lee's other tools now do, through his `press` tool; `go install` works too. terrace is macOS only (decision log 45, amended by 48; the details in 78) | Agreed |
 | Predecessor habits: every run gets a clean environment (the tier's profile; stray credential and provider-cache variables removed and logged); tool versions are left to mise and the like, with a minimum checked and the versions recorded; terrace never logs in, apart from the delete sign-in (decision log 46) | Agreed |
 
 ## 10. Plan of work — Superseded (2026-11-17)
@@ -389,5 +389,5 @@ The build follows the milestones in `docs/spec.md` §13. The sketch below is kep
 
 ## 11. Spikes
 
-- **`spikes/claude-mod/`** (2 October 2026): a Claude Code mod with a `/infra` sidebar (run, targets and accounts tabs), live Terragrunt plans of real units, real SSO status, and a simulated production approval after a real plan. An "ask Claude" button hands a run to the agent. Its paths point at one machine's checkout.
+- **`spikes/claude-mod/`** (2 October 2026): a Claude Code mod with a `/infra` sidebar (run, targets and accounts tabs), live Terragrunt plans of real units, real SSO status, and a simulated production approval after a real plan. An "ask Claude" button hands a run to the agent. Its paths are placeholders, set before use.
 - **`spikes/stacks-probe/`** (3 October 2026): a two-unit Terragrunt stack on local state and `terraform_data`, used to establish the findings in §4.4.

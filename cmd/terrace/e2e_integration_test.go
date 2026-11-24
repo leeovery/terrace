@@ -377,13 +377,15 @@ func decode[T any](t *testing.T, out string) T {
 }
 
 // start starts a run of verb on target with --json and flags, which
-// returns at once (3.3.4), exiting 0.
+// returns at once (3.3.4), exiting 0, with the run as it stands once its
+// process started: planning, unless it has moved on already, as a run no
+// hold keeps may under load.
 func (w *world) start(verb, target string, flags ...string) runJSON {
 	w.t.Helper()
 	code, out := w.terrace(append([]string{verb, target, "--json"}, flags...)...)
 	r := decode[runJSON](w.t, out)
-	if code != 0 || r.Code == "" || r.State != seam.StatePlanning || r.By != seam.ByAgent || r.Watch != "terrace watch "+string(r.Code) {
-		w.t.Fatalf("terrace %s %s --json = %d, %+v; want 0, a run planning by the agent with its watch", verb, target, code, r)
+	if code != 0 || r.Code == "" || r.State == "" || r.By != seam.ByAgent || r.Watch != "terrace watch "+string(r.Code) {
+		w.t.Fatalf("terrace %s %s --json = %d, %+v; want 0, a run by the agent with its state and watch", verb, target, code, r)
 	}
 	return r
 }
@@ -542,6 +544,9 @@ func TestE2EPlanWithChanges(t *testing.T) {
 
 	planned := w.waitBegun(r.Code, hold, 0)
 
+	if r.State != seam.StatePlanning {
+		t.Errorf("the held plan as started = %s, want planning", r.State)
+	}
 	if planned.State != seam.StatePlanned || planned.Summary == nil || planned.Summary.Totals.Add == 0 {
 		t.Fatalf("the plan once waited on = %s, %+v; want planned, with additions", planned.State, planned.Summary)
 	}
@@ -608,6 +613,9 @@ func TestE2EApplyApprovedThenApplied(t *testing.T) {
 	r := w.start("apply", prodVPC)
 
 	waiting := w.waitBegun(r.Code, hold, 4)
+	if r.State != seam.StatePlanning {
+		t.Errorf("the held apply as started = %s, want planning", r.State)
+	}
 	if waiting.State != seam.StateWaiting || waiting.Needs != seam.NeedClick {
 		t.Fatalf("the apply once waited on = %s needing %s; want waiting for the click", waiting.State, waiting.Needs)
 	}

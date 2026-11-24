@@ -88,7 +88,7 @@ func TestTheEnvironmentsFingerprintIgnoresTheSessionOfARoleItActsAs(t *testing.T
 	}{
 		{"a role assumed afresh, as by a web identity", "arn:aws:sts::777788889999:assumed-role/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/Deployer/run-2", true},
 		{"another role", "arn:aws:sts::777788889999:assumed-role/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/Builder/run-1", false},
-		{"a permission set, whose session names the user", "arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/lee",
+		{"a permission set, whose session names the user", "arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/alex",
 			"arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/sam", false},
 	}
 	for _, tt := range tests {

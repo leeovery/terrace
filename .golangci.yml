@@ -11,6 +11,9 @@ version: "2"
 run:
   # Exclusion paths below are from the module's root, wherever lint runs from.
   relative-path-mode: gomod
+  # golangci-lint's lock is one for the whole machine: without this, a run in
+  # another project fails the gate rather than waiting for it.
+  allow-serial-runners: true
 
 issues:
   # Report every finding. By default a repeat past the third, a linter's

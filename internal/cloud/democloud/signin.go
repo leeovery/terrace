@@ -44,10 +44,11 @@ func (d *Demo) StartSignIn(_ context.Context, name config.ProfileName) (cloud.De
 		return cloud.DeviceSignIn{}, err
 	}
 	p, ok := w.config.profile(name)
-	if !ok || p.IdentityCenter == nil || !p.IdentityCenter.Complete() || p.RoleARN != "" {
+	ic, own := p.OwnSignIn()
+	if !ok || !own {
 		return cloud.DeviceSignIn{}, fmt.Errorf("profile %s: %w", name, cloud.ErrNoDeviceSignIn)
 	}
-	base := "https://device.sso." + string(p.IdentityCenter.Region) + ".amazonaws.com/"
+	base := "https://device.sso." + string(ic.Region) + ".amazonaws.com/"
 	return cloud.DeviceSignIn{
 		Link:      base + "?user_code=" + userCode,
 		BaseLink:  base,

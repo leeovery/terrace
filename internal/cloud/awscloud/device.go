@@ -30,16 +30,16 @@ const (
 
 // StartSignIn registers terrace with the profile's Identity Center as a
 // public client and starts a device authorisation there, as the AWS CLI's
-// sign-in with a device code does. The profile must name the sign-in
-// itself, with no role assumed on top: its credentials are its
-// permission set's own.
+// sign-in with a device code does. The profile must be a sign-in of its
+// own (cloud.Profile.OwnSignIn): its credentials are its permission set's
+// own.
 func (a *AWS) StartSignIn(ctx context.Context, name config.ProfileName) (cloud.DeviceSignIn, error) {
 	sc, ok, err := sharedProfile(ctx, a.cfg.Home, name)
 	if err != nil {
 		return cloud.DeviceSignIn{}, err
 	}
-	ic := ownIdentityCenter(&sc)
-	if !ok || ic == nil || !ic.Complete() || sc.RoleARN != "" {
+	ic, own := profileOf(&sc).OwnSignIn()
+	if !ok || !own {
 		return cloud.DeviceSignIn{}, fmt.Errorf("profile %s: %w", name, cloud.ErrNoDeviceSignIn)
 	}
 	client, err := a.client(caBundleOf(a.cfg, &sc))

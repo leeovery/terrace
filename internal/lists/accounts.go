@@ -90,12 +90,32 @@ func (l Login) Told() bool {
 // sign-in (5.7.1).
 type DeleteSignin struct {
 	Profile config.ProfileName
-	SetUp   bool
+	// NotSetUp is why the AWS config doesn't set it up, empty where it
+	// does.
+	NotSetUp SigninGap
 	// Session is, for one not set up, the sso-session its account's
 	// everyday profiles sign in with, the Identity Center it would sign in
 	// through too; empty where they name none.
 	Session string
 }
+
+// SetUp reports whether the AWS config sets d up.
+func (d DeleteSignin) SetUp() bool { return d.NotSetUp == "" }
+
+// SigninGap is why the AWS config doesn't set a delete sign-in up.
+type SigninGap string
+
+// The reasons a delete sign-in isn't set up.
+const (
+	// SigninMissing is a profile the AWS config doesn't have.
+	SigninMissing SigninGap = "missing"
+	// SigninAssumesRole is a profile that assumes a role, or signs in
+	// through another's, which a device sign-in can't unlock (5.1.7).
+	SigninAssumesRole SigninGap = "assumes_role"
+	// SigninIncomplete is a profile that names no whole Identity Center
+	// sign-in of its own.
+	SigninIncomplete SigninGap = "incomplete"
+)
 
 // Write is the write-access check's answer for an everyday profile (5.7):
 // whether it can delete, or why that wasn't told.
@@ -372,7 +392,7 @@ func (a asking) account(ctx context.Context, g group) (Account, error) {
 		if err != nil {
 			return Account{}, err
 		}
-		if !d.SetUp {
+		if !d.SetUp() {
 			if d.Session, err = a.session(ctx, g.everyday); err != nil {
 				return Account{}, err
 			}
@@ -466,14 +486,28 @@ func failedLogin(ctx context.Context, err error) (login, error) {
 }
 
 // deleteSignin is the delete sign-in profile names: set up where the AWS
-// config gives it an Identity Center setup that names all a sign-in needs
-// (6.4.6).
+// config makes it an Identity Center sign-in of its own (5.1.7).
 func (a asking) deleteSignin(ctx context.Context, profile config.ProfileName) (DeleteSignin, error) {
 	p, ok, err := a.lister.Cloud.Profile(ctx, profile)
 	if err != nil {
 		return DeleteSignin{}, err
 	}
-	return DeleteSignin{Profile: profile, SetUp: ok && p.IdentityCenter != nil && p.IdentityCenter.Complete()}, nil
+	if !ok {
+		return DeleteSignin{Profile: profile, NotSetUp: SigninMissing}, nil
+	}
+	return DeleteSignin{Profile: profile, NotSetUp: signinGap(p)}, nil
+}
+
+// signinGap is why p isn't a delete sign-in's profile, empty where it is.
+func signinGap(p cloud.Profile) SigninGap {
+	switch _, own := p.OwnSignIn(); {
+	case own:
+		return ""
+	case p.RoleARN != "" || p.IdentityCenter != nil && p.IdentityCenter.Profile != p.Name:
+		return SigninAssumesRole
+	default:
+		return SigninIncomplete
+	}
 }
 
 // write is the write-access check of e in the account with id, asked where
