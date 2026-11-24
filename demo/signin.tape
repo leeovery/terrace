@@ -4,10 +4,11 @@
 # question: a, then the sign-in's link and code in the person's own
 # terminal, which the demo's stand-in answers a few seconds on, and the
 # apply as it begins.
-# vhs's screen match reads the buffer's first rows, so it never sees a
-# question once the plan has run past them: the tape sleeps at each
-# question, waits for the prompt once the run ends, then matches the
-# run's title, which only a real run prints.
+# vhs's screen match reads the buffer's first rows, so it never sees the
+# question or the sign-in once the plan has run past them: the tape
+# sleeps until the question, and through the sign-in, then matches the
+# run's title, which only a real run prints. The clip ends with the
+# apply under way, so there's no prompt to wait for.
 Source "demo/look.tape"
 Set Height 1072
 Output "demo/out/signin/"

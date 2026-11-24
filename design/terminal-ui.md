@@ -509,6 +509,8 @@ A flow view wider than 120 is judged at 120. What the design draws on purpose th
 - `show`, a still: `show` of a click-only apply of one unit, acme-shared's ecr/repos, at 108. The tour's apply runs to some 230 rows, too tall for a still that opens on its command.
 - `runs` and `accounts`, stills: `runs` with the agent's plan among yours, `accounts` with a write-access warning and a login command
 
+A clip taller than its window, `tour` and `signin`, ends on a match of its run's title, since vhs's screen match reads only the buffer's first rows, which a plan runs past.
+
 **Review tapes.** Each build slice records review tapes into `demo/out/review/<tape>/` at the sizes it changes (52, 73, 108 and 138 for the flow; 52×30 to 173×53 for full screen), looks at every frame, fixes what reads wrong, and shows Lee the screenshots before review. `demo/out/` is never committed. Art goes to `art/` and is committed with the change it shows.
 
 **The Paper pages.** The Paper file "terrace · terminal look" (`01M7JK4QYZ5RHAEYQ5N69YTJ1B`) opens on its two FINAL pages, then the superseded rounds. Each frame is on one page only, in its latest version.
