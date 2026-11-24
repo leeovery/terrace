@@ -24,12 +24,18 @@ type Key struct {
 // KeyKind is what a key is.
 type KeyKind uint8
 
-// The kinds of key a view reads.
+// The kinds of key a view reads: a character, Ctrl-C, Esc, Enter, the
+// arrows, and Backspace.
 const (
 	KeyRune KeyKind = iota
 	KeyCtrlC
 	KeyEsc
 	KeyEnter
+	KeyUp
+	KeyDown
+	KeyLeft
+	KeyRight
+	KeyBackspace
 )
 
 // The bytes the decoder reads by; the most it carries over for a
@@ -54,8 +60,8 @@ var (
 )
 
 // Decoder reads the keys a terminal sends, a read at a time: Ctrl-C, Esc,
-// Enter and characters. An escape sequence, as an arrow sends or an answer
-// to the background query, is dropped whole, carried over to the next read
+// Enter, the arrows and characters. Any other escape sequence, as an
+// answer to the background query, is dropped whole, carried over to the next read
 // where a read ends inside one, so none of its bytes is taken for a key:
 // past longestSequence, the rest of it is dropped to its end. A control
 // character inside a sequence ends it, and is read as the key it is; ESC
@@ -270,11 +276,29 @@ func keyOf(b []byte) (Key, bool) {
 		return Key{Kind: KeyEnter}, true
 	case c == esc && len(b) == 1:
 		return Key{Kind: KeyEsc}, true
-	case c == esc, c < 0x20, c == 0x7f:
+	case c == esc:
+		return arrow(b)
+	case c == 0x7f || c == 0x08:
+		return Key{Kind: KeyBackspace}, true
+	case c < 0x20:
 		return Key{}, false
 	}
 	r, _ := utf8.DecodeRune(b)
 	return Key{Rune: r}, true
+}
+
+// arrows are the arrow keys by the final byte of the sequence they send,
+// ESC [ A in the normal cursor mode and ESC O A in the application one.
+var arrows = map[byte]KeyKind{'A': KeyUp, 'B': KeyDown, 'C': KeyRight, 'D': KeyLeft}
+
+// arrow is the arrow key b, a whole sequence, is, false for any other
+// sequence: one with parameters, as a modified arrow sends, is none.
+func arrow(b []byte) (Key, bool) {
+	if len(b) != 3 || b[1] != '[' && b[1] != 'O' {
+		return Key{}, false
+	}
+	k, ok := arrows[b[2]]
+	return Key{Kind: k}, ok
 }
 
 // isDA1 reports whether b, a whole sequence, is an answer to DA1:

@@ -15,9 +15,9 @@ import (
 
 func TestMain(m *testing.M) { testguard.Main(m) }
 
-// Ctrl-C arrives as a key, as the view sets the terminal; an escape
-// sequence, as an arrow sends or a late answer to the background query,
-// is dropped whole, however the reads split it, so none of its bytes is
+// Ctrl-C arrives as a key, as the view sets the terminal, and so do the
+// arrows, in either cursor mode, and Backspace; any other escape sequence, as a modified
+// arrow sends or a late answer to the background query, is dropped whole, however the reads split it, so none of its bytes is
 // taken for a key; a control character inside one ends it and is read as
 // its key; ESC ESC is Esc, then a sequence; a pause ends a lone ESC as Esc,
 // and drops ESC and an introducer alone, a typed Alt-key, while a sequence
@@ -28,6 +28,8 @@ func TestADecoderReadsTheKeysAViewTakes(t *testing.T) {
 	t.Parallel()
 	ctrlC, esc, enter := terminal.Key{Kind: terminal.KeyCtrlC}, terminal.Key{Kind: terminal.KeyEsc}, terminal.Key{Kind: terminal.KeyEnter}
 	r := func(c rune) terminal.Key { return terminal.Key{Rune: c} }
+	up, down := terminal.Key{Kind: terminal.KeyUp}, terminal.Key{Kind: terminal.KeyDown}
+	left, right := terminal.Key{Kind: terminal.KeyLeft}, terminal.Key{Kind: terminal.KeyRight}
 	quiet := func(pauses int, before, after string) []string {
 		return slices.Concat([]string{before}, slices.Repeat([]string{pause}, pauses), []string{after})
 	}
@@ -40,15 +42,20 @@ func TestADecoderReadsTheKeysAViewTakes(t *testing.T) {
 		{"Esc with nothing after it", []string{"\x1b", pause}, []terminal.Key{esc}},
 		{"Esc not yet followed", []string{"\x1b"}, nil},
 		{"Enter", []string{"\r"}, []terminal.Key{enter}},
+		{"Backspace, as DEL and as BS", []string{"\x7f", "\x08"}, []terminal.Key{{Kind: terminal.KeyBackspace}, {Kind: terminal.KeyBackspace}}},
 		{"characters", []string{"dé"}, []terminal.Key{r('d'), r('é')}},
 		{"a character split across reads", []string{"\xc3", "\xa9"}, []terminal.Key{r('é')}},
-		{"an arrow dropped", []string{"\x1b[Ad"}, []terminal.Key{r('d')}},
-		{"an arrow split after its ESC", []string{"\x1b", "[A", pause}, nil},
+		{"the arrows", []string{"\x1b[A", "\x1b[B", "\x1b[D", "\x1b[C"}, []terminal.Key{up, down, left, right}},
+		{"the arrows in the application cursor mode", []string{"\x1bOA", "\x1bOB", "\x1bOD", "\x1bOC"}, []terminal.Key{up, down, left, right}},
+		{"an arrow and a key", []string{"\x1b[Ad"}, []terminal.Key{up, r('d')}},
+		{"an arrow split after its ESC", []string{"\x1b", "[A", pause}, []terminal.Key{up}},
+		{"a modified arrow dropped", []string{"\x1b[1;5Ad"}, []terminal.Key{r('d')}},
+		{"another CSI dropped", []string{"\x1b[5~d"}, []terminal.Key{r('d')}},
 		{"a late answer to OSC 11 dropped", []string{"\x1b]11;rgb:2e2e/3434/4040\x07c"}, []terminal.Key{r('c')}},
 		{"a late answer to OSC 11 split before its d", []string{"\x1b]11;rgb:", "dddd/cccc/cccc\x07"}, nil},
 		{"a late answer to DA1 dropped", []string{"\x1b[?62;22c"}, nil},
 		{"a late answer to DA1 split before its c", []string{"\x1b[?62;22", "c", pause}, nil},
-		{"other controls dropped", []string{"\x01\x7fd"}, []terminal.Key{r('d')}},
+		{"other controls dropped", []string{"\x01\x02d"}, []terminal.Key{r('d')}},
 		{"Esc, then DA1's answer", []string{"\x1b\x1b[?62;22c"}, []terminal.Key{esc}},
 		{"Ctrl-C inside a CSI", []string{"\x1b[1\x03d"}, []terminal.Key{ctrlC, r('d')}},
 		{"Ctrl-C after Esc", []string{"\x1b\x03"}, []terminal.Key{esc, ctrlC}},
@@ -64,7 +71,7 @@ func TestADecoderReadsTheKeysAViewTakes(t *testing.T) {
 		{"a bracketed paste holding an ESC, through a pause", []string{"\x1b[200~a\x1b", pause, "[201~d"}, []terminal.Key{r('d')}},
 		{"Esc then P, a string cut short by Ctrl-C", []string{"\x1b", "P", "\x03d"}, []terminal.Key{ctrlC, r('d')}},
 		{"a string ended by ST", []string{"\x1bP1$r\x1b\\d"}, []terminal.Key{r('d')}},
-		{"a string cut short by ESC", []string{"\x1b]11;\x1b[Ad"}, []terminal.Key{r('d')}},
+		{"a string cut short by ESC", []string{"\x1b]11;\x1b[Ad"}, []terminal.Key{up, r('d')}},
 		{"Alt-[ dropped at a pause", []string{"\x1b[", pause, "a"}, []terminal.Key{r('a')}},
 		{"Alt-O dropped at a pause", []string{"\x1bO", pause, "a"}, []terminal.Key{r('a')}},
 		{"a paste left unfinished, dropped after a second's quiet", quiet(10, "\x1b[200~ab", "d"), []terminal.Key{r('d')}},
@@ -117,9 +124,11 @@ func TestADecoderMarksTheKeysOfABurst(t *testing.T) {
 		{"a character of two bytes alone", []string{"é"}, []bool{false}},
 		{"Ctrl-C alone", []string{"\x03"}, []bool{false}},
 		{"Esc typed alone", []string{"\x1b", pause}, []bool{false}},
-		{"a key alone after a sequence's read", []string{"\x1b[A", "a"}, []bool{false}},
+		{"an arrow alone", []string{"\x1b[A"}, []bool{false}},
+		{"a key alone after a sequence's read", []string{"\x1b[1;5A", "a"}, []bool{false}},
 		{"two keys in a read", []string{"ab"}, []bool{true, true}},
-		{"a key after an arrow", []string{"\x1b[Aa"}, []bool{true}},
+		{"a key after an arrow", []string{"\x1b[Aa"}, []bool{true, true}},
+		{"a key after another sequence", []string{"\x1b[5~a"}, []bool{true}},
 		{"a key after a paste holding its own end", []string{"\x1b[200~see the plan\x1b[201~a\x1b[201~"}, []bool{true}},
 		{"a key before a sequence ran out of its read", []string{"a\x1b["}, []bool{true}},
 		{"a key after a sequence ran into its read", []string{"\x1b[1", "~a"}, []bool{true}},

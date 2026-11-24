@@ -3,6 +3,8 @@ package terminal
 import (
 	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/leeovery/terrace/internal/ink"
 )
@@ -67,4 +69,11 @@ func (s Screen) TakeStops() StopSource {
 		return st
 	}
 	return nil
+}
+
+// Resizes tells of each change to the terminal's size until stopped.
+func (Screen) Resizes() (<-chan os.Signal, func()) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGWINCH)
+	return c, func() { signal.Stop(c) }
 }

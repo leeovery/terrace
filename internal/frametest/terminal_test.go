@@ -96,6 +96,39 @@ func TestTheScreenIsTheRowsShownWithoutTheScrollback(t *testing.T) {
 	}
 }
 
+// A full-screen terminal takes the alternate screen blank, its cursor home,
+// and leaving it shows the main screen and its cursor as they were.
+func TestAFullScreenTerminalKeepsTheMainScreenBehindTheAlternate(t *testing.T) {
+	t.Parallel()
+	term := frametest.NewFullScreen(10, 3)
+	steps := []struct {
+		write     string
+		alternate bool
+		screen    []string
+		row, col  int
+	}{
+		{"main\nline", false, []string{"main", "line", ""}, 1, 4},
+		{"\x1b[?1049h", true, []string{"", "", ""}, 0, 0},
+		{"alt\n\x1b[Hup", true, []string{"upt", "", ""}, 0, 2},
+		{"\x1b[?1049h", true, []string{"upt", "", ""}, 0, 2},
+		{"\x1b[?1049l", false, []string{"main", "line", ""}, 1, 4},
+		{"\x1b[?1049l", false, []string{"main", "line", ""}, 1, 4},
+	}
+	for _, s := range steps {
+		if _, err := term.Write([]byte(s.write)); err != nil {
+			t.Fatalf("writing %q: %v", s.write, err)
+		}
+		row, col := term.Cursor()
+		if term.Alternate() != s.alternate || !slices.Equal(term.Screen(), s.screen) || row != s.row || col != s.col {
+			t.Errorf("after %q: alternate %v, screen %q, cursor %d,%d; want %v, %q, %d,%d",
+				s.write, term.Alternate(), term.Screen(), row, col, s.alternate, s.screen, s.row, s.col)
+		}
+	}
+	if _, err := term.Write([]byte("\x1b[2;1H")); err == nil {
+		t.Error("the cursor moved anywhere but home, want an error")
+	}
+}
+
 func TestTheTerminalRefusesWhatALiveRegionMustNeverWrite(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
