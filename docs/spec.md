@@ -222,6 +222,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 2.3.22 A config terrace can't read stops every command that starts a run or reads the estate. `show`, `wait`, `cancel`, `note` and `runs` read past it, so a run under way can still be followed and cancelled (4.8.8). It amends 2.3.19 and 2.S5. [decision 61; Claude's call]
 
+2.3.23 `watch` and `approve` read past a config terrace can't read too, so a run under way can still be watched and approved. It amends 2.3.22. [Claude's call, from the code]
+
 ### 2.4 Tiers across a run
 
 2.4.1 Tiers match units, not targets. A run over a folder takes, for each verb, the strictest setting across its units: `never` over `human` over `allow`. A target above the environment level takes the strictest tier beneath it. [decision 9; docs/design.md §5]
@@ -817,6 +819,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits, and a third that follows from the second: a run's folder the agent writes, its record or its socket, can send a genuine sign-in's keys to a listener of its own. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
 
 5.5.14 A sign-in by a user who can't take the delete permission set says the delete user must sign in, and how to sign in as another user, without naming the user who signed in. It amends 5.5.7. [decision 69; Claude's call]
+
+5.5.15 The known limits of 5.5.13 live on a page of their own, `docs/known-limits.md`, with every other known limit; `docs/credentials.md` points to it. It amends 5.5.13. [Claude's call]
 
 ### 5.6 The hook
 

@@ -1,6 +1,6 @@
 # Known limits: what terrace doesn't protect against
 
-terrace guards against mistakes, not a hostile agent. Its gate stops an agent from applying by accident, misreading a plan, or approving its own run through Claude Code's tools. An agent that sets out to get round it, running as your user, can. This page lists every way round it, and every gap, that's known.
+terrace guards against mistakes, not a hostile agent. Its gate stops an agent from applying by accident, misreading a plan, or approving its own run by mistake. An agent that sets out to get round it, running as your user, can. This page lists every way round it, and every gap, that's known.
 
 ## The agent can answer a question itself
 
@@ -24,11 +24,19 @@ The hook refuses raw applies, destroys and state writes written on the command l
 - an alias or a shell function;
 - a tool other than Bash, such as an MCP server.
 
+The same goes for edits. A script or an interpreter can rewrite `terrace.hcl` or `.claude/settings.json` with no ask, such as `python3 -c` opening `terrace.hcl` for writing, or `./scripts/loosen.sh`. The ask comes only for a write the hook can see on the line.
+
 The guide tells the agent never to apply this way. The hook stays bounded, so it doesn't follow wrappers such as these.
 
 ## Agents other than Claude Code get no hook
 
-The ask rule and the hook are Claude Code settings. Another agent can run terrace and read the guide, but nothing refuses its raw applies. In a repo set up for Claude Code, its `terrace approve` runs with no prompt. Only the credentials it holds limit it.
+The ask rule and the hook are Claude Code settings. Another agent can run terrace and read the guide, but nothing refuses its raw applies. Its plain `terrace approve` with no terminal is refused, but nothing stops it approving on purpose, by the routes on this page. Only the credentials it holds limit it.
+
+## Claude Code started outside terrace's root
+
+Claude Code reads `.claude/settings.json` only from the folder a session starts in. Settings in a parent folder aren't inherited, and nor are settings below it. Started anywhere else, such as the git top when terrace's root sits below it, the ask rules and the hook don't load. Nothing then refuses a raw apply, or asks before an edit to `terrace.hcl`.
+
+`terrace approve` with no terminal still refuses there, since no hook has written its question. Start Claude Code in terrace's root: the folder holding `terrace.hcl`, or the repo's top without one.
 
 ## A destroy plans again as it runs
 

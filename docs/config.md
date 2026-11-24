@@ -128,7 +128,7 @@ One run often spans several tiers. terrace combines them so that nothing gets lo
 - **Expiry:** the shortest of any tier in the run.
 - **Profiles:** all the units must agree on one profile for each phase. If two units need different ones, the run is refused, with a command for each account.
 
-A few plan arguments are refused before the run starts, because terrace reads the plan itself: `-destroy`, `-json`, `-out` and `-detailed-exitcode`. A destroy also refuses `-target` and `-exclude`, given once or from a file, because Terragrunt's destroy can't narrow the same way.
+A few plan arguments are refused before the run starts, because terrace reads the plan itself: `-destroy`, `-json`, `-out` and `-detailed-exitcode`. A destroy also refuses `-target` or `-target-file`, and `-exclude` or `-exclude-file`, because Terragrunt's destroy can't narrow the same way.
 
 ## Profiles and `{account}`
 

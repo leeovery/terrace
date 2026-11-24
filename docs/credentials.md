@@ -23,6 +23,8 @@ tier "production" {
 | `apply_profile` | applies, and destroys no one approves |
 | `delete_signin` | a round that deletes or replaces, and any destroy, once you approve it |
 
+A round is one plan, its question and its apply. A run whose units wait on outputs from the same run goes in several, each asked on its own.
+
 `{account}` is the unit's account name, so in `acme-prod` the three are `acme-prod`, `acme-prod-apply` and `acme-prod-delete`. [terrace.hcl](config.md) covers the rules.
 
 terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and the delete sign-in, so such a provider can delete without your sign-in.
@@ -69,18 +71,20 @@ Stray variables in your shell could send a run to the wrong account. Before the 
 - the AWS variables that choose or supply credentials, such as `AWS_ACCESS_KEY_ID` and `AWS_PROFILE`, if the tier names a profile;
 - every `TF_VAR_` variable, because one would beat the inputs the estate sets;
 - every `TG_` and `TERRAGRUNT_` variable but `TG_TF_PATH` and `TG_DOWNLOAD_DIR`, with their older names `TERRAGRUNT_TFPATH` and `TERRAGRUNT_DOWNLOAD`;
-- the variables that change what OpenTofu runs against, such as `TF_WORKSPACE`, `TF_CLI_ARGS` and `TF_LOG`;
+- the variables that change what OpenTofu runs against, such as `TF_WORKSPACE` and `TF_CLI_ARGS`;
+- `TF_LOG` and its kin, which would write the tools' own debug output;
+- the git variables that point git at another repo or give it config, such as `GIT_DIR` and `GIT_CONFIG_PARAMETERS`;
 - the provider-cache variables that break parallel runs, such as `TF_PLUGIN_CACHE_DIR`.
 
 terrace records what it removed. Proxy and CA variables, such as `HTTPS_PROXY` and `AWS_CA_BUNDLE`, stay.
 
 ## The delete sign-in
 
-In a `human` tier, a plan that deletes or replaces anything needs your click and then the delete sign-in. So does any destroy there. If the run's tiers name no `delete_signin`, nothing can approve it: its question says the sign-in isn't set up, and the run waits until it's rejected, cancelled or expires.
+In a `human` tier, a plan that deletes or replaces anything needs your click and then the delete sign-in. So does any destroy there. If the run's tiers name no `delete_signin`, nothing can approve it. Its question says the sign-in isn't set up, and the run waits until it's rejected, cancelled or expires.
 
-After your click, your terminal shows a sign-in block: a link, a code, and why it's needed. You open the link and approve it in your browser as the user who holds the delete permission set, with whatever MFA Identity Center asks for. The run then applies that round with those credentials. A round is one plan, its question and its apply: a run whose units wait on outputs from the same run goes in several.
+After your click, your terminal shows a sign-in block: a link, a code, and why it's needed. You open the link and approve it in your browser as the user who holds the delete permission set, with whatever MFA Identity Center asks for. The run then applies that round with those credentials.
 
-- The link and code show only in your terminal: in the run's own view, in `terrace watch`, or in `terrace approve` run by you. Nothing the agent reads holds them, `--json` included.
+- The link and code show only in the run's own view, in `terrace watch`, and in `terrace approve` run in a terminal. They show only in a terminal, never in `--json` or anything else terrace returns to the agent. An agent that drives `watch` through a pseudo-terminal can read them: see [Known limits](known-limits.md).
 - Enter only a code terrace shows you, never one from chat.
 - terrace keeps the credentials in memory for that one round's apply, and never writes them to disk.
 - Once it holds the delete credentials, terrace ends the sign-in it started. Your browser may still be signed in to the AWS access portal, so a later sign-in may not ask for MFA again. Sign out of the portal after a delete, or use a private window for the sign-in.
@@ -139,7 +143,7 @@ One Identity Center sign-in reaches every permission set assigned to its user, w
 
 `terrace accounts` warns, with a yellow `▲`, about any account in a `human` tier whose everyday credentials can delete. There the agent could delete without your sign-in. Home shows the same mark on its login line.
 
-The everyday credentials are every permission set the everyday sign-in reaches in the account, not only the profiles the tier names. The check asks the AWS policy simulator whether they're allowed a few delete actions, one or more for each data-holding kind. The check is read-only, runs at most once a day, and never blocks a run.
+The everyday credentials are every permission set the everyday sign-in reaches in the account, not only the profiles the tier names. The check asks the AWS policy simulator whether they're allowed 18 delete actions, one or more for each data-holding kind. They're the ones the example above denies. The check is read-only, runs at most once a day, and never blocks a run.
 
 It needs these IAM permissions on the everyday credentials:
 

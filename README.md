@@ -56,7 +56,7 @@ go install \
   github.com/leeovery/terrace/cmd/terrace@latest
 ```
 
-To remove it, first take terrace's hook out of each repo's `.claude/settings.json`: it fails closed, so without terrace it blocks every shell command in Claude Code. Then run `brew uninstall terrace`. Your run records stay in `~/.local/state/terrace`.
+To remove it, first take terrace's hook out of each repo's `.claude/settings.json`: it fails closed, so without terrace it blocks every shell command in Claude Code. Then run `brew uninstall terrace`, or for the `go install` route, delete `terrace` from `$(go env GOPATH)/bin`. Your run records stay in `~/.local/state/terrace`.
 
 ## A first run
 
@@ -69,7 +69,7 @@ terrace plan acme-prod/production
 terrace
 ```
 
-`terrace setup` writes the ask rules and the hook that keep approval with you, and the guide the agent reads, as a skill. Commit them, and start Claude Code in the folder that holds `terrace.hcl`. Everyone who uses Claude Code in the repo then needs terrace installed, because the hook blocks every shell command without it.
+`terrace setup` writes the ask rules and the hook that keep approval with you, and the guide the agent reads, as a skill. Commit them, and start Claude Code in terrace's root: the folder that holds `terrace.hcl`, or the repo's top without one. Everyone who starts Claude Code there then needs terrace installed, because the hook blocks every shell command without it.
 
 A plan shows a small live block while its units run, a line each, with OpenTofu's latest words. Then it prints each changing unit's plan into your scrollback, with the risks under them. A question follows, such as `Apply 11 changes across 5 units?` Press `a` to apply exactly the plan you read, or `q` to leave the offer standing until the plan expires.
 
@@ -83,10 +83,10 @@ What a run needs comes from its tiers and from the plan itself:
 | in a `human` tier | your click |
 | a delete or replace, in a `human` tier | your click, then your delete sign-in |
 | a destroy, in a `human` tier | your click, then your delete sign-in |
-| a delete with no `delete_signin` set | nothing can approve it |
+| a delete, replace or destroy in a `human` tier, with no `delete_signin` | nothing can approve it |
 | in a `never` tier | it's refused |
 
-An apply goes in rounds. A unit planned against mock outputs, or one that reads outputs the apply changes, waits for a second round, which plans it again and asks again. Tiers are set in [terrace.hcl](docs/config.md), and the sign-in in [Credentials](docs/credentials.md).
+An apply goes in rounds. A unit planned against mock outputs, or one that reads outputs the apply changes, waits for a second round, which plans it again, and asks again where its tier needs you. Tiers are set in [terrace.hcl](docs/config.md), and the sign-in in [Credentials](docs/credentials.md).
 
 ## The agent's side
 
