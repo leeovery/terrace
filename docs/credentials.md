@@ -1,6 +1,6 @@
 # Credentials: keep deletes behind your own sign-in
 
-terrace never logs in for you. Each tier in `terrace.hcl` names the AWS profiles its runs use, and terrace checks them before a run starts. This page sets up those profiles so that the agent can plan and apply, while a delete in production needs a sign-in only you can give, with your MFA.
+terrace never logs in for you. Each tier in `terrace.hcl` names the AWS profiles its runs use, and terrace checks them before a run starts. This page sets up those profiles so that the agent can plan and apply, while a delete in production needs a sign-in as your delete user.
 
 The cloud checks support AWS only, with IAM Identity Center for the delete sign-in.
 
@@ -21,11 +21,11 @@ tier "production" {
 |---|---|
 | `plan_profile` | plans and outputs |
 | `apply_profile` | applies, and destroys no one approves |
-| `delete_signin` | a round that deletes or replaces, once you approve it |
+| `delete_signin` | a round that deletes or replaces, and any destroy, once you approve it |
 
 `{account}` is the unit's account name, so in `acme-prod` the three are `acme-prod`, `acme-prod-apply` and `acme-prod-delete`. [terrace.hcl](config.md) covers the rules.
 
-terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself.
+terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and the delete sign-in, so such a provider can delete without your sign-in.
 
 A tier that names no profile runs with the credentials already in your environment, and terrace records that it did.
 
@@ -48,7 +48,7 @@ sso_account_id = 111122223333
 sso_role_name = DeleteAccess
 ```
 
-Each `sso_session` names an `[sso-session acme]` block, which holds your start URL and region. The delete profile needs `sso_session`, `sso_account_id` and `sso_role_name`, because terrace starts its sign-in itself. `terrace accounts` shows each account's delete sign-in, and if one isn't set up, the lines to add.
+Each `sso_session` names an `[sso-session acme]` block, which holds your start URL and region. The delete profile must be an Identity Center profile, because terrace starts its sign-in itself: `sso_session`, `sso_account_id` and `sso_role_name`, or the older `sso_start_url` and `sso_region` in place of the session. A profile with `role_arn` is refused. `terrace accounts` shows each account's delete sign-in, and if one isn't set up, the lines to add.
 
 For its own calls, terrace takes static keys and Identity Center sign-ins, with roles assumed on top. It refuses a profile that relies on `credential_process`, `credential_source`, web identity, `login_session`, or a role that needs an MFA code.
 
@@ -60,7 +60,7 @@ Before a run starts, terrace checks the login of each account the run reaches. I
 aws sso login --profile acme-shared
 ```
 
-Right before an apply, terrace checks the apply profile again. If it expired while the run waited for you, nothing applies: the run holds your click and gives the login command until the plan expires.
+Right before an apply, terrace checks the apply profile again. If it expired while the run waited for you, nothing applies: the run holds your click and gives the login command. It goes on by itself once you log in, or closes when the plan expires.
 
 ## Every run gets a clean environment
 
@@ -68,31 +68,32 @@ Stray variables in your shell could send a run to the wrong account. Before the 
 
 - the AWS variables that choose or supply credentials, such as `AWS_ACCESS_KEY_ID` and `AWS_PROFILE`, if the tier names a profile;
 - every `TF_VAR_` variable, because one would beat the inputs the estate sets;
-- every `TG_` and `TERRAGRUNT_` variable but `TG_TF_PATH` and `TG_DOWNLOAD_DIR`;
+- every `TG_` and `TERRAGRUNT_` variable but `TG_TF_PATH` and `TG_DOWNLOAD_DIR`, with their older names `TERRAGRUNT_TFPATH` and `TERRAGRUNT_DOWNLOAD`;
+- the variables that change what OpenTofu runs against, such as `TF_WORKSPACE`, `TF_CLI_ARGS` and `TF_LOG`;
 - the provider-cache variables that break parallel runs, such as `TF_PLUGIN_CACHE_DIR`.
 
 terrace records what it removed. Proxy and CA variables, such as `HTTPS_PROXY` and `AWS_CA_BUNDLE`, stay.
 
 ## The delete sign-in
 
-In a `human` tier, a plan that deletes or replaces anything needs your click and then the delete sign-in. So does any destroy there.
+In a `human` tier, a plan that deletes or replaces anything needs your click and then the delete sign-in. So does any destroy there. If the run's tiers name no `delete_signin`, nothing can approve it: its question says the sign-in isn't set up, and the run waits until it's rejected, cancelled or expires.
 
-After your click, your terminal shows a sign-in block: a link, a code, and why it's needed. You open the link and approve it in your browser as the user who holds the delete permission set, with your organisation's MFA. The run then applies that round with those credentials.
+After your click, your terminal shows a sign-in block: a link, a code, and why it's needed. You open the link and approve it in your browser as the user who holds the delete permission set, with whatever MFA Identity Center asks for. The run then applies that round with those credentials. A round is one plan, its question and its apply: a run whose units wait on outputs from the same run goes in several.
 
 - The link and code show only in your terminal: in the run's own view, in `terrace watch`, or in `terrace approve` run by you. Nothing the agent reads holds them, `--json` included.
 - Enter only a code terrace shows you, never one from chat.
 - terrace keeps the credentials in memory for that one round's apply, and never writes them to disk.
-- Once it holds the delete credentials, terrace signs the delete user out of AWS.
+- Once it holds the delete credentials, terrace ends the sign-in it started. Your browser may still be signed in to the AWS access portal, so a later sign-in may not ask for MFA again. Sign out of the portal after a delete, or use a private window for the sign-in.
 - Each round that deletes asks for a sign-in of its own.
 
-If the code expires, press `s` for a new one. A sign-in by a user who can't take the delete permission set approves nothing, and terrace says who signed in.
+If the code expires, press `s` for a new one. A sign-in by a user who can't take the delete permission set approves nothing, and terrace says the delete user must sign in. To sign in as another user, sign out of the access portal first, or press `s` and open the new link in a private window.
 
 ## A starting point for permissions
 
 The identities and permission sets are yours to set up. This is the setup terrace is built around:
 
 - **The everyday user** has read-only, plus an apply permission set. It writes fully outside production, and can't delete in production.
-- **A second user** holds the permission set that can delete, and needs MFA at every sign-in. Give that set the shortest session AWS allows, one hour.
+- **A second user** holds the permission set that can delete, and needs MFA at every sign-in to the access portal. Give that set the shortest session AWS allows, one hour.
 - **For an exception,** you assign a write permission set for that one job, and switch the agent to it. Remove it when the job is done.
 
 In the apply set, the no-delete part is an IAM deny on delete actions:
@@ -107,9 +108,19 @@ In the apply set, the no-delete part is an IAM deny on delete actions:
       "Action": [
         "rds:DeleteDBInstance",
         "rds:DeleteDBCluster",
+        "redshift:DeleteCluster",
         "dynamodb:DeleteTable",
+        "elasticache:DeleteCacheCluster",
+        "elasticache:DeleteReplicationGroup",
+        "es:DeleteDomain",
+        "kafka:DeleteCluster",
+        "eks:DeleteCluster",
         "s3:DeleteBucket",
         "ec2:DeleteVolume",
+        "elasticfilesystem:DeleteFileSystem",
+        "fsx:DeleteFileSystem",
+        "backup:DeleteBackupVault",
+        "kinesis:DeleteStream",
         "kms:ScheduleKeyDeletion",
         "secretsmanager:DeleteSecret",
         "route53:DeleteHostedZone"
@@ -120,7 +131,7 @@ In the apply set, the no-delete part is an IAM deny on delete actions:
 }
 ```
 
-Tune the list for your estate. Leave out actions that an ordinary update needs, such as `iam:DeletePolicyVersion`, which OpenTofu uses to clear old versions of a policy it updates.
+These are the actions the write-access check asks about. Deny them all in every set the everyday user holds there, and the check has nothing to warn about. Tune the list for your estate. Leave out actions that an ordinary update needs, such as `iam:DeletePolicyVersion`, which OpenTofu uses to clear old versions of a policy it updates.
 
 One Identity Center sign-in reaches every permission set assigned to its user, whichever profile a command names. So a write set assigned to the everyday user is the agent's for as long as it stays assigned.
 
@@ -148,18 +159,10 @@ If it can't ask, `accounts` says so and gives the reason. The check is a tripwir
 
 ## Known limits
 
-terrace guards against mistakes, not a hostile agent. The approval gate stops an agent from applying by accident, misreading a plan, or approving its own run. An agent that sets out to get round it, running as your user, could in principle:
-
-- **read the delete credentials** while a delete applies, from the environment of the tools that use them. Your MFA guards their issuing, not their use. Signing out doesn't revoke them, so they stay valid until they expire, an hour at most with the session above.
-- **write the run records terrace keeps.** A record can't be trusted to say who approved what.
-- **send a real sign-in's credentials elsewhere,** through the record or the socket in a run's folder, which it can write.
-- **approve without the prompt,** by running `terrace approve` from a script, or from another process. Claude Code's prompt only covers commands the agent runs through its own tools. This is why deletes need your sign-in as well as the click.
-
-A trial showed that Claude Code's sandbox can't close these. Terragrunt and OpenTofu run outside it, because terrace starts them, and they run code the agent can write, such as a `run_cmd` in a `terragrunt.hcl`. So terrace doesn't set up or recommend a sandbox.
-
-The delete sign-in still holds until a delete is applying. Outside that window, only the credentials the agent holds limit it, which is why the everyday set shouldn't delete in production.
+terrace guards against mistakes, not a hostile agent. While a delete applies, an agent running as your user could in principle read its credentials, and it can always write terrace's run records. [Known limits](known-limits.md) lists these and every other limit known.
 
 ## Related
 
 - [terrace.hcl](config.md): tiers, the account guard and profile names.
 - [Agents](agents.md): the agent's side of approval.
+- [Known limits](known-limits.md): what terrace doesn't protect against.

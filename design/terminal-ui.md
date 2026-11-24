@@ -505,9 +505,9 @@ A flow view wider than 120 is judged at 120. What the design draws on purpose th
 - `tour`, a clip that leads the README: `terrace apply acme-prod/production` from the plan through its question, `a`, the apply and round 2, to the close
 - `home`, a still: `terrace` at 108 × 24
 - `signin`, a clip: an apply that replaces, through `a` to the sign-in and the apply
-- `failure`, a still: the failure switch on
-- `show`, a still: `show` of the tour's apply, at 108
-- `runs` and `accounts`, stills
+- `failure`, a still: the failure switch on, in an apply of api/database alone, so its command and title fit the still
+- `show`, a still: `show` of a click-only apply of one unit, acme-shared's ecr/repos, at 108. The tour's apply runs to some 230 rows, too tall for a still that opens on its command.
+- `runs` and `accounts`, stills: `runs` with the agent's plan among yours, `accounts` with a write-access warning and a login command
 
 **Review tapes.** Each build slice records review tapes into `demo/out/review/<tape>/` at the sizes it changes (52, 73, 108 and 138 for the flow; 52×30 to 173×53 for full screen), looks at every frame, fixes what reads wrong, and shows Lee the screenshots before review. `demo/out/` is never committed. Art goes to `art/` and is committed with the change it shows.
 

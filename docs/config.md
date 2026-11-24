@@ -6,8 +6,11 @@
 
 ```hcl
 default {
-  apply   = "allow"
-  destroy = "human"
+  apply         = "allow"
+  destroy       = "human"
+  plan_profile  = "{account}"
+  apply_profile = "{account}-apply"
+  delete_signin = "{account}-delete"
 }
 
 tier "production" {
@@ -38,7 +41,7 @@ parallelism  = 10
 
 With this file:
 
-- the agent applies anything outside production and legacy with no approval, and waits for you before any destroy there;
+- the agent applies anything outside production and legacy with no approval, and waits for your click and delete sign-in before any destroy there;
 - every apply under `acme-prod/production` waits for your click, and any delete or replacement in it also needs your delete sign-in;
 - nothing under `acme-shared/legacy` can be applied or destroyed, and its plans never lock state;
 - each run checks it holds the account ID that the account's `account.hcl` names, before it touches state.
@@ -55,6 +58,7 @@ Without `terrace.hcl`, terrace still runs:
 
 - plans and outputs run anywhere;
 - every apply and destroy waits for a person;
+- a delete, a replace or a destroy can't be approved at all, because no tier names a delete sign-in;
 - there's no account check, though OpenTofu's own `allowed_account_ids` still holds wherever a provider sets it.
 
 So the agent can plan from the first minute, and applies nothing until the file opens a tier. A file that leaves something out is strict in the same way: a `default` block without `apply` or `destroy`, or no `default` block, gives `human`.
@@ -66,8 +70,9 @@ Each `tier` block names the units it covers in `match`, a list of path globs rea
 | Glob | Matches |
 |---|---|
 | `*` | any one folder name, or part of one |
-| `**` | any number of folders, none included |
+| `**` | any number of folders, including none |
 | `?` and `[a-c]` | one character, as in a shell |
+| `[^a-c]` | one character not in the class |
 
 A unit takes the first tier it matches, in file order, so put narrow tiers above broad ones. Units that match no tier take the `default` block.
 
@@ -83,7 +88,9 @@ A run takes the strictest setting among all its units, so a folder that holds on
 | `human` | waits until a person approves it |
 | `never` | is refused before it starts |
 
-`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier they also need the delete sign-in, set up in [Credentials](credentials.md).
+`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, both also need the delete sign-in, set up in [Credentials](credentials.md). If the run's tiers name no `delete_signin`, nothing can approve them: the run waits until it's rejected, cancelled or expires.
+
+An approved apply uses exactly the saved plans you saw. An approved destroy doesn't: it runs Terragrunt's own destroy, which plans again as it goes. [Known limits](known-limits.md) says what that means.
 
 Plans and outputs are always allowed. A tier can't refuse them, but it can add arguments to them.
 
@@ -102,7 +109,7 @@ Inside `default` and each `tier`:
 | `plan_expiry` | how long a plan lasts, as `"30m"` or `"2h"`; one hour if unset |
 | `plan_profile` | the AWS profile plans run with |
 | `apply_profile` | the AWS profile applies run with |
-| `delete_signin` | the profile of the sign-in that unlocks deletes |
+| `delete_signin` | the profile of the sign-in that unlocks deletes and destroys |
 
 At the top of the file:
 
@@ -121,7 +128,7 @@ One run often spans several tiers. terrace combines them so that nothing gets lo
 - **Expiry:** the shortest of any tier in the run.
 - **Profiles:** all the units must agree on one profile for each phase. If two units need different ones, the run is refused, with a command for each account.
 
-A few plan arguments are refused before the run starts, because terrace reads the plan itself: `-destroy`, `-json`, `-out` and `-detailed-exitcode`. A destroy also refuses `-target` and `-exclude`, in either form, because Terragrunt's destroy can't narrow the same way.
+A few plan arguments are refused before the run starts, because terrace reads the plan itself: `-destroy`, `-json`, `-out` and `-detailed-exitcode`. A destroy also refuses `-target` and `-exclude`, given once or from a file, because Terragrunt's destroy can't narrow the same way.
 
 ## Profiles and `{account}`
 
@@ -175,7 +182,7 @@ A delete or replacement of a resource that holds data raises a red flag in the p
 
 ```hcl
 source_map = {
-  "github.com/acme/modules" = "../modules"
+  "git::https://example.com/mods.git" = "../mods"
 }
 ```
 
@@ -183,7 +190,7 @@ source_map = {
 
 A file terrace can't read stops every command that starts a run or reads the estate. It prints HCL's own diagnostic, at the file and line, and runs nothing. That covers bad HCL, an unknown block or setting, and a value out of its set, such as `apply = "alow"`.
 
-`show`, `wait`, `cancel`, `note` and `runs` still work, so a run already going can be followed and cancelled while you fix the file.
+`show`, `watch`, `wait`, `approve`, `cancel`, `note` and `runs` still work, so a run already going can be followed and cancelled while you fix the file.
 
 ## Related
 

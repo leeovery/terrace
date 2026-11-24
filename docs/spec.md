@@ -816,6 +816,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.5.13 The spike showed Claude Code's sandbox closes only the direct routes to 5.5.12's two gaps: an excluded terrace runs Terragrunt and OpenTofu outside it, over files the agent can write. v1 leaves Setup 2 out and never sets up or recommends a sandbox, and `docs/credentials.md` gives both gaps as known limits, and a third that follows from the second: a run's folder the agent writes, its record or its socket, can send a genuine sign-in's keys to a listener of its own. It amends 5.5.10, 5.5.11, 5.5.12 and 6.4.9. [decision 63]
 
+5.5.14 A sign-in by a user who can't take the delete permission set says the delete user must sign in, and how to sign in as another user, without naming the user who signed in. It amends 5.5.7. [decision 69; Claude's call]
+
 ### 5.6 The hook
 
 5.6.1 A PreToolUse hook reads, in full, each command the agent runs. [decision 20; docs/design.md §6]

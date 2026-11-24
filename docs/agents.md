@@ -1,10 +1,10 @@
-# Agents: let the agent drive, keep the approval yours
+# Agents: let the agent drive, keep the approval with you
 
-terrace is built for an AI agent to run your plans and applies, and for you to approve what matters. The agent drives the same CLI you do, with `--json`. A run that needs a person waits for a Yes that only you can give: on Claude Code's permission prompt, or with a key in your own terminal.
+terrace is built for an AI agent to run your plans and applies, and for you to approve what matters. The agent drives the same CLI you do, with `--json`. A run that needs a person waits for your Yes, on Claude Code's permission prompt or with a key in your own terminal, which the agent can't give by mistake.
 
 ## Set up a repo
 
-Run this once in the repo, from your own terminal:
+Run this once in the folder that holds `terrace.hcl`, from your own terminal:
 
 ```bash
 terrace setup
@@ -22,14 +22,16 @@ terrace setup wrote:
   the agent's guide, as a skill
 ```
 
-Commit both files, so every clone and worktree has them.
+Commit both files, so every clone and worktree has them. Start Claude Code in that same folder, the one holding `terrace.hcl`: the settings are written there.
+
+The hook fails closed. Once the settings are committed, everyone who uses Claude Code in the repo needs terrace installed, or every shell command there is blocked. Take the hook out of `.claude/settings.json` before you uninstall terrace.
 
 - **The ask rule on `terrace approve`** makes Claude Code ask you before the agent's approve runs.
 - **The ask rules on edits** stop the agent loosening a tier in `terrace.hcl`, or removing these rules, without your click.
-- **The hook** reads every shell command the agent runs, in full, before it runs. It blocks the command if the hook itself fails.
+- **The hook** reads each command line the agent runs through Bash or Monitor, before it runs. It blocks the command if the hook itself fails.
 - **The skill** is the guide the agent reads, so Claude Code reads it whenever it works on the estate.
 
-`setup` merges into an existing settings file: it adds what's missing and changes nothing else. Run again, it changes nothing. In a terminal, it shows what it'll add and asks first.
+`setup` merges into an existing settings file: it adds what's missing and changes nothing else, but for adding `onFailure: "block"` to a terrace hook entry that lacks it. Run again, it changes nothing. In a terminal, it shows what it'll add and asks first.
 
 ## How the agent runs a plan
 
@@ -70,37 +72,37 @@ terrace u3k9: apply acme-shared/shared (tier shared) · +1 ~2 →1 ⊖1 · then 
 
 An explicit ask rule prompts in Claude Code's auto and bypass modes too. In dontAsk mode and headless `claude -p` runs, the approve is refused.
 
-You can also approve in your own terminal: press `a` at the question in `terrace watch`, or run `terrace approve <code>` yourself. Only you can reject, with `r`. The agent can cancel a run, but never reject it.
+You can also approve in your own terminal: press `a` at the question in `terrace watch`, or run `terrace approve <code>` yourself. A reject is `r` at the question. The agent's commands offer it no reject, only cancel.
 
 A run that deletes or replaces also needs your delete sign-in after the click. Its link and code appear only in your terminal, never to the agent. [Credentials](credentials.md) covers it.
 
 ## What the hook allows
 
-The hook answers each command the agent runs in one of three ways:
+The hook answers each command line the agent runs in one of three ways:
 
 | The command | The hook |
 |---|---|
 | `terrace apply`, `plan`, `wait` and the rest | lets it run |
 | `terrace approve <code>`, alone | asks you, with the run's summary |
-| an edit that writes `terrace.hcl` or the settings | asks you, naming the file |
+| a command that writes `terrace.hcl` or the settings | asks you, naming the file |
 | a raw apply, destroy or state write | refuses it, naming the terrace command |
 | `terrace approve` in any other form | refuses it |
 
 Raw `terragrunt`, `tofu` and `terraform` reads stay allowed, such as `plan`, `show`, `output`, `validate`, `state list` and `state pull`. So does housekeeping, such as `init` and `fmt`.
 
-The writes it refuses include `apply`, `destroy`, `import`, `refresh`, `state rm`, `state mv` and `force-unlock`. A disguised approve is refused too: `sh -c "terrace approve k7f2"`, a full path to the binary, or `mise exec -- terrace approve k7f2`. A command the hook can't read is refused, never let through.
+The writes it refuses include `apply`, `destroy`, `import`, `refresh`, `state rm`, `state mv` and `force-unlock`. A disguised approve is refused too: `sh -c "terrace approve k7f2"`, a full path to the binary, or `mise exec -- terrace approve k7f2`. A line the hook can't read is refused, never let through. But the hook reads only the command line: a script, a make target or `python3 -c` that runs an apply passes it. [Known limits](known-limits.md) lists these.
 
 ## What the agent may and may not do
 
 | The agent may | The agent may not |
 |---|---|
-| plan anything | approve its own run |
+| plan anything | approve its own run through its tools |
 | apply where a tier allows it | reject a run |
 | start an apply that waits for you | see or pass on a sign-in link or code |
 | cancel any run | loosen `terrace.hcl` without your click |
-| attach its read with `terrace note` | apply or write state with the raw tools |
+| attach its read with `terrace note` | run a raw apply or state write on its line |
 
-Imports, moves and removals go through OpenTofu's `import`, `moved` and `removed` blocks. They become part of a plan, so they pass the same gate.
+These are what the gate stops by mistake, not by force. Imports, moves and removals go through OpenTofu's `import`, `moved` and `removed` blocks. They become part of a plan, so they pass the same gate.
 
 ## When approve refuses
 
@@ -118,16 +120,17 @@ terrace guide
 
 `terrace setup` writes the same text as a skill. Read it in full in [the guide](guide.md): the steps of a run, approval, refusals, every exit status and every `--json` field.
 
-Any agent can read the guide and run terrace. The ask rule and the hook are Claude Code's, so with another agent, approve in your own terminal.
+Any agent can read the guide and run terrace. The ask rule and the hook are Claude Code's, though, so another agent gets neither: nothing refuses its raw applies, and only its credentials limit it.
 
 ## Good to know
 
-- terrace guards against mistakes, not a hostile agent. [Credentials](credentials.md) lists the known limits.
+- terrace guards against mistakes, not a hostile agent. [Known limits](known-limits.md) lists every way round it that's known, such as an agent answering `watch` through a pseudo-terminal.
 - A run the agent starts is labelled `agent` in `terrace runs` and home; one you start is `you`.
 - An overlap refusal names the run in the way. The agent waits for that run with `terrace wait`, then tries again.
 
 ## Related
 
 - [The guide](guide.md): the text the agent reads.
-- [Credentials](credentials.md): the delete sign-in and the known limits.
+- [Credentials](credentials.md): the delete sign-in.
+- [Known limits](known-limits.md): what terrace doesn't protect against.
 - [terrace.hcl](config.md): the tiers that decide what needs you.
