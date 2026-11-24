@@ -42,3 +42,4 @@ Type 'terrace accounts' Enter
 Wait@3m
 Sleep 1s
 Screenshot "demo/out/review/lists-52/03-accounts.png"
+Sleep 1s
