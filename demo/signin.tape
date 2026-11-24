@@ -4,6 +4,10 @@
 # question: a, then the sign-in's link and code in the person's own
 # terminal, which the demo's stand-in answers a few seconds on, and the
 # apply as it begins.
+# vhs's screen match reads the buffer's first rows, so it never sees a
+# question once the plan has run past them: the tape sleeps at each
+# question, waits for the prompt once the run ends, then matches the
+# run's title, which only a real run prints.
 Source "demo/look.tape"
 Set Height 1072
 Output "demo/out/signin/"
@@ -20,3 +24,4 @@ Show
 Sleep 3s
 Type 'a'
 Sleep 14s
+Wait+Screen /terrace  apply acme-prod\/production +[a-z0-9]{4}/

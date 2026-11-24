@@ -15,5 +15,5 @@ Wait
 Show
 
 Type 'terrace accounts' Enter
-Wait@3m
+Wait+Screen@3m /acme-staging-delete/
 Sleep 3s

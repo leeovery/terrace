@@ -1,10 +1,10 @@
 # art: still
-# failure: an apply of acme-prod/production at 108 × 40 with the failure
-# switch on, approved and signed in out of sight, then shown as its close
-# settles: api/database failed with OpenTofu's words, what needed it not
-# run, and the next steps.
+# failure: an apply of acme-prod's api/database at 108 × 95 with the
+# failure switch on, approved and signed in out of sight, then its close
+# as it settles: api/database failed with OpenTofu's words, and the next
+# steps. One unit, so its command and title stay in the still.
 Source "demo/look.tape"
-Set Height 1412
+Set Height 3282
 Output "demo/out/failure/"
 
 Hide
@@ -12,10 +12,11 @@ Type 'demo/world.sh applied && source demo/profile.sh' Enter
 Wait@10m
 Type 'clear' Enter
 Wait
-Type 'TERRACE_DEMO_FAIL=1 terrace apply acme-prod/production' Enter
-Sleep 20s
+Type 'TERRACE_DEMO_FAIL=1 terrace apply acme-prod/production/api/eu-west-1/database' Enter
+Sleep 15s
 Type 'a'
 Show
 
 Wait@3m
+Wait+Screen /terrace  apply acme-prod\/production\/api\/eu-west-1\/database/
 Sleep 3s
