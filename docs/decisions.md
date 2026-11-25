@@ -1767,3 +1767,19 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 - Refusing `terrace watch` under `script`, `tmux`, `screen`, `expect` and `unbuffer`: a list without end.
 - Leaving the limits at the foot of `docs/credentials.md`: the reader lands at the top of a long page.
 - Rewording the sign-in block to "with whatever MFA Identity Center asks for": longer, and the screen and its art were signed off.
+
+---
+
+## 80. The history is scrubbed before the repo goes public
+
+**Date:** 2026-11-25 · **Status:** Lee's call.
+
+**Source.** Lee's choice, put to him with the release steps: a spike once held a machine's paths, one naming the proving estate's repo, and two lines of the tree named the employer the project isn't.
+
+**Decision.**
+1. **Main's whole history is rewritten** so no commit carries the spike's old paths, the estate's environment names, or the employer's name. `CLAUDE.md` and decision 5 now say "a real multi-account Terragrunt estate", as the rest of the repo does.
+2. **Every commit's hash changes,** so the rewrite comes before the v0.1.0 tag, and every clone takes the new history afresh.
+
+**Why.** CLAUDE.md keeps the estate's specifics out of the repo, and a public repo publishes its history as well as its tree.
+
+**Considered.** Rewording the two lines in the tree only, with the history published as it was; leaving both as they were.
