@@ -1783,3 +1783,19 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Why.** CLAUDE.md keeps the estate's specifics out of the repo, and a public repo publishes its history as well as its tree.
 
 **Considered.** Rewording the two lines in the tree only, with the history published as it was; leaving both as they were.
+
+---
+
+## 81. terrace's logo: terraces that hold their water
+
+**Date:** 2026-11-26 · **Status:** Claude's call (decision 71).
+
+**Source.** Lee: the README had no logo. The readme-and-docs process designs a logo in Paper, in a file of its own (`terrace · Logo`), exported into `art/`, and puts it first in the README's centred top, as Switchboard's is.
+
+**Decision.** The logo is three limestone terraces stepping down a slate square, each holding a turquoise pool behind its rim, after the travertine terraces at Pamukkale. The steps are terrace's tiers; the rim holding each pool back is the gate. It's `art/logo.webp`, shown at 128 pixels wide.
+
+**Why.** It names the tool by its picture, says tiers and a gate without words, and stays legible at 128 pixels. It has one colour moment, the water, and borrows nothing from Lee's other tools.
+
+**Considered.**
+- A solid staircase: generic, and heavy.
+- Three separate bars with water along their tops: read as a bar chart or a left-align icon.
