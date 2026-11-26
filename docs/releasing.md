@@ -11,17 +11,7 @@ How a release is made, in order (decision 78). `mint` makes the release: its not
 ## Before
 
 1. **The proving run** (spec 11.1.6, 12.1.6). By hand, on a real multi-account estate: read-only plans, a summary, and a click-level approval of something harmless.
-2. **The tap,** for the first release only. In `leeovery/homebrew-tools`:
-   - Copy `Formula/switchboard.rb` to `Formula/terrace.rb` and rename its class to `Terrace`. Then change:
-     - `desc`, in terrace's own words, and `homepage`, to `https://github.com/leeovery/terrace`;
-     - `version "0.1.0"`;
-     - the two `url` lines, to `…/terrace/releases/download/v#{version}/terrace_#{version}_darwin_arm64.tar.gz` and `…_darwin_amd64.tar.gz`, each with its `sha256` on the very next line, where the update workflow's `sed` looks for it. Placeholder sums do: the workflow writes the real ones;
-     - `bin.install "terrace"`;
-     - the test, to `assert_match "terrace #{version}", shell_output("#{bin}/terrace --version")`, and drop the caveats.
-
-     `depends_on :macos` and `license "MIT"` stay.
-   - In `.github/workflows/update-formula.yml`, add a `terrace` branch to both steps, the update and the commit, as `switchboard`'s, and add `terrace` to the supported tools the error names.
-   - Add `terrace` to the tap's README, and to its `CLAUDE.md`: the formula list, the public tools' line, and the workflow's "Handles …" line.
+2. **The tap,** for the first release only: merge [leeovery/homebrew-tools#18](https://github.com/leeovery/homebrew-tools/pull/18). It adds `Formula/terrace.rb`, with a placeholder version and checksums that the release's dispatch fills in, and a `terrace` branch in `update-formula.yml`.
 3. **The repo public** (spec 12.1.9), so the formula can download the release. Its history carries no machine's paths and no estate's names (decision 80).
 4. **The gates on main's tip:** `scripts/gate` on a clean checkout of main, so `pre_tag`'s `scripts/gated` passes at once. It still runs `govulncheck` then. Release from the clone whose record holds that tree, as the record lives in its git folder: any other clone falls back to every gate, some 40 minutes.
 
