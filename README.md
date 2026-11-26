@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="art/logo.webp" alt="terrace's logo: three limestone terraces stepping down, each holding a turquoise pool behind its rim, on slate" width="128">
+
 # terrace
 
 **Shared, gated infrastructure runs for you and your AI agent.**
