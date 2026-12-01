@@ -11,9 +11,8 @@ How a release is made, in order (decision 78). `mint` makes the release: its not
 ## Before
 
 1. **The proving run** (spec 11.1.6, 12.1.6). By hand, on a real multi-account estate: read-only plans, a summary, and a click-level approval of something harmless.
-2. **The tap,** for the first release only: merge [leeovery/homebrew-tools#18](https://github.com/leeovery/homebrew-tools/pull/18). It adds `Formula/terrace.rb`, with a placeholder version and checksums that the release's dispatch fills in, and a `terrace` branch in `update-formula.yml`.
-3. **The repo public** (spec 12.1.9), so the formula can download the release. Its history carries no machine's paths and no estate's names (decision 80).
-4. **The gates on main's tip:** `scripts/gate` on a clean checkout of main, so `pre_tag`'s `scripts/gated` passes at once. It still runs `govulncheck` then. Release from the clone whose record holds that tree, as the record lives in its git folder: any other clone falls back to every gate, some 40 minutes.
+2. **The repo public** (spec 12.1.9), so the formula can download the release. Its history carries no machine's paths and no estate's names (decision 80).
+3. **The gates on main's tip:** `scripts/gate` on a clean checkout of main, so `pre_tag`'s `scripts/gated` passes at once. It still runs `govulncheck` then. Release from the clone whose record holds that tree, as the record lives in its git folder: any other clone falls back to every gate, some 40 minutes.
 
 ## The release
 
@@ -28,7 +27,7 @@ The first release names its version: a plain `./release` would propose 0.0.1. Ad
 It needs, on this Mac:
 - the signing keychain, with its one Developer ID identity, first on the keychain search list, and its password where `press`'s config says;
 - the notarytool profile, signed in;
-- `gh`, signed in with write access to `leeovery/terrace` and the right to dispatch to `leeovery/homebrew-tools`;
+- `gh`, signed in with write access to `leeovery/terrace`, and git with push access to `leeovery/homebrew-tools`, where press's tap block pushes the formula;
 - Rosetta, as `press` runs the amd64 binary to check its version;
 - `mint` (`brew install leeovery/tools/mint`) and `press`, both on the PATH, with what `press` needs itself: Go and Xcode's command-line tools, which `press check` reports;
 - the network, for `govulncheck`, which `scripts/gated` runs even on a tree it passes;

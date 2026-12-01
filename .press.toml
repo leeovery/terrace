@@ -4,8 +4,9 @@
 schema = 2
 name = "terrace"
 process = "go-tool"
-# mint commits the changelog between prepare and the tag.
-bookkeeping = ["CHANGELOG.md"]
+# mint commits the changelog between prepare and the tag, and .mint.toml
+# too where its release-notes exclusion check records an answer.
+bookkeeping = ["CHANGELOG.md", ".mint.toml"]
 
 # The production build, no build tag, so the demo world's cloud isn't
 # linked. main.version is what terrace --version prints (spec 12.1.7).
