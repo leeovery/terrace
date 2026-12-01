@@ -1,11 +1,17 @@
-# How press builds, signs and ships terrace: `press prepare` before mint tags
-# a release, `press upload` after (.mint.toml's hooks).
+# How press builds, signs and ships terrace: the go-tool process, its
+# prepare before mint tags a release and its publish after (.mint.toml's
+# hooks).
+schema = 2
 name = "terrace"
+process = "go-tool"
+# mint commits the changelog between prepare and the tag, and .mint.toml
+# too where its release-notes exclusion check records an answer.
+bookkeeping = ["CHANGELOG.md", ".mint.toml"]
 
 # The production build, no build tag, so the demo world's cloud isn't
-# linked: press checks the binary carries exactly binary.tags, here none.
-# main.version is what terrace --version prints (spec 12.1.7).
+# linked. main.version is what terrace --version prints (spec 12.1.7).
 [binary]
+kind = "go"
 identifier = "io.github.leeovery.terrace"
 targets = ["darwin/arm64", "darwin/amd64"]
 build = 'go build -trimpath -ldflags "-s -w -X main.version={version}" -o {out} ./cmd/terrace'
@@ -15,7 +21,7 @@ version = "terrace {version}"
 name = "terrace_{version}_{os}_{arch}.tar.gz"
 checksums = "terrace_{version}_checksums.txt"
 
-# The formula in leeovery/homebrew-tools, moved on to each release that is
-# the latest and no pre-release.
-[tap]
-kind = "formula"
+# The formula in leeovery/homebrew-tools, filled from
+# packaging/homebrew/terrace.rb for each release that is the latest and no
+# pre-release.
+[output.formula]
