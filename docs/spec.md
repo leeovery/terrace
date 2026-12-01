@@ -1384,6 +1384,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 12.1.13 A `go install` prints the module's version without its `v`, and a build with no version stamped prints `devel`. It amends 12.1.7. [decision 78]
 
+12.1.14 press 0.1.0 replaces `press prepare` and `press upload` with the steps its config names: `.press.toml` picks the process that builds, signs, notarises and publishes, and fills the formula from `packaging/homebrew/terrace.rb`, which press pushes to the tap itself. `.mint.toml`'s hooks run press's check, then its prepare after `scripts/gated`, then its publish, each given the version. It amends 12.1.12. [decision 82]
+
 ## 12-S. Scenarios for §12
 
 12.S1 Given the notarisation of the macOS arm64 build fails, when Lee releases, then `scripts/release-build` stops, no tag is pushed, and nothing is public. (12.1.2, 12.1.3)
