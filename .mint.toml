@@ -27,21 +27,25 @@ diff_exclude = [
 [release.hooks]
 # No CI job runs the tests or builds a release (decision 48): both happen on
 # this Mac, before the irreversible tag and push. press check (preflight)
-# fails in seconds where the signing keychain won't open or the notary login
-# has lapsed, before mint writes notes. scripts/gated passes a commit whose
-# tree scripts/gate recorded as passing every gate, or one that changes only
-# prose and pictures since such a tree, once govulncheck, which needs the
-# network, finds nothing; anything else runs every gate in full, as
-# CLAUDE.md lists them. Then press prepare builds the binaries
-# .press.toml names, signed with this Mac's Developer ID and notarised, and
-# keeps them, so a failure about the binary, the certificate or Apple's
-# answer stops the release before its tag, with nothing public yet.
-preflight = ['press check']
-pre_tag = ['scripts/gated', 'press prepare']
-# Once the tag and the release are up: press upload uploads the kept binaries
-# to the release and moves the Homebrew formula on to them. mint only warns
-# when it fails, so press upload <version>, run by hand, finishes the release.
-post_release = ['press upload']
+# checks this Mac, .press.toml and its process, the checkout, GitHub and the
+# tap for the new version, and fails in seconds where the signing keychain
+# won't open or the notary login has lapsed, before mint writes notes.
+# scripts/gated passes a commit whose tree scripts/gate recorded as passing
+# every gate, or one that changes only prose and pictures since such a tree,
+# once govulncheck, which needs the network, finds nothing; anything else
+# runs every gate in full, as CLAUDE.md lists them. Then press run prepare,
+# last so mint commits only the changelog after it, builds the binaries
+# .press.toml names in a fresh worktree, signed with this Mac's Developer ID
+# and notarised, and keeps them, so a failure about the binary, the
+# certificate or Apple's answer stops the release before its tag, with
+# nothing public yet.
+preflight = ['press check "$MINT_NEW_VERSION"']
+pre_tag = ['scripts/gated', 'press run prepare "$MINT_NEW_VERSION"']
+# Once the tag and the release are up: press run publish uploads the kept
+# binaries to the release and fills the Homebrew formula from
+# packaging/homebrew/terrace.rb. mint only warns when it fails, so
+# press run publish <version>, run by hand, finishes the release.
+post_release = ['press run publish "$MINT_NEW_VERSION"']
 
 [release]
 # Out of the release notes alone: the demo world and its tapes, the art, the

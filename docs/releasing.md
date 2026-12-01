@@ -1,12 +1,12 @@
 # Releasing terrace
 
-How a release is made, in order (decision 78). `mint` makes the release: its notes, version and tag. Its hooks run `press`, which builds, signs, notarises and ships:
+How a release is made, in order (decision 78). `mint` makes the release: its notes, version and tag. Its hooks run `press`, which builds, signs, notarises and ships. terrace ships through press, its config is `.press.toml`, and an agent runs `press agent` before changing its release:
 
 | Hook | Runs | Does |
 |---|---|---|
-| `preflight` | `press check` | fails in seconds where the signing keychain won't open or the notary login has lapsed |
-| `pre_tag` | `scripts/gated`, then `press prepare` | the gates, then the macOS arm64 and amd64 binaries, built, signed, notarised and kept, before anything is public |
-| `post_release` | `press upload` | the archives on the GitHub release, and the Homebrew formula moved on to them |
+| `preflight` | `press check <version>` | fails in seconds where the signing keychain won't open or the notary login has lapsed |
+| `pre_tag` | `scripts/gated`, then `press run prepare <version>` | the gates, then the macOS arm64 and amd64 binaries, built, signed, notarised and kept, before anything is public |
+| `post_release` | `press run publish <version>` | the archives on the GitHub release, and the Homebrew formula filled from `packaging/homebrew/terrace.rb` |
 
 ## Before
 
@@ -30,12 +30,12 @@ It needs, on this Mac:
 - the notarytool profile, signed in;
 - `gh`, signed in with write access to `leeovery/terrace` and the right to dispatch to `leeovery/homebrew-tools`;
 - Rosetta, as `press` runs the amd64 binary to check its version;
-- `mint` (`brew install leeovery/tools/mint`) and `press`, both on the PATH, with what `press` needs itself: Go, `uv` and Xcode's command-line tools, which `press check` reports;
+- `mint` (`brew install leeovery/tools/mint`) and `press`, both on the PATH, with what `press` needs itself: Go and Xcode's command-line tools, which `press check` reports;
 - the network, for `govulncheck`, which `scripts/gated` runs even on a tree it passes;
 - where `scripts/gated` falls back to every gate, every gate's tools: `golangci-lint`, and `mise` with the pinned `shellcheck`, `tofu` and `terragrunt` the demo world's checks run, and macOS's own bash 3.2 at `/bin/bash`.
 
 ## After
 
-1. If `press upload` failed, mint only warned: run `press upload 0.1.0` to finish the release.
+1. If `press run publish` failed, mint only warned: run `press run publish 0.1.0` to finish the release.
 2. On a clean Mac, `brew install leeovery/tools/terrace`, then `terrace --version` prints `terrace 0.1.0`.
 3. `go install github.com/leeovery/terrace/cmd/terrace@v0.1.0`, then `terrace --version` prints `terrace 0.1.0`.
