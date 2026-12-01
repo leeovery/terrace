@@ -34,10 +34,10 @@ diff_exclude = [
 # every gate, or one that changes only prose and pictures since such a tree,
 # once govulncheck, which needs the network, finds nothing; anything else
 # runs every gate in full, as CLAUDE.md lists them. Then press run prepare,
-# last so mint commits only the changelog after it, builds the binaries
-# .press.toml names in a fresh worktree, signed with this Mac's Developer ID
-# and notarised, and keeps them, so a failure about the binary, the
-# certificate or Apple's answer stops the release before its tag, with
+# last so mint commits only .press.toml's bookkeeping after it, builds the
+# binaries .press.toml names in a fresh worktree, signed with this Mac's
+# Developer ID and notarised, and keeps them, so a failure about the binary,
+# the certificate or Apple's answer stops the release before its tag, with
 # nothing public yet.
 preflight = ['press check "$MINT_NEW_VERSION"']
 pre_tag = ['scripts/gated', 'press run prepare "$MINT_NEW_VERSION"']

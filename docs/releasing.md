@@ -26,9 +26,8 @@ The first release names its version: a plain `./release` would propose 0.0.1. Ad
 
 It needs, on this Mac:
 - the signing keychain, with its one Developer ID identity, first on the keychain search list, and its password where `press`'s config says;
-- the notarytool profile, signed in;
+- the App Store Connect key press notarises with, set up as `press agent setup` says;
 - `gh`, signed in with write access to `leeovery/terrace`, and git with push access to `leeovery/homebrew-tools`, where press's tap block pushes the formula;
-- Rosetta, as `press` runs the amd64 binary to check its version;
 - `mint` (`brew install leeovery/tools/mint`) and `press`, both on the PATH, with what `press` needs itself: Go and Xcode's command-line tools, which `press check` reports;
 - the network, for `govulncheck`, which `scripts/gated` runs even on a tree it passes;
 - where `scripts/gated` falls back to every gate, every gate's tools: `golangci-lint`, and `mise` with the pinned `shellcheck`, `tofu` and `terragrunt` the demo world's checks run, and macOS's own bash 3.2 at `/bin/bash`.
