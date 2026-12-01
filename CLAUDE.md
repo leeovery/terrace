@@ -54,3 +54,12 @@ PATH=/bin:$PATH demo/check.sh
 - **Comments are rare and earned:** only what the code can't say, such as a non-obvious constraint, or something that looks wrong but was proven right (say so). Never narration.
 - **Nothing estate-specific or personal, ever**, in code, tests, fixtures, docs or commit messages: no real account IDs, account or repo names, profile names, emails or machine names. Use the demo world's acme names (acme-prod, acme-staging, acme-shared) and AWS's documentation account IDs (111122223333, 444455556666, 777788889999).
 - **Hands off the real install.** Tests never read or write the real `~/.local/state/terrace` or `~/.aws`, and never reach AWS: set `XDG_STATE_HOME` and `HOME` to temporary folders where it matters, write files under `t.TempDir()`, and set variables with `t.Setenv`. Tests that run git give it an environment of their own, with `HOME`, `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM` set, so the user's git config can't leak in. A search up the folder tree takes a stop folder (`repo.Finder.Stop`), so no test reads above its temporary folder.
+
+## Releasing with mint
+
+This repo releases with mint: `./release` runs `mint release` with the
+flags you pass. Run `mint agent release` before releasing or suggesting a
+release, and `mint agent` for mint's other guides.
+
+The person releases this repo. When changes worth releasing have landed, say so and hand over
+the release command. Release only when the person asks you to.
