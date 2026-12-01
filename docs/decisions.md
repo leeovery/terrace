@@ -1799,3 +1799,19 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Considered.**
 - A solid staircase: generic, and heavy.
 - Three separate bars with water along their tops: read as a bar chart or a left-align icon.
+
+## 82. The release runs through press's process, not its old verbs
+
+**Date:** 2026-12-01 · **Status:** Lee's call, in moving every project onto press 0.1.0. It amends decision 78's first point.
+
+**Source.** press 0.1.0, the Go press, replaced the Python press that `press prepare` and `press upload` belonged to. Every project of Lee's moved onto it the same day, terrace in PR #5.
+
+**Decision.**
+1. **`.press.toml` is press's schema 2.** It picks the `go-tool` process, which builds macOS arm64 and amd64, signs, notarises and keeps them before the tag, then attaches them to the GitHub release and fills the formula after it.
+2. **The formula is filled from `packaging/homebrew/terrace.rb`,** and press pushes it to the tap itself. Nothing is dispatched to the tap.
+3. **`.mint.toml`'s hooks run press's check in `preflight`, `scripts/gated` then press's prepare in `pre_tag`, and press's publish in `post_release`,** each given the version. `scripts/gated` stays first, as decision 78 set it.
+4. **`docs/releasing.md` says what each hook does,** and that an agent runs `press agent` before changing the release.
+
+**Why.** One release tool for every project, configured in the repo, with press's own guide as the one place its commands are explained.
+
+**Considered.** Keeping the old verbs: they belonged to the Python press, which is gone.
