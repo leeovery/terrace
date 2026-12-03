@@ -37,6 +37,26 @@ func frameAccounts() []listview.Account {
 	return out
 }
 
+// unguardedAccounts are an estate's with no account guard, where the
+// environment holds no credentials and its production tier names no
+// profile, so its own config chooses them (accounts-unguarded-*).
+func unguardedAccounts() []listview.Account {
+	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
+	return []listview.Account{{Units: 63, Tiers: []config.TierName{"production"}, Gated: []config.TierName{"production"},
+		Profiles: []lists.Profile{{Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
+			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}}}}
+}
+
+// unguardedProfileAccounts are an estate's with no account guard, whose
+// production tier names the acme-prod profile, signed in until 21:00
+// (accounts-unguarded-profile-*).
+func unguardedProfileAccounts() []listview.Account {
+	return []listview.Account{{Units: 63, ID: "111122223333", Tiers: []config.TierName{"production"},
+		Profiles: []lists.Profile{{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
+			Login: lists.Login{SignedIn: true, Until: seamtest.At(21, 0, 0), Command: "aws sso login --profile acme-prod"},
+			Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}}
+}
+
 // deletingAccounts are the frames' accounts with their delete sign-ins
 // (accounts-delete-*): acme-shared's not set up, in the acme sso-session,
 // its permission set DeleteAccess; and acme-prod's and acme-shared's tiers

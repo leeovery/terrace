@@ -227,8 +227,6 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 			[]string{"signed out · expired 2d ago"}},
 		{"a login command shown safe", []lists.Profile{{Login: lists.Login{Command: "aws sso login --profile acme\x1b[2J"}}},
 			[]string{"     aws sso login --profile acme\n"}},
-		{"the estate's config choosing", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}}},
-			[]string{"the estate's config chooses its credentials"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -458,6 +456,58 @@ func TestAnAccountWithoutTheGuardIsNamedByItsProfile(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("accounts reads\n%s\nwant %q in it", got, want)
 		}
+	}
+}
+
+// Decision 82: without the account guard, an account whose credentials
+// the estate's own config chooses is no account terrace can show. Where
+// it's the only one, the list says terrace doesn't know the accounts and
+// how to name them, with no count; beside others, it's left out, and a
+// pointer under them names the account guard. With the guard set, the
+// list is as it was.
+func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
+	t.Parallel()
+	empty := lists.Profile{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}},
+		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}}
+	chosen := listview.Account{Tiers: []config.TierName{"production"}, Gated: []config.TierName{"production"}, Profiles: []lists.Profile{empty}}
+	profiled := listview.Account{ID: "111122223333", Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true},
+		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}
+	pointer := "name the estate's accounts with an account_guard block in terrace.hcl"
+	link := "   github.com/leeovery/terrace/blob/main/docs/config.md\n"
+	tests := []struct {
+		name     string
+		accounts []listview.Account
+		want     []string
+		unwanted []string
+	}{
+		{"no guard, the environment empty", []listview.Account{chosen},
+			[]string{"~/infra\n", " · terrace doesn't know this estate's accounts yet\n", "   name them with an account_guard block in terrace.hcl", link},
+			[]string{"account ", "accounts\n", "the environment's credentials", "can't check", "chooses its credentials", pointer}},
+		{"no guard, a profile named", []listview.Account{profiled},
+			[]string{"~/infra · 1 account", "✓ acme-prod ", "\n   " + pointer + "\n", link},
+			[]string{"doesn't know"}},
+		{"no guard, a profile beside the environment empty", []listview.Account{profiled, chosen},
+			[]string{"~/infra · 1 account", "✓ acme-prod ", pointer, link},
+			[]string{"the environment's credentials", "can't check", "doesn't know"}},
+		{"the guard set", frameAccounts(),
+			[]string{"~/infra · 3 accounts"},
+			[]string{"account_guard", "docs/config.md", "doesn't know"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := text(listview.Accounts{Repo: "~/infra", Accounts: tt.accounts, When: listedAt}.Rows(120)) + "\n"
+			for _, want := range tt.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("accounts reads\n%s\nwant %q in it", got, want)
+				}
+			}
+			for _, not := range tt.unwanted {
+				if strings.Contains(got, not) {
+					t.Errorf("accounts reads\n%s\nwant no %q in it", got, not)
+				}
+			}
+		})
 	}
 }
 

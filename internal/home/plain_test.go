@@ -6,6 +6,9 @@ import (
 
 	"github.com/leeovery/terrace/internal/home"
 	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/listview"
+	"github.com/leeovery/terrace/internal/seam/seamtest"
 )
 
 // plainText is rows' text, a line a row, trailing blanks trimmed.
@@ -52,6 +55,38 @@ func TestPlainHomePrintsTheRunsGoingAndTheLogins(t *testing.T) {
 			t.Parallel()
 			if got := plainText(home.Plain(tt.world, 120, at1410)); got != tt.want {
 				t.Errorf("plain home reads\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// Without the account guard, a login whose credentials the estate's own
+// config chooses is no account terrace knows: the logins leave it out,
+// and where it's the only one, the line says the accounts are unknown and
+// what names them.
+func TestTheLoginsLeaveOutAnAccountTerraceDoesNotKnow(t *testing.T) {
+	t.Parallel()
+	when := listview.When{Now: at1410, Zone: seamtest.Zone}
+	empty := lists.Profile{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}}
+	unknown := home.LoginOf(listview.Account{Profiles: []lists.Profile{empty}}, when)
+	profiled := home.LoginOf(listview.Account{Profiles: []lists.Profile{signedIn("acme-prod")}}, when)
+	tests := []struct {
+		name   string
+		logins []home.Login
+		want   string
+	}{
+		{"every one unknown", []home.Login{unknown}, " · accounts unknown: add an account_guard to terrace.hcl"},
+		{"one known", []home.Login{profiled, unknown}, " ✓ acme-prod"},
+		{"the guard set", logins(), " ✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := idleWorld()
+			w.Logins = tt.logins
+			lines := strings.Split(plainText(home.Plain(w, 120, at1410)), "\n")
+			if len(lines) < 3 || lines[2] != tt.want {
+				t.Errorf("plain home reads\n%s\nwant its logins %q", strings.Join(lines, "\n"), tt.want)
 			}
 		})
 	}

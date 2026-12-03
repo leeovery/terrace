@@ -1,0 +1,6 @@
+ terrace ─ accounts                                  ~/infra · 1 account
+
+ ✓ acme-prod   111122223333   signed in · 6h 49m left
+
+   name the estate's accounts with an account_guard block in terrace.hcl
+   github.com/leeovery/terrace/blob/main/docs/config.md

@@ -39,11 +39,28 @@ const noDeleteRole = "<the permission set that can delete>"
 // The gap between an account row's columns.
 const accountGap = 3
 
-// Rows are the list laid out at a terminal width columns wide.
+// configDoc is where terrace.hcl's account_guard block is told of.
+const configDoc = "github.com/leeovery/terrace/blob/main/docs/config.md"
+
+// Rows are the list laid out at a terminal width columns wide. Without the
+// account guard, an account the estate's own config chooses credentials
+// for is no account terrace can show: where it's the only one, the list
+// says terrace doesn't know the accounts, and where there are others, it
+// points under them at the account guard that would name them.
 func (a Accounts) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
+	title := []ink.Span{ink.S("accounts", ink.Bold)}
+	unguarded := slices.ContainsFunc(a.Accounts, func(acc Account) bool { return acc.Name == "" })
+	a.Accounts = slices.DeleteFunc(slices.Clone(a.Accounts), Account.Unknown)
+	if unguarded && len(a.Accounts) == 0 {
+		header(p, title, faint(ink.Verbatim(a.Repo)))
+		p.Line().Put(1, "·", ink.CyanPen)
+		wrapAt(p, 3, "terrace doesn't know this estate's accounts yet", ink.Plain)
+		guardPointer(p, "name them with an account_guard block in terrace.hcl, and this lists each account, its login and its delete sign-in:")
+		return p.Rows()
+	}
 	n := flow.Plural(len(a.Accounts), "account", "accounts")
-	header(p, []ink.Span{ink.S("accounts", ink.Bold)}, faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
+	header(p, title, faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
 	warned := false
 	for _, acc := range a.Accounts {
 		warned = acc.warn(p) || warned
@@ -55,7 +72,29 @@ func (a Accounts) Rows(width int) []ink.Row {
 	for _, acc := range a.Accounts {
 		acc.row(p, cols, a.When)
 	}
+	if unguarded {
+		p.Gap(1)
+		guardPointer(p, "name the estate's accounts with an account_guard block in terrace.hcl")
+	}
 	return p.Rows()
+}
+
+// guardPointer writes words, then the link to the account guard's
+// documentation alone on its line, faint at column 3. The link is never
+// wrapped or cut, so it copies whole where the terminal wraps it.
+func guardPointer(p *flow.Page, words string) {
+	wrapAt(p, 3, words, ink.Faint)
+	p.Line().Put(3, configDoc, ink.Faint)
+	p.Next()
+}
+
+// Unknown reports whether acc is no account terrace knows: without the
+// account guard, the environment held no credentials for its profile, so
+// the estate's own config chooses them (spec 6.3.6).
+func (acc Account) Unknown() bool {
+	return acc.Name == "" && len(acc.Profiles) > 0 && !slices.ContainsFunc(acc.Profiles, func(p lists.Profile) bool {
+		return p.Login.Unchecked.Reason != lists.UncheckedEnvironmentEmpty
+	})
 }
 
 // warn writes acc's write-access warning on p, where it has one: a yellow
@@ -337,8 +376,6 @@ func (acc Account) standing(w When) standing {
 		return signedOut(out, w)
 	case len(reaches) > 0:
 		return standing{mark: bad, words: "signed in to " + string(reaches[0].Login.Reaches) + ", not this one", pen: ink.RedPen}
-	case len(untold) > 0 && untold[0].Login.Unchecked.Reason == lists.UncheckedEnvironmentEmpty:
-		return standing{mark: ink.S("·", ink.Faint), words: "the estate's config chooses its credentials", pen: ink.Plain}
 	case len(untold) > 0:
 		return standing{mark: ink.S("·", ink.Faint), words: because("can't check the login", untold[0].Login.Unchecked), pen: ink.YellowPen}
 	}
