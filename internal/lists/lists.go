@@ -44,8 +44,12 @@ type Lister struct {
 // The parts of the lists' own work, as they tell them; their checks' are
 // start's.
 const (
+	// PartProfileLogins is, without the account guard, each everyday
+	// profile's login, its count the profiles; with the guard, accounts
+	// tells its logins as start.PartLogins, its count the accounts.
+	PartProfileLogins progress.Part = "profile_logins"
 	// PartWriteAccess is each account's write access and delete sign-ins,
-	// its count the accounts.
+	// its count the accounts, or without the guard the everyday profiles.
 	PartWriteAccess progress.Part = "write_access"
 	// PartOutputs is the units' outputs read, its count the units.
 	PartOutputs progress.Part = "outputs"

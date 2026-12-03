@@ -164,29 +164,51 @@ func TestAccountsStopsAsItsCommandEnds(t *testing.T) {
 }
 
 // Decision 85: accounts tells its logins as they start, counting the
-// accounts, and as they land; then its write access the same.
+// accounts, and as they land; then its write access the same. Without the
+// account guard, its logins are the profiles', counting them.
 func TestAccountsTellsItsLoginsThenItsWriteAccess(t *testing.T) {
-	s, c, names := sevenAccounts(t)
-	var (
-		mu   sync.Mutex
-		told []progress.Report
-	)
-	tell := func(r progress.Report) {
-		mu.Lock()
-		defer mu.Unlock()
-		told = append(told, r)
+	tests := []struct {
+		name   string
+		estate func(t *testing.T) (*surveyor, cloud.Cloud)
+		logins progress.Part
+		count  int
+	}{
+		{"the guard set", func(t *testing.T) (*surveyor, cloud.Cloud) {
+			t.Helper()
+			s, c, _ := sevenAccounts(t)
+			return s, c
+		}, start.PartLogins, 7},
+		{"no guard", func(t *testing.T) (*surveyor, cloud.Cloud) {
+			t.Helper()
+			s, c := unguardedEstate(t)
+			return s, c
+		}, lists.PartProfileLogins, 2},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, c := tt.estate(t)
+			var (
+				mu   sync.Mutex
+				told []progress.Report
+			)
+			tell := func(r progress.Report) {
+				mu.Lock()
+				defer mu.Unlock()
+				told = append(told, r)
+			}
 
-	if _, err := lister(s, &tg{}, c, records(t, nil)).Accounts(t.Context(), root, tell); err != nil {
-		t.Fatalf("Accounts() error = %v", err)
-	}
+			if _, err := lister(s, &tg{}, c, records(t, nil)).Accounts(t.Context(), root, tell); err != nil {
+				t.Fatalf("Accounts() error = %v", err)
+			}
 
-	n := len(names)
-	want := []progress.Report{
-		{Part: start.PartLogins, Count: n}, {Part: start.PartLogins, Count: n, Landed: true},
-		{Part: lists.PartWriteAccess, Count: n}, {Part: lists.PartWriteAccess, Count: n, Landed: true},
-	}
-	if !slices.Equal(told, want) {
-		t.Errorf("Accounts() told %+v, want %+v", told, want)
+			n := tt.count
+			want := []progress.Report{
+				{Part: tt.logins, Count: n}, {Part: tt.logins, Count: n, Landed: true},
+				{Part: lists.PartWriteAccess, Count: n}, {Part: lists.PartWriteAccess, Count: n, Landed: true},
+			}
+			if !slices.Equal(told, want) {
+				t.Errorf("Accounts() told %+v, want %+v", told, want)
+			}
+		})
 	}
 }

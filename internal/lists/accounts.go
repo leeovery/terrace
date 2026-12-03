@@ -226,7 +226,8 @@ func (l Lister) Accounts(ctx context.Context, cwd string, tell progress.Tell) ([
 
 // Logins asks the cloud of e's accounts, as Accounts lists them: first
 // each everyday profile's login, told as start.PartLogins, counting the
-// accounts; then each account's write access and delete sign-ins, told as
+// accounts, or without the guard as PartProfileLogins, counting the
+// profiles; then each account's write access and delete sign-ins, told as
 // PartWriteAccess. Each step asks cloud.AtOnce at a time, each account's
 // answers its own, in e's order. Asked again, it asks again, of the
 // accounts e found.
@@ -383,9 +384,14 @@ type login struct {
 
 // logins asks whose credentials each everyday profile of groups holds,
 // once for each credentials, cloud.AtOnce at a time, told as
-// start.PartLogins, counting the groups' accounts.
+// start.PartLogins, counting the groups' accounts; without the guard, a
+// group is a profile's, and they're told as PartProfileLogins.
 func (a asking) logins(ctx context.Context, groups []group, tell progress.Tell) (map[cloud.Credentials]login, error) {
-	defer tell.Start(start.PartLogins, len(groups))()
+	part := start.PartLogins
+	if a.guard == nil {
+		part = PartProfileLogins
+	}
+	defer tell.Start(part, len(groups))()
 	var (
 		profiles []config.ProfileName
 		creds    []cloud.Credentials

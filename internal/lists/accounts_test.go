@@ -439,20 +439,31 @@ account_guard {
 	}
 }
 
-// 2.5.6: with no guard, accounts lists the everyday profiles the units'
-// tiers name, each with the account it reaches; the environment's own
-// credentials where a tier names none.
-func TestAccountsWithNoGuardListsTheProfiles(t *testing.T) {
-	const unguarded = `
+// unguarded is an estate's config with no account guard: production's
+// units planned with acme-prod, the rest with the environment's own
+// credentials.
+const unguarded = `
 tier "production" {
   match         = ["*/production/**"]
   apply         = "human"
   plan_profile  = "acme-prod"
 }
 `
+
+// unguardedEstate is a survey of unguarded's units, and its cloud, which
+// knows the environment's credentials as acme-staging's.
+func unguardedEstate(t *testing.T) (*surveyor, *cloudtest.Fake) {
+	t.Helper()
 	c := signedIn()
 	c.SetIdentity(cloud.Identity{Credentials: cloud.EnvironmentCredentials(), Account: staging.ID})
-	s := &surveyor{survey: surveyOf(t, unguarded, nil, prodAPI, toolsCI)}
+	return &surveyor{survey: surveyOf(t, unguarded, nil, prodAPI, toolsCI)}, c
+}
+
+// 2.5.6: with no guard, accounts lists the everyday profiles the units'
+// tiers name, each with the account it reaches; the environment's own
+// credentials where a tier names none.
+func TestAccountsWithNoGuardListsTheProfiles(t *testing.T) {
+	s, c := unguardedEstate(t)
 
 	got := accounts(t, s, c)
 

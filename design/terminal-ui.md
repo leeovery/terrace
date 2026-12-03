@@ -137,7 +137,7 @@ The question, the sign-in and the detach-or-cancel question are live too, each i
 
 | Command | The header | The line |
 |---|---|---|
-| `accounts` | ` terrace ─ accounts`, the repo on the right | `⠋ checking · units · logins · write access`; once the units land, `logins for 7 accounts` |
+| `accounts` | ` terrace ─ accounts`, the repo on the right | `⠋ checking · units · logins · write access`; once the units land, `logins for 7 accounts`, or without the account guard, where each row is an everyday profile's, `logins for 3 profiles` |
 | `ls [path]` | ` terrace ─ ls`, the path, the repo on the right | `⠋ finding units` |
 | `output <target>` | ` terrace ─ output acme-prod/production` | `⠋ checking · units · logins · the config`, then `⠋ reading outputs · 12 units` |
 | `plan`, `apply`, `destroy` | the run's title with no code, ` terrace  plan acme-prod/production`: the run has its code once it's made | `⠋ checking · Terragrunt · units · logins · the config` |

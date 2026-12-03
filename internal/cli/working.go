@@ -68,25 +68,38 @@ func (r reports) under(parts ...naming) []flow.Part {
 // The parts of the commands' work as their working lines name them
 // (design/terminal-ui.md, "The working line").
 var (
-	terragruntPart = called(start.PartTerragrunt, "Terragrunt")
-	unitsPart      = called(start.PartUnits, "units")
-	loginsPart     = naming{part: start.PartLogins, words: func(r progress.Report) flow.Part {
-		if r.Count == 0 {
-			return flow.Part{Name: "logins"}
-		}
-		return flow.Part{Name: "logins for " + flow.Plural(r.Count, "account", "accounts"), Short: "logins"}
-	}}
-	configPart      = called(start.PartConfig, "the config")
-	writeAccessPart = called(lists.PartWriteAccess, "write access")
-	outputsPart     = naming{part: lists.PartOutputs, words: func(r progress.Report) flow.Part {
+	terragruntPart    = called(start.PartTerragrunt, "Terragrunt")
+	unitsPart         = called(start.PartUnits, "units")
+	loginsPart        = loginsFor(start.PartLogins, "account", "accounts")
+	profileLoginsPart = loginsFor(lists.PartProfileLogins, "profile", "profiles")
+	configPart        = called(start.PartConfig, "the config")
+	writeAccessPart   = called(lists.PartWriteAccess, "write access")
+	outputsPart       = naming{part: lists.PartOutputs, words: func(r progress.Report) flow.Part {
 		return flow.Part{Name: flow.Plural(r.Count, "unit", "units")}
 	}}
 )
 
+// loginsFor names the logins part, counting what it checks the logins of,
+// one and many, once it's told how many; "logins" alone till then, and
+// where room is short.
+func loginsFor(part progress.Part, one, many string) naming {
+	return naming{part: part, words: func(r progress.Report) flow.Part {
+		if r.Count == 0 {
+			return flow.Part{Name: "logins"}
+		}
+		return flow.Part{Name: "logins for " + flow.Plural(r.Count, one, many), Short: "logins"}
+	}}
+}
+
 // accountsDoing is what accounts is doing: checking its units, then each
-// account's login, then its write access.
+// account's login, then its write access. Without the account guard, the
+// logins are the everyday profiles', counted as such.
 func accountsDoing(r reports) flow.Doing {
-	return flow.Doing{Verb: "checking", Parts: r.under(unitsPart, loginsPart, writeAccessPart)}
+	logins := loginsPart
+	if _, profiles := r[lists.PartProfileLogins]; profiles {
+		logins = profileLoginsPart
+	}
+	return flow.Doing{Verb: "checking", Parts: r.under(unitsPart, logins, writeAccessPart)}
 }
 
 // lsDoing is what ls is doing.

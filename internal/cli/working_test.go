@@ -94,6 +94,13 @@ func checkingAccounts(ctx context.Context, tell progress.Tell) error {
 		step{start.PartLogins, 7, 2 * time.Second}, step{lists.PartWriteAccess, 7, 2 * time.Second})
 }
 
+// checkingProfiles is accounts' work without the account guard: as
+// checkingAccounts, but its one profile's login counted as a profile's.
+func checkingProfiles(ctx context.Context, tell progress.Tell) error {
+	return parts(ctx, tell, step{start.PartTerragrunt, 0, 0}, step{start.PartUnits, 0, time.Second},
+		step{lists.PartProfileLogins, 1, 2 * time.Second}, step{lists.PartWriteAccess, 1, 2 * time.Second})
+}
+
 // checkingStart is a start's checks as the tests have them: Terragrunt's
 // version in half a second, the units in a second, the logins in two, the
 // config in two.
@@ -191,20 +198,22 @@ func TestAccountsShowsItsHeaderThenWhatItsChecking(t *testing.T) {
 }
 
 // Decisions 83 and 85: where terrace doesn't know the estate's accounts,
-// the page settles under the same header the working line had, the repo
-// on its right and no count, saying so in place of the rows.
+// the working line counts the logins it checks as profiles', and the page
+// settles under the same header the working line had, the repo on its
+// right and no count, saying so in place of the rows.
 func TestAccountsTerraceDoesntKnowSettleUnderTheWorkingLine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.lists.accounts, w.lists.working = unguardedAccounts(), checkingAccounts
+		w.lists.accounts, w.lists.working = unguardedAccounts(), checkingProfiles
 		term, _ := watchedOn(w, 73)
 		since := time.Now()
 		done := running(t.Context(), w, term, "accounts")
 		header := spaced(" terrace ─ accounts", "/srv/infra", 73)
 
 		sleepTo(since, 1500*time.Millisecond)
-		if got := shown(t, term); len(got) != 3 || got[0] != header {
-			t.Errorf("as it checks, accounts shows %q, want its header %q over its working line", got, header)
+		want := []string{header, "", spaced(" ⠋ checking · logins for 1 profile · write access", "1s", 73)}
+		if got := shown(t, term); !slices.Equal(got, want) {
+			t.Errorf("as it checks, accounts shows\n%q\nwant\n%q", got, want)
 		}
 
 		code, _ := done()
