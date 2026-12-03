@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+
+	"github.com/leeovery/terrace/internal/cloud"
 )
 
 // A sign-in's renewal is held by one caller at a time: the next waits
@@ -50,4 +52,21 @@ func TestASignInsRenewalIsHeldByOneCallerAtATime(t *testing.T) {
 			t.Errorf("the hold of a caller whose context ended = %v, want %v", gaveUpErr, context.Canceled)
 		}
 	})
+}
+
+// A session's sign-in that expires between terrace's renewal of it and the
+// SDK's read of it, as one the service gave a moment's life, is renewed
+// once more, and the permission set's credentials asked for again.
+func TestASignInExpiredAsTheSDKReadsItIsRenewedOnceMore(t *testing.T) {
+	home := newHome(t)
+	cacheSignIn(t, home, sessionKey, renewable)
+	f := newFakeAWS(t)
+	f.lifetimes = []int{0}
+	ic := &cloud.IdentityCenter{Session: sessionKey, StartURL: legacyKey, Region: "eu-west-2", AccountID: prodID, RoleName: "ReadOnly"}
+
+	creds, err := f.client(home).ssoCredentials(ic, f).Retrieve(t.Context())
+
+	if err != nil || creds.AccessKeyID != "AKIDPRODRO" || f.renewalsSent() != 2 {
+		t.Errorf("Retrieve() = %q, %v, renewing %d times; want AKIDPRODRO, renewed twice", creds.AccessKeyID, err, f.renewalsSent())
+	}
 }

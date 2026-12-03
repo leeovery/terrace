@@ -339,10 +339,10 @@ func (f *fakeAWS) renewalsSent() int {
 // renew it once, by whatever way they're asked: the others wait while it
 // renews, then read it renewed, rather than send the refresh token it
 // spent, which the service would refuse. So for the environment's
-// credentials beside a named profile's, and for a token terrace's clock
+// credentials beside a named profile's, the SDK reading the environment's
+// sign-in once terrace has renewed it; and for a token terrace's clock
 // still finds unexpired but the SDK's finds expired, which terrace renews
-// as the SDK asks for the permission set's credentials, the SDK renewing
-// nothing itself.
+// before the SDK reads it, the SDK renewing nothing itself.
 func TestCredentialsOfOneSignInAskedAtOnceRenewItOnce(t *testing.T) {
 	sdkExpired := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
 	expiredToTheSDK := func(t *testing.T, home string, a *AWS) {

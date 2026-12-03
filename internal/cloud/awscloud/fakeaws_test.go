@@ -312,6 +312,9 @@ type fakeAWS struct {
 	// onTokenRefused, where it's set, runs as the portal refuses an access
 	// token it doesn't accept.
 	onTokenRefused func()
+	// lifetimes are the seconds each renewal's access token lasts, in
+	// turn, an hour once they're used up.
+	lifetimes []int
 	// device is the device sign-in the OIDC service runs: the errors its
 	// token is asked for with in turn before it hands one out, and every
 	// call it's had of it, with what the call sent.
@@ -703,13 +706,17 @@ func (f *fakeAWS) createToken(w http.ResponseWriter, r *http.Request) {
 	spent := f.spent[refresh]
 	f.spent[refresh] = true
 	f.tokens[f.renewed] = true
+	lifetime := 3600
+	if len(f.lifetimes) > 0 {
+		lifetime, f.lifetimes = f.lifetimes[0], f.lifetimes[1:]
+	}
 	f.mu.Unlock()
 	if spent {
 		portalError(w, http.StatusBadRequest, "InvalidGrantException")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	reply(w, `{"accessToken":%q,"expiresIn":3600,"refreshToken":"refresh-2","tokenType":"Bearer"}`, f.renewed)
+	reply(w, `{"accessToken":%q,"expiresIn":%d,"refreshToken":"refresh-2","tokenType":"Bearer"}`, f.renewed, lifetime)
 }
 
 // portalStatus is the HTTP status the portal gives each error code it

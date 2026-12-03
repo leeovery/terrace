@@ -112,9 +112,8 @@ func (a *AWS) stsClient(creds aws.CredentialsProvider, region cloud.Region, clie
 // walks the profile the SDK resolved as it walks a named one, to know the
 // principals behind them and the login command that signs them in. Where
 // that profile signs in through an Identity Center session, terrace renews
-// the sign-in before the credentials are asked for, and asks for them as
-// it asks for a named profile's (renewedSignIn), so the SDK never renews
-// the sign-in beside terrace's own renewals.
+// the sign-in first (signedInFirst), so the SDK reads it renewed rather
+// than renew it beside terrace's own renewals.
 func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 	c := cloud.EnvironmentCredentials()
 	client, err := a.client(a.cfg.CABundle)
@@ -138,18 +137,32 @@ func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 		s.login = profile.LoginCommand()
 	}
 	if ic := s.chain.base.ic; ic != nil {
-		if tok, err := a.ssoToken(ctx, ic, client); err == nil {
-			s.until = tok.signedInUntil
-		}
-		if p, err := a.provider(s.chain, client); err == nil {
-			cfg.Credentials = aws.NewCredentialsCache(p)
-		}
+		s.until = a.signedInFirst(ctx, ic, client)
 	}
 	if err := a.retrieved(ctx, s, cfg.Credentials); err != nil {
 		return nil, err
 	}
 	s.sts, s.iam = sts.NewFromConfig(cfg), iam.NewFromConfig(cfg)
 	return s, nil
+}
+
+// signedInFirst renews ic's sign-in where it's a session's, as the SDK
+// would renew it, one caller at a time (renew), before the SDK reads it
+// for the environment's credentials, and is when it ends, zero where it
+// renews its own access token or the end isn't known. A renewal that
+// fails is left for the credentials to meet, as they're asked for, and
+// asked again of the sign-in once they're refused (environmentRefused).
+func (a *AWS) signedInFirst(ctx context.Context, ic *cloud.IdentityCenter, client aws.HTTPClient) time.Time {
+	if ic.Session != "" {
+		if _, err := a.renew(ctx, a.tokenPath(ic), ic.Region, client); err != nil {
+			return time.Time{}
+		}
+	}
+	tok, err := a.ssoToken(ctx, ic, client)
+	if err != nil {
+		return time.Time{}
+	}
+	return tok.signedInUntil
 }
 
 // retrieved asks for the environment's credentials, their failure the
