@@ -273,26 +273,57 @@ func TestNoWorkingLineWhereNoOneWatches(t *testing.T) {
 	}
 }
 
-// Decision 85: an interrupt as a list gathers erases its block and shows
-// the cursor, and the list exits as interrupted.
+// Decision 85: an interrupt as a list gathers, or Ctrl-\ as it sends
+// SIGQUIT, erases its block and shows the cursor, the terminal put back
+// from its hush, and the list exits as interrupted.
 func TestAnInterruptPutsTheTerminalBack(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t)
-		w.lists.accounts, w.lists.working = someAccounts(), checkingAccounts
-		term, scr := watchedOn(w, 73)
-		ctx, interrupt := context.WithCancel(t.Context())
-		done := running(ctx, w, term, "accounts")
-		time.Sleep(2 * time.Second)
-		synctest.Wait()
+	tests := []struct {
+		name string
+		stop func(t *testing.T, w *world) (stop func(), ctx context.Context)
+	}{
+		{"an interrupt", func(t *testing.T, _ *world) (func(), context.Context) {
+			t.Helper()
+			ctx, interrupt := context.WithCancel(t.Context())
+			return interrupt, ctx
+		}},
+		{"Ctrl-\\", func(t *testing.T, w *world) (func(), context.Context) {
+			t.Helper()
+			quit := make(chan struct{})
+			w.quit = func(ctx context.Context) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(ctx)
+				go func() {
+					select {
+					case <-quit:
+						cancel()
+					case <-ctx.Done():
+					}
+				}()
+				return ctx, cancel
+			}
+			return func() { close(quit) }, t.Context()
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.lists.accounts, w.lists.working = someAccounts(), checkingAccounts
+				term, scr := watchedOn(w, 73)
+				stop, ctx := tt.stop(t, w)
+				done := running(ctx, w, term, "accounts")
+				time.Sleep(2 * time.Second)
+				synctest.Wait()
 
-		interrupt()
-		code, _ := done()
+				stop()
+				code, _ := done()
 
-		if got := shown(t, term); code != 130 || len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() || !scr.hushedThenPutBack() {
-			t.Errorf("interrupted, terrace accounts = %d, the terminal showing %q, the cursor hidden %t, Ctrl-Z handed back %t, hushed then put back %t; want 130, nothing, shown, handed back, put back",
-				code, got, term.CursorHidden(), scr.stops.released.Load(), scr.hushedThenPutBack())
-		}
-	})
+				if got := shown(t, term); code != 130 || len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() || !scr.hushedThenPutBack() {
+					t.Errorf("stopped by %s, terrace accounts = %d, the terminal showing %q, the cursor hidden %t, Ctrl-Z handed back %t, hushed then put back %t; want 130, nothing, shown, handed back, put back",
+						tt.name, code, got, term.CursorHidden(), scr.stops.released.Load(), scr.hushedThenPutBack())
+				}
+			})
+		})
+	}
 }
 
 // Decision 85: Ctrl-Z as a list gathers erases its block and shows the

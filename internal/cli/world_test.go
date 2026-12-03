@@ -75,8 +75,9 @@ type world struct {
 	in    io.Reader
 	// cloud holds the AWS config's profiles.
 	cloud *cloudtest.Fake
-	// terminated is Deps.Terminated; nil, none.
+	// terminated is Deps.Terminated, and quit Deps.Quit; nil, none.
 	terminated func(context.Context) (context.Context, context.CancelFunc)
+	quit       func(context.Context) (context.Context, context.CancelFunc)
 	// screen is Deps.Screen; nil, stdout is no terminal.
 	screen cli.Screen
 	// env is the environment Deps.Getenv reads.
@@ -217,6 +218,7 @@ func (w *world) deps() cli.Deps {
 		SignIns:    w.cloud,
 		Prompts:    prompts,
 		Terminated: w.terminated,
+		Quit:       w.quit,
 		Screen:     w.screen,
 		Getenv:     w.getenv,
 	}

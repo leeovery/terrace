@@ -61,6 +61,10 @@ type Deps struct {
 	// SIGHUP, which the lists take as an interrupt; nil ends it no more.
 	// A start and a run's process don't: a run outlives what started it.
 	Terminated func(ctx context.Context) (context.Context, context.CancelFunc)
+	// Quit is ctx, ended too as the process is sent SIGQUIT, as Ctrl-\
+	// sends it, which a list takes as an interrupt while it hushes the
+	// terminal, so the terminal is put back; nil ends it no more.
+	Quit func(ctx context.Context) (context.Context, context.CancelFunc)
 	// Screen is the terminal stdout is, for a run's view; nil where it's
 	// none.
 	Screen Screen

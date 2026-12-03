@@ -196,6 +196,14 @@ func (c commands) working(ctx context.Context, d display, w showing, work func(c
 	return drew, err
 }
 
+// quittable is ctx, ended too as Deps.Quit ends it, where it's set.
+func (c commands) quittable(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.deps.Quit == nil {
+		return context.WithCancel(ctx)
+	}
+	return c.deps.Quit(ctx)
+}
+
 // askPromptingFirst asks for the credentials that may ask the person
 // something on the terminal, such as a credential_process wanting an MFA
 // code, before the command takes the terminal to read its keys or hush it,
@@ -228,7 +236,8 @@ type page struct {
 // stops; and SIGTERM and SIGHUP end the gathering as an interrupt does,
 // the terminal put back. A list reads no keys, so Ctrl-C stays an
 // interrupt, but hushes the terminal until its page prints: an Enter
-// echoed would move the cursor under the block.
+// echoed would move the cursor under the block. Meanwhile Ctrl-\ ends the
+// gathering as an interrupt does, the terminal put back (Deps.Quit).
 func (c commands) gathered(cmd *cobra.Command, f format, w showing, gather func(context.Context, progress.Tell) (page, error)) error {
 	if !c.watchable(f) {
 		p, err := gather(cmd.Context(), nil)
@@ -243,6 +252,8 @@ func (c commands) gathered(cmd *cobra.Command, f format, w showing, gather func(
 		c.askPromptingFirst(ctx)
 	}
 	pal, asked := c.listPalette(ctx)
+	ctx, unquit := c.quittable(ctx)
+	defer unquit()
 	d := display{screen: c.screenNow(), stops: c.deps.Screen.TakeStops(), hushed: c.hush()}
 	defer func() { _ = d.close() }() // a terminal that won't be put back leaves nothing to try
 	d.out = flow.NewRegion(cmd.OutOrStdout(), pal, func() int { return d.screen().Width })

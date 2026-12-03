@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"os/signal"
@@ -122,11 +123,21 @@ func TestTerminatedLeavesAnIgnoredSIGHUPIgnored(t *testing.T) {
 }
 
 // SIGTERM and SIGHUP end the context the lists run under, as an interrupt
-// ends every command's, so a list stops Terragrunt and cleans up.
-func TestTerminatedEndsOnSIGTERMAndSIGHUP(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+// ends every command's, so a list stops Terragrunt and cleans up; and
+// SIGQUIT the context a hushed list runs under, rather than the process.
+func TestTheListsSignalsEndTheirContexts(t *testing.T) {
+	tests := []struct {
+		sig   syscall.Signal
+		ended func(context.Context) (context.Context, context.CancelFunc)
+	}{
+		{syscall.SIGTERM, terminated},
+		{syscall.SIGHUP, terminated},
+		{syscall.SIGQUIT, quit},
+	}
+	for _, tt := range tests {
+		sig := tt.sig
 		t.Run(sig.String(), func(t *testing.T) {
-			ctx, stop := terminated(t.Context())
+			ctx, stop := tt.ended(t.Context())
 			defer stop()
 
 			if err := syscall.Kill(os.Getpid(), sig); err != nil {
