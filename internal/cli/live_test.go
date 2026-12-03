@@ -26,6 +26,9 @@ type screen struct {
 	cols, rows int
 	bg         *ink.RGB
 	background bool
+	// sentBack is whether the job is in the terminal's background now, as
+	// & and bg leave it, which a test changes as the command runs.
+	sentBack   atomic.Bool
 	keys       *keys
 	stops      *stops
 	asked      int
@@ -89,7 +92,7 @@ func (s *screen) handedOn() bool {
 func (s *screen) Background(ctx context.Context) (ink.RGB, bool, error) {
 	s.asked++
 	s.askedEnded = ctx.Err() != nil
-	if s.bg == nil || s.background {
+	if s.bg == nil || !s.Foreground() {
 		return ink.RGB{}, false, nil
 	}
 	return *s.bg, true, nil
@@ -97,7 +100,7 @@ func (s *screen) Background(ctx context.Context) (ink.RGB, bool, error) {
 
 func (s *screen) Size() (int, int) { return s.cols, s.rows }
 
-func (s *screen) Foreground() bool { return !s.background }
+func (s *screen) Foreground() bool { return !s.background && !s.sentBack.Load() }
 
 func (s *screen) TakeStops() terminal.StopSource {
 	s.stops = &stops{c: s.ctrlZ, suspended: s.suspended}
@@ -131,8 +134,8 @@ func (s *stops) Suspend(keys terminal.Pauser) error {
 }
 
 func (s *screen) Hush() terminal.Hushing {
-	h := &hush{}
-	h.on.Store(true)
+	h := &hush{foreground: s.Foreground}
+	h.on.Store(s.Foreground())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hushes = append(s.hushes, h)
@@ -177,8 +180,20 @@ func (s *screen) typed(term io.Writer, keys string) {
 }
 
 // hush is a hushing of a terminal: on while it's hushed, and closed once
-// it's put back for good.
-type hush struct{ on, closed atomic.Bool }
+// it's put back for good; foreground is whether the job is in the
+// terminal's foreground, where alone it's hushed.
+type hush struct {
+	on, closed atomic.Bool
+	foreground func() bool
+}
+
+func (h *hush) Back() (bool, error) {
+	if h.on.Load() || h.closed.Load() || !h.foreground() {
+		return false, nil
+	}
+	h.on.Store(true)
+	return true, nil
+}
 
 func (h *hush) Pause() error {
 	h.on.Store(false)
@@ -186,7 +201,7 @@ func (h *hush) Pause() error {
 }
 
 func (h *hush) Resume() error {
-	h.on.Store(true)
+	h.on.Store(h.foreground() && !h.closed.Load())
 	return nil
 }
 
@@ -199,7 +214,7 @@ func (h *hush) Close() error {
 func (s *stops) Release() { s.released.Store(true) }
 
 func (s *screen) OpenKeys(ask terminal.Ask) (terminal.KeySource, error) {
-	if s.background {
+	if !s.Foreground() {
 		return nil, terminal.ErrBackground
 	}
 	s.keys = &keys{c: make(chan terminal.Key), ask: ask}
@@ -228,6 +243,8 @@ func (*keys) Fence() error { return nil }
 func (k *keys) Pause() error { return nil }
 
 func (k *keys) Resume() error { return nil }
+
+func (*keys) Back() (bool, error) { return false, nil }
 
 func (k *keys) Background() (ink.RGB, bool) {
 	if k.bg == nil {

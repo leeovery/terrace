@@ -174,6 +174,9 @@ func (w *Waiter) Run(ctx context.Context) (code seam.Code, found bool, err error
 				return code, ok, err
 			}
 		case <-tick.C:
+			if _, err := w.Keyboard.back(); err != nil {
+				return "", false, err
+			}
 		}
 		if err := w.Out.Draw(nil, w.block()); err != nil {
 			return "", false, err

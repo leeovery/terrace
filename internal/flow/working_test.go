@@ -2,10 +2,12 @@ package flow_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -291,6 +293,36 @@ func TestCtrlZPutsTheTerminalBackWhileWorking(t *testing.T) {
 			t.Errorf("continued, the terminal shows %q, the cursor hidden %t; want the block again", got, wk.term.CursorHidden())
 		}
 		_, _ = stop()
+	})
+}
+
+// The block asks at every spinner frame for the terminal to be set again,
+// where the process is back in its foreground and it isn't (Back); a
+// terminal that can't be set ends the block with its error.
+func TestWorkingSetsTheTerminalAgainOnceBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		wk := newWorking(t, 73, 36)
+		broken := errors.New("the terminal can't be set")
+		var asked atomic.Int32
+		var failing atomic.Bool
+		wk.w.Keyboard = flow.Keyboard{Back: func() (bool, error) {
+			asked.Add(1)
+			if failing.Load() {
+				return false, broken
+			}
+			return true, nil
+		}}
+		stop := wk.start()
+		synctest.Sleep(3*flow.SpinnerFrame + time.Millisecond)
+		frames := asked.Load()
+
+		failing.Store(true)
+		synctest.Sleep(flow.SpinnerFrame)
+		_, err := stop()
+
+		if frames != 3 || !errors.Is(err, broken) {
+			t.Errorf("the block asked Back %d times in 3 frames, then ended with %v; want 3, then %v", frames, err, broken)
+		}
 	})
 }
 

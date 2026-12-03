@@ -58,26 +58,25 @@ func keysMode(f *os.File) (func() error, error) {
 	return setMode(f, func(t *unix.Termios) {
 		quiet(t)
 		t.Cc[unix.VINTR] = vdisable
+		t.Cc[unix.VQUIT] = vdisable
 		t.Cc[unix.VMIN] = 0
 		t.Cc[unix.VTIME] = 1
 	})
 }
 
 // quietMode sets f so nothing typed at it moves what's drawn while no keys
-// are read (quiet): Ctrl-C still interrupts. It's the function that puts f
-// back.
+// are read (quiet): Ctrl-C still interrupts, and Ctrl-\ still quits, so a
+// command that hangs can be ended. It's the function that puts f back.
 func quietMode(f *os.File) (func() error, error) { return setMode(f, quiet) }
 
 // quiet sets t to neither echo what's typed nor hold it for a line, and
-// switches off Ctrl-\, the extended keys Ctrl-T, Ctrl-O and Ctrl-V, and
-// Ctrl-S, so none can end what's drawn without putting the terminal back,
-// write over it or freeze it. Ctrl-C still interrupts, and Ctrl-Z still
-// suspends; neither flushes what's waiting to be written or read.
+// switches off the extended keys Ctrl-T, Ctrl-O and Ctrl-V, and Ctrl-S, so
+// none can write over what's drawn or freeze it. Ctrl-C, Ctrl-\ and Ctrl-Z
+// still signal; none flushes what's waiting to be written or read.
 func quiet(t *unix.Termios) {
 	t.Lflag &^= unix.ICANON | unix.ECHO | unix.IEXTEN
 	t.Lflag |= unix.NOFLSH
 	t.Iflag &^= unix.IXON
-	t.Cc[unix.VQUIT] = vdisable
 }
 
 // setMode sets f's mode as set changes it, and is the function that puts
@@ -98,10 +97,12 @@ func setMode(f *os.File, set func(*unix.Termios)) (func() error, error) {
 
 // Hushed is a terminal set by Hush until it's closed: paused, as Ctrl-Z
 // stops the process, and resumed once it's continued, as a view's keys
-// are.
+// are. Pause, Resume, Back and Close are called from the one goroutine
+// that draws.
 type Hushed struct {
 	in      *os.File
 	restore func() error
+	closed  bool
 }
 
 // Hush sets in so what's typed at it is neither echoed nor held for a line
@@ -130,7 +131,7 @@ func (h *Hushed) Pause() error {
 // foreground: one continued in the background would be stopped again for
 // touching it.
 func (h *Hushed) Resume() error {
-	if h.restore != nil || !IsTerminal(h.in) || !Foreground(h.in) {
+	if !h.unset() {
 		return nil
 	}
 	restore, err := quietMode(h.in)
@@ -141,5 +142,25 @@ func (h *Hushed) Resume() error {
 	return nil
 }
 
-// Close puts the terminal back.
-func (h *Hushed) Close() error { return h.Pause() }
+// Back hushes the terminal where it isn't, and the process is in its
+// foreground: once it's brought back there, after it was continued in the
+// background or started there. It reports whether it did.
+func (h *Hushed) Back() (bool, error) {
+	if !h.unset() {
+		return false, nil
+	}
+	err := h.Resume()
+	return err == nil, err
+}
+
+// unset reports whether the terminal can be hushed, and isn't: it's a
+// terminal, the process is in its foreground, and the hush isn't closed.
+func (h *Hushed) unset() bool {
+	return h.restore == nil && !h.closed && IsTerminal(h.in) && Foreground(h.in)
+}
+
+// Close puts the terminal back, for good.
+func (h *Hushed) Close() error {
+	h.closed = true
+	return h.Pause()
+}

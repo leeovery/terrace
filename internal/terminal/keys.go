@@ -38,9 +38,11 @@ type Keys struct {
 	// stands until fenceEnds at most.
 	fence     int
 	fenceEnds time.Time
-	// restore puts the terminal back, where set says its mode is set.
+	// restore puts the terminal back, where set says its mode is set;
+	// closed is whether it's put back for good.
 	restore func() error
 	set     bool
+	closed  bool
 	// read is what the terminal sent while the background was asked: its
 	// answers, and keys typed meanwhile, for the decoder to read first.
 	read []byte
@@ -350,9 +352,24 @@ func (k *Keys) Resume() error {
 	return nil
 }
 
+// Back sets the terminal to take keys again, and reads them, where they
+// aren't and the process is in its foreground: once it's brought back
+// there after it was continued in the background, where Resume, as the
+// process was continued, set nothing. It reports whether it did.
+func (k *Keys) Back() (bool, error) {
+	if k.set || k.closed || !Foreground(k.in) {
+		return false, nil
+	}
+	err := k.Resume()
+	return err == nil, err
+}
+
 // Close stops reading keys, waits for the reader, and puts the terminal
-// back as it was where its mode is still set.
+// back as it was where its mode is still set, for good.
 func (k *Keys) Close() error {
-	k.once.Do(func() { k.err = k.Pause() })
+	k.once.Do(func() {
+		k.closed = true
+		k.err = k.Pause()
+	})
 	return k.err
 }

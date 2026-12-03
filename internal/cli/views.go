@@ -159,6 +159,9 @@ func (d display) keyboard() flow.Keyboard {
 	case d.hushed != nil:
 		keys = d.hushed
 	}
+	if keys != nil {
+		kb.Back = keys.Back
+	}
 	if d.stops != nil {
 		kb.Stops = d.stops.C()
 		kb.Suspend = func() error { return d.stops.Suspend(keys) }

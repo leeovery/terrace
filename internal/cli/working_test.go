@@ -399,6 +399,50 @@ func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
 
 func gatherPanics() { panic("a list that can't be gathered") }
 
+// Decision 85: a list in the terminal's background hushes nothing there,
+// as setting the terminal would stop it: started there, as & starts it,
+// or continued there after a Ctrl-Z, as bg continues it. Brought to the
+// foreground, as fg brings it, the terminal is hushed within a spinner
+// frame, and put back once the page prints.
+func TestAListBroughtToTheForegroundIsHushed(t *testing.T) {
+	tests := []struct {
+		name    string
+		arrange func(scr *screen)
+		away    func(scr *screen)
+	}{
+		{"started in the background", func(scr *screen) { scr.sentBack.Store(true) }, func(*screen) {}},
+		{"continued in the background after Ctrl-Z", func(scr *screen) {
+			scr.ctrlZ = make(chan os.Signal, 1)
+			scr.suspended = func() { scr.sentBack.Store(true) }
+		}, func(scr *screen) { scr.ctrlZ <- syscall.SIGTSTP }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.lists.accounts, w.lists.working = someAccounts(), checkingAccounts
+				term, scr := watchedOn(w, 73)
+				tt.arrange(scr)
+				since := time.Now()
+				done := running(t.Context(), w, term, "accounts")
+				sleepTo(since, 500*time.Millisecond)
+				tt.away(scr)
+
+				sleepTo(since, time.Second)
+				hushedAway := scr.hushed()
+				scr.sentBack.Store(false)
+				sleepTo(since, time.Second+flow80)
+				hushedBack := scr.hushed()
+
+				if code, _ := done(); code != 0 || hushedAway || !hushedBack || !scr.hushedThenPutBack() {
+					t.Errorf("terrace accounts = %d, hushed in the background %t, brought back %t, put back after %t; want 0, false, true, true",
+						code, hushedAway, hushedBack, scr.hushedThenPutBack())
+				}
+			})
+		})
+	}
+}
+
 // Decision 85: plan shows its run's title as its start checks, with no
 // code, which the run has once it's made, and under it what the checks
 // are doing; then the run's view takes the block over, its code in its

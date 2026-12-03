@@ -132,6 +132,9 @@ func (w *Working) Run(ctx context.Context) (drew bool, err error) {
 				return drew, err
 			}
 		case <-tick.C:
+			if _, err := w.Keyboard.back(); err != nil {
+				return drew, err
+			}
 		}
 		block := w.block(since)
 		if err := w.Out.Draw(nil, block); err != nil {
