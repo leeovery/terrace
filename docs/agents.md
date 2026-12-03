@@ -6,7 +6,7 @@ terrace is built for an AI agent to run your plans and applies, and for you to a
 
 To set terrace up for an estate from the start, ask your agent to run `terrace setup` and follow what it prints. [Setting up](setup.md) is the same guide. Its last step wires up Claude Code, which you can also do yourself.
 
-Run this once, from your own terminal, in terrace's root: the folder holding `terrace.hcl`, or the top of the repo without one.
+You or your agent run this once, in terrace's root: the folder holding `terrace.hcl`, or the top of the repo without one. If your agent runs it, it shows you what it wrote, for you to commit.
 
 ```bash
 terrace claude

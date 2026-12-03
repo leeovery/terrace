@@ -190,9 +190,10 @@ func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 }
 
 // 5.4.5, 9.4.3: a timeout on terrace's hook in the repo's own settings,
-// which setup resolves by making the hook block where it fails, refuses
-// approve with no terminal as the item setup adds, naming setup.
-func TestApproveRefusesATimeoutSetupResolvesNamingSetup(t *testing.T) {
+// which terrace claude resolves by making the hook block where it fails,
+// refuses approve with no terminal as the item it adds, naming terrace
+// claude.
+func TestApproveRefusesATimeoutClaudeResolvesNamingClaude(t *testing.T) {
 	w := newWorld(t)
 	w.root = t.TempDir()
 	writeFile(t, filepath.Join(w.root, ".claude", "settings.json"), `{"permissions": {"ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", `+

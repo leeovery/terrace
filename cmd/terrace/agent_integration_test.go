@@ -80,7 +80,7 @@ func (w *world) yes(asked *decision) (int, string) {
 
 // 9.S5, 9.4.3, 3.1.18: claude keeps the settings' own rules, adds
 // terrace's, and run again changes nothing.
-func TestE2ESetupTwice(t *testing.T) {
+func TestE2EClaudeTwice(t *testing.T) {
 	w := newWorld(t, "fresh")
 	settings := filepath.Join(w.root, ".claude", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {

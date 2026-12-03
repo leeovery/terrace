@@ -3,6 +3,7 @@ package guide_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func TestTheGuideSaysHowToRunTerrace(t *testing.T) {
 		{"a late Yes plans again", "terrace plans again as a new run, `approve` names its code and exits 5"},
 		{"a question gone is approved again", "`approve` exits 1 and says what the run is doing; where it asks again, approve again"},
 		{"an approve with no question, or no setup", "`approve` exits 2 where it names no question"},
-		{"setup gets past a repo not set up", "and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or any Claude Code settings undo it: hand the user `terrace claude`, or the setting approve names, to remove"},
+		{"claude gets past a repo not set up", "and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or any Claude Code settings undo it: hand the user `terrace claude`, or the setting approve names, to remove"},
 		{"the error shape is --json's", "With `--json`, every refusal and error is one object, `error`"},
 		{"approve and note print plain stderr", "`approve` and `note` take no `--json`, and print a refusal on stderr as plain words"},
 		{"an unknown result's why", "`killed` where terrace killed Terragrunt at the end of its grace"},
@@ -147,6 +148,11 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"the dangerous parts", "Production, legacy and anything shared"},
 		{"what each verb needs", "`apply` and `destroy` each take `allow`, `human` or `never`"},
 		{"the profiles each account uses", "**Which profiles each account uses.**"},
+		{"the account guard is the fourth thing settled", "4. **The account guard.**"},
+		{"the guard comes from the file read", "because it gives the account guard"},
+		{"the guard names the accounts, checks them and fills {account}", "terrace knows the estate's accounts by name, checks that each run reaches the right account, and fills `{account}`"},
+		{"{account} needs the guard", "A profile with `{account}` in it needs the guard"},
+		{"accounts lists the accounts once the guard is set", "It lists the accounts only once the account guard is set; without the guard, it says it doesn't know them."},
 		{"terrace.hcl in full", "\n## terrace.hcl: say what each part of the estate needs\n"},
 		{"the everyday profiles", "\n### The everyday profiles\n"},
 		{"the delete sign-in is Identity Center's", "the profile must be an IAM Identity Center one"},
@@ -155,7 +161,7 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"accounts shows the sign-ins", "**`terrace accounts`** shows each account's login, and whether its delete sign-in is set up"},
 		{"nothing applied to check", "Nothing needs applying to check a config"},
 		{"wire Claude Code", "\nterrace claude\n"},
-		{"commit what it writes", "Ask the person to commit both files"},
+		{"show the person what claude wrote, to commit", "Show the person what it wrote, and ask them to commit both files"},
 		{"the hook fails closed", "everyone who starts Claude Code there then needs terrace installed"},
 		{"read the agent's guide next", "\nterrace agent\n"},
 	}
@@ -192,29 +198,55 @@ func TestTheSetupGuideGoesInOrder(t *testing.T) {
 }
 
 // The setup guide holds terrace.hcl's reference after the line that links
-// to it, each heading a level down and its fenced code as it is.
+// to it, its headings a level down, its fenced code as it is, and its
+// links to the docs' other pages leading to them on GitHub.
 func TestTheSetupGuideHoldsTheReferenceWhereItLinksToIt(t *testing.T) {
-	const link = "Its reference is [terrace.hcl](config.md).\n\n"
-	_, held, found := strings.Cut(guide.Setup(), link)
-	if !found {
-		t.Fatalf("the setup guide doesn't link to the reference with %q", link)
+	tests := []struct {
+		name, holds string
+	}{
+		{"the reference follows its link", "Its reference is [terrace.hcl](https://github.com/leeovery/terrace/blob/main/docs/config.md).\n\n" +
+			"## terrace.hcl: say what each part of the estate needs\n\n"},
+		{"a section of the reference, a level down", "\n### The account guard\n"},
+		{"a comment in fenced code, as it is", "\n```hcl\n# acme-prod/account.hcl\n"},
+		{"a link to another page, on GitHub", "[Credentials](https://github.com/leeovery/terrace/blob/main/docs/credentials.md)"},
+		{"the credentials after the reference's end", "what `terrace claude` guards in this file.\n\n## Set up the credentials\n"},
 	}
-	fenced := false
-	for line := range strings.Lines(guide.Reference) {
-		want := line
-		switch {
-		case strings.HasPrefix(line, "```"):
-			fenced = !fenced
-		case !fenced && strings.HasPrefix(line, "#"):
-			want = "#" + line
-		}
-		rest, ok := strings.CutPrefix(held, want)
-		if !ok {
-			t.Fatalf("the setup guide's reference = %.60q where the reference has %q", held, want)
-		}
-		held = rest
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.Contains(guide.Setup(), tt.holds) {
+				t.Errorf("the setup guide doesn't hold %q", tt.holds)
+			}
+		})
 	}
-	if !strings.HasPrefix(held, "\n## Set up the credentials\n") {
-		t.Errorf("the setup guide after the reference = %.40q, want the credentials next", held)
+}
+
+// A link the setup guide prints leads somewhere from a terminal: none is
+// to a page beside it in docs/.
+func TestTheSetupGuideLinksToNoPageBesideIt(t *testing.T) {
+	if bare := regexp.MustCompile(`\]\([^):/]+\.md`).FindAllString(guide.Setup(), -1); len(bare) > 0 {
+		t.Errorf("the setup guide links to pages beside it: %q", bare)
+	}
+}
+
+// demoted takes headings a level down, but for lines in fenced code, as
+// CommonMark reads fences.
+func TestDemotedLeavesFencedCode(t *testing.T) {
+	tests := []struct {
+		name, markdown, want string
+	}{
+		{"a backtick fence", "# a\n```hcl\n# b\n```\n# c\n", "## a\n```hcl\n# b\n```\n## c\n"},
+		{"a tilde fence", "~~~\n# b\n~~~\n# c\n", "~~~\n# b\n~~~\n## c\n"},
+		{"a fence indented by three spaces", "   ```\n# b\n   ```\n# c\n", "   ```\n# b\n   ```\n## c\n"},
+		{"a four-backtick fence holding three", "````\n```\n# b\n```\n# c\n````\n# d\n", "````\n```\n# b\n```\n# c\n````\n## d\n"},
+		{"a tilde run closing no backtick fence", "```\n# b\n~~~\n# c\n```\n# d\n", "```\n# b\n~~~\n# c\n```\n## d\n"},
+		{"a run indented by four spaces, no fence", "    ```\n# b\n", "    ```\n## b\n"},
+		{"two backticks, no fence", "``\n# b\n", "``\n## b\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := guide.Demoted(tt.markdown); got != tt.want {
+				t.Errorf("demoted(%q) = %q, want %q", tt.markdown, got, tt.want)
+			}
+		})
 	}
 }

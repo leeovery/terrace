@@ -7,6 +7,7 @@ package guide
 
 import (
 	_ "embed"
+	"regexp"
 	"strings"
 )
 
@@ -51,28 +52,77 @@ func Skill() []byte { return []byte(skillHead + agentText) }
 func Setup() string { return setupGuide }
 
 // withReference is guide with reference after the line that links to it,
-// its headings a level down, so it sits as one section of the guide.
+// its headings a level down, so it sits as one section of the guide; and
+// each link to a page in docs/ made whole, so it leads somewhere from a
+// terminal.
 func withReference(guide, reference string) string {
 	before, after, found := strings.Cut(guide, referenceLink)
 	if !found {
 		return guide
 	}
 	line, rest, _ := strings.Cut(after, "\n")
-	return before + referenceLink + line + "\n\n" + demoted(reference) + rest
+	return linked(before + referenceLink + line + "\n\n" + demoted(reference) + rest)
 }
 
-// demoted is markdown with each heading a level down, leaving fenced code,
-// whose lines may start with a comment's #, as it is.
+// docsPage is a link to another page in docs/, by its file name.
+var docsPage = regexp.MustCompile(`\]\(([\w.-]+\.md)`)
+
+// linked is markdown with each link to another page in docs/ made a link
+// to that page on GitHub, its anchor kept.
+func linked(markdown string) string {
+	return eachProseLine(markdown, func(line string) string {
+		return docsPage.ReplaceAllString(line, "](https://github.com/leeovery/terrace/blob/main/docs/$1")
+	})
+}
+
+// demoted is markdown with each heading a level down.
 func demoted(markdown string) string {
+	return eachProseLine(markdown, func(line string) string {
+		if strings.HasPrefix(line, "#") {
+			return "#" + line
+		}
+		return line
+	})
+}
+
+// fence is a code fence: its character, and how many of it open it.
+type fence struct {
+	char byte
+	size int
+}
+
+// eachProseLine is markdown with change made to each line outside fenced
+// code, whose lines may start with a comment's #. Fences follow
+// CommonMark: three or more backticks or tildes, indented by up to three
+// spaces, closed by a run of the same character at least as long.
+func eachProseLine(markdown string, change func(string) string) string {
 	lines := strings.SplitAfter(markdown, "\n")
-	fenced := false
+	var open fence
 	for i, line := range lines {
+		f, info, isFence := fenceOn(line)
 		switch {
-		case strings.HasPrefix(line, "```"):
-			fenced = !fenced
-		case !fenced && strings.HasPrefix(line, "#"):
-			lines[i] = "#" + line
+		case open.size == 0 && isFence:
+			open = f
+		case open.size == 0:
+			lines[i] = change(line)
+		case isFence && f.char == open.char && f.size >= open.size && info == "":
+			open = fence{}
 		}
 	}
 	return strings.Join(lines, "")
+}
+
+// fenceOn is the fence line holds, and what follows it on the line, its
+// info string; isFence is false where line holds none.
+func fenceOn(line string) (f fence, info string, isFence bool) {
+	body := strings.TrimLeft(line, " ")
+	if len(line)-len(body) > 3 || body == "" || body[0] != '`' && body[0] != '~' {
+		return fence{}, "", false
+	}
+	f = fence{char: body[0], size: len(body) - len(strings.TrimLeft(body, body[:1]))}
+	info = strings.TrimSpace(body[f.size:])
+	if f.size < 3 || f.char == '`' && strings.Contains(info, "`") {
+		return fence{}, "", false
+	}
+	return f, info, true
 }

@@ -22,27 +22,27 @@ type Setup struct {
 	Skill []byte
 }
 
-// SkillChange is what setup does to the skill file.
+// SkillChange is what terrace claude does to the skill file.
 type SkillChange string
 
 // The changes to the skill file.
 const (
 	// SkillKept: it holds the guide already.
 	SkillKept SkillChange = "kept"
-	// SkillNew: there's none, and setup writes it.
+	// SkillNew: there's none, and terrace claude writes it.
 	SkillNew SkillChange = "new"
 	// SkillUpdated: it holds another guide, as an earlier terrace's, and
-	// setup writes this one's over it.
+	// terrace claude writes this one's over it.
 	SkillUpdated SkillChange = "updated"
 )
 
-// Changes are what a setup changes: the items the settings lack, and what
+// Changes are what terrace claude changes: the items the settings lack, and what
 // it does to the skill. Write makes them.
 type Changes struct {
 	Missing []Item
 	Skill   SkillChange
 	// Undone are the settings that undo the hook, and Unread the settings
-	// files that can't be read, so may: setup changes neither.
+	// files that can't be read, so may: terrace claude changes neither.
 	Undone []UndoneError
 	Unread []SettingsError
 	// settings is the settings file with Missing merged in, and skill the
@@ -50,19 +50,19 @@ type Changes struct {
 	settings, skill file
 }
 
-// file is a file setup writes: its path, what it writes there, and what
-// the file held when setup read it, nil where there was none.
+// file is a file terrace claude writes: its path, what it writes there,
+// and what the file held when it was read, nil where there was none.
 type file struct {
 	path       string
 	data, read []byte
 }
 
-// None reports whether the setup changes nothing, as a second run doesn't
-// (9.S5).
+// None reports whether terrace claude changes nothing, as a second run
+// doesn't (9.S5).
 func (c Changes) None() bool { return len(c.Missing) == 0 && c.Skill == SkillKept }
 
 // Changes reads the repo's settings and skill, and the settings that may
-// undo the hook, and is what the setup would change. The repo's settings
+// undo the hook, and is what terrace claude would change. The repo's settings
 // where they can't be read, or can't be merged into, are a
 // *SettingsError.
 func (s Setup) Changes() (Changes, error) {
@@ -85,7 +85,7 @@ func (s Setup) Changes() (Changes, error) {
 	return c, nil
 }
 
-// afterSetup are files as setup leaves them: the repo's own, the first,
+// afterSetup are files as terrace claude leaves them: the repo's own, the first,
 // with missing merged in. What the merge resolves, as a hook's timeout
 // once it blocks where it fails, no longer undoes the hook.
 func afterSetup(files []settingsFile, missing []Item) ([]settingsFile, error) {
@@ -129,8 +129,8 @@ func skillChange(f file) SkillChange {
 	return SkillUpdated
 }
 
-// ChangedError refuses a setup's write where a file it would write changed
-// after setup read it, as while the person was asked: nothing is written.
+// ChangedError refuses terrace claude's write where a file it would write changed
+// after it was read, as while the person was asked: nothing is written.
 // Path is the file.
 type ChangedError struct {
 	Path string

@@ -26,7 +26,7 @@ Check them with `terragrunt --version`, and `tofu --version` or `terraform --ver
 Before you ask the person anything, read:
 
 - the layout: which folders are accounts, environments and regions;
-- each account's `account.hcl`, or whichever file holds its account ID;
+- each account's `account.hcl`, or whichever file holds its account ID, because it gives the account guard;
 - the root config, such as `root.hcl`: its provider, the AWS profile it names, and any `allowed_account_ids`;
 - any notes in the repo on which parts are production or shared.
 
@@ -34,11 +34,12 @@ Then run `terrace ls` in the estate. It lists every unit terrace finds, with its
 
 ### Then ask what the files can't say
 
-Propose a policy from what you read, and let the person correct it. Settle three things:
+Propose a policy from what you read, and let the person correct it. Settle four things:
 
 1. **Which parts are dangerous.** Production, legacy and anything shared are the usual ones. Each becomes a tier, matched by path.
 2. **What each verb needs there.** In each tier, `apply` and `destroy` each take `allow`, `human` or `never`. A common start is `human` for applies in production, and `never` for destroys there and anywhere legacy.
 3. **Which profiles each account uses.** A tier names one AWS profile for plans, one for applies, and one for the delete sign-in. A name with `{account}` in it serves every account.
+4. **The account guard.** It names the file that holds each account's ID, and the attribute in it: the `account.hcl` you read, or its equivalent. With it, terrace knows the estate's accounts by name, checks that each run reaches the right account, and fills `{account}`. A profile with `{account}` in it needs the guard: without one, it's a config error.
 
 Keep to what the person agrees. A unit no tier matches takes the `default` block.
 
@@ -102,7 +103,7 @@ terrace accounts
 ```
 
 - **`terrace ls`** shows each unit's tier. Check that every dangerous unit sits in the tier you meant. A unit in the wrong tier means a `match` glob is wrong, or a broader tier sits above it.
-- **`terrace accounts`** shows each account's login, and whether its delete sign-in is set up. If one isn't, it prints the lines to add.
+- **`terrace accounts`** shows each account's login, and whether its delete sign-in is set up. If one isn't, it prints the lines to add. It lists the accounts only once the account guard is set; without the guard, it says it doesn't know them.
 - **A mistake in `terrace.hcl`** stops both. They print HCL's own message, at the file and line.
 
 If a login has expired, hand the person the `aws sso login` command that `terrace accounts` gives.
@@ -120,7 +121,7 @@ It writes two files into the repo:
 - **`.claude/settings.json`** gets ask rules and a hook. Claude Code then asks the person before any `terrace approve`, and before an edit to `terrace.hcl` or the settings. The hook reads each command line you run, and refuses raw applies, destroys and state writes.
 - **`.claude/skills/terrace/SKILL.md`** is the agent's guide, as a skill.
 
-Ask the person to commit both files, so every clone and worktree has them. Tell them first what that means: everyone who starts Claude Code there then needs terrace installed. The hook fails closed, so without terrace it blocks every shell command.
+Show the person what it wrote, and ask them to commit both files, so every clone and worktree has them. Tell them first what that means: everyone who starts Claude Code there then needs terrace installed. The hook fails closed, so without terrace it blocks every shell command.
 
 Claude Code reads these settings only in a session started in terrace's root, and loads a new hook at the start of a session. Ask the person to start a new session there.
 

@@ -6,3 +6,6 @@ var (
 	SetupSource = setupText
 	Reference   = configText
 )
+
+// Demoted is demoted, for its tests.
+var Demoted = demoted
