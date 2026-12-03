@@ -62,16 +62,18 @@ To remove it, first take terrace's hook out of each repo's `.claude/settings.jso
 
 ## A first run
 
+To set terrace up for an estate, ask your agent to run `terrace setup` and follow what it prints. The agent reads the estate, works out its tiers and profiles with you, writes `terrace.hcl` and checks it.
+
 ```bash
 # In your estate: set up Claude Code's gate
-terrace setup
+terrace claude
 # Plan a folder, and watch it run
 terrace plan acme-prod/production
 # Browse the estate, its runs and logins
 terrace
 ```
 
-`terrace setup` writes the ask rules and the hook that keep approval with you, and the guide the agent reads, as a skill. Commit them, and start Claude Code in terrace's root: the folder that holds `terrace.hcl`, or the repo's top without one. Everyone who starts Claude Code there then needs terrace installed, because the hook blocks every shell command without it.
+`terrace claude` writes the ask rules and the hook that keep approval with you, and the guide the agent reads, as a skill. Commit them, and start Claude Code in terrace's root: the folder that holds `terrace.hcl`, or the repo's top without one. Everyone who starts Claude Code there then needs terrace installed, because the hook blocks every shell command without it.
 
 A plan shows a small live block while its units run, a line each, with OpenTofu's latest words. Then it prints each changing unit's plan into your scrollback, with the risks under them. A question follows, such as `Apply 11 changes across 5 units?` Press `a` to apply exactly the plan you read, or `q` to leave the offer standing until the plan expires.
 
@@ -117,9 +119,10 @@ The hook reads each command line the agent runs. It refuses raw applies, destroy
 
 - [terrace.hcl](docs/config.md): tiers, the account guard, profiles and every setting.
 - [Credentials](docs/credentials.md): the profiles, the delete sign-in and the write-access check.
-- [Agents](docs/agents.md): `terrace setup`, the hook and approval from Claude Code.
+- [Agents](docs/agents.md): `terrace claude`, the hook and approval from Claude Code.
 - [Known limits](docs/known-limits.md): what terrace doesn't protect against.
 - [The guide](docs/guide.md): what the agent reads, with every `--json` field and exit status.
+- [Setting up](docs/setup.md): the guide an agent follows to set terrace up, as `terrace setup` prints it.
 
 ## License
 

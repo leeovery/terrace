@@ -195,4 +195,4 @@ A file terrace can't read stops every command that starts a run or reads the est
 ## Related
 
 - [Credentials](credentials.md): the profiles, the delete sign-in and the write-access check.
-- [Agents](agents.md): how the agent runs terrace, and what `terrace setup` guards in this file.
+- [Agents](agents.md): how the agent runs terrace, and what `terrace claude` guards in this file.

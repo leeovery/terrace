@@ -288,7 +288,7 @@ demo/claude.sh new           # build it afresh first: every check below assumes 
 - **The world** is its own, at `/tmp/terrace-claude`, apart from the tapes' world.
   `DEMO_CLAUDE_WORLD` moves it, never `DEMO_WORLD`, so a `DEMO_WORLD` exported for the tapes can't
   point `new` at their world. `claude.sh` reuses an applied world with terrace in it and builds
-  one otherwise, stopping where `world.sh` refuses or fails. It runs `terrace setup` in `~/infra`
+  one otherwise, stopping where `world.sh` refuses or fails. It runs `terrace claude` in `~/infra`
   (the ask rules, the hook and the skill, left uncommitted), and opens Claude Code there through
   `world-exec`: the world's environment and home, so none of your Claude Code settings, hooks,
   plugins or MCP servers load, and the agent's commands reach only the world's terrace, tools,

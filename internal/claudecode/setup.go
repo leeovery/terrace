@@ -12,7 +12,7 @@ import (
 	"github.com/leeovery/terrace/internal/errkind"
 )
 
-// Setup is what terrace setup writes into the repo at Root (9.4): the
+// Setup is what terrace claude writes into the repo at Root (9.4): the
 // items the gate needs, merged into its settings, adding what's missing and
 // changing nothing else (9.4.3), and Skill, the agent's guide, as Claude
 // Code's skill (9.1.2). The other settings files Where names it reads, for
@@ -136,7 +136,7 @@ type ChangedError struct {
 	Path string
 }
 
-func (e *ChangedError) Error() string { return e.Path + " changed after terrace setup read it" }
+func (e *ChangedError) Error() string { return e.Path + " changed after terrace claude read it" }
 
 // Kind is errkind.KindConfig.
 func (e *ChangedError) Kind() errkind.Kind { return errkind.KindConfig }

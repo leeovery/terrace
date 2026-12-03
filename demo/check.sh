@@ -566,7 +566,7 @@ check_claude() {
 	new_folder session
 	(DEMO_WORLD="$session" && world applied)
 	# shellcheck disable=SC2016 # expanded by the stand-in
-	printf '#!/bin/sh\n[ "$1" = setup ]\n' >"$session/bin/terrace"
+	printf '#!/bin/sh\n[ "$1" = claude ]\n' >"$session/bin/terrace"
 	chmod +x "$session/bin/terrace"
 	record="$claude_home/record"
 	mkdir -p "$claude_home/.local/bin" "$claude_home/bin"
