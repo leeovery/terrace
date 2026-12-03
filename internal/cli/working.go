@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/runs"
@@ -141,8 +143,11 @@ type showing struct {
 // work returns (flow.Working), and reports whether it drew a block, which
 // it leaves drawn for what's printed next to settle over. Where d reads
 // keys, Ctrl-C interrupts the work. Work that fails once its ctx has
-// ended, by a signal or Ctrl-C, fails as signalled. A panic in work puts
-// the terminal back before it goes on.
+// ended, by a signal or Ctrl-C, fails as signalled, but for a launch that
+// failed once its run was made: that run goes on, and the command exits as
+// its failure says. A drawing that fails interrupts the work, and its error
+// is the one told. A panic in work puts the terminal back before it goes
+// on.
 func (c commands) working(ctx context.Context, d display, w showing, work func(context.Context, progress.Tell) error) (bool, error) {
 	workCtx, interrupt := context.WithCancel(ctx)
 	defer interrupt()
@@ -167,18 +172,21 @@ func (c commands) working(ctx context.Context, d display, w showing, work func(c
 		line.Interrupt = interrupt
 	}
 	drew, drawErr := line.Run(drawCtx)
+	if drawErr != nil {
+		interrupt()
+	}
 	wg.Wait()
 	if panicked != nil {
 		_ = d.out.Close() // the panic is what's told
 		panic(panicked)
 	}
-	if err != nil && workCtx.Err() != nil {
+	if drawErr != nil {
+		return drew, drawErr
+	}
+	if _, made := errors.AsType[*launch.RunError](err); err != nil && workCtx.Err() != nil && !made {
 		return drew, &signalledError{err: err}
 	}
-	if err != nil {
-		return drew, err
-	}
-	return drew, drawErr
+	return drew, err
 }
 
 // watchable reports whether a person watches what a command writes as f

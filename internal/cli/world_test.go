@@ -263,11 +263,19 @@ func (w *world) appendIn(ctx context.Context, run *record.Run, events ...seam.Ev
 }
 
 // waiting is an apply of vpc and database waiting at its first question for
-// need, its summary read from the plan package's sensitive fixture for both
-// units, their masked plan JSON kept.
+// need, as awaiting has it.
 func (w *world) waiting(need seam.Need) *record.Run {
 	w.t.Helper()
 	run := w.start(started(config.VerbApply))
+	w.awaiting(run, need)
+	return run
+}
+
+// awaiting brings run, an apply of vpc and database, to wait at its first
+// question for need, its summary read from the plan package's sensitive
+// fixture for both units, their masked plan JSON kept.
+func (w *world) awaiting(run *record.Run, need seam.Need) {
+	w.t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "plan", "testdata", "tofu", "sensitive.json"))
 	if err != nil {
 		w.t.Fatal(err)
@@ -287,7 +295,6 @@ func (w *world) waiting(need seam.Need) *record.Run {
 	}
 	seam.SortFlags(sum.Flags)
 	w.append(run, sum, seam.ApprovalWaiting{Round: 1, Needs: need, ExpiresAt: epoch.Add(time.Hour)})
-	return run
 }
 
 // alongside runs f beside the test, which waits for it at its cleanup: a

@@ -1,7 +1,14 @@
 package cli
 
 import (
+	"context"
+	"io"
+
+	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 )
 
@@ -20,4 +27,15 @@ func Outcome(st record.RunState, err error, q seam.Question, by seam.By) (*seam.
 		return entry, "", failed
 	}
 	return entry, beside.what(), failed
+}
+
+// ViewAfterChecks draws run's view on a live region on w, width columns
+// wide, where a start's checks left their block drawn, as plan's view
+// takes the block over from its checks; and is the command's exit.
+func ViewAfterChecks(ctx context.Context, deps Deps, w io.Writer, width int, run *record.Run) error {
+	d := display{out: flow.NewRegion(w, ink.Palette{}, func() int { return width })}
+	if err := d.out.Draw(nil, flow.Title(config.VerbPlan, "acme-prod/production", width)); err != nil {
+		return err
+	}
+	return commands{deps: deps}.viewOn(ctx, d, runs.Repo{}, run, viewing{})
 }

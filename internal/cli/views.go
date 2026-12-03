@@ -228,10 +228,13 @@ func (c commands) viewAs(cmd *cobra.Command, r runs.Repo, run *record.Run, v vie
 	})
 }
 
-// viewOn draws run on d, as v says, and is the command's exit.
+// viewOn draws run on d, as v says, and is the command's exit. A view
+// that can't start erases the block left drawn on d, as one that ends
+// does.
 func (c commands) viewOn(ctx context.Context, d display, r runs.Repo, run *record.Run, v viewing) error {
 	end, err := c.follow(ctx, r, run, d, v)
 	if err != nil {
+		_ = d.out.Close() // err is what's told
 		return err
 	}
 	return c.ended(context.WithoutCancel(ctx), r, run, end)

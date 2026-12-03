@@ -3,20 +3,26 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/leeovery/terrace/internal/cli"
+	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/frametest"
+	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/progress"
+	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/terminal"
@@ -442,6 +448,161 @@ func TestCtrlCStopsAStartAsItChecks(t *testing.T) {
 		}
 		if _, err := w.store.Run("k7f2"); err == nil {
 			t.Error("a start stopped as it checked made its run")
+		}
+	})
+}
+
+// Decision 85: a start its checks refuse under the live block erases the
+// block, the cursor shown and the keys put back, and says why on stderr as
+// it does where no one watches, exiting as refused, with no run made.
+func TestARefusedStartErasesItsChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.launcher.checks = checkingStart
+		w.launcher.err = &cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-prod"), Err: cloud.ErrExpired}
+		_, _, unwatched := w.terrace("plan", "acme-prod/production")
+		term, scr := watchedOn(w, 73)
+		since := time.Now()
+		done := running(t.Context(), w, term, "plan", "acme-prod/production")
+
+		sleepTo(since, 2500*time.Millisecond)
+		if got := shown(t, term); len(got) != 3 {
+			t.Fatalf("as its start checks, plan shows %q, want its title over its working line", got)
+		}
+
+		code, stderr := done()
+		if got := shown(t, term); code != 3 || len(got) != 0 || term.CursorHidden() || !scr.keys.closed.Load() {
+			t.Errorf("refused, terrace plan = %d, the terminal showing %q, the cursor hidden %t, the keys put back %t; want 3, nothing, shown, put back",
+				code, got, term.CursorHidden(), scr.keys.closed.Load())
+		}
+		if stderr == "" || stderr != unwatched {
+			t.Errorf("refused, terrace plan told\n%s\nwant what it tells where no one watches:\n%s", stderr, unwatched)
+		}
+		if _, err := w.store.Run("k7f2"); err == nil {
+			t.Error("a refused start made its run")
+		}
+	})
+}
+
+// Decision 85: an apply's checks hand the terminal to its run's view, which
+// reads the keys from there: the question the run waits at is answered
+// from the terminal, a landing the click.
+func TestAnApplyAnswersItsQuestionOnceItsChecksHandOver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.launcher.checks = checkingStart
+		term, scr := watchedOn(w, 108)
+		since := time.Now()
+		done := running(t.Context(), w, term, "apply", "acme-prod/production")
+
+		sleepTo(since, 6*time.Second)
+		run, err := w.store.Run("k7f2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.awaiting(run, seam.NeedClick)
+		time.Sleep(time.Second) // the run read again, and drawn
+		synctest.Wait()
+		page := strings.Join(shown(t, term), "\n")
+		if !strings.Contains(page, "Apply 4 changes across 2 units?") || strings.Contains(page, "checking") {
+			t.Fatalf("waiting, terrace apply shows\n%s\nwant its question, nothing of its checks", page)
+		}
+
+		scr.keys.c <- terminal.Key{Kind: terminal.KeyRune, Rune: 'a', At: time.Now()}
+		synctest.Wait()
+		st, err := run.State(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Answer == nil || st.Answer.Answered.By != seam.ByYou || st.Answer.Answered.Via != seam.ViaTerminal {
+			t.Errorf("a pressed at the question, the run's answer = %+v, want approved by you from the terminal", st.Answer)
+		}
+
+		w.append(run, seam.ApplyStarted{Round: 1}, seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: time.Minute})
+		if code, stderr := done(); code != 0 || term.CursorHidden() {
+			t.Errorf("terrace apply = %d, %q, the cursor hidden %t; want 0, shown", code, stderr, term.CursorHidden())
+		}
+	})
+}
+
+// Decision 85: a launch that fails once its run is made exits as that
+// failure, not as interrupted, though Ctrl-C came as it checked: the run
+// exists.
+func TestALaunchThatMadeItsRunIsntInterrupted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.launcher.checks = func(ctx context.Context, _ progress.Tell) error {
+			<-ctx.Done()
+			return nil
+		}
+		w.launcher.err = &launch.RunError{Run: record.RunState{RunStarted: seam.RunStarted{Code: "k7f2"}}, Started: true, Err: errors.New("its lease couldn't be renewed")}
+		term, scr := watchedOn(w, 73)
+		done := running(t.Context(), w, term, "plan", "acme-prod/production")
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		scr.keys.c <- terminal.Key{Kind: terminal.KeyCtrlC}
+		code, stderr := done()
+
+		if code != 1 || !strings.Contains(stderr, "k7f2") {
+			t.Errorf("Ctrl-C, then its run made and failed, terrace plan = %d, %q; want 1, naming the run", code, stderr)
+		}
+	})
+}
+
+// Decision 85: a run whose view can't start, its record gone between its
+// start and its first read, erases the block its checks left drawn, the
+// cursor shown.
+func TestARunWhoseViewCantStartErasesItsChecks(t *testing.T) {
+	w := newWorld(t)
+	run := w.start(started(config.VerbPlan))
+	if err := os.RemoveAll(run.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	term := frametest.NewTerminal(73, 40)
+
+	err := cli.ViewAfterChecks(t.Context(), w.deps(), term, 73, run)
+
+	if got := shown(t, term); err == nil || len(got) != 0 || term.CursorHidden() {
+		t.Errorf("its record gone, the view = %v, the terminal showing %q, the cursor hidden %t; want its error, nothing shown, the cursor shown",
+			err, got, term.CursorHidden())
+	}
+}
+
+// breaking is a terminal whose writes fail once it's broken, as one gone
+// does.
+type breaking struct {
+	io.Writer
+	broken atomic.Bool
+}
+
+func (b *breaking) Write(p []byte) (int, error) {
+	if b.broken.Load() {
+		return 0, syscall.EIO
+	}
+	return b.Writer.Write(p)
+}
+
+// Decision 85: a working line that can't be drawn, the terminal gone,
+// stops the work it shows rather than wait on it, and the command fails
+// as the terminal did.
+func TestAWorkingLineThatCantBeDrawnStopsItsWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.lists.working = func(ctx context.Context, tell progress.Tell) error {
+			return part(ctx, tell, start.PartUnits, 0, time.Hour)
+		}
+		term, _ := watchedOn(w, 73)
+		out := &breaking{Writer: term}
+		since := time.Now()
+		done := running(t.Context(), w, out, "accounts")
+		sleepTo(since, time.Second)
+
+		out.broken.Store(true)
+		code, stderr := done()
+
+		if took := time.Since(since); code != 1 || !strings.Contains(stderr, syscall.EIO.Error()) || took >= time.Hour {
+			t.Errorf("its terminal gone, terrace accounts = %d, %q after %v; want 1, the terminal's error, at once", code, stderr, took)
 		}
 	})
 }
