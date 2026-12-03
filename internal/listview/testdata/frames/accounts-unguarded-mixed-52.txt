@@ -1,0 +1,16 @@
+ terrace ─ accounts             ~/infra · 1 account
+
+ ✓ acme-prod                           111122223333
+   signed in · 6h 49m left · production · 63 units
+   delete sign-in  acme-prod-delete  set up
+
+ · accounts terrace doesn't know
+   delete sign-in  acme-delete  not set up
+   to set it up, add to ~/.aws/config:
+     [profile acme-delete]
+     sso_role_name = DeleteAccess
+
+   name the estate's accounts with an account_guard
+   block in terrace.hcl
+   see docs/config.md at
+   github.com/leeovery/terrace

@@ -1815,3 +1815,22 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Why.** One release tool for every project, configured in the repo, with press's own guide as the one place its commands are explained.
 
 **Considered.** Keeping the old verbs: they belonged to the Python press, which is gone.
+
+## 83. With no account guard, `accounts` says it doesn't know the accounts
+
+**Date:** 2026-12-03 · **Status:** Claude's call (decision 71).
+
+**Source.** Lee ran `terrace accounts` in a real estate with no `terrace.hcl`, whose own config picks each account's profile, from a shell that names no AWS credentials. terrace showed one made-up account, "the environment's credentials", counted it as "1 account", and said twice what it couldn't check. Lee: "Looks terrible. Don't even know what it's asking."
+
+**Decision.**
+1. **With no guard and nothing in the environment,** `accounts` shows no rows. It reads `· terrace doesn't know this estate's accounts yet`, then, faint, that an `account_guard` block in `terrace.hcl` names them, and `see docs/config.md at github.com/leeovery/terrace`. The header gives no count.
+2. **With no guard but credentials in the environment,** the one row stays, named by its profile, since its login can be checked, and the same pointer goes under it.
+3. **A delete sign-in terrace knows still shows,** though the account it belongs to can't be named: a tier's `delete_signin` without `{account}` is read from the AWS config either way. Its rows follow the message, or the rows, as they would under an account.
+4. **Home's logins line** leaves out what it can't name, and reads `· accounts unknown: add an account_guard to terrace.hcl`, faint, where that's every login.
+5. **`--json` is unchanged.**
+
+**Why.** A screen that can't answer its question says so, and says what would let it, instead of drawing a stand-in that reads as an account. The guard is what tells terrace an estate's accounts, so it's what the screen points at.
+
+**Considered.**
+- Reading the accounts from the estate's own Terragrunt config: terrace would be re-deriving what Terragrunt evaluates, which CLAUDE.md rules out.
+- Printing the bare docs link: at 52 columns it breaks mid-word, and a broken link doesn't copy.

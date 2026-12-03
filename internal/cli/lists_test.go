@@ -537,7 +537,8 @@ func TestAccountsGivesEachAccount(t *testing.T) {
 
 // 6.3.6, 3.4.35: with no account guard, the environment holding no
 // credentials is a login that couldn't be told, signed_in null with its
-// reason, and its line says the estate's config chooses its own.
+// reason; and decision 83: the list says terrace doesn't know the estate's
+// accounts, in place of a row for them.
 func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
 	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
 	w := newWorld(t)
@@ -556,8 +557,8 @@ func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
 
 	code, stdout, _ = w.terrace("accounts")
 
-	if want := "the estate's config chooses its credentials"; code != 0 || !strings.Contains(stdout, want) {
-		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and %q", code, stdout, want)
+	if want := "terrace doesn't know this estate's accounts yet"; code != 0 || !strings.Contains(stdout, want) || strings.Contains(stdout, "the environment's credentials") {
+		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and %q, with no row for the environment's credentials", code, stdout, want)
 	}
 }
 
