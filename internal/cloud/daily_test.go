@@ -369,3 +369,27 @@ func TestDailyKeepsNoError(t *testing.T) {
 		})
 	}
 }
+
+// prompter is a cloud whose credentials may ask the person something, that
+// counts the times it's asked for them first.
+type prompter struct {
+	cloud.Cloud
+	asked int
+}
+
+func (p *prompter) AskPromptingFirst(context.Context) { p.asked++ }
+
+// Daily asks for the credentials that may ask the person something first
+// where its cloud does, and asks for nothing where it doesn't.
+func TestDailyAsksPromptingCredentialsFirstAsItsCloudDoes(t *testing.T) {
+	p := &prompter{Cloud: newFake()}
+	d, _, _ := newDaily(t, p)
+	plain, _, _ := newDaily(t, newFake())
+
+	d.AskPromptingFirst(t.Context())
+	plain.AskPromptingFirst(t.Context())
+
+	if p.asked != 1 {
+		t.Errorf("Daily asked its cloud first %d times, want once", p.asked)
+	}
+}

@@ -154,6 +154,13 @@ func (s *screen) hushed() bool {
 	return false
 }
 
+// claimed reports whether the terminal was hushed or its keys read.
+func (s *screen) claimed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.hushes) > 0 || len(s.opened) > 0
+}
+
 // hushedThenPutBack reports whether the terminal was hushed, and every
 // hushing of it put back since.
 func (s *screen) hushedThenPutBack() bool {

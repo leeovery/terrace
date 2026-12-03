@@ -134,10 +134,12 @@ func cancelDoing(r reports) flow.Doing {
 
 // showing is how a command shows a person its work before what it prints
 // is ready (decision 85): its header as it's known so far, and what words
-// say it's doing from what the work tells.
+// say it's doing from what the work tells; and whether the work asks the
+// cloud of credentials, which may ask the person something first.
 type showing struct {
-	head  func(width int) []ink.Row
-	words func(reports) flow.Doing
+	head    func(width int) []ink.Row
+	words   func(reports) flow.Doing
+	signsIn bool
 }
 
 // working runs work, drawing w on d from the spinner's first frame until
@@ -194,6 +196,16 @@ func (c commands) working(ctx context.Context, d display, w showing, work func(c
 	return drew, err
 }
 
+// askPromptingFirst asks for the credentials that may ask the person
+// something on the terminal, such as a credential_process wanting an MFA
+// code, before the command takes the terminal to read its keys or hush it,
+// with the terminal as the person left it (cloud.Prompter).
+func (c commands) askPromptingFirst(ctx context.Context) {
+	if c.deps.Prompts != nil {
+		c.deps.Prompts.AskPromptingFirst(ctx)
+	}
+}
+
 // watchable reports whether a person watches what a command writes as f
 // says, in a terminal, so its work is shown them as it goes (decision
 // 85): with no --json, to a terminal, and not a dumb one.
@@ -227,6 +239,9 @@ func (c commands) gathered(cmd *cobra.Command, f format, w showing, gather func(
 	}
 	ctx, stop := c.terminable(cmd.Context())
 	defer stop()
+	if w.signsIn {
+		c.askPromptingFirst(ctx)
+	}
 	pal, asked := c.listPalette(ctx)
 	d := display{screen: c.screenNow(), stops: c.deps.Screen.TakeStops(), hushed: c.hush()}
 	defer func() { _ = d.close() }() // a terminal that won't be put back leaves nothing to try

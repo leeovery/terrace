@@ -105,6 +105,15 @@ type Cloud interface {
 	StartSignIn(ctx context.Context, name config.ProfileName) (DeviceSignIn, error)
 }
 
+// Prompter is a Cloud some of whose credentials may ask the person
+// something on the terminal as they're asked for, such as a
+// credential_process wanting an MFA code. AskPromptingFirst asks for those
+// now, before a command takes the terminal, and their answer, a failure
+// too, stands for the command; it asks for nothing else.
+type Prompter interface {
+	AskPromptingFirst(ctx context.Context)
+}
+
 // Config is what a driver needs.
 type Config struct {
 	// Home is the user's home folder, an absolute path, which holds the AWS

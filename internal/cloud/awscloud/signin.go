@@ -121,7 +121,7 @@ func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", c, err)
 	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithHTTPClient(client), awsconfig.WithRetryMaxAttempts(a.retries))
+	cfg, err := a.environmentConfig(ctx, client)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", c, badConfig(err))
 	}

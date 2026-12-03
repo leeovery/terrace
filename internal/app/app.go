@@ -226,6 +226,20 @@ func (a App) StartSignIn(ctx context.Context, name config.ProfileName) (cloud.De
 	return c.StartSignIn(ctx, name)
 }
 
+// AskPromptingFirst asks for the credentials that may ask the person
+// something on the terminal now, before a command takes it, where the
+// cloud the build picks has any (cloud.Prompter). A cloud that can't be
+// built asks nothing: the command's own checks meet its error.
+func (a App) AskPromptingFirst(ctx context.Context) {
+	c, err := a.cloud()
+	if err != nil {
+		return
+	}
+	if p, ok := c.(cloud.Prompter); ok {
+		p.AskPromptingFirst(ctx)
+	}
+}
+
 // newCloud is the cloud the build picks, reading the AWS config under
 // HOME, its write-access answers kept in the state folder, so the check
 // asks the cloud at most once a day (spec 5.7.3).

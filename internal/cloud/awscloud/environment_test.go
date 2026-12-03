@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -194,6 +196,102 @@ func TestTheEnvironmentRunsTheCredentialProcessItNames(t *testing.T) {
 
 	if err != nil || got.ARN != builderARN {
 		t.Errorf("Identity(environment) = %+v, %v, want the process's user", got, err)
+	}
+}
+
+// countingProcess is a credential_process, in a folder of the test's own,
+// that counts its runs in a file beside it and gives out answers in turn,
+// the last again once they're used up; and the file it counts in.
+func countingProcess(t *testing.T, answers ...string) (script, runs string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the credential process is a shell script")
+	}
+	dir := t.TempDir()
+	script, runs = filepath.Join(dir, "credentials.sh"), filepath.Join(dir, "runs")
+	text := "#!/bin/sh\necho run >> '" + runs + "'\nn=$(wc -l < '" + runs + "')\ncase $n in\n"
+	for i, a := range answers[:len(answers)-1] {
+		text += "  " + strconv.Itoa(i+1) + ") " + a + " ;;\n"
+	}
+	text += "  *) " + answers[len(answers)-1] + " ;;\nesac\n"
+	if err := os.WriteFile(script, []byte(text), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return script, runs
+}
+
+// ran is how many times the counting process ran.
+func ran(t *testing.T, runs string) int {
+	t.Helper()
+	data, err := os.ReadFile(runs)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "run\n")
+}
+
+const (
+	processKeys   = `echo '{"Version":1,"AccessKeyId":"AKIDPRODUSER","SecretAccessKey":"secret"}'`
+	processFails  = `echo 'wrong code' >&2; exit 1`
+	processConfig = "[profile acme-tool]\ncredential_process = %s\nregion = eu-west-2\n"
+)
+
+// The environment's credential_process, which may ask the person something
+// on the terminal, is asked for first, before a command takes the
+// terminal, and what it answers stands: the credentials it gave, or its
+// failure, without its running again. Credentials from anywhere else
+// aren't asked for first.
+func TestTheEnvironmentsCredentialProcessIsAskedFirstAndOnce(t *testing.T) {
+	tests := []struct {
+		name    string
+		answers []string
+		wantErr bool
+	}{
+		{"its credentials", []string{processKeys}, false},
+		{"its failure", []string{processFails, processKeys}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeAWS(t)
+			home := newHome(t)
+			script, runs := countingProcess(t, tt.answers...)
+			writeFile(t, filepath.Join(home, ".aws", "config"), fmt.Sprintf(processConfig, script))
+			useEnvironmentProfile(t, home, "acme-tool")
+			a := f.client(home)
+
+			a.AskPromptingFirst(t.Context())
+			first := ran(t, runs)
+			_, err := a.Identity(t.Context(), environment)
+			_, again := a.Identity(t.Context(), environment)
+
+			if first != 1 || ran(t, runs) != 1 {
+				t.Errorf("the process ran %d times asked first, %d in all, want once, before the checks", first, ran(t, runs))
+			}
+			if (err != nil) != tt.wantErr || (again != nil) != tt.wantErr {
+				t.Errorf("Identity(environment) = %v, then %v; want failed %t both times", err, again, tt.wantErr)
+			}
+		})
+	}
+}
+
+// Credentials that don't come from a credential_process aren't asked for
+// first: nothing is sent, and the environment is asked afresh each time.
+func TestOnlyACredentialProcessIsAskedFirst(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	useEnvironmentProfile(t, home, "acme-prod")
+	a := f.client(home)
+
+	a.AskPromptingFirst(t.Context())
+
+	if asked := f.requests(); len(asked) != 0 {
+		t.Errorf("AskPromptingFirst() of an Identity Center profile sent %v, want nothing", asked)
+	}
+	if a.prompting.cfg != nil {
+		t.Error("AskPromptingFirst() kept the environment's config, want it read afresh each time")
 	}
 }
 

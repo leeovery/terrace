@@ -399,6 +399,61 @@ func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
 
 func gatherPanics() { panic("a list that can't be gathered") }
 
+// prompter is credentials that may ask the person something on the
+// terminal, asked first: it counts the times, and notes whether, as it was
+// last asked, the terminal was as the person left it: not hushed, its keys
+// not read, nothing drawn on it.
+type prompter struct {
+	scr       *screen
+	term      *frametest.Terminal
+	asked     int
+	untouched bool
+}
+
+func (p *prompter) AskPromptingFirst(context.Context) {
+	p.asked++
+	p.untouched = !p.scr.claimed() && len(p.term.Grid().Text()) == 0
+}
+
+// Credentials that may ask the person something on the terminal, as a
+// credential_process wanting an MFA code, are asked for first by a command
+// whose work asks the cloud, with the terminal as the person left it:
+// before it's hushed, its keys read or anything drawn on it. A command
+// that asks the cloud nothing, or that no one watches, asks for none.
+func TestCredentialsThatMayPromptAreAskedBeforeTheTerminalIsTaken(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		asked int
+	}{
+		{"accounts", []string{"accounts"}, 1},
+		{"output", []string{"output", "acme-prod/production"}, 1},
+		{"plan", []string{"plan", "acme-prod/production"}, 1},
+		{"ls", []string{"ls"}, 0},
+		{"accounts --json", []string{"accounts", "--json"}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.lists.accounts, w.lists.outputs, w.lists.working = someAccounts(), someReads(), checkingAccounts
+				w.launcher.then = planned(seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 9 * time.Second})
+				term, scr := watchedOn(w, 73)
+				w.prompts = &prompter{scr: scr, term: term}
+
+				if code, stderr := running(t.Context(), w, term, tt.args...)(); code != 0 {
+					t.Fatalf("terrace %s = %d, %q; want 0", strings.Join(tt.args, " "), code, stderr)
+				}
+
+				if w.prompts.asked != tt.asked || (tt.asked > 0 && !w.prompts.untouched) {
+					t.Errorf("terrace %s asked first %d times, the terminal untouched %t; want %d, untouched",
+						strings.Join(tt.args, " "), w.prompts.asked, w.prompts.untouched, tt.asked)
+				}
+			})
+		})
+	}
+}
+
 // Decision 85: a list in the terminal's background hushes nothing there,
 // as setting the terminal would stop it: started there, as & starts it,
 // or continued there after a Ctrl-Z, as bg continues it. Brought to the

@@ -13,6 +13,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cli"
+	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/frametest"
@@ -83,6 +84,8 @@ type world struct {
 	// now is Deps.Now, where it's set, as a bubble's clock moves; the
 	// world's clock otherwise.
 	now func() time.Time
+	// prompts is Deps.Prompts; nil, none.
+	prompts *prompter
 }
 
 func (w *world) getenv(name string) string { return w.env[name] }
@@ -195,6 +198,10 @@ func (g *fakeGit) Applies(_ context.Context, dir, patch string) ([]string, error
 }
 
 func (w *world) deps() cli.Deps {
+	var prompts cloud.Prompter
+	if w.prompts != nil {
+		prompts = w.prompts
+	}
 	return cli.Deps{
 		Version:    "1.2.3",
 		Launcher:   w.launcher,
@@ -208,6 +215,7 @@ func (w *world) deps() cli.Deps {
 		Terminals:  w.terminals,
 		Profiles:   w.cloud,
 		SignIns:    w.cloud,
+		Prompts:    prompts,
 		Terminated: w.terminated,
 		Screen:     w.screen,
 		Getenv:     w.getenv,
