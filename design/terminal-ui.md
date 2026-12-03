@@ -15,7 +15,7 @@ terrace draws in three ways (decision 23). A run prints into the terminal's norm
 **Plain output.** When stdout isn't a terminal, terrace prints plain text:
 - The same lines a terminal gets once they've settled, in the same words and marks, drawn at 120 columns, the widest form.
 - No colour and no escape codes of any kind.
-- No live region. A run prints each line once, as it settles: the run's title and its line as it starts, since no block shows them, then each round's plan once, at its question, the answers, each round's rows as its apply ends, the close and next. Spinners and running units aren't printed (decision 70).
+- No live region. A run prints each line once, as it settles: the run's title and its line as it starts, since no block shows them, then each round's plan once, at its question, the answers, each round's rows as its apply ends, the close and next. Spinners and running units aren't printed (decision 70), nor is a command's working line: the page prints once it's ready (decision 85).
 - No questions. A question needs stdin and stdout to be terminals. A run that waits for approval prints its round's plan, then `k7f2 waits for your click and sign-in · expires 15:02`, then a `next` item with `terrace watch k7f2`, and the command ends. The run keeps waiting, because runs are detached.
 - `show` prints the same lines it prints in a terminal, as a run's plain output does, and the log verbatim. Bare `terrace` prints home's runs going or waiting and the account logins.
 
@@ -126,6 +126,28 @@ The question, the sign-in and the detach-or-cancel question are live too, each i
 **Narrow, short or dumb terminals.** Below 52 columns or 10 rows, in the terminal's background, or where `TERM` is `dumb`, there's no block. Lines settle as they do in plain output, but in colour: the run's title and its line settle once, as the run starts, or as the block goes where the terminal loses its room first, and a question prints once with its keys and is answered below them.
 
 **Signals.** Ctrl-C asks whether to detach or cancel (decision 19; see Questions). A hangup or a terminate signal detaches, never cancels. Every exit shows the cursor and leaves the terminal as it was.
+
+## The working line
+
+**Never a blank screen** (decision 85). A command a person watches shows something within the spinner's first frame, 80 ms, however long its work takes before its page is ready: its header, with what's known, and under it, after a blank row, a line saying what it's doing. Work done within that first frame draws nothing, so a quick command doesn't flash. The header and the line are a live block, redrawn in place at every spinner frame as the live region's block is (see The redraw). Once the work is done, the page settles in the block's place: its header whole, with the counts it couldn't know before, then the rest. Nothing prints twice, and nothing of the working line stays in the scrollback. For `plan`, `apply` and `destroy`, the run's view takes the block over instead, once the run is made.
+
+**The line** (`working-*`). The spinner at column 1, in the accent. The verb at column 3, in the normal ink: `checking`, `finding units`. Then each part of the work still under way, faint, after a faint ` · `, in the order they come; a part drops out as it lands, and with every part landed the line reads the verb alone. From a second on, the time the work has taken, faint, at the right edge, as a unit's time reads: `4s`, `1m 05s`. Short of room, a part's count gives way first (`logins for 7 accounts` becomes `logins`), then the parts from the end, counted: `⠋ checking · Terragrunt · units · and 2 more`. A verb too wide for the line is cut.
+
+**Its words.** Plain everyday phrases, a part named for what's checked:
+
+| Command | The header | The line |
+|---|---|---|
+| `accounts` | ` terrace ─ accounts`, the repo on the right | `⠋ checking · units · logins · write access`; once the units land, `logins for 7 accounts` |
+| `ls [path]` | ` terrace ─ ls`, the path, the repo on the right | `⠋ finding units` |
+| `output <target>` | ` terrace ─ output acme-prod/production` | `⠋ checking · units · logins · the config`, then `⠋ reading outputs · 12 units` |
+| `plan`, `apply`, `destroy` | the run's title with no code, ` terrace  plan acme-prod/production`: the run has its code once it's made | `⠋ checking · Terragrunt · units · logins · the config` |
+| `cancel <code>` | ` terrace ─ cancel k7f2`, the run's verb and target on the right, as its close has it | `⠋ waiting while 2 units finish`, counting down, `waiting while 1 unit finishes`; with no unit known to be running, `waiting for the run to close` |
+
+**Where it doesn't show.** Where no person watches, nothing of it is drawn, and the page prints once it's ready: under `--json`, where stdout isn't a terminal, where `TERM` is `dumb`, in home's plain output, and for `wait`, `hook` and the agent's `approve`, which draw nothing as they wait. Below 52 columns or 10 rows, or in the terminal's background, there's no block, as for the live region (see Narrow, short or dumb terminals); the line is drawn once the terminal has the room.
+
+**Keys and signals.** The cursor is hidden while the block shows, and shown on every exit: the page settling, a refusal, an interrupt, Ctrl-Z and a panic alike. Ctrl-Z erases the block and shows the cursor before the process stops, and the block is drawn again once it's continued. A list reads no keys, so Ctrl-C stays an interrupt; it takes Ctrl-Z while it works, and hands it back once its page prints. A hangup or a terminate signal ends a list's work as an interrupt does, the terminal put back. `plan`, `apply` and `destroy` read the keys from their start, as the run's view goes on to: Ctrl-C as the start checks stops it, no run made, and the command exits 130, as a hangup or a terminate signal then does, with no run yet to detach from.
+
+**Faster accounts.** The cloud is asked a few questions at a time, four at once, clear of Identity Center's rate limit on credentials: each login once, then each account's write access, each in the order of the accounts, each failure kept with its account. A start's logins are asked the same way. The write-access check takes the identity the login check found, where it's the credentials' own.
 
 ## Progress
 
@@ -285,11 +307,11 @@ A column is as wide as its rows need, at least its least (27 for accounts, 25 fo
 
 A line's second part joins it where there's room, goes under it, wrapped under itself, where there are rows for it whole, and goes where there are neither (decision 76).
 
-**While it finds the units** (`home-finding-*`, decision 76), home shows the units the last discovery in its checkout found, as it kept them in terrace's state folder, until a fresh discovery replaces them; a worktree on another branch keeps its own. The header's right side reads `⠋ finding units`, or `⠋` alone short of room, the spinner in the accent, turning with the clock, and the words faint. A first home, with nothing kept, shows the spinner over empty columns. Terragrunt's discovery returns its units whole, never as it goes, so home counts nothing "so far": the frames' `41 so far`, `25 units so far` and `data 3 units ⠋` are held as disagreements. A run never takes its units from what home kept (spec 2.6.7). One discovery serves the units and the logins; each minute home asks the clouds about the logins again, with no discovery for it.
+**While it finds the units** (`home-finding-*`, decision 76), home shows the units the last discovery in its checkout found, as it kept them in terrace's state folder, until a fresh discovery replaces them; a worktree on another branch keeps its own. The header's right side reads `⠋ finding units`, or `⠋` alone short of room, the spinner in the accent, turning at 80 ms a frame (decision 85, amending 76's turning with the clock), and the words faint. While a spinner shows, home is drawn again at every spinner frame; once none does, it's drawn as keys come and once a second. A first home, with nothing kept, shows the spinner over empty columns. Terragrunt's discovery returns its units whole, never as it goes, so home counts nothing "so far": the frames' `41 so far`, `25 units so far` and `data 3 units ⠋` are held as disagreements. A run never takes its units from what home kept (spec 2.6.7). One discovery serves the units and the logins; each minute home asks the clouds about the logins again, with no discovery for it.
 
 **Recent runs** (decision 29). Where rows are spare under the columns (and under the unit under the cursor, where it sits below them), home shows recent runs: a blank row, `recent runs` bold, then the rows `terrace runs` prints, newest first, in the form `runs` takes at that width (the one-line form at 108 and 173, the two-line form at 73, `home-idle-*`). The list reaches past today, so its rows aren't empty the morning after, while `terrace runs` keeps to today (decision 39). Runs from before today follow today's: their start reads as an age (`3d ago`) and their state leaves out its clock time (`done · 3 units affected`), as `home-173x53` draws them. Runs going or waiting are in the block at the top and aren't repeated. The list is cut to the room it has, its last row saying `▼ 4 more`. It's left out where there's less room than a blank row, the title and two runs (decision 31). The columns take the rows their longest list in the whole tree needs, or the rows the unit under the cursor takes beside them with up to four of its changes, whichever is more, so recent runs don't move as the cursor does. Where they show, the column rules stop at the columns' foot.
 
-**The logins.** An account in a tier where a human approves, whose everyday credentials can delete, carries `▲` yellow after its name here, as `accounts` explains (decisions 30 and 39). `✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:`, `signed out; to sign in:` faint. Then the account's login command at column 3, cyan, alone on its line: `aws sso login --profile acme-shared`. Short of room the line reads `✓ 2 signed in   ✗ acme-shared signed out:`: `▲` after the count where an account signed in can delete, and after each account named where its own login can. With every account signed in, the line lists them and the command line goes (`home-signed-*`).
+**The logins.** An account in a tier where a human approves, whose everyday credentials can delete, carries `▲` yellow after its name here, as `accounts` explains (decisions 30 and 39). `✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:`, `signed out; to sign in:` faint. Then the account's login command at column 3, cyan, alone on its line: `aws sso login --profile acme-shared`. Short of room the line reads `✓ 2 signed in   ✗ acme-shared signed out:`: `▲` after the count where an account signed in can delete, and after each account named where its own login can. With every account signed in, the line lists them and the command line goes (`home-signed-*`). Until the logins first answer, the row reads `⠋ checking logins`, the spinner in the accent and the words faint (decision 85, `home-checking-*`); a first answer that fails leaves the row blank until the next.
 
 **Home's keys.** `↑↓ move   ←→ out, in   ⏎ open   / find   s show   w watch   p plan   a apply   q quit`. `q`, Esc and Ctrl-C leave home at once (decision 75). `s` leaves home and prints `show` for the run under the cursor (decision 72): the first run holding a unit under it, or for a unit, the run that last applied it. `w` watches the first run going or waiting that holds it. `p` and `a` plan or apply the unit, folder or account under the cursor. Short of room, `p`, `a`, `w`, `s` and `←→` go first, in that order.
 
@@ -380,20 +402,20 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 
 | Command | How it draws | Frames | `--json` |
 |---|---|---|---|
-| `terrace` | full screen: home, and search behind `/` | `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*` | — |
-| `plan <target>` | in the flow: the run live, then its plan and the offer, or the close | `plan-*` for its live block; `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*` | starts the run, returns its code |
-| `apply <target>` | in the flow: plan live, the round's plan, question, sign-in, apply live, rounds, close | `plan-*`, `question-*`, `question-click-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `apply-*`, `round2-plan-*`, `done-*`, `one-round-*`, `failure-*`, `expired-*`, `rejected-*`, `ctrlc-*`, `cancelled-*`, `detached-*`, `detached-waiting-*`, `short-*`, `run-*`; with no approval, `apply-free-*` | starts the run, returns its code; the run waits for approval |
+| `terrace` | full screen: home, and search behind `/` | `home-*`, `home-idle-*`, `home-finding-*`, `home-checking-*`, `home-signed-*`, `search-*` | — |
+| `plan <target>` | in the flow: its start's checks, then the run live, then its plan and the offer, or the close | `working-plan-*` as its start checks; `plan-*` for its live block; `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*` | starts the run, returns its code |
+| `apply <target>` | in the flow: its start's checks, plan live, the round's plan, question, sign-in, apply live, rounds, close | `working-plan-*`, `plan-*`, `question-*`, `question-click-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `apply-*`, `round2-plan-*`, `done-*`, `one-round-*`, `failure-*`, `expired-*`, `rejected-*`, `ctrlc-*`, `cancelled-*`, `detached-*`, `detached-waiting-*`, `short-*`, `run-*`; with no approval, `apply-free-*` | starts the run, returns its code; the run waits for approval |
 | `destroy <target>` | in the flow, as apply | `destroy-*`, then as apply | as apply |
-| `output <target>` | a list | `output-*` | the outputs |
+| `output <target>` | a list, its working line as it reads | `working-output-*`, `output-*` | the outputs |
 | `watch [code]` | in the flow: the run as `apply` draws it; with none going, it waits | as apply, `watch-join-*`, and `idle-*` | — |
 | `wait <code>` | the agent's; draws nothing | — | blocks until the run ends or needs approval |
 | `show <code> [unit \| address] [--log]` | prints the run as its view settled it, a unit's plans, one resource's block, or the log | `show-*` in `internal/flow/testdata/show` | the run, one unit's changes, or one resource in full |
 | `runs` | a list | `runs-*`, `runs-empty-*` | the same runs |
 | `note <code> "…"` | the agent's; one line | `note-*` | — |
 | `approve <code>` | a question, in the flow | `approve-*`; to the agent, `approved-click-*`, `approved-signin-*` | blocked |
-| `cancel <code>` | the run's close | `cancel-*` | the same |
-| `accounts` | a list | `accounts-*`, `accounts-delete-*` | the same accounts |
-| `ls [path]` | a list | `ls-*` | the same units |
+| `cancel <code>` | its working line as it waits, then the run's close | `working-cancel-*`, `cancel-*` | the same |
+| `accounts` | a list, its working line as it checks | `working-accounts-*`, `accounts-*`, `accounts-delete-*` | the same accounts |
+| `ls [path]` | a list, its working line as it finds the units | `working-ls-*`, `ls-*` | the same units |
 
 **`terrace`.** Home, full screen (see The full-screen views). `⏎` and `→` open, `←` goes out, `/` searches. `s` leaves home and prints `show` for the run that holds what's under the cursor (decision 72), `w` follows it, and `p` and `a` start a plan or an apply of what's under the cursor, which then draws in the flow.
 
@@ -417,7 +439,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 
 **`approve <code>`** (`approve-*`). Run by a person in a terminal, it prints the round's plan under the run's title and asks the question, then follows to the sign-in where one is needed. After a click-only approval it ends on next: `follow the apply`, then `terrace watch u3k9`. Run by the agent, it's refused unless Claude Code's prompt passed it (decision 20). After a Yes on that prompt, it returns to the agent `approved; u3k9 is applying: terrace watch u3k9` for a click-only run (`approved-click-*`), and `approved; waiting for the delete sign-in in the user's terminal: terrace watch k7f2` for a run that needs the sign-in (`approved-signin-*`), never the link or code (decision 36). It names the person as "the user", the agent's own word for them, since terrace knows no names (decision 39). The `approved-*` frames picture the agent's Bash call in Claude Code, which draws it, so they aren't golden frames.
 
-**`cancel <code>`** (`cancel-*`). Its header reads `cancel k7f2`, with the run's verb and target on the right. It waits while the running units finish what they started (decision 39), then prints the run's close as its view settles it: the apply's rows as they stand, then the line with `■`, as under The close.
+**`cancel <code>`** (`cancel-*`). Its header reads `cancel k7f2`, with the run's verb and target on the right. It waits while the running units finish what they started (decision 39), its header shown at once and its working line counting them (`working-cancel-*`, decision 85), then prints the run's close as its view settles it: the apply's rows as they stand, then the line with `■`, as under The close.
 
 **`ls [path]`** (`ls-*`). A list that prints and exits, `~/infra · 63 units` on the header's right: the folder tree under the path, as search draws it with no query, every folder open. Under faint headings `target`, `tier` and `applied`: each account bold with its tier and rollup; each folder with its count and drift; each unit with its tier, its last apply and the run that applied it, faint, then `▲ drift`, a run that holds it (`? k7f2 +1 ~2 ±1`, `⠋ planning in m3q9`) and `◌ excluded`. It takes search's forms at each width.
 
@@ -462,6 +484,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 
 **Golden frames.** `round3.py`'s frames are copied into the renderer's `testdata/frames/` and held cell for cell: glyph, foreground, background, bold, faint and reverse. A failing test lists the first 20 differing cells, and `-update` writes the frames again from what the tests draw. A frame that changes when nothing meant it to is a regression to fix, never a frame to rewrite.
 - **Flow frames** are whole runs: fixed events driven through a virtual terminal at the frame's width, its scrollback and screen compared. The virtual terminal applies CR, LF, CSI A, C, J and K, SGR, the cursor hidden and shown (`CSI ? 25 l`, `h`), the synchronized update begun and ended (`CSI ? 2026 h`, `l`), and wrapping, and fails on anything else.
+- **Working frames** (decision 85) are each command run against faked work in a bubble of fake time, drawn to a virtual terminal at 52, 73 and 108 columns, and captured partway: `working-*` in `internal/cli/testdata/frames`.
 - **Full-screen frames** come from a capture tool beside the program. It builds the real views with every seam faked, from fixtures named after their frames: a world, a size, and the keys pressed to reach the frame. The program's own binary never imports the fakes.
 - **The Dayfox frames** are drawn with the light shade, and with Dayfox's background given as the terminal's answer.
 - **Not goldens:** `readme` and `readme4` (legends), and `chat-*`, `prompt-*` and `approved-*` (Claude Code draws them).
