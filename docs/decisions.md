@@ -1852,3 +1852,29 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Considered.**
 - Keeping `terrace guide` and adding a `config` topic to it: it mixes setting up with using, and names the command unlike Lee's other tools.
 - Keeping `guide` as an alias: 0.1.0 was three days old, with one user.
+
+## 85. The header first, then a working line: never a blank screen
+
+**Date:** 2026-12-03 · **Status:** Claude's call (decision 71). Amends decision 76's home spinner, "turning with the clock".
+
+**Source.** Lee ran `terrace accounts` in a real estate and saw only a cursor for 9 seconds: "We've no idea what's happening. There's no spinner. It doesn't even print the header… I'm guessing that this is the case all over the app." An audit confirmed it: every list gathered its data before printing anything, and plan, apply and destroy ran their checks before their view opened. Lee pointed at Stitch, whose reading indicator (Stitch 0.1.2) answered the same complaint, and asked that terrace learn from it.
+
+**Decision.**
+1. **Something is on screen within one spinner frame, 80ms,** of a command a person runs. The header prints first, with what's known; counts come when the page settles, in place.
+2. **One working line under the header**, after Stitch's: the spinner, a verb, the parts still under way, faint and `·`-separated, and the elapsed time on the right from 1s. Parts drop out as they land; a part's count gives way before whole parts do, then `· and N more`. Nothing of it stays in the scrollback.
+   - `accounts`: `checking · units · logins for 7 accounts · write access`
+   - `ls`: `finding units`
+   - `output`: `checking …`, then `reading outputs · 12 units`
+   - `plan`, `apply`, `destroy`: their checks under the run's title, the target as typed, until the run exists and its view takes over
+   - `cancel`: `waiting while 2 units finish`, or `waiting for the run to close` while no count is known
+   - home: the logins row reads `checking logins` until the first answer; its spinners turn at 80ms while anything is under way, and the screen goes back to its 1s tick once nothing is.
+3. **Silent where no person is watching:** under `--json`, without a terminal, with `TERM=dumb`, in home's plain mode, and for `wait`, `hook` and the agent's `approve`.
+4. **The terminal is always handed back:** the cursor, the keys and Ctrl-Z, on success, error, Ctrl-C, a hangup, a terminate signal and a panic. Plan, apply and destroy open their display before the launch, so Ctrl-C during the checks exits 130 and makes no run.
+5. **Accounts are checked four at a time,** logins and write access each, results kept in account order and each error with its account; the start's login check across credentials too. The write-access check takes the identity the login check already has, instead of asking STS again. Four keeps clear of SSO's rate limit, which a real estate hit at about 90 calls at once.
+
+**Why.** A screen that sits blank reads as broken, and people kill it. Saying what's under way, in plain words, is the first of Stitch's lessons, and Lee asked for the same "across the entire product". Checking accounts one after another was terrace's own slowness, not the cloud's.
+
+**Considered.**
+- A spinner alone, without the parts: it says something is happening, but not what, or what's left.
+- Printing progress lines that stay in the scrollback: noise in every page a person reads back.
+- More than four checks at once: faster on a large estate, nearer the rate limit that bit at 90.
