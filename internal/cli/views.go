@@ -64,7 +64,7 @@ type display struct {
 func (c commands) display(w io.Writer) display {
 	getenv := c.getenv()
 	screen := c.deps.Screen
-	tty := c.deps.Terminals.Stdout && screen != nil
+	tty := c.onTerminal()
 	pal := ink.Palette{Depth: ink.DepthOf(getenv, tty)}
 	if !tty {
 		return display{out: flow.NewLines(w, pal), screen: func() flow.Screen { return flow.Screen{Width: flow.MostWidth} }}

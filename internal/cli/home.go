@@ -39,8 +39,10 @@ type resizer interface {
 var errNoKeys = errors.New("the terminal's keys can't be read")
 
 // home is terrace with no command (3.1.3): home full screen where stdin
-// and stdout are a terminal that isn't dumb, its keys read; and else the
-// runs going or waiting and the accounts' logins, printed. A key that
+// and stdout are a terminal that isn't dumb, its keys read, the
+// environment's credentials asked for first where they may ask the person
+// something (askPromptingFirst); and else the runs going or waiting and
+// the accounts' logins, printed. A key that
 // leaves home for a run hands over to show, watch, plan or apply, as
 // though that command were typed, once the terminal is put back; what home
 // gathered behind it, stopped as it ended, is waited for after.
@@ -58,6 +60,7 @@ func (c commands) home(cmd *cobra.Command) error {
 	if !c.deps.Terminals.asks() || c.deps.Screen == nil || c.getenv()("TERM") == "dumb" {
 		return c.homePlain(cmd, src)
 	}
+	c.askPromptingFirst(cmd.Context(), everyday...)
 	left, err := c.homeScreen(cmd, src)
 	if errors.Is(err, errNoKeys) {
 		return c.homePlain(cmd, src)

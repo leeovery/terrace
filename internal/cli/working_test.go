@@ -430,38 +430,46 @@ func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
 
 func gatherPanics() { panic("a list that can't be gathered") }
 
-// prompter is credentials that may ask the person something on the
-// terminal, asked first: it counts the times, and notes whether, as it was
-// last asked, the terminal was as the person left it: not hushed, its keys
-// not read, nothing drawn on it.
+// prompter is Deps.Prompts: it keeps the verbs each ask first named, and
+// whether, as it was last asked, the terminal was as the person left it,
+// as untouched says.
 type prompter struct {
-	scr       *screen
-	term      *frametest.Terminal
-	asked     int
-	untouched bool
+	untouched    func() bool
+	asked        [][]config.Verb
+	wasUntouched bool
 }
 
-func (p *prompter) AskPromptingFirst(context.Context) {
-	p.asked++
-	p.untouched = !p.scr.claimed() && len(p.term.Grid().Text()) == 0
+func (p *prompter) AskPromptingFirst(_ context.Context, _ string, verbs ...config.Verb) {
+	p.asked = append(p.asked, verbs)
+	p.wasUntouched = p.untouched()
 }
 
-// Credentials that may ask the person something on the terminal, as a
-// credential_process wanting an MFA code, are asked for first by a command
-// whose work asks the cloud, with the terminal as the person left it:
-// before it's hushed, its keys read or anything drawn on it. A command
-// that asks the cloud nothing, or that no one watches, asks for none.
+// askedOnly reports whether the asks first named want, in turn, and, where
+// there were any, the terminal was untouched as they were made.
+func (p *prompter) askedOnly(want ...[]config.Verb) bool {
+	same := slices.EqualFunc(p.asked, want, slices.Equal[[]config.Verb])
+	return same && (len(want) == 0 || p.wasUntouched)
+}
+
+// The environment's credentials, where they may ask the person something
+// on the terminal, as a credential_process wanting an MFA code, are asked
+// for first by a command whose work checks logins, naming the verbs whose
+// phases it checks, with the terminal as the person left it: before it's
+// hushed, its keys read or anything drawn on it. A command that checks no
+// logins, or under --json, asks for none.
 func TestCredentialsThatMayPromptAreAskedBeforeTheTerminalIsTaken(t *testing.T) {
 	tests := []struct {
-		name  string
-		args  []string
-		asked int
+		name string
+		args []string
+		want [][]config.Verb
 	}{
-		{"accounts", []string{"accounts"}, 1},
-		{"output", []string{"output", "acme-prod/production"}, 1},
-		{"plan", []string{"plan", "acme-prod/production"}, 1},
-		{"ls", []string{"ls"}, 0},
-		{"accounts --json", []string{"accounts", "--json"}, 0},
+		{"accounts", []string{"accounts"}, [][]config.Verb{{config.VerbApply, config.VerbDestroy}}},
+		{"output", []string{"output", "acme-prod/production"}, [][]config.Verb{{config.VerbOutput}}},
+		{"plan", []string{"plan", "acme-prod/production"}, [][]config.Verb{{config.VerbPlan}}},
+		{"destroy", []string{"destroy", "acme-prod/production"}, [][]config.Verb{{config.VerbDestroy}}},
+		{"ls", []string{"ls"}, nil},
+		{"accounts --json", []string{"accounts", "--json"}, nil},
+		{"plan --json", []string{"plan", "acme-prod/production", "--json"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -470,17 +478,46 @@ func TestCredentialsThatMayPromptAreAskedBeforeTheTerminalIsTaken(t *testing.T) 
 				w.lists.accounts, w.lists.outputs, w.lists.working = someAccounts(), someReads(), checkingAccounts
 				w.launcher.then = planned(seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 9 * time.Second})
 				term, scr := watchedOn(w, 73)
-				w.prompts = &prompter{scr: scr, term: term}
+				w.prompts = &prompter{untouched: func() bool { return !scr.claimed() && len(term.Grid().Text()) == 0 }}
 
 				if code, stderr := running(t.Context(), w, term, tt.args...)(); code != 0 {
 					t.Fatalf("terrace %s = %d, %q; want 0", strings.Join(tt.args, " "), code, stderr)
 				}
 
-				if w.prompts.asked != tt.asked || (tt.asked > 0 && !w.prompts.untouched) {
-					t.Errorf("terrace %s asked first %d times, the terminal untouched %t; want %d, untouched",
-						strings.Join(tt.args, " "), w.prompts.asked, w.prompts.untouched, tt.asked)
+				if !w.prompts.askedOnly(tt.want...) {
+					t.Errorf("terrace %s asked first %v, the terminal untouched %t; want %v, untouched",
+						strings.Join(tt.args, " "), w.prompts.asked, w.prompts.wasUntouched, tt.want)
 				}
 			})
+		})
+	}
+}
+
+// With no terminal to draw on, a command takes none, so nothing is asked
+// for first: the credentials are asked for as the work goes.
+func TestWithNoTerminalNothingIsAskedFirst(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"plan", []string{"plan", "acme-prod/production"}},
+		{"accounts", []string{"accounts"}},
+		{"output", []string{"output", "acme-prod/production"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.lists.accounts, w.lists.outputs = someAccounts(), someReads()
+			w.launcher.then = planned(seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 9 * time.Second})
+			w.prompts = &prompter{untouched: func() bool { return true }}
+
+			if code, _, stderr := w.terrace(tt.args...); code != 0 {
+				t.Fatalf("terrace %s = %d, %q; want 0", strings.Join(tt.args, " "), code, stderr)
+			}
+
+			if !w.prompts.askedOnly() {
+				t.Errorf("terrace %s with no terminal asked first %v, want nothing", strings.Join(tt.args, " "), w.prompts.asked)
+			}
 		})
 	}
 }

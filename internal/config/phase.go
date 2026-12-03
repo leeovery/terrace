@@ -31,6 +31,11 @@ func ParsePhase(s string) (Phase, error) {
 // Phases are the phases, in the order a run reaches them.
 func Phases() []Phase { return []Phase{PhasePlan, PhaseApply, PhaseDeleteSignin} }
 
+// StartPhases are the phases whose credentials a run's start knows, and
+// checks the logins of: the plan's, then the apply's. The delete
+// sign-in's are approval's, never the start's.
+func StartPhases() []Phase { return []Phase{PhasePlan, PhaseApply} }
+
 // attribute is the terrace.hcl attribute naming a tier's profile for p.
 func (p Phase) attribute() string {
 	switch p {

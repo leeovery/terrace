@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/fanout"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
@@ -134,13 +135,17 @@ func cancelDoing(r reports) flow.Doing {
 
 // showing is how a command shows a person its work before what it prints
 // is ready (decision 85): its header as it's known so far, and what words
-// say it's doing from what the work tells; and whether the work asks the
-// cloud of credentials, which may ask the person something first.
+// say it's doing from what the work tells; and the verbs whose phases'
+// logins the work checks, none for work that asks the cloud nothing.
 type showing struct {
-	head    func(width int) []ink.Row
-	words   func(reports) flow.Doing
-	signsIn bool
+	head   func(width int) []ink.Row
+	words  func(reports) flow.Doing
+	logins []config.Verb
 }
+
+// everyday are the verbs whose phases accounts and home check the logins
+// of: every tier's everyday phases, as an apply or a destroy runs them.
+var everyday = []config.Verb{config.VerbApply, config.VerbDestroy}
 
 // working runs work, drawing w on d from the spinner's first frame until
 // work returns (flow.Working), and reports whether it drew a block, which
@@ -204,21 +209,31 @@ func (c commands) quittable(ctx context.Context) (context.Context, context.Cance
 	return c.deps.Quit(ctx)
 }
 
-// askPromptingFirst asks for the credentials that may ask the person
-// something on the terminal, such as a credential_process wanting an MFA
-// code, before the command takes the terminal to read its keys or hush it,
-// with the terminal as the person left it (cloud.Prompter).
-func (c commands) askPromptingFirst(ctx context.Context) {
-	if c.deps.Prompts != nil {
-		c.deps.Prompts.AskPromptingFirst(ctx)
+// askPromptingFirst asks for the environment's credentials, where they may
+// ask the person something on the terminal, such as a credential_process
+// wanting an MFA code, and a phase of verbs may run with them: before the
+// command takes the terminal to read its keys or hush it, with the
+// terminal as the person left it (Deps.Prompts). A folder that can't be
+// read asks nothing: the command meets it.
+func (c commands) askPromptingFirst(ctx context.Context, verbs ...config.Verb) {
+	if c.deps.Prompts == nil || len(verbs) == 0 {
+		return
 	}
+	cwd, err := c.deps.Getwd()
+	if err != nil {
+		return
+	}
+	c.deps.Prompts.AskPromptingFirst(ctx, cwd, verbs...)
 }
+
+// onTerminal reports whether stdout is a terminal terrace draws on.
+func (c commands) onTerminal() bool { return c.deps.Terminals.Stdout && c.deps.Screen != nil }
 
 // watchable reports whether a person watches what a command writes as f
 // says, in a terminal, so its work is shown them as it goes (decision
 // 85): with no --json, to a terminal, and not a dumb one.
 func (c commands) watchable(f format) bool {
-	return !f.json && c.deps.Terminals.Stdout && c.deps.Screen != nil && c.getenv()("TERM") != "dumb"
+	return !f.json && c.onTerminal() && c.getenv()("TERM") != "dumb"
 }
 
 // page is what a list prints: its document under --json, and else its
@@ -248,9 +263,7 @@ func (c commands) gathered(cmd *cobra.Command, f format, w showing, gather func(
 	}
 	ctx, stop := c.terminable(cmd.Context())
 	defer stop()
-	if w.signsIn {
-		c.askPromptingFirst(ctx)
-	}
+	c.askPromptingFirst(ctx, w.logins...)
 	pal, asked := c.listPalette(ctx)
 	ctx, unquit := c.quittable(ctx)
 	defer unquit()

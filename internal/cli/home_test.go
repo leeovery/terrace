@@ -340,3 +340,29 @@ func TestAKeyThatLeavesHomeHandsOverToItsCommand(t *testing.T) {
 		})
 	}
 }
+
+// Home full screen asks first for the environment's credentials, where
+// they may ask the person something, before it opens, naming the verbs
+// whose phases its logins are of, as accounts does; home printed, with no
+// terminal to take, asks nothing first.
+func TestHomeAsksPromptingCredentialsFirstBeforeItOpens(t *testing.T) {
+	w := newWorld(t)
+	w.lists.units = homeUnits()
+	scr := &screen{cols: 108, rows: 24}
+	w.screen = scr
+	w.prompts = &prompter{untouched: func() bool { return !scr.claimed() }}
+
+	inHome(t, w, homeStep{"vpc", terminal.Key{Rune: 'q'}})
+
+	if want := []config.Verb{config.VerbApply, config.VerbDestroy}; !w.prompts.askedOnly(want) {
+		t.Errorf("home asked first %v, the terminal untouched %t; want %v, untouched", w.prompts.asked, w.prompts.wasUntouched, want)
+	}
+
+	printed := newWorld(t)
+	printed.lists.units = homeUnits()
+	printed.prompts = &prompter{untouched: func() bool { return true }}
+	printed.terrace()
+	if !printed.prompts.askedOnly() {
+		t.Errorf("home printed asked first %v, want nothing", printed.prompts.asked)
+	}
+}

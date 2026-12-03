@@ -80,7 +80,9 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 				}
 				return writeJSON(cmd.OutOrStdout(), c.shapes(cmd.Context(), r).full(st))
 			}
-			c.askPromptingFirst(cmd.Context())
+			if c.onTerminal() {
+				c.askPromptingFirst(cmd.Context(), verb)
+			}
 			return c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
 				r, run, err := c.launchShown(ctx, d, in)
 				if err != nil {

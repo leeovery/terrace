@@ -136,7 +136,7 @@ func (c commands) outputCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			shown := showing{head: listview.Outputs{Target: args[0]}.Head, words: outputDoing, signsIn: true}
+			shown := showing{head: listview.Outputs{Target: args[0]}.Head, words: outputDoing, logins: []config.Verb{config.VerbOutput}}
 			return c.gathered(cmd, out, shown, func(ctx context.Context, tell progress.Tell) (page, error) {
 				read, err := surveyed(ctx, c, r, start.SurveyInput{Cwd: cwd, Target: args[0], Tell: tell}, c.deps.Lists.Outputs)
 				if err != nil {
@@ -213,7 +213,7 @@ func (c commands) accountsCommand() *cobra.Command {
 				return err
 			}
 			view := listview.Accounts{Repo: c.homed(r.Root)}
-			return c.gathered(cmd, out, showing{head: view.Head, words: accountsDoing, signsIn: true}, func(ctx context.Context, tell progress.Tell) (page, error) {
+			return c.gathered(cmd, out, showing{head: view.Head, words: accountsDoing, logins: everyday}, func(ctx context.Context, tell progress.Tell) (page, error) {
 				accounts, err := surveyed(ctx, c, r, start.SurveyInput{Cwd: cwd, Tell: tell}, func(ctx context.Context, in start.SurveyInput) ([]lists.Account, error) {
 					return c.deps.Lists.Accounts(ctx, in.Cwd, in.Tell)
 				})

@@ -1,7 +1,10 @@
 package start
 
 import (
+	"context"
+
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terragrunt"
 )
@@ -65,10 +68,24 @@ type phase struct {
 // offer runs under the apply's once it's taken.
 func phasesOf(verb config.Verb, policy config.Policy) []phase {
 	var phases []phase
-	for _, n := range []config.Phase{config.PhasePlan, config.PhaseApply} {
+	for _, n := range config.StartPhases() {
 		if n.Runs(verb, policy.Level) {
 			phases = append(phases, phase{name: n, profile: policy.Profiles[n]})
 		}
 	}
 	return phases
+}
+
+// UsesEnvironment reports whether a command of verbs from cwd may run a
+// phase with the environment's own credentials, as the config of the repo
+// f finds cwd in says (config.Config.RunsWithEnvironment). A repo, or a
+// config, that can't be read takes none: the command refuses on it before
+// it asks the cloud.
+func UsesEnvironment(ctx context.Context, f repo.Finder, cwd string, verbs ...config.Verb) bool {
+	r, err := f.Find(ctx, cwd)
+	if err != nil {
+		return false
+	}
+	conf, err := config.LoadOrZero(r.Config)
+	return err == nil && conf.RunsWithEnvironment(verbs...)
 }

@@ -13,7 +13,6 @@ import (
 
 	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cli"
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/frametest"
@@ -199,7 +198,7 @@ func (g *fakeGit) Applies(_ context.Context, dir, patch string) ([]string, error
 }
 
 func (w *world) deps() cli.Deps {
-	var prompts cloud.Prompter
+	var prompts cli.Prompts
 	if w.prompts != nil {
 		prompts = w.prompts
 	}

@@ -226,11 +226,15 @@ func (a App) StartSignIn(ctx context.Context, name config.ProfileName) (cloud.De
 	return c.StartSignIn(ctx, name)
 }
 
-// AskPromptingFirst asks for the credentials that may ask the person
-// something on the terminal now, before a command takes it, where the
-// cloud the build picks has any (cloud.Prompter). A cloud that can't be
-// built asks nothing: the command's own checks meet its error.
-func (a App) AskPromptingFirst(ctx context.Context) {
+// AskPromptingFirst asks for the environment's credentials now, before a
+// command takes the terminal, where they may ask the person something on
+// it (cloud.Prompter) and a phase of verbs, from cwd, may run with them
+// (start.UsesEnvironment). A cloud that can't be built asks nothing: the
+// command's own checks meet its error.
+func (a App) AskPromptingFirst(ctx context.Context, cwd string, verbs ...config.Verb) {
+	if !start.UsesEnvironment(ctx, a.finder(), cwd, verbs...) {
+		return
+	}
 	c, err := a.cloud()
 	if err != nil {
 		return

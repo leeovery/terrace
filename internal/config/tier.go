@@ -85,6 +85,14 @@ func (t Tier) Matches(u unit.Path) bool {
 	return slices.ContainsFunc(t.Match, func(g Glob) bool { return g.Match(u) })
 }
 
+// namesNoProfileFor reports whether a run of v in t runs a phase its start
+// knows that t names no profile for.
+func (t Tier) namesNoProfileFor(v Verb) bool {
+	return slices.ContainsFunc(StartPhases(), func(p Phase) bool {
+		return p.Runs(v, t.LevelFor(v)) && t.Profiles[p] == ""
+	})
+}
+
 // LevelFor is what v needs in the tier: plan and output are always allowed,
 // and a verb it doesn't know needs the unknown level, which ranks
 // strictest.

@@ -9,6 +9,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/unit"
 )
 
@@ -150,5 +151,35 @@ func TestStartRefusesAnEmptyEnvironmentUnderTheAccountGuard(t *testing.T) {
 	}
 	if runs := w.runs(t); len(runs) != 0 {
 		t.Errorf("Start() refused recorded %d runs, want none", len(runs))
+	}
+}
+
+// 6.1.3: a command may take the environment's own credentials where its
+// repo's config has a tier naming no profile for a phase its verb runs,
+// as with no terrace.hcl at all; not where every tier names them, nor
+// where there's no repo or config to read, which the command refuses on.
+func TestUsesEnvironmentWhereARepoTierNamesNoProfile(t *testing.T) {
+	everyNamed := "default {\n  apply         = \"allow\"\n  plan_profile  = \"acme-prod\"\n  apply_profile = \"acme-prod-apply\"\n}\n"
+	tests := []struct {
+		name   string
+		config string
+		cwd    func(w *world) string
+		want   bool
+	}{
+		{"the estate, whose default tier names none", estate, func(w *world) string { return w.root }, true},
+		{"no terrace.hcl", "", func(w *world) string { return w.root }, true},
+		{"every tier naming every profile", everyNamed, func(w *world) string { return w.root }, false},
+		{"a terrace.hcl that can't be read", "default {\n", func(w *world) string { return w.root }, false},
+		{"no repo", estate, func(w *world) string { return w.base }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, tt.config)
+			f := w.starter().Finder
+
+			if got := start.UsesEnvironment(t.Context(), f, tt.cwd(w), config.VerbPlan, config.VerbApply); got != tt.want {
+				t.Errorf("UsesEnvironment() = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }
