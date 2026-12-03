@@ -46,6 +46,7 @@ func TestTheWidthSweepFindsNoBreak(t *testing.T) {
 		"accounts-delete":            listview.Accounts{Repo: "~/infra", Accounts: deletingAccounts(), When: listedAt}.Rows,
 		"accounts-unguarded":         listview.Accounts{Repo: "~/infra", Accounts: unguardedAccounts(), When: listedAt}.Rows,
 		"accounts-unguarded-profile": listview.Accounts{Repo: "~/infra", Accounts: unguardedProfileAccounts(), When: listedAt}.Rows,
+		"accounts-unguarded-mixed":   listview.Accounts{Repo: "~/infra", Accounts: unguardedMixedAccounts(), When: listedAt}.Rows,
 		"accounts-unguarded-delete":  listview.Accounts{Repo: "~/infra", Accounts: unguardedDeleteAccounts(), When: listedAt}.Rows,
 		"ls":                         listview.Ls{Repo: "~/infra", Tree: listview.Tree{From: unit.Root(), Units: frameUnits(), When: listedAt}}.Rows,
 		"output":                     frameOutputs().Rows,

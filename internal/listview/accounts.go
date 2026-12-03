@@ -78,7 +78,12 @@ func (a Accounts) Rows(width int) []ink.Row {
 	for _, acc := range a.Accounts {
 		acc.row(p, cols, a.When)
 	}
-	a.unshownSignins(unknown).draw(p)
+	if loose := a.unshownSignins(unknown); len(loose) > 0 {
+		p.Gap(1)
+		p.Line().Put(1, "·", ink.CyanPen)
+		wrapAt(p, 3, "accounts terrace doesn't know", ink.Plain)
+		loose.draw(p)
+	}
 	if unguarded {
 		p.Gap(1)
 		guardPointer(p, "name the estate's accounts with an account_guard block in terrace.hcl")

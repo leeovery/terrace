@@ -479,41 +479,51 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 	chosenDeleting := chosen
 	chosenDeleting.DeleteSignins = signin
 	profiledDeleting := profiled
-	profiledDeleting.DeleteSignins = []lists.DeleteSignin{{Profile: "acme-delete"}}
+	profiledDeleting.DeleteSignins = signin
+	chosenDeletingTwo := chosen
+	chosenDeletingTwo.DeleteSignins = append(slices.Clone(signin), lists.DeleteSignin{Profile: "acme-other-delete", NotSetUp: lists.SigninMissing})
 	notSetUp := strings.Join([]string{
 		"   delete sign-in  acme-delete  not set up",
 		"   to set it up, add to ~/.aws/config:",
 		"     [profile acme-delete]",
 		"     sso_role_name = <the permission set that can delete>\n",
 	}, "\n")
+	unknownHead := "\n\n · accounts terrace doesn't know\n"
 	tests := []struct {
 		name     string
 		accounts []listview.Account
 		want     []string
 		unwanted []string
+		once     []string
 	}{
 		{"no guard, the environment empty", []listview.Account{chosen},
 			[]string{"~/infra\n", " · terrace doesn't know this estate's accounts yet\n", "   name them with an account_guard block in terrace.hcl", link},
-			[]string{"account ", "accounts\n", "the environment's credentials", "can't check", "chooses its credentials", pointer, "   delete sign-in  "}},
+			[]string{"account ", "accounts\n", "the environment's credentials", "can't check", "chooses its credentials", pointer, "   delete sign-in  "}, nil},
 		{"no guard, the environment empty, a delete sign-in named", []listview.Account{chosenDeleting},
 			[]string{"~/infra\n", " · terrace doesn't know this estate's accounts yet\n", link + "\n" + notSetUp},
-			[]string{"account ", "the environment's credentials", "can't check"}},
+			[]string{"account ", "the environment's credentials", "can't check"}, nil},
+		{"no guard, the environment empty, two delete sign-ins named", []listview.Account{chosenDeletingTwo},
+			[]string{link + "\n" + notSetUp + "   delete sign-in  acme-other-delete  not set up\n"},
+			nil,
+			[]string{"delete sign-in  acme-delete ", "delete sign-in  acme-other-delete "}},
 		{"no guard, a profile named", []listview.Account{profiled},
 			[]string{"~/infra · 1 account", "✓ acme-prod ", "\n   " + pointer + "\n", link},
-			[]string{"doesn't know"}},
+			[]string{"doesn't know"}, nil},
 		{"no guard, a profile beside the environment empty", []listview.Account{profiled, chosen},
 			[]string{"~/infra · 1 account", "✓ acme-prod ", pointer, link},
-			[]string{"the environment's credentials", "can't check", "doesn't know"}},
+			[]string{"the environment's credentials", "can't check", "doesn't know"}, nil},
 		{"no guard, a profile beside a delete sign-in of the environment empty", []listview.Account{profiled, chosenDeleting},
-			[]string{"~/infra · 1 account", "signed in\n" + notSetUp + "\n   " + pointer + "\n", link},
-			[]string{"the environment's credentials", "can't check", "doesn't know"}},
+			[]string{"~/infra · 1 account", "signed in" + unknownHead + notSetUp + "\n   " + pointer + "\n", link},
+			[]string{"the environment's credentials", "can't check", "doesn't know this estate's"}, nil},
 		{"no guard, the delete sign-in shown under a profile's row", []listview.Account{profiledDeleting, chosenDeleting},
-			[]string{"signed in\n   delete sign-in  acme-delete  set up\n\n   " + pointer},
-			[]string{"not set up"}},
+			[]string{"signed in\n   delete sign-in  acme-delete  not set up\n",
+				"     sso_account_id = 111122223333\n     sso_role_name = <the permission set that can delete>\n\n   " + pointer},
+			[]string{"accounts terrace doesn't know"},
+			[]string{"delete sign-in  acme-delete "}},
 		{"the guard set", deletingAccounts(),
 			[]string{"~/infra · 3 accounts", "▲ acme-prod: your everyday credentials can delete here",
 				"   delete sign-in  acme-prod-delete  set up\n", "   delete sign-in  acme-shared-delete  not set up\n"},
-			[]string{"account_guard", "docs/config.md", "doesn't know"}},
+			[]string{"account_guard", "docs/config.md", "doesn't know"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -527,6 +537,11 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 			for _, not := range tt.unwanted {
 				if strings.Contains(got, not) {
 					t.Errorf("accounts reads\n%s\nwant no %q in it", got, not)
+				}
+			}
+			for _, one := range tt.once {
+				if n := strings.Count(got, one); n != 1 {
+					t.Errorf("accounts reads\n%s\nwant %q in it once, not %d times", got, one, n)
 				}
 			}
 		})

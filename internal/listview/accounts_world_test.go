@@ -58,6 +58,16 @@ func unguardedDeleteAccounts() []listview.Account {
 	return out
 }
 
+// unguardedMixedAccounts are an estate's with no account guard: the
+// acme-prod profile's row, its delete sign-in acme-prod-delete set up,
+// beside unguardedDeleteAccounts' account, which terrace doesn't know
+// (accounts-unguarded-mixed-*).
+func unguardedMixedAccounts() []listview.Account {
+	profiled := unguardedProfileAccounts()[0]
+	profiled.DeleteSignins = []lists.DeleteSignin{{Profile: "acme-prod-delete"}}
+	return append([]listview.Account{profiled}, unguardedDeleteAccounts()...)
+}
+
 // unguardedProfileAccounts are an estate's with no account guard, whose
 // production tier names the acme-prod profile, signed in until 21:00
 // (accounts-unguarded-profile-*).
