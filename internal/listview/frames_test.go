@@ -119,13 +119,17 @@ func TestListFramesDrawAsTheirGoldenFrames(t *testing.T) {
 func framed(w int) map[string][]ink.Row {
 	last, morning := lastNight()
 	return map[string][]ink.Row{
-		"runs":            listview.Runs{Repo: "~/infra", Today: todaysRuns(), When: listedAt}.Rows(w),
-		"runs-empty":      listview.Runs{Repo: "~/infra", Last: last, When: morning}.Rows(w),
-		"accounts":        listview.Accounts{Repo: "~/infra", Accounts: frameAccounts(), When: listedAt}.Rows(w),
-		"accounts-delete": listview.Accounts{Repo: "~/infra", Accounts: deletingAccounts(), When: listedAt}.Rows(w),
-		"output":          frameOutputs().Rows(w),
-		"ls":              listview.Ls{Repo: "~/infra", Tree: listview.Tree{From: unit.Root(), Units: frameUnits(), When: listedAt}}.Rows(w),
-		"cancel":          listview.Cancel{Entries: seamtest.K7F2Cancelled().Entries, Options: flow.Options{Zone: seamtest.Zone}}.Rows(w),
-		"note":            listview.Note{Code: "k7f2", At: seamtest.At(14, 4, 0), Zone: seamtest.Zone}.Rows(w),
+		"runs":                       listview.Runs{Repo: "~/infra", Today: todaysRuns(), When: listedAt}.Rows(w),
+		"runs-empty":                 listview.Runs{Repo: "~/infra", Last: last, When: morning}.Rows(w),
+		"accounts":                   listview.Accounts{Repo: "~/infra", Accounts: frameAccounts(), When: listedAt}.Rows(w),
+		"accounts-delete":            listview.Accounts{Repo: "~/infra", Accounts: deletingAccounts(), When: listedAt}.Rows(w),
+		"accounts-unguarded":         listview.Accounts{Repo: "~/infra", Accounts: unguardedAccounts(), When: listedAt}.Rows(w),
+		"accounts-unguarded-profile": listview.Accounts{Repo: "~/infra", Accounts: unguardedProfileAccounts(), When: listedAt}.Rows(w),
+		"accounts-unguarded-mixed":   listview.Accounts{Repo: "~/infra", Accounts: unguardedMixedAccounts(), When: listedAt}.Rows(w),
+		"accounts-unguarded-delete":  listview.Accounts{Repo: "~/infra", Accounts: unguardedDeleteAccounts(), When: listedAt}.Rows(w),
+		"output":                     frameOutputs().Rows(w),
+		"ls":                         listview.Ls{Repo: "~/infra", Tree: listview.Tree{From: unit.Root(), Units: frameUnits(), When: listedAt}}.Rows(w),
+		"cancel":                     listview.Cancel{Entries: seamtest.K7F2Cancelled().Entries, Options: flow.Options{Zone: seamtest.Zone}}.Rows(w),
+		"note":                       listview.Note{Code: "k7f2", At: seamtest.At(14, 4, 0), Zone: seamtest.Zone}.Rows(w),
 	}
 }

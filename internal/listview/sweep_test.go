@@ -40,18 +40,22 @@ func TestTheWidthSweepFindsNoBreak(t *testing.T) {
 	t.Parallel()
 	last, morning := lastNight()
 	views := map[string]func(w int) []ink.Row{
-		"runs":            listview.Runs{Repo: "~/infra", Today: todaysRuns(), When: listedAt}.Rows,
-		"runs-empty":      listview.Runs{Repo: "~/infra", Last: last, When: morning}.Rows,
-		"accounts":        listview.Accounts{Repo: "~/infra", Accounts: frameAccounts(), When: listedAt}.Rows,
-		"accounts-delete": listview.Accounts{Repo: "~/infra", Accounts: deletingAccounts(), When: listedAt}.Rows,
-		"ls":              listview.Ls{Repo: "~/infra", Tree: listview.Tree{From: unit.Root(), Units: frameUnits(), When: listedAt}}.Rows,
-		"output":          frameOutputs().Rows,
-		"cancel":          listview.Cancel{Entries: seamtest.K7F2Cancelled().Entries, Options: flow.Options{Zone: seamtest.Zone}}.Rows,
-		"note":            listview.Note{Code: "k7f2", At: seamtest.At(14, 4, 0), Zone: seamtest.Zone}.Rows,
-		"long-runs":       listview.Runs{Repo: "~/infra", Today: longRuns(), When: listedAt}.Rows,
-		"long-accounts":   listview.Accounts{Repo: "~/infra", Accounts: longAccounts(), When: listedAt}.Rows,
-		"long-ls":         listview.Ls{Repo: "~/infra", Tree: listview.Tree{From: unit.Root(), Units: longUnits(), When: listedAt}}.Rows,
-		"long-output":     longOutputs().Rows,
+		"runs":                       listview.Runs{Repo: "~/infra", Today: todaysRuns(), When: listedAt}.Rows,
+		"runs-empty":                 listview.Runs{Repo: "~/infra", Last: last, When: morning}.Rows,
+		"accounts":                   listview.Accounts{Repo: "~/infra", Accounts: frameAccounts(), When: listedAt}.Rows,
+		"accounts-delete":            listview.Accounts{Repo: "~/infra", Accounts: deletingAccounts(), When: listedAt}.Rows,
+		"accounts-unguarded":         listview.Accounts{Repo: "~/infra", Accounts: unguardedAccounts(), When: listedAt}.Rows,
+		"accounts-unguarded-profile": listview.Accounts{Repo: "~/infra", Accounts: unguardedProfileAccounts(), When: listedAt}.Rows,
+		"accounts-unguarded-mixed":   listview.Accounts{Repo: "~/infra", Accounts: unguardedMixedAccounts(), When: listedAt}.Rows,
+		"accounts-unguarded-delete":  listview.Accounts{Repo: "~/infra", Accounts: unguardedDeleteAccounts(), When: listedAt}.Rows,
+		"ls":                         listview.Ls{Repo: "~/infra", Tree: listview.Tree{From: unit.Root(), Units: frameUnits(), When: listedAt}}.Rows,
+		"output":                     frameOutputs().Rows,
+		"cancel":                     listview.Cancel{Entries: seamtest.K7F2Cancelled().Entries, Options: flow.Options{Zone: seamtest.Zone}}.Rows,
+		"note":                       listview.Note{Code: "k7f2", At: seamtest.At(14, 4, 0), Zone: seamtest.Zone}.Rows,
+		"long-runs":                  listview.Runs{Repo: "~/infra", Today: longRuns(), When: listedAt}.Rows,
+		"long-accounts":              listview.Accounts{Repo: "~/infra", Accounts: longAccounts(), When: listedAt}.Rows,
+		"long-ls":                    listview.Ls{Repo: "~/infra", Tree: listview.Tree{From: unit.Root(), Units: longUnits(), When: listedAt}}.Rows,
+		"long-output":                longOutputs().Rows,
 	}
 	names := slices.Concat(longNames(), sweptNames())
 	sweep := frametest.Sweep{Names: names, Draws: drawsAList(names), Most: flow.MostWidth}

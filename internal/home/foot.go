@@ -1,6 +1,7 @@
 package home
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
@@ -37,11 +38,18 @@ var deletes = []ink.Span{ink.S(" ", ink.Plain), ink.S("▲", ink.YellowPen)}
 // its everyday credentials can delete, and those signed out saying so;
 // short of room, how many are signed in, ▲ where one of them can delete,
 // and those that aren't, each with its own ▲. Under them, the first signed
-// out's login command, alone on its line.
+// out's login command, alone on its line. A login of no account terrace
+// knows is left out, and where every one is, the line says the accounts
+// are unknown, and what names them.
 func (h *Home) logins(c *canvas, y int) {
+	known := slices.DeleteFunc(slices.Clone(h.world.Logins), func(l Login) bool { return l.Unknown })
+	if len(known) == 0 && len(h.world.Logins) > 0 {
+		c.run(1, y, ink.CutSpans([]ink.Span{faint("· accounts unknown: add an account_guard to terrace.hcl")}, c.end()-1)...)
+		return
+	}
 	var full, short []ink.Span
 	in, warned := 0, false
-	for _, l := range h.world.Logins {
+	for _, l := range known {
 		name := []ink.Span{l.Mark, ink.S(" "+ink.Verbatim(l.Account), ink.Plain)}
 		if l.CanDelete {
 			name = append(name, deletes...)
