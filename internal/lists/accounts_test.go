@@ -45,7 +45,7 @@ func everyday() *cloudtest.Fake {
 
 func accounts(t *testing.T, s *surveyor, c cloud.Cloud) []lists.Account {
 	t.Helper()
-	got, err := lister(s, &tg{}, c, records(t, nil)).Accounts(t.Context(), root)
+	got, err := lister(s, &tg{}, c, records(t, nil)).Accounts(t.Context(), root, nil)
 	if err != nil {
 		t.Fatalf("Accounts() error = %v", err)
 	}
@@ -329,7 +329,7 @@ func TestAccountsSaysWhyTheWriteAccessCheckCouldntTell(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		c := failingCheck{Fake: everyday(), err: context.Canceled, cancel: cancel}
 
-		_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(ctx, root)
+		_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(ctx, root, nil)
 
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("Accounts() as its command ends = %v, want its context's error", err)
@@ -375,7 +375,7 @@ func TestAccountsSaysWhyALoginCouldntBeTold(t *testing.T) {
 	t.Run("an AWS config that can't be read", func(t *testing.T) {
 		bad := fmt.Errorf("profile acme-prod: %w", cloud.ErrBadProfile)
 
-		_, err := lister(s, &tg{}, failingLogin{Fake: everyday(), err: bad}, records(t, nil)).Accounts(t.Context(), root)
+		_, err := lister(s, &tg{}, failingLogin{Fake: everyday(), err: bad}, records(t, nil)).Accounts(t.Context(), root, nil)
 
 		if !errors.Is(err, cloud.ErrBadProfile) {
 			t.Errorf("Accounts() with an AWS config that can't be read = %v, want its error", err)
@@ -386,7 +386,7 @@ func TestAccountsSaysWhyALoginCouldntBeTold(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		c := failingLogin{Fake: everyday(), err: context.Canceled, cancel: cancel}
 
-		_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(ctx, root)
+		_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(ctx, root, nil)
 
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("Accounts() as its command ends = %v, want its context's error", err)
@@ -470,7 +470,7 @@ func TestAccountsRefusesAProfileTheConfigCantMake(t *testing.T) {
 	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: odd}, prodAPI)}
 	c := everyday()
 
-	_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(t.Context(), root)
+	_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(t.Context(), root, nil)
 
 	_, refused := errors.AsType[*lists.RefusedError](err)
 	if _, ok := errors.AsType[*config.ProfilesError](err); !ok || !refused || c.IdentityCalls(cloud.ProfileCredentials("acme{prod}")) != 0 {

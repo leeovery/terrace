@@ -17,6 +17,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -35,7 +36,7 @@ type fakeLists struct {
 	target   unit.Path
 	rootName string
 	err      error
-	asked    []start.SurveyInput
+	asked    []survey
 	// finding holds the estate back until it's closed, where it's set, deaf
 	// to its ctx's end where deaf is; panics is what the estate panics
 	// with; and logins counts the times the logins were asked.
@@ -63,11 +64,18 @@ func (f *fakeLists) Units(_ context.Context, in start.SurveyInput) (lists.Listin
 	return lists.Listing[lists.Unit]{Target: f.targetOf(in), RootName: f.root(), Units: f.units}, f.err
 }
 
+// survey is what a list was asked to survey: a start.SurveyInput's
+// folder, target and whole, its Tell aside.
+type survey struct {
+	Cwd, Target string
+	Whole       bool
+}
+
 // ask keeps in as asked.
 func (f *fakeLists) ask(in start.SurveyInput) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.asked = append(f.asked, in)
+	f.asked = append(f.asked, survey{Cwd: in.Cwd, Target: in.Target, Whole: in.Whole})
 }
 
 // root is the repo's name, as its identity gives it: infra, where the test
@@ -92,7 +100,7 @@ func (f *fakeLists) targetOf(in start.SurveyInput) unit.Path {
 	return p
 }
 
-func (f *fakeLists) Accounts(_ context.Context, cwd string) ([]lists.Account, error) {
+func (f *fakeLists) Accounts(_ context.Context, cwd string, _ progress.Tell) ([]lists.Account, error) {
 	f.ask(start.SurveyInput{Cwd: cwd})
 	return f.accounts, f.err
 }
@@ -127,7 +135,7 @@ func (f *fakeLists) heard(ctx context.Context) <-chan struct{} {
 
 // Logins are the accounts, asked again each time; panicking with
 // loginsPanic, where it's set.
-func (f *fakeLists) Logins(context.Context, lists.Estate) ([]lists.Account, error) {
+func (f *fakeLists) Logins(context.Context, lists.Estate, progress.Tell) ([]lists.Account, error) {
 	if f.loginsPanic != nil {
 		panic(f.loginsPanic)
 	}
@@ -177,7 +185,7 @@ func TestOutputGivesEachUnitsRead(t *testing.T) {
 		t.Errorf("terrace output --json = %d, stderr %q; want 0 and nothing", code, stderr)
 	}
 	golden(t, "output.json", stdout)
-	if in := w.lists.asked; len(in) != 1 || in[0] != (start.SurveyInput{Cwd: root, Target: "acme-prod/production"}) {
+	if in := w.lists.asked; len(in) != 1 || in[0] != (survey{Cwd: root, Target: "acme-prod/production"}) {
 		t.Errorf("terrace output asked %+v, want acme-prod/production from %s", in, root)
 	}
 }
@@ -426,7 +434,7 @@ func TestLsGivesEachUnitWithWhatTheRunsSay(t *testing.T) {
 		t.Errorf("terrace ls --json = %d, stderr %q; want 0 and nothing", code, stderr)
 	}
 	golden(t, "ls.json", stdout)
-	if in := w.lists.asked; len(in) != 1 || in[0] != (start.SurveyInput{Cwd: root, Target: "."}) {
+	if in := w.lists.asked; len(in) != 1 || in[0] != (survey{Cwd: root, Target: "."}) {
 		t.Errorf("terrace ls asked %+v, want the current folder, %s", in, root)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/machine"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
@@ -90,13 +91,14 @@ func (a App) Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lis
 	return l.Units(ctx, in)
 }
 
-// Accounts lists the accounts of the repo cwd is in (spec 3.1.16).
-func (a App) Accounts(ctx context.Context, cwd string) ([]lists.Account, error) {
+// Accounts lists the accounts of the repo cwd is in (spec 3.1.16),
+// telling tell each part as it starts and lands.
+func (a App) Accounts(ctx context.Context, cwd string, tell progress.Tell) ([]lists.Account, error) {
 	l, err := a.lister()
 	if err != nil {
 		return nil, err
 	}
-	return l.Accounts(ctx, cwd)
+	return l.Accounts(ctx, cwd, tell)
 }
 
 // Estate surveys the whole repo cwd is in once, for home (decision 76).
@@ -109,12 +111,12 @@ func (a App) Estate(ctx context.Context, cwd string) (lists.Estate, error) {
 }
 
 // Logins asks the cloud of e's accounts' logins, as Accounts does.
-func (a App) Logins(ctx context.Context, e lists.Estate) ([]lists.Account, error) {
+func (a App) Logins(ctx context.Context, e lists.Estate, tell progress.Tell) ([]lists.Account, error) {
 	l, err := a.lister()
 	if err != nil {
 		return nil, err
 	}
-	return l.Logins(ctx, e)
+	return l.Logins(ctx, e, tell)
 }
 
 func (a App) lister() (lists.Lister, error) {

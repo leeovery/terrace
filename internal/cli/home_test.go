@@ -66,7 +66,7 @@ func TestBareTerraceWithoutATerminalPrintsTheRunsGoingAndTheLogins(t *testing.T)
 	if strings.Contains(stdout, "\x1b") {
 		t.Errorf("terrace printed %q, want no escape", stdout)
 	}
-	if want := []start.SurveyInput{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
+	if want := []survey{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
 		t.Errorf("terrace surveyed %+v and asked the logins %d times, want %+v once each", w.lists.asked, w.lists.logins, want)
 	}
 }
@@ -168,7 +168,7 @@ func TestBareTerraceInATerminalOpensHome(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(out, alternate) || !strings.HasSuffix(out, normal) {
 		t.Errorf("terrace = %d, wrote %q; want 0, home on the alternate screen, then the terminal given back", code, out)
 	}
-	if want := []start.SurveyInput{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
+	if want := []survey{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
 		t.Errorf("home surveyed %+v and asked the logins %d times, want %+v once each", w.lists.asked, w.lists.logins, want)
 	}
 }

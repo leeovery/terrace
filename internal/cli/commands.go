@@ -156,7 +156,7 @@ func (c commands) cancelCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, err := runs.Cancel(cmd.Context(), run, c.deps.Terminals.by())
+			st, err := runs.Cancel(cmd.Context(), run, c.deps.Terminals.by(), nil)
 			if err != nil {
 				return within(r, err)
 			}

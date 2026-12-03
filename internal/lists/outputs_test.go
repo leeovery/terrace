@@ -15,6 +15,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/start"
@@ -52,6 +53,27 @@ func TestOutputsReadsWhatThePlansChecksFound(t *testing.T) {
 	}
 	if len(s.asked) != 1 || s.asked[0].Target != "acme-prod" {
 		t.Errorf("Outputs() read %+v, want acme-prod", s.asked)
+	}
+}
+
+// Decision 85: output tells its read of the units' outputs as it starts,
+// counting the units, and as it lands; its checks have their tell too.
+func TestOutputsTellsItsRead(t *testing.T) {
+	units := []terragrunt.Unit{{Path: prodDB}, {Path: prodAPI}}
+	s := &surveyor{read: start.Read{Input: terragrunt.RunInput{Root: root, Units: units}, Identity: identity}}
+	var told []progress.Report
+	tell := func(r progress.Report) { told = append(told, r) }
+
+	if _, err := lister(s, &tg{}, nil, records(t, nil)).Outputs(t.Context(), start.SurveyInput{Cwd: root, Target: ".", Tell: tell}); err != nil {
+		t.Fatalf("Outputs() error = %v", err)
+	}
+
+	want := []progress.Report{{Part: lists.PartOutputs, Count: 2}, {Part: lists.PartOutputs, Count: 2, Landed: true}}
+	if !slices.Equal(told, want) {
+		t.Errorf("Outputs() told %+v, want %+v", told, want)
+	}
+	if len(s.asked) != 1 || s.asked[0].Tell == nil {
+		t.Errorf("Outputs() checked %+v, want its tell given to its checks", s.asked)
 	}
 }
 

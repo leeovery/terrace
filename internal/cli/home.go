@@ -356,7 +356,7 @@ func (s *homeSource) listed(st record.RunState) listview.Run {
 
 // logins are e's accounts' logins, asked of the cloud as accounts asks.
 func (s *homeSource) logins(ctx context.Context, e lists.Estate) ([]home.Login, error) {
-	accounts, err := s.c.deps.Lists.Logins(ctx, e)
+	accounts, err := s.c.deps.Lists.Logins(ctx, e, nil)
 	if err != nil {
 		return nil, err
 	}

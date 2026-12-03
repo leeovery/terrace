@@ -5,6 +5,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
@@ -20,10 +21,13 @@ type SurveyInput struct {
 	// Whole reads the whole repo, from its root, as accounts does, and is
 	// for a survey alone: Target is unread.
 	Whole bool
+	// Tell is told each part of the checks as it starts and lands, as a
+	// start's Tell is; nil tells nothing.
+	Tell progress.Tell
 }
 
 func (in SurveyInput) input(verb config.Verb) Input {
-	return Input{Verb: verb, Cwd: in.Cwd, Target: in.Target}
+	return Input{Verb: verb, Cwd: in.Cwd, Target: in.Target, Tell: in.Tell}
 }
 
 // Survey is the units under a folder, as a run's start finds them, and what

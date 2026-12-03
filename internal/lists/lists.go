@@ -11,6 +11,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/terragrunt"
@@ -39,6 +40,16 @@ type Lister struct {
 	// Records says where runs are recorded, as a start's Records does.
 	Records record.Config
 }
+
+// The parts of the lists' own work, as they tell them; their checks' are
+// start's.
+const (
+	// PartWriteAccess is each account's write access and delete sign-ins,
+	// its count the accounts.
+	PartWriteAccess progress.Part = "write_access"
+	// PartOutputs is the units' outputs read, its count the units.
+	PartOutputs progress.Part = "outputs"
+)
 
 // RefusedError is a list refused before it read anything, by the check of
 // a start's that refused it, whose error Err is (spec 3.5.4).

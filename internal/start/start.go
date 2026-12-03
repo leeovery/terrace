@@ -25,6 +25,7 @@ import (
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/seam"
@@ -75,6 +76,9 @@ type Input struct {
 	Flags  seam.Flags
 	// By is who starts the run, as the caller tells it (spec 4.1.7).
 	By seam.By
+	// Tell is told each part of the checks as it starts and lands (Parts);
+	// nil tells nothing.
+	Tell progress.Tell
 	// whole is a survey of the whole repo, from its root, whatever Target
 	// says (SurveyInput.Whole).
 	whole bool
@@ -205,19 +209,33 @@ func (s Starter) survey(ctx context.Context, in Input) (surveyed, error) {
 	if in.Target == "" && !in.whole {
 		return surveyed{}, ErrNoTarget
 	}
-	version, err := s.Terragrunt.TerragruntVersion(ctx, in.Cwd)
+	version, err := s.version(ctx, in)
 	if err != nil {
 		return surveyed{}, err
 	}
-	w, err := s.locate(ctx, in)
-	if err != nil {
-		return surveyed{}, err
-	}
-	found, err := s.discover(ctx, w, in.Flags)
+	w, found, err := s.units(ctx, in)
 	if err != nil {
 		return surveyed{}, err
 	}
 	return surveyed{version: version, where: w, found: found}, nil
+}
+
+// version is Terragrunt's own version, told as PartTerragrunt.
+func (s Starter) version(ctx context.Context, in Input) (terragrunt.Version, error) {
+	defer in.Tell.Start(PartTerragrunt, 0)()
+	return s.Terragrunt.TerragruntVersion(ctx, in.Cwd)
+}
+
+// units is where in's run is and the units under its target, told as
+// PartUnits.
+func (s Starter) units(ctx context.Context, in Input) (where, found, error) {
+	defer in.Tell.Start(PartUnits, 0)()
+	w, err := s.locate(ctx, in)
+	if err != nil {
+		return where{}, found{}, err
+	}
+	f, err := s.discover(ctx, w, in.Flags)
+	return w, f, err
 }
 
 // preflighted is a run of in's verb whose checks before any plan passed:
@@ -251,12 +269,12 @@ func (s Starter) preflight(ctx context.Context, in Input) (preflighted, error) {
 		return preflighted{surveyed: sv}, err
 	}
 	phases := phasesOf(in.Verb, t.policy)
-	logins, err := s.ensureLogins(ctx, phases, w.conf.Guard(), found.accountsOf(found.units))
+	logins, err := s.ensureLogins(ctx, in.Tell, phases, w.conf.Guard(), found.accountsOf(found.units))
 	if err != nil {
 		return preflighted{surveyed: sv}, err
 	}
 	input := runInput(w, found.units, t.policy.Profiles[config.PhasePlan], in.Flags)
-	checked, err := s.check(ctx, input, w.discoverInput(in.Flags))
+	checked, err := s.check(ctx, in.Tell, input, w.discoverInput(in.Flags))
 	if err != nil {
 		return preflighted{surveyed: sv}, err
 	}
@@ -400,8 +418,9 @@ type checked struct {
 // check runs, under the plan profile's clean environment and before any
 // plan, Terragrunt's validation of the units' config, their tools' version
 // check, and the units' find again, whose units and dependencies are the
-// run's (decision 55).
-func (s Starter) check(ctx context.Context, in terragrunt.RunInput, discover terragrunt.DiscoverInput) (checked, error) {
+// run's (decision 55), told as PartConfig.
+func (s Starter) check(ctx context.Context, tell progress.Tell, in terragrunt.RunInput, discover terragrunt.DiscoverInput) (checked, error) {
+	defer tell.Start(PartConfig, 0)()
 	if err := s.Terragrunt.Validate(ctx, in); err != nil {
 		return checked{}, err
 	}

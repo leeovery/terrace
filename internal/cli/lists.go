@@ -14,6 +14,7 @@ import (
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/listview"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
@@ -26,9 +27,9 @@ import (
 type Lists interface {
 	Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error)
 	Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error)
-	Accounts(ctx context.Context, cwd string) ([]lists.Account, error)
+	Accounts(ctx context.Context, cwd string, tell progress.Tell) ([]lists.Account, error)
 	Estate(ctx context.Context, cwd string) (lists.Estate, error)
-	Logins(ctx context.Context, e lists.Estate) ([]lists.Account, error)
+	Logins(ctx context.Context, e lists.Estate, tell progress.Tell) ([]lists.Account, error)
 }
 
 // emitList writes v where --json is set, and else the list's rows, as
@@ -184,7 +185,7 @@ func (c commands) accountsCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			accounts, r, err := surveyed(cmd.Context(), c, "", func(ctx context.Context, in start.SurveyInput) ([]lists.Account, error) {
-				return c.deps.Lists.Accounts(ctx, in.Cwd)
+				return c.deps.Lists.Accounts(ctx, in.Cwd, nil)
 			})
 			if err != nil {
 				return err

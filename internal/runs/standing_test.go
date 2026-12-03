@@ -71,7 +71,7 @@ func TestCancelFollowsACancelThatTook(t *testing.T) {
 			t.Fatalf("the record's Cancel() of a stuck run error = %v, want a *record.RecordedError", err)
 		}
 
-		st, err := runs.Cancel(t.Context(), run, seam.ByAgent)
+		st, err := runs.Cancel(t.Context(), run, seam.ByAgent, nil)
 
 		if err != nil || st.State != seam.StateCancelled {
 			t.Errorf("runs.Cancel() = %s, %v; want cancelled, no error", st.State, err)
@@ -94,7 +94,7 @@ func TestCancelRefusedBesideACloseThatTookIsRefused(t *testing.T) {
 		}
 		stuck(t, run)
 
-		_, err = runs.Cancel(t.Context(), run, seam.ByAgent)
+		_, err = runs.Cancel(t.Context(), run, seam.ByAgent, nil)
 
 		refusal, ok := errors.AsType[*record.NotWaitingError](err)
 		if !ok || refusal.Run.State != seam.StateFailed {
