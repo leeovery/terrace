@@ -16,7 +16,7 @@ import (
 )
 
 // setUp puts the world's repo on disk, its Claude Code settings holding
-// terrace's ask rules and hook, as terrace setup writes them.
+// terrace's ask rules and hook, as terrace claude writes them.
 func (w *world) setUp() {
 	w.t.Helper()
 	w.root = w.t.TempDir()
@@ -167,7 +167,7 @@ func TestApproveFromThePromptTakesAPlansOffer(t *testing.T) {
 }
 
 // 5.4.5, 5.S19: with no terminal, approve refuses in a repo whose
-// settings lack terrace's ask rules and hook, naming terrace setup, and
+// settings lack terrace's ask rules and hook, naming terrace claude, and
 // approves nothing.
 func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 	w := newWorld(t)
@@ -179,8 +179,8 @@ func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 	want := "terrace: " + w.root + "/.claude/settings.json lacks what stops the agent approving its own runs, " +
 		"the ask rule Bash(terrace approve *); the ask rule Edit(/terrace.hcl); the ask rule Edit(/.claude/settings.json); " +
 		"the ask rule Edit(/.claude/settings.local.json); " +
-		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails, so approve with no terminal is refused: terrace setup adds them\n" +
-		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace setup\n"
+		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails, so approve with no terminal is refused: terrace claude adds them\n" +
+		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace claude\n"
 	if code != 3 || stdout != "" || stderr != want {
 		t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
 	}
@@ -190,9 +190,10 @@ func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 }
 
 // 5.4.5, 9.4.3: a timeout on terrace's hook in the repo's own settings,
-// which setup resolves by making the hook block where it fails, refuses
-// approve with no terminal as the item setup adds, naming setup.
-func TestApproveRefusesATimeoutSetupResolvesNamingSetup(t *testing.T) {
+// which terrace claude resolves by making the hook block where it fails,
+// refuses approve with no terminal as the item it adds, naming terrace
+// claude.
+func TestApproveRefusesATimeoutClaudeResolvesNamingClaude(t *testing.T) {
 	w := newWorld(t)
 	w.root = t.TempDir()
 	writeFile(t, filepath.Join(w.root, ".claude", "settings.json"), `{"permissions": {"ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", `+
@@ -203,8 +204,8 @@ func TestApproveRefusesATimeoutSetupResolvesNamingSetup(t *testing.T) {
 	code, _, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
 	want := "terrace: " + w.root + "/.claude/settings.json lacks what stops the agent approving its own runs, " +
-		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails, so approve with no terminal is refused: terrace setup adds them\n" +
-		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace setup\n"
+		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails, so approve with no terminal is refused: terrace claude adds them\n" +
+		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace claude\n"
 	if code != 3 || stderr != want {
 		t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
 	}

@@ -43,11 +43,12 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"\n" +
 		"Available Commands:\n" +
 		"  accounts    List each account's login, delete sign-in and write-access warning\n" +
+		"  agent       Print the guide an agent reads before it runs terrace\n" +
 		"  apply       Plan a target's units, then apply them once approved\n" +
 		"  approve     Approve a run that waits for approval\n" +
 		"  cancel      Cancel a run, wait while its running units finish, then print its close\n" +
+		"  claude      Write terrace's ask rules, hook and skill into the repo's Claude Code settings\n" +
 		"  destroy     Plan a destroy of a target's units, then destroy them once approved\n" +
-		"  guide       Print the agent's guide to terrace\n" +
 		"  help        Help about any command\n" +
 		"  hook        Claude Code's PreToolUse hook: Claude Code runs it, people don't\n" +
 		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +
@@ -55,7 +56,7 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  output      Print each unit's outputs\n" +
 		"  plan        Plan a target's units\n" +
 		"  runs        List today's runs, newest first\n" +
-		"  setup       Write terrace's ask rules, hook and guide into the repo's Claude Code settings\n" +
+		"  setup       Print the guide an agent follows to set terrace up for an estate\n" +
 		"  show        Print a run as its view settled it, a unit's plans, one resource's block, or the log\n" +
 		"  wait        Wait until a run ends or needs approval\n" +
 		"  watch       Follow a run as it happens, or wait for the next one\n" +

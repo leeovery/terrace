@@ -13,7 +13,7 @@ import (
 	"github.com/leeovery/terrace/internal/seam"
 )
 
-// The agent's side end to end: terrace setup in a demo world's estate,
+// The agent's side end to end: terrace claude in a demo world's estate,
 // terrace's hook on the agent's command lines, as Claude Code runs it, and
 // the approve the hook passes to the prompt, run as Claude Code runs it
 // once the person says Yes there.
@@ -55,11 +55,11 @@ func (w *world) hook(command string) *decision {
 	return &d.Decision
 }
 
-// setUp runs terrace setup in the estate, which writes and exits 0.
-func (w *world) setUp() {
+// wireClaude runs terrace claude in the estate, which writes and exits 0.
+func (w *world) wireClaude() {
 	w.t.Helper()
-	if code, out := w.terrace("setup"); code != 0 || !strings.HasPrefix(out, "terrace setup wrote:\n") {
-		w.t.Fatalf("terrace setup = %d, %q; want 0, and what it wrote", code, out)
+	if code, out := w.terrace("claude"); code != 0 || !strings.HasPrefix(out, "terrace claude wrote:\n") {
+		w.t.Fatalf("terrace claude = %d, %q; want 0, and what it wrote", code, out)
 	}
 }
 
@@ -78,9 +78,9 @@ func (w *world) yes(asked *decision) (int, string) {
 	return w.terrace(words[1:]...)
 }
 
-// 9.S5, 9.4.3, 3.1.18: setup keeps the settings' own rules, adds
+// 9.S5, 9.4.3, 3.1.18: claude keeps the settings' own rules, adds
 // terrace's, and run again changes nothing.
-func TestE2ESetupTwice(t *testing.T) {
+func TestE2EClaudeTwice(t *testing.T) {
 	w := newWorld(t, "fresh")
 	settings := filepath.Join(w.root, ".claude", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
@@ -90,18 +90,18 @@ func TestE2ESetupTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w.setUp()
+	w.wireClaude()
 	first, err := os.ReadFile(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out := w.terrace("setup")
+	code, out := w.terrace("claude")
 
 	if !strings.Contains(string(first), `"Bash(git status)"`) || !strings.Contains(string(first), `"Bash(terrace approve *)"`) {
 		t.Errorf("the settings once set up =\n%s\nwant their own rule and terrace's", first)
 	}
 	if again, err := os.ReadFile(settings); code != 0 || !strings.HasPrefix(out, "nothing to add: ") || err != nil || string(again) != string(first) {
-		t.Errorf("terrace setup again = %d, %q, and the settings changed: %v", code, out, err)
+		t.Errorf("terrace claude again = %d, %q, and the settings changed: %v", code, out, err)
 	}
 }
 
@@ -111,7 +111,7 @@ func TestE2ESetupTwice(t *testing.T) {
 // applies.
 func TestE2EApproveThroughThePrompt(t *testing.T) {
 	w := newWorld(t, "fresh")
-	w.setUp()
+	w.wireClaude()
 	r := w.start("apply", prodVPC)
 	w.asked(r.Code, 1)
 
@@ -138,7 +138,7 @@ func TestE2EApproveThroughThePrompt(t *testing.T) {
 // exits 4, and neither it nor the run as shown holds a link or a code.
 func TestE2EApproveOfAReplacementLeavesTheSignInToTheUser(t *testing.T) {
 	w := newWorld(t, "applied")
-	w.setUp()
+	w.wireClaude()
 	r := w.start("apply", prodDatabase)
 	w.asked(r.Code, 1)
 
@@ -164,7 +164,7 @@ func TestE2EApproveOfAReplacementLeavesTheSignInToTheUser(t *testing.T) {
 // prompt, which takes it, and the plan applies.
 func TestE2EAPlansOfferTakenThroughThePrompt(t *testing.T) {
 	w := newWorld(t, "fresh")
-	w.setUp()
+	w.wireClaude()
 	r := w.start("plan", prodVPC)
 	w.asked(r.Code, 1)
 
@@ -183,7 +183,7 @@ func TestE2EAPlansOfferTakenThroughThePrompt(t *testing.T) {
 }
 
 // 5.S19, 5.4.5: in a repo not set up, the agent's approve is refused,
-// naming terrace setup, and the run keeps waiting.
+// naming terrace claude, and the run keeps waiting.
 func TestE2EApproveRefusedWhereTheRepoIsntSetUp(t *testing.T) {
 	w := newWorld(t, "fresh")
 	r := w.start("apply", prodVPC)
@@ -191,8 +191,8 @@ func TestE2EApproveRefusedWhereTheRepoIsntSetUp(t *testing.T) {
 
 	got := w.invoke("approve", string(r.Code), "--question", "r1q1")
 
-	if got.code != 3 || !strings.Contains(got.stderr, "terrace setup") {
-		t.Errorf("terrace approve = %d, %q; want 3, naming terrace setup", got.code, got.stderr)
+	if got.code != 3 || !strings.Contains(got.stderr, "terrace claude") {
+		t.Errorf("terrace approve = %d, %q; want 3, naming terrace claude", got.code, got.stderr)
 	}
 	if again := w.asked(r.Code, 1); again.State != seam.StateWaiting {
 		t.Errorf("the run after approve = %s, want still waiting", again.State)
@@ -203,7 +203,7 @@ func TestE2EApproveRefusedWhereTheRepoIsntSetUp(t *testing.T) {
 // before any prompt, saying when it expired, and nothing starts.
 func TestE2EHookRefusesTheApproveOfAnExpiredRun(t *testing.T) {
 	w := newWorld(t, "fresh")
-	w.setUp()
+	w.wireClaude()
 	w.edit("terrace.hcl", `plan_expiry   = "1h"`, `plan_expiry   = "3s"`)
 	r := w.start("apply", prodVPC)
 	w.asked(r.Code, 1)
@@ -276,7 +276,7 @@ func (w *world) denies(command, says string) {
 func TestE2EClaudeCodeSessionRunbook(t *testing.T) {
 	const staging = "acme-staging/staging"
 	w := newWorld(t, "applied")
-	w.setUp()
+	w.wireClaude()
 
 	w.passes("terrace apply " + staging + " --json")
 	allowed := w.start("apply", staging)

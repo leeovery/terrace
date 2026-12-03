@@ -247,7 +247,7 @@ account_guard {
   - The sign-in's link and code appear only in terrace's own views in the person's terminal (`watch`, or `approve` run by the person), never in anything returned to the agent. Otherwise the agent could hand over a device sign-in of its own, and the person would sign the agent in as the delete user (decision log 36).
   - terrace's part:
     - per-tier plan and apply profiles, and the delete sign-in, all named in `terrace.hcl`
-    - a setup command that writes the ask rules and the hook, including an ask rule on edits to `terrace.hcl`
+    - `terrace claude`, which writes the ask rules and the hook, including an ask rule on edits to `terrace.hcl`, and the agent's guide as a skill; `terrace setup` prints the guide an agent follows to set terrace up for an estate, and `terrace agent` the guide it reads before running terrace (decision log 84)
     - a warning whenever the agent's own session can write
   - The identities and permission sets belong to the user. terrace's docs recommend:
     - an everyday user with read-only, plus an apply set that can't delete in production

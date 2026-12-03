@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A Claude Code session in a demo world of its own, for M3's done-when
 # (spec 13.4.2): an applied world at /tmp/terrace-claude, set up with
-# terrace setup, and Claude Code opened in its estate with the world's
+# terrace claude, and Claude Code opened in its estate with the world's
 # environment and the world's home, so none of the user's own Claude Code
 # settings, hooks, plugins or MCP servers load, and nothing the session runs
 # reaches the real AWS, git or terrace state.
@@ -124,7 +124,7 @@ open_session() {
 	claude="$(find_claude)" || exit 1
 	world="$(ensure_world "$1")" || die "no world to open the session in"
 	prepare_claude "$world" "$claude"
-	"$world/bin/world-exec" terrace setup </dev/null || die "terrace setup failed in $world"
+	"$world/bin/world-exec" terrace claude </dev/null || die "terrace claude failed in $world"
 	exec "$world/bin/world-exec" /bin/bash -c "$launch" claude
 }
 

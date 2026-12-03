@@ -1834,3 +1834,21 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Considered.**
 - Reading the accounts from the estate's own Terragrunt config: terrace would be re-deriving what Terragrunt evaluates, which CLAUDE.md rules out.
 - Printing the bare docs link: at 52 columns it breaks mid-word, and a broken link doesn't copy.
+
+## 84. `terrace setup` prints the setup guide; `terrace agent` the use guide; `terrace claude` wires Claude Code
+
+**Date:** 2026-12-03 · **Status:** Claude's call (decision 71); Lee: "agree".
+
+**Source.** Lee asked whether terrace has a guide any Claude session can run to learn terrace, as mint and Stitch do: "Stitch setup bundles and declares the instructions for setting up, and then agent bundles the instructions for use." terrace had the use half as `terrace guide`, and `terrace setup` was taken by the command that writes Claude Code's settings. Drafting a real estate's `terrace.hcl` showed the gap: an agent outside this repo had nothing to read on writing one.
+
+**Decision.**
+1. **`terrace setup`** prints the guide an agent follows to set terrace up for an estate: what terrace needs, how to work out the policy with the person, `terrace.hcl` in full, the credentials and the delete sign-in, how to check it with `terrace ls` and `terrace accounts`, and the Claude Code wiring. It runs anywhere and reads nothing.
+2. **`terrace agent`** prints the guide for using terrace, as `terrace guide` did; `guide` is removed.
+3. **`terrace claude`** is the old `terrace setup`: it writes the ask rules, the hook and the skill into the repo's Claude Code settings. It stays a command, because the hook fails closed and the merge into the settings has to be exact.
+4. **One text each.** `terrace.hcl`'s reference lives in `internal/guide/config.md`, embedded, and `docs/config.md` is written from it and held to it by a test, as the agent's guide is held to `docs/guide.md`. The setup guide splices the reference in where it links to it.
+
+**Why.** The same two commands, with the same meanings, across Lee's tools, so any agent knows what to run. Configuration belongs with setting terrace up, not with using it.
+
+**Considered.**
+- Keeping `terrace guide` and adding a `config` topic to it: it mixes setting up with using, and names the command unlike Lee's other tools.
+- Keeping `guide` as an alias: 0.1.0 was three days old, with one user.

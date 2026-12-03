@@ -535,7 +535,7 @@ func next(err error, r runs.Repo) []stepJSON {
 		return s.next
 	}
 	if _, ok := errors.AsType[*claudecode.NotSetUpError](err); ok {
-		return []stepJSON{{Lead: "add terrace's ask rules and hook to the repo's Claude Code settings", Command: "terrace setup"}}
+		return []stepJSON{{Lead: "add terrace's ask rules and hook to the repo's Claude Code settings", Command: "terrace claude"}}
 	}
 	return []stepJSON{}
 }

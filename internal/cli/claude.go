@@ -15,14 +15,14 @@ import (
 	"github.com/leeovery/terrace/internal/runs"
 )
 
-// setupCommand writes terrace's ask rules and hook into the repo's Claude
+// claudeCommand writes terrace's ask rules and hook into the repo's Claude
 // Code settings, adding what's missing and changing nothing else, and the
 // agent's guide as a skill (9.4, 9.1.2). In a terminal it shows what it
 // adds and asks first; otherwise it writes, and says what it wrote.
-func (c commands) setupCommand() *cobra.Command {
+func (c commands) claudeCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "setup",
-		Short: "Write terrace's ask rules, hook and guide into the repo's Claude Code settings",
+		Use:   "claude",
+		Short: "Write terrace's ask rules, hook and skill into the repo's Claude Code settings",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cwd, err := c.deps.Getwd()
@@ -50,12 +50,12 @@ func (c commands) setupCommand() *cobra.Command {
 				return err
 			}
 			if c.deps.Terminals.asks() {
-				return c.setupAsked(cmd.InOrStdin(), w, r, changes)
+				return c.claudeAsked(cmd.InOrStdin(), w, r, changes)
 			}
 			if err := changes.Write(); err != nil {
 				return within(r, err)
 			}
-			_, err = fmt.Fprintf(w, "terrace setup wrote:\n%s", listed(r, changes))
+			_, err = fmt.Fprintf(w, "terrace claude wrote:\n%s", listed(r, changes))
 			return err
 		},
 	}
@@ -68,7 +68,7 @@ func apartFromGitTop(w io.Writer, r runs.Repo) error {
 	if r.GitTop == "" || r.GitTop == r.Root {
 		return nil
 	}
-	_, err := fmt.Fprintf(w, "terrace's root, %s, isn't the top of its git work tree, %s: a Claude Code session started at %s won't read the settings setup writes here, so start Claude Code at %s\n",
+	_, err := fmt.Fprintf(w, "terrace's root, %s, isn't the top of its git work tree, %s: a Claude Code session started at %s won't read the settings terrace claude writes here, so start Claude Code at %s\n",
 		r.Root, r.GitTop, r.GitTop, r.Root)
 	return err
 }
@@ -85,10 +85,10 @@ func (c commands) claudeWhere(r runs.Repo) claudecode.Where {
 }
 
 // undoneApart says what of changes' settings undoes the hook, and what
-// can't be read, so may, neither of which setup changes.
+// can't be read, so may, neither of which terrace claude changes.
 func undoneApart(w io.Writer, changes claudecode.Changes) error {
 	for _, u := range changes.Undone {
-		if _, err := fmt.Fprintf(w, "%s: %s. terrace setup leaves that setting as it is: remove it\n", u.Path, undoing(u)); err != nil {
+		if _, err := fmt.Fprintf(w, "%s: %s. terrace claude leaves that setting as it is: remove it\n", u.Path, undoing(u)); err != nil {
 			return err
 		}
 	}
@@ -100,10 +100,10 @@ func undoneApart(w io.Writer, changes claudecode.Changes) error {
 	return nil
 }
 
-// setupAsked shows the person what setup adds, and writes it once they
-// say yes.
-func (c commands) setupAsked(in io.Reader, w io.Writer, r runs.Repo, changes claudecode.Changes) error {
-	if _, err := fmt.Fprintf(w, "terrace setup adds:\n%s\nWrite them? (y/n) ", listed(r, changes)); err != nil {
+// claudeAsked shows the person what terrace claude adds, and writes it
+// once they say yes.
+func (c commands) claudeAsked(in io.Reader, w io.Writer, r runs.Repo, changes claudecode.Changes) error {
+	if _, err := fmt.Fprintf(w, "terrace claude adds:\n%s\nWrite them? (y/n) ", listed(r, changes)); err != nil {
 		return err
 	}
 	answer, _ := bufio.NewReader(in).ReadString('\n') // what a failed read leaves answers no
@@ -166,7 +166,7 @@ func notSetUp(e *claudecode.NotSetUpError) string {
 		what, holds := item(it)
 		items[i] = fmt.Sprintf("the %s %s", what, holds)
 	}
-	return fmt.Sprintf("%s lacks what stops the agent approving its own runs, %s, so approve with no terminal is refused: terrace setup adds them",
+	return fmt.Sprintf("%s lacks what stops the agent approving its own runs, %s, so approve with no terminal is refused: terrace claude adds them",
 		e.Path, strings.Join(items, "; "))
 }
 
@@ -196,7 +196,7 @@ func undoing(u claudecode.UndoneError) string {
 }
 
 func changedMeanwhile(e *claudecode.ChangedError) string {
-	return fmt.Sprintf("%s changed while terrace setup asked, so nothing is written: run terrace setup again", e.Path)
+	return fmt.Sprintf("%s changed while terrace claude asked, so nothing is written: run terrace claude again", e.Path)
 }
 
 func settingsUnread(e *claudecode.SettingsError) string {
@@ -208,17 +208,4 @@ func settingsUnread(e *claudecode.SettingsError) string {
 		return fmt.Sprintf("%s can't be read as Claude Code's settings: what it holds at %s isn't what they take there", e.Path, at)
 	}
 	return fmt.Sprintf("%s can't be read as Claude Code's settings: %s", e.Path, osCause(e.Err))
-}
-
-// guideCommand prints the agent's guide (9.1).
-func (c commands) guideCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "guide",
-		Short: "Print the agent's guide to terrace",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := io.WriteString(cmd.OutOrStdout(), guide.Text())
-			return err
-		},
-	}
 }

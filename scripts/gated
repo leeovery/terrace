@@ -22,13 +22,16 @@ cd "$repo"
 record=$(git rev-parse --path-format=absolute --git-common-dir)/terrace/gated
 bound=50
 
-# inert reports whether no gate reads the path given. The two guide files
-# are denied first: the binary embeds internal/guide/guide.md, and a test
-# checks docs/guide.md against it. git quotes a path with unusual
-# characters, which then matches none of these.
+# inert reports whether no gate reads the path given. The guides' files
+# are denied first: the binary embeds internal/guide's guide.md, setup.md
+# and config.md, and a test checks each one's copy in docs/ against it.
+# git quotes a path with unusual characters, which then matches none of
+# these.
 inert() {
 	case $1 in
 	internal/guide/guide.md | docs/guide.md) return 1 ;;
+	internal/guide/setup.md | docs/setup.md) return 1 ;;
+	internal/guide/config.md | docs/config.md) return 1 ;;
 	*.md | LICENSE) return 0 ;;
 	art/*.webp | art/*.gif | art/*.png | art/*.jpg | art/*.jpeg | art/*.svg | art/*.mp4) return 0 ;;
 	esac

@@ -21,7 +21,7 @@ func TestTheGuideNamesEveryJSONField(t *testing.T) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		t.Run(name, func(t *testing.T) {
-			if !strings.Contains(guide.Text(), "`"+name+"`") {
+			if !strings.Contains(guide.Agent(), "`"+name+"`") {
 				t.Errorf("the guide doesn't name `%s`", name)
 			}
 		})
