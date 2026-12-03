@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/leeovery/terrace/internal/fanout"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/launch"
@@ -147,7 +148,7 @@ type showing struct {
 // failed once its run was made: that run goes on, and the command exits as
 // its failure says. A drawing that fails interrupts the work, and its error
 // is the one told. A panic in work puts the terminal back before it goes
-// on.
+// on, as a *fanout.PanicError holding the stack of the work's goroutine.
 func (c commands) working(ctx context.Context, d display, w showing, work func(context.Context, progress.Tell) error) (bool, error) {
 	workCtx, interrupt := context.WithCancel(ctx)
 	defer interrupt()
@@ -157,11 +158,15 @@ func (c commands) working(ctx context.Context, d display, w showing, work func(c
 		t        told
 		wg       sync.WaitGroup
 		err      error
-		panicked any
+		panicked *fanout.PanicError
 	)
 	wg.Go(func() {
 		defer worked()
-		defer func() { panicked = recover() }()
+		defer func() {
+			if v := recover(); v != nil {
+				panicked = fanout.Caught(v)
+			}
+		}()
 		err = work(workCtx, t.tell)
 	})
 	line := flow.Working{

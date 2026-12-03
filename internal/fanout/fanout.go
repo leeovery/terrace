@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 )
 
 // Each calls do with each index from 0 to n-1, at most limit at once, each
@@ -16,12 +17,14 @@ import (
 // own: the others run on. Its error is that of the failed call with the
 // lowest index; or, where ctx ended before every call began, ctx's: no
 // call begins once it has. A call that panics doesn't take the process
-// down from a goroutine of its own: once every call has returned, Each
-// panics on its caller's goroutine with a *PanicError, the lowest index's,
-// so the caller's recover, and its deferred calls, see it.
+// down from a goroutine of its own, and no call begins after it: once
+// every call under way has returned, Each panics on its caller's goroutine
+// with a *PanicError, the lowest index's, so the caller's recover, and its
+// deferred calls, see it.
 func Each(ctx context.Context, n, limit int, do func(ctx context.Context, i int) error) error {
 	errs := make([]error, n)
 	panics := make([]*PanicError, n)
+	var panicked atomic.Bool
 	// Holds a slot for each call under way, so no more than limit run.
 	slots := make(chan struct{}, max(limit, 1))
 	var wg sync.WaitGroup
@@ -31,7 +34,7 @@ func Each(ctx context.Context, n, limit int, do func(ctx context.Context, i int)
 		case slots <- struct{}{}:
 		case <-ctx.Done():
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || panicked.Load() {
 			break
 		}
 		begun++
@@ -39,7 +42,8 @@ func Each(ctx context.Context, n, limit int, do func(ctx context.Context, i int)
 			defer func() { <-slots }()
 			defer func() {
 				if v := recover(); v != nil {
-					panics[i] = &PanicError{Value: v, Stack: debug.Stack()}
+					panics[i] = Caught(v)
+					panicked.Store(true)
 				}
 			}()
 			errs[i] = do(ctx, i)
@@ -62,18 +66,30 @@ func Each(ctx context.Context, n, limit int, do func(ctx context.Context, i int)
 	return nil
 }
 
-// PanicError is a call's panic as Each panics with it on its caller's
-// goroutine: the value the call panicked with, and the call's stack as it
-// did, which the caller's goroutine doesn't hold.
+// PanicError is a panic carried from the goroutine it happened on to
+// another, which panics with it: the value panicked with, and the stack
+// of the goroutine that panicked, which the other doesn't hold.
 type PanicError struct {
 	Value any
 	Stack []byte
 }
 
-func (e *PanicError) Error() string { return fmt.Sprintf("%v\n\n%s", e.Value, e.Stack) }
+// Error is the value panicked with alone: the stack is for a crash's
+// report, not a line of an error.
+func (e *PanicError) Error() string { return fmt.Sprint(e.Value) }
 
-// Unwrap is the value the call panicked with, where it's an error.
+// Unwrap is the value panicked with, where it's an error.
 func (e *PanicError) Unwrap() error {
 	err, _ := e.Value.(error)
 	return err
+}
+
+// Caught is v, recovered by a deferred call on the goroutine that
+// panicked, as a *PanicError holding that goroutine's stack. A v that's
+// already a *PanicError is kept as it is: its stack is the first panic's.
+func Caught(v any) *PanicError {
+	if p, ok := v.(*PanicError); ok {
+		return p
+	}
+	return &PanicError{Value: v, Stack: debug.Stack()}
 }

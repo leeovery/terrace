@@ -18,6 +18,7 @@ import (
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/fanout"
 	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
@@ -367,22 +368,24 @@ func TestWhatsTypedAsAListGathersLeavesNothingBehind(t *testing.T) {
 }
 
 // Decision 85: a panic as a list gathers erases its block and shows the
-// cursor before it goes on, Ctrl-Z handed back.
+// cursor before it goes on, Ctrl-Z handed back, carrying the stack of the
+// goroutine that gathered.
 func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
 		w.lists.working = func(ctx context.Context, tell progress.Tell) error {
 			_ = part(ctx, tell, start.PartUnits, 0, time.Second)
-			panic("a list that can't be gathered")
+			gatherPanics()
+			return nil
 		}
 		term, scr := watchedOn(w, 73)
 		root := cli.NewRootCommand(w.deps())
 		root.SetOut(term)
 		root.SetErr(io.Discard)
 		defer func() {
-			p := recover()
-			if s, ok := p.(string); !ok || s != "a list that can't be gathered" {
-				t.Errorf("terrace accounts panicked with %v, want the list's panic", p)
+			p, ok := recover().(*fanout.PanicError)
+			if !ok || p.Value != "a list that can't be gathered" || !strings.Contains(string(p.Stack), "gatherPanics") {
+				t.Errorf("terrace accounts panicked with %#v, want the list's panic, with the stack it panicked on", p)
 			}
 			if got := shown(t, term); len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() || !scr.hushedThenPutBack() {
 				t.Errorf("after the panic the terminal shows %q, the cursor hidden %t, Ctrl-Z handed back %t, hushed then put back %t; want nothing, shown, handed back, put back",
@@ -393,6 +396,8 @@ func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
 		cli.Execute(t.Context(), root, []string{"accounts"}, cli.Shower{Stderr: io.Discard, Zone: zone})
 	})
 }
+
+func gatherPanics() { panic("a list that can't be gathered") }
 
 // Decision 85: plan shows its run's title as its start checks, with no
 // code, which the run has once it's made, and under it what the checks
@@ -526,28 +531,40 @@ func TestAnApplyAnswersItsQuestionOnceItsChecksHandOver(t *testing.T) {
 }
 
 // Decision 85: a launch that fails once its run is made exits as that
-// failure, not as interrupted, though Ctrl-C came as it checked: the run
-// exists.
+// failure, not as interrupted, though Ctrl-C came as it checked, read as a
+// key or as an interrupt: the run exists.
 func TestALaunchThatMadeItsRunIsntInterrupted(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t)
-		w.launcher.checks = func(ctx context.Context, _ progress.Tell) error {
-			<-ctx.Done()
-			return nil
-		}
-		w.launcher.err = &launch.RunError{Run: record.RunState{RunStarted: seam.RunStarted{Code: "k7f2"}}, Started: true, Err: errors.New("its lease couldn't be renewed")}
-		term, scr := watchedOn(w, 73)
-		done := running(t.Context(), w, term, "plan", "acme-prod/production")
-		time.Sleep(time.Second)
-		synctest.Wait()
+	tests := []struct {
+		name      string
+		interrupt func(scr *screen, cancel context.CancelFunc)
+	}{
+		{"Ctrl-C read as a key", func(scr *screen, _ context.CancelFunc) { scr.keys.c <- terminal.Key{Kind: terminal.KeyCtrlC} }},
+		{"an interrupt", func(_ *screen, cancel context.CancelFunc) { cancel() }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.launcher.checks = func(ctx context.Context, _ progress.Tell) error {
+					<-ctx.Done()
+					return nil
+				}
+				w.launcher.err = &launch.RunError{Run: record.RunState{RunStarted: seam.RunStarted{Code: "k7f2"}}, Started: true, Err: errors.New("its lease couldn't be renewed")}
+				term, scr := watchedOn(w, 73)
+				ctx, cancel := context.WithCancel(t.Context())
+				done := running(ctx, w, term, "plan", "acme-prod/production")
+				time.Sleep(time.Second)
+				synctest.Wait()
 
-		scr.keys.c <- terminal.Key{Kind: terminal.KeyCtrlC}
-		code, stderr := done()
+				tt.interrupt(scr, cancel)
+				code, stderr := done()
 
-		if code != 1 || !strings.Contains(stderr, "k7f2") {
-			t.Errorf("Ctrl-C, then its run made and failed, terrace plan = %d, %q; want 1, naming the run", code, stderr)
-		}
-	})
+				if code != 1 || !strings.Contains(stderr, "k7f2") {
+					t.Errorf("%s, then its run made and failed, terrace plan = %d, %q; want 1, naming the run", tt.name, code, stderr)
+				}
+			})
+		})
+	}
 }
 
 // Decision 85: a run whose view can't start, its record gone between its

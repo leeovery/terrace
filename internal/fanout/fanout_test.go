@@ -126,23 +126,29 @@ func TestEachOfNoneDoesNothing(t *testing.T) {
 	}
 }
 
-// A call that panics doesn't end the process from its own goroutine: Each
-// waits for the rest, then panics on its caller's with the call's value
-// and the stack it panicked on, so the caller's recover sees it.
+// A call that panics doesn't end the process from its own goroutine, and
+// no call queued behind it begins: Each waits for the calls under way,
+// then panics on its caller's goroutine with the call's value and the
+// stack it panicked on, so the caller's recover sees it. As an error, the
+// panic reads as its value alone.
 func TestEachPanicsOnItsCallersGoroutine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var finished atomic.Int32
+		var begun, finished atomic.Int32
 		defer func() {
 			p, ok := recover().(*fanout.PanicError)
 			if !ok || p.Value != "a broken call" || !strings.Contains(string(p.Stack), "panicsAt") {
 				t.Errorf("Each() panicked with %v, want a *fanout.PanicError of the call's value and its stack", p)
 			}
-			if got := finished.Load(); got != 5 {
-				t.Errorf("Each() panicked once %d of the other calls had finished, want all 5", got)
+			if ok && p.Error() != "a broken call" {
+				t.Errorf("the panic as an error reads %q, want its value alone", p.Error())
+			}
+			if b, f := begun.Load(), finished.Load(); b != 2 || f != 1 {
+				t.Errorf("Each() began %d calls and finished %d besides the panic, want 2 begun, the one under way beside it finished, none queued begun", b, f)
 			}
 		}()
 
 		_ = fanout.Each(t.Context(), 6, 2, func(_ context.Context, i int) error {
+			begun.Add(1)
 			if i == 1 {
 				panicsAt()
 			}
@@ -152,6 +158,25 @@ func TestEachPanicsOnItsCallersGoroutine(t *testing.T) {
 		})
 		t.Error("Each() returned, want it to panic")
 	})
+}
+
+// A panic caught on its goroutine keeps that goroutine's stack; caught
+// again on another, as it's carried on, it keeps the first.
+func TestCaughtKeepsTheStackThePanicHappenedOn(t *testing.T) {
+	first := func() (p *fanout.PanicError) {
+		defer func() { p = fanout.Caught(recover()) }()
+		panicsAt()
+		return nil
+	}()
+
+	again := func() (p *fanout.PanicError) {
+		defer func() { p = fanout.Caught(recover()) }()
+		panic(first)
+	}()
+
+	if again != first || !strings.Contains(string(first.Stack), "panicsAt") {
+		t.Errorf("Caught() again = %p, want the first %p, its stack holding panicsAt", again, first)
+	}
 }
 
 func panicsAt() { panic("a broken call") }
