@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -124,3 +125,33 @@ func TestEachOfNoneDoesNothing(t *testing.T) {
 		t.Errorf("Each(0) error = %v, want none", err)
 	}
 }
+
+// A call that panics doesn't end the process from its own goroutine: Each
+// waits for the rest, then panics on its caller's with the call's value
+// and the stack it panicked on, so the caller's recover sees it.
+func TestEachPanicsOnItsCallersGoroutine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var finished atomic.Int32
+		defer func() {
+			p, ok := recover().(*fanout.PanicError)
+			if !ok || p.Value != "a broken call" || !strings.Contains(string(p.Stack), "panicsAt") {
+				t.Errorf("Each() panicked with %v, want a *fanout.PanicError of the call's value and its stack", p)
+			}
+			if got := finished.Load(); got != 5 {
+				t.Errorf("Each() panicked once %d of the other calls had finished, want all 5", got)
+			}
+		}()
+
+		_ = fanout.Each(t.Context(), 6, 2, func(_ context.Context, i int) error {
+			if i == 1 {
+				panicsAt()
+			}
+			time.Sleep(time.Second)
+			finished.Add(1)
+			return nil
+		})
+		t.Error("Each() returned, want it to panic")
+	})
+}
+
+func panicsAt() { panic("a broken call") }
