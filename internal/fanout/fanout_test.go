@@ -130,7 +130,8 @@ func TestEachOfNoneDoesNothing(t *testing.T) {
 // no call queued behind it begins: Each waits for the calls under way,
 // then panics on its caller's goroutine with the call's value and the
 // stack it panicked on, so the caller's recover sees it. As an error, the
-// panic reads as its value alone.
+// panic reads as its value, then that stack, so a crash it ends in says
+// where it happened.
 func TestEachPanicsOnItsCallersGoroutine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var begun, finished atomic.Int32
@@ -139,8 +140,8 @@ func TestEachPanicsOnItsCallersGoroutine(t *testing.T) {
 			if !ok || p.Value != "a broken call" || !strings.Contains(string(p.Stack), "panicsAt") {
 				t.Errorf("Each() panicked with %v, want a *fanout.PanicError of the call's value and its stack", p)
 			}
-			if ok && p.Error() != "a broken call" {
-				t.Errorf("the panic as an error reads %q, want its value alone", p.Error())
+			if ok && (!strings.HasPrefix(p.Error(), "a broken call\n\ngoroutine ") || !strings.Contains(p.Error(), "panicsAt")) {
+				t.Errorf("the panic as an error reads %q, want its value, then the stack it panicked on", p.Error())
 			}
 			if b, f := begun.Load(), finished.Load(); b != 2 || f != 1 {
 				t.Errorf("Each() began %d calls and finished %d besides the panic, want 2 begun, the one under way beside it finished, none queued begun", b, f)
@@ -180,3 +181,22 @@ func TestCaughtKeepsTheStackThePanicHappenedOn(t *testing.T) {
 }
 
 func panicsAt() { panic("a broken call") }
+
+// What a recovered value was panicked with is a carried panic's value, and
+// any other value itself.
+func TestValueOfIsWhatWasPanickedWith(t *testing.T) {
+	tests := []struct {
+		name string
+		v    any
+	}{
+		{"a value", "a broken call"},
+		{"a panic carried from another goroutine", &fanout.PanicError{Value: "a broken call", Stack: []byte("goroutine 7 [running]:")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fanout.ValueOf(tt.v); got != "a broken call" {
+				t.Errorf("ValueOf(%v) = %v, want %q", tt.v, got, "a broken call")
+			}
+		})
+	}
+}

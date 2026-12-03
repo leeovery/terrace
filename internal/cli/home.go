@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/fanout"
 	"github.com/leeovery/terrace/internal/home"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/lists"
@@ -207,11 +208,12 @@ func (s *homeSource) start(ctx context.Context) (stop func()) {
 }
 
 // panicError is a panic behind home, as home's error: of the state kind,
-// as a panic reading a run's record is.
+// as a panic reading a run's record is. It reads on one line, as the value
+// panicked with, without the stack it was carried with.
 type panicError struct{ value any }
 
 func (e panicError) Error() string {
-	return fmt.Sprintf("home's discovery or logins panicked: %v", e.value)
+	return fmt.Sprintf("home's discovery or logins panicked: %v", fanout.ValueOf(e.value))
 }
 
 func (panicError) Kind() errkind.Kind { return errkind.KindState }

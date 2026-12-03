@@ -3,6 +3,7 @@
 package fanout
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"runtime/debug"
@@ -74,14 +75,26 @@ type PanicError struct {
 	Stack []byte
 }
 
-// Error is the value panicked with alone: the stack is for a crash's
-// report, not a line of an error.
-func (e *PanicError) Error() string { return fmt.Sprint(e.Value) }
+// Error is the value panicked with, then the stack it panicked on: a
+// crash the panic ends in reports where it happened, not only where it was
+// carried to. A line of an error takes the value alone (ValueOf).
+func (e *PanicError) Error() string {
+	return fmt.Sprintf("%v\n\n%s", e.Value, bytes.TrimRight(e.Stack, "\n"))
+}
 
 // Unwrap is the value panicked with, where it's an error.
 func (e *PanicError) Unwrap() error {
 	err, _ := e.Value.(error)
 	return err
+}
+
+// ValueOf is what v, recovered, was panicked with: a *PanicError's value,
+// carried from the goroutine it happened on, and else v.
+func ValueOf(v any) any {
+	if p, ok := v.(*PanicError); ok {
+		return p.Value
+	}
+	return v
 }
 
 // Caught is v, recovered by a deferred call on the goroutine that

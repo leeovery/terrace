@@ -369,7 +369,7 @@ func TestWhatsTypedAsAListGathersLeavesNothingBehind(t *testing.T) {
 
 // Decision 85: a panic as a list gathers erases its block and shows the
 // cursor before it goes on, Ctrl-Z handed back, carrying the stack of the
-// goroutine that gathered.
+// goroutine that gathered, which the crash it ends in reports.
 func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
@@ -384,8 +384,8 @@ func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
 		root.SetErr(io.Discard)
 		defer func() {
 			p, ok := recover().(*fanout.PanicError)
-			if !ok || p.Value != "a list that can't be gathered" || !strings.Contains(string(p.Stack), "gatherPanics") {
-				t.Errorf("terrace accounts panicked with %#v, want the list's panic, with the stack it panicked on", p)
+			if !ok || p.Value != "a list that can't be gathered" || !strings.Contains(p.Error(), "gatherPanics") {
+				t.Errorf("terrace accounts panicked with %#v, want the list's panic, reporting the stack it panicked on", p)
 			}
 			if got := shown(t, term); len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() || !scr.hushedThenPutBack() {
 				t.Errorf("after the panic the terminal shows %q, the cursor hidden %t, Ctrl-Z handed back %t, hushed then put back %t; want nothing, shown, handed back, put back",
