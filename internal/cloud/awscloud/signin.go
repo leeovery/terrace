@@ -255,6 +255,16 @@ func (s *signIn) resolve(ctx context.Context) (resolved, error) {
 	return r, err
 }
 
+// resolvedAs is what the sign-in's credentials act as: as known says, where
+// it's whose they are and they assume no role on their chain's base, which
+// is then what they act as; else as resolve asks STS.
+func (s *signIn) resolvedAs(ctx context.Context, known *cloud.Identity) (resolved, error) {
+	if known == nil || known.Credentials != s.creds || len(s.chain.roles) > 0 {
+		return s.resolve(ctx)
+	}
+	return resolved{id: *known, base: caller{arn: known.ARN, account: known.Account}, baseKnown: true}, nil
+}
+
 // permissionSetActedAs is the permission set whose role a session's ARN,
 // a, acts as, empty where it acts as no such role.
 func permissionSetActedAs(a cloud.ARN) string {

@@ -70,13 +70,15 @@ func deleteActions() []string {
 // found with sts:GetCallerIdentity and iam:GetRole, and the role of every
 // permission set each live cached Identity Center sign-in reaches there
 // (sso:ListAccountRoles, then iam:ListRoles). Each is simulated with no
-// region, and in the region the profile or the environment names.
+// region, and in the region the profile or the environment names. STS
+// isn't asked again where q's Identity is the credentials' own and they
+// assume no role.
 func (a *AWS) WriteAccess(ctx context.Context, q cloud.WriteAccessQuery) (cloud.WriteAccess, error) {
 	s, err := a.signIn(ctx, q.Credentials)
 	if err != nil {
 		return cloud.WriteAccess{}, err
 	}
-	r, err := s.resolve(ctx)
+	r, err := s.resolvedAs(ctx, q.Identity)
 	if err != nil {
 		return cloud.WriteAccess{}, err
 	}
