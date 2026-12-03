@@ -23,17 +23,32 @@ type Ls struct {
 	Tree       Tree
 }
 
+// Head is the list's header as it's known before its units are, laid out
+// at a terminal width columns wide: the repo alone on its right (decision
+// 85).
+func (l Ls) Head(width int) []ink.Row {
+	p := flow.NewPage(width)
+	p.Header(l.title(p), faint(ink.Verbatim(l.Repo)))
+	return p.Rows()
+}
+
 // Rows are the list laid out at a terminal width columns wide.
 func (l Ls) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
+	n := flow.Plural(len(l.Tree.Units), "unit", "units")
+	header(p, l.title(p), faint(ink.Verbatim(l.Repo)+" · "+n), faint(n))
+	p.Write(l.Tree.Rows(p.Width()))
+	return p.Rows()
+}
+
+// title is what the header says the list is, on p: ls, and the path where
+// one was given.
+func (l Ls) title(p *flow.Page) []ink.Span {
 	left := []ink.Span{ink.S("ls", ink.Bold)}
 	if l.Path != "" && l.Path != "." {
 		left = append(left, ink.S(" "+ink.CutPath(ink.Verbatim(l.Path), p.TitleRoom()-len("ls ")), ink.Plain))
 	}
-	n := flow.Plural(len(l.Tree.Units), "unit", "units")
-	header(p, left, faint(ink.Verbatim(l.Repo)+" · "+n), faint(n))
-	p.Write(l.Tree.Rows(p.Width()))
-	return p.Rows()
+	return left
 }
 
 // Tree is the folder tree under a folder, as ls lists it and search draws

@@ -188,9 +188,9 @@ func (w *Waiter) block() []ink.Row {
 		return nil
 	}
 	now := w.Now()
-	return w.Idle.Block(screen, Tick{Now: now, Frame: frameAt(now)})
+	return w.Idle.Block(screen, Tick{Now: now, Frame: FrameAt(now)})
 }
 
-// frameAt is the spinner's frame at now: every spinner on screen, in every
+// FrameAt is the spinner's frame at now: every spinner on screen, in every
 // view, shows the same one.
-func frameAt(now time.Time) int { return int(now.UnixMilli() / SpinnerFrame.Milliseconds()) }
+func FrameAt(now time.Time) int { return int(now.UnixMilli() / SpinnerFrame.Milliseconds()) }

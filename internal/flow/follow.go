@@ -320,7 +320,7 @@ func (f *Follower) draw(rows []ink.Row) error {
 	var block []ink.Row
 	if f.caughtUp && blocks {
 		now := f.Now()
-		block = v.Block(screen, Tick{Now: now, Frame: frameAt(now)})
+		block = v.Block(screen, Tick{Now: now, Frame: FrameAt(now)})
 	}
 	if err := f.Out.Draw(rows, block); err != nil {
 		return err

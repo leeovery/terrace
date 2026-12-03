@@ -39,11 +39,21 @@ const noDeleteRole = "<the permission set that can delete>"
 // The gap between an account row's columns.
 const accountGap = 3
 
+// Head is the list's header as it's known before its accounts are, laid
+// out at a terminal width columns wide: the repo alone on its right
+// (decision 85).
+func (a Accounts) Head(width int) []ink.Row {
+	return head(width, a.title(), faint(ink.Verbatim(a.Repo)))
+}
+
+// title is what the header says the list is.
+func (Accounts) title() []ink.Span { return []ink.Span{ink.S("accounts", ink.Bold)} }
+
 // Rows are the list laid out at a terminal width columns wide.
 func (a Accounts) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
 	n := flow.Plural(len(a.Accounts), "account", "accounts")
-	header(p, []ink.Span{ink.S("accounts", ink.Bold)}, faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
+	header(p, a.title(), faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
 	warned := false
 	for _, acc := range a.Accounts {
 		warned = acc.warn(p) || warned

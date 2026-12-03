@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/unit"
@@ -73,15 +74,34 @@ func textLines(s *sheet, lines []string) {
 // target, and its code at the right edge; then facts, faint, on the line
 // under it.
 func (v *View) title(s *sheet, facts []string) {
-	code := ink.S(string(v.run.Code), ink.Bold)
-	row := s.line()
-	row.Right(s.f.end(), code)
-	x := row.Run(1, ink.S("terrace", ink.AccentBold), ink.S("  ", ink.Plain))
-	verb := string(v.run.Verb)
-	room := s.f.end() - x - ink.Width(verb) - 1 - 2 - ink.Width(code.Text)
-	row.Run(x, ink.S(verb, ink.Bold), ink.S(" "+ink.CutPath(v.target(v.run.Target), room), ink.Plain))
-	s.next()
+	titleRow(s, v.run.Verb, v.target(v.run.Target), v.run.Code)
 	factsLine(s, facts)
+}
+
+// titleRow writes a run's title on the sheet's row (decision 70):
+// terrace, two spaces, the verb bold and the target, cut from its start
+// where it doesn't fit, and the code bold at the right edge, where the run
+// has one yet; a run being started has none until it's made (decision
+// 85).
+func titleRow(s *sheet, verb config.Verb, target string, code seam.Code) {
+	row := s.line()
+	x := row.Run(1, ink.S("terrace", ink.AccentBold), ink.S("  ", ink.Plain))
+	room := s.f.end() - x - ink.Width(string(verb)) - 1
+	if code != "" {
+		row.Right(s.f.end(), ink.S(string(code), ink.Bold))
+		room -= 2 + ink.Width(string(code))
+	}
+	row.Run(x, ink.S(string(verb), ink.Bold), ink.S(" "+ink.CutPath(target, room), ink.Plain))
+	s.next()
+}
+
+// Title is the title of a run of verb over target, as the command that
+// starts it writes the target, while its start's checks run: the run's
+// title with no code, which it has once it's made (decision 85).
+func Title(verb config.Verb, target string, width int) []ink.Row {
+	s := newSheet(formAt(width))
+	titleRow(s, verb, ink.Verbatim(target), "")
+	return s.done()
 }
 
 // factsLine is facts, faint, parted by " · ", a fact that won't fit

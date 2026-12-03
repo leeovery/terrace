@@ -25,6 +25,24 @@ type Cancel struct {
 	When    When
 }
 
+// Head is the header as it's known while the run's running units finish,
+// laid out at a terminal width columns wide, from State: the same as once
+// its close is in (decision 85).
+func (c Cancel) Head(width int) []ink.Row {
+	left, right := c.title(c.State.RunStarted)
+	return head(width, left, right)
+}
+
+// title is what the header says of run: cancel and its code, and on the
+// right its verb and target.
+func (c Cancel) title(run seam.RunStarted) (left, right []ink.Span) {
+	target := run.Target.String()
+	if c.Options.Target != nil {
+		target = c.Options.Target(run.Target)
+	}
+	return []ink.Span{ink.S("cancel", ink.Bold), ink.S(" "+string(run.Code), ink.Plain)}, faint(string(run.Verb) + " " + ink.Verbatim(target))
+}
+
 // Rows are the lines laid out at a terminal width columns wide.
 func (c Cancel) Rows(width int) []ink.Row {
 	view := flow.NewView(c.Options)
@@ -42,13 +60,9 @@ func (c Cancel) Rows(width int) []ink.Row {
 	for len(closing) > 0 && closing[0].Width() == 0 {
 		closing = closing[1:]
 	}
-	target := run.Target.String()
-	if c.Options.Target != nil {
-		target = c.Options.Target(run.Target)
-	}
 	p := flow.NewPage(width)
-	header(p, []ink.Span{ink.S("cancel", ink.Bold), ink.S(" "+string(run.Code), ink.Plain)},
-		faint(string(run.Verb)+" "+ink.Verbatim(target)))
+	left, right := c.title(run)
+	header(p, left, right)
 	if len(closing) == 0 {
 		c.stands(p)
 		return p.Rows()
