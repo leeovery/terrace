@@ -39,8 +39,8 @@ const noDeleteRole = "<the permission set that can delete>"
 // The gap between an account row's columns.
 const accountGap = 3
 
-// configDoc is where terrace.hcl's account_guard block is told of.
-const configDoc = "github.com/leeovery/terrace/blob/main/docs/config.md"
+// configDoc says where terrace.hcl's account_guard block is told of.
+const configDoc = "see docs/config.md at github.com/leeovery/terrace"
 
 // Rows are the list laid out at a terminal width columns wide. Without the
 // account guard, an account the estate's own config chooses credentials
@@ -79,13 +79,11 @@ func (a Accounts) Rows(width int) []ink.Row {
 	return p.Rows()
 }
 
-// guardPointer writes words, then the link to the account guard's
-// documentation alone on its line, faint at column 3. The link is never
-// wrapped or cut, so it copies whole where the terminal wraps it.
+// guardPointer writes words, then where the account guard's documentation
+// is on a line of its own, faint at column 3, each wrapping at its spaces.
 func guardPointer(p *flow.Page, words string) {
 	wrapAt(p, 3, words, ink.Faint)
-	p.Line().Put(3, configDoc, ink.Faint)
-	p.Next()
+	wrapAt(p, 3, configDoc, ink.Faint)
 }
 
 // Unknown reports whether acc is no account terrace knows: without the

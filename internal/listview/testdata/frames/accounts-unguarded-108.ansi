@@ -3,4 +3,4 @@
 [0m [0;36m·[0m terrace doesn't know this estate's accounts yet
    [0;2mname them with an account_guard block in terrace.hcl, and this lists each account, its login and its
 [0m   [0;2mdelete sign-in:
-[0m   [0;2mgithub.com/leeovery/terrace/blob/main/docs/config.md[0m
+[0m   [0;2msee docs/config.md at github.com/leeovery/terrace[0m

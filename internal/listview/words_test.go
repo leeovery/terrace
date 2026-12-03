@@ -473,7 +473,7 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 	profiled := listview.Account{ID: "111122223333", Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true},
 		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}
 	pointer := "name the estate's accounts with an account_guard block in terrace.hcl"
-	link := "   github.com/leeovery/terrace/blob/main/docs/config.md\n"
+	link := "\n   see docs/config.md at github.com/leeovery/terrace\n"
 	tests := []struct {
 		name     string
 		accounts []listview.Account

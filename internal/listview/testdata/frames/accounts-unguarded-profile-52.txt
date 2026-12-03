@@ -5,5 +5,5 @@
 
    name the estate's accounts with an account_guard
    block in terrace.hcl
-   github.com/leeovery/terrace/blob/main/docs/config
-.md
+   see docs/config.md at
+   github.com/leeovery/terrace

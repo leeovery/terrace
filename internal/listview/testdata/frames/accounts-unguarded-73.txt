@@ -3,4 +3,4 @@
  · terrace doesn't know this estate's accounts yet
    name them with an account_guard block in terrace.hcl, and this lists
    each account, its login and its delete sign-in:
-   github.com/leeovery/terrace/blob/main/docs/config.md
+   see docs/config.md at github.com/leeovery/terrace

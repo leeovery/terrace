@@ -21,15 +21,13 @@ var sweepSizes = [][2]int{{73, 61}, {73, 36}, {138, 30}, {138, 15}, {108, 44}, {
 // accepted are the breaks the lists draw on purpose, each "list WxH: rule"
 // with its reason; the test fails on one no longer drawn.
 var accepted = map[string]string{
-	"long-accounts 52x30: a wrapped row":              "a login command is never cut or wrapped, and this one is wider than 52 columns",
-	"accounts-unguarded 52x30: a wrapped row":         "the account guard's link is never cut or broken, so the terminal's wrap keeps it whole to copy, and it's wider than 52 columns",
-	"accounts-unguarded-profile 52x30: a wrapped row": "the account guard's link is never cut or broken, so the terminal's wrap keeps it whole to copy, and it's wider than 52 columns",
-	"note 138x30: a wasted third":                     "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 138x15: a wasted third":                     "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 108x44: a wasted third":                     "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 108x24: a wasted third":                     "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 173x53: a wasted third":                     "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 109x53: a wasted third":                     "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
+	"long-accounts 52x30: a wrapped row": "a login command is never cut or wrapped, and this one is wider than 52 columns",
+	"note 138x30: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
+	"note 138x15: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
+	"note 108x44: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
+	"note 108x24: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
+	"note 173x53: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
+	"note 109x53: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
 }
 
 // wrapped is a row the terminal wrapped, wider than the width.
