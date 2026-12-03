@@ -537,7 +537,7 @@ func TestAccountsGivesEachAccount(t *testing.T) {
 
 // 6.3.6, 3.4.35: with no account guard, the environment holding no
 // credentials is a login that couldn't be told, signed_in null with its
-// reason; and decision 82: the list says terrace doesn't know the estate's
+// reason; and decision 83: the list says terrace doesn't know the estate's
 // accounts, in place of a row for them.
 func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
 	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}

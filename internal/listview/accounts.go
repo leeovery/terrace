@@ -46,17 +46,23 @@ const configDoc = "see docs/config.md at github.com/leeovery/terrace"
 // account guard, an account the estate's own config chooses credentials
 // for is no account terrace can show: where it's the only one, the list
 // says terrace doesn't know the accounts, and where there are others, it
-// points under them at the account guard that would name them.
+// points under them at the account guard that would name them. A delete
+// sign-in of an account it leaves out still shows, where no row shows it.
 func (a Accounts) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
 	title := []ink.Span{ink.S("accounts", ink.Bold)}
 	unguarded := slices.ContainsFunc(a.Accounts, func(acc Account) bool { return acc.Name == "" })
+	unknown := slices.DeleteFunc(slices.Clone(a.Accounts), func(acc Account) bool { return !acc.Unknown() })
 	a.Accounts = slices.DeleteFunc(slices.Clone(a.Accounts), Account.Unknown)
 	if unguarded && len(a.Accounts) == 0 {
 		header(p, title, faint(ink.Verbatim(a.Repo)))
 		p.Line().Put(1, "·", ink.CyanPen)
 		wrapAt(p, 3, "terrace doesn't know this estate's accounts yet", ink.Plain)
 		guardPointer(p, "name them with an account_guard block in terrace.hcl, and this lists each account, its login and its delete sign-in:")
+		if unshown := a.unshownSignins(unknown); len(unshown) > 0 {
+			p.Gap(1)
+			unshown.draw(p)
+		}
 		return p.Rows()
 	}
 	n := flow.Plural(len(a.Accounts), "account", "accounts")
@@ -72,11 +78,49 @@ func (a Accounts) Rows(width int) []ink.Row {
 	for _, acc := range a.Accounts {
 		acc.row(p, cols, a.When)
 	}
+	a.unshownSignins(unknown).draw(p)
 	if unguarded {
 		p.Gap(1)
 		guardPointer(p, "name the estate's accounts with an account_guard block in terrace.hcl")
 	}
 	return p.Rows()
+}
+
+// looseSignin is a delete sign-in, and the account it's of.
+type looseSignin struct {
+	acc Account
+	d   lists.DeleteSignin
+}
+
+// looseSignins are delete sign-ins drawn apart from their accounts' rows.
+type looseSignins []looseSignin
+
+// unshownSignins are the delete sign-ins of the accounts left out,
+// unknown, that no account a lists shows, each once.
+func (a Accounts) unshownSignins(unknown []Account) looseSignins {
+	shown := map[config.ProfileName]bool{}
+	for _, acc := range a.Accounts {
+		for _, d := range acc.DeleteSignins {
+			shown[d.Profile] = true
+		}
+	}
+	var out looseSignins
+	for _, acc := range unknown {
+		for _, d := range acc.DeleteSignins {
+			if !shown[d.Profile] {
+				shown[d.Profile] = true
+				out = append(out, looseSignin{acc: acc, d: d})
+			}
+		}
+	}
+	return out
+}
+
+// draw writes each sign-in as it reads under its account.
+func (s looseSignins) draw(p *flow.Page) {
+	for _, e := range s {
+		e.acc.deleteSignin(p, e.d)
+	}
 }
 
 // guardPointer writes words, then where the account guard's documentation

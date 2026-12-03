@@ -47,6 +47,17 @@ func unguardedAccounts() []listview.Account {
 			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}}}}
 }
 
+// unguardedDeleteAccounts are unguardedAccounts with the production tier's
+// delete sign-in, acme-delete, which the AWS config doesn't have, its
+// permission set DeleteAccess, as accounts-delete-* has it
+// (accounts-unguarded-delete-*).
+func unguardedDeleteAccounts() []listview.Account {
+	out := unguardedAccounts()
+	out[0].DeleteSignins = []lists.DeleteSignin{{Profile: "acme-delete", NotSetUp: lists.SigninMissing}}
+	out[0].DeleteRole = "DeleteAccess"
+	return out
+}
+
 // unguardedProfileAccounts are an estate's with no account guard, whose
 // production tier names the acme-prod profile, signed in until 21:00
 // (accounts-unguarded-profile-*).
