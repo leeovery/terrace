@@ -7,5 +7,8 @@ var (
 	Reference   = configText
 )
 
-// Demoted is demoted, for its tests.
-var Demoted = demoted
+// Demoted and Linked are demoted and linked, for their tests.
+var (
+	Demoted = demoted
+	Linked  = linked
+)

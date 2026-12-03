@@ -92,9 +92,10 @@ type fence struct {
 }
 
 // eachProseLine is markdown with change made to each line outside fenced
-// code, whose lines may start with a comment's #. Fences follow
-// CommonMark: three or more backticks or tildes, indented by up to three
-// spaces, closed by a run of the same character at least as long.
+// code, whose lines may start with a comment's #. It reads only the forms
+// a test holds setup.md and config.md to: a fence is three or more
+// backticks or tildes at the start of a line, closed by a run of the same
+// character, at least as long, with nothing after it.
 func eachProseLine(markdown string, change func(string) string) string {
 	lines := strings.SplitAfter(markdown, "\n")
 	var open fence
@@ -115,12 +116,11 @@ func eachProseLine(markdown string, change func(string) string) string {
 // fenceOn is the fence line holds, and what follows it on the line, its
 // info string; isFence is false where line holds none.
 func fenceOn(line string) (f fence, info string, isFence bool) {
-	body := strings.TrimLeft(line, " ")
-	if len(line)-len(body) > 3 || body == "" || body[0] != '`' && body[0] != '~' {
+	if line == "" || line[0] != '`' && line[0] != '~' {
 		return fence{}, "", false
 	}
-	f = fence{char: body[0], size: len(body) - len(strings.TrimLeft(body, body[:1]))}
-	info = strings.TrimSpace(body[f.size:])
+	f = fence{char: line[0], size: len(line) - len(strings.TrimLeft(line, line[:1]))}
+	info = strings.TrimSpace(line[f.size:])
 	if f.size < 3 || f.char == '`' && strings.Contains(info, "`") {
 		return fence{}, "", false
 	}

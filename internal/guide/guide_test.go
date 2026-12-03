@@ -1,6 +1,7 @@
 package guide_test
 
 import (
+	"flag"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,8 @@ import (
 )
 
 func TestMain(m *testing.M) { testguard.Main(m) }
+
+var update = flag.Bool("update", false, "rewrite testdata/setup.golden from Setup()")
 
 // 9.1.3–9.1.9: the guide tells the agent how to run terrace.
 func TestTheGuideSaysHowToRunTerrace(t *testing.T) {
@@ -152,7 +155,8 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"the guard comes from the file read", "because it gives the account guard"},
 		{"the guard names the accounts, checks them and fills {account}", "terrace knows the estate's accounts by name, checks that each run reaches the right account, and fills `{account}`"},
 		{"{account} needs the guard", "A profile with `{account}` in it needs the guard"},
-		{"accounts lists the accounts once the guard is set", "It lists the accounts only once the account guard is set; without the guard, it says it doesn't know them."},
+		{"accounts without the guard lists the profiles", "Without the account guard, it lists a row for each profile the tiers name, with the account each reaches, and points to the guard under them."},
+		{"accounts without the guard or profiles knows none", "If no tier names a profile either, it says it doesn't know the accounts."},
 		{"terrace.hcl in full", "\n## terrace.hcl: say what each part of the estate needs\n"},
 		{"the everyday profiles", "\n### The everyday profiles\n"},
 		{"the delete sign-in is Identity Center's", "the profile must be an IAM Identity Center one"},
@@ -228,24 +232,124 @@ func TestTheSetupGuideLinksToNoPageBesideIt(t *testing.T) {
 	}
 }
 
-// demoted takes headings a level down, but for lines in fenced code, as
-// CommonMark reads fences.
+// The setup guide prints as testdata/setup.golden holds it, the splice,
+// the headings and the links each as reviewed there. -update rewrites it.
+func TestTheSetupGuidePrintsAsItsGolden(t *testing.T) {
+	golden := filepath.Join("testdata", "setup.golden")
+	if *update {
+		if err := os.WriteFile(golden, []byte(guide.Setup()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := guide.Setup(); got != string(want) {
+		t.Errorf("Setup() differs from %s: check the change there, then run go test ./internal/guide -run %s -update", golden, t.Name())
+	}
+}
+
+// The transforms in guide.go read only some of Markdown's forms, so the
+// sources they read hold no other: each line of setup.md and config.md
+// outside fenced code is one they read exactly.
+func TestTheSetupSourcesHoldOnlyTheFormsGuideGoReads(t *testing.T) {
+	refused := []struct {
+		form  string
+		holds func(line string) bool
+	}{
+		{"a fence that doesn't start at column 0", regexp.MustCompile("^[ \t]+(```|~~~)").MatchString},
+		{"a fenced block in a list item or a blockquote", regexp.MustCompile("^[ \t]*([-*+>]|[0-9]+[.)])[ \t]*(```|~~~)").MatchString},
+		{"a link target starting ./ or ../", regexp.MustCompile(`\]\(\.\.?/`).MatchString},
+		{"a reference-style link definition", regexp.MustCompile(`^[ \t]*\[[^\]]+\]:`).MatchString},
+		{"]( inside an inline code span", linkInCodeSpan},
+	}
+	sources := []struct{ name, text string }{
+		{"setup.md", guide.SetupSource},
+		{"config.md", guide.Reference},
+	}
+	for _, src := range sources {
+		t.Run(src.name, func(t *testing.T) {
+			fenced := false
+			n := 0
+			for line := range strings.Lines(src.text) {
+				n++
+				if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+					fenced = !fenced
+					continue
+				}
+				if fenced {
+					continue
+				}
+				for _, r := range refused {
+					if r.holds(line) {
+						t.Errorf("internal/guide/%s:%d holds %s, which the transforms in guide.go don't read: they handle only the forms this test allows\n%s", src.name, n, r.form, line)
+					}
+				}
+			}
+		})
+	}
+}
+
+// linkInCodeSpan reports whether line holds ]( inside a code span: the
+// pieces between its backticks, every other one.
+func linkInCodeSpan(line string) bool {
+	pieces := strings.Split(line, "`")
+	for i := 1; i < len(pieces)-1; i += 2 {
+		if strings.Contains(pieces[i], "](") {
+			return true
+		}
+	}
+	return false
+}
+
+// demoted takes headings a level down, but for lines in fenced code: a
+// fence of three or more backticks or tildes at column 0, closed by a run
+// of the same character, at least as long, with nothing after it.
 func TestDemotedLeavesFencedCode(t *testing.T) {
 	tests := []struct {
 		name, markdown, want string
 	}{
 		{"a backtick fence", "# a\n```hcl\n# b\n```\n# c\n", "## a\n```hcl\n# b\n```\n## c\n"},
 		{"a tilde fence", "~~~\n# b\n~~~\n# c\n", "~~~\n# b\n~~~\n## c\n"},
-		{"a fence indented by three spaces", "   ```\n# b\n   ```\n# c\n", "   ```\n# b\n   ```\n## c\n"},
 		{"a four-backtick fence holding three", "````\n```\n# b\n```\n# c\n````\n# d\n", "````\n```\n# b\n```\n# c\n````\n## d\n"},
 		{"a tilde run closing no backtick fence", "```\n# b\n~~~\n# c\n```\n# d\n", "```\n# b\n~~~\n# c\n```\n## d\n"},
-		{"a run indented by four spaces, no fence", "    ```\n# b\n", "    ```\n## b\n"},
+		{"a closing run with an info string closing nothing", "```\n# b\n```hcl\n# c\n```\n# d\n", "```\n# b\n```hcl\n# c\n```\n## d\n"},
+		{"a closing fence with trailing spaces", "```\n# b\n```  \n# c\n", "```\n# b\n```  \n## c\n"},
+		{"CRLF line ends", "# a\r\n```\r\n# b\r\n```\r\n# c\r\n", "## a\r\n```\r\n# b\r\n```\r\n## c\r\n"},
+		{"an unclosed fence, to the end", "# a\n```\n# b\n# c\n", "## a\n```\n# b\n# c\n"},
+		{"a backtick in a backtick fence's info string, no fence", "```a`b\n# b\n", "```a`b\n## b\n"},
+		{"an indented run, no fence", "    ```\n# b\n", "    ```\n## b\n"},
 		{"two backticks, no fence", "``\n# b\n", "``\n## b\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := guide.Demoted(tt.markdown); got != tt.want {
 				t.Errorf("demoted(%q) = %q, want %q", tt.markdown, got, tt.want)
+			}
+		})
+	}
+}
+
+// linked makes each link to a page in docs/ a link to it on GitHub, its
+// anchor kept, and leaves other links and fenced code as they are.
+func TestLinkedLeadsToTheDocsOnGitHub(t *testing.T) {
+	const docs = "https://github.com/leeovery/terrace/blob/main/docs/"
+	tests := []struct {
+		name, markdown, want string
+	}{
+		{"a page beside it", "See [Credentials](credentials.md).\n", "See [Credentials](" + docs + "credentials.md).\n"},
+		{"a page with an anchor", "[Limits](known-limits.md#delete)\n", "[Limits](" + docs + "known-limits.md#delete)\n"},
+		{"two links on a line", "[a](a.md) and [b](b.md)\n", "[a](" + docs + "a.md) and [b](" + docs + "b.md)\n"},
+		{"a whole link, as it is", "[x](https://example.com/x.md)\n", "[x](https://example.com/x.md)\n"},
+		{"a link that isn't to a page, as it is", "[x](x.txt)\n", "[x](x.txt)\n"},
+		{"a link in fenced code, as it is", "```\n[a](a.md)\n```\n", "```\n[a](a.md)\n```\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := guide.Linked(tt.markdown); got != tt.want {
+				t.Errorf("linked(%q) = %q, want %q", tt.markdown, got, tt.want)
 			}
 		})
 	}

@@ -103,7 +103,7 @@ terrace accounts
 ```
 
 - **`terrace ls`** shows each unit's tier. Check that every dangerous unit sits in the tier you meant. A unit in the wrong tier means a `match` glob is wrong, or a broader tier sits above it.
-- **`terrace accounts`** shows each account's login, and whether its delete sign-in is set up. If one isn't, it prints the lines to add. It lists the accounts only once the account guard is set; without the guard, it says it doesn't know them.
+- **`terrace accounts`** shows each account's login, and whether its delete sign-in is set up. If one isn't, it prints the lines to add. Without the account guard, it lists a row for each profile the tiers name, with the account each reaches, and points to the guard under them. If no tier names a profile either, it says it doesn't know the accounts.
 - **A mistake in `terrace.hcl`** stops both. They print HCL's own message, at the file and line.
 
 If a login has expired, hand the person the `aws sso login` command that `terrace accounts` gives.
