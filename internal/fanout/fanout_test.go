@@ -1,0 +1,126 @@
+package fanout_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/leeovery/terrace/internal/fanout"
+)
+
+// inFlight counts the calls under way, and the most there ever were.
+type inFlight struct {
+	now, most atomic.Int32
+}
+
+func (f *inFlight) begin() {
+	n := f.now.Add(1)
+	for {
+		most := f.most.Load()
+		if n <= most || f.most.CompareAndSwap(most, n) {
+			return
+		}
+	}
+}
+
+func (f *inFlight) end() { f.now.Add(-1) }
+
+// Each calls every index once, each result in its own index's place
+// however the calls finish, never more than the limit at once: seven calls
+// of a second, four at a time, take two seconds.
+func TestEachRunsEveryIndexAFewAtATimeInOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var flight inFlight
+		got := make([]int, 7)
+		start := time.Now()
+
+		err := fanout.Each(t.Context(), len(got), 4, func(_ context.Context, i int) error {
+			flight.begin()
+			defer flight.end()
+			time.Sleep(time.Second - time.Duration(i)*time.Millisecond)
+			got[i] = i * 10
+			return nil
+		})
+
+		if err != nil {
+			t.Fatalf("Each() error = %v", err)
+		}
+		if want := []int{0, 10, 20, 30, 40, 50, 60}; !slices.Equal(got, want) {
+			t.Errorf("Each() results = %v, want %v", got, want)
+		}
+		if most := flight.most.Load(); most != 4 {
+			t.Errorf("Each() ran %d at once at most, want 4", most)
+		}
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("Each() took %v for seven one-second calls four at a time, want 2s at most", took)
+		}
+	})
+}
+
+// A call's failure is its own: the others run on, and Each's error is the
+// failed call's with the lowest index, though a later one failed first.
+func TestEachKeepsEachFailureToItsOwnCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		second, fourth := errors.New("the second's config can't be read"), errors.New("the fourth's")
+		fails := map[int]error{1: second, 3: fourth}
+		var (
+			mu   sync.Mutex
+			done []int
+		)
+
+		err := fanout.Each(t.Context(), 6, 6, func(_ context.Context, i int) error {
+			time.Sleep(time.Duration(10-i) * time.Second)
+			mu.Lock()
+			defer mu.Unlock()
+			done = append(done, i)
+			return fails[i]
+		})
+
+		if !errors.Is(err, second) {
+			t.Errorf("Each() error = %v, want the second call's, %v", err, second)
+		}
+		slices.Sort(done)
+		if want := []int{0, 1, 2, 3, 4, 5}; !slices.Equal(done, want) {
+			t.Errorf("Each() ran %v to their end, want %v", done, want)
+		}
+	})
+}
+
+// The caller's ctx ending begins no more calls, ends those under way, and
+// is Each's error.
+func TestEachStopsAsItsContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var begun atomic.Int32
+		time.AfterFunc(time.Second, cancel)
+
+		err := fanout.Each(ctx, 7, 4, func(ctx context.Context, _ int) error {
+			begun.Add(1)
+			<-ctx.Done()
+			return ctx.Err()
+		})
+
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Each() error = %v, want context.Canceled", err)
+		}
+		if n := begun.Load(); n != 4 {
+			t.Errorf("Each() began %d calls, want the 4 under way as its context ended, and no more", n)
+		}
+	})
+}
+
+// No calls is nothing to do.
+func TestEachOfNoneDoesNothing(t *testing.T) {
+	err := fanout.Each(t.Context(), 0, 4, func(context.Context, int) error {
+		t.Error("Each(0) called do")
+		return nil
+	})
+	if err != nil {
+		t.Errorf("Each(0) error = %v, want none", err)
+	}
+}

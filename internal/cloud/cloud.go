@@ -70,6 +70,11 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
+// AtOnce is the most questions of the cloud terrace asks at once, across
+// accounts or credentials: few enough to keep clear of Identity Center's
+// rate limit on credentials, which a real estate met at some 90 at once.
+const AtOnce = 4
+
 // Cloud is everything terrace asks the cloud.
 type Cloud interface {
 	// Identity is whose credentials c are, and until when their sign-in
