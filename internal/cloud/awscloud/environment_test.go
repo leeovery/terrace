@@ -197,6 +197,25 @@ func TestTheEnvironmentRunsTheCredentialProcessItNames(t *testing.T) {
 	}
 }
 
+// The environment's credentials refused, their Identity Center sign-in,
+// read again, live, as where another process signed in again meanwhile,
+// are asked for once more, and taken.
+func TestEnvironmentCredentialsRefusedAreAskedAgainWhereTheSignInIsLive(t *testing.T) {
+	f := newFakeAWS(t)
+	home := newHome(t)
+	stale := signedIn("tok-stale")
+	stale.StartURL = ""
+	cacheSignIn(t, home, sessionKey, stale)
+	f.onTokenRefused = func() { cacheSignIn(t, home, sessionKey, signedIn("tok-acme")) }
+	useEnvironmentProfile(t, home, "acme-prod")
+
+	got, err := f.client(home).Identity(t.Context(), environment)
+
+	if err != nil || got.ARN != prodRO {
+		t.Errorf("Identity(environment) = %+v, %v; want acme-prod's, asked again with the sign-in renewed beside it", got, err)
+	}
+}
+
 func TestTheEnvironmentsKeysAreInTheFingerprintWhereTheyreLongTerm(t *testing.T) {
 	tests := []struct {
 		name         string

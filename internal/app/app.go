@@ -2,12 +2,14 @@
 // Terragrunt over the runner, the cloud the build picks, the run records in
 // the state folder, this machine and the wall clock, as the commands take
 // them. Each is built when a command asks for it, so a command that needs
-// none of them, as --version, reads nothing.
+// none of them, as --version, reads nothing; the cloud once for the
+// process, as it holds each sign-in's renewal to one caller at a time.
 package app
 
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/leeovery/terrace/internal/cloud"
@@ -38,13 +40,21 @@ type Process struct {
 }
 
 // App is terrace assembled from its process: it launches runs, opens their
-// records, and runs a launched run, as the commands ask.
+// records, and runs a launched run, as the commands ask. Its copies share
+// one cloud.
 type App struct {
 	p Process
+	// cloud is the cloud the build picks, built once, as it's first
+	// asked for (newCloud).
+	cloud func() (cloud.Cloud, error)
 }
 
 // New assembles terrace from p.
-func New(p Process) App { return App{p: p} }
+func New(p Process) App {
+	a := App{p: p}
+	a.cloud = sync.OnceValues(a.newCloud)
+	return a
+}
 
 // Launch starts a run of in and its process (4.1.5).
 func (a App) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
@@ -216,10 +226,10 @@ func (a App) StartSignIn(ctx context.Context, name config.ProfileName) (cloud.De
 	return c.StartSignIn(ctx, name)
 }
 
-// cloud is the cloud the build picks, reading the AWS config under HOME,
-// its write-access answers kept in the state folder, so the check asks the
-// cloud at most once a day (spec 5.7.3).
-func (a App) cloud() (cloud.Cloud, error) {
+// newCloud is the cloud the build picks, reading the AWS config under
+// HOME, its write-access answers kept in the state folder, so the check
+// asks the cloud at most once a day (spec 5.7.3).
+func (a App) newCloud() (cloud.Cloud, error) {
 	c, err := cloudbuild.New(cloud.Config{Home: a.p.Getenv("HOME"), Now: time.Now, CABundle: a.p.Getenv("AWS_CA_BUNDLE")})
 	if err != nil {
 		return nil, err

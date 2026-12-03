@@ -54,8 +54,7 @@ type AWS struct {
 	client  func(caBundle string) (aws.HTTPClient, error)
 	retries int
 	pace    time.Duration
-	// renewing are the sign-ins being renewed, which no second caller
-	// renews at once.
+	// renewing holds each sign-in's renewal to one caller at a time.
 	renewing renewals
 }
 

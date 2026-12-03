@@ -307,36 +307,87 @@ func TestARefusedRenewalReadsTheSignInAgain(t *testing.T) {
 	}
 }
 
-// Profiles of one sign-in asked at once, its access token expired, renew
-// it once: the others wait for that renewal and take its token, rather
-// than send the refresh token it spends, which the service would refuse.
-func TestProfilesOfOneSignInAskedAtOnceRenewItOnce(t *testing.T) {
-	home := newHome(t)
-	cacheSignIn(t, home, sessionKey, renewable)
-	f := newFakeAWS(t)
-	f.onRenewal = func() { time.Sleep(200 * time.Millisecond) } // the others come as it renews
-	a := f.client(home)
-	profiles := []config.ProfileName{"acme-prod", "acme-prod-apply", "acme-prod-delete", "acme-prod-noregion"}
-	errs := make([]error, len(profiles))
+// sessionProfiles are profiles of the acme session's one sign-in.
+var sessionProfiles = []cloud.Credentials{named("acme-prod"), named("acme-prod-apply"), named("acme-prod-delete"), named("acme-prod-noregion")}
+
+// askedAtOnce is each of creds' Identity error, asked of a at once, the
+// sign-in's renewal slowed so the others come as it renews.
+func askedAtOnce(t *testing.T, f *fakeAWS, a *AWS, creds ...cloud.Credentials) []error {
+	t.Helper()
+	f.onRenewal = func() { time.Sleep(200 * time.Millisecond) }
+	errs := make([]error, len(creds))
 	var wg sync.WaitGroup
-	for i, p := range profiles {
-		wg.Go(func() { _, errs[i] = a.Identity(t.Context(), named(p)) })
+	for i, c := range creds {
+		wg.Go(func() { _, errs[i] = a.Identity(t.Context(), c) })
 	}
 	wg.Wait()
+	return errs
+}
 
-	renewals := 0
+// renewalsSent is how many renewals f was asked for.
+func (f *fakeAWS) renewalsSent() int {
+	n := 0
 	for _, r := range f.requests() {
 		if r == "sso-oidc:CreateToken" {
-			renewals++
+			n++
 		}
 	}
-	if renewals != 1 {
-		t.Errorf("4 profiles of one sign-in renewed it %d times, want once", renewals)
+	return n
+}
+
+// Credentials of one sign-in asked at once, its access token expired,
+// renew it once, by whatever way they're asked: the others wait while it
+// renews, then read it renewed, rather than send the refresh token it
+// spent, which the service would refuse. So for the environment's
+// credentials beside a named profile's, and for a token terrace's clock
+// still finds unexpired but the SDK's finds expired, which terrace renews
+// as the SDK asks for the permission set's credentials, the SDK renewing
+// nothing itself.
+func TestCredentialsOfOneSignInAskedAtOnceRenewItOnce(t *testing.T) {
+	sdkExpired := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	expiredToTheSDK := func(t *testing.T, home string, a *AWS) {
+		t.Helper()
+		soon := renewable
+		soon.ExpiresAt = sdkExpired.Format(time.RFC3339)
+		cacheSignIn(t, home, sessionKey, soon)
+		a.cfg.Now = func() time.Time { return sdkExpired.Add(-time.Hour) }
 	}
-	for i, err := range errs {
-		if err != nil {
-			t.Errorf("Identity(%s) error = %v, want signed in", profiles[i], err)
-		}
+	theEnvironments := func(t *testing.T, home string, _ *AWS) {
+		t.Helper()
+		useEnvironmentProfile(t, home, "acme-prod-apply")
+	}
+	tests := []struct {
+		name    string
+		arrange []func(t *testing.T, home string, a *AWS)
+		creds   []cloud.Credentials
+	}{
+		{"profiles of the session", nil, sessionProfiles},
+		{"the environment's beside a profile's", []func(*testing.T, string, *AWS){theEnvironments}, []cloud.Credentials{environment, named("acme-prod")}},
+		{"a token the SDK finds expired, but terrace's clock doesn't", []func(*testing.T, string, *AWS){expiredToTheSDK}, sessionProfiles},
+		{"the environment's beside a profile's, the SDK finding the token expired", []func(*testing.T, string, *AWS){theEnvironments, expiredToTheSDK},
+			[]cloud.Credentials{environment, named("acme-prod")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := newHome(t)
+			cacheSignIn(t, home, sessionKey, renewable)
+			f := newFakeAWS(t)
+			a := f.client(home)
+			for _, arrange := range tt.arrange {
+				arrange(t, home, a)
+			}
+
+			errs := askedAtOnce(t, f, a, tt.creds...)
+
+			if n := f.renewalsSent(); n != 1 {
+				t.Errorf("%d credentials of one sign-in renewed it %d times, want once", len(tt.creds), n)
+			}
+			for i, err := range errs {
+				if err != nil {
+					t.Errorf("Identity(%s) error = %v, want signed in", tt.creds[i], err)
+				}
+			}
+		})
 	}
 }
 

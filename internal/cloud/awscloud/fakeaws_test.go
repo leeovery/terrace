@@ -309,6 +309,9 @@ type fakeAWS struct {
 	renewal   int
 	onRenewal func()
 	spent     map[string]bool
+	// onTokenRefused, where it's set, runs as the portal refuses an access
+	// token it doesn't accept.
+	onTokenRefused func()
 	// device is the device sign-in the OIDC service runs: the errors its
 	// token is asked for with in turn before it hands one out, and every
 	// call it's had of it, with what the call sent.
@@ -614,6 +617,9 @@ func (f *fakeAWS) token(r *http.Request) (string, bool) {
 
 func (f *fakeAWS) roleCredentials(w http.ResponseWriter, r *http.Request) {
 	if _, ok := f.token(r); !ok {
+		if f.onTokenRefused != nil {
+			f.onTokenRefused()
+		}
 		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
 		return
 	}
