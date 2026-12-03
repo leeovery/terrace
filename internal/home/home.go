@@ -131,6 +131,10 @@ func (h *Home) Tick(ctx context.Context, _ time.Time) error {
 	return nil
 }
 
+// Busy reports whether home shows something under way, its spinner
+// turning: discovery finding units, or the logins being checked.
+func (h *Home) Busy() bool { return h.world.Finding || h.world.CheckingLogins }
+
 // Draw lays home out at size, at now: the columns, or the search. It
 // keeps the row under the cursor and what it would act on, where it draws
 // it, for Shown.

@@ -512,3 +512,55 @@ func TestAKeyReadBeforeTheFrameThatTookTheScreenIsThrownAway(t *testing.T) {
 		})
 	}
 }
+
+// busyView is a view that draws the time it's drawn at, so each draw
+// writes, and says it's busy while busy is set; it counts its draws.
+type busyView struct {
+	view
+	busy  atomic.Bool
+	draws atomic.Int32
+}
+
+func (v *busyView) Draw(_ screen.Size, now time.Time) []ink.Row {
+	v.draws.Add(1)
+	var row ink.Row
+	row.Put(0, now.Format(time.StampMilli), ink.Plain)
+	return []ink.Row{row}
+}
+
+func (v *busyView) Busy() bool { return v.busy.Load() }
+
+// Decision 85: while a view shows something under way, the surface draws
+// it at every spinner frame; once nothing is, only as it's told of the
+// time, each second.
+func TestABusyViewIsDrawnAtEverySpinnerFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ts := newSurface()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		v := &busyView{}
+		v.busy.Store(true)
+		ended := ts.run(ctx, v)
+		synctest.Wait()
+
+		time.Sleep(10*flow.SpinnerFrame + time.Millisecond)
+		synctest.Wait()
+		if got := v.draws.Load(); got != 11 {
+			t.Errorf("busy for 10 spinner frames, drawn %d times, want 11: the first, then each frame", got)
+		}
+
+		v.busy.Store(false)
+		time.Sleep(screen.TickEvery)
+		synctest.Wait()
+		was := v.draws.Load()
+		time.Sleep(2 * screen.TickEvery)
+		synctest.Wait()
+		if got := v.draws.Load() - was; got != 2 {
+			t.Errorf("idle for 2 seconds, drawn %d times, want 2: one a second", got)
+		}
+		cancel()
+		if err := ended(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

@@ -169,7 +169,10 @@ type homeSource struct {
 	found      bool
 	generation int
 	failed     error
-	signed     []home.Login
+	// signed are the logins as last asked, and checked whether they've
+	// been asked once yet.
+	signed  []home.Login
+	checked bool
 	// seen are the runs as the units' histories were last read for them.
 	seen string
 }
@@ -243,11 +246,13 @@ func (s *homeSource) watchLogins(ctx context.Context, e lists.Estate) {
 	tick := time.NewTicker(LoginsEvery)
 	defer tick.Stop()
 	for {
-		if l, err := s.logins(ctx, e); err == nil {
-			s.mu.Lock()
+		l, err := s.logins(ctx, e)
+		s.mu.Lock()
+		if err == nil {
 			s.signed = l
-			s.mu.Unlock()
 		}
+		s.checked = true
+		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
@@ -267,7 +272,7 @@ func (s *homeSource) World(ctx context.Context) (home.World, error) {
 	}
 	s.mu.Lock()
 	units, generation, seen := slices.Clone(s.units), s.generation, s.seen
-	w.RootName, w.Logins, w.Finding = s.rootName, s.signed, !s.found
+	w.RootName, w.Logins, w.CheckingLogins, w.Finding = s.rootName, s.signed, !s.checked, !s.found
 	failed := s.failed
 	s.mu.Unlock()
 	if failed != nil {

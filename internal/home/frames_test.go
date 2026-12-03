@@ -52,11 +52,12 @@ type fixture struct {
 
 // fixtures are the frames' fixtures, by their stem.
 var fixtures = map[string]fixture{
-	"home":         {homeWorld, at1410, toDatabase},
-	"home-idle":    {idleWorld, at1431, toDatabase},
-	"home-finding": {findingWorld, at1410, toDatabase},
-	"home-signed":  {signedWorld, at1410, toDatabase},
-	"search":       {homeWorld, at1410, append(append([]string{}, toDatabase...), "/", "d", "a", "t", "a", "b")},
+	"home":          {homeWorld, at1410, toDatabase},
+	"home-idle":     {idleWorld, at1431, toDatabase},
+	"home-finding":  {findingWorld, at1410, toDatabase},
+	"home-checking": {checkingWorld, at1410, toDatabase},
+	"home-signed":   {signedWorld, at1410, toDatabase},
+	"search":        {homeWorld, at1410, append(append([]string{}, toDatabase...), "/", "d", "a", "t", "a", "b")},
 }
 
 // captured is the frame stem's fixture draws at size, in pal.

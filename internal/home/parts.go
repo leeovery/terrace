@@ -55,7 +55,7 @@ const oneRowRuns = 90
 // header draws home's header on row 0: terrace, the repo, and on the right
 // the first of its forms that fits: how many accounts and units, or while
 // discovery finds them, that it's finding them, or the spinner alone, the
-// spinner turning with the clock (decision 76).
+// spinner turning at its frame (decisions 76 and 85).
 func (h *Home) header(c *canvas, now time.Time) {
 	lead := []ink.Span{ink.S(" ", ink.Plain), ink.S("terrace", ink.AccentBold), ink.S(" ", ink.Plain), faint("─"),
 		ink.S(" ", ink.Plain), ink.S(ink.Verbatim(h.world.Repo), ink.Plain)}
@@ -71,7 +71,7 @@ func (h *Home) header(c *canvas, now time.Time) {
 // headerRights are the forms of the header's right side, widest first.
 func (h *Home) headerRights(now time.Time) [][]ink.Span {
 	if h.world.Finding {
-		spin := flow.Spin(int(now.Unix()))
+		spin := flow.Spin(flow.FrameAt(now))
 		return [][]ink.Span{{spin, faint(" finding units")}, {spin}}
 	}
 	units := flow.Plural(len(h.world.Units), "unit", "units")

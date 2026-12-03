@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/listview"
 	"github.com/leeovery/terrace/internal/screen"
@@ -32,13 +33,18 @@ func (h *Home) command() string {
 // deletes is a login's ▲, where its everyday credentials can delete.
 var deletes = []ink.Span{ink.S(" ", ink.Plain), ink.S("▲", ink.YellowPen)}
 
-// logins draws the account logins on row y (design/terminal-ui.md, "The
-// logins"): each account's mark and name, as accounts marks it, ▲ where
-// its everyday credentials can delete, and those signed out saying so;
-// short of room, how many are signed in, ▲ where one of them can delete,
-// and those that aren't, each with its own ▲. Under them, the first signed
-// out's login command, alone on its line.
-func (h *Home) logins(c *canvas, y int) {
+// logins draws the account logins on row y at now (design/terminal-ui.md,
+// "The logins"): each account's mark and name, as accounts marks it, ▲
+// where its everyday credentials can delete, and those signed out saying
+// so; short of room, how many are signed in, ▲ where one of them can
+// delete, and those that aren't, each with its own ▲. Under them, the
+// first signed out's login command, alone on its line. Until the logins
+// first answer, the spinner and that they're being checked (decision 85).
+func (h *Home) logins(c *canvas, y int, now time.Time) {
+	if h.world.Logins == nil && h.world.CheckingLogins {
+		c.run(1, y, flow.Spin(flow.FrameAt(now)), faint(" checking logins"))
+		return
+	}
 	var full, short []ink.Span
 	in, warned := 0, false
 	for _, l := range h.world.Logins {
