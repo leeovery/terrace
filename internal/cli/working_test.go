@@ -272,9 +272,9 @@ func TestAnInterruptPutsTheTerminalBack(t *testing.T) {
 		interrupt()
 		code, _ := done()
 
-		if got := shown(t, term); code != 130 || len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() {
-			t.Errorf("interrupted, terrace accounts = %d, the terminal showing %q, the cursor hidden %t, Ctrl-Z handed back %t; want 130, nothing, shown, handed back",
-				code, got, term.CursorHidden(), scr.stops.released.Load())
+		if got := shown(t, term); code != 130 || len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() || !scr.hushedThenPutBack() {
+			t.Errorf("interrupted, terrace accounts = %d, the terminal showing %q, the cursor hidden %t, Ctrl-Z handed back %t, hushed then put back %t; want 130, nothing, shown, handed back, put back",
+				code, got, term.CursorHidden(), scr.stops.released.Load(), scr.hushedThenPutBack())
 		}
 	})
 }
@@ -314,6 +314,43 @@ func TestCtrlZPutsTheTerminalBackAsAListGathers(t *testing.T) {
 	})
 }
 
+// Decision 85: a list reads no keys, so Ctrl-C stays an interrupt, but
+// hushes the terminal while its working line shows: what's typed
+// meanwhile, an Enter among it, is neither echoed nor moves the block, and
+// the page settles with nothing of it left. The terminal is put back
+// around a Ctrl-Z's stop, hushed again once the process is continued, and
+// put back once the page prints.
+func TestWhatsTypedAsAListGathersLeavesNothingBehind(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.lists.accounts, w.lists.working = someAccounts(), checkingAccounts
+		term, scr := watchedOn(w, 73)
+		hushedStopped := true
+		scr.ctrlZ = make(chan os.Signal, 1)
+		scr.suspended = func() { hushedStopped = scr.hushed() }
+		since := time.Now()
+		done := running(t.Context(), w, term, "accounts")
+
+		sleepTo(since, 1500*time.Millisecond)
+		scr.typed(term, "yes\r")
+		sleepTo(since, 2*time.Second)
+		scr.ctrlZ <- syscall.SIGTSTP
+		synctest.Wait()
+		hushedAgain := scr.hushed()
+		scr.typed(term, "\r")
+
+		code, _ := done()
+		page := strings.Join(shown(t, term), "\n")
+		if code != 0 || strings.Count(page, "terrace ─ accounts") != 1 || strings.Contains(page, "yes") || strings.Contains(page, "checking") {
+			t.Errorf("typed at as it gathered, terrace accounts = %d, the terminal showing\n%s\nwant 0 and the page alone, nothing typed left", code, page)
+		}
+		if hushedStopped || !hushedAgain || !scr.hushedThenPutBack() {
+			t.Errorf("hushed as the process stopped %t, once continued %t, put back after %t; want false, true, true",
+				hushedStopped, hushedAgain, scr.hushedThenPutBack())
+		}
+	})
+}
+
 // Decision 85: a panic as a list gathers erases its block and shows the
 // cursor before it goes on, Ctrl-Z handed back.
 func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
@@ -332,9 +369,9 @@ func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
 			if s, ok := p.(string); !ok || s != "a list that can't be gathered" {
 				t.Errorf("terrace accounts panicked with %v, want the list's panic", p)
 			}
-			if got := shown(t, term); len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() {
-				t.Errorf("after the panic the terminal shows %q, the cursor hidden %t, Ctrl-Z handed back %t; want nothing, shown, handed back",
-					got, term.CursorHidden(), scr.stops.released.Load())
+			if got := shown(t, term); len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() || !scr.hushedThenPutBack() {
+				t.Errorf("after the panic the terminal shows %q, the cursor hidden %t, Ctrl-Z handed back %t, hushed then put back %t; want nothing, shown, handed back, put back",
+					got, term.CursorHidden(), scr.stops.released.Load(), scr.hushedThenPutBack())
 			}
 		}()
 

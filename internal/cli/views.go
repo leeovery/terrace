@@ -51,6 +51,9 @@ type display struct {
 	keys terminal.KeySource
 	// stops are the person's Ctrl-Z, nil where the view doesn't take them.
 	stops terminal.StopSource
+	// hushed is the terminal set to echo nothing typed at it while a block
+	// is drawn and its keys aren't read; nil where it isn't.
+	hushed terminal.Hushing
 }
 
 // display is the display a view draws on to w: the live region where
@@ -150,11 +153,11 @@ func (c commands) getenv() func(string) string {
 func (d display) keyboard() flow.Keyboard {
 	var kb flow.Keyboard
 	var keys terminal.Pauser
-	if d.keys != nil {
-		kb.Keys, keys = d.keys.C(), d.keys
-	}
-	if d.keys != nil {
-		kb.Fence = d.keys.Fence
+	switch {
+	case d.keys != nil:
+		kb.Keys, kb.Fence, keys = d.keys.C(), d.keys.Fence, d.keys
+	case d.hushed != nil:
+		keys = d.hushed
 	}
 	if d.stops != nil {
 		kb.Stops = d.stops.C()
@@ -169,10 +172,28 @@ func (d display) close() error {
 	if d.stops != nil {
 		defer d.stops.Release()
 	}
-	if d.keys == nil {
-		return nil
+	var err error
+	if d.hushed != nil {
+		err = d.hushed.Close()
 	}
-	return d.keys.Close()
+	if d.keys != nil {
+		err = errors.Join(err, d.keys.Close())
+	}
+	return err
+}
+
+// husher is a Screen whose input can be hushed, as terminal.Screen's can.
+type husher interface {
+	Hush() terminal.Hushing
+}
+
+// hush hushes the terminal's input, where stdin is the terminal and it can
+// be hushed: nil where it isn't.
+func (c commands) hush() terminal.Hushing {
+	if h, ok := c.deps.Screen.(husher); ok && c.deps.Terminals.Stdin {
+		return h.Hush()
+	}
+	return nil
 }
 
 // onDisplay runs show on d, a display opened to w, with ctx ended too by a

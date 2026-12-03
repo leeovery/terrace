@@ -55,21 +55,91 @@ var ErrBackground = errors.New("the process is in the terminal's background")
 // read waits a tenth of a second at most, so the one that reads keys can be
 // stopped. It's the function that puts f back.
 func keysMode(f *os.File) (func() error, error) {
+	return setMode(f, func(t *unix.Termios) {
+		quiet(t)
+		t.Cc[unix.VINTR] = vdisable
+		t.Cc[unix.VMIN] = 0
+		t.Cc[unix.VTIME] = 1
+	})
+}
+
+// quietMode sets f so nothing typed at it moves what's drawn while no keys
+// are read (quiet): Ctrl-C still interrupts. It's the function that puts f
+// back.
+func quietMode(f *os.File) (func() error, error) { return setMode(f, quiet) }
+
+// quiet sets t to neither echo what's typed nor hold it for a line, and
+// switches off Ctrl-\, the extended keys Ctrl-T, Ctrl-O and Ctrl-V, and
+// Ctrl-S, so none can end what's drawn without putting the terminal back,
+// write over it or freeze it. Ctrl-C still interrupts, and Ctrl-Z still
+// suspends; neither flushes what's waiting to be written or read.
+func quiet(t *unix.Termios) {
+	t.Lflag &^= unix.ICANON | unix.ECHO | unix.IEXTEN
+	t.Lflag |= unix.NOFLSH
+	t.Iflag &^= unix.IXON
+	t.Cc[unix.VQUIT] = vdisable
+}
+
+// setMode sets f's mode as set changes it, and is the function that puts
+// it back.
+func setMode(f *os.File, set func(*unix.Termios)) (func() error, error) {
 	fd := int(f.Fd())
 	was, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
 	if err != nil {
 		return nil, ErrNotTerminal
 	}
 	t := *was
-	t.Lflag &^= unix.ICANON | unix.ECHO | unix.IEXTEN
-	t.Lflag |= unix.NOFLSH
-	t.Iflag &^= unix.IXON
-	t.Cc[unix.VINTR] = vdisable
-	t.Cc[unix.VQUIT] = vdisable
-	t.Cc[unix.VMIN] = 0
-	t.Cc[unix.VTIME] = 1
+	set(&t)
 	if err := unix.IoctlSetTermios(fd, unix.TIOCSETA, &t); err != nil {
 		return nil, err
 	}
 	return func() error { return unix.IoctlSetTermios(fd, unix.TIOCSETA, was) }, nil
 }
+
+// Hushed is a terminal set by Hush until it's closed: paused, as Ctrl-Z
+// stops the process, and resumed once it's continued, as a view's keys
+// are.
+type Hushed struct {
+	in      *os.File
+	restore func() error
+}
+
+// Hush sets in so what's typed at it is neither echoed nor held for a line
+// while a live block is drawn and no keys are read (quietMode): an Enter
+// echoed would move the cursor, and the block's next frame would start a
+// row low. Ctrl-C still interrupts. Where in is no terminal, or the
+// process isn't in its foreground, nothing is set, and closing it puts
+// nothing back.
+func Hush(in *os.File) *Hushed {
+	h := &Hushed{in: in}
+	_ = h.Resume() // a terminal that can't be hushed is drawn on as it stands
+	return h
+}
+
+// Pause puts the terminal back as Hush found it.
+func (h *Hushed) Pause() error {
+	if h.restore == nil {
+		return nil
+	}
+	restore := h.restore
+	h.restore = nil
+	return restore()
+}
+
+// Resume hushes the terminal again, where the process is in its
+// foreground: one continued in the background would be stopped again for
+// touching it.
+func (h *Hushed) Resume() error {
+	if h.restore != nil || !IsTerminal(h.in) || !Foreground(h.in) {
+		return nil
+	}
+	restore, err := quietMode(h.in)
+	if err != nil {
+		return err
+	}
+	h.restore = restore
+	return nil
+}
+
+// Close puts the terminal back.
+func (h *Hushed) Close() error { return h.Pause() }

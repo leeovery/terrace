@@ -35,10 +35,12 @@ type screen struct {
 	ctrlZ     chan os.Signal
 	suspended func()
 
-	// mu guards opened and taken: every keys and Ctrl-Z taken, in turn.
+	// mu guards opened, taken and hushes: every keys, Ctrl-Z and hushing
+	// of the terminal taken, in turn.
 	mu     sync.Mutex
 	opened []*keys
 	taken  []*stops
+	hushes []*hush
 }
 
 // givenBack reports whether keys were read and Ctrl-Z taken, and every
@@ -115,10 +117,82 @@ type stops struct {
 
 func (s *stops) C() <-chan os.Signal { return s.c }
 
-func (s *stops) Suspend(terminal.Pauser) error {
+func (s *stops) Suspend(keys terminal.Pauser) error {
+	if keys != nil {
+		_ = keys.Pause() // the fakes' never fail
+	}
 	if s.suspended != nil {
 		s.suspended()
 	}
+	if keys != nil {
+		return keys.Resume()
+	}
+	return nil
+}
+
+func (s *screen) Hush() terminal.Hushing {
+	h := &hush{}
+	h.on.Store(true)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hushes = append(s.hushes, h)
+	return h
+}
+
+// hushed reports whether the terminal is hushed now.
+func (s *screen) hushed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hushes {
+		if h.on.Load() {
+			return true
+		}
+	}
+	return false
+}
+
+// hushedThenPutBack reports whether the terminal was hushed, and every
+// hushing of it put back since.
+func (s *screen) hushedThenPutBack() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.hushes) == 0 {
+		return false
+	}
+	for _, h := range s.hushes {
+		if !h.closed.Load() || h.on.Load() {
+			return false
+		}
+	}
+	return true
+}
+
+// typed is keys typed at the terminal, written to term as the terminal
+// echoes them, an Enter a new line, unless it's hushed.
+func (s *screen) typed(term io.Writer, keys string) {
+	if s.hushed() {
+		return
+	}
+	_, _ = io.WriteString(term, strings.ReplaceAll(keys, "\r", "\r\n")) // the fake terminal takes every write
+}
+
+// hush is a hushing of a terminal: on while it's hushed, and closed once
+// it's put back for good.
+type hush struct{ on, closed atomic.Bool }
+
+func (h *hush) Pause() error {
+	h.on.Store(false)
+	return nil
+}
+
+func (h *hush) Resume() error {
+	h.on.Store(true)
+	return nil
+}
+
+func (h *hush) Close() error {
+	h.on.Store(false)
+	h.closed.Store(true)
 	return nil
 }
 

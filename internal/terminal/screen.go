@@ -62,6 +62,16 @@ func (s Screen) Background(ctx context.Context) (ink.RGB, bool, error) {
 	return Background(ctx, s.In, s.Out)
 }
 
+// Hush sets the input so what's typed at it isn't echoed or held for a
+// line, until it's closed (Hush).
+func (s Screen) Hush() Hushing { return Hush(s.In) }
+
+// Hushing is a terminal hushed until it's closed, which puts it back.
+type Hushing interface {
+	Pauser
+	Close() error
+}
+
 // TakeStops makes the person's Ctrl-Z the view's until released; nil where
 // the process started with it ignored.
 func (s Screen) TakeStops() StopSource {

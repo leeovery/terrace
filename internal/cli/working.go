@@ -188,7 +188,9 @@ type page struct {
 // from what gather tells, and the page settles over it (decision 85).
 // Meanwhile Ctrl-Z erases the block, the cursor shown, before the process
 // stops; and SIGTERM and SIGHUP end the gathering as an interrupt does,
-// the terminal put back. A list reads no keys: Ctrl-C stays an interrupt.
+// the terminal put back. A list reads no keys, so Ctrl-C stays an
+// interrupt, but hushes the terminal until its page prints: an Enter
+// echoed would move the cursor under the block.
 func (c commands) gathered(cmd *cobra.Command, f format, w showing, gather func(context.Context, progress.Tell) (page, error)) error {
 	if !c.watchable(f) {
 		p, err := gather(cmd.Context(), nil)
@@ -200,8 +202,8 @@ func (c commands) gathered(cmd *cobra.Command, f format, w showing, gather func(
 	ctx, stop := c.terminable(cmd.Context())
 	defer stop()
 	pal, asked := c.listPalette(ctx)
-	d := display{screen: c.screenNow(), stops: c.deps.Screen.TakeStops()}
-	defer func() { _ = d.close() }() // with no keys read, it has nothing to fail
+	d := display{screen: c.screenNow(), stops: c.deps.Screen.TakeStops(), hushed: c.hush()}
+	defer func() { _ = d.close() }() // a terminal that won't be put back leaves nothing to try
 	d.out = flow.NewRegion(cmd.OutOrStdout(), pal, func() int { return d.screen().Width })
 	var p page
 	drew, err := c.working(ctx, d, w, func(ctx context.Context, tell progress.Tell) (err error) {
