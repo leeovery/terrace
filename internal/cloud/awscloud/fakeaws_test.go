@@ -315,6 +315,8 @@ type fakeAWS struct {
 	// lifetimes are the seconds each renewal's access token lasts, in
 	// turn, an hour once they're used up.
 	lifetimes []int
+	// durations are the DurationSeconds each AssumeRole asked for, in turn.
+	durations []string
 	// device is the device sign-in the OIDC service runs: the errors its
 	// token is asked for with in turn before it hands one out, and every
 	// call it's had of it, with what the call sent.
@@ -767,6 +769,9 @@ func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
 		}
 		queryResult(w, action, fmt.Sprintf(`<Arn>%s</Arn><UserId>AIDA</UserId><Account>%s</Account>`, caller, f.accountOf(key)))
 	case "AssumeRole":
+		f.mu.Lock()
+		f.durations = append(f.durations, r.PostForm.Get("DurationSeconds"))
+		f.mu.Unlock()
 		assumed, ok := f.assumable[r.PostForm.Get("RoleArn")]
 		if !ok {
 			queryError(w, http.StatusForbidden, "AccessDenied")

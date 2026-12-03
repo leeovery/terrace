@@ -295,6 +295,44 @@ func TestOnlyACredentialProcessIsAskedFirst(t *testing.T) {
 	}
 }
 
+// The environment's credentials come from the SDK's own chain, which takes
+// the profile's settings as the SDK takes them: a role's duration_seconds
+// under 15 minutes is left for STS's default, 900, rather than the 600
+// asked for being sent.
+func TestTheEnvironmentsCredentialsComeFromTheSDKsOwnChain(t *testing.T) {
+	f := newFakeAWS(t)
+	home := signedInHome(t)
+	writeFile(t, filepath.Join(home, ".aws", "config"),
+		strings.Replace(testConfig, "[profile acme-chain]\n", "[profile acme-chain]\nduration_seconds = 600\n", 1))
+	useEnvironmentProfile(t, home, "acme-chain")
+
+	_, err := f.client(home).Identity(t.Context(), environment)
+
+	f.mu.Lock()
+	durations := slices.Clone(f.durations)
+	f.mu.Unlock()
+	if err != nil || !slices.Equal(durations, []string{"900"}) {
+		t.Errorf("Identity(environment) error = %v, its roles assumed for %v seconds; want signed in, once, for 900", err, durations)
+	}
+}
+
+// The environment's Identity Center sign-in, its access token unexpired,
+// is renewed by no one, terrace first or the SDK after.
+func TestAnUnexpiredEnvironmentSignInIsntRenewed(t *testing.T) {
+	f := newFakeAWS(t)
+	home := newHome(t)
+	live := renewable
+	live.AccessToken, live.ExpiresAt = "tok-acme", stillValid
+	cacheSignIn(t, home, sessionKey, live)
+	useEnvironmentProfile(t, home, "acme-prod")
+
+	got, err := f.client(home).Identity(t.Context(), environment)
+
+	if err != nil || got.ARN != prodRO || f.renewalsSent() != 0 {
+		t.Errorf("Identity(environment) = %+v, %v, renewing %d times; want acme-prod's, renewed never", got, err, f.renewalsSent())
+	}
+}
+
 // The environment's credentials refused, their Identity Center sign-in,
 // read again, live, as where another process signed in again meanwhile,
 // are asked for once more, and taken.
