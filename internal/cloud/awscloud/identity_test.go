@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -303,6 +304,39 @@ func TestARefusedRenewalReadsTheSignInAgain(t *testing.T) {
 
 	if err != nil || got.ARN != prodRO {
 		t.Errorf("Identity(acme-prod) = %+v, %v, want acme-prod's, with the token renewed beside it", got, err)
+	}
+}
+
+// Profiles of one sign-in asked at once, its access token expired, renew
+// it once: the others wait for that renewal and take its token, rather
+// than send the refresh token it spends, which the service would refuse.
+func TestProfilesOfOneSignInAskedAtOnceRenewItOnce(t *testing.T) {
+	home := newHome(t)
+	cacheSignIn(t, home, sessionKey, renewable)
+	f := newFakeAWS(t)
+	f.onRenewal = func() { time.Sleep(200 * time.Millisecond) } // the others come as it renews
+	a := f.client(home)
+	profiles := []config.ProfileName{"acme-prod", "acme-prod-apply", "acme-prod-delete", "acme-prod-noregion"}
+	errs := make([]error, len(profiles))
+	var wg sync.WaitGroup
+	for i, p := range profiles {
+		wg.Go(func() { _, errs[i] = a.Identity(t.Context(), named(p)) })
+	}
+	wg.Wait()
+
+	renewals := 0
+	for _, r := range f.requests() {
+		if r == "sso-oidc:CreateToken" {
+			renewals++
+		}
+	}
+	if renewals != 1 {
+		t.Errorf("4 profiles of one sign-in renewed it %d times, want once", renewals)
+	}
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("Identity(%s) error = %v, want signed in", profiles[i], err)
+		}
 	}
 }
 

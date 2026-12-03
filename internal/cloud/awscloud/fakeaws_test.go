@@ -303,10 +303,12 @@ type fakeAWS struct {
 	deniedFor map[string]bool
 	// renewed is the access token a renewal hands out, and renewal, where
 	// it's set, the status a renewal fails with, after onRenewal, where
-	// it's set, has run.
+	// it's set, has run. A refresh token renews once: spent are those
+	// sent, which the service refuses after.
 	renewed   string
 	renewal   int
 	onRenewal func()
+	spent     map[string]bool
 	// device is the device sign-in the OIDC service runs: the errors its
 	// token is asked for with in turn before it hands one out, and every
 	// call it's had of it, with what the call sent.
@@ -413,6 +415,7 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 		empty:          map[string]bool{},
 		deniedFor:      map[string]bool{},
 		renewed:        "tok-renewed",
+		spent:          map[string]bool{},
 		done:           make(chan struct{}),
 	}
 	f.srv = httptest.NewServer(f)
@@ -689,9 +692,16 @@ func (f *fakeAWS) createToken(w http.ResponseWriter, r *http.Request) {
 		portalError(w, f.renewal, code)
 		return
 	}
+	refresh, _ := body["refreshToken"].(string)
 	f.mu.Lock()
+	spent := f.spent[refresh]
+	f.spent[refresh] = true
 	f.tokens[f.renewed] = true
 	f.mu.Unlock()
+	if spent {
+		portalError(w, http.StatusBadRequest, "InvalidGrantException")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	reply(w, `{"accessToken":%q,"expiresIn":3600,"refreshToken":"refresh-2","tokenType":"Bearer"}`, f.renewed)
 }

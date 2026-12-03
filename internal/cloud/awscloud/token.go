@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -88,13 +89,26 @@ func (a *AWS) ssoToken(ctx context.Context, ic *cloud.IdentityCenter, client aws
 	return ssoToken{value: renewed}, nil
 }
 
-// renew renews the sign-in cached at path, through region's OIDC service,
-// and caches the new access token there: a local file failing is sorted by
-// cacheFileError. A renewal the service refuses is an *expiredError with
-// no end known, unless the file, read again, holds an access token another
-// renewal cached a moment earlier: the refresh token terrace sent may be
-// the one that renewal spent.
+// renew renews the sign-in cached at path, as renewNow does, one renewal of
+// a sign-in at a time: a caller that comes as another renews the same one
+// waits for it and takes its answer. Each renewal spends the refresh token
+// it sends, so two sent at once would see one of them refused.
 func (a *AWS) renew(ctx context.Context, path string, region cloud.Region, client aws.HTTPClient) (secret, error) {
+	return a.renewing.do(ctx, path, func() (secret, error) { return a.renewNow(ctx, path, region, client) })
+}
+
+// renewNow renews the sign-in cached at path, through region's OIDC
+// service, and caches the new access token there: a local file failing is
+// sorted by cacheFileError. Where the file, read first, holds an access
+// token unexpired, renewed since it was last read, that's the answer. A
+// renewal the service refuses is an *expiredError with no end known,
+// unless the file, read again, holds an access token another renewal
+// cached a moment earlier: the refresh token terrace sent may be the one
+// that renewal spent.
+func (a *AWS) renewNow(ctx context.Context, path string, region cloud.Region, client aws.HTTPClient) (secret, error) {
+	if cached, err := readTokenFile(path); err == nil && a.cfg.Now().Before(cached.ExpiresAt) {
+		return cached.AccessToken, nil
+	}
 	tok, err := ssocreds.NewSSOTokenProvider(a.oidcClient(region, client), path).RetrieveBearerToken(ctx)
 	if err == nil {
 		return cloud.NewSecret(tok.Value), nil
@@ -109,6 +123,76 @@ func (a *AWS) renew(ctx context.Context, path string, region cloud.Region, clien
 		return again.AccessToken, nil
 	}
 	return secret{}, &expiredError{cause: words(err)}
+}
+
+// renewals are the renewals of sign-ins under way, by their cache files'
+// paths, so a sign-in is renewed by one caller at a time.
+type renewals struct {
+	mu      sync.Mutex
+	pending map[string]*renewal
+}
+
+// renewal is a renewal under way, and once done is closed, its answer.
+type renewal struct {
+	done  chan struct{}
+	token secret
+	err   error
+}
+
+// errRenewalAbandoned is the answer of a renewal that ended without one:
+// the caller renewing panicked.
+var errRenewalAbandoned = errors.New("the renewal was abandoned")
+
+// do is renew's answer for the sign-in at path: where another caller is
+// renewing it, that renewal's, once it's done; and else renew's own, which
+// callers that come meanwhile wait for. A renewal another caller gave up,
+// its context ended, isn't taken while ctx goes on: the sign-in is renewed
+// again.
+func (r *renewals) do(ctx context.Context, path string, renew func() (secret, error)) (secret, error) {
+	for {
+		under, mine := r.join(path)
+		if mine {
+			return r.lead(path, under, renew)
+		}
+		select {
+		case <-under.done:
+		case <-ctx.Done():
+			return secret{}, ctx.Err()
+		}
+		gaveUp := errors.Is(under.err, context.Canceled) || errors.Is(under.err, context.DeadlineExceeded)
+		if !gaveUp || ctx.Err() != nil {
+			return under.token, under.err
+		}
+	}
+}
+
+// join is the renewal of the sign-in at path under way, and whether it's
+// the caller's own to run, as none was.
+func (r *renewals) join(path string) (*renewal, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if under, ok := r.pending[path]; ok {
+		return under, false
+	}
+	mine := &renewal{done: make(chan struct{}), err: errRenewalAbandoned}
+	if r.pending == nil {
+		r.pending = map[string]*renewal{}
+	}
+	r.pending[path] = mine
+	return mine, true
+}
+
+// lead runs renew as mine, the renewal of the sign-in at path, and gives
+// its answer to the callers that wait for it, however it ends.
+func (r *renewals) lead(path string, mine *renewal, renew func() (secret, error)) (secret, error) {
+	defer func() {
+		r.mu.Lock()
+		delete(r.pending, path)
+		r.mu.Unlock()
+		close(mine.done)
+	}()
+	mine.token, mine.err = renew()
+	return mine.token, mine.err
 }
 
 // tokenPath is where the AWS CLI caches ic's sign-in: named for the SHA-1
