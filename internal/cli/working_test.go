@@ -190,6 +190,34 @@ func TestAccountsShowsItsHeaderThenWhatItsChecking(t *testing.T) {
 	})
 }
 
+// Decisions 83 and 85: where terrace doesn't know the estate's accounts,
+// the page settles under the same header the working line had, the repo
+// on its right and no count, saying so in place of the rows.
+func TestAccountsTerraceDoesntKnowSettleUnderTheWorkingLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.lists.accounts, w.lists.working = unguardedAccounts(), checkingAccounts
+		term, _ := watchedOn(w, 73)
+		since := time.Now()
+		done := running(t.Context(), w, term, "accounts")
+		header := spaced(" terrace ─ accounts", "/srv/infra", 73)
+
+		sleepTo(since, 1500*time.Millisecond)
+		if got := shown(t, term); len(got) != 3 || got[0] != header {
+			t.Errorf("as it checks, accounts shows %q, want its header %q over its working line", got, header)
+		}
+
+		code, _ := done()
+		got := shown(t, term)
+		page := strings.Join(got, "\n")
+		if code != 0 || len(got) == 0 || got[0] != header || strings.Count(page, "terrace ─ accounts") != 1 ||
+			!strings.Contains(page, "terrace doesn't know this estate's accounts yet") || strings.Contains(page, "checking") || term.CursorHidden() {
+			t.Errorf("terrace accounts = %d, the terminal showing\n%s\nwant 0, the header %q once, that terrace doesn't know the accounts, nothing of the working line",
+				code, page, header)
+		}
+	})
+}
+
 // flow80 is the spinner's first frame.
 const flow80 = 80 * time.Millisecond
 

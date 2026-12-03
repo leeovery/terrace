@@ -227,8 +227,6 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 			[]string{"signed out · expired 2d ago"}},
 		{"a login command shown safe", []lists.Profile{{Login: lists.Login{Command: "aws sso login --profile acme\x1b[2J"}}},
 			[]string{"     aws sso login --profile acme\n"}},
-		{"the estate's config choosing", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}}},
-			[]string{"the estate's config chooses its credentials"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -458,6 +456,95 @@ func TestAnAccountWithoutTheGuardIsNamedByItsProfile(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("accounts reads\n%s\nwant %q in it", got, want)
 		}
+	}
+}
+
+// Decision 83: without the account guard, an account whose credentials
+// the estate's own config chooses is no account terrace can show. Where
+// it's the only one, the list says terrace doesn't know the accounts and
+// how to name them, with no count; beside others, it's left out, and a
+// pointer under them names the account guard. Its delete sign-in still
+// shows, once, where no row shows it. With the guard set, the list is as
+// it was.
+func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
+	t.Parallel()
+	empty := lists.Profile{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}},
+		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}}
+	chosen := listview.Account{Tiers: []config.TierName{"production"}, Gated: []config.TierName{"production"}, Profiles: []lists.Profile{empty}}
+	profiled := listview.Account{ID: "111122223333", Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true},
+		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}
+	pointer := "name the estate's accounts with an account_guard block in terrace.hcl"
+	link := "\n   see docs/config.md at github.com/leeovery/terrace\n"
+	signin := []lists.DeleteSignin{{Profile: "acme-delete", NotSetUp: lists.SigninMissing}}
+	chosenDeleting := chosen
+	chosenDeleting.DeleteSignins = signin
+	profiledDeleting := profiled
+	profiledDeleting.DeleteSignins = signin
+	chosenDeletingTwo := chosen
+	chosenDeletingTwo.DeleteSignins = append(slices.Clone(signin), lists.DeleteSignin{Profile: "acme-other-delete", NotSetUp: lists.SigninMissing})
+	notSetUp := strings.Join([]string{
+		"   delete sign-in  acme-delete  not set up",
+		"   to set it up, add to ~/.aws/config:",
+		"     [profile acme-delete]",
+		"     sso_role_name = <the permission set that can delete>\n",
+	}, "\n")
+	unknownHead := "\n\n · accounts terrace doesn't know\n"
+	tests := []struct {
+		name     string
+		accounts []listview.Account
+		want     []string
+		unwanted []string
+		once     []string
+	}{
+		{"no guard, the environment empty", []listview.Account{chosen},
+			[]string{"~/infra\n", " · terrace doesn't know this estate's accounts yet\n", "   name them with an account_guard block in terrace.hcl", link},
+			[]string{"account ", "accounts\n", "the environment's credentials", "can't check", "chooses its credentials", pointer, "   delete sign-in  "}, nil},
+		{"no guard, the environment empty, a delete sign-in named", []listview.Account{chosenDeleting},
+			[]string{"~/infra\n", " · terrace doesn't know this estate's accounts yet\n", link + "\n" + notSetUp},
+			[]string{"account ", "the environment's credentials", "can't check"}, nil},
+		{"no guard, the environment empty, two delete sign-ins named", []listview.Account{chosenDeletingTwo},
+			[]string{link + "\n" + notSetUp + "   delete sign-in  acme-other-delete  not set up\n"},
+			nil,
+			[]string{"delete sign-in  acme-delete ", "delete sign-in  acme-other-delete "}},
+		{"no guard, a profile named", []listview.Account{profiled},
+			[]string{"~/infra · 1 account", "✓ acme-prod ", "\n   " + pointer + "\n", link},
+			[]string{"doesn't know"}, nil},
+		{"no guard, a profile beside the environment empty", []listview.Account{profiled, chosen},
+			[]string{"~/infra · 1 account", "✓ acme-prod ", pointer, link},
+			[]string{"the environment's credentials", "can't check", "doesn't know"}, nil},
+		{"no guard, a profile beside a delete sign-in of the environment empty", []listview.Account{profiled, chosenDeleting},
+			[]string{"~/infra · 1 account", "signed in" + unknownHead + notSetUp + "\n   " + pointer + "\n", link},
+			[]string{"the environment's credentials", "can't check", "doesn't know this estate's"}, nil},
+		{"no guard, the delete sign-in shown under a profile's row", []listview.Account{profiledDeleting, chosenDeleting},
+			[]string{"signed in\n   delete sign-in  acme-delete  not set up\n",
+				"     sso_account_id = 111122223333\n     sso_role_name = <the permission set that can delete>\n\n   " + pointer},
+			[]string{"accounts terrace doesn't know"},
+			[]string{"delete sign-in  acme-delete "}},
+		{"the guard set", deletingAccounts(),
+			[]string{"~/infra · 3 accounts", "▲ acme-prod: your everyday credentials can delete here",
+				"   delete sign-in  acme-prod-delete  set up\n", "   delete sign-in  acme-shared-delete  not set up\n"},
+			[]string{"account_guard", "docs/config.md", "doesn't know"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := text(listview.Accounts{Repo: "~/infra", Accounts: tt.accounts, When: listedAt}.Rows(120)) + "\n"
+			for _, want := range tt.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("accounts reads\n%s\nwant %q in it", got, want)
+				}
+			}
+			for _, not := range tt.unwanted {
+				if strings.Contains(got, not) {
+					t.Errorf("accounts reads\n%s\nwant no %q in it", got, not)
+				}
+			}
+			for _, one := range tt.once {
+				if n := strings.Count(got, one); n != 1 {
+					t.Errorf("accounts reads\n%s\nwant %q in it once, not %d times", got, one, n)
+				}
+			}
+		})
 	}
 }
 

@@ -544,6 +544,18 @@ func someAccounts() []lists.Account {
 	}
 }
 
+// unguardedAccounts are an estate's with no account guard, the
+// environment holding no credentials, so its own config chooses them: no
+// account terrace knows.
+func unguardedAccounts() []lists.Account {
+	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
+	return []lists.Account{{
+		Tiers: []config.TierName{"production"},
+		Profiles: []lists.Profile{{Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
+			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}},
+	}}
+}
+
 // outOfReach is a login, and a write-access check, the cloud out of reach
 // couldn't tell.
 var outOfReach = lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-staging: the cloud is out of reach"}
@@ -566,15 +578,11 @@ func TestAccountsGivesEachAccount(t *testing.T) {
 
 // 6.3.6, 3.4.35: with no account guard, the environment holding no
 // credentials is a login that couldn't be told, signed_in null with its
-// reason, and its line says the estate's config chooses its own.
+// reason; and decision 83: the list says terrace doesn't know the estate's
+// accounts, in place of a row for them.
 func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
-	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
 	w := newWorld(t)
-	w.lists.accounts = []lists.Account{{
-		Tiers: []config.TierName{"production"},
-		Profiles: []lists.Profile{{Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
-			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}},
-	}}
+	w.lists.accounts = unguardedAccounts()
 
 	code, stdout, stderr := w.terrace("accounts", "--json")
 
@@ -585,8 +593,8 @@ func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
 
 	code, stdout, _ = w.terrace("accounts")
 
-	if want := "the estate's config chooses its credentials"; code != 0 || !strings.Contains(stdout, want) {
-		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and %q", code, stdout, want)
+	if want := "terrace doesn't know this estate's accounts yet"; code != 0 || !strings.Contains(stdout, want) || strings.Contains(stdout, "the environment's credentials") {
+		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and %q, with no row for the environment's credentials", code, stdout, want)
 	}
 }
 

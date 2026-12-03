@@ -4,14 +4,16 @@ terrace is built for an AI agent to run your plans and applies, and for you to a
 
 ## Set up a repo
 
-Run this once, from your own terminal, in terrace's root: the folder holding `terrace.hcl`, or the top of the repo without one.
+To set terrace up for an estate from the start, ask your agent to run `terrace setup` and follow what it prints. [Setting up](setup.md) is the same guide. Its last step wires up Claude Code, which you can also do yourself.
+
+You or your agent run this once, in terrace's root: the folder holding `terrace.hcl`, or the top of the repo without one. If your agent runs it, it shows you what it wrote, for you to commit.
 
 ```bash
-terrace setup
+terrace claude
 ```
 
 ```console
-terrace setup wrote:
+terrace claude wrote:
 .claude/settings.json
   ask rule  Bash(terrace approve *)
   ask rule  Edit(/terrace.hcl)
@@ -31,7 +33,7 @@ The hook fails closed. Once the settings are committed, everyone who starts Clau
 - **The hook** reads each command line the agent runs through Bash or Monitor, before it runs. It blocks the command if the hook itself fails.
 - **The skill** is the guide the agent reads, so Claude Code reads it whenever it works on the estate.
 
-`setup` merges into an existing settings file: it adds what's missing and changes nothing else, but for adding `onFailure: "block"` to a terrace hook entry that lacks it. Run again, it changes nothing. In a terminal, it shows what it'll add and asks first.
+`terrace claude` merges into an existing settings file: it adds what's missing and changes nothing else, but for adding `onFailure: "block"` to a terrace hook entry that lacks it. Run again, it changes nothing. In a terminal, it shows what it'll add and asks first.
 
 ## How the agent runs a plan
 
@@ -106,7 +108,7 @@ These are what the gate stops by mistake, not by force. Imports, moves and remov
 
 ## When approve refuses
 
-With no terminal, `terrace approve` refuses in a repo that isn't set up, naming `terrace setup`. Without the ask rule and the hook, nothing would stop the agent approving.
+With no terminal, `terrace approve` refuses in a repo that isn't set up, naming `terrace claude`. Without the ask rule and the hook, nothing would stop the agent approving.
 
 It also refuses where a Claude Code settings file undoes the hook. For example, `disableAllHooks` set true, or a `timeout` on terrace's hook that lets a command run unchecked. The refusal names the file and the setting to remove.
 
@@ -115,10 +117,10 @@ It also refuses where a Claude Code settings file undoes the hook. For example, 
 The agent learns terrace from a short guide that ships inside the binary, so it always matches your version:
 
 ```bash
-terrace guide
+terrace agent
 ```
 
-`terrace setup` writes the same text as a skill. Read it in full in [the guide](guide.md): the steps of a run, approval, refusals, every exit status and every `--json` field.
+`terrace claude` writes the same text as a skill. Read it in full in [the guide](guide.md): the steps of a run, approval, refusals, every exit status and every `--json` field.
 
 Any agent can read the guide and run terrace. The ask rule and the hook are Claude Code's, though, so another agent gets neither: nothing refuses its raw applies, and only its credentials limit it.
 
@@ -131,6 +133,7 @@ Any agent can read the guide and run terrace. The ask rule and the hook are Clau
 ## Related
 
 - [The guide](guide.md): the text the agent reads.
+- [Setting up](setup.md): the guide an agent follows to set terrace up.
 - [Credentials](credentials.md): the delete sign-in.
 - [Known limits](known-limits.md): what terrace doesn't protect against.
 - [terrace.hcl](config.md): the tiers that decide what needs you.

@@ -21,14 +21,14 @@ import (
 	"github.com/leeovery/terrace/internal/repo"
 )
 
-// The files setup writes, as paths from the repo's root.
+// The files terrace claude writes, as paths from the repo's root.
 const (
 	SettingsFile = ".claude/settings.json"
 	SkillFile    = ".claude/skills/terrace/SKILL.md"
 )
 
 // LocalSettingsFile is Claude Code's settings for the person alone, which
-// setup doesn't write, but which may undo what it does (5.4.5).
+// terrace claude doesn't write, but which may undo what it does (5.4.5).
 const LocalSettingsFile = ".claude/settings.local.json"
 
 // HookMatcher is the tools the hook is matched on: Claude Code's shell,
@@ -168,10 +168,10 @@ func (e *ShapeError) Error() string {
 
 // Check is nil where the repo's settings, w.Root's, hold every item the
 // gate needs and no settings Claude Code reads there undo the hook: an
-// *UndoneError where any does, as setup would leave them; a
+// *UndoneError where any does, as terrace claude would leave them; a
 // *NotSetUpError where the repo's lack an item, the file missing included,
-// so a setting setup's merge resolves, as a timeout on a hook that doesn't
-// block, reads as one setup adds; and a *SettingsError where any can't be
+// so a setting terrace claude's merge resolves, as a timeout on a hook that doesn't
+// block, reads as one terrace claude adds; and a *SettingsError where any can't be
 // read.
 func Check(w Where) error {
 	files, unread, err := readAllSettings(w)

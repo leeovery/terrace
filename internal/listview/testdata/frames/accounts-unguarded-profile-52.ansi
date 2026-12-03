@@ -1,0 +1,9 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m             [0;2m~/infra · 1 account
+
+[0m [0;32m✓[0m [0;1macme-prod[0m                           [0;2m111122223333
+[0m   signed in · 6h 49m left[0;2m · [0mproduction[0;2m · 63 units
+
+[0m   [0;2mname the estate's accounts with an account_guard
+[0m   [0;2mblock in terrace.hcl
+[0m   [0;2msee docs/config.md at
+[0m   [0;2mgithub.com/leeovery/terrace[0m

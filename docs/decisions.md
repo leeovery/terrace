@@ -1815,3 +1815,40 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 **Why.** One release tool for every project, configured in the repo, with press's own guide as the one place its commands are explained.
 
 **Considered.** Keeping the old verbs: they belonged to the Python press, which is gone.
+
+## 83. With no account guard, `accounts` says it doesn't know the accounts
+
+**Date:** 2026-12-03 · **Status:** Claude's call (decision 71).
+
+**Source.** Lee ran `terrace accounts` in a real estate with no `terrace.hcl`, whose own config picks each account's profile, from a shell that names no AWS credentials. terrace showed one made-up account, "the environment's credentials", counted it as "1 account", and said twice what it couldn't check. Lee: "Looks terrible. Don't even know what it's asking."
+
+**Decision.**
+1. **With no guard and nothing in the environment,** `accounts` shows no rows. It reads `· terrace doesn't know this estate's accounts yet`, then, faint, that an `account_guard` block in `terrace.hcl` names them, and `see docs/config.md at github.com/leeovery/terrace`. The header gives no count.
+2. **With no guard but credentials in the environment,** the one row stays, named by its profile, since its login can be checked, and the same pointer goes under it.
+3. **A delete sign-in terrace knows still shows,** though the account it belongs to can't be named: a tier's `delete_signin` without `{account}` is read from the AWS config either way. Its rows follow the message, or the rows, as they would under an account.
+4. **Home's logins line** leaves out what it can't name, and reads `· accounts unknown: add an account_guard to terrace.hcl`, faint, where that's every login.
+5. **`--json` is unchanged.**
+
+**Why.** A screen that can't answer its question says so, and says what would let it, instead of drawing a stand-in that reads as an account. The guard is what tells terrace an estate's accounts, so it's what the screen points at.
+
+**Considered.**
+- Reading the accounts from the estate's own Terragrunt config: terrace would be re-deriving what Terragrunt evaluates, which CLAUDE.md rules out.
+- Printing the bare docs link: at 52 columns it breaks mid-word, and a broken link doesn't copy.
+
+## 84. `terrace setup` prints the setup guide; `terrace agent` the use guide; `terrace claude` wires Claude Code
+
+**Date:** 2026-12-03 · **Status:** Claude's call (decision 71); Lee: "agree".
+
+**Source.** Lee asked whether terrace has a guide any Claude session can run to learn terrace, as mint and Stitch do: "Stitch setup bundles and declares the instructions for setting up, and then agent bundles the instructions for use." terrace had the use half as `terrace guide`, and `terrace setup` was taken by the command that writes Claude Code's settings. Drafting a real estate's `terrace.hcl` showed the gap: an agent outside this repo had nothing to read on writing one.
+
+**Decision.**
+1. **`terrace setup`** prints the guide an agent follows to set terrace up for an estate: what terrace needs, how to work out the policy with the person, `terrace.hcl` in full, the credentials and the delete sign-in, how to check it with `terrace ls` and `terrace accounts`, and the Claude Code wiring. It runs anywhere and reads nothing.
+2. **`terrace agent`** prints the guide for using terrace, as `terrace guide` did; `guide` is removed.
+3. **`terrace claude`** is the old `terrace setup`: it writes the ask rules, the hook and the skill into the repo's Claude Code settings. It stays a command, because the hook fails closed and the merge into the settings has to be exact.
+4. **One text each.** `terrace.hcl`'s reference lives in `internal/guide/config.md`, embedded, and `docs/config.md` is written from it and held to it by a test, as the agent's guide is held to `docs/guide.md`. The setup guide splices the reference in where it links to it.
+
+**Why.** The same two commands, with the same meanings, across Lee's tools, so any agent knows what to run. Configuration belongs with setting terrace up, not with using it.
+
+**Considered.**
+- Keeping `terrace guide` and adding a `config` topic to it: it mixes setting up with using, and names the command unlike Lee's other tools.
+- Keeping `guide` as an alias: 0.1.0 was three days old, with one user.

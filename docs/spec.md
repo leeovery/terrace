@@ -316,7 +316,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 3.1 Commands
 
-3.1.1 The commands are `terrace` (home), `plan`, `apply`, `destroy`, `output`, `watch`, `wait`, `show`, `runs`, `note`, `approve`, `cancel`, `accounts` and `ls`, the fourteen of the design, and `setup`, `hook` and `guide` for the agent's side (3.1.18 to 3.1.20): seventeen in all. [decision 19; docs/design.md §4.7; decision 21 for `setup`; `hook`, `guide` and the name `setup` are Claude's proposal]
+3.1.1 The commands are `terrace` (home), `plan`, `apply`, `destroy`, `output`, `watch`, `wait`, `show`, `runs`, `note`, `approve`, `cancel`, `accounts` and `ls`, the fourteen of the design, and `claude`, `hook`, `agent` and `setup` for the agent's side (3.1.18 to 3.1.20, 3.1.23): eighteen in all. [decision 19; docs/design.md §4.7; decision 21 for `claude`; `hook` is Claude's proposal; decision 84]
 
 3.1.2 Every command works from flags alone, with no prompts, so the agent runs the same CLI the person does. [decision 17]
 
@@ -350,15 +350,17 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.1.17 `terrace ls [path]` lists the units under the path with their tiers, last applies, drift and the runs that hold them. With no path, it lists the current directory. [decision 19; design/terminal-ui.md, "Per command"; the default path is Claude's proposal]
 
-3.1.18 `terrace setup` writes terrace's ask rules and hook into the repo's `.claude/settings.json` (§9.4). [decision 21; the name is Claude's proposal]
+3.1.18 `terrace claude` writes terrace's ask rules and hook into the repo's `.claude/settings.json` (§9.4). [decision 21; decision 84]
 
 3.1.19 `terrace hook` is the PreToolUse hook's entry point. Claude Code runs it; people don't. [Claude's proposal]
 
-3.1.20 `terrace guide` prints the agent's guide (§9.1). [Claude's proposal]
+3.1.20 `terrace agent` prints the agent's guide (§9.1). [Claude's proposal; decision 84]
 
 3.1.21 `terrace --version` prints terrace's version, and `--help` on any command prints its usage. [Claude's proposal]
 
 3.1.22 `plan`, `apply`, `destroy` and `output` need a target; `.` names the current directory. [Claude's proposal]
+
+3.1.23 `terrace setup` prints the setup guide (9.1.11). It runs anywhere, reads nothing, and takes no flag but `--help`, whose text says to hand it to the agent. [decision 84]
 
 ### 3.2 Flags
 
@@ -788,7 +790,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.4.4 terrace knows no names: what it tells the agent calls the person "the user", the agent's own word for them. [decision 39]
 
-5.4.5 With no terminal, `approve` refuses in a repo whose `.claude/settings.json` lacks terrace's ask rules and hook, naming `terrace setup`, since without them nothing stops the agent approving. It refuses too where a settings file Claude Code reads there undoes the hook: `disableAllHooks` set true, as their precedence settles it (the managed settings over the project's local ones, over its shared ones, over the person's own), in that file, any `.claude/settings.local.json` of the repo's root, its git work tree's top or main checkout, the person's own settings (`$CLAUDE_CONFIG_DIR` or `~/.claude`) or the machine's managed settings, `managed-settings.json` and each drop-in of `managed-settings.d` beside it, in order; the managed settings' `allowManagedHooksOnly`; or, on terrace's hook entry, an `if`, `async`, `asyncRewake`, `args`, a shell other than bash, or a `timeout` without `onFailure: "block"`, but on the repo's own entry, where `terrace setup` sets `onFailure` and approve names it. A file among them it can't read refuses too. Managed settings delivered by a configuration profile, or by Claude's servers, are beyond what it reads: a known limit. The hook entry it takes is matched on `Bash|Monitor`, with `onFailure: "block"`. [decision 62; Claude's call]
+5.4.5 With no terminal, `approve` refuses in a repo whose `.claude/settings.json` lacks terrace's ask rules and hook, naming `terrace claude`, since without them nothing stops the agent approving. It refuses too where a settings file Claude Code reads there undoes the hook: `disableAllHooks` set true, as their precedence settles it (the managed settings over the project's local ones, over its shared ones, over the person's own), in that file, any `.claude/settings.local.json` of the repo's root, its git work tree's top or main checkout, the person's own settings (`$CLAUDE_CONFIG_DIR` or `~/.claude`) or the machine's managed settings, `managed-settings.json` and each drop-in of `managed-settings.d` beside it, in order; the managed settings' `allowManagedHooksOnly`; or, on terrace's hook entry, an `if`, `async`, `asyncRewake`, `args`, a shell other than bash, or a `timeout` without `onFailure: "block"`, but on the repo's own entry, where `terrace claude` sets `onFailure` and approve names it. A file among them it can't read refuses too. Managed settings delivered by a configuration profile, or by Claude's servers, are beyond what it reads: a known limit. The hook entry it takes is matched on `Bash|Monitor`, with `onFailure: "block"`. [decision 62; Claude's call; decision 84]
 
 5.4.6 `approve` on a run that's neither waiting for the click nor holding a plan's offer approves nothing. On an expired run it starts a new run that plans and asks again (4.4.6). On any other run it starts nothing, and says what the run is doing, or how and when it ended. [decision 20; Claude's proposal]
 
@@ -906,7 +908,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.S18 Given a destroy in a tier that names no delete sign-in, when it plans, then its question says the sign-in isn't set up and how to set it up, offers no approve key, and the run waits until it's rejected, cancelled or expired. (5.1.6)
 
-5.S19 Given the agent's `terrace approve k7f2` with no `.claude/settings.json` rules in the repo, then terrace refuses it and names `terrace setup`. (5.4.5)
+5.S19 Given the agent's `terrace approve k7f2` with no `.claude/settings.json` rules in the repo, then terrace refuses it and names `terrace claude`. (5.4.5) [decision 84]
 
 5.S20 Given h3w8 has expired, when the agent runs `terrace approve h3w8`, then the hook refuses it before any prompt, saying h3w8 expired at 12:21, and nothing starts. (4.4.6, 5.6.7)
 
@@ -1200,7 +1202,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 9.1.1 An agent learns the CLI from a short guide: a skill, or a page any agent reads. [decision 17]
 
-9.1.2 The guide ships inside the binary, so it always matches the version. `terrace guide` prints it, and `terrace setup` writes it into the repo as a Claude Code skill, `.claude/skills/terrace/SKILL.md`. [Claude's proposal]
+9.1.2 The guide ships inside the binary, so it always matches the version. `terrace agent` prints it, and `terrace claude` writes it into the repo as a Claude Code skill, `.claude/skills/terrace/SKILL.md`. [Claude's proposal; decision 84]
 
 9.1.3 The guide says to start every run with `--json`, hand the person `terrace watch <code>`, and follow the run with `terrace wait <code> --json` in the background. [decisions 17, 19]
 
@@ -1217,6 +1219,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 9.1.9 It says that housekeeping (init, format, caches) goes to Terragrunt directly, that imports, moves and removals go through OpenTofu's blocks, and that raw applies, destroys and the state commands that write are refused, while `state list`, `state show` and `state pull` stay allowed (5.6.3). [decisions 19, 20; the reads allowed are Claude's proposal, as 5.6.3 is]
 
 9.1.10 It documents every `--json` shape and exit status (§3.4, §3.5). [Claude's proposal]
+
+9.1.11 A second guide, the setup guide, is what an agent follows to set terrace up for an estate with the person. It ships inside the binary too, and `terrace setup` prints it. In order, it covers what terrace is and needs; how to work out the estate's policy with the person, reading the estate before asking only what its files can't say; `terrace.hcl` in full, as `docs/config.md` gives it; the everyday profiles and the delete sign-in; checking the config with `terrace ls` and `terrace accounts`, applying nothing; `terrace claude`, its files committed, and the hook that then needs terrace wherever Claude Code starts there; and reading `terrace agent` before running anything. [decision 84]
 
 ### 9.2 wait
 
@@ -1248,7 +1252,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 9.4 Setting up a repo
 
-9.4.1 A setup command writes into the repo's `.claude/settings.json` the ask rule on `terrace approve`, the PreToolUse hook, matched on `Bash|Monitor` since Claude Code's Monitor runs shell commands too, with `onFailure: "block"`, so it blocks where it fails or times out, and an ask rule on edits to `terrace.hcl`, so the agent can't loosen a tier without the person's click. [decision 21; decision 62; Claude's call]
+9.4.1 `terrace claude` writes into the repo's `.claude/settings.json` the ask rule on `terrace approve`, the PreToolUse hook, matched on `Bash|Monitor` since Claude Code's Monitor runs shell commands too, with `onFailure: "block"`, so it blocks where it fails or times out, and an ask rule on edits to `terrace.hcl`, so the agent can't loosen a tier without the person's click. [decision 21; decision 62; Claude's call; decision 84]
 
 9.4.2 It also writes ask rules on edits to `.claude/settings.json` itself and to `.claude/settings.local.json`, so the agent can't remove the others, or undo the hook, without the click. [decision 62; Claude's call]
 
@@ -1268,7 +1272,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 9.S4 Given the agent runs `terrace note k7f2 "The upgrade is why this replaces the database."`, then `watch` and `show` print it under `the agent's note` with its time. (9.3.1, 9.3.2) [decision 72]
 
-9.S5 Given a repo whose `.claude/settings.json` already has other rules, when the person runs `terrace setup` twice, then the first run adds terrace's rules and hook and keeps the rest, and the second changes nothing. (9.4.1, 9.4.3)
+9.S5 Given a repo whose `.claude/settings.json` already has other rules, when the person runs `terrace claude` twice, then the first run adds terrace's rules and hook and keeps the rest, and the second changes nothing. (9.4.1, 9.4.3) [decision 84]
 
 9.S6 Given a set-up repo, when the agent edits `terrace.hcl` with its Edit tool, then Claude Code asks the person first. (9.4.1)
 
@@ -1378,13 +1382,15 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 12.1.10 The release runs through `mint`'s own hooks. `pre_tag` builds, signs and notarises before the tag, so a failed build stops the release; `post_release` attaches the binaries to the GitHub release and moves the Homebrew formula. The details settle at the release milestone. It amends 12.1.2 and 12.1.4. [decision 48]
 
-12.1.11 The guide's text is `docs/guide.md`, a page of its own that `docs/agents.md` links to, held by a test byte for byte the same as the text `terrace guide` prints. It amends 12.1.8. [decision 77; Claude's call]
+12.1.11 The guide's text is `docs/guide.md`, a page of its own that `docs/agents.md` links to, held by a test byte for byte the same as the text `terrace agent` prints. It amends 12.1.8. [decision 77; Claude's call; decision 84]
 
 12.1.12 `press` settles 12.1.10's details. `press prepare`, which `mint`'s `pre_tag` runs after `scripts/gated`, builds, signs and notarises; `press upload`, which `post_release` runs, attaches the binaries and moves the formula, as `.mint.toml` and `.press.toml` say. It amends 12.1.2, 12.1.4 and 12.S1, which name `scripts/release-build` and `scripts/release-upload`. [decision 78]
 
 12.1.13 A `go install` prints the module's version without its `v`, and a build with no version stamped prints `devel`. It amends 12.1.7. [decision 78]
 
 12.1.14 press 0.1.0 replaces `press prepare` and `press upload` with the steps its config names: `.press.toml` picks the process that builds, signs, notarises and publishes, and fills the formula from `packaging/homebrew/terrace.rb`, which press pushes to the tap itself. `.mint.toml`'s hooks run press's check, then its prepare after `scripts/gated`, then its publish, each given the version. It amends 12.1.12. [decision 82]
+
+12.1.15 The setup guide's text is `docs/setup.md`, which the README's "Where next" links to, held by a test byte for byte the same as the setup guide the binary embeds. That guide links to `docs/config.md`, where `terrace setup` prints the reference in full, and `docs/config.md` is held byte for byte to the reference the binary embeds, so the reference is written once. It amends 12.1.8. [decision 84]
 
 ## 12-S. Scenarios for §12
 
@@ -1422,7 +1428,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 ### 13.4 M3: the agent's side
 
-13.4.1 Delivers: `terrace hook`, `terrace setup`, the guide (`terrace guide` and the skill), and `approve` run by the agent with no terminal, with its check of the repo's settings. [Claude's proposal]
+13.4.1 Delivers: `terrace hook`, `terrace claude`, the guide (`terrace agent` and the skill), and `approve` run by the agent with no terminal, with its check of the repo's settings. [Claude's proposal; decision 84]
 
 13.4.2 Done when: the hook's table tests and the scenarios M1 left for the agent's `approve` pass, and in a Claude Code session on the demo world the agent plans and applies in an allow tier; applies in a human tier with Lee's Yes on a prompt that shows terrace's one-line summary; has a raw `tofu apply` and a disguised approve refused; and leaves a replacement waiting for the sign-in in Lee's terminal. [Claude's proposal]
 

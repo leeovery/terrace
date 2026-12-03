@@ -113,7 +113,8 @@ func TestWhileFindingTheSpinnerTurns(t *testing.T) {
 }
 
 // Decision 85: until the logins first answer, their row reads that they're
-// being checked, its spinner turning; once they have, it holds them. Home
+// being checked, its spinner turning; once they have, it holds them, and
+// where terrace knows none of their accounts, says so (decision 83). Home
 // is busy, drawn at every spinner frame, while it's finding units or
 // checking logins, and not otherwise.
 func TestUntilTheyAnswerTheLoginsAreBeingChecked(t *testing.T) {
@@ -124,6 +125,11 @@ func TestUntilTheyAnswerTheLoginsAreBeingChecked(t *testing.T) {
 	rows := h.Draw(screen.Size{Cols: 108, Rows: 30}, at1410.Add(flow.SpinnerFrame))
 	if !hasLine(rows, " ⠙ checking logins") || !h.Busy() {
 		t.Errorf("checking the logins, home draws\n%s\nbusy %t; want a row reading \" ⠙ checking logins\", busy", texts(rows), h.Busy())
+	}
+	w.Logins, w.CheckingLogins = []home.Login{{Unknown: true}}, false
+	rows = home.New(nil, w).Draw(screen.Size{Cols: 108, Rows: 30}, at1410)
+	if !hasLine(rows, " · accounts unknown: add an account_guard to terrace.hcl") || hasLine(rows, " ⠋ checking logins") {
+		t.Errorf("answered with no account terrace knows, home draws\n%s\nwant the logins' row saying the accounts are unknown", texts(rows))
 	}
 	if h := home.New(nil, homeWorld()); h.Busy() {
 		t.Errorf("with every unit found and the logins answered, home is busy")

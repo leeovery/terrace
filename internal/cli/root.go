@@ -162,7 +162,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		c.outputCommand(),
 		c.watchCommand(), c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
 		c.accountsCommand(), c.lsCommand(),
-		c.setupCommand(), c.hookCommand(), c.guideCommand(),
+		c.setupCommand(), c.agentCommand(), c.claudeCommand(), c.hookCommand(),
 		c.processCommand(),
 	)
 	return root

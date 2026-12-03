@@ -1,0 +1,6 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m                                              [0;2m~/infra
+
+[0m [0;36m·[0m terrace doesn't know this estate's accounts yet
+   [0;2mname them with an account_guard block in terrace.hcl, and this lists
+[0m   [0;2meach account, its login and its delete sign-in:
+[0m   [0;2msee docs/config.md at github.com/leeovery/terrace[0m
