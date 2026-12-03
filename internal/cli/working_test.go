@@ -1,0 +1,508 @@
+package cli_test
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/leeovery/terrace/internal/cli"
+	"github.com/leeovery/terrace/internal/frametest"
+	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/progress"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/start"
+	"github.com/leeovery/terrace/internal/terminal"
+)
+
+// workingFrames holds the working lines' golden frames: `go test
+// ./internal/cli -run WorkingFrames -update` writes them again from what
+// the commands draw.
+const workingFrames = "testdata/frames"
+
+// watchedOn has w's commands draw on a terminal width columns wide, 40
+// tall, in colour, keys read from it, its clock the bubble's; and is the
+// terminal and its screen.
+func watchedOn(w *world, width int) (*frametest.Terminal, *screen) {
+	scr := &screen{cols: width, rows: 40}
+	w.screen, w.terminals = scr, cli.Terminals{Stdin: true, Stdout: true}
+	w.env = map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}
+	w.now = time.Now
+	return frametest.NewTerminal(width, 40), scr
+}
+
+// running runs args in w in the background, writing to out, until ctx
+// ends; done waits for it, and is its exit status and stderr.
+func running(ctx context.Context, w *world, out io.Writer, args ...string) (done func() (int, string)) {
+	root := cli.NewRootCommand(w.deps()) //nolint:contextcheck // each command's context is cmd.Context(), which Execute sets from ctx
+	var errOut bytes.Buffer
+	root.SetIn(strings.NewReader(""))
+	root.SetOut(out)
+	root.SetErr(&errOut)
+	finished := make(chan int, 1)
+	go func() {
+		finished <- cli.Execute(ctx, root, args, cli.Shower{Stderr: &errOut, Zone: zone, Profiles: w.cloud})
+	}()
+	return func() (int, string) {
+		code := <-finished
+		return code, errOut.String()
+	}
+}
+
+// part tells p started, with count, takes d or until ctx ends, then tells
+// it landed.
+func part(ctx context.Context, tell progress.Tell, p progress.Part, count int, d time.Duration) error {
+	defer tell.Start(p, count)()
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// parts tells each of steps in turn, as part does, until one fails.
+func parts(ctx context.Context, tell progress.Tell, steps ...step) error {
+	for _, s := range steps {
+		if err := part(ctx, tell, s.part, s.count, s.took); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// step is a part of a command's work, the count it tells and the time it
+// takes.
+type step struct {
+	part  progress.Part
+	count int
+	took  time.Duration
+}
+
+// checkingAccounts is accounts' work as the tests have it: Terragrunt's
+// version at once, its units in a second, seven accounts' logins in two,
+// then their write access in two.
+func checkingAccounts(ctx context.Context, tell progress.Tell) error {
+	return parts(ctx, tell, step{start.PartTerragrunt, 0, 0}, step{start.PartUnits, 0, time.Second},
+		step{start.PartLogins, 7, 2 * time.Second}, step{lists.PartWriteAccess, 7, 2 * time.Second})
+}
+
+// checkingStart is a start's checks as the tests have them: Terragrunt's
+// version in half a second, the units in a second, the logins in two, the
+// config in two.
+func checkingStart(ctx context.Context, tell progress.Tell) error {
+	return parts(ctx, tell, step{start.PartTerragrunt, 0, 500 * time.Millisecond}, step{start.PartUnits, 0, time.Second},
+		step{start.PartLogins, 0, 2 * time.Second}, step{start.PartConfig, 0, 2 * time.Second})
+}
+
+// readingOutputs is output's work as the tests have it: a start's checks
+// in three seconds, then twelve units' outputs read in three.
+func readingOutputs(ctx context.Context, tell progress.Tell) error {
+	return parts(ctx, tell, step{start.PartTerragrunt, 0, 0}, step{start.PartUnits, 0, time.Second},
+		step{start.PartLogins, 0, time.Second}, step{start.PartConfig, 0, time.Second}, step{lists.PartOutputs, 12, 3 * time.Second})
+}
+
+// spinners are the spinner's frames, each read as the first by shown.
+const spinners = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+// shown is every row term shows, scrollback first, each spinner read as
+// its first frame.
+func shown(t *testing.T, term *frametest.Terminal) []string {
+	t.Helper()
+	if err := term.Err(); err != nil {
+		t.Fatalf("the terminal was written what it can't apply: %v", err)
+	}
+	rows := term.Grid().Text()
+	for i, r := range rows {
+		rows[i] = strings.Map(func(c rune) rune {
+			if strings.ContainsRune(spinners, c) {
+				return '⠋'
+			}
+			return c
+		}, r)
+	}
+	return rows
+}
+
+// spaced is left, then right ending at a terminal width columns wide's
+// last column but one, as a line's right side is.
+func spaced(left, right string, width int) string {
+	return left + strings.Repeat(" ", width-1-len([]rune(left))-len([]rune(right))) + right
+}
+
+// sleepTo sleeps until d after since.
+func sleepTo(since time.Time, d time.Duration) {
+	time.Sleep(time.Until(since.Add(d)))
+	synctest.Wait()
+}
+
+// Decision 85: accounts draws nothing within the spinner's first frame;
+// from it, its header, the repo on its right, and under it what it's
+// checking, each part dropping out as it lands, the logins counting the
+// accounts once they're known, and the time from a second on. The page
+// then settles in the block's place: the header once, with its count, and
+// nothing of the working line left, the cursor shown.
+func TestAccountsShowsItsHeaderThenWhatItsChecking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.lists.accounts, w.lists.working = someAccounts(), checkingAccounts
+		term, _ := watchedOn(w, 73)
+		since := time.Now()
+		done := running(t.Context(), w, term, "accounts")
+		header := spaced(" terrace ─ accounts", "/srv/infra", 73)
+
+		sleepTo(since, flow80-time.Millisecond)
+		if got := shown(t, term); len(got) != 0 {
+			t.Fatalf("before the first frame the terminal shows %q, want nothing", got)
+		}
+		for _, at := range []struct {
+			at   time.Duration
+			line string
+		}{
+			{flow80, " ⠋ checking · units · logins · write access"},
+			{1500 * time.Millisecond, spaced(" ⠋ checking · logins for 7 accounts · write access", "1s", 73)},
+			{3500 * time.Millisecond, spaced(" ⠋ checking · write access", "3s", 73)},
+		} {
+			sleepTo(since, at.at)
+			if got, want := shown(t, term), []string{header, "", at.line}; !slices.Equal(got, want) || !term.CursorHidden() {
+				t.Errorf("%v on the terminal shows\n%q, the cursor hidden %t; want\n%q, hidden", at.at, got, term.CursorHidden(), want)
+			}
+		}
+
+		code, stderr := done()
+		got := shown(t, term)
+		if code != 0 || stderr != "" || len(got) < 3 || term.CursorHidden() {
+			t.Fatalf("terrace accounts = %d, %q, the terminal showing\n%s\nthe cursor hidden %t; want 0, the page, the cursor shown",
+				code, stderr, strings.Join(got, "\n"), term.CursorHidden())
+		}
+		page := strings.Join(got, "\n")
+		if !strings.HasPrefix(got[0], " terrace ─ accounts") || !strings.HasSuffix(got[0], "accounts") ||
+			strings.Count(page, "terrace ─ accounts") != 1 || strings.Contains(page, "checking") || strings.ContainsAny(page, spinners) {
+			t.Errorf("once settled the terminal shows\n%s\nwant the page alone, its header once and counted", page)
+		}
+	})
+}
+
+// flow80 is the spinner's first frame.
+const flow80 = 80 * time.Millisecond
+
+// Decision 85: nothing of a working line is drawn where no person watches
+// it: under --json, to no terminal, or to a dumb one. A command that takes
+// its time prints what one that doesn't would.
+func TestNoWorkingLineWhereNoOneWatches(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		arrange func(w *world)
+	}{
+		{"--json", []string{"accounts", "--json"}, func(w *world) { watchedOn(w, 73) }},
+		{"no terminal", []string{"accounts"}, func(*world) {}},
+		{"a dumb terminal", []string{"accounts"}, func(w *world) {
+			watchedOn(w, 73)
+			w.env["TERM"] = "dumb"
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				tt.arrange(w)
+				w.now = nil
+				w.lists.accounts = someAccounts()
+				_, quick, _ := w.terrace(tt.args...)
+
+				w.lists.working = checkingAccounts
+				code, slow, _ := w.terrace(tt.args...)
+
+				if code != 0 || slow != quick || strings.Contains(slow, hideCursor) {
+					t.Errorf("terrace %s, taking its time, = %d,\n%q\nwant 0 and what it prints at once:\n%q", strings.Join(tt.args, " "), code, slow, quick)
+				}
+			})
+		})
+	}
+}
+
+// Decision 85: an interrupt as a list gathers erases its block and shows
+// the cursor, and the list exits as interrupted.
+func TestAnInterruptPutsTheTerminalBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.lists.accounts, w.lists.working = someAccounts(), checkingAccounts
+		term, scr := watchedOn(w, 73)
+		ctx, interrupt := context.WithCancel(t.Context())
+		done := running(ctx, w, term, "accounts")
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+
+		interrupt()
+		code, _ := done()
+
+		if got := shown(t, term); code != 130 || len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() {
+			t.Errorf("interrupted, terrace accounts = %d, the terminal showing %q, the cursor hidden %t, Ctrl-Z handed back %t; want 130, nothing, shown, handed back",
+				code, got, term.CursorHidden(), scr.stops.released.Load())
+		}
+	})
+}
+
+// Decision 85: Ctrl-Z as a list gathers erases its block and shows the
+// cursor before the process stops; once it's continued, the block is drawn
+// again, and the page settles over it.
+func TestCtrlZPutsTheTerminalBackAsAListGathers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.lists.accounts, w.lists.working = someAccounts(), checkingAccounts
+		term, scr := watchedOn(w, 73)
+		var (
+			stoppedOn []string
+			hidden    bool
+		)
+		scr.ctrlZ = make(chan os.Signal, 1)
+		scr.suspended = func() { stoppedOn, hidden = shown(t, term), term.CursorHidden() }
+		done := running(t.Context(), w, term, "accounts")
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+
+		scr.ctrlZ <- syscall.SIGTSTP
+		synctest.Wait()
+		if len(stoppedOn) != 0 || hidden {
+			t.Errorf("as the process stopped the terminal showed %q, the cursor hidden %t; want nothing, shown", stoppedOn, hidden)
+		}
+		time.Sleep(flow80)
+		synctest.Wait()
+		if got := shown(t, term); len(got) != 3 || !term.CursorHidden() {
+			t.Errorf("continued, the terminal shows %q, want the block again", got)
+		}
+
+		if code, _ := done(); code != 0 || strings.Contains(strings.Join(shown(t, term), "\n"), "checking") || term.CursorHidden() {
+			t.Errorf("terrace accounts = %d, the terminal showing %q; want 0 and the page alone, the cursor shown", code, shown(t, term))
+		}
+	})
+}
+
+// Decision 85: a panic as a list gathers erases its block and shows the
+// cursor before it goes on, Ctrl-Z handed back.
+func TestAPanicAsAListGathersPutsTheTerminalBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.lists.working = func(ctx context.Context, tell progress.Tell) error {
+			_ = part(ctx, tell, start.PartUnits, 0, time.Second)
+			panic("a list that can't be gathered")
+		}
+		term, scr := watchedOn(w, 73)
+		root := cli.NewRootCommand(w.deps())
+		root.SetOut(term)
+		root.SetErr(io.Discard)
+		defer func() {
+			p := recover()
+			if s, ok := p.(string); !ok || s != "a list that can't be gathered" {
+				t.Errorf("terrace accounts panicked with %v, want the list's panic", p)
+			}
+			if got := shown(t, term); len(got) != 0 || term.CursorHidden() || !scr.stops.released.Load() {
+				t.Errorf("after the panic the terminal shows %q, the cursor hidden %t, Ctrl-Z handed back %t; want nothing, shown, handed back",
+					got, term.CursorHidden(), scr.stops.released.Load())
+			}
+		}()
+
+		cli.Execute(t.Context(), root, []string{"accounts"}, cli.Shower{Stderr: io.Discard, Zone: zone})
+	})
+}
+
+// Decision 85: plan shows its run's title as its start checks, with no
+// code, which the run has once it's made, and under it what the checks
+// are doing; then the run's view takes the block over, its code in its
+// title, and nothing of the checks is left.
+func TestPlanShowsItsTitleThenItsChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.launcher.checks, w.launcher.then = checkingStart, planned(seam.RunFinished{})[:4]
+		term, _ := watchedOn(w, 73)
+		since := time.Now()
+		done := running(t.Context(), w, term, "plan", "acme-prod/production")
+
+		sleepTo(since, 2500*time.Millisecond)
+		want := []string{" terrace  plan acme-prod/production", "", spaced(" ⠋ checking · logins · the config", "2s", 73)}
+		if got := shown(t, term); !slices.Equal(got, want) {
+			t.Errorf("as its start checks, plan shows\n%q\nwant\n%q", got, want)
+		}
+
+		sleepTo(since, 6*time.Second)
+		run, err := w.store.Run("k7f2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.append(run, seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 9 * time.Second})
+		code, stderr := done()
+		page := strings.Join(shown(t, term), "\n")
+		if code != 0 || !strings.Contains(page, "k7f2") || strings.Contains(page, "checking") || term.CursorHidden() {
+			t.Errorf("terrace plan = %d, %q, the terminal showing\n%s\nwant 0, the run's view, its code in its title, nothing of the checks, the cursor shown",
+				code, stderr, page)
+		}
+	})
+}
+
+// Decision 85: where keys are read, Ctrl-C as a start checks stops it: the
+// block erased, the cursor shown, the keys put back, and plan exits as
+// interrupted, with no run made.
+func TestCtrlCStopsAStartAsItChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.launcher.checks = checkingStart
+		term, scr := watchedOn(w, 73)
+		done := running(t.Context(), w, term, "plan", "acme-prod/production")
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+
+		scr.keys.c <- terminal.Key{Kind: terminal.KeyCtrlC}
+		code, _ := done()
+
+		if got := shown(t, term); code != 130 || len(got) != 0 || term.CursorHidden() || !scr.keys.closed.Load() {
+			t.Errorf("Ctrl-C, terrace plan = %d, the terminal showing %q, the cursor hidden %t, the keys put back %t; want 130, nothing, shown, put back",
+				code, got, term.CursorHidden(), scr.keys.closed.Load())
+		}
+		if _, err := w.store.Run("k7f2"); err == nil {
+			t.Error("a start stopped as it checked made its run")
+		}
+	})
+}
+
+// applyingTwo is an apply in w with two of its units running.
+func applyingTwo(t *testing.T, w *world) {
+	t.Helper()
+	run := w.waiting(seam.NeedClick)
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+		t.Fatal(err)
+	}
+	w.append(run, seam.ApplyStarted{Round: 1}, seam.Progress{Phase: seam.PhaseApply, Round: 1, Total: 2, Running: 2})
+}
+
+// Decision 85: cancel shows its header at once, the run's code and what it
+// is, then that it waits while the run's units finish, counting them down;
+// then the close settles in the block's place.
+func TestCancelShowsItsHeaderAsItWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		applyingTwo(t, w)
+		term, _ := watchedOn(w, 73)
+		since := time.Now()
+		done := running(t.Context(), w, term, "cancel", "k7f2")
+		header := spaced(" terrace ─ cancel k7f2", "apply acme-prod/production", 73)
+
+		sleepTo(since, 1500*time.Millisecond)
+		if got, want := shown(t, term), []string{header, "", spaced(" ⠋ waiting while 2 units finish", "1s", 73)}; !slices.Equal(got, want) {
+			t.Errorf("as it waits cancel shows\n%q\nwant\n%q", got, want)
+		}
+		run, err := w.store.Run("k7f2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.append(run, seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 1, Total: 2, Running: 1})
+		sleepTo(since, 2500*time.Millisecond)
+		if got, want := shown(t, term), []string{header, "", spaced(" ⠋ waiting while 1 unit finishes", "2s", 73)}; !slices.Equal(got, want) {
+			t.Errorf("with a unit left cancel shows\n%q\nwant\n%q", got, want)
+		}
+
+		w.append(run, seam.RoundFinished{Round: 1}, seam.RunFinished{End: seam.StateCancelled, Round: 1, Rounds: 1})
+		code, stderr := done()
+		page := strings.Join(shown(t, term), "\n")
+		if code != 0 || strings.Count(page, "cancel k7f2") != 1 || strings.Contains(page, "waiting") || term.CursorHidden() {
+			t.Errorf("terrace cancel = %d, %q, the terminal showing\n%s\nwant 0, its header once over the close, the cursor shown", code, stderr, page)
+		}
+	})
+}
+
+// framing is a command's working line as a frame holds it: what's set up,
+// the command, and how far into its work it's drawn.
+type framing struct {
+	arrange func(t *testing.T, w *world)
+	args    []string
+	at      time.Duration
+}
+
+// framings are the working lines' frames, by their stem.
+var framings = map[string]framing{
+	"working-accounts": {func(_ *testing.T, w *world) { w.lists.accounts, w.lists.working = someAccounts(), checkingAccounts },
+		[]string{"accounts"}, 2500 * time.Millisecond},
+	"working-ls": {func(_ *testing.T, w *world) {
+		w.lists.working = func(ctx context.Context, tell progress.Tell) error {
+			return part(ctx, tell, start.PartUnits, 0, 6*time.Second)
+		}
+	}, []string{"ls"}, 4 * time.Second},
+	"working-output": {func(_ *testing.T, w *world) { w.lists.working = readingOutputs },
+		[]string{"output", "acme-prod/production"}, 4 * time.Second},
+	"working-plan": {func(_ *testing.T, w *world) { w.launcher.checks = checkingStart },
+		[]string{"plan", "acme-prod/production"}, 2500 * time.Millisecond},
+	"working-cancel": {applyingTwo, []string{"cancel", "k7f2"}, 4 * time.Second},
+}
+
+// TestWorkingFramesDrawAsTheirGoldenFrames holds each command's working
+// line under its header, drawn to a virtual terminal at each of the width
+// sweep's widths, to its golden frame, cell for cell.
+func TestWorkingFramesDrawAsTheirGoldenFrames(t *testing.T) {
+	drawn := map[string]string{}
+	for stem, f := range framings {
+		for _, width := range []int{52, 73, 108} {
+			name := stem + "-" + strconv.Itoa(width)
+			t.Run(name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					w := newWorld(t)
+					f.arrange(t, w)
+					term, _ := watchedOn(w, width)
+					ctx, stop := context.WithCancel(t.Context())
+					since := time.Now()
+					done := running(ctx, w, term, f.args...)
+					sleepTo(since, f.at)
+					if err := term.Err(); err != nil {
+						t.Fatal(err)
+					}
+					drawn[name] = term.ANSI()
+					stop()
+					done()
+				})
+			})
+		}
+	}
+	frametest.Check(t, workingFrames, drawn, nil)
+}
+
+// Decision 85: output says it's checking, as a start does, then reading
+// its units' outputs, counting the units, then that alone once they're
+// read.
+func TestOutputChecksThenReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.lists.outputs = someReads()
+		w.lists.working = func(ctx context.Context, tell progress.Tell) error {
+			if err := readingOutputs(ctx, tell); err != nil {
+				return err
+			}
+			time.Sleep(time.Second)
+			return nil
+		}
+		term, _ := watchedOn(w, 73)
+		since := time.Now()
+		done := running(t.Context(), w, term, "output", "acme-prod/production")
+		for _, at := range []struct {
+			at   time.Duration
+			line string
+		}{
+			{500 * time.Millisecond, " ⠋ checking · units · logins · the config"},
+			{4 * time.Second, spaced(" ⠋ reading outputs · 12 units", "4s", 73)},
+			{6500 * time.Millisecond, spaced(" ⠋ reading outputs", "6s", 73)},
+		} {
+			sleepTo(since, at.at)
+			if got := shown(t, term); len(got) != 3 || got[2] != at.line {
+				t.Errorf("%v on, output shows %q, want its working line %q", at.at, got, at.line)
+			}
+		}
+		if code, stderr := done(); code != 0 {
+			t.Errorf("terrace output = %d, %q; want 0", code, stderr)
+		}
+	})
+}

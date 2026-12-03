@@ -123,8 +123,8 @@ func exit(status int) error {
 	return &statusError{status: status}
 }
 
-// signalledError is a list's error once SIGTERM or SIGHUP ended it, which
-// exits as an interrupt does.
+// signalledError is a command's error once SIGTERM or SIGHUP ended its
+// work, or Ctrl-C read as a key did, which exits as an interrupt does.
 type signalledError struct {
 	err error
 }

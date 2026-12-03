@@ -11,6 +11,11 @@ import (
 
 var update = flag.Bool("update", false, "write the golden frames again from what the tests draw")
 
+// Updating reports whether the tests run with -update, the flag this
+// package defines for every test binary that imports it: a test's goldens
+// that aren't frames are written again under it too.
+func Updating() bool { return *update }
+
 // The kinds of file a frame is kept as: its colours and its text.
 const (
 	ansiExt = ".ansi"

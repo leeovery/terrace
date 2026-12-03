@@ -334,8 +334,8 @@ func TestAKeyThatLeavesHomeHandsOverToItsCommand(t *testing.T) {
 				w.launcher.asked[0].Target != want.Target || w.launcher.asked[0].By != want.By {
 				t.Errorf("launched %+v; want %+v", w.launcher.asked, want)
 			}
-			if !slices.Equal(w.launcher.givenBack, []bool{true}) {
-				t.Errorf("at the launch, home's keys and Ctrl-Z given back: %v, want true", w.launcher.givenBack)
+			if !slices.Equal(w.launcher.handedOn, []bool{true}) {
+				t.Errorf("at the launch, home's keys and Ctrl-Z given back to the start's display: %v, want true", w.launcher.handedOn)
 			}
 		})
 	}

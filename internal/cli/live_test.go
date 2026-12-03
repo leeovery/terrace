@@ -30,6 +30,10 @@ type screen struct {
 	stops      *stops
 	asked      int
 	askedEnded bool
+	// ctrlZ is the person's Ctrl-Z, where it's set, and suspended what's
+	// done as each is answered, the process stopping.
+	ctrlZ     chan os.Signal
+	suspended func()
 
 	// mu guards opened and taken: every keys and Ctrl-Z taken, in turn.
 	mu     sync.Mutex
@@ -58,6 +62,28 @@ func (s *screen) givenBack() bool {
 	return true
 }
 
+// handedOn reports whether keys were read and Ctrl-Z taken more than once
+// each, every one given back but the last, which is held: what took them
+// before gave them back to what holds them now.
+func (s *screen) handedOn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.opened) < 2 || len(s.taken) < 2 {
+		return false
+	}
+	for i, k := range s.opened {
+		if k.closed.Load() == (i == len(s.opened)-1) {
+			return false
+		}
+	}
+	for i, st := range s.taken {
+		if st.released.Load() == (i == len(s.taken)-1) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *screen) Background(ctx context.Context) (ink.RGB, bool, error) {
 	s.asked++
 	s.askedEnded = ctx.Err() != nil
@@ -72,21 +98,29 @@ func (s *screen) Size() (int, int) { return s.cols, s.rows }
 func (s *screen) Foreground() bool { return !s.background }
 
 func (s *screen) TakeStops() terminal.StopSource {
-	s.stops = &stops{}
+	s.stops = &stops{c: s.ctrlZ, suspended: s.suspended}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.taken = append(s.taken, s.stops)
 	return s.stops
 }
 
-// stops is Ctrl-Z, never pressed, that knows whether it was handed back.
+// stops is Ctrl-Z, pressed where c is set, that knows whether it was
+// handed back; suspended is done as each is answered, where it's set.
 type stops struct {
-	released atomic.Bool
+	c         chan os.Signal
+	suspended func()
+	released  atomic.Bool
 }
 
-func (*stops) C() <-chan os.Signal { return nil }
+func (s *stops) C() <-chan os.Signal { return s.c }
 
-func (*stops) Suspend(terminal.Pauser) error { return nil }
+func (s *stops) Suspend(terminal.Pauser) error {
+	if s.suspended != nil {
+		s.suspended()
+	}
+	return nil
+}
 
 func (s *stops) Release() { s.released.Store(true) }
 

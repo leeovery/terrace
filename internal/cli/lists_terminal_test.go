@@ -55,19 +55,23 @@ func TestAListsQuestionOfTheTerminalEndsWithATerminate(t *testing.T) {
 var sgr = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 // 3.3.1, 8.2.3: in a terminal each list draws at the terminal's width, in
-// colour, asking the terminal its background alone: it reads no keys and
-// takes no Ctrl-Z. Piped, it's plain text, with no escape anywhere.
+// colour, asking the terminal its background alone: it reads no keys.
+// Those that gather as they're watched take Ctrl-Z while they do, so it
+// puts the terminal back before the process stops, and hand it back once
+// printed (decision 85); the rest take none. Piped, it's plain text, with
+// no escape anywhere.
 func TestEachListDrawsInATerminalAndPrintsPlainWhenPiped(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    []string
 		arrange func(w *world)
+		gathers bool
 	}{
-		{"runs", []string{"runs"}, func(w *world) { w.start(started(config.VerbPlan)) }},
-		{"accounts", []string{"accounts"}, func(w *world) { w.lists.accounts = someAccounts() }},
-		{"ls", []string{"ls"}, func(w *world) { w.lists.units = someUnits() }},
-		{"output", []string{"output", "acme-prod/production"}, func(w *world) { w.lists.outputs = someReads() }},
-		{"note", []string{"note", "k7f2", "the replacement is expected"}, func(w *world) { w.start(started(config.VerbPlan)) }},
+		{"runs", []string{"runs"}, func(w *world) { w.start(started(config.VerbPlan)) }, false},
+		{"accounts", []string{"accounts"}, func(w *world) { w.lists.accounts = someAccounts() }, true},
+		{"ls", []string{"ls"}, func(w *world) { w.lists.units = someUnits() }, true},
+		{"output", []string{"output", "acme-prod/production"}, func(w *world) { w.lists.outputs = someReads() }, true},
+		{"note", []string{"note", "k7f2", "the replacement is expected"}, func(w *world) { w.start(started(config.VerbPlan)) }, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,9 +92,10 @@ func TestEachListDrawsInATerminalAndPrintsPlainWhenPiped(t *testing.T) {
 					t.Errorf("terrace %s draws %q, past the terminal's last column", tt.name, line)
 				}
 			}
-			if scr.keys != nil || scr.stops != nil || scr.asked != 1 {
-				t.Errorf("terrace %s opened keys %t, took Ctrl-Z %t, and asked the background %d times; want neither, and once",
-					tt.name, scr.keys != nil, scr.stops != nil, scr.asked)
+			took, handed := scr.stops != nil, scr.stops != nil && scr.stops.released.Load()
+			if scr.keys != nil || took != tt.gathers || took && !handed || scr.asked != 1 {
+				t.Errorf("terrace %s opened keys %t, took Ctrl-Z %t, handed it back %t, and asked the background %d times; want no keys, Ctrl-Z taken and handed back %t, the background once",
+					tt.name, scr.keys != nil, took, handed, scr.asked, tt.gathers)
 			}
 
 			w.screen, w.terminals = nil, cli.Terminals{}

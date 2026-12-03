@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/listview"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -58,7 +60,8 @@ func (f format) emit(cmd *cobra.Command, v any, plain string) error {
 // startCommand is plan, apply or destroy: it starts the run detached, then
 // with --json returns it at once, its code given (3.3.4, 4.1.5), and else
 // shows it as it happens, live in a terminal and as plain lines elsewhere
-// (4.1.6, 3.3.1).
+// (4.1.6, 3.3.1), its start's checks shown as they go before the run is
+// made (decision 85).
 func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 	var (
 		flags seam.Flags
@@ -69,18 +72,22 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			r, st, err := c.launch(cmd.Context(), start.Input{Verb: verb, Target: args[0], Flags: flags, By: c.deps.Terminals.by()})
-			if err != nil {
-				return err
-			}
+			in := start.Input{Verb: verb, Target: args[0], Flags: flags, By: c.deps.Terminals.by()}
 			if out.json {
+				r, st, err := c.launch(cmd.Context(), in)
+				if err != nil {
+					return err
+				}
 				return writeJSON(cmd.OutOrStdout(), c.shapes(cmd.Context(), r).full(st))
 			}
-			r, run, err := c.run(cmd.Context(), string(st.Code))
-			if err != nil {
-				return err
-			}
-			return c.view(cmd, r, run)
+			return c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
+				r, run, err := c.launchShown(ctx, d, in)
+				if err != nil {
+					_ = d.out.Close() // err is what's told
+					return err
+				}
+				return c.viewOn(ctx, d, r, run, viewing{via: seam.ViaTerminal, warn: cmd.ErrOrStderr()})
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&flags.WithDeps, "with-deps", false, "take the units the target depends on too")
@@ -88,6 +95,23 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 	cmd.Flags().BoolVar(&flags.Affected, "affected", false, "take only the units changed between the default branch and this branch")
 	out.bind(cmd)
 	return cmd
+}
+
+// launchShown starts the run in, as launch does, its start's checks shown
+// on d under the run's title as they go, and opens it to be viewed.
+func (c commands) launchShown(ctx context.Context, d display, in start.Input) (runs.Repo, *record.Run, error) {
+	target := filepath.Clean(in.Target)
+	shown := showing{head: func(width int) []ink.Row { return flow.Title(in.Verb, target, width) }, words: startDoing}
+	var st record.RunState
+	_, err := c.working(ctx, d, shown, func(ctx context.Context, tell progress.Tell) (err error) {
+		in.Tell = tell
+		_, st, err = c.launch(ctx, in)
+		return err
+	})
+	if err != nil {
+		return runs.Repo{}, nil, err
+	}
+	return c.run(ctx, string(st.Code))
 }
 
 // launch starts the run in, from the folder the command runs in, and is
@@ -143,8 +167,10 @@ func (c commands) waitCommand() *cobra.Command {
 	return cmd
 }
 
-// cancelCommand cancels a run and waits for its close (4.8.2, 3.1.15): it
-// did what it was asked where the run closes cancelled (3.5.1).
+// cancelCommand cancels a run and waits for its close (4.8.2, 3.1.15),
+// shown, where a person watches, under the cancel's header as it goes
+// (decision 85): it did what it was asked where the run closes cancelled
+// (3.5.1).
 func (c commands) cancelCommand() *cobra.Command {
 	var out format
 	cmd := &cobra.Command{
@@ -156,15 +182,17 @@ func (c commands) cancelCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, err := runs.Cancel(cmd.Context(), run, c.deps.Terminals.by(), nil)
-			if err != nil {
-				return within(r, err)
-			}
-			if err := c.cancelled(cmd, out, r, run, st); err != nil {
+			var st record.RunState
+			err = c.gathered(cmd, out, c.cancelShown(cmd.Context(), out, r, run), func(ctx context.Context, tell progress.Tell) (page, error) {
+				closed, cerr := runs.Cancel(ctx, run, c.deps.Terminals.by(), tell)
+				if cerr != nil {
+					return page{}, within(r, cerr)
+				}
+				st = closed
+				return c.cancelled(ctx, out, r, run, st)
+			})
+			if err != nil || st.State == seam.StateCancelled {
 				return err
-			}
-			if st.State == seam.StateCancelled {
-				return nil
 			}
 			return exit(endStatus(st))
 		},
@@ -173,19 +201,37 @@ func (c commands) cancelCommand() *cobra.Command {
 	return cmd
 }
 
-// cancelled writes the close of run, which st has ended: its state where
-// --json is set, and else the close as the run's view draws it, from its
-// record.
-func (c commands) cancelled(cmd *cobra.Command, out format, r runs.Repo, run *record.Run, st record.RunState) error {
+// cancelShown is how cancel shows a person its wait, where one watches:
+// under its header, which names the run as its record stands as the
+// cancel begins.
+func (c commands) cancelShown(ctx context.Context, out format, r runs.Repo, run *record.Run) showing {
+	shown := showing{words: cancelDoing}
+	if !c.watchable(out) {
+		return shown
+	}
+	st, _ := runs.State(ctx, run) // a record that can't be read, the cancel refuses
+	st.Code = run.Code()
+	shown.head = listview.Cancel{State: st, Options: c.cancelOptions(r)}.Head
+	return shown
+}
+
+// cancelled is the close of run, which st has ended, as cancel prints it:
+// its state where --json is set, and else the close as the run's view
+// draws it, from its record.
+func (c commands) cancelled(ctx context.Context, out format, r runs.Repo, run *record.Run, st record.RunState) (page, error) {
 	if out.json {
-		return writeJSON(cmd.OutOrStdout(), c.shapes(cmd.Context(), r).full(st))
+		return page{json: c.shapes(ctx, r).full(st)}, nil
 	}
 	entries, err := run.Entries(seam.TypeUnitOutput)
 	if err != nil {
-		return within(r, err)
+		return page{}, within(r, err)
 	}
-	return c.printed(cmd, listview.Cancel{Entries: entries, State: st, When: c.when(),
-		Options: flow.Options{Zone: c.deps.Now().Location(), Target: r.Target}}.Rows)
+	return page{rows: listview.Cancel{Entries: entries, State: st, When: c.when(), Options: c.cancelOptions(r)}.Rows}, nil
+}
+
+// cancelOptions word a cancelled run as its view does, from r.
+func (c commands) cancelOptions(r runs.Repo) flow.Options {
+	return flow.Options{Zone: c.deps.Now().Location(), Target: r.Target}
 }
 
 // showCommand prints a run as its view settled it, a unit's plans, one

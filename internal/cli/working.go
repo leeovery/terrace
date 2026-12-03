@@ -1,0 +1,223 @@
+package cli
+
+import (
+	"context"
+	"sync"
+
+	"github.com/spf13/cobra"
+
+	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/progress"
+	"github.com/leeovery/terrace/internal/runs"
+	"github.com/leeovery/terrace/internal/start"
+)
+
+// reports are what a command's work has told of its parts so far: each
+// part's last report.
+type reports map[progress.Part]progress.Report
+
+// told keeps what a command's work tells, for its working line to read at
+// each frame.
+type told struct {
+	mu   sync.Mutex
+	last reports
+}
+
+// tell keeps r as its part's last report.
+func (t *told) tell(r progress.Report) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.last == nil {
+		t.last = reports{}
+	}
+	t.last[r.Part] = r
+}
+
+// doing is what words say of the reports so far.
+func (t *told) doing(words func(reports) flow.Doing) flow.Doing {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return words(t.last)
+}
+
+// naming is how the working line names a part, from its last report.
+type naming struct {
+	part  progress.Part
+	words func(progress.Report) flow.Part
+}
+
+// called is a part the working line names in words alone.
+func called(part progress.Part, words string) naming {
+	return naming{part: part, words: func(progress.Report) flow.Part { return flow.Part{Name: words} }}
+}
+
+// under are the names of those of parts that haven't landed, in their
+// order: a part not yet started is still to come.
+func (r reports) under(parts ...naming) []flow.Part {
+	var out []flow.Part
+	for _, p := range parts {
+		if got := r[p.part]; !got.Landed {
+			out = append(out, p.words(got))
+		}
+	}
+	return out
+}
+
+// The parts of the commands' work as their working lines name them
+// (design/terminal-ui.md, "The working line").
+var (
+	terragruntPart = called(start.PartTerragrunt, "Terragrunt")
+	unitsPart      = called(start.PartUnits, "units")
+	loginsPart     = naming{part: start.PartLogins, words: func(r progress.Report) flow.Part {
+		if r.Count == 0 {
+			return flow.Part{Name: "logins"}
+		}
+		return flow.Part{Name: "logins for " + flow.Plural(r.Count, "account", "accounts"), Short: "logins"}
+	}}
+	configPart      = called(start.PartConfig, "the config")
+	writeAccessPart = called(lists.PartWriteAccess, "write access")
+	outputsPart     = naming{part: lists.PartOutputs, words: func(r progress.Report) flow.Part {
+		return flow.Part{Name: flow.Plural(r.Count, "unit", "units")}
+	}}
+)
+
+// accountsDoing is what accounts is doing: checking its units, then each
+// account's login, then its write access.
+func accountsDoing(r reports) flow.Doing {
+	return flow.Doing{Verb: "checking", Parts: r.under(unitsPart, loginsPart, writeAccessPart)}
+}
+
+// lsDoing is what ls is doing.
+func lsDoing(reports) flow.Doing { return flow.Doing{Verb: "finding units"} }
+
+// outputDoing is what output is doing: a start's checks, then reading its
+// units' outputs.
+func outputDoing(r reports) flow.Doing {
+	if _, reading := r[lists.PartOutputs]; reading {
+		return flow.Doing{Verb: "reading outputs", Parts: r.under(outputsPart)}
+	}
+	return flow.Doing{Verb: "checking", Parts: r.under(unitsPart, loginsPart, configPart)}
+}
+
+// startDoing is what plan, apply and destroy are doing before their run is
+// made: its start's checks.
+func startDoing(r reports) flow.Doing {
+	return flow.Doing{Verb: "checking", Parts: r.under(terragruntPart, unitsPart, loginsPart, configPart)}
+}
+
+// cancelDoing is what cancel is doing: waiting while the run's running
+// units finish, where it knows of any, and else for the run's close.
+func cancelDoing(r reports) flow.Doing {
+	if f := r[runs.PartFinishing]; f.Count > 0 {
+		return flow.Doing{Verb: "waiting while " + flow.Plural(f.Count, "unit finishes", "units finish")}
+	}
+	return flow.Doing{Verb: "waiting for the run to close"}
+}
+
+// showing is how a command shows a person its work before what it prints
+// is ready (decision 85): its header as it's known so far, and what words
+// say it's doing from what the work tells.
+type showing struct {
+	head  func(width int) []ink.Row
+	words func(reports) flow.Doing
+}
+
+// working runs work, drawing w on d from the spinner's first frame until
+// work returns (flow.Working), and reports whether it drew a block, which
+// it leaves drawn for what's printed next to settle over. Where d reads
+// keys, Ctrl-C interrupts the work. Work that fails once its ctx has
+// ended, by a signal or Ctrl-C, fails as signalled. A panic in work puts
+// the terminal back before it goes on.
+func (c commands) working(ctx context.Context, d display, w showing, work func(context.Context, progress.Tell) error) (bool, error) {
+	workCtx, interrupt := context.WithCancel(ctx)
+	defer interrupt()
+	drawCtx, worked := context.WithCancel(ctx)
+	defer worked()
+	var (
+		t        told
+		wg       sync.WaitGroup
+		err      error
+		panicked any
+	)
+	wg.Go(func() {
+		defer worked()
+		defer func() { panicked = recover() }()
+		err = work(workCtx, t.tell)
+	})
+	line := flow.Working{
+		Out: d.out, Screen: d.screen, Now: c.deps.Now, Keyboard: d.keyboard(), Header: w.head,
+		Doing: func() flow.Doing { return t.doing(w.words) },
+	}
+	if d.keys != nil {
+		line.Interrupt = interrupt
+	}
+	drew, drawErr := line.Run(drawCtx)
+	wg.Wait()
+	if panicked != nil {
+		_ = d.out.Close() // the panic is what's told
+		panic(panicked)
+	}
+	if err != nil && workCtx.Err() != nil {
+		return drew, &signalledError{err: err}
+	}
+	if err != nil {
+		return drew, err
+	}
+	return drew, drawErr
+}
+
+// watchable reports whether a person watches what a command writes as f
+// says, in a terminal, so its work is shown them as it goes (decision
+// 85): with no --json, to a terminal, and not a dumb one.
+func (c commands) watchable(f format) bool {
+	return !f.json && c.deps.Terminals.Stdout && c.deps.Screen != nil && c.getenv()("TERM") != "dumb"
+}
+
+// page is what a list prints: its document under --json, and else its
+// rows at a width.
+type page struct {
+	json any
+	rows func(width int) []ink.Row
+}
+
+// gathered prints the page gather gathers, as emitList does. Where a
+// person watches it (watchable), the list's header and what it's doing
+// draw as a live block from the spinner's first frame, worded as w says
+// from what gather tells, and the page settles over it (decision 85).
+// Meanwhile Ctrl-Z erases the block, the cursor shown, before the process
+// stops; and SIGTERM and SIGHUP end the gathering as an interrupt does,
+// the terminal put back. A list reads no keys: Ctrl-C stays an interrupt.
+func (c commands) gathered(cmd *cobra.Command, f format, w showing, gather func(context.Context, progress.Tell) (page, error)) error {
+	if !c.watchable(f) {
+		p, err := gather(cmd.Context(), nil)
+		if err != nil {
+			return err
+		}
+		return c.emitList(cmd, f, p.json, p.rows)
+	}
+	ctx, stop := c.terminable(cmd.Context())
+	defer stop()
+	pal, asked := c.listPalette(ctx)
+	d := display{screen: c.screenNow(), stops: c.deps.Screen.TakeStops()}
+	defer func() { _ = d.close() }() // with no keys read, it has nothing to fail
+	d.out = flow.NewRegion(cmd.OutOrStdout(), pal, func() int { return d.screen().Width })
+	var p page
+	drew, err := c.working(ctx, d, w, func(ctx context.Context, tell progress.Tell) (err error) {
+		p, err = gather(ctx, tell)
+		return err
+	})
+	if err != nil {
+		_ = d.out.Close() // err is what's told
+		return err
+	}
+	out := d.out
+	if !drew {
+		out = flow.NewLines(cmd.OutOrStdout(), pal)
+	}
+	if err := out.Draw(p.rows(d.screen().Width), nil); err != nil {
+		return err
+	}
+	return asked
+}

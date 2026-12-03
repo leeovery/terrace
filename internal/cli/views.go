@@ -67,10 +67,7 @@ func (c commands) display(w io.Writer) display {
 		return display{out: flow.NewLines(w, pal), screen: func() flow.Screen { return flow.Screen{Width: flow.MostWidth} }}
 	}
 	dumb := getenv("TERM") == "dumb"
-	d := display{screen: func() flow.Screen {
-		cols, rows := screen.Size()
-		return flow.Screen{Width: cols, Height: rows, Background: !screen.Foreground()}
-	}, stops: screen.TakeStops()}
+	d := display{screen: c.screenNow(), stops: screen.TakeStops()}
 	if c.deps.Terminals.Stdin {
 		d.keys = openKeys(screen, asked(dumb, pal))
 	}
@@ -93,6 +90,15 @@ func (c commands) display(w io.Writer) display {
 		d.w, d.pal = w, pal
 	}
 	return d
+}
+
+// screenNow reads the terminal's size, and whether the process is in its
+// foreground, each time it's called.
+func (c commands) screenNow() func() flow.Screen {
+	return func() flow.Screen {
+		cols, rows := c.deps.Screen.Size()
+		return flow.Screen{Width: cols, Height: rows, Background: !c.deps.Screen.Foreground()}
+	}
 }
 
 // asked is what a terminal is asked while its keys are read: nothing where
@@ -195,14 +201,19 @@ func (c commands) view(cmd *cobra.Command, r runs.Repo, run *record.Run) error {
 // viewAs draws run in a display of its own, as v says, and is the
 // command's exit.
 func (c commands) viewAs(cmd *cobra.Command, r runs.Repo, run *record.Run, v viewing) error {
+	v.warn = cmd.ErrOrStderr()
 	return c.onDisplay(cmd.Context(), cmd.OutOrStdout(), func(ctx context.Context, d display) error {
-		v.warn = cmd.ErrOrStderr()
-		end, err := c.follow(ctx, r, run, d, v)
-		if err != nil {
-			return err
-		}
-		return c.ended(context.WithoutCancel(ctx), r, run, end)
+		return c.viewOn(ctx, d, r, run, v)
 	})
+}
+
+// viewOn draws run on d, as v says, and is the command's exit.
+func (c commands) viewOn(ctx context.Context, d display, r runs.Repo, run *record.Run, v viewing) error {
+	end, err := c.follow(ctx, r, run, d, v)
+	if err != nil {
+		return err
+	}
+	return c.ended(context.WithoutCancel(ctx), r, run, end)
 }
 
 // viewing is how a run's view draws it: below another run's view, as

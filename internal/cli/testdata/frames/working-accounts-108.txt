@@ -1,0 +1,3 @@
+ terrace ─ accounts                                                                              /srv/infra
+
+ ⠙ checking · logins for 7 accounts · write access                                                       2s

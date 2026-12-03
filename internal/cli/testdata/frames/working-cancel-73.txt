@@ -1,0 +1,3 @@
+ terrace ─ cancel k7f2                        apply acme-prod/production
+
+ ⠋ waiting while 2 units finish                                       4s

@@ -1,0 +1,3 @@
+ terrace ─ output acme-prod/production
+
+ ⠋ reading outputs · 12 units                                         4s

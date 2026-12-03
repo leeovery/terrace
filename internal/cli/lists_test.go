@@ -47,20 +47,38 @@ type fakeLists struct {
 	found  atomic.Bool
 	panics any
 	logins int
+	// working is what outputs, units and accounts do as they gather, where
+	// it's set: what they tell as they go, the time they take, and their
+	// failure, if any.
+	working func(ctx context.Context, tell progress.Tell) error
+}
+
+// work does what working does, where it's set.
+func (f *fakeLists) work(ctx context.Context, tell progress.Tell) error {
+	if f.working == nil {
+		return nil
+	}
+	return f.working(ctx, tell)
 }
 
 // Outputs fails with ctx's error where ctx has ended, as a read stopped
 // by it does.
 func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error) {
 	f.ask(in)
+	if err := f.work(ctx, in.Tell); err != nil {
+		return lists.Listing[terragrunt.UnitOutputs]{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return lists.Listing[terragrunt.UnitOutputs]{}, err
 	}
 	return lists.Listing[terragrunt.UnitOutputs]{Target: f.targetOf(in), RootName: f.root(), Units: f.outputs}, f.err
 }
 
-func (f *fakeLists) Units(_ context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
+func (f *fakeLists) Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
 	f.ask(in)
+	if err := f.work(ctx, in.Tell); err != nil {
+		return lists.Listing[lists.Unit]{}, err
+	}
 	return lists.Listing[lists.Unit]{Target: f.targetOf(in), RootName: f.root(), Units: f.units}, f.err
 }
 
@@ -100,8 +118,11 @@ func (f *fakeLists) targetOf(in start.SurveyInput) unit.Path {
 	return p
 }
 
-func (f *fakeLists) Accounts(_ context.Context, cwd string, _ progress.Tell) ([]lists.Account, error) {
+func (f *fakeLists) Accounts(ctx context.Context, cwd string, tell progress.Tell) ([]lists.Account, error) {
 	f.ask(start.SurveyInput{Cwd: cwd})
+	if err := f.work(ctx, tell); err != nil {
+		return nil, err
+	}
 	return f.accounts, f.err
 }
 
