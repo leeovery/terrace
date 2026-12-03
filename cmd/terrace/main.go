@@ -45,20 +45,36 @@ type process struct {
 	screen cli.Screen
 }
 
-// terminated is ctx, ended too as the process is sent SIGTERM or SIGHUP,
-// each where the process didn't start with it ignored: notifying a signal
-// stops ignoring it, so under nohup a closed terminal would end the list.
+// terminated is ctx, ended too as the process is sent SIGTERM or SIGHUP.
 func terminated(ctx context.Context) (context.Context, context.CancelFunc) {
-	var sigs []os.Signal
-	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+	return endedBy(ctx, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+// quit is ctx, ended too as the process is sent SIGQUIT, as Ctrl-\ sends
+// it: caught, it no longer ends the process at once, as Go would, which
+// would leave a hushed terminal hushed.
+func quit(ctx context.Context) (context.Context, context.CancelFunc) {
+	return endedBy(ctx, syscall.SIGQUIT)
+}
+
+// endedBy is ctx, ended too as the process is sent one of sigs, but for
+// one the process started with ignored, as nohup starts it with SIGHUP:
+// notifying a signal stops ignoring it, so a closed terminal would end the
+// list. Of sigs, that holds for SIGHUP alone. The Go runtime keeps an
+// ignore the process started with for SIGHUP and SIGINT only, and takes
+// SIGTERM and SIGQUIT over with its own handler, so signal.Ignored never
+// tells of theirs: each ends the list however the process started.
+func endedBy(ctx context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
+	var heard []os.Signal
+	for _, sig := range sigs {
 		if !signal.Ignored(sig) {
-			sigs = append(sigs, sig)
+			heard = append(heard, sig)
 		}
 	}
-	if len(sigs) == 0 {
+	if len(heard) == 0 {
 		return context.WithCancel(ctx)
 	}
-	return signal.NotifyContext(ctx, sigs...)
+	return signal.NotifyContext(ctx, heard...)
 }
 
 // run builds terrace from p, runs its arguments, and returns the exit
@@ -82,7 +98,9 @@ func run(ctx context.Context, p process) int {
 		Terminals:  p.terminals,
 		Profiles:   a,
 		SignIns:    a,
+		Prompts:    a,
 		Terminated: terminated,
+		Quit:       quit,
 		Screen:     screenOf(p),
 		Getenv:     p.app.Getenv,
 	})

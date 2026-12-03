@@ -110,14 +110,17 @@ func (a *AWS) stsClient(creds aws.CredentialsProvider, region cloud.Region, clie
 // them: the one place terrace's calls take the environment as it is,
 // credential_process and all. Where they come from a profile, terrace
 // walks the profile the SDK resolved as it walks a named one, to know the
-// principals behind them and the login command that signs them in.
+// principals behind them and the login command that signs them in. Where
+// that profile signs in through an Identity Center session, terrace renews
+// the sign-in first (signedInFirst), so the SDK reads it renewed rather
+// than renew it beside terrace's own renewals.
 func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 	c := cloud.EnvironmentCredentials()
 	client, err := a.client(a.cfg.CABundle)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", c, err)
 	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithHTTPClient(client), awsconfig.WithRetryMaxAttempts(a.retries))
+	cfg, err := a.environmentConfig(ctx, client)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", c, badConfig(err))
 	}
@@ -133,16 +136,53 @@ func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 	if profile != nil {
 		s.login = profile.LoginCommand()
 	}
-	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
-		return nil, a.environmentRefused(ctx, s, err)
-	}
 	if ic := s.chain.base.ic; ic != nil {
-		if tok, err := a.ssoToken(ctx, ic, client); err == nil {
-			s.until = tok.signedInUntil
-		}
+		s.until = a.signedInFirst(ctx, ic, client)
+	}
+	if err := a.retrieved(ctx, s, cfg.Credentials); err != nil {
+		return nil, err
 	}
 	s.sts, s.iam = sts.NewFromConfig(cfg), iam.NewFromConfig(cfg)
 	return s, nil
+}
+
+// signedInFirst renews ic's sign-in where it's a session's, as the SDK
+// would renew it, one caller at a time (renew), before the SDK reads it
+// for the environment's credentials, and is when it ends, zero where it
+// renews its own access token or the end isn't known. A renewal that
+// fails is left for the credentials to meet, as they're asked for, and
+// asked again of the sign-in once they're refused (environmentRefused).
+func (a *AWS) signedInFirst(ctx context.Context, ic *cloud.IdentityCenter, client aws.HTTPClient) time.Time {
+	if ic.Session != "" {
+		if _, err := a.renew(ctx, a.tokenPath(ic), ic.Region, client); err != nil {
+			return time.Time{}
+		}
+	}
+	tok, err := a.ssoToken(ctx, ic, client)
+	if err != nil {
+		return time.Time{}
+	}
+	return tok.signedInUntil
+}
+
+// retrieved asks for the environment's credentials, their failure the
+// contract's error (environmentRefused). Where they come from an Identity
+// Center sign-in that, read again, is live, as where another process
+// signed in again meanwhile, they're asked for once more.
+func (a *AWS) retrieved(ctx context.Context, s *signIn, creds aws.CredentialsProvider) error {
+	_, err := creds.Retrieve(ctx)
+	if err == nil {
+		return nil
+	}
+	again, refused := a.environmentRefused(ctx, s, err)
+	if !again {
+		return refused
+	}
+	if _, err := creds.Retrieve(ctx); err != nil {
+		_, refused = a.environmentRefused(ctx, s, err)
+		return refused
+	}
+	return nil
 }
 
 // environmentChain is how the SDK gets the environment's credentials, in
@@ -183,20 +223,23 @@ func configSources(cfg aws.Config) (awsconfig.EnvConfig, *awsconfig.SharedConfig
 
 // environmentRefused is err, the environment's credentials failing, as the
 // contract's error. Where they come from an Identity Center sign-in, the
-// sign-in's own state says whether it has ended.
-func (a *AWS) environmentRefused(ctx context.Context, s *signIn, err error) error {
+// sign-in's own state says whether it has ended; and where it hasn't,
+// true says they may be asked for again.
+func (a *AWS) environmentRefused(ctx context.Context, s *signIn, err error) (bool, error) {
 	if fromInstanceMetadata(err) {
-		return &cloud.SignedOutError{Credentials: s.creds, Err: fmt.Errorf("%w: %w", cloud.ErrNoCredentials, cloud.ErrNoneInEnvironment)}
+		return false, &cloud.SignedOutError{Credentials: s.creds, Err: fmt.Errorf("%w: %w", cloud.ErrNoCredentials, cloud.ErrNoneInEnvironment)}
 	}
 	if out := failed(ctx, err); out != nil {
-		return fmt.Errorf("%s: %w", s.creds, out)
+		return false, fmt.Errorf("%s: %w", s.creds, out)
 	}
-	if ic := s.chain.base.ic; ic != nil {
-		if _, tokErr := a.ssoToken(ctx, ic, s.http); tokErr != nil {
-			return s.refused(ctx, tokErr)
-		}
+	ic := s.chain.base.ic
+	if ic == nil {
+		return false, s.refused(ctx, err)
 	}
-	return s.refused(ctx, err)
+	if _, tokErr := a.ssoToken(ctx, ic, s.http); tokErr != nil {
+		return false, s.refused(ctx, tokErr)
+	}
+	return true, s.refused(ctx, err)
 }
 
 // fromInstanceMetadata reports whether err is the SDK's last resort, the
@@ -253,6 +296,16 @@ func (s *signIn) resolve(ctx context.Context) (resolved, error) {
 	}
 	r.base, err = s.whoAmI(ctx, s.aws.stsClient(aws.NewCredentialsCache(s.chain.base.creds), s.region, s.http))
 	return r, err
+}
+
+// resolvedAs is what the sign-in's credentials act as: as known says, where
+// it's whose they are and they assume no role on their chain's base, which
+// is then what they act as; else as resolve asks STS.
+func (s *signIn) resolvedAs(ctx context.Context, known *cloud.Identity) (resolved, error) {
+	if known == nil || known.Credentials != s.creds || len(s.chain.roles) > 0 {
+		return s.resolve(ctx)
+	}
+	return resolved{id: *known, base: caller{arn: known.ARN, account: known.Account}, baseKnown: true}, nil
 }
 
 // permissionSetActedAs is the permission set whose role a session's ARN,

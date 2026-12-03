@@ -2,12 +2,14 @@
 // Terragrunt over the runner, the cloud the build picks, the run records in
 // the state folder, this machine and the wall clock, as the commands take
 // them. Each is built when a command asks for it, so a command that needs
-// none of them, as --version, reads nothing.
+// none of them, as --version, reads nothing; the cloud once for the
+// process, as it holds each sign-in's renewal to one caller at a time.
 package app
 
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/leeovery/terrace/internal/cloud"
@@ -18,6 +20,7 @@ import (
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/machine"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
@@ -37,13 +40,21 @@ type Process struct {
 }
 
 // App is terrace assembled from its process: it launches runs, opens their
-// records, and runs a launched run, as the commands ask.
+// records, and runs a launched run, as the commands ask. Its copies share
+// one cloud.
 type App struct {
 	p Process
+	// cloud is the cloud the build picks, built once, as it's first
+	// asked for (newCloud).
+	cloud func() (cloud.Cloud, error)
 }
 
 // New assembles terrace from p.
-func New(p Process) App { return App{p: p} }
+func New(p Process) App {
+	a := App{p: p}
+	a.cloud = sync.OnceValues(a.newCloud)
+	return a
+}
 
 // Launch starts a run of in and its process (4.1.5).
 func (a App) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
@@ -90,13 +101,14 @@ func (a App) Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lis
 	return l.Units(ctx, in)
 }
 
-// Accounts lists the accounts of the repo cwd is in (spec 3.1.16).
-func (a App) Accounts(ctx context.Context, cwd string) ([]lists.Account, error) {
+// Accounts lists the accounts of the repo cwd is in (spec 3.1.16),
+// telling tell each part as it starts and lands.
+func (a App) Accounts(ctx context.Context, cwd string, tell progress.Tell) ([]lists.Account, error) {
 	l, err := a.lister()
 	if err != nil {
 		return nil, err
 	}
-	return l.Accounts(ctx, cwd)
+	return l.Accounts(ctx, cwd, tell)
 }
 
 // Estate surveys the whole repo cwd is in once, for home (decision 76).
@@ -109,12 +121,12 @@ func (a App) Estate(ctx context.Context, cwd string) (lists.Estate, error) {
 }
 
 // Logins asks the cloud of e's accounts' logins, as Accounts does.
-func (a App) Logins(ctx context.Context, e lists.Estate) ([]lists.Account, error) {
+func (a App) Logins(ctx context.Context, e lists.Estate, tell progress.Tell) ([]lists.Account, error) {
 	l, err := a.lister()
 	if err != nil {
 		return nil, err
 	}
-	return l.Logins(ctx, e)
+	return l.Logins(ctx, e, tell)
 }
 
 func (a App) lister() (lists.Lister, error) {
@@ -214,10 +226,28 @@ func (a App) StartSignIn(ctx context.Context, name config.ProfileName) (cloud.De
 	return c.StartSignIn(ctx, name)
 }
 
-// cloud is the cloud the build picks, reading the AWS config under HOME,
-// its write-access answers kept in the state folder, so the check asks the
-// cloud at most once a day (spec 5.7.3).
-func (a App) cloud() (cloud.Cloud, error) {
+// AskPromptingFirst asks for the environment's credentials now, before a
+// command takes the terminal, where they may ask the person something on
+// it (cloud.Prompter) and a phase of verbs, from cwd, may run with them
+// (start.UsesEnvironment). A cloud that can't be built asks nothing: the
+// command's own checks meet its error.
+func (a App) AskPromptingFirst(ctx context.Context, cwd string, verbs ...config.Verb) {
+	if !start.UsesEnvironment(ctx, a.finder(), cwd, verbs...) {
+		return
+	}
+	c, err := a.cloud()
+	if err != nil {
+		return
+	}
+	if p, ok := c.(cloud.Prompter); ok {
+		p.AskPromptingFirst(ctx)
+	}
+}
+
+// newCloud is the cloud the build picks, reading the AWS config under
+// HOME, its write-access answers kept in the state folder, so the check
+// asks the cloud at most once a day (spec 5.7.3).
+func (a App) newCloud() (cloud.Cloud, error) {
 	c, err := cloudbuild.New(cloud.Config{Home: a.p.Getenv("HOME"), Now: time.Now, CABundle: a.p.Getenv("AWS_CA_BUNDLE")})
 	if err != nil {
 		return nil, err

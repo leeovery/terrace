@@ -322,6 +322,47 @@ func count(requests []string, request string) int {
 	return n
 }
 
+// Decision 85: the check takes whose the credentials are from the login
+// check that asked just before, rather than ask STS again, where they
+// assume no role; its answer is the same. Where they assume one, or the
+// identity is another credentials', it asks.
+func TestWriteAccessTakesTheIdentityItsAskerHas(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile config.ProfileName
+		of      config.ProfileName
+		wantSTS int
+	}{
+		{"credentials that assume no role", "acme-prod", "acme-prod", 0},
+		{"a chain that assumes a role", "acme-hop-deployer", "acme-hop-deployer", 2},
+		{"another credentials' identity", "acme-prod", "acme-staging", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := signedInHome(t)
+			asked := newFakeAWS(t)
+			want, err := asked.client(home).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: named(tt.profile)})
+			if err != nil {
+				t.Fatalf("WriteAccess(%s) error = %v", tt.profile, err)
+			}
+			id, err := newFakeAWS(t).client(home).Identity(t.Context(), named(tt.of))
+			if err != nil {
+				t.Fatalf("Identity(%s) error = %v", tt.of, err)
+			}
+			f := newFakeAWS(t)
+
+			got, err := f.client(home).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: named(tt.profile), Identity: &id})
+
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("WriteAccess(%s) given %s's identity = %+v, %v; want %+v, as asked without it", tt.profile, tt.of, got, err, want)
+			}
+			if n := count(f.requests(), "sts:GetCallerIdentity"); n != tt.wantSTS {
+				t.Errorf("WriteAccess(%s) given %s's identity asked STS whose they are %d times, want %d", tt.profile, tt.of, n, tt.wantSTS)
+			}
+		})
+	}
+}
+
 func TestWriteAccessInAnotherAccountThanTheCredentials(t *testing.T) {
 	tests := []struct {
 		name    string

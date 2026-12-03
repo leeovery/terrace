@@ -556,3 +556,43 @@ func TestLevelIsTheStrictestAcrossTheUnits(t *testing.T) {
 		})
 	}
 }
+
+// 6.1.3: a run may take the environment's own credentials where a tier,
+// the default among them, names no profile for a phase the run's verb runs
+// in it, as its start knows them: the plan's for any verb, the apply's for
+// an apply the tier allows at all, or a destroy it allows freely.
+func TestRunsWithEnvironmentWhereATierNamesNoProfileForAPhaseItRuns(t *testing.T) {
+	named := []string{`plan_profile = "acme-prod"`, `apply_profile = "acme-prod-apply"`}
+	everyNamed := block("default", append([]string{`apply = "allow"`, `destroy = "allow"`}, named...)...)
+	tests := []struct {
+		name  string
+		src   string
+		verbs []config.Verb
+		want  bool
+	}{
+		{"no terrace.hcl", "", []config.Verb{config.VerbPlan}, true},
+		{"every tier naming every profile", everyNamed + tier("production", "*/production/**", append([]string{`apply = "human"`}, named...)...),
+			[]config.Verb{config.VerbPlan, config.VerbOutput, config.VerbApply, config.VerbDestroy}, false},
+		{"a tier naming no plan profile, output", everyNamed + tier("tools", "tools/**", `apply_profile = "tools-apply"`),
+			[]config.Verb{config.VerbOutput}, true},
+		{"a tier naming no apply profile, never applying", everyNamed + tier("legacy", "legacy/**", `apply = "never"`, `destroy = "never"`, `plan_profile = "legacy"`),
+			[]config.Verb{config.VerbPlan, config.VerbApply, config.VerbDestroy}, false},
+		{"a tier naming no apply profile, applying", everyNamed + tier("sandbox", "*/sandbox/**", `apply = "allow"`, `plan_profile = "acme-prod"`),
+			[]config.Verb{config.VerbApply}, true},
+		{"a tier naming no apply profile, destroying with a person", everyNamed + tier("sandbox", "*/sandbox/**", `destroy = "human"`, `plan_profile = "acme-prod"`),
+			[]config.Verb{config.VerbDestroy}, false},
+		{"a tier naming no apply profile, destroying freely, among verbs", everyNamed + tier("sandbox", "*/sandbox/**", `apply = "never"`, `plan_profile = "acme-prod"`),
+			[]config.Verb{config.VerbApply, config.VerbDestroy}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Zero()
+			if tt.src != "" {
+				cfg = parse(t, tt.src)
+			}
+			if got := cfg.RunsWithEnvironment(tt.verbs...); got != tt.want {
+				t.Errorf("RunsWithEnvironment(%v) = %t, want %t", tt.verbs, got, tt.want)
+			}
+		})
+	}
+}

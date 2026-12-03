@@ -59,6 +59,19 @@ type Keyboard struct {
 	// Fence throws away every key typed before the question just drawn
 	// could be seen, read or not; nil where keys aren't read.
 	Fence func() error
+	// Back sets the terminal again where the process is back in its
+	// foreground and it isn't set, as after it was continued in the
+	// background, or started there, and reports whether it did; nil where
+	// the view sets nothing. A view asks at every spinner frame.
+	Back func() (bool, error)
+}
+
+// back is Back's answer, false where there's no Back.
+func (kb Keyboard) back() (bool, error) {
+	if kb.Back == nil {
+		return false, nil
+	}
+	return kb.Back()
 }
 
 // Follower draws a run as it happens: every row settled so far, then, once
@@ -143,6 +156,14 @@ func (f *Follower) Run(ctx context.Context, events <-chan Event) (end Ending, er
 				return end, err
 			}
 		case <-tick.C:
+			back, err := f.Keyboard.back()
+			if err != nil {
+				return EndGone, err
+			}
+			if back {
+				// As after a Ctrl-Z: what's asked is drawn from nothing.
+				f.asked, f.signInAsked = 0, 0
+			}
 			if f.caughtUp && f.View.Live() {
 				if err := f.draw(nil); err != nil {
 					return EndGone, err
@@ -320,7 +341,7 @@ func (f *Follower) draw(rows []ink.Row) error {
 	var block []ink.Row
 	if f.caughtUp && blocks {
 		now := f.Now()
-		block = v.Block(screen, Tick{Now: now, Frame: frameAt(now)})
+		block = v.Block(screen, Tick{Now: now, Frame: FrameAt(now)})
 	}
 	if err := f.Out.Draw(rows, block); err != nil {
 		return err

@@ -174,6 +174,50 @@ func TestTheKeysAreFencedAsTheQuestionIsDrawn(t *testing.T) {
 	}
 }
 
+// decision 38: brought back to the foreground, after it was continued in
+// the background, the view draws its question from nothing as after a
+// Ctrl-Z: the keys fenced again, and a key typed before then answers
+// nothing.
+func TestTheKeysAreFencedAgainOnceTheViewIsBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := seamtest.K7F2Asking
+		fw := newFollowing(at)
+		var now atomic.Pointer[time.Time]
+		now.Store(&at)
+		fw.f.Now = func() time.Time { return *now.Load() }
+		var flushes atomic.Int32
+		var back atomic.Bool
+		fw.f.Keyboard.Fence = func() error { flushes.Add(1); return nil }
+		fw.f.Keyboard.Back = func() (bool, error) { return back.Swap(false), nil }
+		got := &answers{reply: recorded(at.Add(2 * time.Minute))}
+		fw.f.Answer = got.land
+		fw.replay(seamtest.K7F2().Until(at))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ended := fw.run(ctx)
+		synctest.Wait()
+		time.Sleep(5 * flow.SpinnerFrame)
+		synctest.Wait()
+
+		continued := at.Add(time.Minute)
+		now.Store(&continued)
+		back.Store(true)
+		time.Sleep(flow.SpinnerFrame)
+		synctest.Wait()
+		if n := flushes.Load(); n != 2 {
+			t.Errorf("brought back, the keys were fenced %d times in all, want twice", n)
+		}
+		fw.press(typed('r', at, 30*time.Second))
+		if n := len(got.all()); n != 0 {
+			t.Errorf("an r typed before the view was back landed %d answers, want none", n)
+		}
+		cancel()
+		if _, err := ended(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // Once an answer lands here, the question takes no other key, and what
 // settles is what the record took: a, then q, at a plan's offer takes the
 // offer, and the view never says it stands; detached at the sign-in that

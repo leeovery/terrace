@@ -100,10 +100,12 @@ func TakeStops(term *os.File) *Stops {
 // C is the person's Ctrl-Z, each to be answered with Suspend.
 func (s *Stops) C() <-chan os.Signal { return s.c }
 
-// Pauser is the keys a view reads, put back around a stop.
+// Pauser is the terminal's mode a view sets, put back around a stop, and
+// set again once the process is back in the foreground (Back).
 type Pauser interface {
 	Pause() error
 	Resume() error
+	Back() (bool, error)
 }
 
 // Suspend answers a Ctrl-Z: keys, nil where none are read, put back, the

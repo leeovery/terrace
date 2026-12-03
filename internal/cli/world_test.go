@@ -3,7 +3,6 @@ package cli_test
 import (
 	"bytes"
 	"context"
-	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,8 +15,10 @@ import (
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/cloud/cloudtest"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/plan"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runs"
@@ -25,8 +26,6 @@ import (
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/unit"
 )
-
-var update = flag.Bool("update", false, "write testdata's goldens from what the commands print")
 
 // zone is the tests' local zone, an hour east of UTC, so every time shows
 // its offset.
@@ -75,15 +74,30 @@ type world struct {
 	in    io.Reader
 	// cloud holds the AWS config's profiles.
 	cloud *cloudtest.Fake
-	// terminated is Deps.Terminated; nil, none.
+	// terminated is Deps.Terminated, and quit Deps.Quit; nil, none.
 	terminated func(context.Context) (context.Context, context.CancelFunc)
+	quit       func(context.Context) (context.Context, context.CancelFunc)
 	// screen is Deps.Screen; nil, stdout is no terminal.
 	screen cli.Screen
 	// env is the environment Deps.Getenv reads.
 	env map[string]string
+	// now is Deps.Now, where it's set, as a bubble's clock moves; the
+	// world's clock otherwise.
+	now func() time.Time
+	// prompts is Deps.Prompts; nil, none.
+	prompts *prompter
 }
 
 func (w *world) getenv(name string) string { return w.env[name] }
+
+// nowIn is the time now in the world's zone: as now gives it, where it's
+// set, and else as the world's clock.
+func (w *world) nowIn() time.Time {
+	if w.now != nil {
+		return w.now().In(zone)
+	}
+	return w.clock.Now().In(zone)
+}
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
@@ -184,6 +198,10 @@ func (g *fakeGit) Applies(_ context.Context, dir, patch string) ([]string, error
 }
 
 func (w *world) deps() cli.Deps {
+	var prompts cli.Prompts
+	if w.prompts != nil {
+		prompts = w.prompts
+	}
 	return cli.Deps{
 		Version:    "1.2.3",
 		Launcher:   w.launcher,
@@ -193,11 +211,13 @@ func (w *world) deps() cli.Deps {
 		Getwd:      func() (string, error) { return w.cwd, nil },
 		Claude:     w.claude,
 		Git:        w.git,
-		Now:        func() time.Time { return w.clock.Now().In(zone) },
+		Now:        w.nowIn,
 		Terminals:  w.terminals,
 		Profiles:   w.cloud,
 		SignIns:    w.cloud,
+		Prompts:    prompts,
 		Terminated: w.terminated,
+		Quit:       w.quit,
 		Screen:     w.screen,
 		Getenv:     w.getenv,
 	}
@@ -252,11 +272,19 @@ func (w *world) appendIn(ctx context.Context, run *record.Run, events ...seam.Ev
 }
 
 // waiting is an apply of vpc and database waiting at its first question for
-// need, its summary read from the plan package's sensitive fixture for both
-// units, their masked plan JSON kept.
+// need, as awaiting has it.
 func (w *world) waiting(need seam.Need) *record.Run {
 	w.t.Helper()
 	run := w.start(started(config.VerbApply))
+	w.awaiting(run, need)
+	return run
+}
+
+// awaiting brings run, an apply of vpc and database, to wait at its first
+// question for need, its summary read from the plan package's sensitive
+// fixture for both units, their masked plan JSON kept.
+func (w *world) awaiting(run *record.Run, need seam.Need) {
+	w.t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "plan", "testdata", "tofu", "sensitive.json"))
 	if err != nil {
 		w.t.Fatal(err)
@@ -276,7 +304,6 @@ func (w *world) waiting(need seam.Need) *record.Run {
 	}
 	seam.SortFlags(sum.Flags)
 	w.append(run, sum, seam.ApprovalWaiting{Round: 1, Needs: need, ExpiresAt: epoch.Add(time.Hour)})
-	return run
 }
 
 // alongside runs f beside the test, which waits for it at its cleanup: a
@@ -311,11 +338,16 @@ type launcher struct {
 	failed func(record.RunState) error
 	then   []seam.Event
 	asked  []start.Input
-	// givenBack is, at each launch, whether the terminal's keys and Ctrl-Z
-	// were each given back by what took them before.
-	givenBack []bool
+	// handedOn is, at each launch, whether the terminal's keys and Ctrl-Z
+	// were each given back by what took them before, to the start's own
+	// display, which holds them.
+	handedOn []bool
 	// launched is called at each launch, where it's set.
 	launched func()
+	// checks are the start's checks, before its run is made, where it's
+	// set: what they tell as they go, the time they take, and their
+	// refusal, if any.
+	checks func(ctx context.Context, tell progress.Tell) error
 }
 
 func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState, error) {
@@ -324,7 +356,12 @@ func (l *launcher) Launch(ctx context.Context, in start.Input) (record.RunState,
 		l.launched()
 	}
 	if s, ok := l.w.screen.(*screen); ok {
-		l.givenBack = append(l.givenBack, s.givenBack())
+		l.handedOn = append(l.handedOn, s.handedOn())
+	}
+	if l.checks != nil {
+		if err := l.checks(ctx, in.Tell); err != nil {
+			return record.RunState{}, err
+		}
 	}
 	if l.err != nil {
 		return record.RunState{}, l.err
@@ -393,11 +430,12 @@ func (c *codes) next() (seam.Code, error) {
 	return code, nil
 }
 
-// golden checks got against testdata/name, writing it there with -update.
+// golden checks got against testdata/name, writing it there with -update
+// (frametest.Updating).
 func golden(t *testing.T, name, got string) {
 	t.Helper()
 	file := filepath.Join("testdata", name)
-	if *update {
+	if frametest.Updating() {
 		if err := os.WriteFile(file, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
 		}

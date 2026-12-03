@@ -31,16 +31,30 @@ type UnitOutputs struct {
 // values go under their names.
 const valueRoom = 20
 
+// Head is the list's header as it's known before its outputs are read,
+// laid out at a terminal width columns wide: the target alone, the region
+// its units sit in to come (decision 85).
+func (o Outputs) Head(width int) []ink.Row {
+	p := flow.NewPage(width)
+	p.Header(o.title(p))
+	return p.Rows()
+}
+
+// title is what the header says the list is, on p: output, and its
+// target.
+func (o Outputs) title(p *flow.Page) []ink.Span {
+	return []ink.Span{ink.S("output", ink.Bold), ink.S(" "+ink.CutPath(ink.Verbatim(o.Target), p.TitleRoom()-len("output ")), ink.Plain)}
+}
+
 // Rows are the list laid out at a terminal width columns wide. Below 70
 // columns each value goes under its name.
 func (o Outputs) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
-	left := []ink.Span{ink.S("output", ink.Bold), ink.S(" "+ink.CutPath(ink.Verbatim(o.Target), p.TitleRoom()-len("output ")), ink.Plain)}
 	var rights [][]ink.Span
 	if o.Region != "" {
 		rights = append(rights, faint(ink.Verbatim(o.Region)))
 	}
-	header(p, left, rights...)
+	header(p, o.title(p), rights...)
 	valueX := 3 + 2
 	for _, u := range o.Units {
 		for _, out := range u.Outputs {

@@ -1,0 +1,3 @@
+ terrace ─ ls                                                                                    /srv/infra
+
+ ⠋ finding units                                                                                         4s

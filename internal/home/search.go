@@ -168,7 +168,7 @@ func (h *Home) drawSearch(c *canvas, now time.Time) {
 		h.searchSide(c, treeTop, y, treeEnd, now)
 	}
 	h.query(c, queryY, tree)
-	h.logins(c, loginsY)
+	h.logins(c, loginsY, now)
 	h.searchKeyLine(c)
 }
 

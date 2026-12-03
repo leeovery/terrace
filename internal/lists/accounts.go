@@ -9,6 +9,8 @@ import (
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/fanout"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/start"
 	"github.com/leeovery/terrace/internal/terragrunt"
 	"github.com/leeovery/terrace/internal/unit"
@@ -209,32 +211,44 @@ func (a Account) SignedIn() (signedIn, told bool) {
 // fails the list; the write-access check informs and never blocks (5.7.5).
 // Profiles the config can't make are refused as a run's are, with a
 // *config.ProfilesError, and a check that refuses the list is a
-// *RefusedError.
-func (l Lister) Accounts(ctx context.Context, cwd string) ([]Account, error) {
-	sv, err := l.Surveyor.Survey(ctx, start.SurveyInput{Cwd: cwd, Whole: true})
+// *RefusedError. tell is told each part as it starts and lands: the
+// survey's, then Logins'.
+func (l Lister) Accounts(ctx context.Context, cwd string, tell progress.Tell) ([]Account, error) {
+	sv, err := l.Surveyor.Survey(ctx, start.SurveyInput{Cwd: cwd, Whole: true, Tell: tell})
 	if _, none := errors.AsType[*terragrunt.NoUnitsError](err); none {
 		return []Account{}, nil
 	}
 	if err != nil {
 		return nil, refused(err, nil)
 	}
-	return l.Logins(ctx, estateOf(sv))
+	return l.Logins(ctx, estateOf(sv), tell)
 }
 
-// Logins asks the cloud of e's accounts, as Accounts lists them: each
-// everyday profile's login, its delete sign-ins and its write access.
-// Asked again, it asks again, of the accounts e found.
-func (l Lister) Logins(ctx context.Context, e Estate) ([]Account, error) {
+// Logins asks the cloud of e's accounts, as Accounts lists them: first
+// each everyday profile's login, told as start.PartLogins, counting the
+// accounts, or without the guard as PartProfileLogins, counting the
+// profiles; then each account's write access and delete sign-ins, told as
+// PartWriteAccess. Each step asks cloud.AtOnce at a time, each account's
+// answers its own, in e's order. Asked again, it asks again, of the
+// accounts e found.
+func (l Lister) Logins(ctx context.Context, e Estate, tell progress.Tell) ([]Account, error) {
 	if e.refusal != nil {
 		return nil, e.refusal
 	}
-	a := asking{lister: l, guard: e.guard, ids: map[cloud.Credentials]login{}}
+	a := asking{lister: l, guard: e.guard}
+	ids, err := a.logins(ctx, e.groups, tell)
+	if err != nil {
+		return nil, err
+	}
+	defer tell.Start(PartWriteAccess, len(e.groups))()
 	out := make([]Account, len(e.groups))
-	for i, g := range e.groups {
+	err = fanout.Each(ctx, len(e.groups), cloud.AtOnce, func(ctx context.Context, i int) error {
 		var err error
-		if out[i], err = a.account(ctx, g); err != nil {
-			return nil, err
-		}
+		out[i], err = a.account(ctx, e.groups[i], ids)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -355,12 +369,11 @@ func gates(tier config.Tier) bool {
 	return tier.Apply == config.LevelHuman || tier.Destroy == config.LevelHuman
 }
 
-// asking asks the cloud of each group, each credentials' login once, under
-// the repo's account guard, nil where it has none.
+// asking asks the cloud of each group under the repo's account guard, nil
+// where it has none.
 type asking struct {
 	lister Lister
 	guard  *account.Guard
-	ids    map[cloud.Credentials]login
 }
 
 // login is what asking whose credentials they are found.
@@ -369,19 +382,55 @@ type login struct {
 	id    *cloud.Identity
 }
 
-// account is g's account, asked of the cloud.
-func (a asking) account(ctx context.Context, g group) (Account, error) {
+// logins asks whose credentials each everyday profile of groups holds,
+// once for each credentials, cloud.AtOnce at a time, told as
+// start.PartLogins, counting the groups' accounts; without the guard, a
+// group is a profile's, and they're told as PartProfileLogins.
+func (a asking) logins(ctx context.Context, groups []group, tell progress.Tell) (map[cloud.Credentials]login, error) {
+	part := start.PartLogins
+	if a.guard == nil {
+		part = PartProfileLogins
+	}
+	defer tell.Start(part, len(groups))()
+	var (
+		profiles []config.ProfileName
+		creds    []cloud.Credentials
+	)
+	for _, g := range groups {
+		for _, e := range g.everyday {
+			if c := cloud.CredentialsFor(e.profile); !slices.Contains(creds, c) {
+				profiles, creds = append(profiles, e.profile), append(creds, c)
+			}
+		}
+	}
+	answers := make([]login, len(creds))
+	err := fanout.Each(ctx, len(creds), cloud.AtOnce, func(ctx context.Context, i int) error {
+		var err error
+		answers[i], err = a.ask(ctx, profiles[i], creds[i])
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[cloud.Credentials]login, len(creds))
+	for i, c := range creds {
+		ids[c] = answers[i]
+	}
+	return ids, nil
+}
+
+// account is g's account, asked of the cloud, its logins as ids found
+// them.
+func (a asking) account(ctx context.Context, g group, ids map[cloud.Credentials]login) (Account, error) {
 	out := Account{Name: g.account.Name, Dir: g.account.Dir, ID: g.account.ID, Tiers: g.tiers, Gated: g.gated, Units: g.units}
 	for _, e := range g.everyday {
-		l, err := a.login(ctx, e.profile)
-		if err != nil {
-			return Account{}, err
-		}
+		l := ids[cloud.CredentialsFor(e.profile)]
 		if out.ID == "" && l.id != nil {
 			out.ID = l.id.Account
 		}
 		p := Profile{Profile: e.profile, Phases: e.phases, Login: l.login}
 		p.Login.Reaches = reaches(l.id, g.account.ID)
+		var err error
 		if p.Write, err = a.write(ctx, e, out.ID, p.Login, l.id); err != nil {
 			return Account{}, err
 		}
@@ -434,21 +483,7 @@ func reaches(id *cloud.Identity, expected account.ID) account.ID {
 	return ""
 }
 
-// login is whether profile's credentials work, and whose they are, asked
-// once for each credentials.
-func (a asking) login(ctx context.Context, profile config.ProfileName) (login, error) {
-	creds := cloud.CredentialsFor(profile)
-	if l, ok := a.ids[creds]; ok {
-		return l, nil
-	}
-	l, err := a.ask(ctx, profile, creds)
-	if err != nil {
-		return login{}, err
-	}
-	a.ids[creds] = l
-	return l, nil
-}
-
+// ask is whether profile's credentials, creds, work, and whose they are.
 func (a asking) ask(ctx context.Context, profile config.ProfileName, creds cloud.Credentials) (login, error) {
 	id, err := a.lister.Cloud.Identity(ctx, creds)
 	if start.EstateChoosesCredentials(a.guard, err) {

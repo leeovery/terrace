@@ -26,15 +26,24 @@ type screen struct {
 	cols, rows int
 	bg         *ink.RGB
 	background bool
+	// sentBack is whether the job is in the terminal's background now, as
+	// & and bg leave it, which a test changes as the command runs.
+	sentBack   atomic.Bool
 	keys       *keys
 	stops      *stops
 	asked      int
 	askedEnded bool
+	// ctrlZ is the person's Ctrl-Z, where it's set, and suspended what's
+	// done as each is answered, the process stopping.
+	ctrlZ     chan os.Signal
+	suspended func()
 
-	// mu guards opened and taken: every keys and Ctrl-Z taken, in turn.
+	// mu guards opened, taken and hushes: every keys, Ctrl-Z and hushing
+	// of the terminal taken, in turn.
 	mu     sync.Mutex
 	opened []*keys
 	taken  []*stops
+	hushes []*hush
 }
 
 // givenBack reports whether keys were read and Ctrl-Z taken, and every
@@ -58,10 +67,32 @@ func (s *screen) givenBack() bool {
 	return true
 }
 
+// handedOn reports whether keys were read and Ctrl-Z taken more than once
+// each, every one given back but the last, which is held: what took them
+// before gave them back to what holds them now.
+func (s *screen) handedOn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.opened) < 2 || len(s.taken) < 2 {
+		return false
+	}
+	for i, k := range s.opened {
+		if k.closed.Load() == (i == len(s.opened)-1) {
+			return false
+		}
+	}
+	for i, st := range s.taken {
+		if st.released.Load() == (i == len(s.taken)-1) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *screen) Background(ctx context.Context) (ink.RGB, bool, error) {
 	s.asked++
 	s.askedEnded = ctx.Err() != nil
-	if s.bg == nil || s.background {
+	if s.bg == nil || !s.Foreground() {
 		return ink.RGB{}, false, nil
 	}
 	return *s.bg, true, nil
@@ -69,29 +100,128 @@ func (s *screen) Background(ctx context.Context) (ink.RGB, bool, error) {
 
 func (s *screen) Size() (int, int) { return s.cols, s.rows }
 
-func (s *screen) Foreground() bool { return !s.background }
+func (s *screen) Foreground() bool { return !s.background && !s.sentBack.Load() }
 
 func (s *screen) TakeStops() terminal.StopSource {
-	s.stops = &stops{}
+	s.stops = &stops{c: s.ctrlZ, suspended: s.suspended}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.taken = append(s.taken, s.stops)
 	return s.stops
 }
 
-// stops is Ctrl-Z, never pressed, that knows whether it was handed back.
+// stops is Ctrl-Z, pressed where c is set, that knows whether it was
+// handed back; suspended is done as each is answered, where it's set.
 type stops struct {
-	released atomic.Bool
+	c         chan os.Signal
+	suspended func()
+	released  atomic.Bool
 }
 
-func (*stops) C() <-chan os.Signal { return nil }
+func (s *stops) C() <-chan os.Signal { return s.c }
 
-func (*stops) Suspend(terminal.Pauser) error { return nil }
+func (s *stops) Suspend(keys terminal.Pauser) error {
+	if keys != nil {
+		_ = keys.Pause() // the fakes' never fail
+	}
+	if s.suspended != nil {
+		s.suspended()
+	}
+	if keys != nil {
+		return keys.Resume()
+	}
+	return nil
+}
+
+func (s *screen) Hush() terminal.Hushing {
+	h := &hush{foreground: s.Foreground}
+	h.on.Store(s.Foreground())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hushes = append(s.hushes, h)
+	return h
+}
+
+// hushed reports whether the terminal is hushed now.
+func (s *screen) hushed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hushes {
+		if h.on.Load() {
+			return true
+		}
+	}
+	return false
+}
+
+// claimed reports whether the terminal was hushed or its keys read.
+func (s *screen) claimed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.hushes) > 0 || len(s.opened) > 0
+}
+
+// hushedThenPutBack reports whether the terminal was hushed, and every
+// hushing of it put back since.
+func (s *screen) hushedThenPutBack() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.hushes) == 0 {
+		return false
+	}
+	for _, h := range s.hushes {
+		if !h.closed.Load() || h.on.Load() {
+			return false
+		}
+	}
+	return true
+}
+
+// typed is keys typed at the terminal, written to term as the terminal
+// echoes them, an Enter a new line, unless it's hushed.
+func (s *screen) typed(term io.Writer, keys string) {
+	if s.hushed() {
+		return
+	}
+	_, _ = io.WriteString(term, strings.ReplaceAll(keys, "\r", "\r\n")) // the fake terminal takes every write
+}
+
+// hush is a hushing of a terminal: on while it's hushed, and closed once
+// it's put back for good; foreground is whether the job is in the
+// terminal's foreground, where alone it's hushed.
+type hush struct {
+	on, closed atomic.Bool
+	foreground func() bool
+}
+
+func (h *hush) Back() (bool, error) {
+	if h.on.Load() || h.closed.Load() || !h.foreground() {
+		return false, nil
+	}
+	h.on.Store(true)
+	return true, nil
+}
+
+func (h *hush) Pause() error {
+	h.on.Store(false)
+	return nil
+}
+
+func (h *hush) Resume() error {
+	h.on.Store(h.foreground() && !h.closed.Load())
+	return nil
+}
+
+func (h *hush) Close() error {
+	h.on.Store(false)
+	h.closed.Store(true)
+	return nil
+}
 
 func (s *stops) Release() { s.released.Store(true) }
 
 func (s *screen) OpenKeys(ask terminal.Ask) (terminal.KeySource, error) {
-	if s.background {
+	if !s.Foreground() {
 		return nil, terminal.ErrBackground
 	}
 	s.keys = &keys{c: make(chan terminal.Key), ask: ask}
@@ -120,6 +250,8 @@ func (*keys) Fence() error { return nil }
 func (k *keys) Pause() error { return nil }
 
 func (k *keys) Resume() error { return nil }
+
+func (*keys) Back() (bool, error) { return false, nil }
 
 func (k *keys) Background() (ink.RGB, bool) {
 	if k.bg == nil {

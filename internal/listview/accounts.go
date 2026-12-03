@@ -39,6 +39,16 @@ const noDeleteRole = "<the permission set that can delete>"
 // The gap between an account row's columns.
 const accountGap = 3
 
+// Head is the list's header as it's known before its accounts are, laid
+// out at a terminal width columns wide: the repo alone on its right
+// (decision 85).
+func (a Accounts) Head(width int) []ink.Row {
+	return head(width, a.title(), faint(ink.Verbatim(a.Repo)))
+}
+
+// title is what the header says the list is.
+func (Accounts) title() []ink.Span { return []ink.Span{ink.S("accounts", ink.Bold)} }
+
 // configDoc says where terrace.hcl's account_guard block is told of.
 const configDoc = "see docs/config.md at github.com/leeovery/terrace"
 
@@ -50,12 +60,11 @@ const configDoc = "see docs/config.md at github.com/leeovery/terrace"
 // sign-in of an account it leaves out still shows, where no row shows it.
 func (a Accounts) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
-	title := []ink.Span{ink.S("accounts", ink.Bold)}
 	unguarded := slices.ContainsFunc(a.Accounts, func(acc Account) bool { return acc.Name == "" })
 	unknown := slices.DeleteFunc(slices.Clone(a.Accounts), func(acc Account) bool { return !acc.Unknown() })
 	a.Accounts = slices.DeleteFunc(slices.Clone(a.Accounts), Account.Unknown)
 	if unguarded && len(a.Accounts) == 0 {
-		header(p, title, faint(ink.Verbatim(a.Repo)))
+		header(p, a.title(), faint(ink.Verbatim(a.Repo)))
 		p.Line().Put(1, "·", ink.CyanPen)
 		wrapAt(p, 3, "terrace doesn't know this estate's accounts yet", ink.Plain)
 		guardPointer(p, "name them with an account_guard block in terrace.hcl, and this lists each account, its login and its delete sign-in:")
@@ -66,7 +75,7 @@ func (a Accounts) Rows(width int) []ink.Row {
 		return p.Rows()
 	}
 	n := flow.Plural(len(a.Accounts), "account", "accounts")
-	header(p, title, faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
+	header(p, a.title(), faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
 	warned := false
 	for _, acc := range a.Accounts {
 		warned = acc.warn(p) || warned

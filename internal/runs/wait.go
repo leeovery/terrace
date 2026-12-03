@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/seam"
@@ -29,7 +30,7 @@ func Wait(ctx context.Context, run *record.Run) (record.RunState, error) {
 	}
 	return until(ctx, run, func(st record.RunState) bool {
 		return st.State.Ended() || st.AwaitsApproval() && st.Question != from.Question
-	})
+	}, nil)
 }
 
 // interruptEvery is how often a cancel that follows a running run to its
@@ -38,14 +39,19 @@ func Wait(ctx context.Context, run *record.Run) (record.RunState, error) {
 // interrupt on.
 const interruptEvery = time.Second
 
+// PartFinishing is a cancelled run's running units finishing, its count
+// how many still run, as Cancel tells it.
+const PartFinishing progress.Part = "finishing"
+
 // Cancel lands a cancel on run, by by, and follows it until it closes: at
 // once for a run that waits on a person, and once its Terragrunt, its
-// interrupt passed on, has exited for one that runs (4.8.3, 4.8.9). A run
-// already cancelling is followed to its close as well. On a run that has
-// ended, its error is the *record.NotWaitingError the record refuses it
-// with, and on one whose record this terrace can't read in full, the
-// *record.UnreadableError.
-func Cancel(ctx context.Context, run *record.Run, by seam.By) (record.RunState, error) {
+// interrupt passed on, has exited for one that runs (4.8.3, 4.8.9),
+// telling tell how many of its units still run as that changes
+// (PartFinishing). A run already cancelling is followed to its close as
+// well. On a run that has ended, its error is the
+// *record.NotWaitingError the record refuses it with, and on one whose
+// record this terrace can't read in full, the *record.UnreadableError.
+func Cancel(ctx context.Context, run *record.Run, by seam.By, tell progress.Tell) (record.RunState, error) {
 	st, err := standing(run.Cancel(ctx, by, seam.ViaCancel))
 	if notWaiting, ok := errors.AsType[*record.NotWaitingError](err); ok && notWaiting.Run.State == seam.StateCancelling {
 		st, err = notWaiting.Run, nil
@@ -54,9 +60,33 @@ func Cancel(ctx context.Context, run *record.Run, by seam.By) (record.RunState, 
 		return record.RunState{}, err
 	}
 	if st.State != seam.StateCancelling {
-		return until(ctx, run, ended)
+		return until(ctx, run, ended, nil)
 	}
-	return followCancelling(ctx, run)
+	return followCancelling(ctx, run, &finishing{tell: tell})
+}
+
+// finishing tells how many of a cancelled run's units still run, as its
+// record says once caught up, and each time that changes after.
+type finishing struct {
+	tell     progress.Tell
+	running  int
+	caughtUp bool
+	told     bool
+}
+
+// saw takes f, the record's next.
+func (n *finishing) saw(f record.Followed) {
+	was := n.running
+	if p, ok := f.Entry.Event.(seam.Progress); ok {
+		n.running = p.Running
+	}
+	if f.CaughtUp {
+		n.caughtUp = true
+	}
+	if n.caughtUp && (!n.told || n.running != was) {
+		n.told = true
+		n.tell.Count(PartFinishing, n.running)
+	}
 }
 
 // followCancelling follows run, cancelling, to its close, trying from the
@@ -66,7 +96,7 @@ func Cancel(ctx context.Context, run *record.Run, by seam.By) (record.RunState, 
 // the cancel landed or after. The record sends it once at most, whoever
 // tries, and never where the run's process sent it. A try that fails ends
 // the follow with its error.
-func followCancelling(ctx context.Context, run *record.Run) (record.RunState, error) {
+func followCancelling(ctx context.Context, run *record.Run, n *finishing) (record.RunState, error) {
 	follow, stop := context.WithCancelCause(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -89,7 +119,7 @@ func followCancelling(ctx context.Context, run *record.Run) (record.RunState, er
 			}
 		}
 	})
-	st, err := until(follow, run, ended)
+	st, err := until(follow, run, ended, n.saw)
 	if cause := context.Cause(follow); err != nil && ctx.Err() == nil && cause != nil {
 		return st, cause
 	}
@@ -109,9 +139,10 @@ const closeGrace = 5 * time.Second
 func closed(st record.RunState) bool { return st.State.Ended() && st.Finished != nil }
 
 // until follows run, from its first event, until the state its events fold
-// to, once it has caught up, is one done says it's done at. Where that's
-// an end, it waits up to closeGrace for the run's close.
-func until(ctx context.Context, run *record.Run, done func(record.RunState) bool) (record.RunState, error) {
+// to, once it has caught up, is one done says it's done at, showing saw,
+// where it's set, each it follows. Where that's an end, it waits up to
+// closeGrace for the run's close.
+func until(ctx context.Context, run *record.Run, done func(record.RunState) bool, saw func(record.Followed)) (record.RunState, error) {
 	follow, stop := context.WithCancel(ctx)
 	defer stop()
 	var (
@@ -132,6 +163,9 @@ func until(ctx context.Context, run *record.Run, done func(record.RunState) bool
 			caughtUp = true
 		} else {
 			st.Apply(followed.Entry)
+		}
+		if saw != nil {
+			saw(followed)
 		}
 		switch {
 		case !caughtUp || !done(st):

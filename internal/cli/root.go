@@ -53,10 +53,18 @@ type Deps struct {
 	// SignIns starts the delete sign-in's device sign-ins, for a run's
 	// view in the person's terminal; nil starts none.
 	SignIns SignIns
+	// Prompts asks for the environment's credentials first, where they may
+	// ask the person something on the terminal, before a command whose
+	// work may use them takes it; nil asks none.
+	Prompts Prompts
 	// Terminated is ctx, ended too as the process is sent SIGTERM or
 	// SIGHUP, which the lists take as an interrupt; nil ends it no more.
 	// A start and a run's process don't: a run outlives what started it.
 	Terminated func(ctx context.Context) (context.Context, context.CancelFunc)
+	// Quit is ctx, ended too as the process is sent SIGQUIT, as Ctrl-\
+	// sends it, which a list takes as an interrupt while it hushes the
+	// terminal, so the terminal is put back; nil ends it no more.
+	Quit func(ctx context.Context) (context.Context, context.CancelFunc)
 	// Screen is the terminal stdout is, for a run's view; nil where it's
 	// none.
 	Screen Screen
@@ -88,6 +96,13 @@ func (t Terminals) by() seam.By {
 // asks reports whether a command run with these can ask a question, which
 // needs stdin and stdout both terminals (3.3.2).
 func (t Terminals) asks() bool { return t.Stdin && t.Stdout }
+
+// Prompts asks for the environment's credentials now, where they may ask
+// the person something on the terminal and a phase of verbs, from cwd, may
+// run with them, as app.App does.
+type Prompts interface {
+	AskPromptingFirst(ctx context.Context, cwd string, verbs ...config.Verb)
+}
 
 // Launcher starts a run and its process, as launch.Launcher does.
 type Launcher interface {

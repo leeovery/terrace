@@ -17,6 +17,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/lists"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -35,7 +36,7 @@ type fakeLists struct {
 	target   unit.Path
 	rootName string
 	err      error
-	asked    []start.SurveyInput
+	asked    []survey
 	// finding holds the estate back until it's closed, where it's set, deaf
 	// to its ctx's end where deaf is; panics is what the estate panics
 	// with; and logins counts the times the logins were asked.
@@ -46,28 +47,53 @@ type fakeLists struct {
 	found  atomic.Bool
 	panics any
 	logins int
+	// working is what outputs, units and accounts do as they gather, where
+	// it's set: what they tell as they go, the time they take, and their
+	// failure, if any.
+	working func(ctx context.Context, tell progress.Tell) error
+}
+
+// work does what working does, where it's set.
+func (f *fakeLists) work(ctx context.Context, tell progress.Tell) error {
+	if f.working == nil {
+		return nil
+	}
+	return f.working(ctx, tell)
 }
 
 // Outputs fails with ctx's error where ctx has ended, as a read stopped
 // by it does.
 func (f *fakeLists) Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error) {
 	f.ask(in)
+	if err := f.work(ctx, in.Tell); err != nil {
+		return lists.Listing[terragrunt.UnitOutputs]{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return lists.Listing[terragrunt.UnitOutputs]{}, err
 	}
 	return lists.Listing[terragrunt.UnitOutputs]{Target: f.targetOf(in), RootName: f.root(), Units: f.outputs}, f.err
 }
 
-func (f *fakeLists) Units(_ context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
+func (f *fakeLists) Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error) {
 	f.ask(in)
+	if err := f.work(ctx, in.Tell); err != nil {
+		return lists.Listing[lists.Unit]{}, err
+	}
 	return lists.Listing[lists.Unit]{Target: f.targetOf(in), RootName: f.root(), Units: f.units}, f.err
+}
+
+// survey is what a list was asked to survey: a start.SurveyInput's
+// folder, target and whole, its Tell aside.
+type survey struct {
+	Cwd, Target string
+	Whole       bool
 }
 
 // ask keeps in as asked.
 func (f *fakeLists) ask(in start.SurveyInput) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.asked = append(f.asked, in)
+	f.asked = append(f.asked, survey{Cwd: in.Cwd, Target: in.Target, Whole: in.Whole})
 }
 
 // root is the repo's name, as its identity gives it: infra, where the test
@@ -92,8 +118,11 @@ func (f *fakeLists) targetOf(in start.SurveyInput) unit.Path {
 	return p
 }
 
-func (f *fakeLists) Accounts(_ context.Context, cwd string) ([]lists.Account, error) {
+func (f *fakeLists) Accounts(ctx context.Context, cwd string, tell progress.Tell) ([]lists.Account, error) {
 	f.ask(start.SurveyInput{Cwd: cwd})
+	if err := f.work(ctx, tell); err != nil {
+		return nil, err
+	}
 	return f.accounts, f.err
 }
 
@@ -127,7 +156,7 @@ func (f *fakeLists) heard(ctx context.Context) <-chan struct{} {
 
 // Logins are the accounts, asked again each time; panicking with
 // loginsPanic, where it's set.
-func (f *fakeLists) Logins(context.Context, lists.Estate) ([]lists.Account, error) {
+func (f *fakeLists) Logins(context.Context, lists.Estate, progress.Tell) ([]lists.Account, error) {
 	if f.loginsPanic != nil {
 		panic(f.loginsPanic)
 	}
@@ -177,7 +206,7 @@ func TestOutputGivesEachUnitsRead(t *testing.T) {
 		t.Errorf("terrace output --json = %d, stderr %q; want 0 and nothing", code, stderr)
 	}
 	golden(t, "output.json", stdout)
-	if in := w.lists.asked; len(in) != 1 || in[0] != (start.SurveyInput{Cwd: root, Target: "acme-prod/production"}) {
+	if in := w.lists.asked; len(in) != 1 || in[0] != (survey{Cwd: root, Target: "acme-prod/production"}) {
 		t.Errorf("terrace output asked %+v, want acme-prod/production from %s", in, root)
 	}
 }
@@ -426,7 +455,7 @@ func TestLsGivesEachUnitWithWhatTheRunsSay(t *testing.T) {
 		t.Errorf("terrace ls --json = %d, stderr %q; want 0 and nothing", code, stderr)
 	}
 	golden(t, "ls.json", stdout)
-	if in := w.lists.asked; len(in) != 1 || in[0] != (start.SurveyInput{Cwd: root, Target: "."}) {
+	if in := w.lists.asked; len(in) != 1 || in[0] != (survey{Cwd: root, Target: "."}) {
 		t.Errorf("terrace ls asked %+v, want the current folder, %s", in, root)
 	}
 }
@@ -515,6 +544,18 @@ func someAccounts() []lists.Account {
 	}
 }
 
+// unguardedAccounts are an estate's with no account guard, the
+// environment holding no credentials, so its own config chooses them: no
+// account terrace knows.
+func unguardedAccounts() []lists.Account {
+	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
+	return []lists.Account{{
+		Tiers: []config.TierName{"production"},
+		Profiles: []lists.Profile{{Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
+			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}},
+	}}
+}
+
 // outOfReach is a login, and a write-access check, the cloud out of reach
 // couldn't tell.
 var outOfReach = lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-staging: the cloud is out of reach"}
@@ -540,13 +581,8 @@ func TestAccountsGivesEachAccount(t *testing.T) {
 // reason; and decision 83: the list says terrace doesn't know the estate's
 // accounts, in place of a row for them.
 func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
-	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
 	w := newWorld(t)
-	w.lists.accounts = []lists.Account{{
-		Tiers: []config.TierName{"production"},
-		Profiles: []lists.Profile{{Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
-			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}},
-	}}
+	w.lists.accounts = unguardedAccounts()
 
 	code, stdout, stderr := w.terrace("accounts", "--json")
 

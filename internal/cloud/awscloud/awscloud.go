@@ -54,6 +54,11 @@ type AWS struct {
 	client  func(caBundle string) (aws.HTTPClient, error)
 	retries int
 	pace    time.Duration
+	// renewing holds each sign-in's renewal to one caller at a time.
+	renewing renewals
+	// prompting keeps the environment's config where its credentials may
+	// ask the person something.
+	prompting prompting
 }
 
 // New is AWS, reading the AWS config under cfg.Home.

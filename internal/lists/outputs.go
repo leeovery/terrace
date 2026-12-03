@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/start"
@@ -43,9 +44,16 @@ func (l Lister) Outputs(ctx context.Context, in start.SurveyInput) (_ Listing[te
 	read.OnStart = func(runner.Started) {
 		_ = scratch.ForgetLog() // where it can't, Remove takes it as the read ends, or the next read's sweep
 	}
-	reads, err := l.Terragrunt.Outputs(ctx, read)
+	reads, err := l.readOutputs(ctx, in.Tell, read)
 	if err != nil {
 		return Listing[terragrunt.UnitOutputs]{}, &ReadError{Err: err}
 	}
 	return Listing[terragrunt.UnitOutputs]{Target: r.Target, RootName: r.Identity.Name(), Units: reads}, nil
+}
+
+// readOutputs reads the outputs of in's units in one Terragrunt call, told
+// as PartOutputs, counting the units.
+func (l Lister) readOutputs(ctx context.Context, tell progress.Tell, in terragrunt.OutputsInput) ([]terragrunt.UnitOutputs, error) {
+	defer tell.Start(PartOutputs, len(in.Units))()
+	return l.Terragrunt.Outputs(ctx, in)
 }

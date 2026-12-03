@@ -66,7 +66,7 @@ func TestBareTerraceWithoutATerminalPrintsTheRunsGoingAndTheLogins(t *testing.T)
 	if strings.Contains(stdout, "\x1b") {
 		t.Errorf("terrace printed %q, want no escape", stdout)
 	}
-	if want := []start.SurveyInput{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
+	if want := []survey{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
 		t.Errorf("terrace surveyed %+v and asked the logins %d times, want %+v once each", w.lists.asked, w.lists.logins, want)
 	}
 }
@@ -168,7 +168,7 @@ func TestBareTerraceInATerminalOpensHome(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(out, alternate) || !strings.HasSuffix(out, normal) {
 		t.Errorf("terrace = %d, wrote %q; want 0, home on the alternate screen, then the terminal given back", code, out)
 	}
-	if want := []start.SurveyInput{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
+	if want := []survey{{Cwd: root, Whole: true}}; !slices.Equal(w.lists.asked, want) || w.lists.logins != 1 {
 		t.Errorf("home surveyed %+v and asked the logins %d times, want %+v once each", w.lists.asked, w.lists.logins, want)
 	}
 }
@@ -334,9 +334,35 @@ func TestAKeyThatLeavesHomeHandsOverToItsCommand(t *testing.T) {
 				w.launcher.asked[0].Target != want.Target || w.launcher.asked[0].By != want.By {
 				t.Errorf("launched %+v; want %+v", w.launcher.asked, want)
 			}
-			if !slices.Equal(w.launcher.givenBack, []bool{true}) {
-				t.Errorf("at the launch, home's keys and Ctrl-Z given back: %v, want true", w.launcher.givenBack)
+			if !slices.Equal(w.launcher.handedOn, []bool{true}) {
+				t.Errorf("at the launch, home's keys and Ctrl-Z given back to the start's display: %v, want true", w.launcher.handedOn)
 			}
 		})
+	}
+}
+
+// Home full screen asks first for the environment's credentials, where
+// they may ask the person something, before it opens, naming the verbs
+// whose phases its logins are of, as accounts does; home printed, with no
+// terminal to take, asks nothing first.
+func TestHomeAsksPromptingCredentialsFirstBeforeItOpens(t *testing.T) {
+	w := newWorld(t)
+	w.lists.units = homeUnits()
+	scr := &screen{cols: 108, rows: 24}
+	w.screen = scr
+	w.prompts = &prompter{untouched: func() bool { return !scr.claimed() }}
+
+	inHome(t, w, homeStep{"vpc", terminal.Key{Rune: 'q'}})
+
+	if want := []config.Verb{config.VerbApply, config.VerbDestroy}; !w.prompts.askedOnly(want) {
+		t.Errorf("home asked first %v, the terminal untouched %t; want %v, untouched", w.prompts.asked, w.prompts.wasUntouched, want)
+	}
+
+	printed := newWorld(t)
+	printed.lists.units = homeUnits()
+	printed.prompts = &prompter{untouched: func() bool { return true }}
+	printed.terrace()
+	if !printed.prompts.askedOnly() {
+		t.Errorf("home printed asked first %v, want nothing", printed.prompts.asked)
 	}
 }

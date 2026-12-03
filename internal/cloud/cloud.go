@@ -70,6 +70,11 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
+// AtOnce is the most questions of the cloud terrace asks at once, across
+// accounts or credentials: few enough to keep clear of Identity Center's
+// rate limit on credentials, which a real estate met at some 90 at once.
+const AtOnce = 4
+
 // Cloud is everything terrace asks the cloud.
 type Cloud interface {
 	// Identity is whose credentials c are, and until when their sign-in
@@ -98,6 +103,15 @@ type Cloud interface {
 	// such sign-in; ErrBadProfile and ErrOutOfReach, wrapped; and ctx's own
 	// error where it ends.
 	StartSignIn(ctx context.Context, name config.ProfileName) (DeviceSignIn, error)
+}
+
+// Prompter is a Cloud some of whose credentials may ask the person
+// something on the terminal as they're asked for, such as a
+// credential_process wanting an MFA code. AskPromptingFirst asks for those
+// now, before a command takes the terminal, and their answer, a failure
+// too, stands for the command; it asks for nothing else.
+type Prompter interface {
+	AskPromptingFirst(ctx context.Context)
 }
 
 // Config is what a driver needs.

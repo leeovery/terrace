@@ -5,11 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
@@ -125,7 +128,7 @@ func TestWaitAndCancelRefuseARecordWithNoStartTheyKnow(t *testing.T) {
 	calls := map[string]func(context.Context, *record.Run) (record.RunState, error){
 		"Wait": runs.Wait,
 		"Cancel": func(ctx context.Context, r *record.Run) (record.RunState, error) {
-			return runs.Cancel(ctx, r, seam.ByAgent)
+			return runs.Cancel(ctx, r, seam.ByAgent, nil)
 		},
 	}
 	for name, call := range calls {
@@ -231,7 +234,7 @@ func TestWaitReturnsARunEndedWhoseProcessWentClosedAtOnce(t *testing.T) {
 func TestCancelEndsAWaitingRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := waiting(t, openStore(t, &clock{now: epoch}), config.VerbApply, seam.NeedClick)
-		done := background(func() (record.RunState, error) { return runs.Cancel(t.Context(), run, seam.ByAgent) })
+		done := background(func() (record.RunState, error) { return runs.Cancel(t.Context(), run, seam.ByAgent, nil) })
 		notYet(t, done, "Cancel() before the close")
 
 		appendAll(t, run, finished(seam.StateCancelled))
@@ -251,13 +254,43 @@ func TestCancelEndsAWaitingRun(t *testing.T) {
 func TestCancelWaitsForARunningRunToClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := applying(t, openStore(t, &clock{now: epoch}))
-		done := background(func() (record.RunState, error) { return runs.Cancel(t.Context(), run, seam.ByYou) })
+		done := background(func() (record.RunState, error) { return runs.Cancel(t.Context(), run, seam.ByYou, nil) })
 		notYet(t, done, "Cancel() while the run's units finish")
 
 		appendAll(t, run, seam.RoundFinished{Round: 1}, finished(seam.StateCancelled))
 
 		if r := <-done; r.err != nil || r.st.State != seam.StateCancelled {
 			t.Errorf("Cancel() = %s, %v, want cancelled", r.st.State, r.err)
+		}
+	})
+}
+
+// Decision 85: as cancel waits, it tells how many of the run's units
+// still run, once its record is caught up and as that changes.
+func TestCancelTellsHowManyUnitsStillRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		run := applying(t, openStore(t, &clock{now: epoch}))
+		appendAll(t, run, seam.Progress{Phase: seam.PhaseApply, Round: 1, Total: 4, Running: 3}, seam.Progress{Phase: seam.PhaseApply, Round: 1, Total: 4, Running: 2})
+		var (
+			mu   sync.Mutex
+			told []progress.Report
+		)
+		tell := func(r progress.Report) {
+			mu.Lock()
+			defer mu.Unlock()
+			told = append(told, r)
+		}
+		done := background(func() (record.RunState, error) { return runs.Cancel(t.Context(), run, seam.ByYou, tell) })
+		notYet(t, done, "Cancel() while the run's units finish")
+
+		appendAll(t, run, seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 1, Total: 4, Running: 1}, seam.RoundFinished{Round: 1}, finished(seam.StateCancelled))
+
+		if r := <-done; r.err != nil || r.st.State != seam.StateCancelled {
+			t.Fatalf("Cancel() = %s, %v, want cancelled", r.st.State, r.err)
+		}
+		want := []progress.Report{{Part: runs.PartFinishing, Count: 2}, {Part: runs.PartFinishing, Count: 1}}
+		if !slices.Equal(told, want) {
+			t.Errorf("Cancel() told %+v, want %+v", told, want)
 		}
 	})
 }
@@ -269,7 +302,7 @@ func TestCancelOfARunAlreadyCancellingWaitsForItsClose(t *testing.T) {
 		if _, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaTerminal); err != nil {
 			t.Fatal(err)
 		}
-		done := background(func() (record.RunState, error) { return runs.Cancel(t.Context(), run, seam.ByAgent) })
+		done := background(func() (record.RunState, error) { return runs.Cancel(t.Context(), run, seam.ByAgent, nil) })
 		notYet(t, done, "Cancel() of a run cancelling")
 
 		appendAll(t, run, seam.RoundFinished{Round: 1}, finished(seam.StateCancelled))
@@ -283,7 +316,7 @@ func TestCancelOfARunAlreadyCancellingWaitsForItsClose(t *testing.T) {
 func TestCancelOfARunThatHasEndedIsRefused(t *testing.T) {
 	run := startRun(t, openStore(t, &clock{now: epoch}), started(config.VerbApply), planned(seam.NeedNone), finished(seam.StateDone))
 
-	_, err := runs.Cancel(t.Context(), run, seam.ByAgent)
+	_, err := runs.Cancel(t.Context(), run, seam.ByAgent, nil)
 
 	if e, ok := errors.AsType[*record.NotWaitingError](err); !ok || e.Run.State != seam.StateDone {
 		t.Errorf("Cancel(a run done) error = %v, want a *record.NotWaitingError naming it done", err)

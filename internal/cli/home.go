@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/fanout"
 	"github.com/leeovery/terrace/internal/home"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/lists"
@@ -38,8 +39,10 @@ type resizer interface {
 var errNoKeys = errors.New("the terminal's keys can't be read")
 
 // home is terrace with no command (3.1.3): home full screen where stdin
-// and stdout are a terminal that isn't dumb, its keys read; and else the
-// runs going or waiting and the accounts' logins, printed. A key that
+// and stdout are a terminal that isn't dumb, its keys read, the
+// environment's credentials asked for first where they may ask the person
+// something (askPromptingFirst); and else the runs going or waiting and
+// the accounts' logins, printed. A key that
 // leaves home for a run hands over to show, watch, plan or apply, as
 // though that command were typed, once the terminal is put back; what home
 // gathered behind it, stopped as it ended, is waited for after.
@@ -57,6 +60,7 @@ func (c commands) home(cmd *cobra.Command) error {
 	if !c.deps.Terminals.asks() || c.deps.Screen == nil || c.getenv()("TERM") == "dumb" {
 		return c.homePlain(cmd, src)
 	}
+	c.askPromptingFirst(cmd.Context(), everyday...)
 	left, err := c.homeScreen(cmd, src)
 	if errors.Is(err, errNoKeys) {
 		return c.homePlain(cmd, src)
@@ -169,7 +173,10 @@ type homeSource struct {
 	found      bool
 	generation int
 	failed     error
-	signed     []home.Login
+	// signed are the logins as last asked, and checked whether they've
+	// been asked once yet.
+	signed  []home.Login
+	checked bool
 	// seen are the runs as the units' histories were last read for them.
 	seen string
 }
@@ -204,11 +211,12 @@ func (s *homeSource) start(ctx context.Context) (stop func()) {
 }
 
 // panicError is a panic behind home, as home's error: of the state kind,
-// as a panic reading a run's record is.
+// as a panic reading a run's record is. It reads on one line, as the value
+// panicked with, without the stack it was carried with.
 type panicError struct{ value any }
 
 func (e panicError) Error() string {
-	return fmt.Sprintf("home's discovery or logins panicked: %v", e.value)
+	return fmt.Sprintf("home's discovery or logins panicked: %v", fanout.ValueOf(e.value))
 }
 
 func (panicError) Kind() errkind.Kind { return errkind.KindState }
@@ -243,11 +251,13 @@ func (s *homeSource) watchLogins(ctx context.Context, e lists.Estate) {
 	tick := time.NewTicker(LoginsEvery)
 	defer tick.Stop()
 	for {
-		if l, err := s.logins(ctx, e); err == nil {
-			s.mu.Lock()
+		l, err := s.logins(ctx, e)
+		s.mu.Lock()
+		if err == nil {
 			s.signed = l
-			s.mu.Unlock()
 		}
+		s.checked = true
+		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
@@ -267,7 +277,7 @@ func (s *homeSource) World(ctx context.Context) (home.World, error) {
 	}
 	s.mu.Lock()
 	units, generation, seen := slices.Clone(s.units), s.generation, s.seen
-	w.RootName, w.Logins, w.Finding = s.rootName, s.signed, !s.found
+	w.RootName, w.Logins, w.CheckingLogins, w.Finding = s.rootName, s.signed, !s.checked, !s.found
 	failed := s.failed
 	s.mu.Unlock()
 	if failed != nil {
@@ -356,7 +366,7 @@ func (s *homeSource) listed(st record.RunState) listview.Run {
 
 // logins are e's accounts' logins, asked of the cloud as accounts asks.
 func (s *homeSource) logins(ctx context.Context, e lists.Estate) ([]home.Login, error) {
-	accounts, err := s.c.deps.Lists.Logins(ctx, e)
+	accounts, err := s.c.deps.Lists.Logins(ctx, e, nil)
 	if err != nil {
 		return nil, err
 	}

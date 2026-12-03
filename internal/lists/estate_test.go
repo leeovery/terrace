@@ -29,12 +29,12 @@ func TestAnEstateIsSurveyedOnceAndItsLoginsAskedAgain(t *testing.T) {
 	if e.RootName != "infra" || len(e.Units) != len(s.survey.Units) || e.Units[0].Account != prod.Dir {
 		t.Errorf("Estate() = %s with %+v, want infra with the survey's units, in their accounts", e.RootName, e.Units)
 	}
-	first, err := l.Logins(t.Context(), e)
+	first, err := l.Logins(t.Context(), e, nil)
 	if err != nil {
 		t.Fatalf("Logins() error = %v", err)
 	}
 	calls := c.IdentityCalls(cloud.ProfileCredentials("acme-prod"))
-	again, err := l.Logins(t.Context(), e)
+	again, err := l.Logins(t.Context(), e, nil)
 	if err != nil {
 		t.Fatalf("Logins() again error = %v", err)
 	}
@@ -57,7 +57,7 @@ func TestAnEstateOfNoUnitsOrOddProfiles(t *testing.T) {
 	if err != nil || len(e.Units) != 0 {
 		t.Errorf("Estate() of no units = %+v, %v; want none", e, err)
 	}
-	if got, err := none.Logins(t.Context(), e); err != nil || len(got) != 0 {
+	if got, err := none.Logins(t.Context(), e, nil); err != nil || len(got) != 0 {
 		t.Errorf("Logins() of no units = %+v, %v; want none", got, err)
 	}
 
@@ -68,7 +68,7 @@ func TestAnEstateOfNoUnitsOrOddProfiles(t *testing.T) {
 	if err != nil || len(e.Units) != 1 {
 		t.Fatalf("Estate() = %+v, %v; want its unit", e, err)
 	}
-	_, err = l.Logins(t.Context(), e)
+	_, err = l.Logins(t.Context(), e, nil)
 	if _, ok := errors.AsType[*config.ProfilesError](err); !ok || c.IdentityCalls(cloud.ProfileCredentials("acme{prod}")) != 0 {
 		t.Errorf("Logins() = %v, want a *config.ProfilesError, asking the cloud nothing", err)
 	}

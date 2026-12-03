@@ -2,7 +2,8 @@
 // (design/terminal-ui.md, "The full-screen views"): the terminal's
 // alternate screen, entered and left so the terminal ends as it was, a
 // view drawn whole into it and drawn again on every key, resize and
-// second, and the person's Ctrl-Z. It holds the key line too.
+// second, and at every spinner frame while something it shows is under
+// way, and the person's Ctrl-Z. It holds the key line too.
 package screen
 
 import (
@@ -50,6 +51,14 @@ type View interface {
 type ShownView interface {
 	View
 	Shown(at time.Time)
+}
+
+// BusyView is a view that shows something under way while Busy says so, a
+// spinner turning: the surface draws it again at every spinner frame
+// meanwhile, and otherwise only as it's told of the time (decision 85).
+type BusyView interface {
+	View
+	Busy() bool
 }
 
 // The escapes the surface writes: the alternate screen entered and left,
@@ -143,12 +152,14 @@ func (s *Surface) Run(ctx context.Context, v View) (err error) {
 	}()
 	tick := time.NewTicker(TickEvery)
 	defer tick.Stop()
+	frame := time.NewTicker(flow.SpinnerFrame)
+	defer frame.Stop()
 	s.retake()
 	if err := s.draw(v); err != nil {
 		return err
 	}
 	for {
-		done, err := s.next(ctx, v, tick.C)
+		done, err := s.next(ctx, v, tick.C, busy(v, frame.C))
 		if done || err != nil || ctx.Err() != nil {
 			return err
 		}
@@ -158,12 +169,23 @@ func (s *Surface) Run(ctx context.Context, v View) (err error) {
 	}
 }
 
-// next waits for what changes the view: a key, a resize, a second gone,
-// or Ctrl-Z; and reports whether the view is done.
-func (s *Surface) next(ctx context.Context, v View, tick <-chan time.Time) (bool, error) {
+// busy is frame where v shows something under way, and else nil, which
+// never comes.
+func busy(v View, frame <-chan time.Time) <-chan time.Time {
+	if b, ok := v.(BusyView); ok && b.Busy() {
+		return frame
+	}
+	return nil
+}
+
+// next waits for what changes the view: a key, a resize, a second gone, a
+// spinner frame where frame comes, or Ctrl-Z; and reports whether the view
+// is done.
+func (s *Surface) next(ctx context.Context, v View, tick, frame <-chan time.Time) (bool, error) {
 	select {
 	case <-ctx.Done():
 		return true, nil
+	case <-frame:
 	case k := <-s.Keyboard.Keys:
 		return s.key(ctx, v, k)
 	case <-s.Resizes:

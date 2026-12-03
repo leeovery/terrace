@@ -25,7 +25,7 @@ func Plain(w World, width int, now time.Time) []ink.Row {
 		h.going(c, 0, now)
 	}
 	if len(w.Logins) > 0 {
-		h.logins(c, runs+1)
+		h.logins(c, runs+1, now)
 	}
 	return c.rows
 }

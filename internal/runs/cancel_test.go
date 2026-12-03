@@ -161,7 +161,7 @@ func TestCancelInterruptsTheTerragruntOfARunWhoseProcessHasGone(t *testing.T) {
 			ctx, stop := context.WithTimeout(t.Context(), wait)
 			defer stop()
 
-			st, err := runs.Cancel(ctx, run, seam.ByAgent)
+			st, err := runs.Cancel(ctx, run, seam.ByAgent, nil)
 
 			heard, _ := os.ReadFile(said)
 			if !tt.interrupted {

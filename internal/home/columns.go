@@ -276,7 +276,7 @@ func (h *Home) drawColumns(c *canvas, now time.Time) {
 	if l.fits {
 		h.recent(c, l.recentY, l.recentK, l.recent)
 	}
-	h.logins(c, l.loginsY)
+	h.logins(c, l.loginsY, now)
 	h.keyLine(c)
 }
 

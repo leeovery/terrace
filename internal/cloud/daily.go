@@ -62,6 +62,13 @@ func NewDaily(in DailyInput) (*Daily, error) {
 	return &Daily{Cloud: in.Cloud, dir: in.Dir, now: in.Now}, nil
 }
 
+// AskPromptingFirst is the cloud's, where it's a Prompter.
+func (d *Daily) AskPromptingFirst(ctx context.Context) {
+	if p, ok := d.Cloud.(Prompter); ok {
+		p.AskPromptingFirst(ctx)
+	}
+}
+
 // answerKey is what an answer is kept by.
 type answerKey struct {
 	account     account.ID

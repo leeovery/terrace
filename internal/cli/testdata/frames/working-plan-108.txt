@@ -1,0 +1,3 @@
+ terrace  plan acme-prod/production
+
+ ⠙ checking · logins · the config                                                                        2s

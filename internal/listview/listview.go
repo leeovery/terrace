@@ -67,3 +67,11 @@ func header(p *flow.Page, left []ink.Span, rights ...[]ink.Span) {
 	p.Header(left, rights...)
 	p.Gap(1)
 }
+
+// head is a list's header alone, at a terminal width columns wide, as
+// header writes it with rights.
+func head(width int, left []ink.Span, rights ...[]ink.Span) []ink.Row {
+	p := flow.NewPage(width)
+	p.Header(left, rights...)
+	return p.Rows()
+}

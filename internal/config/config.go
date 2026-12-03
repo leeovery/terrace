@@ -73,6 +73,21 @@ func (c *Config) TierFor(u unit.Path) Tier {
 	return c.tier(c.tierIndex(u)).clone()
 }
 
+// RunsWithEnvironment reports whether a run of one of verbs may run a
+// phase its start knows with the environment's own credentials, as a run
+// does a phase none of its units' tiers names a profile for (6.1.3):
+// where any tier, the default among them, names none for a phase the verb
+// runs in it. It reads no units, so it may say so of a run whose units'
+// tiers each name one.
+func (c *Config) RunsWithEnvironment(verbs ...Verb) bool {
+	for i := range len(c.tiers) + 1 {
+		if slices.ContainsFunc(verbs, c.tier(i).namesNoProfileFor) {
+			return true
+		}
+	}
+	return false
+}
+
 // clone is t with slices and maps of its own.
 func (t Tier) clone() Tier {
 	t.Match = slices.Clone(t.Match)

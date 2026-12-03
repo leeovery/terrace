@@ -9,8 +9,10 @@ import (
 
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/home"
+	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/screen"
 	"github.com/leeovery/terrace/internal/screen/screentest"
 	"github.com/leeovery/terrace/internal/seam"
@@ -90,17 +92,17 @@ func TestHomeWithNoUnitsDrawsItsFrame(t *testing.T) {
 	}
 }
 
-// Decision 76: while discovery runs, home shows the units the last one
-// kept, uncounted, its header's spinner turning a frame with each second,
-// alone where its words don't fit.
-func TestWhileFindingTheSpinnerTurnsWithTheClock(t *testing.T) {
+// Decisions 76 and 85: while discovery runs, home shows the units the
+// last one kept, uncounted, its header's spinner turning a frame with each
+// spinner frame, alone where its words don't fit.
+func TestWhileFindingTheSpinnerTurns(t *testing.T) {
 	t.Parallel()
 	size := screen.Size{Cols: 108, Rows: 24}
 	h := home.New(nil, findingWorld())
 	for i, want := range []string{"⠋ finding units", "⠙ finding units", "⠹ finding units"} {
-		header := h.Draw(size, at1410.Add(time.Duration(i)*time.Second))[0].Text()
+		header := h.Draw(size, at1410.Add(time.Duration(i)*flow.SpinnerFrame))[0].Text()
 		if !strings.HasSuffix(header, want) {
-			t.Errorf("%ds on, the header reads %q, want it to end %q", i, header, want)
+			t.Errorf("%d frames on, the header reads %q, want it to end %q", i, header, want)
 		}
 	}
 	w := findingWorld()
@@ -108,6 +110,47 @@ func TestWhileFindingTheSpinnerTurnsWithTheClock(t *testing.T) {
 	if header := home.New(nil, w).Draw(screen.Size{Cols: 52, Rows: 30}, at1410)[0].Text(); !strings.HasSuffix(header, " ⠋") || strings.Contains(header, "finding") {
 		t.Errorf("at 52 columns the header reads %q, want the spinner alone", header)
 	}
+}
+
+// Decision 85: until the logins first answer, their row reads that they're
+// being checked, its spinner turning; once they have, it holds them, and
+// where terrace knows none of their accounts, says so (decision 83). Home
+// is busy, drawn at every spinner frame, while it's finding units or
+// checking logins, and not otherwise.
+func TestUntilTheyAnswerTheLoginsAreBeingChecked(t *testing.T) {
+	t.Parallel()
+	w := homeWorld()
+	w.Logins, w.CheckingLogins = nil, true
+	h := home.New(nil, w)
+	rows := h.Draw(screen.Size{Cols: 108, Rows: 30}, at1410.Add(flow.SpinnerFrame))
+	if !hasLine(rows, " ⠙ checking logins") || !h.Busy() {
+		t.Errorf("checking the logins, home draws\n%s\nbusy %t; want a row reading \" ⠙ checking logins\", busy", texts(rows), h.Busy())
+	}
+	w.Logins, w.CheckingLogins = []home.Login{{Unknown: true}}, false
+	rows = home.New(nil, w).Draw(screen.Size{Cols: 108, Rows: 30}, at1410)
+	if !hasLine(rows, " · accounts unknown: add an account_guard to terrace.hcl") || hasLine(rows, " ⠋ checking logins") {
+		t.Errorf("answered with no account terrace knows, home draws\n%s\nwant the logins' row saying the accounts are unknown", texts(rows))
+	}
+	if h := home.New(nil, homeWorld()); h.Busy() {
+		t.Errorf("with every unit found and the logins answered, home is busy")
+	}
+	if h := home.New(nil, findingWorld()); !h.Busy() {
+		t.Errorf("finding units, home isn't busy")
+	}
+}
+
+// hasLine reports whether one of rows reads line.
+func hasLine(rows []ink.Row, line string) bool {
+	return slices.ContainsFunc(rows, func(r ink.Row) bool { return r.Text() == line })
+}
+
+// texts are rows' text, a line each.
+func texts(rows []ink.Row) string {
+	var b strings.Builder
+	for _, r := range rows {
+		b.WriteString(r.Text() + "\n")
+	}
+	return b.String()
 }
 
 // earlierCodes are the frames' recent runs, newest first.

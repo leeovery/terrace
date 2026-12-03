@@ -359,6 +359,14 @@ func signedWorld() home.World {
 	return w
 }
 
+// checkingWorld is home at 14:10 as its logins are first being checked
+// (home-checking-*, decision 85).
+func checkingWorld() home.World {
+	w := homeWorld()
+	w.Logins, w.CheckingLogins = nil, true
+	return w
+}
+
 // findingWorld is home at 14:10 while discovery runs in ~/infra, over the 41
 // units the last discovery kept (home-finding-*, decision 76).
 func findingWorld() home.World {

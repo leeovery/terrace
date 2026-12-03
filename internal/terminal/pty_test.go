@@ -92,6 +92,57 @@ func TestKeysModeSwitchesOffWhatCouldBreakTheView(t *testing.T) {
 	}
 }
 
+// Decision 85: the quiet mode a live block is drawn under, no keys read,
+// echoes nothing typed, so an Enter can't move the cursor under the block,
+// and holds nothing for a line; Ctrl-C still interrupts and Ctrl-\ still
+// quits, so a command that hangs can be ended; the extended keys and
+// Ctrl-S are switched off, and no signal flushes; and it's put back as it
+// was.
+func TestQuietModeEchoesNothingAndKeepsCtrlC(t *testing.T) {
+	t.Parallel()
+	tty, other := pty(t)
+	fd := int(tty.Fd())
+	was, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore, err := quietMode(tty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.Lflag&(unix.ICANON|unix.ECHO|unix.IEXTEN) != 0 || set.Lflag&(unix.ISIG|unix.NOFLSH) != unix.ISIG|unix.NOFLSH {
+		t.Errorf("lflag = %#x, want ICANON, ECHO and IEXTEN cleared, ISIG and NOFLSH set", set.Lflag)
+	}
+	if set.Iflag&unix.IXON != 0 || set.Cc[unix.VINTR] != was.Cc[unix.VINTR] || set.Cc[unix.VQUIT] != was.Cc[unix.VQUIT] {
+		t.Errorf("iflag = %#x, VINTR = %#x, VQUIT = %#x; want IXON cleared, Ctrl-C and Ctrl-\\ kept", set.Iflag, set.Cc[unix.VINTR], set.Cc[unix.VQUIT])
+	}
+
+	if _, err := other.WriteString("x\r"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tty.WriteString("M"); err != nil {
+		t.Fatal(err)
+	}
+	if got := written(t, other, 1); got != "M" {
+		t.Errorf("typed x and Enter, the terminal showed %q before what was drawn, want nothing", got)
+	}
+
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	back, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Lflag != was.Lflag || back.Iflag != was.Iflag || back.Cc != was.Cc {
+		t.Error("the terminal wasn't put back as it was")
+	}
+}
+
 // The background is asked with the terminal already set, and read until
 // the terminal answers DA1, every byte kept for the keys' decoder, which
 // drops the answers and keeps the keys typed among them: an answer never
@@ -318,5 +369,30 @@ func TestClosingKeysWaitsForTheAnswerToDA1(t *testing.T) {
 				t.Errorf("Close took %s, want between %s and %s", took, tt.least, tt.most)
 			}
 		})
+	}
+}
+
+// A hush outside the terminal's foreground sets nothing, as setting it
+// would stop the process, and nor does Back until the process is in the
+// foreground.
+func TestAHushOutsideTheForegroundSetsNothing(t *testing.T) {
+	t.Parallel()
+	tty, _ := pty(t)
+	was, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TIOCGETA)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := Hush(tty)
+	back, err := h.Back()
+
+	if back || err != nil {
+		t.Errorf("Back() outside the foreground = %t, %v; want nothing set, and no error", back, err)
+	}
+	if now, err := unix.IoctlGetTermios(int(tty.Fd()), unix.TIOCGETA); err != nil || now.Lflag != was.Lflag {
+		t.Errorf("the terminal was set, %v", err)
+	}
+	if err := h.Close(); err != nil {
+		t.Errorf("Close() = %v, want nothing to put back", err)
 	}
 }

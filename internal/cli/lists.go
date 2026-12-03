@@ -14,6 +14,7 @@ import (
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/listview"
+	"github.com/leeovery/terrace/internal/progress"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/start"
@@ -26,9 +27,9 @@ import (
 type Lists interface {
 	Outputs(ctx context.Context, in start.SurveyInput) (lists.Listing[terragrunt.UnitOutputs], error)
 	Units(ctx context.Context, in start.SurveyInput) (lists.Listing[lists.Unit], error)
-	Accounts(ctx context.Context, cwd string) ([]lists.Account, error)
+	Accounts(ctx context.Context, cwd string, tell progress.Tell) ([]lists.Account, error)
 	Estate(ctx context.Context, cwd string) (lists.Estate, error)
-	Logins(ctx context.Context, e lists.Estate) ([]lists.Account, error)
+	Logins(ctx context.Context, e lists.Estate, tell progress.Tell) ([]lists.Account, error)
 }
 
 // emitList writes v where --json is set, and else the list's rows, as
@@ -42,35 +43,17 @@ func (c commands) emitList(cmd *cobra.Command, f format, v any, rows func(width 
 
 // printed prints rows to cmd's stdout once, laid out for where it prints:
 // at a terminal's width, in colour, or as plain text at the flow's widest
-// where stdout is no terminal (8.2.3). A list prints and exits, so of a
-// terminal it asks only its background, for its shade, once its rows are
-// gathered, where stdin is the terminal too and it isn't dumb: it reads no
-// keys and takes no Ctrl-Z. SIGTERM and SIGHUP end the wait for its answer
-// as an interrupt does (Deps.Terminated), the terminal put back. A terminal
-// that can't be put back after is the command's error, once the rows are
-// printed.
+// where stdout is no terminal (8.2.3). Of a terminal it asks only its
+// background, as listPalette does: it reads no keys and takes no Ctrl-Z.
+// A terminal that can't be put back after is the command's error, once
+// the rows are printed.
 func (c commands) printed(cmd *cobra.Command, rows func(width int) []ink.Row) error {
 	ctx, stop := c.terminable(cmd.Context())
 	defer stop()
-	getenv := c.getenv()
-	screen := c.deps.Screen
-	tty := c.deps.Terminals.Stdout && screen != nil
-	pal := ink.Palette{Depth: ink.DepthOf(getenv, tty)}
+	pal, asked := c.listPalette(ctx)
 	width := flow.MostWidth
-	if tty {
-		width, _ = screen.Size()
-	}
-	var asked error
-	if pal.Depth != ink.DepthNone {
-		var background func() (ink.RGB, bool)
-		if tty && c.deps.Terminals.Stdin && getenv("TERM") != "dumb" {
-			background = func() (ink.RGB, bool) {
-				bg, ok, err := screen.Background(ctx)
-				asked = err
-				return bg, ok
-			}
-		}
-		pal.Shade = shade(getenv, background)
+	if c.deps.Terminals.Stdout && c.deps.Screen != nil {
+		width, _ = c.deps.Screen.Size()
 	}
 	if err := flow.NewLines(cmd.OutOrStdout(), pal).Draw(rows(width), nil); err != nil {
 		return err
@@ -78,29 +61,59 @@ func (c commands) printed(cmd *cobra.Command, rows func(width int) []ink.Row) er
 	return asked
 }
 
-// surveyed is what ask gives of target, read from the folder the command
-// runs in, where a refusal's words are written from, as a start's are,
-// and the repo the folder is in. A list starts nothing that should outlive
-// terrace, so SIGTERM and SIGHUP end ask's ctx as an interrupt does
-// (Deps.Terminated): Terragrunt is stopped, and the read cleans up after
-// itself.
-func surveyed[T any](ctx context.Context, c commands, target string, ask func(context.Context, start.SurveyInput) (T, error)) (T, runs.Repo, error) {
+// listPalette is the colours a list prints in: in a terminal, its shade
+// as its background answers, asked alone where stdin is the terminal too
+// and it isn't dumb, the keys read only for the answer; and the error of
+// putting the terminal back after, where it was asked. SIGTERM and SIGHUP
+// end the wait for its answer as an interrupt does, as they end ctx
+// (Deps.Terminated).
+func (c commands) listPalette(ctx context.Context) (ink.Palette, error) {
+	getenv := c.getenv()
+	tty := c.deps.Terminals.Stdout && c.deps.Screen != nil
+	pal := ink.Palette{Depth: ink.DepthOf(getenv, tty)}
+	if pal.Depth == ink.DepthNone {
+		return pal, nil
+	}
+	var (
+		background func() (ink.RGB, bool)
+		asked      error
+	)
+	if tty && c.deps.Terminals.Stdin && getenv("TERM") != "dumb" {
+		background = func() (ink.RGB, bool) {
+			bg, ok, err := c.deps.Screen.Background(ctx)
+			asked = err
+			return bg, ok
+		}
+	}
+	pal.Shade = shade(getenv, background)
+	return pal, asked
+}
+
+// here is the folder the command runs in, where a refusal's words are
+// written from, as a start's are, and the repo it's in.
+func (c commands) here(ctx context.Context) (string, runs.Repo, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
-		var none T
-		return none, runs.Repo{}, fmt.Errorf("read the current folder: %w", err)
+		return "", runs.Repo{}, fmt.Errorf("read the current folder: %w", err)
 	}
+	return cwd, c.locate(ctx, cwd), nil
+}
+
+// surveyed is what ask gives of in, a survey from a folder in r. A list
+// starts nothing that should outlive terrace, so SIGTERM and SIGHUP end
+// ask's ctx as an interrupt does (Deps.Terminated): Terragrunt is
+// stopped, and the read cleans up after itself.
+func surveyed[T any](ctx context.Context, c commands, r runs.Repo, in start.SurveyInput, ask func(context.Context, start.SurveyInput) (T, error)) (T, error) {
 	listCtx, stop := c.terminable(ctx)
 	defer stop()
-	got, err := ask(listCtx, start.SurveyInput{Cwd: cwd, Target: target})
-	r := c.locate(ctx, cwd)
+	got, err := ask(listCtx, in)
 	if err != nil {
 		if listCtx.Err() != nil && ctx.Err() == nil {
 			err = &signalledError{err: err}
 		}
-		return got, r, within(r, err)
+		return got, within(r, err)
 	}
-	return got, r, nil
+	return got, nil
 }
 
 // terminable is ctx, ended too as Deps.Terminated ends it, where it's set.
@@ -119,11 +132,18 @@ func (c commands) outputCommand() *cobra.Command {
 		Short: "Print each unit's outputs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			read, _, err := surveyed(cmd.Context(), c, args[0], c.deps.Lists.Outputs)
+			cwd, r, err := c.here(cmd.Context())
 			if err != nil {
 				return err
 			}
-			return c.emitList(cmd, out, c.shapes(cmd.Context(), runs.Repo{}).outputs(read.Units), outputsView(args[0], read).Rows)
+			shown := showing{head: listview.Outputs{Target: args[0]}.Head, words: outputDoing, logins: []config.Verb{config.VerbOutput}}
+			return c.gathered(cmd, out, shown, func(ctx context.Context, tell progress.Tell) (page, error) {
+				read, err := surveyed(ctx, c, r, start.SurveyInput{Cwd: cwd, Target: args[0], Tell: tell}, c.deps.Lists.Outputs)
+				if err != nil {
+					return page{}, err
+				}
+				return page{json: c.shapes(ctx, runs.Repo{}).outputs(read.Units), rows: outputsView(args[0], read).Rows}, nil
+			})
 		},
 	}
 	out.bind(cmd)
@@ -160,14 +180,19 @@ func (c commands) lsCommand() *cobra.Command {
 			if len(args) > 0 {
 				target = args[0]
 			}
-			listed, r, err := surveyed(cmd.Context(), c, target, c.deps.Lists.Units)
+			cwd, r, err := c.here(cmd.Context())
 			if err != nil {
 				return err
 			}
-			sh := c.shapes(cmd.Context(), runs.Repo{})
-			view := listview.Ls{Repo: c.homed(r.Root), Path: target,
-				Tree: listview.Tree{From: listed.Target, RootName: listed.RootName, Units: listed.Units, When: c.when()}}
-			return c.emitList(cmd, out, sh.units(listed.Units), view.Rows)
+			view := listview.Ls{Repo: c.homed(r.Root), Path: target}
+			return c.gathered(cmd, out, showing{head: view.Head, words: lsDoing}, func(ctx context.Context, tell progress.Tell) (page, error) {
+				listed, err := surveyed(ctx, c, r, start.SurveyInput{Cwd: cwd, Target: target, Tell: tell}, c.deps.Lists.Units)
+				if err != nil {
+					return page{}, err
+				}
+				view.Tree = listview.Tree{From: listed.Target, RootName: listed.RootName, Units: listed.Units, When: c.when()}
+				return page{json: c.shapes(ctx, runs.Repo{}).units(listed.Units), rows: view.Rows}, nil
+			})
 		},
 	}
 	out.bind(cmd)
@@ -183,17 +208,24 @@ func (c commands) accountsCommand() *cobra.Command {
 		Short: "List each account's login, delete sign-in and write-access warning",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			accounts, r, err := surveyed(cmd.Context(), c, "", func(ctx context.Context, in start.SurveyInput) ([]lists.Account, error) {
-				return c.deps.Lists.Accounts(ctx, in.Cwd)
-			})
+			cwd, r, err := c.here(cmd.Context())
 			if err != nil {
 				return err
 			}
-			view := listview.Accounts{Repo: c.homed(r.Root), Accounts: make([]listview.Account, len(accounts)), When: c.when()}
-			for i, a := range accounts {
-				view.Accounts[i] = listview.Account{Account: a}
-			}
-			return c.emitList(cmd, out, c.shapes(cmd.Context(), runs.Repo{}).accounts(accounts), view.Rows)
+			view := listview.Accounts{Repo: c.homed(r.Root)}
+			return c.gathered(cmd, out, showing{head: view.Head, words: accountsDoing, logins: everyday}, func(ctx context.Context, tell progress.Tell) (page, error) {
+				accounts, err := surveyed(ctx, c, r, start.SurveyInput{Cwd: cwd, Tell: tell}, func(ctx context.Context, in start.SurveyInput) ([]lists.Account, error) {
+					return c.deps.Lists.Accounts(ctx, in.Cwd, in.Tell)
+				})
+				if err != nil {
+					return page{}, err
+				}
+				view.Accounts, view.When = make([]listview.Account, len(accounts)), c.when()
+				for i, a := range accounts {
+					view.Accounts[i] = listview.Account{Account: a}
+				}
+				return page{json: c.shapes(ctx, runs.Repo{}).accounts(accounts), rows: view.Rows}, nil
+			})
 		},
 	}
 	out.bind(cmd)

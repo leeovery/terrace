@@ -108,7 +108,7 @@ func TestStartRefusesAtTheFirstCheckThatFails(t *testing.T) {
 				w.discover(prodAPI)
 				w.cloud.SignOut(profile("acme-prod"))
 			},
-			verb: config.VerbApply, target: prodAPI.String(), wantKind: errkind.KindSignedOut, wantCalls: toFind, wantLogins: 1,
+			verb: config.VerbApply, target: prodAPI.String(), wantKind: errkind.KindSignedOut, wantCalls: toFind, wantLogins: 2,
 		},
 		{
 			name: "2.S6 credentials in another account than the guard expects read no config",

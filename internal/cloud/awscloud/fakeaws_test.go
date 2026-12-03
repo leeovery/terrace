@@ -303,10 +303,20 @@ type fakeAWS struct {
 	deniedFor map[string]bool
 	// renewed is the access token a renewal hands out, and renewal, where
 	// it's set, the status a renewal fails with, after onRenewal, where
-	// it's set, has run.
+	// it's set, has run. A refresh token renews once: spent are those
+	// sent, which the service refuses after.
 	renewed   string
 	renewal   int
 	onRenewal func()
+	spent     map[string]bool
+	// onTokenRefused, where it's set, runs as the portal refuses an access
+	// token it doesn't accept.
+	onTokenRefused func()
+	// lifetimes are the seconds each renewal's access token lasts, in
+	// turn, an hour once they're used up.
+	lifetimes []int
+	// durations are the DurationSeconds each AssumeRole asked for, in turn.
+	durations []string
 	// device is the device sign-in the OIDC service runs: the errors its
 	// token is asked for with in turn before it hands one out, and every
 	// call it's had of it, with what the call sent.
@@ -413,6 +423,7 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 		empty:          map[string]bool{},
 		deniedFor:      map[string]bool{},
 		renewed:        "tok-renewed",
+		spent:          map[string]bool{},
 		done:           make(chan struct{}),
 	}
 	f.srv = httptest.NewServer(f)
@@ -611,6 +622,9 @@ func (f *fakeAWS) token(r *http.Request) (string, bool) {
 
 func (f *fakeAWS) roleCredentials(w http.ResponseWriter, r *http.Request) {
 	if _, ok := f.token(r); !ok {
+		if f.onTokenRefused != nil {
+			f.onTokenRefused()
+		}
 		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
 		return
 	}
@@ -689,11 +703,22 @@ func (f *fakeAWS) createToken(w http.ResponseWriter, r *http.Request) {
 		portalError(w, f.renewal, code)
 		return
 	}
+	refresh, _ := body["refreshToken"].(string)
 	f.mu.Lock()
+	spent := f.spent[refresh]
+	f.spent[refresh] = true
 	f.tokens[f.renewed] = true
+	lifetime := 3600
+	if len(f.lifetimes) > 0 {
+		lifetime, f.lifetimes = f.lifetimes[0], f.lifetimes[1:]
+	}
 	f.mu.Unlock()
+	if spent {
+		portalError(w, http.StatusBadRequest, "InvalidGrantException")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	reply(w, `{"accessToken":%q,"expiresIn":3600,"refreshToken":"refresh-2","tokenType":"Bearer"}`, f.renewed)
+	reply(w, `{"accessToken":%q,"expiresIn":%d,"refreshToken":"refresh-2","tokenType":"Bearer"}`, f.renewed, lifetime)
 }
 
 // portalStatus is the HTTP status the portal gives each error code it
@@ -744,6 +769,9 @@ func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
 		}
 		queryResult(w, action, fmt.Sprintf(`<Arn>%s</Arn><UserId>AIDA</UserId><Account>%s</Account>`, caller, f.accountOf(key)))
 	case "AssumeRole":
+		f.mu.Lock()
+		f.durations = append(f.durations, r.PostForm.Get("DurationSeconds"))
+		f.mu.Unlock()
 		assumed, ok := f.assumable[r.PostForm.Get("RoleArn")]
 		if !ok {
 			queryError(w, http.StatusForbidden, "AccessDenied")

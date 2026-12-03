@@ -37,9 +37,12 @@ type World struct {
 	// Going are the runs going or waiting, newest first, and Recent the
 	// rest, newest first.
 	Going, Recent []listview.Run
-	// Logins are each account's login, nil until they're known.
-	Logins []Login
-	Zone   *time.Location
+	// Logins are each account's login, nil until they're known, and
+	// CheckingLogins whether they're being asked of the cloud for the
+	// first time, so they're to come (decision 85).
+	Logins         []Login
+	CheckingLogins bool
+	Zone           *time.Location
 }
 
 // Login is an account's everyday login, as home's login line says it: the

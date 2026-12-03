@@ -113,14 +113,18 @@ func (a *AWS) assumeRole(source aws.CredentialsProvider, r roleLink, client aws.
 	})
 }
 
+// ssoCredentials are the credentials of ic's permission set, from its
+// sign-in's cached access token, which a session's sign-in renews through
+// terrace (renewedSignIn) and the legacy form's never does.
 func (a *AWS) ssoCredentials(ic *cloud.IdentityCenter, client aws.HTTPClient) aws.CredentialsProvider {
 	path := a.tokenPath(ic)
-	return ssocreds.New(a.ssoClient(ic.Region, client), string(ic.AccountID), ic.RoleName, ic.StartURL, func(o *ssocreds.Options) {
+	roles := ssocreds.New(a.ssoClient(ic.Region, client), string(ic.AccountID), ic.RoleName, ic.StartURL, func(o *ssocreds.Options) {
 		o.CachedTokenFilepath = path
-		if ic.Session != "" {
-			o.SSOTokenProvider = ssocreds.NewSSOTokenProvider(a.oidcClient(ic.Region, client), path)
-		}
 	})
+	if ic.Session == "" {
+		return roles
+	}
+	return renewedSignIn{a: a, path: path, region: ic.Region, client: client, roles: roles}
 }
 
 // links describes the chain link by link, by what identifies each and
