@@ -498,6 +498,9 @@ func brief(st record.RunState, target string, zone *time.Location) flow.Brief {
 	}
 	if st.Summary != nil {
 		b.Summary = *st.Summary
+		if a := st.AnswerTo(st.Question); a != nil && st.Question.Round == st.Summary.Round {
+			b.Answer, b.AnsweredAt = a.Answered.Answer, a.At
+		}
 	}
 	return b
 }

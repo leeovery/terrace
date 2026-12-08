@@ -1,5 +1,5 @@
 terrace r6d9 · destroy acme-staging/staging/data · tier staging
-planned 15:06 · expires 16:06 · needs your click and sign-in
+planned 15:06 · plan expires 16:06 · can't be approved: no delete sign-in was set up
 
 ✖ destroys aws_s3_bucket.raw (bucket): it holds data
 ✖ destroys aws_db_instance.main (database): it holds data
@@ -7,8 +7,9 @@ planned 15:06 · expires 16:06 · needs your click and sign-in
 ✖ destroys aws_secretsmanager_secret.db_password (database): it holds data
 ▲ 24 resources destroyed
 
-+0 add · ~0 change · ±0 replace · -28 destroy · ←0 import
-4 units change
+28 to destroy
+4 units will change
 
-nothing can approve it: its delete sign-in wasn't set up when it started; to set it up, then plan again:
+It can't be approved: it needs a delete sign-in, and none was set up when it started.
+to see how to set one up, then plan again:
 terrace accounts

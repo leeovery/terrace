@@ -45,7 +45,7 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  accounts    List each account's login, delete sign-in and write-access warning\n" +
 		"  agent       Print the guide an agent reads before it runs terrace\n" +
 		"  apply       Plan a target's units, then apply them once approved\n" +
-		"  approve     Approve a run that waits for approval\n" +
+		"  approve     Approve a waiting run's plan\n" +
 		"  cancel      Cancel a run, wait while its running units finish, then print its close\n" +
 		"  claude      Write terrace's ask rules, hook and skill into the repo's Claude Code settings\n" +
 		"  destroy     Plan a destroy of a target's units, then destroy them once approved\n" +

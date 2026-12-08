@@ -1,7 +1,6 @@
 package flow
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,8 +15,9 @@ import (
 // round's summary, its target as commands write it, and the zone clock
 // times read in (design/terminal-ui.md, "Text outside the terminal");
 // whether the summary's question stands, unanswered; whether it's a
-// plan's offer, not yet taken; and whether nothing can approve it, as its
-// delete sign-in wasn't set up when the run started (5.1.6).
+// plan's, which can still be applied; whether it can't be approved, as no
+// delete sign-in was set up when the run started (5.1.6); and how the
+// summary's question was answered, and when.
 type Brief struct {
 	Run     seam.RunStarted
 	Summary seam.Summary
@@ -29,6 +29,10 @@ type Brief struct {
 	Standing      bool
 	Offer         bool
 	SignInMissing bool
+	// Answer is the answer to the summary's question, empty where none
+	// landed; AnsweredAt is when, an expiry's the plan's expiry.
+	Answer     seam.Answer
+	AnsweredAt time.Time
 }
 
 // needs is what the run's question asks for.
@@ -63,44 +67,76 @@ func Compact(b Brief) string {
 	sum := b.Summary
 	var lines []string
 	lines = append(lines, "terrace "+string(b.Run.Code)+" · "+string(b.Run.Verb)+" "+ink.Verbatim(b.Target)+" · tier "+b.tier())
-	when := []string{"planned " + Clock(sum.PlannedAt, b.zone())}
-	if !sum.ExpiresAt.IsZero() {
-		when = append(when, "expires "+Clock(sum.ExpiresAt, b.zone()))
-	}
-	if needs := b.needs(); needs != seam.NeedNone && needs != "" {
-		when = append(when, "needs "+NeedWords(needs))
-	}
-	lines = append(lines, strings.Join(when, " · "))
+	lines = append(lines, strings.Join(b.when(), " · "))
 	if flags := sorted(sum.Flags); len(flags) > 0 {
 		lines = append(lines, "")
 		for _, f := range flags {
 			lines = append(lines, compactFlag(say(f, sum, b.name)))
 		}
 	}
-	lines = append(lines, "", strings.Join(totalWords(sum.Totals()), " · "))
-	change := Plural(len(sum.Units), "unit", "units") + " change"
-	if n := len(sum.Unchanged); n > 0 {
-		change += ", " + strconv.Itoa(n) + " unchanged"
+	lines = append(lines, "")
+	if totals := totalWords(sum.Totals()); totals != "" {
+		lines = append(lines, totals)
 	}
-	lines = append(append(lines, change, ""), b.ending()...)
+	lines = append(append(lines, unitsChanging(len(sum.Units), len(sum.Unchanged)), ""), b.ending()...)
 	return strings.Join(lines, "\n") + "\n"
 }
 
+// when is the compact summary's line of times: when the run planned; then,
+// while its question stands, when the plan expires and what approving it
+// needs, or that it can't be approved; once the question is answered, how
+// and when.
+func (b Brief) when() []string {
+	sum := b.Summary
+	when := []string{"planned " + Clock(sum.PlannedAt, b.zone())}
+	switch {
+	case b.Standing:
+		if !sum.ExpiresAt.IsZero() {
+			when = append(when, "plan expires "+Clock(sum.ExpiresAt, b.zone()))
+		}
+		if b.SignInMissing {
+			return append(when, "can't be approved: no delete sign-in was set up")
+		}
+		if needs := b.needs(); needs != seam.NeedNone && needs != "" {
+			when = append(when, "needs "+NeedWords(needs))
+		}
+	case b.Answer != "":
+		when = append(when, string(b.Answer)+" "+Clock(b.AnsweredAt, b.zone()))
+	}
+	return when
+}
+
+// unitsChanging is how many of the plan's units will change, and how many
+// won't, where any won't.
+func unitsChanging(changing, unchanged int) string {
+	line := Plural(changing, "unit", "units") + " will change"
+	if changing == 0 {
+		line = "no units will change"
+	}
+	if unchanged > 0 {
+		line += ", " + strconv.Itoa(unchanged) + " won't"
+	}
+	return line
+}
+
 // ending is where the compact summary sends the reader: to approve the
-// question that stands, or take the offer, in watch; where nothing can
-// approve it, to set the delete sign-in up, then plan again; and where no
-// question stands, to see the run in full.
+// question that stands, or apply the plan, in watch; where it can't be
+// approved, to see how to set a delete sign-in up, then plan again; and
+// where no question stands, to see the run in full.
 func (b Brief) ending() []string {
 	watch := seam.StepCommand(seam.StepKindWatch, b.Run, "")
 	switch {
 	case !b.Standing:
-		return []string{"to see it in full:", seam.StepCommand(seam.StepKindShow, b.Run, "")}
+		return []string{"to see the run in full:", seam.StepCommand(seam.StepKindShow, b.Run, "")}
 	case b.SignInMissing:
-		return []string{"nothing can approve it: its delete sign-in wasn't set up when it started; to set it up, then plan again:", accountsCommand}
+		return []string{
+			"It can't be approved: it needs a delete sign-in, and none was set up when it started.",
+			"to see how to set one up, then plan again:", accountsCommand,
+		}
 	case b.Offer:
-		return []string{"to see it in full, and apply it there:", watch}
+		return []string{"to see the plan and apply it:", watch}
 	}
-	return []string{"to see it in full, and approve it there:", watch}
+	return []string{"to see the plan and approve it:", watch}
 }
 
 // tier is the run's tier as the texts name it.
@@ -128,57 +164,32 @@ func compactFlag(f said) string {
 	return line + after + strings.Join(f.detail, "; ")
 }
 
-// totalKinds are the kinds the totals always count; the others join them
-// only where there are any.
-var totalKinds = []seam.ChangeKind{
-	seam.ChangeKindAdd, seam.ChangeKindChange, seam.ChangeKindReplace, seam.ChangeKindDestroy, seam.ChangeKindImport,
-}
-
-// kindName is what the totals call changes of kind k.
-func kindName(k seam.ChangeKind) string {
-	if k == seam.ChangeKindForget {
-		return "removed"
+// totalWords are the plan's counts as the status row and OpenTofu's plan
+// word them: 17 to add, 20 to change.
+func totalWords(t seam.Totals) string {
+	var b strings.Builder
+	for _, s := range toWords(t) {
+		b.WriteString(s.Text)
 	}
-	return string(k)
-}
-
-// totalWords are the totals' counts, each with its kind's name: the five
-// kinds always, a move and a removal where there are any.
-func totalWords(t seam.Totals) []string {
-	var out []string
-	for _, k := range seam.ChangeKinds() {
-		n := t.Of(k)
-		if n == 0 && !slices.Contains(totalKinds, k) {
-			continue
-		}
-		out = append(out, ChangeMark(k).Text+strconv.Itoa(n)+" "+kindName(k))
-	}
-	return out
+	return b.String()
 }
 
 // OneLine is the one-line summary, the hook's reason inside Claude Code's
-// prompt for terrace approve (7.7.4): the code, verb, target and tier, the
-// counts, each red flag by name, the amber flags counted by kind, and what
-// the approval leads to.
+// prompt for terrace approve (7.7.4, decision 86): the code, verb, target
+// and tier, each red flag by name, the amber flags counted by what they
+// do, and what Yes does, as the question's own sentence says it.
 func OneLine(b Brief) string {
 	sum := b.Summary
 	parts := []string{"terrace " + string(b.Run.Code) + ": " + string(b.Run.Verb) + " " + ink.Verbatim(b.Target) +
 		" (tier " + b.tier() + ")"}
-	var counted []string
-	for _, s := range countsIn(sum.Totals(), func(seam.ChangeKind) ink.Pen { return ink.Plain }) {
-		if s.Text != " " {
-			counted = append(counted, s.Text)
-		}
-	}
-	if len(counted) > 0 {
-		parts = append(parts, strings.Join(counted, " "))
-	}
 	amber := map[seam.FlagKind]int{}
 	var amberKinds []seam.FlagKind
+	redDeletes := false
 	for _, f := range sorted(sum.Flags) {
 		switch f.Level {
 		case seam.FlagLevelRed, seam.FlagLevelError:
 			parts = append(parts, oneLineFlag(say(f, sum, b.name)))
+			redDeletes = redDeletes || f.Level == seam.FlagLevelRed && deletes(f.Kind)
 		case seam.FlagLevelAmber:
 			if amber[f.Kind] == 0 {
 				amberKinds = append(amberKinds, f.Kind)
@@ -190,11 +201,15 @@ func OneLine(b Brief) string {
 	if len(amberKinds) > 0 {
 		counts := make([]string, len(amberKinds))
 		for i, k := range amberKinds {
-			counts[i] = strconv.Itoa(amber[k]) + " " + amberWord(k, amber[k])
+			noun := "resource"
+			if redDeletes && deletes(k) {
+				noun = "other resource"
+			}
+			counts[i] = amberWords(k, Plural(amber[k], noun, noun+"s"))
 		}
 		parts = append(parts, flagMark(seam.FlagLevelAmber).Text+" "+strings.Join(counts, ", "))
 	}
-	return strings.Join(append(parts, b.leadsTo()), " · ")
+	return strings.Join(append(parts, b.yes()), " · ")
 }
 
 // oneLineFlag is a red flag by name, as the one-line summary has it.
@@ -211,46 +226,80 @@ func oneLineFlag(f said) string {
 	return f.mark.Text + " " + what
 }
 
-// amberWord is what n amber flags of kind k are counted as.
-func amberWord(k seam.FlagKind, n int) string {
-	word := map[seam.FlagKind]string{seam.FlagKindReplace: "replace", seam.FlagKindDestroy: "destroy", seam.FlagKindDrift: "drift"}[k]
-	if word == "" {
-		word = string(k)
+// deletes reports whether a flag of kind k destroys a resource, as a
+// replace does too.
+func deletes(k seam.FlagKind) bool { return k == seam.FlagKindReplace || k == seam.FlagKindDestroy }
+
+// amberWords are amber flags of kind k, verb first, on the resources
+// they count: destroys 2 resources. The one-line summary counts "other"
+// resources where a red flag in the line already deletes one.
+func amberWords(k seam.FlagKind, resources string) string {
+	switch k {
+	case seam.FlagKindReplace:
+		return "replaces " + resources
+	case seam.FlagKindDestroy:
+		return "destroys " + resources
+	case seam.FlagKindDrift:
+		return "reverts " + resources + " changed outside OpenTofu"
+	case seam.FlagKindImport, seam.FlagKindMove, seam.FlagKindForget, seam.FlagKindNextRound, seam.FlagKindMocked, seam.FlagKindError:
 	}
-	if n == 1 {
-		return word
-	}
-	return word + "s"
+	return string(k) + " " + resources
 }
 
-// leadsTo is what the approval leads to: the delete sign-in, or the run's
-// apply or destroy; or that nothing can approve it, its sign-in not set
-// up.
-func (b Brief) leadsTo() string {
+// yes is what a Yes on Claude Code's prompt does, as the question's
+// sentence says it: what it applies or destroys, and where; what the apply
+// destroys; and the delete sign-in the run then waits for, in the user's
+// terminal. Where the run can't be approved, it says so instead.
+func (b Brief) yes() string {
 	if b.SignInMissing {
-		return "nothing can approve it: its delete sign-in wasn't set up when it started"
+		return "it can't be approved: no delete sign-in was set up when it started"
+	}
+	applying := b.Summary.Applying()
+	n := 0
+	for _, u := range applying.Units {
+		n += len(u.Changes)
+	}
+	var parts []string
+	if b.Run.Verb == config.VerbDestroy {
+		parts = append(parts, "Yes destroys "+Plural(n, "resource", "resources")+" "+b.where(applying, "in"))
+	} else {
+		what := Plural(n, "change", "changes")
+		if n == 0 {
+			what = "the output changes"
+		}
+		parts = append(parts, "Yes applies "+what+" "+b.where(applying, "to"))
+		if gone := len(applying.Deletions()); gone > 0 {
+			parts = append(parts, Plural(gone, "resource", "resources")+" will be destroyed")
+		}
 	}
 	if b.needs() == seam.NeedClickAndSignin {
-		return "then the delete sign-in"
+		parts = append(parts, "then your delete sign-in, in "+seam.StepCommand(seam.StepKindWatch, b.Run, ""))
 	}
-	if b.Run.Verb == config.VerbDestroy {
-		return "then the destroy"
+	return strings.Join(parts, "; ")
+}
+
+// where is where a Yes acts on the units of s: across them, or in one,
+// named after the word one takes.
+func (b Brief) where(s seam.Summary, one string) string {
+	if len(s.Units) == 1 {
+		return one + " " + b.name(s.Units[0].Unit)
 	}
-	return "then the apply"
+	return "across " + Plural(len(s.Units), "unit", "units")
 }
 
 // Approved is what approve tells the agent once Claude Code's prompt
-// passed it (5.4.3): the run goes on, or waits for the delete sign-in in
-// the person's terminal, never the sign-in's link or code (decision 36).
-// It calls the person "the user", the agent's own word (5.4.4).
+// passed it (5.4.3): the run goes on to its apply or destroy, or waits for
+// the user's delete sign-in in their own terminal, never the sign-in's
+// link or code (decision 36). It calls the person "the user", the agent's
+// own word (5.4.4).
 func Approved(run seam.RunStarted, needs seam.Need) string {
 	watch := seam.StepCommand(seam.StepKindWatch, run, "")
 	if needs == seam.NeedClickAndSignin {
-		return "approved; waiting for the delete sign-in in the user's terminal: " + watch
+		return "approved; " + string(run.Code) + " now waits for the user's delete sign-in, which they give in their own terminal: " + watch
 	}
-	doing := "applying"
+	does := "apply"
 	if run.Verb == config.VerbDestroy {
-		doing = "destroying"
+		does = "destroy"
 	}
-	return "approved; " + string(run.Code) + " is " + doing + ": " + watch
+	return "approved; " + string(run.Code) + " goes on to " + does + ": " + watch
 }

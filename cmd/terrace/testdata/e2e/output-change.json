@@ -366,6 +366,6 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace <code 1> · apply acme-prod/production/api · tier production\nplanned <clock> · expires <clock> · needs your click and sign-in\n\n✖ destroys terraform_data.legacy_redirect (alb): it holds data\n✖ replaces terraform_data.main (database): triggers_replace 15.4 → 16.1 forces replacement; it holds data\n· service waits for round 2: reads outputs the apply of database changes\n\n+1 add · ~4 change · ±1 replace · -1 destroy · ←0 import\n3 units change\n\nto see it in full, and approve it there:\nterrace watch <code 1>\n"
+    "compact": "terrace <code 1> · apply acme-prod/production/api · tier production\nplanned <clock> · plan expires <clock> · needs your click and sign-in\n\n✖ destroys terraform_data.legacy_redirect (alb): it holds data\n✖ replaces terraform_data.main (database): triggers_replace 15.4 → 16.1 forces replacement; it holds data\n· service waits for round 2: reads outputs the apply of database changes\n\n1 to add, 4 to change, 1 to replace, 1 to destroy\n3 units will change\n\nto see the plan and approve it:\nterrace watch <code 1>\n"
   }
 }
