@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cloud"
@@ -157,7 +158,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	c := commands{deps: deps}
 	root := &cobra.Command{
 		Use:               "terrace",
-		Short:             "Shared live runs over Terragrunt, with tiered policy and a human approval gate",
+		Short:             "Plan and apply with your AI agent, over Terragrunt, with your approval where it matters",
 		Args:              versionFirst(deps.Version),
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 		// Execute's one renderer prints every error, so cobra prints none,
@@ -168,12 +169,12 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			return c.home(cmd)
 		},
 	}
-	root.Flags().BoolP("version", "v", false, "version for terrace")
+	root.Flags().BoolP("version", "v", false, "print terrace's version")
 	root.SetHelpCommand(helpCommand())
 	root.AddCommand(
-		c.startCommand(config.VerbPlan, "Plan a target's units"),
-		c.startCommand(config.VerbApply, "Plan a target's units, then apply them once approved"),
-		c.startCommand(config.VerbDestroy, "Plan a destroy of a target's units, then destroy them once approved"),
+		c.startCommand(config.VerbPlan, "Plan the units under a target folder"),
+		c.startCommand(config.VerbApply, "Plan the units under a target folder, then apply them once approved"),
+		c.startCommand(config.VerbDestroy, "Plan a destroy of the units under a target folder, then destroy them once approved"),
 		c.outputCommand(),
 		c.watchCommand(), c.waitCommand(), c.cancelCommand(), c.showCommand(), c.runsCommand(), c.noteCommand(), c.approveCommand(),
 		c.accountsCommand(), c.lsCommand(),
@@ -194,8 +195,8 @@ var errVersionShown = errors.New("the version is shown")
 // it.
 func versionFirst(version string) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
-		if err := cobra.NoArgs(cmd, args); err != nil {
-			return err
+		if len(args) > 0 {
+			return unknownCommand(args[0])
 		}
 		if asked, _ := cmd.Flags().GetBool("version"); !asked {
 			return nil
@@ -211,18 +212,14 @@ func versionFirst(version string) cobra.PositionalArgs {
 // completes as cobra's own does.
 func helpCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "help [command]",
-		Short: "Help about any command",
-		Long: "Help provides help for any command in the application.\n" +
-			"Simply type terrace help [path to command] for full details.",
+		Use:               "help [command]",
+		Short:             "Help about any command",
+		Long:              "Show help for a command: terrace help <command>",
 		ValidArgsFunction: completeCommands,
 		RunE: func(c *cobra.Command, args []string) error {
 			cmd, rest, err := c.Root().Find(args)
-			if err != nil {
-				return usageError{err}
-			}
-			if len(rest) > 0 {
-				return usageError{fmt.Errorf("unknown help topic %q", strings.Join(args, " "))}
+			if err != nil || len(rest) > 0 {
+				return unknownCommand(strings.Join(args, " "))
 			}
 			cmd.InitDefaultHelpFlag() // cobra adds it only to the command it runs
 			return cmd.Help()
@@ -255,20 +252,72 @@ func (e usageError) Unwrap() error { return e.err }
 // Kind is errkind.KindUsage.
 func (usageError) Kind() errkind.Kind { return errkind.KindUsage }
 
+// takes is Args that take least to most arguments, and refuse any other
+// count in terrace's words: what the command takes, and how it's run.
+func takes(least, most int, what string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) >= least && len(args) <= most {
+			return nil
+		}
+		return usageError{fmt.Errorf("%s %s: %s", cmd.Name(), what, usage(cmd))}
+	}
+}
+
+// argsRefused refuses cmd's arguments, where cobra's own check of them
+// failed, in terrace's words: how it's run.
+func argsRefused(cmd *cobra.Command) error {
+	return usageError{fmt.Errorf("%s is run as %s", cmd.Name(), usage(cmd))}
+}
+
+// usage is how cmd is run, as its Use says.
+func usage(cmd *cobra.Command) string {
+	if !cmd.HasParent() {
+		return cmd.Use
+	}
+	return cmd.Parent().CommandPath() + " " + cmd.Use
+}
+
+// unknownCommand refuses name, which names no command, with where to see
+// the commands there are.
+func unknownCommand(name string) error {
+	return &stepsError{
+		err:  usageError{fmt.Errorf("there's no command %q", name)},
+		next: []stepJSON{{Lead: "see the commands", Command: "terrace --help"}},
+	}
+}
+
+// flagRefused is err, a flag of cmd's that doesn't parse, as a usage
+// error: one cmd hasn't got in terrace's words, with where to see the
+// flags it has, and any other as pflag says it.
+func flagRefused(cmd *cobra.Command, err error) error {
+	missing, ok := errors.AsType[*pflag.NotExistError](err)
+	if !ok {
+		return usageError{err}
+	}
+	flag := "--" + missing.GetSpecifiedName()
+	if missing.GetSpecifiedShortnames() != "" {
+		flag = "-" + missing.GetSpecifiedName()
+	}
+	return &stepsError{
+		err:  usageError{fmt.Errorf("%s has no flag %s", cmd.Name(), flag)},
+		next: []stepJSON{{Lead: "see " + cmd.Name() + "'s flags", Command: cmd.CommandPath() + " --help"}},
+	}
+}
+
 // markUsage makes every check cobra makes of a command line, in c and every
 // command below it, a usageError: its flags, its arguments, its required
 // flags and its flag groups. cobra checks the last two after the hooks, and
 // a hook that fails would hide them, so each command's Args, which cobra
 // calls before any hook, checks them first.
 func markUsage(c *cobra.Command) {
-	c.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
+	c.SetFlagErrorFunc(flagRefused)
 	args := c.Args
 	if args == nil {
 		args = cobra.ArbitraryArgs
 	}
 	c.Args = func(cmd *cobra.Command, a []string) error {
 		checks := []func() error{
-			func() error { return args(cmd, a) },
+			func() error { return checkArgs(cmd, a, args) },
 			cmd.ValidateRequiredFlags,
 			cmd.ValidateFlagGroups,
 		}
@@ -282,6 +331,17 @@ func markUsage(c *cobra.Command) {
 	for _, sub := range c.Commands() {
 		markUsage(sub)
 	}
+}
+
+// checkArgs is cmd's check of its arguments a, args: one of cobra's own
+// that fails is refused in terrace's words, where terrace's own checks,
+// and the version shown, are kept as they are.
+func checkArgs(cmd *cobra.Command, a []string, args cobra.PositionalArgs) error {
+	err := args(cmd, a)
+	if _, kinded := errkind.Of(err); err == nil || kinded || errors.Is(err, errVersionShown) {
+		return err
+	}
+	return argsRefused(cmd)
 }
 
 // asUsage is err as a usage error, where it has no kind of its own: an
@@ -306,8 +366,8 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 	// cobra finds the command before it parses a flag; a command it can't
 	// find is the only error finding gives. Checked before markUsage sets
 	// every command's Args, which turns cobra's own check off.
-	if _, _, err := root.Find(args); err != nil {
-		show.Text(usageError{err})
+	if _, rest, err := root.Find(args); err != nil {
+		show.Text(unknownCommand(firstWord(rest)))
 		return statusUsage
 	}
 	markUsage(root)
@@ -323,6 +383,16 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 		}
 	}
 	return statusOf(ctx, err)
+}
+
+// firstWord is the first of args that isn't a flag, empty for none.
+func firstWord(args []string) string {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return a
+		}
+	}
+	return ""
 }
 
 // asksJSON reports whether args ask cmd, which has --json, for it: --json

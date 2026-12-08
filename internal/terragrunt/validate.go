@@ -3,7 +3,6 @@ package terragrunt
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 )
 
@@ -29,7 +28,7 @@ func (c Client) Validate(ctx context.Context, in RunInput) error {
 		e.Said = string(out) + e.Said
 	}
 	if err != nil {
-		return fmt.Errorf("validate the units' config: %w", err)
+		return &StepError{Step: StepValidate, Units: paths(in.Units), Err: err}
 	}
 	return nil
 }

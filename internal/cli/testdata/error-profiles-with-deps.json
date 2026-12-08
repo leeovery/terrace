@@ -1,14 +1,14 @@
 {
   "error": {
     "kind": "profiles",
-    "message": "this run can't start: its units, with their dependencies, cross accounts, and its units need different apply profiles: acme-shared needs acme-shared-apply, acme-prod needs acme-prod-apply",
+    "message": "this run can't start: its units, with their dependencies, cross accounts, and its units need different apply profiles (acme-shared needs acme-shared-apply, acme-prod needs acme-prod-apply), and one run uses one profile for each step, so run each account's units on its own",
     "next": [
       {
-        "lead": "acme-shared's units on their own",
+        "lead": "apply acme-shared's units on their own",
         "command": "terrace apply acme-shared/shared/network/transit --local"
       },
       {
-        "lead": "acme-prod's units on their own",
+        "lead": "apply acme-prod's units on their own",
         "command": "terrace apply acme-prod/production --local"
       }
     ]

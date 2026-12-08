@@ -33,7 +33,7 @@ func (c *commands) root() *cobra.Command {
 	approve := &cobra.Command{Use: "approve", Short: "Approve a plan", Args: cobra.NoArgs, PersistentPreRunE: hook, RunE: run}
 	approve.Flags().String("plan", "", "the plan")
 	_ = approve.MarkFlagRequired("plan") // the flag is defined above
-	show := &cobra.Command{Use: "show", Args: cobra.ExactArgs(1), PersistentPreRunE: hook, RunE: run}
+	show := &cobra.Command{Use: "show <code>", Args: cobra.ExactArgs(1), PersistentPreRunE: hook, RunE: run}
 	show.Flags().Bool("plain", false, "as plain text")
 	show.Flags().Bool("text", false, "as text")
 	show.MarkFlagsMutuallyExclusive("plain", "text")
@@ -44,25 +44,33 @@ func (c *commands) root() *cobra.Command {
 	return root
 }
 
+// seeTheCommands is the next step of a command line that names no command.
+const seeTheCommands = "\nnext\n  see the commands\n    terrace --help\n"
+
 // Every usage error exits 2, whichever check of cobra's finds it, and before
-// any hook runs: a hook that fails can't hide one.
+// any hook runs: a hook that fails can't hide one. Each is in terrace's
+// words, never cobra's (rule 7), and an unknown command or flag names
+// where to see those there are (86.7).
 func TestExecuteRefusesUsageErrors(t *testing.T) {
 	tests := []struct {
 		name   string
 		args   []string
 		stderr string
 	}{
-		{"an unknown command", []string{"deploy"}, "terrace: unknown command \"deploy\" for \"terrace\"\n"},
-		{"an unknown flag", []string{"--force"}, "terrace: unknown flag: --force\n"},
-		{"an unknown flag on a command", []string{"approve", "--plan", "p1", "--force"}, "terrace: unknown flag: --force\n"},
+		{"an unknown command", []string{"deploy"}, "terrace: there's no command \"deploy\"\n" + seeTheCommands},
+		{"an unknown flag", []string{"--force"}, "terrace: terrace has no flag --force\n\nnext\n  see terrace's flags\n    terrace --help\n"},
+		{"an unknown flag on a command", []string{"approve", "--plan", "p1", "--force"},
+			"terrace: approve has no flag --force\n\nnext\n  see approve's flags\n    terrace approve --help\n"},
+		{"an unknown short flag", []string{"approve", "--plan", "p1", "-x"},
+			"terrace: approve has no flag -x\n\nnext\n  see approve's flags\n    terrace approve --help\n"},
 		{"a missing required flag", []string{"approve"}, "terrace: required flag(s) \"plan\" not set\n"},
 		{"a missing required flag where cobra takes the arguments", []string{"list", "any"}, "terrace: required flag(s) \"state\" not set\n"},
 		{"flags that exclude each other", []string{"show", "p1", "--plain", "--text"},
 			"terrace: if any flags in the group [plain text] are set none of the others can be; [plain text] were all set\n"},
-		{"too many arguments", []string{"show", "p1", "p2"}, "terrace: accepts 1 arg(s), received 2\n"},
-		{"an argument where none is taken", []string{"approve", "--plan", "p1", "extra"}, "terrace: unknown command \"extra\" for \"terrace approve\"\n"},
-		{"an argument after --version", []string{"--version", "extra"}, "terrace: unknown command \"extra\" for \"terrace\"\n"},
-		{"help on no command", []string{"help", "frobnicate"}, "terrace: unknown help topic \"frobnicate\"\n"},
+		{"too many arguments", []string{"show", "p1", "p2"}, "terrace: show is run as terrace show <code>\n"},
+		{"an argument where none is taken", []string{"approve", "--plan", "p1", "extra"}, "terrace: approve is run as terrace approve\n"},
+		{"an argument after --version", []string{"--version", "extra"}, "terrace: there's no command \"extra\"\n" + seeTheCommands},
+		{"help on no command", []string{"help", "frobnicate"}, "terrace: there's no command \"frobnicate\"\n" + seeTheCommands},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,7 +96,7 @@ func TestExecuteRefusesAnUnknownCommandCobraFinds(t *testing.T) {
 
 	code, stdout, stderr := executeOn(t.Context(), t, root, "deploy")
 
-	if want := "terrace: unknown command \"deploy\" for \"terrace\"\n"; code != 2 || stdout != "" || stderr != want {
+	if want := "terrace: there's no command \"deploy\"\n" + seeTheCommands; code != 2 || stdout != "" || stderr != want {
 		t.Errorf("terrace deploy = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
 	}
 }

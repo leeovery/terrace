@@ -169,6 +169,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // binary is the name terrace runs Terragrunt by, found on the PATH.
@@ -296,6 +297,33 @@ func (e *FolderError) Unwrap() error { return e.Err }
 
 // Kind is errkind.KindState: a run's folder is in terrace's state folder.
 func (e *FolderError) Kind() errkind.Kind { return errkind.KindState }
+
+// Step is what terrace asked of Terragrunt before a run.
+type Step string
+
+// The steps, each worded as what terrace couldn't do.
+const (
+	StepVersion      Step = "check Terragrunt's version"
+	StepToolVersions Step = "check the units' tools' versions"
+	StepStacks       Step = "generate the stacks"
+	StepFind         Step = "find the units"
+	StepValidate     Step = "check the units' config"
+	StepOutputs      Step = "read the units' outputs"
+)
+
+// StepError is a step that failed: Err says how, an *Error, or several
+// joined, where Terragrunt failed. Units are the units it asked about,
+// where the step names them.
+type StepError struct {
+	Step  Step
+	Units []unit.Path
+	Err   error
+}
+
+func (e *StepError) Error() string { return fmt.Sprintf("couldn't %s: %v", e.Step, e.Err) }
+
+// Unwrap gives how it failed.
+func (e *StepError) Unwrap() error { return e.Err }
 
 // unexpected is a sentinel of Terragrunt's saying what terrace doesn't
 // know: output in a shape it can't read, or a run that leaves out a unit.

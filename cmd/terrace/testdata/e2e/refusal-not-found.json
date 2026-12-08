@@ -1,7 +1,12 @@
 {
   "error": {
     "kind": "not_found",
-    "message": "no kept run has code \"z9z9\"",
-    "next": []
+    "message": "there's no run z9z9 in this repo (terrace keeps runs for 30 days)",
+    "next": [
+      {
+        "lead": "see today's runs",
+        "command": "terrace runs"
+      }
+    ]
   }
 }

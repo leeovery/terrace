@@ -1,10 +1,11 @@
 {
   "error": {
     "kind": "signed_out",
-    "message": "the environment holds no credentials, and the account guard needs some to check each account: name a profile for the tier in terrace.hcl, or sign in",
+    "reason": "none_in_environment",
+    "message": "terrace found no AWS login to check accounts with: the tier names no profile, and AWS's defaults, environment variables and the default profile, give none. Name a profile for the tier in terrace.hcl, or log in to the default profile.",
     "next": [
       {
-        "lead": "once the tier names a profile in terrace.hcl, or the environment holds credentials, run it again",
+        "lead": "then run it again",
         "command": "terrace apply . --affected"
       }
     ]

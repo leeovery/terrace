@@ -1,10 +1,10 @@
 {
   "error": {
     "kind": "usage",
-    "message": "--json never carries the log",
+    "message": "--json can't include the log",
     "next": [
       {
-        "lead": "the whole log",
+        "lead": "read the whole log",
         "command": "terrace show z9z9 --log"
       }
     ]

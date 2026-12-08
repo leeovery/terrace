@@ -140,8 +140,8 @@ func TestApproveFromThePromptOfARunNothingCanApprove(t *testing.T) {
 
 	code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-	const want = "terrace: run k7f2 can't be approved: it needs the delete sign-in, which wasn't set up when it started; " +
-		"terrace accounts shows how to set it up, then plan again\n"
+	const want = "terrace: run k7f2 can't be approved: it needs a delete sign-in, and none was set up when it started\n" +
+		"\nnext\n  see how to set up a delete sign-in\n    terrace accounts\n  then plan it again\n    terrace apply acme-prod/production\n"
 	if code != 3 || stdout != "" || stderr != want {
 		t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
 	}
@@ -298,7 +298,7 @@ func TestApproveOfAGoneQuestionApprovesNothing(t *testing.T) {
 
 	code, _, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-	want := "terrace: run k7f2's question was already approved at 14:00, and it asks round 2's question now\n" +
+	want := "terrace: run k7f2 was already approved at 14:00, and it now waits for approval of round 2's plan (units that needed round 1 applied first)\n" +
 		"\nnext\n  ask the user about the question it asks now\n    terrace approve k7f2\n"
 	if code != 1 || stderr != want {
 		t.Errorf("terrace approve = %d, %q; want 1 and %q", code, stderr, want)
@@ -326,25 +326,25 @@ func TestApproveSaysWhyItApprovesNothing(t *testing.T) {
 			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
-		}, want: "terrace: run k7f2's question was already approved at 14:05, and it's applying\n"},
+		}, want: "terrace: run k7f2 was already approved at 14:05, and it's applying\n"},
 		{name: "a question already rejected", asked: "r1q1", arrange: func(t *testing.T, w *world) {
 			run := w.waiting(seam.NeedClick)
 			if _, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
-		}, want: "terrace: run k7f2's question was already rejected at 14:00\n"},
+		}, want: "terrace: the user already rejected run k7f2 at 14:00\n"},
 		{name: "a run that's planning", asked: "r1q1", arrange: func(t *testing.T, w *world) {
 			w.start(started(config.VerbApply))
-		}, want: "terrace: run k7f2 isn't waiting: it's planning\n"},
+		}, want: "terrace: run k7f2 has nothing to approve: it's planning\n"},
 		{name: "a question whose run has ended since", asked: "r1q1", arrange: func(t *testing.T, w *world) {
 			run := w.atRoundTwo()
 			if _, err := run.Cancel(t.Context(), seam.ByYou, seam.ViaCancel); err != nil {
 				t.Fatal(err)
 			}
-		}, want: "terrace: run k7f2's question was already approved at 14:00, and it has ended: cancelled at 14:00\n"},
+		}, want: "terrace: run k7f2 was already approved at 14:00, and it has ended: cancelled at 14:00\n"},
 		{name: "a question the run never asked", asked: "r1q3", arrange: func(t *testing.T, w *world) {
 			w.atRoundTwo()
-		}, want: "terrace: the question of run k7f2 that the user was shown is gone, and nothing is approved: it asks round 2's question now\n" +
+		}, want: "terrace: run k7f2 has moved on since the user was asked, so nothing is approved: it now waits for approval of round 2's plan (units that needed round 1 applied first)\n" +
 			"\nnext\n  ask the user about the question it asks now\n    terrace approve k7f2\n"},
 	}
 	for _, tt := range tests {
@@ -396,8 +396,8 @@ func TestApproveAfterTheExpirySaysWhyItDidntPlanAgain(t *testing.T) {
 
 	code, _, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-	want := "terrace: k7f2 expired 15:00, nothing approved, and planning it again didn't start: run u3k9 holds units this run needs: it's applying\n" +
-		"\nnext\n  follow it\n    terrace watch u3k9\n  cancel it, once its running units finish\n    terrace cancel u3k9\n"
+	want := "terrace: k7f2 expired 15:00, nothing approved, and planning it again didn't start: this run can't start: run u3k9 is using some of the same units, and it's applying\n" +
+		"\nnext\n  watch run u3k9\n    terrace watch u3k9\n  cancel it, once its running units finish\n    terrace cancel u3k9\n"
 	if code != 3 || stderr != want {
 		t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
 	}

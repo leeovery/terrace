@@ -84,7 +84,7 @@ func TestE2EALegacyTierPlansButNeverApplies(t *testing.T) {
 	code, out := w.terrace("apply", ".", "--json")
 	got := decode[refusal](t, out)
 	if code != 3 || got.Error.Kind != errkind.KindNever ||
-		!strings.Contains(got.Error.Message, "tier legacy") || !strings.Contains(got.Error.Message, legacyServer) {
+		!strings.Contains(got.Error.Message, "its tier, legacy, never allows an apply") || !strings.Contains(got.Error.Message, legacyServer) {
 		t.Errorf("terrace apply . --json = %d, %+v; want 3, never, naming tier legacy and %s", code, got.Error, legacyServer)
 	}
 	w.golden("refusal-never-legacy", got.doc)
@@ -105,7 +105,7 @@ func TestE2EABrokenConfigRefusesAStartButNotTheRunsUnderWay(t *testing.T) {
 	code, out := w.terrace("plan", prodVPC, "--json")
 
 	got := decode[refusal](t, out)
-	if code != 3 || got.Error.Kind != errkind.KindConfig || !strings.Contains(got.Error.Message, "terrace.hcl:2,") {
+	if code != 3 || got.Error.Kind != errkind.KindConfig || !slices.Contains(got.Error.Detail, "  on terrace.hcl line 2, in default:") {
 		t.Errorf("terrace plan with a broken terrace.hcl = %d, %+v; want 3, config, at terrace.hcl's line 2", code, got.Error)
 	}
 	w.golden("refusal-config", got.doc)

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,30 @@ func laterLine(t *testing.T, run *record.Run) *record.Run {
 	return run
 }
 
+// newerRecord is the words of a record a newer terrace most likely wrote.
+const newerRecord = "can't read run k7f2's record: a newer version of terrace probably wrote it, so update terrace"
+
+// unreadableError is an error document's error, as a record that can't be
+// read gives it.
+type unreadableError struct {
+	Kind    errkind.Kind   `json:"kind"`
+	Reason  errkind.Reason `json:"reason"`
+	Message string         `json:"message"`
+	Detail  []string       `json:"detail"`
+}
+
+// unreadableDoc is the error stdout holds.
+func unreadableDoc(t *testing.T, stdout string) unreadableError {
+	t.Helper()
+	var got struct {
+		Error unreadableError `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("%q isn't an error document: %v", stdout, err)
+	}
+	return got.Error
+}
+
 // 10.3.5: wait and cancel refuse a record whose start this terrace doesn't
 // know at once, as a later terrace's, naming its folder and the likely
 // cause, the error document on stdout; reading it failed, so they exit 1
@@ -57,18 +82,10 @@ func TestWaitAndCancelRefuseARecordTheyCantRead(t *testing.T) {
 
 			code, stdout, _ := w.terrace(command, "k7f2", "--json")
 
-			var got struct {
-				Error struct {
-					Kind    errkind.Kind `json:"kind"`
-					Message string       `json:"message"`
-				} `json:"error"`
-			}
-			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-				t.Fatalf("terrace %s --json printed %q: %v", command, stdout, err)
-			}
-			want := fmt.Sprintf("run k7f2's record in %s can't be read: a later terrace most likely wrote it", run.Dir())
-			if code != 1 || got.Error.Kind != errkind.KindVersion || got.Error.Message != want {
-				t.Errorf("terrace %s --json = %d, %+v; want 1, version, %q", command, code, got.Error, want)
+			got := unreadableDoc(t, stdout)
+			if code != 1 || got.Kind != errkind.KindVersion || got.Reason != errkind.ReasonNewerRecord || got.Message != newerRecord ||
+				!slices.Equal(got.Detail, []string{"folder: " + run.Dir()}) {
+				t.Errorf("terrace %s --json = %d, %+v; want 1, version, newer_record, %q, its folder as detail", command, code, got, newerRecord)
 			}
 		})
 	}
@@ -88,8 +105,8 @@ func TestShowGivesWhatItCanReadOfARecord(t *testing.T) {
 		t.Errorf("terrace show = %d with --json, %d without; want 1", code, plainCode)
 	}
 	golden(t, "show-unreadable.json", strings.ReplaceAll(stdout, run.Dir(), "/state/k7f2"))
-	want := fmt.Sprintf("terrace: run k7f2's record in %s can't be read: a later terrace most likely wrote it\n", run.Dir())
-	if plain != "k7f2 unreadable · terrace watch k7f2\n" || stderr != want {
+	want := fmt.Sprintf("terrace: %s\n  folder: %s\n", newerRecord, run.Dir())
+	if plain != "run k7f2's record can't be read\n" || stderr != want {
 		t.Errorf("terrace show = %q, %q; want its line, and %q", plain, stderr, want)
 	}
 }
@@ -115,20 +132,11 @@ func TestShowOfAUnitRefusesARecordItCantRead(t *testing.T) {
 			code, stdout, _ := w.terrace(append(args, "--json")...)
 			plainCode, _, stderr := w.terrace(args...)
 
-			var got struct {
-				Error struct {
-					Kind    errkind.Kind `json:"kind"`
-					Message string       `json:"message"`
-				} `json:"error"`
+			got := unreadableDoc(t, stdout)
+			if code != 1 || got.Kind != errkind.KindVersion || got.Message != newerRecord {
+				t.Errorf("terrace %v --json = %d, %+v; want 1, version, %q", args, code, got, newerRecord)
 			}
-			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-				t.Fatalf("terrace %v --json printed %q: %v", args, stdout, err)
-			}
-			want := fmt.Sprintf("run k7f2's record in %s can't be read: a later terrace most likely wrote it", run.Dir())
-			if code != 1 || got.Error.Kind != errkind.KindVersion || got.Error.Message != want {
-				t.Errorf("terrace %v --json = %d, %+v; want 1, version, %q", args, code, got.Error, want)
-			}
-			if plainCode != 1 || stderr != "terrace: "+want+"\n" {
+			if plainCode != 1 || stderr != "terrace: "+newerRecord+"\n  folder: "+run.Dir()+"\n" {
 				t.Errorf("terrace %v = %d, %q; want 1 and the same words", args, plainCode, stderr)
 			}
 		})
@@ -143,7 +151,7 @@ func TestNoteRefusesARecordItCantRead(t *testing.T) {
 
 	code, _, stderr := w.terrace("note", "k7f2", "past it")
 
-	want := fmt.Sprintf("terrace: run k7f2's record in %s can't be read: a later terrace most likely wrote it\n", run.Dir())
+	want := fmt.Sprintf("terrace: %s\n  folder: %s\n", newerRecord, run.Dir())
 	if code != 1 || stderr != want {
 		t.Errorf("terrace note = %d, %q; want 1 and %q", code, stderr, want)
 	}
@@ -157,8 +165,8 @@ func TestAnOverlapWithARunItCantReadNamesItsFolder(t *testing.T) {
 		name, cause string
 		err         error
 	}{
-		{"a later terrace's", "a later terrace most likely wrote it", record.ErrNoStart},
-		{"another user's", "it may belong to another user, such as a run started with sudo", fs.ErrPermission},
+		{"a later terrace's", "a newer version of terrace probably wrote it, so update terrace", record.ErrNoStart},
+		{"another user's", "its files may belong to another user, such as a run started with sudo", fs.ErrPermission},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -170,7 +178,8 @@ func TestAnOverlapWithARunItCantReadNamesItsFolder(t *testing.T) {
 			code, _, stderr := w.terrace("apply", "acme-prod/production")
 			_, stdout, _ := w.terrace("apply", "acme-prod/production", "--json")
 
-			want := "terrace: run h3w8 may hold units this run needs, and its record in /state/h3w8 can't be read: " + tt.cause + "\n"
+			want := "terrace: this run can't start: run h3w8 may be using the same units, and terrace can't read its record: " + tt.cause + "\n" +
+				"  folder: /state/h3w8\n"
 			if code != 3 || stderr != want {
 				t.Errorf("terrace apply = %d, %q; want 3 and %q", code, stderr, want)
 			}

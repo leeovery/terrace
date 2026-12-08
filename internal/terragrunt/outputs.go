@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -91,7 +90,7 @@ func (c Client) Outputs(ctx context.Context, in OutputsInput) ([]UnitOutputs, er
 		e.class = experimentRefused(e.Said)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the units' outputs: %w", err)
+		return nil, &StepError{Step: StepOutputs, Err: err}
 	}
 	return unitOutputs(in.Units, o.Results, o.stdout), nil
 }

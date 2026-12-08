@@ -70,7 +70,7 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   string(verb) + " <target>",
 		Short: short,
-		Args:  cobra.ExactArgs(1),
+		Args:  takes(1, 1, "needs a target, the folder of units to "+verbPhrase(verb)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := start.Input{Verb: verb, Target: args[0], Flags: flags, By: c.deps.Terminals.by()}
 			if out.json {
@@ -122,7 +122,7 @@ func (c commands) launchShown(ctx context.Context, d display, in start.Input) (r
 func (c commands) launch(ctx context.Context, in start.Input) (runs.Repo, record.RunState, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
-		return runs.Repo{}, record.RunState{}, fmt.Errorf("read the current folder: %w", err)
+		return runs.Repo{}, record.RunState{}, fmt.Errorf("couldn't read the folder you're in: %w", err)
 	}
 	in.Cwd = cwd
 	st, err := c.deps.Launcher.Launch(ctx, in)
@@ -150,7 +150,7 @@ func (c commands) waitCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "wait <code>",
 		Short: "Wait until a run ends or needs approval",
-		Args:  cobra.ExactArgs(1),
+		Args:  takes(1, 1, "needs a run's code"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, run, err := c.run(cmd.Context(), args[0])
 			if err != nil {
@@ -160,7 +160,7 @@ func (c commands) waitCommand() *cobra.Command {
 			if err != nil {
 				return within(r, err)
 			}
-			if err := out.emit(cmd, c.shapes(cmd.Context(), r).full(st), line(st)); err != nil {
+			if err := out.emit(cmd, c.shapes(cmd.Context(), r).full(st), line(st, c.deps.Now().Location())); err != nil {
 				return err
 			}
 			return exit(endStatus(st))
@@ -178,8 +178,8 @@ func (c commands) cancelCommand() *cobra.Command {
 	var out format
 	cmd := &cobra.Command{
 		Use:   "cancel <code>",
-		Short: "Cancel a run, wait while its running units finish, then print its close",
-		Args:  cobra.ExactArgs(1),
+		Short: "Cancel a run: it stops once any units already running finish",
+		Args:  takes(1, 1, "needs a run's code"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, run, err := c.run(cmd.Context(), args[0])
 			if err != nil {
@@ -248,14 +248,14 @@ func (c commands) showCommand() *cobra.Command {
 		log bool
 	)
 	cmd := &cobra.Command{
-		Use:   "show <code> [unit | address] [address]",
-		Short: "Print a run as its view settled it, a unit's plans, one resource's block, or the log",
-		Args:  cobra.RangeArgs(1, 3),
+		Use:   "show <code> [unit] [resource]",
+		Short: "Print a run as it ended, one unit's plan, one resource's change, or the tools' log",
+		Args:  takes(1, 3, "takes a run's code, then at most a unit and a resource"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if out.json && log {
 				return &stepsError{
-					err:  usageError{errors.New("--json never carries the log")},
-					next: []stepJSON{{Lead: "the whole log", Command: seam.StepCommand(seam.StepKindLog, seam.RunStarted{Code: seam.Code(args[0])}, "")}},
+					err:  usageError{errors.New("--json can't include the log")},
+					next: []stepJSON{{Lead: "read the whole log", Command: seam.StepCommand(seam.StepKindLog, seam.RunStarted{Code: seam.Code(args[0])}, "")}},
 				}
 			}
 			r, run, err := c.run(cmd.Context(), args[0])
@@ -280,7 +280,7 @@ func (c commands) showCommand() *cobra.Command {
 			if err != nil {
 				return within(r, err)
 			}
-			if err := out.emit(cmd, v, line(st)); err != nil {
+			if err := out.emit(cmd, v, line(st, c.deps.Now().Location())); err != nil {
 				return err
 			}
 			switch {
@@ -368,7 +368,7 @@ func showArgs(st record.RunState, args []string, locate func(in unit.Path, addre
 	case len(args) == 1:
 		found, err = locate(unit.Path{}, args[0])
 	case !isUnit:
-		return seam.Unit{}, nil, usageError{fmt.Errorf("%q is no unit of run %s: before an address, only a unit fits", args[0], st.Code)}
+		return seam.Unit{}, nil, usageError{fmt.Errorf("%q isn't one of run %s's units: given two names, the first is a unit and the second a resource", args[0], st.Code)}
 	default:
 		found, err = locate(u.Path, args[1])
 	}
@@ -395,7 +395,7 @@ func (c commands) runsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "runs",
 		Short: "List today's runs, newest first",
-		Args:  cobra.NoArgs,
+		Args:  takes(0, 0, "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r, err := c.open(cmd.Context())
 			if err != nil {
@@ -467,12 +467,12 @@ func progressOf(s *record.Store, st record.RunState) *seam.Progress {
 func (c commands) noteCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   `note <code> "<text>"`,
-		Short: "Attach the agent's read to a run",
-		Args:  cobra.ExactArgs(2),
+		Short: "Add the agent's note to a run, shown at approval",
+		Args:  takes(2, 2, "needs a run's code and the note's text"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text := strings.TrimSpace(args[1])
 			if text == "" {
-				return usageError{errors.New("a note needs its text")}
+				return usageError{errors.New(`a note can't be empty: terrace note <code> "<text>"`)}
 			}
 			r, run, err := c.run(cmd.Context(), args[0])
 			if err != nil {
@@ -485,7 +485,7 @@ func (c commands) noteCommand() *cobra.Command {
 			zone := c.deps.Now().Location()
 			if err != nil {
 				// A failed write to stderr has nowhere left to go.
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "terrace: the note is attached, but the record reported a failure beside it: %s\n", message(err, zone))
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "terrace: the note is saved, but something after it failed: %s\n", message(err, zone))
 			}
 			return c.printed(cmd, listview.Note{Code: run.Code(), At: entry.Time, Zone: zone}.Rows)
 		},
@@ -515,7 +515,7 @@ func (c commands) processCommand() *cobra.Command {
 func (c commands) open(ctx context.Context) (runs.Repo, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
-		return runs.Repo{}, fmt.Errorf("read the current folder: %w", err)
+		return runs.Repo{}, fmt.Errorf("couldn't read the folder you're in: %w", err)
 	}
 	return c.deps.Records.Open(ctx, cwd)
 }

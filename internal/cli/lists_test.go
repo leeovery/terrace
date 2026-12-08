@@ -260,7 +260,7 @@ func TestOutputNamesItsUnitsFromTheTargetTheReadFound(t *testing.T) {
 func TestOutputNeedsATarget(t *testing.T) {
 	code, _, stderr := newWorld(t).terrace("output")
 
-	if code != 2 || !strings.Contains(stderr, "accepts 1 arg(s), received 0") {
+	if want := "terrace: output needs a target, the folder of units whose outputs to read: terrace output <target>\n"; code != 2 || stderr != want {
 		t.Errorf("terrace output = %d, %q; want 2, a usage error", code, stderr)
 	}
 }
@@ -382,7 +382,7 @@ func TestOutputOfProfilesThatDifferReadsEachAccountApart(t *testing.T) {
 			for i, n := range doc.Error.Next {
 				next[i] = n.Command
 			}
-			if code != 3 || doc.Error.Kind != errkind.KindProfiles || !strings.HasPrefix(doc.Error.Message, "this read takes one Terragrunt call") ||
+			if code != 3 || doc.Error.Kind != errkind.KindProfiles || !strings.HasPrefix(doc.Error.Message, "terrace output reads all its units under one profile") ||
 				!slices.Equal(next, tt.want) {
 				t.Errorf("terrace output . --json = %d, %s; want 3, profiles, worded as a read, with %q next", code, stdout, tt.want)
 			}

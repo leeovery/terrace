@@ -14,9 +14,9 @@ var (
 	// ErrNoCredentialsNamed is a question asked with the zero Credentials,
 	// which name neither a profile nor the environment.
 	ErrNoCredentialsNamed = errors.New("no profile named, and not the environment's credentials")
-	// ErrOutOfReach is the cloud failing or throttling: no answer about the
-	// credentials either way.
-	ErrOutOfReach = errors.New("the cloud is out of reach")
+	// ErrOutOfReach is AWS failing or throttling: no answer about the
+	// credentials either way. Its kind is errkind.KindCloud.
+	ErrOutOfReach error = outOfReachError{}
 	// ErrBadProfile is an AWS config terrace can't read: a profile whose
 	// source_profile is missing, a file it can't parse, or a CA bundle it
 	// can't load. Signing in doesn't fix it.
@@ -37,23 +37,30 @@ var (
 	// holds no static keys, Identity Center sign-in, or role assumed from a
 	// profile that holds one; or an environment that holds none, which
 	// ErrNoneInEnvironment says too.
-	ErrNoCredentials = errors.New("no credentials terrace can use")
+	ErrNoCredentials = errors.New("no AWS login terrace can use")
 	// ErrNoneInEnvironment is an environment in which the AWS SDK's chain
 	// finds no credentials at all, as against credentials that don't work.
-	ErrNoneInEnvironment = errors.New("no credentials found in the environment")
+	ErrNoneInEnvironment = errors.New("no AWS login found in the environment")
 	// ErrSignedOut is an Identity Center profile with no sign-in, or one
 	// the cloud no longer accepts.
-	ErrSignedOut = errors.New("not signed in")
+	ErrSignedOut = errors.New("logged out")
 	// ErrExpired is an Identity Center sign-in that has ended.
-	ErrExpired = errors.New("sign-in expired")
+	ErrExpired = errors.New("login expired")
 	// ErrRoleRefused is a role the credentials may not take: a permission
 	// set the signed-in user no longer has, or a role that refuses the
 	// credentials assuming it. Signing in again doesn't fix it.
-	ErrRoleRefused = errors.New("role refused to these credentials")
+	ErrRoleRefused = errors.New("the role refused this login")
 	// ErrRefused is credentials the cloud refused for any other reason,
 	// such as static keys it no longer accepts.
-	ErrRefused = errors.New("credentials refused")
+	ErrRefused = errors.New("AWS refused this login")
 )
+
+type outOfReachError struct{}
+
+func (outOfReachError) Error() string { return "AWS didn't answer" }
+
+// Kind is errkind.KindCloud.
+func (outOfReachError) Kind() errkind.Kind { return errkind.KindCloud }
 
 // SignedOutError is credentials that don't work.
 type SignedOutError struct {
@@ -82,6 +89,9 @@ type AccountMismatchError struct {
 	Credentials Credentials
 	Expected    account.ID
 	Found       account.ID
+	// GuardFile is the name of the guard file that says the unit's account,
+	// as the account guard names it; empty where that isn't known.
+	GuardFile account.GuardFile
 }
 
 func (e *AccountMismatchError) Error() string {

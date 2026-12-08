@@ -1,6 +1,8 @@
 {
   "error": {
-    "message": "run k7f2 was recorded, but its process didn't start: not started",
+    "kind": "state",
+    "reason": "launch",
+    "message": "run k7f2 couldn't start",
     "run": {
       "code": "k7f2",
       "verb": "apply",
@@ -22,7 +24,7 @@
     },
     "next": [
       {
-        "lead": "the run, and what its process said",
+        "lead": "see what happened",
         "command": "terrace show k7f2"
       }
     ]

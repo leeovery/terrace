@@ -4,8 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/hashicorp/hcl/v2"
 
 	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/claudecode"
@@ -13,11 +17,13 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/hcldiag"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/regularfile"
 	"github.com/leeovery/terrace/internal/repo"
+	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/shellword"
@@ -29,11 +35,31 @@ import (
 // The CLI owns every word terrace says: the packages below it give facts
 // and structured errors, and these word them, in every mode alike (3.3.1).
 
+// said is an error as terrace says it (3.4.16): its lead, in terrace's own
+// words, and its detail, the raw words of a tool, AWS or the system, a line
+// apiece.
+type said struct {
+	lead   string
+	detail []string
+}
+
+// String is s as one text: its lead, then its detail, a line apiece.
+func (s said) String() string { return strings.Join(append([]string{s.lead}, s.detail...), "\n") }
+
+// voice is what an error is worded with: the zone its times are given in,
+// the home folder ~ names, and the repo's root, which its config's paths
+// are written from.
+type voice struct {
+	zone *time.Location
+	home string
+	root string
+}
+
 // doing is what a run in state is doing, as a refusal names it.
 func doing(state seam.State) string {
 	switch state {
 	case seam.StatePlanned:
-		return "holding its plan's offer"
+		return "holding a plan that can still be applied"
 	case seam.StateWaiting:
 		return "waiting for approval"
 	case seam.StateSigningIn:
@@ -44,30 +70,99 @@ func doing(state seam.State) string {
 	return string(state)
 }
 
-// line is a run on one plain line: its code and state, and the command that
-// watches it: what wait, cancel, show and runs print of a run without
-// --json, until their own views come (13.2.4).
-func line(st record.RunState) string {
-	state := string(st.State)
-	if st.Unreadable != nil {
-		state = "unreadable"
+// ended is how the run in st ended, as prose says it: a finished run as
+// what it did, planned, applied or destroyed, and any other end as its
+// state.
+func ended(st record.RunState) string {
+	if st.State != seam.StateDone {
+		return string(st.State)
 	}
-	return fmt.Sprintf("%s %s · %s", st.Code, state, seam.StepCommand(seam.StepKindWatch, st.RunStarted, ""))
+	switch st.Verb {
+	case config.VerbPlan:
+		return "planned"
+	case config.VerbApply:
+		return "applied"
+	case config.VerbDestroy:
+		return "destroyed"
+	case config.VerbOutput:
+	}
+	return string(st.State)
 }
 
-// message words err for the person and the agent alike, its times in
-// zone. It follows err's wrappers while each wraps one error, and the
-// first the wordings know is worded from its facts. Else err is given
-// whole, as it says itself, its producers' words carrying every fact:
-// where the walk meets an error that wraps none, or several, or wraps any
-// in words of its own, as Terragrunt's and git's do.
+// line is a run on one plain line: what it did and when, and the command
+// that shows it, where it has ended, or what it's doing, and the command
+// that watches it: what wait, cancel and show print of a run without
+// --json, until their own views come (13.2.4).
+func line(st record.RunState, zone *time.Location) string {
+	switch {
+	case st.Unreadable != nil:
+		return fmt.Sprintf("run %s's record can't be read", st.Code)
+	case st.State.Ended():
+		return fmt.Sprintf("run %s %s %s · see it: %s", st.Code, ended(st), st.EndedAt.In(zone).Format(clockLayout),
+			seam.StepCommand(seam.StepKindShow, st.RunStarted, ""))
+	}
+	return fmt.Sprintf("run %s is %s · watch it: %s", st.Code, doing(st.State), seam.StepCommand(seam.StepKindWatch, st.RunStarted, ""))
+}
+
+// message words err as one text, its times in zone: its lead, then its
+// detail, a line apiece.
 func message(err error, zone *time.Location) string {
+	return explain(err, voice{zone: zone}).String()
+}
+
+// explain words err for the person and the agent alike, in v. It follows
+// err's wrappers while each wraps one error, and the first the wordings
+// know is worded from its facts. Else err is given as it says itself, its
+// producers' words carrying every fact: where the walk meets an error that
+// wraps none, or several, or wraps any in words of its own, as git's do.
+func explain(err error, v voice) said {
 	for e := err; e != nil; e = wrapped(e) {
-		if words, ok := worded(e, zone); ok {
+		if words, ok := worded(e, v); ok {
 			return words
 		}
 	}
-	return err.Error()
+	return lines(err.Error())
+}
+
+// lines is text as an error says itself: its first line the lead, the rest
+// its detail.
+func lines(text string) said {
+	lead, rest, _ := strings.Cut(text, "\n")
+	return said{lead: lead, detail: detailOf(rest)}
+}
+
+// detailOf is text as detail, a line apiece, none where it says nothing.
+func detailOf(text string) []string {
+	text = strings.Trim(text, "\n")
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+// beyond is err's words as detail, none where they say no more than bare,
+// the error it wraps, says itself.
+func beyond(err, bare error) []string {
+	if err.Error() == bare.Error() {
+		return nil
+	}
+	return detailOf(err.Error())
+}
+
+// besides is the words of the errors err wraps beside sentinel, a line
+// apiece: the cause a sentinel's wrapper holds beside it.
+func besides(err, sentinel error) []string {
+	multi, ok := itself[several](err)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, b := range multi.Unwrap() {
+		if b != nil && !errors.Is(b, sentinel) {
+			out = append(out, detailOf(b.Error())...)
+		}
+	}
+	return out
 }
 
 // wrapped is the one error err wraps, and nil where it wraps none, or
@@ -90,41 +185,47 @@ type several interface {
 	Unwrap() []error
 }
 
-// worded is err worded from its facts, its times in zone, and false where
-// the wordings don't know it.
-func worded(err error, zone *time.Location) (string, bool) {
+// worded is err worded from its facts, in v, and false where the wordings
+// don't know it.
+func worded(err error, v voice) (said, bool) {
 	if e, ok := itself[*record.NotWaitingError](err); ok {
-		return notWaiting(e, zone), true
+		return said{lead: notWaiting(e, v.zone)}, true
 	}
 	if e, ok := itself[*planAgainError](err); ok {
-		return planAgainRefused(e, zone), true
+		return lines(planAgainRefused(e, v.zone)), true
 	}
 	for _, word := range wordings {
-		if words, ok := word(err); ok {
+		if words, ok := word(err, v); ok {
 			return words, true
 		}
 	}
-	return "", false
+	return said{}, false
 }
 
 // itself is err as an E where it's one itself, never where it wraps one:
-// message follows the wrappers, and words each error as it is.
+// explain follows the wrappers, and words each error as it is.
 func itself[E error](err error) (E, bool) {
-	e, ok := err.(E) //nolint:errorlint // message unwraps err itself; this looks at one error alone
+	e, ok := err.(E) //nolint:errorlint // explain unwraps err itself; this looks at one error alone
 	return e, ok
 }
 
-// wording words the errors of one type, and gives false for any other.
-type wording func(err error) (string, bool)
+// wording words the errors of one type, in a voice, and gives false for
+// any other.
+type wording func(err error, v voice) (said, bool)
 
-// as words the errors of type E with word.
+// as words the errors of type E with word, a lead alone.
 func as[E error](word func(E) string) wording {
-	return func(err error) (string, bool) {
+	return spoken(func(e E, _ voice) said { return said{lead: word(e)} })
+}
+
+// spoken words the errors of type E with word, in a voice.
+func spoken[E error](word func(E, voice) said) wording {
+	return func(err error, v voice) (said, bool) {
 		e, ok := itself[E](err)
 		if !ok {
-			return "", false
+			return said{}, false
 		}
-		return word(e), true
+		return word(e, v), true
 	}
 }
 
@@ -132,28 +233,33 @@ func as[E error](word func(E) string) wording {
 // an error wording it.
 var wordings = []wording{
 	emptyTarget,
-	as(overlap),
+	spoken(overlap),
 	as(signInMissing),
-	as(unreadable),
-	as(runFailed),
+	spoken(unreadable),
+	spoken(runFailed),
 	as(ambiguous),
 	as(noSuch),
+	as(notFound),
 	as(never),
 	as(noUnits),
 	as(accountMismatch),
 	as(toolVersion),
 	logReadShort,
-	as(folderFailed),
+	stepFailed,
+	terragruntFailed,
+	spoken(folderFailed),
 	as(noAccount),
 	crossingProfiles,
 	listProfiles,
 	as(profiles),
-	as(noRepo),
-	as(signedOut),
+	spoken(noRepo),
+	loginUnchecked,
+	spoken(signedOut),
 	as(badTarget),
-	as(boundary),
-	as(nestedConfig),
+	spoken(boundary),
+	spoken(nestedConfig),
 	as(configFile),
+	spoken(diagnostics),
 	as(unfilterable),
 	as(planArgs),
 	as(narrowedDestroy),
@@ -168,22 +274,48 @@ var wordings = []wording{
 }
 
 // emptyTarget words a target given empty, which names no folder.
-func emptyTarget(err error) (string, bool) {
+func emptyTarget(err error, _ voice) (said, bool) {
 	if !errors.Is(err, start.ErrNoTarget) {
-		return "", false
+		return said{}, false
 	}
-	return `an empty target names no folder: give one, "." for the folder you're in`, true
+	return said{lead: `an empty target names no folder: give one, "." for the folder you're in`}, true
 }
 
-func unreadable(e *record.UnreadableError) string {
-	return fmt.Sprintf("run %s's record in %s can't be read: %s", e.Code, e.Dir, unreadableCause(e))
+// unreadable words a run whose record can't be read: why, as far as its
+// facts say, and its folder.
+func unreadable(e *record.UnreadableError, v voice) said {
+	detail := unreadableDetail(e, v)
+	switch {
+	case e.Denied():
+		return said{lead: fmt.Sprintf("can't read run %s's files: they may belong to another user, such as a run started with sudo", e.Code), detail: detail}
+	case newerRecord(e):
+		return said{lead: fmt.Sprintf("can't read run %s's record: a newer version of terrace probably wrote it, so update terrace", e.Code), detail: detail}
+	}
+	return said{lead: fmt.Sprintf("can't read run %s's record", e.Code), detail: detail}
 }
 
-func runFailed(e *launch.RunError) string {
+// unreadableDetail is a record that can't be read as detail: its folder,
+// and what the system said, where its facts give no cause of their own.
+func unreadableDetail(e *record.UnreadableError, v voice) []string {
+	detail := []string{"folder: " + homed(e.Dir, v.home)}
+	if e.Denied() || newerRecord(e) {
+		return detail
+	}
+	return append(detail, detailOf(e.Err.Error())...)
+}
+
+// newerRecord reports whether e is a record that holds what this terrace
+// doesn't know, most likely a later terrace's writing.
+func newerRecord(e *record.UnreadableError) bool {
+	kind, _ := errkind.Of(e)
+	return kind == errkind.KindVersion
+}
+
+func runFailed(e *launch.RunError, _ voice) said {
 	if e.Started {
-		return fmt.Sprintf("run %s started, and goes on, but: %v", e.Run.Code, e.Err)
+		return said{lead: fmt.Sprintf("run %s started and is still running, but terrace couldn't follow it here", e.Run.Code), detail: detailOf(e.Err.Error())}
 	}
-	return fmt.Sprintf("run %s was recorded, but its process didn't start: %v", e.Run.Code, e.Err)
+	return said{lead: fmt.Sprintf("run %s couldn't start", e.Run.Code), detail: beyond(e.Err, runner.ErrNotStarted)}
 }
 
 func ambiguous(e *runs.AmbiguousError) string {
@@ -197,26 +329,144 @@ func noSuch(e *runs.NoSuchError) string {
 	return fmt.Sprintf("run %s's plan of %s changes no resource %s", e.Code, e.Unit, e.Address)
 }
 
-func logReadShort(err error) (string, bool) {
-	e, ok := itself[*terragrunt.Error](err)
-	if !ok || !errors.Is(e, terragrunt.ErrLogReadShort) {
-		return "", false
-	}
-	return fmt.Sprintf("the run's log couldn't be read whole as Terragrunt wrote it, running %s in %s, so what it says of its units may be short: %s",
-		strings.Join(e.Args, " "), e.Dir, e.Says()), true
+// notFound words a code no kept run has, and how long runs are kept.
+func notFound(e *record.NotFoundError) string {
+	days := int(e.KeptFor().Hours() / 24)
+	return fmt.Sprintf("there's no run %s in this repo (terrace keeps runs for %d days)", e.Code, days)
 }
 
-func folderFailed(e *terragrunt.FolderError) string {
-	return fmt.Sprintf("the run's folder in terrace's state folder, or a file in it, failed: %v", e.Err)
+// logReadShort words a run's log Terragrunt wrote that couldn't be read
+// whole, its call and what it said as detail.
+func logReadShort(err error, v voice) (said, bool) {
+	e, ok := itself[*terragrunt.Error](err)
+	if !ok || !errors.Is(e, terragrunt.ErrLogReadShort) {
+		return said{}, false
+	}
+	return said{
+		lead:   "terrace couldn't read all of Terragrunt's output for this run, so some units' results may be missing",
+		detail: callDetail(e, v),
+	}, true
+}
+
+// stepFailed words a step terrace asked of Terragrunt that Terragrunt
+// failed, what it said and its call as detail; and a step that failed
+// otherwise, as it says itself, false.
+func stepFailed(err error, v voice) (said, bool) {
+	e, ok := itself[*terragrunt.StepError](err)
+	if !ok {
+		return said{}, false
+	}
+	calls, ok := terragruntCalls(e.Err)
+	if !ok {
+		return said{}, false
+	}
+	if e.Step == terragrunt.StepVersion {
+		return said{lead: versionCallFailed(calls[0]), detail: detailOf(calls[0].Says())}, true
+	}
+	return said{lead: stepLead(e), detail: callsDetail(calls, v)}, true
+}
+
+// terragruntFailed words a Terragrunt call that failed outside any step,
+// or several, what each said and its call as detail.
+func terragruntFailed(err error, v voice) (said, bool) {
+	calls, ok := terragruntCalls(err)
+	if !ok {
+		return said{}, false
+	}
+	return said{lead: "Terragrunt failed", detail: callsDetail(calls, v)}, true
+}
+
+// terragruntCalls are the Terragrunt calls that failed, err itself or the
+// errors it joins, and false where err is anything else, or a log read
+// short, which logReadShort words.
+func terragruntCalls(err error) ([]*terragrunt.Error, bool) {
+	errs := []error{err}
+	if joined, ok := errjoin.Split(err); ok {
+		errs = joined
+	}
+	calls := make([]*terragrunt.Error, 0, len(errs))
+	for _, e := range errs {
+		call, ok := itself[*terragrunt.Error](e)
+		if !ok || errors.Is(call, terragrunt.ErrLogReadShort) {
+			return nil, false
+		}
+		calls = append(calls, call)
+	}
+	return calls, len(calls) > 0
+}
+
+// stepLead is what failed in e, a step Terragrunt failed.
+func stepLead(e *terragrunt.StepError) string {
+	switch e.Step {
+	case terragrunt.StepValidate:
+		if len(e.Units) == 1 {
+			return e.Units[0].String() + "'s Terragrunt config has an error, so the run didn't start"
+		}
+		return "the units' Terragrunt config has an error, so the run didn't start"
+	case terragrunt.StepFind:
+		return "Terragrunt failed while it found the units"
+	case terragrunt.StepStacks:
+		return "Terragrunt failed while it generated the stacks"
+	case terragrunt.StepOutputs:
+		return "Terragrunt failed while it read the outputs"
+	case terragrunt.StepToolVersions:
+		return "Terragrunt failed while it checked the tools' versions"
+	case terragrunt.StepVersion:
+	}
+	return "Terragrunt failed"
+}
+
+// versionCallFailed is terragrunt --version failing, and how it exited.
+func versionCallFailed(e *terragrunt.Error) string {
+	failed := "terrace couldn't run Terragrunt: terragrunt " + strings.Join(e.Args, " ") + " failed"
+	if exit, ok := errors.AsType[*runner.ExitError](e.Err); ok && exit.Code > 0 {
+		return fmt.Sprintf("%s (exit %d)", failed, exit.Code)
+	}
+	return failed
+}
+
+// callsDetail is each of calls as detail: what Terragrunt said, then the
+// call it said it of.
+func callsDetail(calls []*terragrunt.Error, v voice) []string {
+	var detail []string
+	for _, c := range calls {
+		detail = append(detail, detailOf(c.Says())...)
+		detail = append(detail, ran(c, v))
+	}
+	return detail
+}
+
+// callDetail is a call as detail: the call, then what Terragrunt said.
+func callDetail(e *terragrunt.Error, v voice) []string {
+	return append([]string{ran(e, v)}, detailOf(e.Says())...)
+}
+
+// ran is the Terragrunt call e made, and the folder it ran in.
+func ran(e *terragrunt.Error, v voice) string {
+	return "ran: terragrunt " + strings.Join(e.Args, " ") + " in " + homed(e.Dir, v.home)
+}
+
+func folderFailed(e *terragrunt.FolderError, _ voice) said {
+	return said{lead: "terrace couldn't read or write this run's files in its state folder", detail: detailOf(e.Err.Error())}
 }
 
 func noAccount(e *config.NoAccountError) string {
-	return fmt.Sprintf("%s checks each unit's account, and %s no guard file above %s: %s",
-		e.Verb, count(len(e.Units), "unit has", "units have"), pronoun(len(e.Units)), paths(e.Units))
+	return fmt.Sprintf("%s checks which account each unit is in, and %s no %s above %s, so terrace can't tell: %s",
+		e.Verb, count(len(e.Units), "unit has", "units have"), guardName(e.GuardFile), pronoun(len(e.Units)), paths(e.Units))
 }
 
-func noRepo(e *repo.NoRepoError) string {
-	return fmt.Sprintf("%s is in no repo: there's no %s or git work tree at or above it", e.Dir, repo.ConfigFile)
+// guardName names the guard file f, as the account guard does, or for no
+// name, any guard file.
+func guardName(f account.GuardFile) string {
+	if f == "" {
+		return "guard file"
+	}
+	return string(f)
+}
+
+func noRepo(e *repo.NoRepoError, v voice) said {
+	return said{lead: fmt.Sprintf("%s isn't in a git repository, and terrace works inside one: there's no git repository or %s here or in any folder above",
+		homed(e.Dir, v.home), repo.ConfigFile)}
 }
 
 // badTarget words a target that can't be run, as given.
@@ -233,21 +483,24 @@ func badTarget(e *repo.TargetError) string {
 }
 
 // boundary words a target across one of its repo's boundaries (2.1.7).
-func boundary(e *repo.BoundaryError) string {
+func boundary(e *repo.BoundaryError, _ voice) said {
 	away := fmt.Sprintf("%s isn't in the repo at %s", e.Target, e.Root)
 	switch {
 	case errors.Is(e.Err, repo.ErrOtherConfig):
-		return fmt.Sprintf("%s: it's under another %s, %s", away, repo.ConfigFile, e.Other)
+		return said{lead: fmt.Sprintf("%s: it's under another %s, %s", away, repo.ConfigFile, e.Other)}
 	case errors.Is(e.Err, repo.ErrOtherWorkTree) && e.Other != "":
-		return fmt.Sprintf("%s: it's in another git work tree, at %s", away, e.Other)
+		return said{lead: fmt.Sprintf("%s: it's in another git repository, at %s", away, e.Other)}
 	case errors.Is(e.Err, repo.ErrOtherWorkTree):
-		return away + ": it's in no git work tree"
+		return said{lead: away + ": it isn't in a git repository"}
+	case errors.Is(e.Err, repo.ErrNoWorkTree):
+		return said{lead: away + ": it isn't in a git repository git can read", detail: besides(e.Err, repo.ErrNoWorkTree)}
 	}
-	return fmt.Sprintf("%s: it's %v", away, e.Err)
+	return said{lead: fmt.Sprintf("%s: it's %v", away, e.Err)}
 }
 
-func nestedConfig(e *repo.NestedConfigError) string {
-	return fmt.Sprintf("%s sits below %s in one git work tree, so which of the two sets this repo's rules isn't clear", e.Inner, e.Outer)
+func nestedConfig(e *repo.NestedConfigError, v voice) said {
+	return said{lead: fmt.Sprintf("there are two %s files in one git repository, %s and %s below it, so terrace can't tell which sets the rules: keep one",
+		repo.ConfigFile, homed(e.Outer, v.home), homed(e.Inner, v.home))}
 }
 
 // configFile words a terrace.hcl that's there but can't be read.
@@ -261,13 +514,84 @@ func configFile(e *repo.ConfigFileError) string {
 	return fmt.Sprintf("%s can't be read: %s", e.Path, osCause(e.Err))
 }
 
+// diagnostics words a config terrace can't read, terrace.hcl or a guard
+// file: how many errors it has, then HCL's own diagnostics, every one,
+// verbatim, their paths from the repo's root (decision 86).
+func diagnostics(e *hcldiag.Error, v voice) said {
+	rel := fromRoot(e, v.root)
+	var text strings.Builder
+	if err := rel.WriteText(&text, hcldiag.TextOptions{}); err != nil {
+		return lines(e.Error())
+	}
+	errs := len(e.Diagnostics.Errs())
+	files := diagnosedFiles(rel)
+	what := "terrace's config"
+	if len(files) > 0 {
+		what = joinAnd(files)
+	}
+	has := "has"
+	if len(files) > 1 {
+		has = "have"
+	}
+	return said{lead: fmt.Sprintf("%s %s %s, so nothing ran", what, has, count(errs, "error", "errors")), detail: detailOf(text.String())}
+}
+
+// fromRoot is e with the paths of its files written from root, as given
+// where root is empty or a path isn't under it.
+func fromRoot(e *hcldiag.Error, root string) *hcldiag.Error {
+	rel := func(path string) string {
+		if root == "" {
+			return path
+		}
+		r, err := filepath.Rel(root, path)
+		if err != nil || r == ".." || strings.HasPrefix(r, "../") {
+			return path
+		}
+		return r
+	}
+	out := &hcldiag.Error{Diagnostics: make([]*hcl.Diagnostic, len(e.Diagnostics)), Files: map[string]*hcl.File{}}
+	for name, f := range e.Files {
+		out.Files[rel(name)] = f
+	}
+	for i, d := range e.Diagnostics {
+		moved := *d
+		moved.Subject = movedRange(d.Subject, rel)
+		moved.Context = movedRange(d.Context, rel)
+		out.Diagnostics[i] = &moved
+	}
+	return out
+}
+
+// movedRange is r with its file's path as rel gives it, nil for none.
+func movedRange(r *hcl.Range, rel func(string) string) *hcl.Range {
+	if r == nil {
+		return nil
+	}
+	moved := *r
+	moved.Filename = rel(r.Filename)
+	return &moved
+}
+
+// diagnosedFiles are the files e's errors are in, each once, in order.
+func diagnosedFiles(e *hcldiag.Error) []string {
+	var files []string
+	for _, d := range e.Diagnostics.Errs() {
+		diag, ok := errors.AsType[*hcl.Diagnostic](d)
+		if !ok || diag.Subject == nil || slices.Contains(files, diag.Subject.Filename) {
+			continue
+		}
+		files = append(files, diag.Subject.Filename)
+	}
+	return files
+}
+
 // unfilterable words a folder Terragrunt's filters can't name, and what to
 // change.
 func unfilterable(e *terragrunt.UnfilterableError) string {
-	rename := fmt.Sprintf("rename it with none of %s, no run of three dots, and no space or other blank at either end of a name",
+	rename := fmt.Sprintf(`rename it without any of %s, without "...", and without a space at either end`,
 		strings.Join(strings.Split(terragrunt.FilterSyntax, ""), " "))
 	if e.Root {
-		return fmt.Sprintf("Terragrunt finds units from the top of the git work tree, and its filters can't name the repo's root from there, %q: %s", e.Name, rename)
+		return fmt.Sprintf("Terragrunt finds units from the top of the git repository, and its filters can't name the repo's root from there, %q: %s", e.Name, rename)
 	}
 	return fmt.Sprintf("Terragrunt's filters can't name %q: %s", e.Name, rename)
 }
@@ -298,26 +622,29 @@ func osCause(err error) string {
 // planArgs words plan arguments refused for changing what terrace reads of
 // a plan (4.3.13).
 func planArgs(e *terragrunt.PlanArgsError) string {
-	return fmt.Sprintf("the tiers' plan_args give the plan %s, which changes what terrace reads of it", strings.Join(e.Args, " "))
+	return fmt.Sprintf("plan_args in %s pass %s, which terrace can't allow, since it changes the plan terrace reads: remove it",
+		repo.ConfigFile, strings.Join(e.Args, " "))
 }
 
 // narrowedDestroy words a destroy whose plan arguments narrow it (4.3.13).
 func narrowedDestroy(e *terragrunt.NarrowedDestroyError) string {
-	return fmt.Sprintf("the tiers' plan_args narrow the destroy's plan with %s, and Terragrunt's destroy, which runs with no plan, wouldn't narrow the same way",
-		strings.Join(e.Args, " "))
+	return fmt.Sprintf("plan_args in %s pass %s, which would narrow the destroy's plan but not the destroy, which runs without a saved plan: "+
+		"remove it from plan_args, or narrow the target instead", repo.ConfigFile, strings.Join(e.Args, " "))
 }
 
 // changedUnits words units Terragrunt finds other than those the run's
 // tiers were settled on, once it looks under the run's own environment.
+// Running again finds the same, so it names no next step.
 func changedUnits(e *terragrunt.ChangedUnitsError) string {
 	var parts []string
 	if len(e.Added) > 0 {
-		parts = append(parts, "it finds "+paths(e.Added)+" as well")
+		parts = append(parts, paths(e.Added)+plural(len(e.Added), " is new", " are new"))
 	}
 	if len(e.Gone) > 0 {
-		parts = append(parts, "it no longer finds "+paths(e.Gone))
+		parts = append(parts, paths(e.Gone)+plural(len(e.Gone), " is gone", " are gone"))
 	}
-	return "under the run's own environment, Terragrunt finds other units than its tiers were settled on: " + strings.Join(parts, ", and ")
+	return "Terragrunt found different units when terrace looked again under the run's profile: " + strings.Join(parts, ", ") +
+		". The units' config finds units by the AWS profile and environment it runs under, so terrace stops rather than run units it didn't check."
 }
 
 func outside(e *terragrunt.OutsideError) string {
@@ -325,61 +652,69 @@ func outside(e *terragrunt.OutsideError) string {
 }
 
 func namedAlike(e *terragrunt.NamedAlikeError) string {
-	return fmt.Sprintf("the root's own unit and %s have one name in Terragrunt's report, so none of its rows can say which of the two it's about", e.Unit)
+	return fmt.Sprintf("the unit at the repo's root and %s have the same name in Terragrunt's output, so terrace can't tell their results apart: "+
+		"rename %s's folder, or run them separately", e.Unit, e.Unit)
 }
 
 // signInMissing words an approval of a run whose delete sign-in wasn't set
-// up when it started (5.1.6): nothing can approve it, and where to see how
-// to set it up before planning again.
+// up when it started (5.1.6): nothing can approve it. Its next steps say
+// where to see how to set one up, and plan again.
 func signInMissing(e *record.SignInMissingError) string {
-	return "run " + string(e.Run.Code) + " can't be approved: it needs the delete sign-in, which wasn't set up when it started; " +
-		"terrace accounts shows how to set it up, then plan again"
+	return "run " + string(e.Run.Code) + " can't be approved: it needs a delete sign-in, and none was set up when it started"
 }
 
 // overlap words a run in the way (4.2.2): what it's doing, or for one
-// whose record can't be read, its folder and the likely cause (10.3.5).
-func overlap(e *record.OverlapError) string {
+// whose record can't be read, why, as far as its facts say (10.3.5).
+func overlap(e *record.OverlapError, v voice) said {
 	if u, ok := errors.AsType[*record.UnreadableError](e.Run.Unreadable); ok {
-		return fmt.Sprintf("run %s may hold units this run needs, and its record in %s can't be read: %s",
-			e.Run.Code, u.Dir, unreadableCause(u))
+		lead := fmt.Sprintf("this run can't start: run %s may be using the same units, and terrace can't read its record", e.Run.Code)
+		switch {
+		case u.Denied():
+			lead += ": its files may belong to another user, such as a run started with sudo"
+		case newerRecord(u):
+			lead += ": a newer version of terrace probably wrote it, so update terrace"
+		}
+		return said{lead: lead, detail: unreadableDetail(u, v)}
 	}
-	return fmt.Sprintf("run %s holds units this run needs: it's %s", e.Run.Code, doing(e.Run.State))
-}
-
-// unreadableCause is why a record can't be read, as far as its facts say.
-func unreadableCause(e *record.UnreadableError) string {
-	if e.Denied() {
-		return "it may belong to another user, such as a run started with sudo"
-	}
-	if kind, _ := errkind.Of(e); kind == errkind.KindVersion {
-		return "a later terrace most likely wrote it"
-	}
-	return e.Err.Error()
+	return said{lead: fmt.Sprintf("this run can't start: run %s is using some of the same units, and it's %s", e.Run.Code, doing(e.Run.State))}
 }
 
 // notWaiting words an answer refused (5.4.6, 4.4.8, 5.4.7): how the
 // question it was given against was answered, where it was, and what the
-// run has done since; where the run asks another question now, that the
-// one asked about is gone; and else what the run is doing, or how and when
-// it ended. It's the one wording of a run with nothing to approve, which
-// the hook gives too (5.6.7).
+// run has done since; where the run asks another question now, that it
+// has moved on; and else what the run is doing, or how and when it ended.
+// It's the one wording of a run with nothing to approve, which the hook
+// gives too (5.6.7).
 func notWaiting(e *record.NotWaitingError, zone *time.Location) string {
 	st := e.Run
 	switch {
 	case e.Answered != nil:
-		said := fmt.Sprintf("run %s's question was already %s at %s", st.Code, e.Answered.Answered.Answer, e.Answered.At.In(zone).Format(clockLayout))
+		said := answered(st.Code, e.Answered, zone)
 		if endedBy(st, e.Answered.Answered.Answer) {
 			return said
 		}
 		return said + ", and " + standing(st, zone)
 	case !e.Asked.IsZero() && st.AwaitsApproval():
-		return fmt.Sprintf("the question of run %s that the user was shown is gone, and nothing is approved: %s", st.Code, standing(st, zone))
+		return fmt.Sprintf("run %s has moved on since the user was asked, so nothing is approved: %s", st.Code, standing(st, zone))
 	case st.State.Ended():
-		return fmt.Sprintf("run %s has already ended: %s at %s", st.Code, st.State, st.EndedAt.In(zone).Format(clockLayout))
+		return fmt.Sprintf("run %s has already ended: %s", st.Code, endedAt(st, zone))
 	case st.Held != nil:
-		return fmt.Sprintf("run %s isn't waiting for approval: %s", st.Code, standing(st, zone))
+		return fmt.Sprintf("run %s is already approved: %s", st.Code, standing(st, zone))
 	}
-	return fmt.Sprintf("run %s isn't waiting: %s", st.Code, standing(st, zone))
+	return fmt.Sprintf("run %s has nothing to approve: %s", st.Code, standing(st, zone))
+}
+
+// answered is how and when a run's question was answered, a.
+func answered(code seam.Code, a *record.Answer, zone *time.Location) string {
+	at := a.At.In(zone).Format(clockLayout)
+	switch a.Answered.Answer {
+	case seam.AnswerExpired:
+		return fmt.Sprintf("run %s's plan expired unapproved at %s", code, at)
+	case seam.AnswerRejected:
+		return fmt.Sprintf("the user already rejected run %s at %s", code, at)
+	case seam.AnswerApproved:
+	}
+	return fmt.Sprintf("run %s was already approved at %s", code, at)
 }
 
 // endedBy reports whether the run in st ended as answer a ends it: a no
@@ -388,25 +723,70 @@ func endedBy(st record.RunState, a seam.Answer) bool {
 	return a == seam.AnswerRejected && st.State == seam.StateRejected || a == seam.AnswerExpired && st.State == seam.StateExpired
 }
 
+// endedAt is how and when the run in st ended.
+func endedAt(st record.RunState, zone *time.Location) string {
+	return ended(st) + " at " + st.EndedAt.In(zone).Format(clockLayout)
+}
+
 // standing is what the run in st is doing, or how and when it ended.
 func standing(st record.RunState, zone *time.Location) string {
 	switch {
 	case st.State.Ended():
-		return fmt.Sprintf("it has ended: %s at %s", st.State, st.EndedAt.In(zone).Format(clockLayout))
+		return "it has ended: " + endedAt(st, zone)
 	case st.Held != nil:
-		return fmt.Sprintf("its click has landed, and it waits for profile %s to sign in", st.Held.Profile)
+		return fmt.Sprintf("it waits for the user to log in to profile %s", st.Held.Profile)
+	case st.State == seam.StateSigningIn:
+		return "it's approved, and waits for the user's delete sign-in, which they give in " + seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")
 	case st.AwaitsApproval():
-		return fmt.Sprintf("it asks round %d's question now", st.Question.Round)
+		return roundWaits(st.Question.Round)
 	}
 	return "it's " + doing(st.State)
 }
 
+// roundWaits is a run that waits for approval of round's plan, a later
+// round said in full (86.13).
+func roundWaits(round int) string {
+	waits := fmt.Sprintf("it now waits for approval of round %d's plan", round)
+	if round > 1 {
+		waits += fmt.Sprintf(" (units that needed round %d applied first)", round-1)
+	}
+	return waits
+}
+
+// never words a run its units' tiers never allow (4.3.4).
 func never(e *config.NeverError) string {
+	if len(e.Tiers) == 1 && len(e.Tiers[0].Units) == 1 {
+		t := e.Tiers[0]
+		return fmt.Sprintf("terrace won't %s %s: its tier, %s, never allows %s (%s)", verbPhrase(e.Verb), t.Units[0], t.Tier, verbNoun(e.Verb), repo.ConfigFile)
+	}
 	parts := make([]string, len(e.Tiers))
 	for i, t := range e.Tiers {
-		parts[i] = fmt.Sprintf("tier %s never allows it, for %s", t.Tier, paths(t.Units))
+		parts[i] = fmt.Sprintf("tier %s, for %s", t.Tier, paths(t.Units))
+		if i == 0 {
+			parts[i] = fmt.Sprintf("tier %s never allows %s, for %s", t.Tier, verbNoun(e.Verb), paths(t.Units))
+		}
 	}
-	return fmt.Sprintf("%s refused: %s", e.Verb, strings.Join(parts, "; "))
+	return fmt.Sprintf("terrace won't %s these units: %s", verbPhrase(e.Verb), strings.Join(parts, "; "))
+}
+
+// verbPhrase is what v does to units, said before them.
+func verbPhrase(v config.Verb) string {
+	if v == config.VerbOutput {
+		return "read the outputs of"
+	}
+	return string(v)
+}
+
+// verbNoun is a run of v, as a noun.
+func verbNoun(v config.Verb) string {
+	switch v {
+	case config.VerbApply:
+		return "an apply"
+	case config.VerbOutput:
+		return "a read of outputs"
+	case config.VerbPlan, config.VerbDestroy:
+	}
+	return "a " + string(v)
 }
 
 func noUnits(e *terragrunt.NoUnitsError) string {
@@ -415,16 +795,32 @@ func noUnits(e *terragrunt.NoUnitsError) string {
 		return fmt.Sprintf("the units under %s that changed between the default branch and this branch were all removed, and nothing runs them: %s",
 			e.Target, paths(e.Removed))
 	case e.Affected:
-		return fmt.Sprintf("no unit under %s changed between the default branch and this branch", e.Target)
+		return fmt.Sprintf("no units under %s changed between the default branch and this branch", e.Target)
 	}
-	return fmt.Sprintf("there's no unit under %s", e.Target)
+	return fmt.Sprintf("there are no units under %s", e.Target)
 }
 
 func accountMismatch(e *cloud.AccountMismatchError) string {
 	if e.Unit.IsZero() {
-		return fmt.Sprintf("%s reaches account %s, not %s", e.Credentials, e.Found, e.Expected)
+		return fmt.Sprintf("%s account %s, not %s", logsInTo(e.Credentials), e.Found, e.Expected)
 	}
-	return fmt.Sprintf("%s expects account %s, but %s reaches account %s", e.Unit, e.Expected, e.Credentials, e.Found)
+	check := "check the profile in ~/.aws/config, or the tier's profile in " + repo.ConfigFile
+	if _, named := e.Credentials.Profile(); !named {
+		check = "check the AWS keys in your environment, or name a profile for the tier in " + repo.ConfigFile
+	}
+	return fmt.Sprintf("%s account %s, but %s is in account %s, as its %s says: %s",
+		logsInTo(e.Credentials), e.Found, e.Unit, e.Expected, guardName(e.GuardFile), check)
+}
+
+// logsInTo is what c log in to, said before the account.
+func logsInTo(c cloud.Credentials) string {
+	if p, ok := c.Profile(); ok {
+		return fmt.Sprintf("profile %s logs in to", p)
+	}
+	if c.IsEnvironment() {
+		return "the AWS keys in your environment log in to"
+	}
+	return c.String() + " log in to"
 }
 
 func toolVersion(e *terragrunt.VersionError) string {
@@ -450,65 +846,122 @@ func profiles(e *config.ProfilesError) string {
 // whose units, with their dependencies, cross accounts, as its command
 // line says: a run's start refused, err, is worded from its refusal
 // otherwise.
-func crossingProfiles(err error) (string, bool) {
+func crossingProfiles(err error, _ voice) (said, bool) {
 	s, ok := itself[*startError](err)
 	if !ok || !s.in.Flags.WithDeps {
-		return "", false
+		return said{}, false
 	}
 	e, ok := errors.AsType[*config.ProfilesError](s.err)
 	if !ok || len(e.Conflicts) == 0 {
-		return "", false
+		return said{}, false
 	}
-	return "this run can't start: its units, with their dependencies, cross accounts, and " + strings.Join(profileParts(e), "; "), true
+	return said{lead: "this run can't start: its units, with their dependencies, cross accounts, and " + strings.Join(profileParts(e), "; ")}, true
 }
 
-// profileParts are what refuses a run's profiles, each worded.
+// profileParts are what refuses a run's profiles, each worded: the
+// profiles its units need that differ, then those it can't make.
 func profileParts(e *config.ProfilesError) []string {
 	var parts []string
-	for _, c := range e.Conflicts {
-		needs := make([]string, len(c.Needs))
-		for i, n := range c.Needs {
-			needs[i] = fmt.Sprintf("%s needs %s", accountName(n.Account), n.Profile)
+	if len(e.Conflicts) > 0 {
+		differ := make([]string, len(e.Conflicts))
+		for i, c := range e.Conflicts {
+			differ[i] = fmt.Sprintf("different %s profiles (%s)", phaseWords(c.Phase), needsWords(c.Needs, "needs"))
 		}
-		parts = append(parts, fmt.Sprintf("its units need different %s profiles: %s", c.Phase, strings.Join(needs, ", ")))
+		parts = append(parts, "its units need "+joinAnd(differ)+", and one run uses one profile for each step, so run each account's units on its own")
 	}
+	return append(parts, unmadeProfiles(e)...)
+}
+
+// unmadeProfiles are the profiles e refuses as it can't make them, each
+// worded: one made from the account of a unit with none, and one made from
+// an account's name that can't name an AWS profile.
+func unmadeProfiles(e *config.ProfilesError) []string {
+	var parts []string
 	for _, a := range e.Accountless {
-		parts = append(parts, fmt.Sprintf("%s has no account to make its %s profile %s from", a.Unit, a.Phase, a.Profile))
+		parts = append(parts, fmt.Sprintf("its tier's %s profile, %s, takes each unit's account, and %s has no %s above it to give one",
+			phaseWords(a.Phase), a.Profile, a.Unit, guardName(e.GuardFile)))
 	}
 	for _, i := range e.Invalid {
-		parts = append(parts, fmt.Sprintf("%s's %s profile %q, made from its account's name, can't name an AWS profile", i.Unit, i.Phase, i.Profile))
+		parts = append(parts, fmt.Sprintf("%s's %s profile %q, made from its account's name, can't name an AWS profile", i.Unit, phaseWords(i.Phase), i.Profile))
 	}
 	return parts
 }
 
-func signedOut(e *cloud.SignedOutError) string {
+// needsWords are each account and the profile its units need, as verb
+// says it.
+func needsWords(needs []config.ProfileNeed, verb string) string {
+	words := make([]string, len(needs))
+	for i, n := range needs {
+		words[i] = fmt.Sprintf("%s %s %s", accountName(n.Account), verb, n.Profile)
+	}
+	return strings.Join(words, ", ")
+}
+
+// phaseWords is the step of a run p is, as a person says it.
+func phaseWords(p config.Phase) string {
+	if p == config.PhaseDeleteSignin {
+		return "delete sign-in"
+	}
+	return string(p)
+}
+
+func signedOut(e *cloud.SignedOutError, v voice) said {
+	profile, named := e.Credentials.Profile()
 	switch {
 	case errors.Is(e.Err, cloud.ErrNoneInEnvironment):
-		return "the environment holds no credentials, and the account guard needs some to check each account: " +
-			"name a profile for the tier in " + repo.ConfigFile + ", or sign in"
-	case e.Login == "":
-		return fmt.Sprintf("%s can't be used: %v", e.Credentials, e.Err)
+		return said{lead: "terrace found no AWS login to check accounts with: the tier names no profile, and AWS's defaults, " +
+			"environment variables and the default profile, give none. Name a profile for the tier in " + repo.ConfigFile + ", or log in to the default profile."}
+	case errors.Is(e.Err, cloud.ErrExpired):
+		expired := loginOf(e.Credentials) + " expired"
+		if !e.ExpiredAt.IsZero() {
+			expired += " at " + e.ExpiredAt.In(v.zone).Format(clockLayout)
+		}
+		return said{lead: expired}
+	case errors.Is(e.Err, cloud.ErrSignedOut):
+		return said{lead: credentialsName(e.Credentials) + " is logged out"}
+	case errors.Is(e.Err, cloud.ErrNoProfile) && named:
+		return said{lead: fmt.Sprintf("there's no profile %s in ~/.aws/config: check the profile names in %s", profile, repo.ConfigFile)}
+	case errors.Is(e.Err, cloud.ErrRoleRefused):
+		return said{lead: "AWS refused " + credentialsName(e.Credentials) + ": its user can't take the role it names", detail: beyond(e.Err, cloud.ErrRoleRefused)}
+	case errors.Is(e.Err, cloud.ErrRefused):
+		return said{lead: "AWS refused " + loginOf(e.Credentials), detail: beyond(e.Err, cloud.ErrRefused)}
+	case errors.Is(e.Err, cloud.ErrNoCredentials):
+		return said{lead: credentialsName(e.Credentials) + " gives no AWS login terrace can use", detail: beyond(e.Err, cloud.ErrNoCredentials)}
 	}
-	return fmt.Sprintf("%s isn't signed in: %v", e.Credentials, e.Err)
+	return said{lead: credentialsName(e.Credentials) + " can't be used", detail: detailOf(e.Err.Error())}
+}
+
+// loginUnchecked words a login whose check AWS didn't answer, what it said
+// as detail; any other failure of the check is worded as it is, below it.
+func loginUnchecked(err error, _ voice) (said, bool) {
+	e, ok := itself[*start.LoginError](err)
+	if !ok || !errors.Is(e.Err, cloud.ErrOutOfReach) {
+		return said{}, false
+	}
+	return said{lead: "couldn't check " + loginOf(e.Credentials) + ": AWS didn't answer", detail: detailOf(e.Err.Error())}, true
+}
+
+// credentialsName names c, as a person reads it.
+func credentialsName(c cloud.Credentials) string {
+	if c.IsEnvironment() {
+		return "the AWS login in your environment"
+	}
+	return c.String()
+}
+
+// loginOf names the login of c.
+func loginOf(c cloud.Credentials) string {
+	if _, ok := c.Profile(); ok {
+		return c.String() + "'s login"
+	}
+	return credentialsName(c)
 }
 
 // next are the steps that get past err, their targets written from the
 // folder of repo the command runs in.
 func next(err error, r runs.Repo) []stepJSON {
-	if e, ok := errors.AsType[*record.OverlapError](err); ok {
-		if e.Run.Unreadable != nil {
-			return []stepJSON{}
-		}
-		return []stepJSON{
-			{Lead: "follow it", Command: seam.StepCommand(seam.StepKindWatch, e.Run.RunStarted, "")},
-			{Lead: cancelLead(e.Run.State), Command: shellword.Join("terrace", "cancel", string(e.Run.Code))},
-		}
-	}
-	if e, ok := errors.AsType[*launch.RunError](err); ok {
-		if e.Started {
-			return []stepJSON{{Lead: "follow the run", Command: seam.StepCommand(seam.StepKindWatch, e.Run.RunStarted, "")}}
-		}
-		return []stepJSON{{Lead: "the run, and what its process said", Command: seam.StepCommand(seam.StepKindShow, e.Run.RunStarted, "")}}
+	if steps, ok := runNext(err, r); ok {
+		return steps
 	}
 	if e, ok := errors.AsType[*cloud.SignedOutError](err); ok {
 		return signIn(e, err)
@@ -525,7 +978,7 @@ func next(err error, r runs.Repo) []stepJSON {
 		out := make([]stepJSON, len(e.Units))
 		for i, u := range e.Units {
 			out[i] = stepJSON{
-				Lead:    "the one in " + u.Name,
+				Lead:    "show the one in " + u.Name,
 				Command: shellword.Join("terrace", "show", string(e.Code), u.Arg, e.Address),
 			}
 		}
@@ -537,22 +990,55 @@ func next(err error, r runs.Repo) []stepJSON {
 	if _, ok := errors.AsType[*claudecode.NotSetUpError](err); ok {
 		return []stepJSON{{Lead: "add terrace's ask rules and hook to the repo's Claude Code settings", Command: "terrace claude"}}
 	}
+	if _, ok := errors.AsType[*record.NotFoundError](err); ok {
+		return []stepJSON{{Lead: "see today's runs", Command: "terrace runs"}}
+	}
+	if _, ok := errors.AsType[*repo.NoRepoError](err); ok {
+		return []stepJSON{{Lead: "set terrace up", Command: "terrace setup"}}
+	}
 	return []stepJSON{}
 }
 
+// runNext are the steps past err where it names a run: the run in the
+// way, one whose launch failed, or one nothing can approve.
+func runNext(err error, r runs.Repo) ([]stepJSON, bool) {
+	if e, ok := errors.AsType[*record.OverlapError](err); ok {
+		if e.Run.Unreadable != nil {
+			return []stepJSON{}, true
+		}
+		return []stepJSON{
+			{Lead: "watch run " + string(e.Run.Code), Command: seam.StepCommand(seam.StepKindWatch, e.Run.RunStarted, "")},
+			{Lead: cancelLead(e.Run.State), Command: shellword.Join("terrace", "cancel", string(e.Run.Code))},
+		}, true
+	}
+	if e, ok := errors.AsType[*launch.RunError](err); ok {
+		if e.Started {
+			return []stepJSON{{Lead: "watch the run", Command: seam.StepCommand(seam.StepKindWatch, e.Run.RunStarted, "")}}, true
+		}
+		return []stepJSON{{Lead: "see what happened", Command: seam.StepCommand(seam.StepKindShow, e.Run.RunStarted, "")}}, true
+	}
+	if e, ok := errors.AsType[*record.SignInMissingError](err); ok {
+		return []stepJSON{
+			{Lead: "see how to set up a delete sign-in", Command: "terrace accounts"},
+			{Lead: "then plan it again", Command: seam.StepCommand(seam.StepKindAgain, e.Run.RunStarted, r.Target(e.Run.Target))},
+		}, true
+	}
+	return nil, false
+}
+
 // signIn are the steps past e, credentials that don't work, which err
-// wraps: the login command, where signing in helps; where the environment
+// wraps: the login command, where logging in helps; where the environment
 // holds none, the run again, once a profile is named or it holds some.
 func signIn(e *cloud.SignedOutError, err error) []stepJSON {
 	if e.Login != "" {
-		return []stepJSON{{Lead: "sign in, then run it again", Command: e.Login}}
+		return []stepJSON{{Lead: "log in, then run it again", Command: e.Login}}
 	}
 	s, ok := errors.AsType[*startError](err)
 	if !ok || !errors.Is(e.Err, cloud.ErrNoneInEnvironment) {
 		return []stepJSON{}
 	}
 	return []stepJSON{{
-		Lead:    "once the tier names a profile in " + repo.ConfigFile + ", or the environment holds credentials, run it again",
+		Lead:    "then run it again",
 		Command: seam.RunCommand(s.in.Verb, s.in.Target, s.in.Flags),
 	}}
 }
@@ -584,12 +1070,18 @@ func apart(e *config.ProfilesError, s *startError, r runs.Repo) []stepJSON {
 			}
 			seen[target] = true
 			out = append(out, stepJSON{
-				Lead:    fmt.Sprintf("%s's units on their own", accountName(n.Account)),
+				Lead:    aloneLead(s.in.Verb, n.Account),
 				Command: seam.RunCommand(s.in.Verb, r.Target(target), flags),
 			})
 		}
 	}
 	return out
+}
+
+// aloneLead is the lead of a step that runs v over an account's units on
+// their own.
+func aloneLead(v config.Verb, a account.Name) string {
+	return fmt.Sprintf("%s %s's units on their own", verbPhrase(v), accountName(a))
 }
 
 func accountName(a account.Name) string {
@@ -612,6 +1104,14 @@ func paths(ps []unit.Path) string {
 	return strings.Join(names, ", ")
 }
 
+// joinAnd joins words as a list: "a", "a and b", "a, b and c".
+func joinAnd(words []string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
 func count(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
@@ -620,8 +1120,13 @@ func count(n int, one, many string) string {
 }
 
 func pronoun(n int) string {
+	return plural(n, "it", "them")
+}
+
+// plural is one where n is one, and many otherwise.
+func plural(n int, one, many string) string {
 	if n == 1 {
-		return "it"
+		return one
 	}
-	return "them"
+	return many
 }

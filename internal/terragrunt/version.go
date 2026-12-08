@@ -116,7 +116,7 @@ func (c Client) TerragruntVersion(ctx context.Context, dir string) (Version, err
 		e.class = ErrNoVersion
 	}
 	if err != nil {
-		return Version{}, fmt.Errorf("terragrunt's version: %w", err)
+		return Version{}, &StepError{Step: StepVersion, Err: err}
 	}
 	return checked(ToolTerragrunt, strings.TrimPrefix(firstLine(out), "terragrunt version "), unit.Path{})
 }
@@ -156,10 +156,10 @@ func (c Client) ToolVersions(ctx context.Context, in RunInput) (map[unit.Path]To
 		e.class = versionFailure(e.Said)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the units' tools' versions: %w", err)
+		return nil, &StepError{Step: StepToolVersions, Err: err}
 	}
 	if err := failedVersions(in.Root, o.Results); err != nil {
-		return nil, fmt.Errorf("the units' tools' versions: %w", err)
+		return nil, &StepError{Step: StepToolVersions, Err: err}
 	}
 	versions := map[unit.Path]ToolVersion{}
 	for _, r := range o.Results {

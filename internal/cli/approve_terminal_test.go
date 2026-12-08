@@ -154,7 +154,7 @@ func TestAnAnswerThatTookThoughWhatFollowedFailedSaysSo(t *testing.T) {
 	if code != 5 || !strings.Contains(out, "rejected") {
 		t.Errorf("terrace approve = %d,\n%s\nwant 5 and the run rejected", code, out)
 	}
-	if !strings.HasPrefix(stderr, "terrace: the answer is recorded, but the record reported a failure beside it: ") || !strings.Contains(stderr, "permission denied") {
+	if !strings.HasPrefix(stderr, "terrace: your answer is saved, but something after it failed: ") || !strings.Contains(stderr, "permission denied") {
 		t.Errorf("terrace approve's stderr = %q, want what failed after the answer", stderr)
 	}
 }
@@ -182,9 +182,9 @@ func TestAnOfferHeldByAnotherRunStaysUp(t *testing.T) {
 // first: one that lost settles the answer that won, a question gone or an
 // approval nothing can give lands nothing, and another run holding an
 // offer's units keeps the offer up. A failure the record reported beside
-// it says the answer is recorded only where it followed this answer's own
-// write; beside a refusal, or another's write, it says no more than that a
-// failure was reported.
+// it says the answer is saved only where it followed this answer's own
+// write; beside a refusal, or another's write, it says the run's record
+// is saved.
 func TestAnAnswersOutcomeReadsTheRecordsRefusalsFirst(t *testing.T) {
 	q := seam.Question{Round: 1, Seq: 1}
 	answer := func(a seam.Answer, by seam.By) record.Answer {
@@ -197,7 +197,7 @@ func TestAnAnswersOutcomeReadsTheRecordsRefusalsFirst(t *testing.T) {
 	}
 	lost := func(a *record.Answer) *record.NotWaitingError { return &record.NotWaitingError{Asked: q, Answered: a} }
 	failed := errors.New("write events.jsonl: no space left on device")
-	const recorded, reported = "the answer is recorded, but the record reported a failure beside it", "the record reported a failure beside the answer"
+	const recorded, reported = "your answer is saved, but something after it failed", "the run's record is saved, but something after it failed"
 	tests := []struct {
 		name      string
 		st        record.RunState
@@ -239,7 +239,7 @@ func TestApproveInATerminalRefusesARunNotWaiting(t *testing.T) {
 
 	code, _, stderr := w.terrace("approve", "k7f2")
 
-	if code != 1 || !strings.Contains(stderr, "run k7f2 isn't waiting: it's planning") {
+	if code != 1 || !strings.Contains(stderr, "run k7f2 has nothing to approve: it's planning") {
 		t.Errorf("terrace approve = %d, %q; want 1 and what the run is doing", code, stderr)
 	}
 }
