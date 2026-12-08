@@ -32,3 +32,7 @@ func (v *View) SignInFor() string { return v.signInFor() }
 func FlagWhat(f seam.Flag, sum seam.Summary) string {
 	return say(f, sum, func(p unit.Path) string { return p.String() }).what
 }
+
+// Waits is waits: why a unit waits for the next round, each unit named by
+// its path.
+func Waits(w *seam.Wait) string { return waits(w, unit.Path.String) }

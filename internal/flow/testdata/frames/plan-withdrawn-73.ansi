@@ -271,5 +271,8 @@ ace
 [0m   [0;33mchanged outside OpenTofu (api/database)
 [0m [0;36m·[0m imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
- [0;2m◷[0m expired 15:02 · nothing applied · 1h 02m
-   [0;36mterrace plan acme-prod/production[0m
+ [0;2m◷[0m plan expired 15:02, not applied · 1h 02m
+
+ [0;1mnext
+[0m   plan it again, to apply it
+     [0;36mterrace plan acme-prod/production[0m

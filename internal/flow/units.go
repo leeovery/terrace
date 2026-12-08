@@ -428,19 +428,7 @@ func (v *View) statusWords(u *unitState) []ink.Span {
 
 // waitsWords are why a unit waits for the next round.
 func (v *View) waitsWords(u *unitState) string {
-	why := "waits for round " + itoa(u.round+1)
-	from := make([]string, len(u.wait.From))
-	for i, p := range u.wait.From {
-		from[i] = v.name(p)
-	}
-	switch u.wait.Reason {
-	case seam.WaitReasonMockOutputs:
-		return why + " · needs " + strings.Join(from, ", ") + " applied first"
-	case seam.WaitReasonOutputChange:
-		return why + " · reads " + strings.Join(from, ", ") + "'s new outputs"
-	case seam.WaitReasonDependency, seam.WaitReasonStale:
-	}
-	return why + " · " + waits(u.wait, v.name)
+	return "waits for round " + itoa(u.round+1) + " · " + waits(u.wait, v.name)
 }
 
 // failedWords are a failed unit's status: failed, and where its apply

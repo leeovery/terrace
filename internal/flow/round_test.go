@@ -56,7 +56,7 @@ func TestEachRoundsPlanPrintsOnceAndTheRunEndsOnOneLine(t *testing.T) {
 			"terrace  apply acme-prod/production",
 			"# aws_db_instance.main must be replaced",
 			"✗ api/database        failed · 3 of 4 changes applied",
-		}, "✗ failed 14:22 · api/database · 11m 04s", "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:10", true},
+		}, "✗ failed 14:22 · api/database failed · 35 changes applied · 11m 04s", "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:10", true},
 		{"a rejection", seamtest.K7F2Rejected(), []string{
 			"terrace  apply acme-prod/production",
 			"# aws_db_instance.main must be replaced",
@@ -64,7 +64,7 @@ func TestEachRoundsPlanPrintsOnceAndTheRunEndsOnOneLine(t *testing.T) {
 		{"an expiry", seamtest.H3W8(), []string{
 			"terrace  apply acme-shared/shared",
 			"# aws_ecr_repository.etl will be created",
-		}, "◷ expired 12:21 · nothing applied · 1h 01m", "Nothing will be destroyed. Apply 5 changes across 3 units?", false},
+		}, "◷ expired 12:21, not approved · nothing applied · 1h 01m", "Nothing will be destroyed. Apply 5 changes across 3 units?", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

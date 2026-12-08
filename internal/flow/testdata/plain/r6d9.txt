@@ -133,7 +133,7 @@
  ✖ destroys aws_secretsmanager_secret.db_password (database) · it holds data
  ▲ destroys 24 other resources
 
- r6d9 waits for your click and sign-in · plan expires 16:06
+ r6d9 waits for your approval, then your delete sign-in · plan expires 16:06
 
  next
    see the plan and approve it

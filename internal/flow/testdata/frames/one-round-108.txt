@@ -30,4 +30,7 @@
  ✓ web/service  applied                                                                              1m 41s
 
  ✓ applied 12:13 · 2 changes · 1m 41s
-   terrace show u3k9
+
+ next
+   see each unit's changes, and the log
+     terrace show u3k9

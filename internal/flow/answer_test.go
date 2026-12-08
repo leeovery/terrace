@@ -375,7 +375,7 @@ func TestANoteHeldForASummaryThatNeverComesStillPrints(t *testing.T) {
 }
 
 // 4.4.11: a plan's offer taken is an apply: detached as it applies, the
-// view sends the person to follow the apply.
+// view sends the person to watch the apply.
 func TestDetachingFromAnOfferTakenFollowsTheApply(t *testing.T) {
 	t.Parallel()
 	at := seamtest.K7F2Asking
@@ -393,8 +393,8 @@ func TestDetachingFromAnOfferTakenFollowsTheApply(t *testing.T) {
 	for _, r := range v.Detach(at.Add(4*time.Second), flow.MostWidth) {
 		text = append(text, r.Text())
 	}
-	if got := strings.Join(text, "\n"); !strings.Contains(got, "follow the apply") {
-		t.Errorf("detached from the offer's apply, the rows read\n%s\nwant next, follow the apply", got)
+	if got := strings.Join(text, "\n"); !strings.Contains(got, "watch the apply") {
+		t.Errorf("detached from the offer's apply, the rows read\n%s\nwant next, watch the apply", got)
 	}
 }
 

@@ -328,4 +328,7 @@ xx" {
 
  [0;33m■[0m rejected 14:10 by you · nothing applied
    10m 00s
-   [0;36mterrace apply acme-prod/production[0m
+
+ [0;1mnext
+[0m   once the change is reworked, run it again
+     [0;36mterrace apply acme-prod/production[0m

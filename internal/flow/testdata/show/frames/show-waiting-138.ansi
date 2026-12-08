@@ -268,7 +268,7 @@
 [0m [0;2m│[0m The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot was taken at
  [0;2m│[0m 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;2mk7f2 waits for your click and sign-in · plan expires 15:02
+ [0;2mk7f2 waits for your approval, then your delete sign-in · plan expires 15:02
 
 [0m [0;1mnext
 [0m   see the plan and approve it

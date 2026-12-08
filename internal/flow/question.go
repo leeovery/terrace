@@ -222,6 +222,7 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	q := v.question
 	v.question, v.heldBy = nil, ""
 	if q == nil {
+		v.lapsed = v.lapseOf(ev.Answer)
 		v.signingIn = v.signingIn && ev.Answer != seam.AnswerRejected
 		return
 	}

@@ -45,10 +45,10 @@ func TestARunReadsAsItStands(t *testing.T) {
 		run  listview.Run
 		want string
 	}{
-		{"waits for the click", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClick},
-			"waits for your click"},
-		{"waits for the click and sign-in", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClickAndSignin},
-			"waits for your click and sign-in"},
+		{"waits for the approval", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClick},
+			"waits for your approval"},
+		{"waits for the approval and delete sign-in", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClickAndSignin},
+			"waits for your approval, then your delete sign-in"},
 		{"waits for the sign-in", listview.Run{RunStarted: one, State: seam.StateSigningIn},
 			"waits for your sign-in"},
 		{"a plan's offer stands", listview.Run{RunStarted: plan, State: seam.StatePlanned},

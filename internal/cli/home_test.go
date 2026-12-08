@@ -57,7 +57,7 @@ func TestBareTerraceWithoutATerminalPrintsTheRunsGoingAndTheLogins(t *testing.T)
 	if code != 0 || stderr != "" {
 		t.Errorf("terrace = %d, stderr %q; want 0 and nothing", code, stderr)
 	}
-	for _, want := range []string{"? k7f2  apply acme-prod/production", "waits for your click",
+	for _, want := range []string{"? k7f2  apply acme-prod/production", "waits for your approval",
 		"✓ acme-prod   ✗ acme-shared signed out; to sign in:", "   aws sso login --profile acme-shared"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("terrace printed\n%s\nwant %q in it", stdout, want)

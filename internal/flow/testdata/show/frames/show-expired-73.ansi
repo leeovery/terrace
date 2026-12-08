@@ -43,5 +43,8 @@ ate but will not be destroyed
  [0;36m·[0m removes aws_s3_bucket.cloudtrail_2019 from state (logs/archive)
    the bucket stays in AWS; OpenTofu stops managing it
 
- [0;2m◷[0m expired 12:21 · nothing applied · 1h 01m
-   [0;36mterrace apply acme-shared/shared[0m
+ [0;2m◷[0m expired 12:21, not approved · nothing applied · 1h 01m
+
+ [0;1mnext
+[0m   run it again, to plan afresh
+     [0;36mterrace apply acme-shared/shared[0m

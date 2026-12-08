@@ -309,7 +309,7 @@ ace
 [0m [0;32m✓[0m [0;1mdata/alarms[0m         [0;32mapplied[0m                                        [0;2m3s
 [0m [0;2m·[0m [0;1mops/alarms[0m          [0;2mnot run · needs api/database, which failed
 
-[0m [0;1;31m✗[0m [0;1;31mfailed 14:22 · api/database · 11m 04s
+[0m [0;1;31m✗[0m [0;1;31mfailed 14:22 · api/database failed · 35 changes applied · 11m 04s
 
 [0m   ╷
    │ Error: creating RDS DB Instance (acme-prod-api): operation error
@@ -323,5 +323,8 @@ ace
    │
    ╵
 
-   [0;36mterrace show k7f2 --log
-[0m   [0;36mterrace apply acme-prod/production[0m
+ [0;1mnext
+[0m   read the whole log
+     [0;36mterrace show k7f2 --log
+[0m   once it's fixed, run it again: it plans the whole target afresh
+     [0;36mterrace apply acme-prod/production[0m

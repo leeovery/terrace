@@ -326,8 +326,8 @@ xx" {
  [0;2m│[0m snapshot was taken at 13:58. The drifted rule
  [0;2m│[0m opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;2mk7f2 waits for your click and sign-in
-[0m [0;2mplan expires 15:02
+ [0;2mk7f2 waits for your approval, then your delete
+[0m [0;2msign-in · plan expires 15:02
 
 [0m [0;1mnext
 [0m   see the plan and approve it

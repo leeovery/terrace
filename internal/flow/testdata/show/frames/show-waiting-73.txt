@@ -278,7 +278,8 @@ ace
  │ api/database is expected; a snapshot was taken at 13:58. The drifted
  │ rule opened port 5432 to 0.0.0.0/0 and should go.
 
- k7f2 waits for your click and sign-in · plan expires 15:02
+ k7f2 waits for your approval, then your delete sign-in
+ plan expires 15:02
 
  next
    see the plan and approve it
