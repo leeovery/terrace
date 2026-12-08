@@ -18,7 +18,7 @@
   "watch": "terrace watch <code 1>",
   "next": [
     {
-      "lead": "once it's changed, plan and ask again",
+      "lead": "once the change is reworked, run it again",
       "command": "terrace apply platform/eu-west-1/vpc"
     }
   ],

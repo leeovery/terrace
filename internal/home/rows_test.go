@@ -13,6 +13,7 @@ import (
 	"github.com/leeovery/terrace/internal/frametest"
 	"github.com/leeovery/terrace/internal/home"
 	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/listview"
 	"github.com/leeovery/terrace/internal/screen"
 	"github.com/leeovery/terrace/internal/screen/screentest"
 	"github.com/leeovery/terrace/internal/seam"
@@ -247,5 +248,32 @@ func TestTheTiersWordsWrapUnderIt(t *testing.T) {
 	at := slices.IndexFunc(lines, func(l string) bool { return strings.HasSuffix(l, "│ tier       production") })
 	if at < 0 || !strings.HasSuffix(lines[at+1], "│            apply needs you, destroy") || !strings.HasSuffix(lines[at+2], "│            never runs here") {
 		t.Errorf("home reads\n%s\nwant the tier's words wrapped under it", strings.Join(lines, "\n"))
+	}
+}
+
+// A waiting run's flags never give way, on one row at 90 columns: beside a
+// target so long that no word fits beside them, they stand alone, with no
+// separator before them; beside a longer one, the target is cut for them.
+func TestAWaitingRunsFlagsNeverGiveWay(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, target, want string
+	}{
+		{"no word fits", "acme-prod/production/services/payments/gateway-eu",
+			"? k7f2  apply acme-prod/production/services/payments/gateway-eu  ✖1 ▲3    expires in 52m"},
+		{"not even the flags fit", "acme-prod/production/services/payments/gateway-eu-west-1",
+			"? k7f2  apply …/production/services/payments/gateway-eu-west-1     ✖1 ▲3  expires in 52m"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := homeWorld()
+			k := k7f2()
+			k.Target, k.RunStarted.Target = tt.target, path(tt.target)
+			w.Going = []listview.Run{k}
+			if lines := drawn(t, w, screen.Size{Cols: 90, Rows: 30}); !has(lines, tt.want) {
+				t.Errorf("home reads\n%s\nwant the waiting run's row to read %q", strings.Join(lines, "\n"), tt.want)
+			}
+		})
 	}
 }

@@ -11,7 +11,7 @@ import (
 
 // close settles the run's close (decision 70.3): a blank row, one line for
 // how the run ended, the tools' diagnostic where a unit failed and its
-// round's risks didn't print it, then the commands of its next steps.
+// round's risks didn't print it, then its next steps.
 func (v *View) close(s *sheet, ev seam.RunFinished, at time.Time) {
 	v.space(s)
 	mark, facts, pen := v.closing(ev, at)
@@ -34,15 +34,11 @@ func (v *View) close(s *sheet, ev seam.RunFinished, at time.Time) {
 
 // closing is a close's mark, facts and pen for how the run ended: when,
 // what applied, and the run's time. What applied counts a change for each
-// resource, as the question asked and each unit's result counts them,
-// where the run's totals count each kind: a resource moved and changed is
-// one change, as OpenTofu's Plan line says.
+// resource (Applied), where the run's totals count each kind: a resource
+// moved and changed is one change, as OpenTofu's Plan line says.
 func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, ink.Pen) {
 	took := Elapsed(ev.Duration)
-	n := 0
-	for _, r := range ev.Results {
-		n += r.Applied
-	}
+	n := Applied(ev.Results)
 	switch ev.End {
 	case seam.StateDone:
 		if v.run.Verb == config.VerbPlan && !v.offerTaken() {
@@ -54,17 +50,7 @@ func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, i
 		}
 		return markApplied, v.doneFacts(verb, at, v.appliedChanges(n), took), ink.Plain
 	case seam.StateFailed:
-		var names []string
-		for _, u := range v.units {
-			if u.status == statusFailed {
-				names = append(names, v.name(u.path))
-			}
-		}
-		facts := []string{"failed " + Clock(at, v.opt.Zone)}
-		if len(names) > 0 {
-			facts = append(facts, strings.Join(names, ", "))
-		}
-		return markFailed, append(facts, took), ink.RedBold
+		return markFailed, append(v.failedFacts(ev, at, n), took), ink.RedBold
 	case seam.StateCancelled:
 		when, by := at, seam.By("")
 		if v.cancel != nil {
@@ -77,11 +63,94 @@ func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, i
 	case seam.StateRejected:
 		return ink.S("■", ink.YellowPen), []string{"rejected " + v.byAt(v.answeredAt(at)), appliedWords(n), took}, ink.Plain
 	case seam.StateExpired:
-		return ink.S("◷", ink.Faint), []string{"expired " + Clock(at, v.opt.Zone), appliedWords(n), took}, ink.Plain
+		return ink.S("◷", ink.Faint), append(v.expiredFacts(at, n), took), ink.Plain
 	case seam.StatePlanning, seam.StatePlanned, seam.StateWaiting, seam.StateSigningIn, seam.StateApplying,
 		seam.StateDestroying, seam.StateCancelling:
 	}
 	return markQuiet, []string{string(ev.End) + " " + Clock(at, v.opt.Zone), took}, ink.Plain
+}
+
+// expiredFacts are an expired run's facts but its time: when, and how far
+// its round had come: a plan's not applied; a round's not approved, with
+// what applied before it; or approved, its apply not begun or its delete
+// sign-in not given, with what applied where any did.
+func (v *View) expiredFacts(at time.Time, n int) []string {
+	when := Clock(at, v.opt.Zone)
+	var facts []string
+	switch {
+	case v.run.Verb == config.VerbPlan && !v.offerTaken():
+		return []string{"plan expired " + when + ", not applied"}
+	case v.lapsed == lapseSigningIn:
+		facts = []string{"expired " + when, "waiting for the delete sign-in"}
+	case v.lapsed == lapseApproved:
+		facts = []string{"expired " + when, "approved, not applied"}
+	default:
+		return []string{"expired " + when + ", not approved", appliedWords(n)}
+	}
+	if n > 0 {
+		facts = append(facts, appliedWords(n))
+	}
+	return facts
+}
+
+// lapse is how far a round had come as its plan expired: unanswered, or
+// approved, its apply not begun or its delete sign-in not given.
+type lapse int
+
+const (
+	lapseUnanswered lapse = iota
+	lapseApproved
+	lapseSigningIn
+)
+
+// lapseOf is how far the round had come as answer a came to a question
+// already answered: an expiry after its approval.
+func (v *View) lapseOf(a seam.Answer) lapse {
+	switch {
+	case a != seam.AnswerExpired:
+		return lapseUnanswered
+	case v.signingIn:
+		return lapseSigningIn
+	}
+	return lapseApproved
+}
+
+// failedFacts are a failed run's facts but its time: when, the units that
+// failed or else what the run was doing as its process stopped, and how
+// many changes applied where any did.
+func (v *View) failedFacts(ev seam.RunFinished, at time.Time, n int) []string {
+	var names []string
+	for _, u := range v.units {
+		if u.status == statusFailed {
+			names = append(names, v.name(u.path))
+		}
+	}
+	facts := []string{"failed " + Clock(at, v.opt.Zone)}
+	switch {
+	case len(names) > 0:
+		facts = append(facts, andList(names)+" failed")
+	case ev.StoppedWhile != "":
+		facts = append(facts, "the run stopped while "+stoppedWords(ev.StoppedWhile))
+	}
+	if n > 0 {
+		facts = append(facts, appliedWords(n))
+	}
+	return facts
+}
+
+// stoppedWords are what a run was doing, in state, as its process stopped.
+func stoppedWords(state seam.State) string {
+	switch state {
+	case seam.StatePlanned:
+		return "its plan could still be applied"
+	case seam.StateWaiting:
+		return "waiting for approval"
+	case seam.StateSigningIn:
+		return "waiting for the delete sign-in"
+	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying, seam.StateCancelling, seam.StateDone,
+		seam.StateFailed, seam.StateCancelled, seam.StateRejected, seam.StateExpired:
+	}
+	return string(state)
 }
 
 // doneFacts are a done run's facts: what it did and when, how much, and
@@ -151,24 +220,18 @@ func (v *View) answeredAt(at time.Time) (time.Time, seam.By) {
 	return v.answer.Time, a.By
 }
 
-// commands are a close's next steps: each command, cyan, alone on its
-// line, never cut or wrapped, so it copies clean, after a blank row where
-// a diagnostic came before.
+// commands are a close's next steps, each its lead and its command, as
+// every ending writes them (decision 86).
 func (v *View) commands(s *sheet, ev seam.RunFinished) {
-	if len(ev.Next) == 0 {
-		return
-	}
-	if s.at(s.y-1).Width() > 0 && ev.End == seam.StateFailed {
-		s.gap(1)
-	}
 	run := v.run
 	if v.offerTaken() {
 		run.Verb = config.VerbApply
 	}
-	for _, st := range ev.Next {
-		s.line().Put(3, seam.StepCommand(st.Kind, run, v.target(v.run.Target)), ink.CyanPen)
-		s.next()
+	steps := make([]step, len(ev.Next))
+	for i, st := range ev.Next {
+		steps[i] = step{Lead(ev.End, st.Kind, Applied(ev.Results)), seam.StepCommand(st.Kind, run, v.target(v.run.Target))}
 	}
+	writeSteps(s, steps)
 }
 
 // trimBlank is lines without the blank lines at either end.
@@ -220,20 +283,20 @@ func (v *View) Detach(at time.Time, width int) []ink.Row {
 		v.waitsLine(s, &at)
 		return v.settled(s)
 	}
-	return v.goesOn(at, width, group{ink.S("detached "+Clock(at, v.opt.Zone), ink.Faint)})
+	return v.goesOn(at, width, group{ink.S("you stopped watching at "+Clock(at, v.opt.Zone), ink.Faint)})
 }
 
 // goesOn is the rows that settle where the view stops following a run
-// still going, at at: the live rows as they stand, then a line saying the
-// run goes on, with more, and where to follow it.
-func (v *View) goesOn(at time.Time, width int, more ...group) []ink.Row {
+// still going, at at: the live rows as they stand, then a line saying,
+// after before, that the run goes on, and where to watch it.
+func (v *View) goesOn(at time.Time, width int, before ...group) []ink.Row {
 	s := newSheet(v.form(width))
 	if v.phase.live {
 		v.settleBlock(s, Tick{Now: at})
 	}
 	v.space(s)
 	code := string(v.run.Code)
-	s.groups(1, append([]group{{ink.S(code+" still running", ink.Faint)}}, more...))
+	s.groups(1, append(before, group{ink.S(code+" is still running", ink.Faint)}))
 	what := string(v.run.Verb)
 	switch {
 	case v.phase.kind == seam.PhasePlan && !v.roundApproved():
@@ -241,7 +304,7 @@ func (v *View) goesOn(at time.Time, width int, more ...group) []ink.Row {
 	case v.offerTaken():
 		what = string(config.VerbApply)
 	}
-	writeSteps(s, []step{{"follow the " + what, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
+	writeSteps(s, []step{{"watch the " + what, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
 	v.phase.live = false
 	return v.settled(s)
 }
@@ -258,7 +321,7 @@ func (v *View) roundApproved() bool {
 }
 
 // waitsOnPerson reports whether the run waits on a person now: for the
-// answer to its question, or for the sign-in after the click.
+// answer to its question, or for the delete sign-in after its approval.
 func (v *View) waitsOnPerson() bool { return (v.question != nil || v.signingIn) && !v.finished }
 
 // Waiting reports whether the run waits on a person this view can't ask,
@@ -279,10 +342,10 @@ func (v *View) Waits(width int) []ink.Row {
 func NeedWords(n seam.Need) string {
 	switch n {
 	case seam.NeedClickAndSignin:
-		return "your click and sign-in"
+		return "your approval, then your delete sign-in"
 	case seam.NeedClick, seam.NeedNone:
 	}
-	return "your click"
+	return "your approval"
 }
 
 // settled is the rows s laid out, as they settle.

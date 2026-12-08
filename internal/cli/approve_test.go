@@ -379,7 +379,7 @@ func TestApproveAfterTheExpiryPlansAgain(t *testing.T) {
 
 	code, stdout, _ := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-	want := "run k7f2's plan expired at 15:00, before the Yes, so nothing was approved; planning it again as run b6m3\n\nnext\n  follow the run\n    terrace watch b6m3\n"
+	want := "run k7f2's plan expired at 15:00, before the Yes, so nothing was approved; planning it again as run b6m3\n\nnext\n  watch the run\n    terrace watch b6m3\n"
 	if code != 5 || stdout != want {
 		t.Errorf("terrace approve = %d, %q; want 5 and %q", code, stdout, want)
 	}

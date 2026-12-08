@@ -276,7 +276,8 @@ ace
  [0;2m│[0m api/database is expected; a snapshot was taken at 13:58. The drifted
  [0;2m│[0m rule opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;2mk7f2 waits for your click and sign-in · expires 15:02 · detached 14:05
+ [0;2mk7f2 waits for your approval, then your delete sign-in · expires 15:02
+[0m [0;2mdetached 14:05
 
 [0m [0;1mnext
 [0m   to see it in full, and approve it there

@@ -316,4 +316,7 @@
  ✓ data/etl  applied                                                                                                41s
 
  ✓ applied 14:26 · 41 changes · 15m 02s
-   terrace show k7f2
+
+ next
+   see each unit's changes, and the log
+     terrace show k7f2

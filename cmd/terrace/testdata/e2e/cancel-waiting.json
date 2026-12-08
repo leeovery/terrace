@@ -18,11 +18,11 @@
   "watch": "terrace watch <code 1>",
   "next": [
     {
-      "lead": "what applied, and its log",
+      "lead": "see each unit's changes, and the log",
       "command": "terrace show <code 1>"
     },
     {
-      "lead": "plan what's left and ask again",
+      "lead": "run it again: it plans the whole target afresh",
       "command": "terrace apply acme-prod/production/platform/eu-west-1/vpc"
     }
   ],

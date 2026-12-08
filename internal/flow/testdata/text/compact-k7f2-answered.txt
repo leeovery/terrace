@@ -6,7 +6,7 @@ planned 14:02 · approved 14:10
 ▲ destroys aws_route53_record.old_api (api/dns)
 ▲ drift: aws_security_group.db changed outside terrace (api/database); this apply puts it back
 · imports aws_s3_bucket.logs cleanly (data/bucket)
-· data/etl waits for round 2: planned against mock outputs from data/stream
+· data/etl waits for round 2: needs data/stream applied first
 
 17 to add, 20 to change, 1 to replace, 2 to destroy, 1 to import
 24 units will change, 16 won't

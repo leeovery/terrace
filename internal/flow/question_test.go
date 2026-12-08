@@ -181,7 +181,7 @@ func TestDetachingAtTheQuestionSaysWhatTheRunWaitsFor(t *testing.T) {
 		if strings.Contains(fw.out.settledText(), "3 destroyed. Apply 39 changes across 23 units?") {
 			t.Errorf("the rows settled end\n%s\nwant the question gone, what the run waits for in its place", fw.out.settledText())
 		}
-		for _, want := range []string{"k7f2 waits for your click and sign-in · expires 15:02 · detached 14:05", "terrace watch k7f2"} {
+		for _, want := range []string{"k7f2 waits for your approval, then your delete sign-in · expires 15:02 · detached 14:05", "terrace watch k7f2"} {
 			if !strings.Contains(fw.out.settledText(), want) {
 				t.Errorf("the rows settled end\n%s\nwant %q", fw.out.settledText(), want)
 			}

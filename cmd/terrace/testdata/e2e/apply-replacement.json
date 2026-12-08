@@ -190,6 +190,6 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace <code 1> · apply acme-prod/production/api/eu-west-1/database · tier production\nplanned <clock> · plan expires <clock> · needs your click and sign-in\n\n✖ replaces terraform_data.main (database): triggers_replace 15.4 → 16.1 forces replacement; it holds data\n\n1 to add, 1 to change, 1 to replace\n1 unit will change\n\nto see the plan and approve it:\nterrace watch <code 1>\n"
+    "compact": "terrace <code 1> · apply acme-prod/production/api/eu-west-1/database · tier production\nplanned <clock> · plan expires <clock> · needs your approval, then your delete sign-in\n\n✖ replaces terraform_data.main (database): triggers_replace 15.4 → 16.1 forces replacement; it holds data\n\n1 to add, 1 to change, 1 to replace\n1 unit will change\n\nto see the plan and approve it:\nterrace watch <code 1>\n"
   }
 }

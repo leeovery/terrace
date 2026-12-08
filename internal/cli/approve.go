@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -162,9 +163,17 @@ func (c commands) warnRecorded(w io.Writer, recorded error) {
 }
 
 // expiredUnanswered reports whether e refuses an approve of the very
-// question that expired: a late Yes, which plans again (4.4.5).
+// question that expired with no approval landed: a late Yes, which plans
+// again (4.4.5). One approved before it expired, its apply not begun or
+// its delete sign-in not given, was answered.
 func expiredUnanswered(e *record.NotWaitingError) bool {
-	return e.Run.State == seam.StateExpired && e.Answered != nil && e.Answered.Answered.Answer == seam.AnswerExpired
+	if e.Run.State != seam.StateExpired || e.Answered == nil || e.Answered.Answered.Answer != seam.AnswerExpired {
+		return false
+	}
+	q := e.Answered.Answered.Question
+	return !slices.ContainsFunc(e.Run.Answers, func(a record.Answer) bool {
+		return a.Answered.Answer == seam.AnswerApproved && a.Answered.Question == q
+	})
 }
 
 // planAgain starts a run of the verb, target and flags of expired, a run
@@ -183,7 +192,7 @@ func (c commands) planAgain(cmd *cobra.Command, r runs.Repo, expired record.RunS
 	if _, err := fmt.Fprintf(w, "run %s's plan expired at %s, before the Yes, so nothing was approved; planning it again as run %s\n", expired.Code, expired.EndedAt.In(zone).Format(clockLayout), st.Code); err != nil {
 		return err
 	}
-	if err := writeNext(w, []stepJSON{{Lead: flow.Lead(st.State, seam.StepKindWatch), Command: seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")}}); err != nil {
+	if err := writeNext(w, []stepJSON{{Lead: flow.Lead(st.State, seam.StepKindWatch, 0), Command: seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")}}); err != nil {
 		return err
 	}
 	return exit(statusNotApplied)

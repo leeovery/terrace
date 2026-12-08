@@ -176,6 +176,6 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace <code 1> · apply acme-prod/production/api/eu-west-1/database · tier production\nplanned <clock> · plan expires <clock> · needs your click\n\n· api/database waits for round 2: planned against mock outputs from platform/vpc\n\n3 to add\n2 units will change\n\nto see the plan and approve it:\nterrace watch <code 1>\n"
+    "compact": "terrace <code 1> · apply acme-prod/production/api/eu-west-1/database · tier production\nplanned <clock> · plan expires <clock> · needs your approval\n\n· api/database waits for round 2: needs platform/vpc applied first\n\n3 to add\n2 units will change\n\nto see the plan and approve it:\nterrace watch <code 1>\n"
   }
 }

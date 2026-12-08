@@ -137,7 +137,7 @@ func TestShowOfARunStillGoingEndsOnWhereToFollowIt(t *testing.T) {
 			at := tt.entries[len(tt.entries)-1].Time
 			rec.Options.Now = func() time.Time { return at }
 			out := linesOf(t, rec.Rows(flow.MostWidth))
-			want := " k7f2 still running\n\n next\n   follow the " + tt.what + "\n     terrace watch k7f2\n"
+			want := " k7f2 is still running\n\n next\n   watch the " + tt.what + "\n     terrace watch k7f2\n"
 			if !strings.HasSuffix(out, want) {
 				t.Errorf("show of a run still going prints\n%s\nwant it to end\n%s", out, want)
 			}

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/flow"
+	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Ages read in minutes under an hour, hours under a day, days under two
@@ -39,4 +41,44 @@ func TestAgesReadInTheirUnit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Decision 86, rule 4: why a unit waits for the next round names each
+// unit it waits on, as a sentence lists them.
+func TestWhyAUnitWaitsNamesEachUnitItWaitsOn(t *testing.T) {
+	t.Parallel()
+	stream, bucket, queue := mustPath(t, "data/stream"), mustPath(t, "data/bucket"), mustPath(t, "data/queue")
+	tests := []struct {
+		name string
+		wait seam.Wait
+		want string
+	}{
+		{"mock outputs", seam.Wait{Reason: seam.WaitReasonMockOutputs, From: []unit.Path{stream}}, "needs data/stream applied first"},
+		{"new outputs", seam.Wait{Reason: seam.WaitReasonOutputChange, From: []unit.Path{stream}}, "reads the new outputs of data/stream"},
+		{"new outputs of two", seam.Wait{Reason: seam.WaitReasonOutputChange, From: []unit.Path{stream, bucket}},
+			"reads the new outputs of data/stream and data/bucket"},
+		{"new outputs of three", seam.Wait{Reason: seam.WaitReasonOutputChange, From: []unit.Path{stream, bucket, queue}},
+			"reads the new outputs of data/stream, data/bucket and data/queue"},
+		{"a dependency", seam.Wait{Reason: seam.WaitReasonDependency, From: []unit.Path{stream}}, "needs data/stream, which waits"},
+		{"a dependency on two", seam.Wait{Reason: seam.WaitReasonDependency, From: []unit.Path{stream, bucket}},
+			"needs data/stream and data/bucket, which wait"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := flow.Waits(&tt.wait); got != tt.want {
+				t.Errorf("waits = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// mustPath is p as a unit's path.
+func mustPath(t *testing.T, p string) unit.Path {
+	t.Helper()
+	u, err := unit.ParsePath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

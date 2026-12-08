@@ -18,7 +18,7 @@
   "watch": "terrace watch <code 1>",
   "next": [
     {
-      "lead": "plan again and ask again",
+      "lead": "run it again, to plan afresh",
       "command": "terrace apply acme-prod/production/platform/eu-west-1/vpc"
     }
   ],

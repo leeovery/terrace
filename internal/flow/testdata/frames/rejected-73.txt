@@ -277,4 +277,7 @@ ace
  │ rule opened port 5432 to 0.0.0.0/0 and should go.
 
  ■ rejected 14:10 by you · nothing applied · 10m 00s
-   terrace apply acme-prod/production
+
+ next
+   once the change is reworked, run it again
+     terrace apply acme-prod/production

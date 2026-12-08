@@ -1,12 +1,12 @@
 terrace k7f2 · apply acme-prod/production · tier production
-planned 14:02 · plan expires 15:02 · needs your click and sign-in
+planned 14:02 · plan expires 15:02 · needs your approval, then your delete sign-in
 
 ✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data
 ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
 ▲ destroys aws_route53_record.old_api (api/dns)
 ▲ drift: aws_security_group.db changed outside terrace (api/database); this apply puts it back
 · imports aws_s3_bucket.logs cleanly (data/bucket)
-· data/etl waits for round 2: planned against mock outputs from data/stream
+· data/etl waits for round 2: needs data/stream applied first
 
 17 to add, 20 to change, 1 to replace, 2 to destroy, 1 to import
 24 units will change, 16 won't

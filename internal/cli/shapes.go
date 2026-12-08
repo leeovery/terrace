@@ -422,7 +422,7 @@ func (sh shapes) steps(st record.RunState) []stepJSON {
 	out := make([]stepJSON, len(st.Finished.Next))
 	for i, s := range st.Finished.Next {
 		out[i] = stepJSON{
-			Lead:    flow.Lead(st.Finished.End, s.Kind),
+			Lead:    flow.Lead(st.Finished.End, s.Kind, flow.Applied(st.Finished.Results)),
 			Command: seam.StepCommand(s.Kind, run, sh.repo.Target(st.Target)),
 		}
 	}
