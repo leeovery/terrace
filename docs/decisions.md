@@ -1878,3 +1878,31 @@ Raw Terragrunt output, he judged, would read better. A throwaway replay (`spikes
 - A spinner alone, without the parts: it says something is happening, but not what, or what's left.
 - Printing progress lines that stay in the scrollback: noise in every page a person reads back.
 - More than four checks at once: faster on a large estate, nearer the rate limit that bit at 90.
+
+## 86. The words: one vocabulary, and lines a person reads at a glance
+
+**Date:** 2026-12-08 · **Status:** Claude's call (decision 71). Amends decision 70's close: its next steps gain leads.
+
+**Source.** Lee, of `terrace accounts`: "Looks terrible. Don't even know what it's asking." He pointed at Stitch's word passes, and its rule, in his words there: "We have to work harder to make these lines clean so that at a glance a human can just understand it by looking at it. This applies across the entire product." And: "Go with the simpler meaning, even if it's not always completely technically true." Four cold audits read every line terrace shows, the run view, the lists and home, the errors, and the agent's text, against Stitch's rules: 265 findings, 261 rewrites after merging, 12 refuted against the code.
+
+**Decision.** The rules are in CLAUDE.md's Words section, and every line follows them. The vocabulary:
+1. **Approval**, never "click": "needs your approval", "needs your approval, then your delete sign-in", "waiting for approval". The `--json` values `click` and `click_and_signin` stay as wire values.
+2. **Login** for the everyday AWS login: "logged in · 6h 49m left", "logged out", "to log in:", "your everyday login can delete". **Delete sign-in** for the other, always in full. "profile" names an AWS config profile alone. A login that reaches another account reads "✗ wrong account: logged in to 444455556666".
+3. **The future before anything happens:** "3 resources will be destroyed". Risk lines lead with their verb: "▲ destroys 24 other resources". Every count names its noun; zero counts are left out.
+4. **A finished plan reads `planned`** in prose; `done` stays its JSON value.
+5. **terrace's own words lead every error.** An outside tool's or the SDK's raw text follows as detail, and in `--json` a new `detail` field carries it. No error leaves without a `kind`: `cloud` and `internal` join the kinds, `internal` as the fallback, and a `reason` field gives finer grain.
+6. **HCL's diagnostics are shown in full,** every one, verbatim, with paths from the repo's root.
+7. **Every refusal names its next step** where one exists, and the close's next steps carry a one-line lead in the terminal, as in `--json`.
+8. **The agent's text says "the user",** and the approval prompt's line says what Yes does: "Yes applies 39 changes across 23 units; 3 resources will be destroyed".
+9. **No question that can't succeed:** the hook refuses `terrace approve` on a run with no delete sign-in set up, and names `terrace accounts`.
+10. **`terrace hook` is hidden from help.**
+11. **No claim terrace can't make:** "no apply on record" in place of `never`; a login that's out names which; runs whose record can't be read aren't counted as today's; drift reads "▲ reverts aws_security_group.db, changed outside OpenTofu".
+12. **The held plan** reads "k7f2's plan can still be applied until 15:02", its key `q not now`.
+13. **Rounds stay**, said in full where the meaning isn't plain.
+14. **`terrace accounts` flags a tier where a human approves and no delete sign-in is named,** since nothing can approve a delete or replace there.
+
+OpenTofu's plan text and Terragrunt's own logs stay verbatim.
+
+**Why.** The audits found the same few faults behind most of the confusion: one word for two things (sign-in), invented words (click, offer, stands), claims terrace can't make, the past tense before anything happened, and an outside tool's raw text leading an error. One vocabulary and a handful of rules fix them across every screen, and hold the next change to them.
+
+**Considered.** "sign-in" for both, with "delete sign-in" in full for the second: the everyday one is `aws sso login`, which terrace prints, so "login" matches what the person types.

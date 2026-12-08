@@ -55,6 +55,22 @@ PATH=/bin:$PATH demo/check.sh
 - **Nothing estate-specific or personal, ever**, in code, tests, fixtures, docs or commit messages: no real account IDs, account or repo names, profile names, emails or machine names. Use the demo world's acme names (acme-prod, acme-staging, acme-shared) and AWS's documentation account IDs (111122223333, 444455556666, 777788889999).
 - **Hands off the real install.** Tests never read or write the real `~/.local/state/terrace` or `~/.aws`, and never reach AWS: set `XDG_STATE_HOME` and `HOME` to temporary folders where it matters, write files under `t.TempDir()`, and set variables with `t.Setenv`. Tests that run git give it an environment of their own, with `HOME`, `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM` set, so the user's git config can't leak in. A search up the folder tree takes a stop folder (`repo.Finder.Stop`), so no test reads above its temporary folder.
 
+## Words
+
+Every line a person or the agent reads follows these rules (decision 86, after Stitch's word passes). Lee: lines "clean so that at a glance a human can just understand it".
+
+1. **Never claim what terrace doesn't know.** Say what was read, and "can't tell" otherwise.
+2. **Explain, never assume.** Every fact names what it's about; questions are asked in words.
+3. **Each step has a tense:** about to, doing, done, or failed and why, with what to do next. Before anything happens, the future.
+4. **One vocabulary**, the prose in `--json` included: approval (never click); login for the everyday AWS login, delete sign-in always in full; `planned` for a finished plan.
+5. **Everyday over exact,** where the exact word costs the reader.
+6. **Every count names its noun;** zero counts are left out.
+7. **terrace's own words lead every error;** an outside tool's raw text follows as detail. No error without a `kind`.
+8. **A next step is named for what its command does,** and every refusal names one where it exists.
+9. **No internal coinages:** no word a person would have to learn from the code.
+
+OpenTofu's plan text, HCL's diagnostics and Terragrunt's logs stay verbatim.
+
 ## Releasing with mint
 
 This repo releases with mint: `./release` runs `mint release` with the
