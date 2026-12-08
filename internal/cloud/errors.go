@@ -20,13 +20,13 @@ var (
 	// ErrBadProfile is an AWS config terrace can't read: a profile whose
 	// source_profile is missing, a file it can't parse, or a CA bundle it
 	// can't load. Signing in doesn't fix it. Its kind is errkind.KindConfig.
-	ErrBadProfile error = configError("the AWS config can't be read")
+	ErrBadProfile error = configError("the AWS config can't be used")
 	// ErrUnreadable is a sign-in file terrace may not read. Signing in
 	// doesn't fix it. Its kind is errkind.KindConfig.
-	ErrUnreadable error = configError("a sign-in file can't be read")
+	ErrUnreadable error = configError("one of AWS's cached files can't be read")
 	// ErrUnwritable is a sign-in terrace renewed but may not cache again.
 	// Signing in doesn't fix it. Its kind is errkind.KindConfig.
-	ErrUnwritable error = configError("a sign-in file can't be written")
+	ErrUnwritable error = configError("one of AWS's cached files can't be written")
 )
 
 // configError is the AWS config, or a file beside it, that's in the way.

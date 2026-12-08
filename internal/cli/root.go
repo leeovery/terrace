@@ -293,10 +293,17 @@ func unknownCommand(name string) error {
 	}
 }
 
-// flagRefused is err, a flag of cmd's that doesn't parse, as a usage
-// error: one cmd hasn't got in terrace's words, with where to see the
-// flags it has, and any other as pflag says it.
-func flagRefused(cmd *cobra.Command, err error) error {
+// flagRefused is err, a flag of cmd's that doesn't parse in args, the
+// command line, as a usage error: one cmd hasn't got in terrace's words,
+// with where to see the flags it has, and any other as pflag says it. On
+// the root, whose flags cobra parses where args name no command, a first
+// word that names none is the error, not the flag.
+func flagRefused(cmd *cobra.Command, err error, args []string) error {
+	if word := firstWord(args); !cmd.HasParent() && word != "" {
+		if found, _, ferr := cmd.Find([]string{word}); ferr != nil || found == cmd {
+			return unknownCommand(word)
+		}
+	}
 	missing, ok := errors.AsType[*pflag.NotExistError](err)
 	if !ok {
 		return usageError{err}
@@ -311,20 +318,30 @@ func flagRefused(cmd *cobra.Command, err error) error {
 	}
 }
 
-// markUsage makes every check cobra makes of a command line, in c and every
-// command below it, a usageError: its flags, its arguments, its required
-// flags and its flag groups. cobra checks the last two after the hooks, and
-// a hook that fails would hide them, so each command's Args, which cobra
-// calls before any hook, checks them first.
-func markUsage(c *cobra.Command) {
-	c.SetFlagErrorFunc(flagRefused)
-	args := c.Args
-	if args == nil {
-		args = cobra.ArbitraryArgs
+// firstWord is the first of args that isn't a flag, empty for none.
+func firstWord(args []string) string {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return a
+		}
+	}
+	return ""
+}
+
+// markUsage makes every check cobra makes of a command line, args, in c
+// and every command below it, a usageError: its flags, its arguments, its
+// required flags and its flag groups. cobra checks the last two after the
+// hooks, and a hook that fails would hide them, so each command's Args,
+// which cobra calls before any hook, checks them first.
+func markUsage(c *cobra.Command, args []string) {
+	c.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error { return flagRefused(cmd, err, args) })
+	positional := c.Args
+	if positional == nil {
+		positional = cobra.ArbitraryArgs
 	}
 	c.Args = func(cmd *cobra.Command, a []string) error {
 		checks := []func() error{
-			func() error { return checkArgs(cmd, a, args) },
+			func() error { return checkArgs(cmd, a, positional) },
 			cmd.ValidateRequiredFlags,
 			cmd.ValidateFlagGroups,
 		}
@@ -336,7 +353,7 @@ func markUsage(c *cobra.Command) {
 		return nil
 	}
 	for _, sub := range c.Commands() {
-		markUsage(sub)
+		markUsage(sub, args)
 	}
 }
 
@@ -370,7 +387,7 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 	}
 	root.SetArgs(args)
 	root.InitDefaultHelpCmd()
-	markUsage(root)
+	markUsage(root, args)
 	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil || errors.Is(err, errVersionShown) {
 		return statusOK

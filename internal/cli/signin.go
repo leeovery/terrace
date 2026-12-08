@@ -172,6 +172,5 @@ func (c commands) signInFailure(err error) string {
 	case errors.Is(err, handoff.ErrHungUp):
 		return "the run hung up before it took the keys"
 	}
-	// The view shows why on one line: the lead alone.
-	return explain(err, voice{zone: c.deps.Now().Location()}).lead
+	return oneLine(err, voice{zone: c.deps.Now().Location()})
 }

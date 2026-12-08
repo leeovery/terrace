@@ -65,11 +65,26 @@ func (s said) String() string {
 // escape sequence, removed whole, and any other control character, which
 // shows as its picture, so none reaches the terminal.
 func indented(d string) string {
-	parts := strings.Split(d, "\t")
+	parts := strings.Split(withoutEscapes(d), "\t")
 	for i, p := range parts {
 		parts[i] = ink.Verbatim(p)
 	}
 	return "  " + strings.Join(parts, "\t")
+}
+
+// withoutEscapes is s with each escape sequence removed whole, a tab one
+// holds among them.
+func withoutEscapes(s string) string {
+	var b strings.Builder
+	for {
+		i := strings.IndexByte(s, 0x1b)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:i])
+		s = s[i+ink.EscapeLength(s[i:]):]
+	}
 }
 
 // voice is what an error is worded with: the zone its times are given in,
@@ -212,12 +227,9 @@ type several interface {
 }
 
 // worded is err worded from its facts, in v, and false where the wordings
-// don't know it. The errors worded from the words of an error they wrap
-// are worded here, out of wordings, which explain reads.
+// don't know it. An error worded from the words of an error it wraps is
+// worded here, out of wordings, which explain reads.
 func worded(err error, v voice) (said, bool) {
-	if e, ok := itself[*interruptedError](err); ok {
-		return interrupted(e, v), true
-	}
 	if e, ok := itself[*record.NotWaitingError](err); ok {
 		return said{lead: notWaiting(e, v.zone)}, true
 	}
@@ -262,6 +274,7 @@ func spoken[E error](word func(E, voice) said) wording {
 // wordings are the errors the CLI words from their facts, the first to take
 // an error wording it.
 var wordings = []wording{
+	spoken(interrupted),
 	emptyTarget,
 	spoken(overlap),
 	as(signInMissing),
@@ -305,13 +318,14 @@ var wordings = []wording{
 }
 
 // interrupted words a command an interrupt, or SIGTERM or SIGHUP, ended:
-// what it was doing as detail, where it says more than that it stopped.
-func interrupted(e *interruptedError, v voice) said {
-	why := explain(e.err, v)
-	if why.lead == context.Canceled.Error() {
-		return said{lead: "terrace was interrupted", detail: why.detail}
+// the error it ended with as detail, as it says itself, where it says
+// more than that the command stopped.
+func interrupted(e *interruptedError, _ voice) said {
+	const lead = "the command was interrupted"
+	if e.err.Error() == context.Canceled.Error() {
+		return said{lead: lead}
 	}
-	return said{lead: "terrace was interrupted", detail: append([]string{why.lead}, why.detail...)}
+	return said{lead: lead, detail: detailOf(e.err.Error())}
 }
 
 // emptyTarget words a target given empty, which names no folder.
@@ -437,8 +451,8 @@ func terragruntCalls(err error) ([]*terragrunt.Error, bool) {
 }
 
 // stepLead is what failed in e, a step Terragrunt failed, as call, its
-// failing call, was classed: a tool missing, the units' config refused by
-// a check of it, or Terragrunt failing while it took the step.
+// failing call, was classed: a tool missing, a check of the units' config
+// Terragrunt failed by itself, or Terragrunt failing while it took the step.
 func stepLead(e *terragrunt.StepError, call *terragrunt.Error) string {
 	switch {
 	case errors.Is(call, terragrunt.ErrNotInstalled):
@@ -449,9 +463,9 @@ func stepLead(e *terragrunt.StepError, call *terragrunt.Error) string {
 		return versionCallFailed(call)
 	case e.Step == terragrunt.StepValidate && configRefused(call):
 		if len(e.Units) == 1 {
-			return e.Units[0].String() + "'s Terragrunt config has an error, so the run didn't start"
+			return "Terragrunt's check of " + e.Units[0].String() + "'s config failed, so nothing ran"
 		}
-		return "the units' Terragrunt config has an error, so the run didn't start"
+		return "Terragrunt's check of the units' config failed, so nothing ran"
 	}
 	return "Terragrunt failed while it " + stepDoing(e.Step)
 }
@@ -910,13 +924,7 @@ func accountMismatch(e *cloud.AccountMismatchError) string {
 
 // logsInTo is what c log in to, said before the account.
 func logsInTo(c cloud.Credentials) string {
-	if p, ok := c.Profile(); ok {
-		return fmt.Sprintf("profile %s logs in to", p)
-	}
-	if c.IsEnvironment() {
-		return "the AWS login in your environment logs in to"
-	}
-	return c.String() + " logs in to"
+	return credentialsName(c) + " logs in to"
 }
 
 func toolVersion(e *terragrunt.VersionError) string {
@@ -1029,47 +1037,70 @@ func signedOut(e *cloud.SignedOutError, v voice) said {
 }
 
 // loginUnchecked words a login whose check couldn't be made: AWS didn't
-// answer, or the AWS config, or a sign-in file beside it, is in the way;
-// what AWS's SDK said as detail. Any other failure of the check is worded
-// as it is, below it.
+// answer, or the AWS config, or one of AWS's files beside it, is in the
+// way; what AWS's SDK said as detail. Any other failure of the check is
+// worded as it is, below it.
 func loginUnchecked(err error, _ voice) (said, bool) {
 	e, ok := itself[*start.LoginError](err)
 	if !ok {
 		return said{}, false
 	}
-	for _, w := range append([]sentinelWhy{{cloud.ErrOutOfReach, "AWS didn't answer"}}, configWhys...) {
+	whys := append([]sentinelWhy{{sentinel: cloud.ErrOutOfReach, login: "AWS didn't answer"}}, configWhys...)
+	for _, w := range whys {
 		if errors.Is(e.Err, w.sentinel) {
 			text := strings.TrimPrefix(e.Err.Error(), e.Credentials.String()+": ")
-			return said{lead: "couldn't check " + loginOf(e.Credentials) + ": " + w.why, detail: sdkSaid(text, w.sentinel)}, true
+			return said{lead: "couldn't check " + loginOf(e.Credentials) + ": " + w.login, detail: sdkSaid(text, w.sentinel)}, true
 		}
 	}
 	return said{}, false
 }
 
-// awsConfigInTheWay words the AWS config, or a sign-in file beside it, in
-// the way of anything else terrace asks of AWS: the error that gives its
-// sentinel, what AWS's SDK said as detail.
+// awsConfigInTheWay words the AWS config, or one of AWS's files beside it,
+// in the way of anything else terrace asks of AWS, a delete sign-in among
+// them: the error that gives its sentinel, what AWS's SDK said as detail.
 func awsConfigInTheWay(err error, _ voice) (said, bool) {
-	for _, w := range configWhys {
-		if errors.Is(err, w.sentinel) && strings.HasPrefix(err.Error(), w.sentinel.Error()) {
-			return said{lead: w.why, detail: sdkSaid(err.Error(), w.sentinel)}, true
-		}
+	if w, ok := configWhy(err); ok && strings.HasPrefix(err.Error(), w.sentinel.Error()) {
+		return said{lead: w.other, detail: sdkSaid(err.Error(), w.sentinel)}, true
 	}
 	return said{}, false
 }
 
-// sentinelWhy is what a sentinel of the cloud package's says, in words.
-type sentinelWhy struct {
-	sentinel error
-	why      string
+// configWhy is the AWS config, or one of AWS's files beside it, in the way
+// of err, and false where neither is.
+func configWhy(err error) (sentinelWhy, bool) {
+	for _, w := range configWhys {
+		if errors.Is(err, w.sentinel) {
+			return w, true
+		}
+	}
+	return sentinelWhy{}, false
 }
 
-// configWhys are the AWS config, or a sign-in file beside it, in the way,
-// by the cloud package's sentinel.
+// sentinelWhy is what a sentinel of the cloud package's says, in words: of
+// a login's check, and of anything else.
+type sentinelWhy struct {
+	sentinel     error
+	login, other string
+}
+
+// configWhys are the AWS config, or one of AWS's files beside it, in the
+// way, by the cloud package's sentinel.
 var configWhys = []sentinelWhy{
-	{cloud.ErrBadProfile, "terrace can't read the AWS config"},
-	{cloud.ErrUnreadable, "terrace can't read a sign-in file of AWS's"},
-	{cloud.ErrUnwritable, "terrace can't save a renewed sign-in to AWS's files"},
+	{cloud.ErrBadProfile, "terrace can't use the AWS config", "terrace can't use the AWS config"},
+	{cloud.ErrUnreadable, "terrace can't read one of AWS's login files", "terrace can't read one of AWS's cached files"},
+	{cloud.ErrUnwritable, "terrace can't save the renewed login to AWS's files", "terrace can't write one of AWS's cached files"},
+}
+
+// oneLine is err as one line, in v, as the run's view shows why a sign-in
+// failed: its lead, and where the AWS config or one of AWS's files is in
+// the way, the first line of what AWS said, which names the profile, the
+// file or what in it can't be read.
+func oneLine(err error, v voice) string {
+	words := explain(err, v)
+	if _, ok := configWhy(err); ok && len(words.detail) > 0 {
+		return words.lead + ": " + ink.Verbatim(words.detail[0])
+	}
+	return words.lead
 }
 
 // sdkSaid is what AWS's SDK said, as detail: text, the cloud package's
@@ -1079,18 +1110,24 @@ func sdkSaid(text string, sentinel error) []string {
 	return detailOf(strings.TrimPrefix(text, ": "))
 }
 
-// credentialsName names c, as a person reads it.
+// credentialsName names the login c are, as a person reads it.
 func credentialsName(c cloud.Credentials) string {
+	if p, ok := c.Profile(); ok {
+		return "profile " + string(p)
+	}
+	if _, ok := c.Keys(); ok {
+		return "the delete sign-in"
+	}
 	if c.IsEnvironment() {
 		return "the AWS login in your environment"
 	}
-	return c.String()
+	return "no AWS login"
 }
 
 // loginOf names the login of c.
 func loginOf(c cloud.Credentials) string {
-	if _, ok := c.Profile(); ok {
-		return c.String() + "'s login"
+	if p, ok := c.Profile(); ok {
+		return "profile " + string(p) + "'s login"
 	}
 	return credentialsName(c)
 }

@@ -174,7 +174,7 @@ func (c commands) lsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls [path]",
 		Short: "List the units under a path with their tiers, last applies, drift and the runs that hold them",
-		Args:  takes(0, 1, "", "takes at most a path, the folder of units to list"),
+		Args:  takes(0, 1, "", "takes at most one path"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := "."
 			if len(args) > 0 {

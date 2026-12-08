@@ -50,7 +50,8 @@ const seeTheCommands = "\nnext\n  see the commands\n    terrace --help\n"
 // Every usage error exits 2, whichever check of cobra's finds it, and before
 // any hook runs: a hook that fails can't hide one. Each is in terrace's
 // words, never cobra's (rule 7), and an unknown command or flag names
-// where to see those there are (86.7).
+// where to see those there are (86.7): a mistyped command before a flag
+// is the command's error, not the flag's.
 func TestExecuteRefusesUsageErrors(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -70,6 +71,8 @@ func TestExecuteRefusesUsageErrors(t *testing.T) {
 		{"too many arguments", []string{"show", "p1", "p2"}, "terrace: show is run as terrace show <code>\n"},
 		{"an argument where none is taken", []string{"approve", "--plan", "p1", "extra"}, "terrace: approve is run as terrace approve\n"},
 		{"an argument after --version", []string{"--version", "extra"}, "terrace: there's no command \"extra\"\n" + seeTheCommands},
+		{"a mistyped command, then its flag", []string{"plann", "x", "--with-deps"}, "terrace: there's no command \"plann\"\n" + seeTheCommands},
+		{"a mistyped command, then --json", []string{"bogus", "--json"}, "terrace: there's no command \"bogus\"\n" + seeTheCommands},
 		{"help on no command", []string{"help", "frobnicate"}, "terrace: there's no command \"frobnicate\"\n" + seeTheCommands},
 	}
 	for _, tt := range tests {
