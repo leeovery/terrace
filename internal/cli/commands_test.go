@@ -173,9 +173,9 @@ func TestShowRefusesAnAddressInSeveralUnits(t *testing.T) {
 	const want = "terrace: terraform_data.whole is in 2 of run k7f2's units: name the unit before it\n" +
 		"\n" +
 		"next\n" +
-		"  the one in platform/vpc\n" +
+		"  show the one in platform/vpc\n" +
 		"    terrace show k7f2 platform/vpc terraform_data.whole\n" +
-		"  the one in api/database\n" +
+		"  show the one in api/database\n" +
 		"    terrace show k7f2 api/database terraform_data.whole\n"
 	if code != 2 || stderr != want {
 		t.Errorf("terrace show k7f2 terraform_data.whole = %d, stderr %q; want 2 and %q", code, stderr, want)
@@ -234,7 +234,7 @@ func TestANoteThatTookIsAttachedThoughWhatFollowedFailed(t *testing.T) {
 	if want := " ✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
 		t.Errorf("terrace note = %d, %q; want 0 and %q", code, stdout, want)
 	}
-	if !strings.HasPrefix(stderr, "terrace: the note is attached, but the record reported a failure beside it: ") || !strings.Contains(stderr, "permission denied") {
+	if !strings.HasPrefix(stderr, "terrace: the note is saved, but something after it failed: ") || !strings.Contains(stderr, "permission denied") {
 		t.Errorf("terrace note's stderr = %q, want what failed after the note", stderr)
 	}
 	entries, err := run.Entries()
@@ -250,7 +250,7 @@ func TestNoteRefusesNoText(t *testing.T) {
 	w := newWorld(t)
 	w.start(started(config.VerbPlan))
 
-	if code, _, stderr := w.terrace("note", "k7f2", "  "); code != 2 || stderr != "terrace: a note needs its text\n" {
+	if code, _, stderr := w.terrace("note", "k7f2", "  "); code != 2 || stderr != "terrace: a note can't be empty: terrace note <code> \"<text>\"\n" {
 		t.Errorf("terrace note with no text = %d, %q; want 2", code, stderr)
 	}
 }
@@ -277,7 +277,7 @@ func TestShowRefusesANonUnitBeforeAnAddress(t *testing.T) {
 
 	code, _, stderr := w.terrace("show", "k7f2", "bogus", "terraform_data.whole")
 
-	const want = "terrace: \"bogus\" is no unit of run k7f2: before an address, only a unit fits\n"
+	const want = "terrace: \"bogus\" isn't one of run k7f2's units: given two names, the first is a unit and the second a resource\n"
 	if code != 2 || stderr != want {
 		t.Errorf("terrace show k7f2 bogus terraform_data.whole = %d, %q; want 2 and %q", code, stderr, want)
 	}
@@ -358,8 +358,8 @@ func TestARefusalsNextStepsAreWrittenFromTheFolderTheCommandRunsIn(t *testing.T)
 	_, _, stderr := w.terrace("apply", "..")
 
 	const want = "\nnext\n" +
-		"  acme-prod's units on their own\n    terrace apply production\n" +
-		"  acme-staging's units on their own\n    terrace apply ../acme-staging/staging/api/database\n"
+		"  apply acme-prod's units on their own\n    terrace apply production\n" +
+		"  apply acme-staging's units on their own\n    terrace apply ../acme-staging/staging/api/database\n"
 	if !strings.HasSuffix(stderr, want) {
 		t.Errorf("terrace apply from acme-prod = %q, want it to end %q", stderr, want)
 	}

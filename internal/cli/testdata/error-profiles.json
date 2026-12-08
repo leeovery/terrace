@@ -1,14 +1,14 @@
 {
   "error": {
     "kind": "profiles",
-    "message": "this run can't start: its units need different apply profiles: acme-prod needs acme-prod-apply, acme-staging needs acme-staging-apply",
+    "message": "this run can't start: its units need different apply profiles (acme-prod needs acme-prod-apply, acme-staging needs acme-staging-apply), and one run uses one profile for each step, so run each account's units on its own",
     "next": [
       {
-        "lead": "acme-prod's units on their own",
+        "lead": "apply acme-prod's units on their own",
         "command": "terrace apply acme-prod/production --affected"
       },
       {
-        "lead": "acme-staging's units on their own",
+        "lead": "apply acme-staging's units on their own",
         "command": "terrace apply acme-staging/staging/api/database --affected"
       }
     ]

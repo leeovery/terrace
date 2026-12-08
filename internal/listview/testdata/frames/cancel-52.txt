@@ -21,8 +21,8 @@
  · api/alb            not run
                       cancelled before it started
  ✓ data/warehouse     applied                2m 31s
- · data/etl           not reached
-                      its round never ran
+ · data/etl           not run
+                      round 2 never started
  ✓ web/cdn            applied                4m 47s
  · api/dns            not run
                       cancelled before it started
@@ -37,5 +37,9 @@
 
  ■ cancelled 14:17 by you · 24 changes applied
    9m 52s
-   terrace show k7f2
-   terrace apply acme-prod/production
+
+ next
+   see what applied, and the log
+     terrace show k7f2
+   run it again: it plans the whole target afresh
+     terrace apply acme-prod/production

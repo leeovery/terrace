@@ -21,8 +21,8 @@
 [0m [0;2m·[0m [0;1mapi/alb[0m            [0;2mnot run
 [0m                      [0;2mcancelled before it started
 [0m [0;32m✓[0m [0;1mdata/warehouse[0m     [0;32mapplied[0m                [0;2m2m 31s
-[0m [0;2m·[0m [0;1mdata/etl[0m           [0;2mnot reached
-[0m                      [0;2mits round never ran
+[0m [0;2m·[0m [0;1mdata/etl[0m           [0;2mnot run
+[0m                      [0;2mround 2 never started
 [0m [0;32m✓[0m [0;1mweb/cdn[0m            [0;32mapplied[0m                [0;2m4m 47s
 [0m [0;2m·[0m [0;1mapi/dns[0m            [0;2mnot run
 [0m                      [0;2mcancelled before it started
@@ -37,5 +37,9 @@
 
 [0m [0;33m■[0m cancelled 14:17 by you · 24 changes applied
    9m 52s
-   [0;36mterrace show k7f2
-[0m   [0;36mterrace apply acme-prod/production[0m
+
+ [0;1mnext
+[0m   see what applied, and the log
+     [0;36mterrace show k7f2
+[0m   run it again: it plans the whole target afresh
+     [0;36mterrace apply acme-prod/production[0m

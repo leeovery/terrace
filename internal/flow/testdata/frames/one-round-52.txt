@@ -1,5 +1,5 @@
  terrace  apply acme-prod/production           u3k9
- eu-west-1 · planned 12:08 · expires 13:08
+ under eu-west-1 · planned 12:08 · expires 13:08
 
  ◆ data/bucket  planned · 1 to change            1s
      # aws_s3_bucket_lifecycle_configuration.raw wil
@@ -36,12 +36,15 @@ on" "raw" {
                data/alarms, ops/alarms,
                ops/dashboards
 
- Nothing is destroyed. Apply 2 changes
+ Nothing will be destroyed. Apply 2 changes
  across 2 units?
- approved 12:12
+ approved 12:12 by you
 
  ✓ data/bucket  applied                          9s
  ✓ web/service  applied                      1m 41s
 
  ✓ applied 12:13 · 2 changes · 1m 41s
-   terrace show u3k9
+
+ next
+   see each unit's changes, and the log
+     terrace show u3k9

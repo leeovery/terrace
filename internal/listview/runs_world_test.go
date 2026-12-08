@@ -98,6 +98,6 @@ func todaysRuns() []listview.Run {
 // (runs-empty-*): k7f2, done at 14:26, listed 19 hours on.
 func lastNight() (*flow.LastRun, listview.When) {
 	last := &flow.LastRun{Code: "k7f2", Verb: config.VerbApply, Target: "acme-prod/production",
-		State: seam.StateDone, At: seamtest.At(14, 26, 2)}
+		State: seam.StateDone, At: seamtest.At(14, 26, 2), Applies: true}
 	return last, listview.When{Now: last.At.Add(19*time.Hour + 30*time.Minute), Zone: seamtest.Zone}
 }

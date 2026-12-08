@@ -5,7 +5,7 @@
  ⠋ api/database        applying  aws_db_instance.main: Still cr…  4m 50s
  ⠋ data/warehouse      applying  aws_redshift_cluster.main: Mod…  2m 14s
  ⠋ web/cdn             applying  aws_cloudfront_distribution.ma…  3m 02s
- · 16 more · 7 applied · 9 queued
+ · 16 more units · 7 applied · 9 queued
  ⠋ applying across 23 units…
  ctrl-c detach or cancel
 

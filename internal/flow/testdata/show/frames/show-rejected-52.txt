@@ -1,5 +1,5 @@
  terrace  apply acme-prod/production           k7f2
- tier production · eu-west-1 · started 14:00
+ tier production · under eu-west-1 · started 14:00
 
  round 1 of 2 · planned 14:02 · expires 15:02
 
@@ -315,9 +315,10 @@ xx" {
  ▲ destroys aws_lb_listener_rule.legacy_redirect
    (api/alb)
  ▲ destroys aws_route53_record.old_api (api/dns)
- ▲ drift: aws_security_group.db changed outside
-   terrace (api/database) · this apply puts it back
- · imports aws_s3_bucket.logs cleanly (data/bucket)
+ ▲ reverts aws_security_group.db,
+   changed outside OpenTofu (api/database)
+ · imports aws_s3_bucket.logs,
+   with no change to it (data/bucket)
 
  the agent's note  14:04
  │ The Postgres 16 upgrade is what this change is
@@ -327,4 +328,7 @@ xx" {
 
  ■ rejected 14:10 by you · nothing applied
    10m 00s
-   terrace apply acme-prod/production
+
+ next
+   once the change is reworked, run it again
+     terrace apply acme-prod/production

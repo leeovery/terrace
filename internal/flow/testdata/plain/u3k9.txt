@@ -1,5 +1,5 @@
  terrace  apply acme-prod/production                                                                               u3k9
- tier production · eu-west-1 · started 12:06
+ tier production · under eu-west-1 · started 12:06
 
  planned 12:08 · expires 13:08
 
@@ -25,10 +25,13 @@
                web/bucket, auth/lambda, api/bucket, api/service, api/alb, data/warehouse, data/etl, web/cdn,
                data/catalog, data/backups, auth/alarms, api/dns, web/dns, data/alarms, ops/alarms, ops/dashboards
 
- Nothing is destroyed. Apply 2 changes across 2 units?  approved 12:12
+ Nothing will be destroyed. Apply 2 changes across 2 units?  approved 12:12 by you
 
  ✓ data/bucket  applied                                                                                              9s
  ✓ web/service  applied                                                                                          1m 41s
 
  ✓ applied 12:13 · 2 changes · 1m 41s
-   terrace show u3k9
+
+ next
+   see each unit's changes, and the log
+     terrace show u3k9

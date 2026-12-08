@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"time"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -24,37 +24,38 @@ import (
 // so the agent can't name a question of its own choosing.
 const questionFlag = "question"
 
-// questionValue is a question as questionFlag writes it: r1q2 for round
-// 1's question 2.
-type questionValue struct {
-	q seam.Question
-}
+// questionText is question q as questionFlag writes it: r1q2 for round 1's
+// question 2.
+func questionText(q seam.Question) string { return fmt.Sprintf("r%dq%d", q.Round, q.Seq) }
 
-func (v *questionValue) String() string {
-	if v.q.IsZero() {
-		return ""
-	}
-	return fmt.Sprintf("r%dq%d", v.q.Round, v.q.Seq)
-}
-
-func (v *questionValue) Set(s string) error {
+// questionOf is the question questionFlag's text names, zero where the
+// flag isn't given. It reads the text itself, rather than as a flag's
+// value, so a text that names none is refused in terrace's words.
+func questionOf(cmd *cobra.Command, text string) (seam.Question, error) {
 	var q seam.Question
-	if _, err := fmt.Sscanf(s, "r%dq%d", &q.Round, &q.Seq); err != nil || q.Round < 1 || q.Seq < 1 {
-		return fmt.Errorf("%q names no question: they read r1q1", s)
+	if !cmd.Flags().Changed(questionFlag) {
+		return q, nil
 	}
-	if again := (&questionValue{q}).String(); again != s {
-		return fmt.Errorf("%q names no question: they read %s", s, again)
+	_, err := fmt.Sscanf(text, "r%dq%d", &q.Round, &q.Seq)
+	if err != nil || q.Round < 1 || q.Seq < 1 || questionText(q) != text {
+		return seam.Question{}, usageError{&questionError{text: text}}
 	}
-	v.q = q
-	return nil
+	return q, nil
 }
 
-func (*questionValue) Type() string { return "question" }
+// questionError is a text questionFlag can't take.
+type questionError struct {
+	text string
+}
+
+func (e *questionError) Error() string {
+	return fmt.Sprintf("--%s %q isn't a question: they look like r1q1, and only terrace's hook writes them", questionFlag, e.text)
+}
 
 // approveLine is the command line the hook passes to the prompt for an
 // approve of the run code on question q.
 func approveLine(code seam.Code, q seam.Question) string {
-	return shellword.Join("terrace", "approve", string(code), "--"+questionFlag, (&questionValue{q}).String())
+	return shellword.Join("terrace", "approve", string(code), "--"+questionFlag, questionText(q))
 }
 
 // approveCommand approves a run that waits for the click, or takes a
@@ -64,19 +65,23 @@ func approveLine(code seam.Code, q seam.Question) string {
 // agent's, behind Claude Code's prompt: it approves the question the
 // prompt showed, as the person who said Yes there (5.4.2).
 func (c commands) approveCommand() *cobra.Command {
-	var asked questionValue
+	var asked string
 	cmd := &cobra.Command{
 		Use:   "approve <code>",
-		Short: "Approve a run that waits for approval",
+		Short: "Approve a waiting run's plan",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			q, err := questionOf(cmd, asked)
+			if err != nil {
+				return err
+			}
 			if c.deps.Terminals.asks() && c.deps.Screen != nil {
 				return c.approveInTerminal(cmd, args[0])
 			}
-			return c.approveFromPrompt(cmd, seam.Code(args[0]), asked.q)
+			return c.approveFromPrompt(cmd, seam.Code(args[0]), q)
 		},
 	}
-	cmd.Flags().Var(&asked, questionFlag, "the question Claude Code's prompt showed, which terrace's hook names")
+	cmd.Flags().StringVar(&asked, questionFlag, "", "the question Claude Code's prompt showed, which terrace's hook names")
 	_ = cmd.Flags().MarkHidden(questionFlag) // the flag is defined just above
 	return cmd
 }
@@ -124,7 +129,7 @@ func (c commands) approveFromPrompt(cmd *cobra.Command, code seam.Code, q seam.Q
 	if q.IsZero() {
 		return &stepsError{
 			err:  usageError{&unpinnedError{code: code}},
-			next: []stepJSON{{Lead: "ask the user: run it alone through Claude Code, or in a terminal", Command: shellword.Join("terrace", "approve", string(code))}},
+			next: []stepJSON{{Lead: "run it as the whole command line, so Claude Code asks the user", Command: shellword.Join("terrace", "approve", string(code))}},
 		}
 	}
 	run, err := r.Store.Run(code)
@@ -140,7 +145,7 @@ func (c commands) approveFromPrompt(cmd *cobra.Command, code seam.Code, q seam.Q
 	if met != nil {
 		return within(r, asAgain(met, q))
 	}
-	if _, err := fmt.Fprintln(cmd.OutOrStdout(), approved(st)); err != nil {
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), flow.Approved(st.RunStarted, asks(st))); err != nil {
 		return err
 	}
 	return exit(endStatus(st))
@@ -153,23 +158,21 @@ func (c commands) warnRecorded(w io.Writer, recorded error) {
 		return
 	}
 	// A failed write to stderr has nowhere left to go.
-	_, _ = fmt.Fprintf(w, "terrace: the record took what it wrote, but reported a failure beside it: %s\n", message(recorded, c.deps.Now().Location()))
+	_, _ = fmt.Fprintf(w, "terrace: the approval is saved, but something after it failed: %s\n", message(recorded, c.deps.Now().Location()))
 }
 
 // expiredUnanswered reports whether e refuses an approve of the very
-// question that expired: a late Yes, which plans again (4.4.5).
+// question that expired with no approval landed: a late Yes, which plans
+// again (4.4.5). One approved before it expired, its apply not begun or
+// its delete sign-in not given, was answered.
 func expiredUnanswered(e *record.NotWaitingError) bool {
-	return e.Run.State == seam.StateExpired && e.Answered != nil && e.Answered.Answered.Answer == seam.AnswerExpired
-}
-
-// approved is what approve tells the agent of the run in st, once its
-// click has landed, never the sign-in's link or code (5.4.3, 5.5.3).
-func approved(st record.RunState) string {
-	watch := seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")
-	if st.State == seam.StateSigningIn {
-		return "approved; waiting for the delete sign-in in the user's terminal: " + watch
+	if e.Run.State != seam.StateExpired || e.Answered == nil || e.Answered.Answered.Answer != seam.AnswerExpired {
+		return false
 	}
-	return fmt.Sprintf("approved; %s is %s: %s", st.Code, st.State, watch)
+	q := e.Answered.Answered.Question
+	return !slices.ContainsFunc(e.Run.Answers, func(a record.Answer) bool {
+		return a.Answered.Answer == seam.AnswerApproved && a.Answered.Question == q
+	})
 }
 
 // planAgain starts a run of the verb, target and flags of expired, a run
@@ -185,10 +188,10 @@ func (c commands) planAgain(cmd *cobra.Command, r runs.Repo, expired record.RunS
 	}
 	zone := c.deps.Now().Location()
 	w := cmd.OutOrStdout()
-	if _, err := fmt.Fprintf(w, "%s expired %s, nothing approved; planning again as %s\n", expired.Code, expired.EndedAt.In(zone).Format(clockLayout), st.Code); err != nil {
+	if _, err := fmt.Fprintf(w, "run %s's plan expired at %s, before the Yes, so nothing was approved; planning it again as run %s\n", expired.Code, expired.EndedAt.In(zone).Format(clockLayout), st.Code); err != nil {
 		return err
 	}
-	if err := writeNext(w, []stepJSON{{Lead: flow.Lead(st.State, seam.StepKindWatch), Command: seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")}}); err != nil {
+	if err := writeNext(w, []stepJSON{{Lead: flow.Lead(st.State, seam.StepKindWatch, 0), Command: seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")}}); err != nil {
 		return err
 	}
 	return exit(statusNotApplied)
@@ -202,7 +205,7 @@ func asAgain(err error, q seam.Question) error {
 		return err
 	}
 	return &stepsError{err: err, next: []stepJSON{{
-		Lead:    "ask the user about the question it asks now",
+		Lead:    "ask the user to approve its new plan",
 		Command: shellword.Join("terrace", "approve", string(e.Run.Code)),
 	}}}
 }
@@ -228,13 +231,16 @@ type planAgainError struct {
 func (e *planAgainError) Error() string { return e.err.Error() }
 func (e *planAgainError) Unwrap() error { return e.err }
 
-// planAgainRefused words e, its times in zone.
-func planAgainRefused(e *planAgainError, zone *time.Location) string {
-	return fmt.Sprintf("%s expired %s, nothing approved, and planning it again didn't start: %s",
-		e.expired.Code, e.expired.EndedAt.In(zone).Format(clockLayout), message(e.err, zone))
+// planAgainRefused words e, in v: why planning again failed, and its
+// detail.
+func planAgainRefused(e *planAgainError, v voice) said {
+	why := explain(e.err, v)
+	return said{lead: fmt.Sprintf("run %s's plan expired at %s, so nothing was approved, and planning it again failed: %s",
+		e.expired.Code, e.expired.EndedAt.In(v.zone).Format(clockLayout), why.lead), detail: why.detail}
 }
 
 func unpinned(e *unpinnedError) string {
-	return fmt.Sprintf("with no terminal, approve approves only the question Claude Code's prompt showed the user, "+
-		"which terrace's hook names, and nothing names one for %s", e.code)
+	approve := shellword.Join("terrace", "approve", string(e.code))
+	return fmt.Sprintf("%s didn't come through Claude Code's prompt, so it approves nothing: "+
+		"the user approves by saying Yes when Claude Code asks about %s, or by running it in their own terminal", approve, approve)
 }

@@ -1,7 +1,7 @@
-terrace: run k7f2 holds units this run needs: it's waiting for approval
+terrace: this run can't start: run k7f2 is using some of the same units, and it's waiting for approval
 
 next
-  follow it
+  watch run k7f2
     terrace watch k7f2
   cancel it, which ends it at once, since nothing is running
     terrace cancel k7f2

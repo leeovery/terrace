@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/seam/seamtest"
@@ -104,7 +105,7 @@ func TestTheLastRunsLongTargetIsCut(t *testing.T) {
 	t.Parallel()
 	idle := flow.Idle{Repo: "~/infra", Since: seamtest.At(14, 26, 48), Zone: seamtest.Zone, Last: &flow.LastRun{
 		Code: "k7f2", Verb: "apply", Target: "acme-prod/production/" + strings.Repeat("services/", 10) + "api-gateway",
-		State: seam.StateDone, At: seamtest.At(14, 20, 0),
+		State: seam.StateDone, At: seamtest.At(14, 20, 0), Applies: true,
 	}}
 	for _, w := range []int{52, 73, 108} {
 		for _, r := range idle.Block(flow.Screen{Width: w, Height: 30}, flow.Tick{Now: seamtest.At(14, 31, 0)}) {
@@ -112,5 +113,57 @@ func TestTheLastRunsLongTargetIsCut(t *testing.T) {
 				t.Errorf("at %d the last run reads %q, want its target cut from the start", w, text)
 			}
 		}
+	}
+}
+
+// Decision 86: the last run says how it stands in words. One that waits
+// on a person has no time of its own on record, so it says what it waits
+// for and when its plan expires; one that ended says how and when, a run
+// done by what it did, never a bare done.
+func TestTheLastRunSaysHowItStands(t *testing.T) {
+	t.Parallel()
+	ended, expires := seamtest.At(14, 20, 0), seamtest.At(15, 2, 0)
+	tests := []struct {
+		name string
+		last flow.LastRun
+		want string
+	}{
+		{"waiting for approval", flow.LastRun{Verb: config.VerbApply, State: seam.StateWaiting, ExpiresAt: expires, Applies: true},
+			"? waiting for approval · plan expires 15:02"},
+		{"waiting, with no delete sign-in set up", flow.LastRun{Verb: config.VerbApply, State: seam.StateWaiting, ExpiresAt: expires, SignInMissing: true, Applies: true},
+			"? can't be approved: no delete sign-in was set up · plan expires 15:02"},
+		{"approved, held for the apply login", flow.LastRun{Verb: config.VerbApply, State: seam.StateWaiting, ExpiresAt: expires, Held: true, Applies: true},
+			"? approved · apply login logged out · plan expires 15:02"},
+		{"waiting, its plan expiring on a later day", flow.LastRun{Verb: config.VerbApply, State: seam.StateWaiting, ExpiresAt: seamtest.At(24, 20, 0), Applies: true},
+			"? waiting for approval · plan expires Wed 18 Nov 00:20"},
+		{"waiting for the delete sign-in", flow.LastRun{Verb: config.VerbApply, State: seam.StateSigningIn, ExpiresAt: expires, Applies: true},
+			"? waiting for your delete sign-in · plan expires 15:02"},
+		{"a plan that can still be applied", flow.LastRun{Verb: config.VerbPlan, State: seam.StatePlanned, ExpiresAt: expires},
+			"? planned · can still be applied until 15:02"},
+		{"a plan with no delete sign-in set up", flow.LastRun{Verb: config.VerbPlan, State: seam.StatePlanned, ExpiresAt: expires, SignInMissing: true},
+			"? planned · can't be approved: no delete sign-in was set up"},
+		{"under way", flow.LastRun{Verb: config.VerbApply, State: seam.StateApplying, Applies: true}, "⠋ applying"},
+		{"a plan done", flow.LastRun{Verb: config.VerbPlan, State: seam.StateDone, At: ended}, "✓ planned 14:20"},
+		{"a plan taken and applied", flow.LastRun{Verb: config.VerbPlan, State: seam.StateDone, At: ended, Applies: true}, "✓ applied 14:20"},
+		{"an apply done", flow.LastRun{Verb: config.VerbApply, State: seam.StateDone, At: ended, Applies: true}, "✓ applied 14:20"},
+		{"a destroy done", flow.LastRun{Verb: config.VerbDestroy, State: seam.StateDone, At: ended, Applies: true}, "✓ destroyed 14:20"},
+		{"a failure", flow.LastRun{Verb: config.VerbApply, State: seam.StateFailed, At: ended, Applies: true}, "✗ failed 14:20"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			last := tt.last
+			last.Code, last.Target = "k7f2", "acme-prod/production"
+			idle := flow.Idle{Repo: "~/infra", Since: seamtest.At(14, 26, 48), Zone: seamtest.Zone, Last: &last}
+			var got string
+			for _, r := range idle.Block(flow.Screen{Width: 138, Height: 30}, flow.Tick{Now: seamtest.At(14, 31, 0)}) {
+				if text := r.Text(); strings.Contains(text, "last run") {
+					got = text
+				}
+			}
+			if want := "   last run k7f2 · " + string(last.Verb) + " acme-prod/production · " + tt.want; got != want {
+				t.Errorf("the last run, a %s %s, reads %q, want %q", last.Verb, last.State, got, want)
+			}
+		})
 	}
 }

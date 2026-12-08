@@ -2,6 +2,7 @@ package home
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/leeovery/terrace/internal/flow"
@@ -138,17 +139,28 @@ func (h *Home) going(c *canvas, y int, now time.Time) {
 		c.put(goingCode, y, string(r.Code), ink.Bold)
 		at := faint(h.goingAt(r, now))
 		c.right(c.end(), y, at)
-		state := h.goingState(r)
 		if two {
 			c.put(goingVerb, y, cutWhat(r, c.end()-ink.Width(at.Text)-2-goingVerb), ink.Plain)
 			y++
-			c.run(goingVerb, y, ink.CutSpans(state, c.end()-goingVerb)...)
+			room := c.end() - goingVerb
+			c.run(goingVerb, y, ink.CutSpans(h.goingState(r, room), room)...)
 		} else {
-			c.put(goingVerb, y, cutWhat(r, stateX-2-goingVerb), ink.Plain)
-			c.run(stateX, y, ink.CutSpans(state, c.end()-ink.Width(at.Text)-2-stateX)...)
+			h.goingOnOneRow(c, y, r, stateX, c.end()-ink.Width(at.Text)-2)
 		}
 		y++
 	}
+}
+
+// goingOnOneRow draws r's verb and target, and from stateX its state up to
+// end, on row y: where a waiting run's flags wouldn't fit, its state starts
+// as far left as they need, its target cut to make room.
+func (h *Home) goingOnOneRow(c *canvas, y int, r listview.Run, stateX, end int) {
+	if r.State.Asking() {
+		stateX = min(stateX, end-ink.SpansWidth(flagCounts(r.Summary)))
+	}
+	c.put(goingVerb, y, cutWhat(r, stateX-2-goingVerb), ink.Plain)
+	room := end - stateX
+	c.run(stateX, y, ink.CutSpans(h.goingState(r, room), room)...)
 }
 
 // cutWhat is r's verb and target in room cells, its target cut from its
@@ -170,12 +182,21 @@ func (h *Home) goingAt(r listview.Run, now time.Time) string {
 	return flow.Elapsed(now.Sub(r.StartedAt))
 }
 
-// goingState is how r stands: what it waits for, yellow, and its flags
-// counted by level; or who started it and how far it's come, faint.
-func (h *Home) goingState(r listview.Run) []ink.Span {
+// goingState is how r stands, in room cells: what it waits for, yellow,
+// and its flags counted by level, the words giving way before the flags,
+// and going where no word fits beside them; or who started it and how far
+// it's come, faint.
+func (h *Home) goingState(r listview.Run, room int) []ink.Span {
 	if r.State.Asking() {
 		words, pen := r.Stands(listview.When{})
-		return joined([]ink.Span{ink.S(words, pen)}, flagCounts(r.Summary))
+		flags := flagCounts(r.Summary)
+		if len(flags) > 0 {
+			room -= ink.Width(sep.Text) + ink.SpansWidth(flags)
+			if room < 1 {
+				return flags
+			}
+		}
+		return joined([]ink.Span{ink.S(cutWhole(words, room), pen)}, flags)
 	}
 	words := string(r.By)
 	if p := r.Progressed(); p != "" {
@@ -184,6 +205,24 @@ func (h *Home) goingState(r listview.Run) []ink.Span {
 		words += " · " + string(r.State)
 	}
 	return []ink.Span{faint(words)}
+}
+
+// cutWhole is words in room cells: whole where they fit, else cut at the
+// last clause that fits, or else the last word, and marked cut with " …";
+// cut mid-word only where not even the first word fits.
+func cutWhole(words string, room int) string {
+	if ink.Width(words) <= room {
+		return words
+	}
+	for _, by := range []string{", ", " "} {
+		parts := strings.Split(words, by)
+		for k := len(parts) - 1; k > 0; k-- {
+			if cut := strings.Join(parts[:k], by) + " " + ink.Ellipsis; ink.Width(cut) <= room {
+				return cut
+			}
+		}
+	}
+	return ink.Cut(words, room)
 }
 
 // flagCounts are a plan's red and amber flags, each level counted after

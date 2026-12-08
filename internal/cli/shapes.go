@@ -316,11 +316,18 @@ type errorBody struct {
 	// Kind is the refusal's kind (3.4.16, 3.4.19, 3.4.20): "usage",
 	// "config", "no_repo", "no_units", "never", "profiles", "overlap",
 	// "signed_out", "account_mismatch", "no_account", "version",
-	// "not_found", "not_waiting" or "state". Optional: absent for an error
-	// of terrace's own, of no kind.
-	Kind errkind.Kind `json:"kind,omitzero"`
-	// Message says what went wrong, in the words the person reads.
+	// "not_found", "not_waiting", "state", "cloud", or "internal" for an
+	// error of no other kind.
+	Kind errkind.Kind `json:"kind"`
+	// Reason refines Kind, as errkind.Reasons lists them. Optional: absent
+	// where none does.
+	Reason errkind.Reason `json:"reason,omitzero"`
+	// Message says what went wrong, in terrace's own words, the lead the
+	// person reads.
 	Message string `json:"message"`
+	// Detail is the raw words of a tool, AWS or the system behind it, a
+	// line apiece. Optional: absent where there are none.
+	Detail []string `json:"detail,omitzero"`
 	// Run is the run in the way, without its summary. Optional: present
 	// where there is one, as for an overlap.
 	Run *runJSON `json:"run,omitzero"`
@@ -422,7 +429,7 @@ func (sh shapes) steps(st record.RunState) []stepJSON {
 	out := make([]stepJSON, len(st.Finished.Next))
 	for i, s := range st.Finished.Next {
 		out[i] = stepJSON{
-			Lead:    flow.Lead(st.Finished.End, s.Kind),
+			Lead:    flow.Lead(st.Finished.End, s.Kind, flow.Applied(st.Finished.Results)),
 			Command: seam.StepCommand(s.Kind, run, sh.repo.Target(st.Target)),
 		}
 	}
@@ -498,6 +505,9 @@ func brief(st record.RunState, target string, zone *time.Location) flow.Brief {
 	}
 	if st.Summary != nil {
 		b.Summary = *st.Summary
+		if a := st.AnswerTo(st.Question); a != nil && st.Question.Round == st.Summary.Round {
+			b.Answer, b.AnsweredAt = a.Answered.Answer, a.At
+		}
 	}
 	return b
 }

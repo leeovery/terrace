@@ -113,8 +113,8 @@ func (r Record) ResourceRows(p unit.Path, round int, address string, width int) 
 		return s.done()
 	case u.planRead():
 		s.groups(3, []group{
-			{ink.S("no block of its own for "+ink.Verbatim(address), ink.Faint)},
-			{ink.S("its unit's whole plan", ink.Faint)},
+			{ink.S("OpenTofu's plan has no section for "+ink.Verbatim(address)+" alone", ink.Faint)},
+			{ink.S("here's its unit's whole plan", ink.Faint)},
 		})
 	}
 	v.planLines(s, u)

@@ -6,8 +6,8 @@
  · platform/vpc  starting OpenTofu                                                                                   0s
  · api/database  starting OpenTofu                                                                                   0s
 
- k7f2 waits for your click and sign-in · expires 15:00
+ k7f2 waits for your approval, then your delete sign-in · plan expires 15:00
 
  next
-   to see it in full, and approve it there
+   see the plan and approve it
      terrace watch k7f2

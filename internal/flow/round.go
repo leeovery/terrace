@@ -40,7 +40,7 @@ func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 	v.space(s)
 	v.noChangesSettled(s)
 	for _, x := range sum.Excluded {
-		v.excludedRow(s, x.Unit, ink.Verbatim(x.Reason))
+		v.excludedRow(s, x.Unit, x.Reason)
 	}
 	v.space(s)
 	v.risks(s, sum)
@@ -53,8 +53,8 @@ func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 func (v *View) planLines(s *sheet, u *unitState) {
 	if !u.planRead() {
 		s.groups(3, []group{
-			{ink.S("OpenTofu's plan text couldn't be read", ink.Faint)},
-			{ink.S("terrace show "+string(v.run.Code)+" --log", ink.Faint)},
+			{ink.S("couldn't read this unit's plan from OpenTofu's output", ink.Faint)},
+			{ink.S("read the whole log: terrace show "+string(v.run.Code)+" --log", ink.Faint)},
 		})
 		return
 	}
@@ -128,11 +128,13 @@ func (v *View) runFacts() []string {
 		[]string{"started " + Clock(v.started, v.opt.Zone)})
 }
 
-// regionFacts are the region the units' names leave out (decision 32),
-// where they leave one out, said once, on the line under the title.
+// regionFacts are the folder every unit shares, which their names leave
+// out (decision 32), where they leave one out, said once, on the line under
+// the title. It's named a folder they're under, not a region: nothing says
+// the folder is one.
 func (v *View) regionFacts() []string {
 	if r := ink.Verbatim(v.run.Region); r != "" {
-		return []string{r}
+		return []string{"under " + r}
 	}
 	return nil
 }
@@ -143,7 +145,7 @@ func (v *View) regionFacts() []string {
 func (v *View) plannedFacts(sum seam.Summary) []string {
 	facts := []string{"planned " + Clock(sum.PlannedAt, v.opt.Zone)}
 	if !sum.ExpiresAt.IsZero() {
-		facts = append(facts, "expires "+Clock(sum.ExpiresAt, v.opt.Zone))
+		facts = append(facts, "expires "+ClockOn(sum.ExpiresAt, sum.PlannedAt, v.opt.Zone))
 	}
 	return facts
 }
@@ -155,32 +157,26 @@ func (v *View) roundFacts() []string {
 	return []string{"round " + itoa(v.round) + " of " + itoa(v.rounds)}
 }
 
-// excludedRow is unit p, which its exclude block leaves out, and why, as
-// the view shows it.
-func (v *View) excludedRow(s *sheet, p unit.Path, why string) {
+// excludedRow is unit p, which Terragrunt gave reason for, what that made
+// it and why, as the view shows it.
+func (v *View) excludedRow(s *sheet, p unit.Path, reason string) {
 	s.line().Put(1, "◌", ink.Faint)
 	s.wrapSpans(3, 5, s.f.end(), []ink.Span{
-		ink.S(v.name(p)+"  excluded", ink.Plain), sep, ink.S(why, ink.Faint),
+		ink.S(v.name(p)+"  "+ExcludedLabel(reason), ink.Plain), sep, ink.S(ExcludedWhy(reason), ink.Faint),
 	})
 }
 
-// risks are the round's flags, most serious first, each on a line of its
-// own as decision 22 words it, wrapping under itself: its mark, what it
-// says, its unit, and its detail. A unit waiting for the next round says
-// so on its own row, so its flag isn't repeated, and the changes of a unit
-// the round doesn't apply are raised with the round that does. A blank row
-// follows them.
+// risks are the round's flags it raises, most serious first, each on a
+// line of its own as decision 22 words it, wrapping under itself: its
+// mark, what it says, its unit, and its detail. A blank row follows them.
 func (v *View) risks(s *sheet, sum seam.Summary) {
-	applies := sum.Applies
-	if len(applies) == 0 && sum.Needs != seam.NeedNone {
-		applies = sum.ApplyUnits()
-	}
 	n := 0
+	raised := raises(sum)
 	for _, f := range sorted(sum.Flags) {
-		if f.Kind == seam.FlagKindNextRound || f.Kind.OfChange() && !f.Unit.IsZero() && !slices.Contains(applies, f.Unit) {
+		if !raised(f) {
 			continue
 		}
-		v.risk(s, say(f, sum, v.name))
+		v.risk(s, say(f, sum, v.name, raised))
 		if u, ok := v.byPath[f.Unit]; ok && len(f.Diagnostic) > 0 {
 			u.diagnosed = true
 		}
@@ -287,4 +283,17 @@ func (v *View) noteRows(s *sheet, text string, at time.Time) {
 		}
 	}
 	s.gap(1)
+}
+
+// raises reports which of round sum's flags its risks raise: not a unit's
+// wait for the next round, which says so on its own row, nor the changes
+// of a unit the round doesn't apply, raised with the round that does.
+func raises(sum seam.Summary) func(seam.Flag) bool {
+	applies := sum.Applies
+	if len(applies) == 0 && sum.Needs != seam.NeedNone {
+		applies = sum.ApplyUnits()
+	}
+	return func(f seam.Flag) bool {
+		return f.Kind != seam.FlagKindNextRound && (!f.Kind.OfChange() || f.Unit.IsZero() || slices.Contains(applies, f.Unit))
+	}
 }

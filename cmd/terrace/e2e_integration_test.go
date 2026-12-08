@@ -351,6 +351,7 @@ type refusal struct {
 	Error struct {
 		Kind    errkind.Kind `json:"kind"`
 		Message string       `json:"message"`
+		Detail  []string     `json:"detail"`
 		Run     *runJSON     `json:"run"`
 		Next    []struct {
 			Command string `json:"command"`
@@ -487,8 +488,10 @@ func (w *world) golden(name, doc string, codes ...seam.Code) {
 }
 
 var (
-	timeRE     = regexp.MustCompile(`"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})"`)
-	clockRE    = regexp.MustCompile(`\b\d{2}:\d{2}\b`)
+	timeRE = regexp.MustCompile(`"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})"`)
+	// clockRE is a clock time, with the day a time to come carries where
+	// it falls on another, as a run started just before midnight has.
+	clockRE    = regexp.MustCompile(`\b(?:[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} )?\d{2}:\d{2}\b`)
 	durationRE = regexp.MustCompile(`"duration": [0-9.e+-]+`)
 	uuidRE     = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	wordRE     = regexp.MustCompile(`\b[a-z0-9]{4}\b`)

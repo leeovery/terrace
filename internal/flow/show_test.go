@@ -137,7 +137,7 @@ func TestShowOfARunStillGoingEndsOnWhereToFollowIt(t *testing.T) {
 			at := tt.entries[len(tt.entries)-1].Time
 			rec.Options.Now = func() time.Time { return at }
 			out := linesOf(t, rec.Rows(flow.MostWidth))
-			want := " k7f2 still running\n\n next\n   follow the " + tt.what + "\n     terrace watch k7f2\n"
+			want := " k7f2 is still running\n\n next\n   watch the " + tt.what + "\n     terrace watch k7f2\n"
 			if !strings.HasSuffix(out, want) {
 				t.Errorf("show of a run still going prints\n%s\nwant it to end\n%s", out, want)
 			}
@@ -180,7 +180,7 @@ func TestShowOfAnUnchangedOrExcludedUnitDrawsItsOwnLine(t *testing.T) {
 	}{
 		{"no changes", record(k7f2.Entries).UnitRows(vpc, flow.MostWidth), " – no changes  platform/vpc"},
 		{"excluded", record(h3w8.Entries).UnitRows(excluded.Unit, flow.MostWidth),
-			" ◌ " + nameIn(t, h3w8.Entries, excluded.Unit) + "  excluded · " + excluded.Reason},
+			" ◌ " + nameIn(t, h3w8.Entries, excluded.Unit) + "  excluded · left out by its exclude block"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -524,7 +524,7 @@ func TestShowOfAnAddressWithNoBlockGivesItsUnitsWholeText(t *testing.T) {
 			rows := rec.ResourceRows(p, 1, address, flow.MostWidth)
 			got := shownText(t, rows)
 			whole := shownText(t, rec.UnitRows(p, flow.MostWidth))
-			line := "no block of its own for " + address + " · its unit's whole plan"
+			line := "OpenTofu's plan has no section for " + address + " alone · here's its unit's whole plan"
 			want := slices.Concat(whole[:1], []string{line}, whole[1:])
 			if !slices.Equal(got, want) {
 				t.Errorf("show of %s prints\n%s\nwant\n%s", address, strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -571,8 +571,8 @@ func TestShowOfAnAddressInATextNotReadWholeSaysSo(t *testing.T) {
 	}, []seam.Change{{Kind: seam.ChangeKindChange, Address: "aws_iam_role.deploy"}})
 	p := entries[0].Event.(seam.RunStarted).Units[0].Path
 	out := linesOf(t, record(entries).ResourceRows(p, 1, "aws_iam_role.deploy", flow.MostWidth))
-	if !strings.Contains(out, "OpenTofu's plan text couldn't be read · terrace show z9z9 --log") ||
-		strings.Contains(out, "has changed") || strings.Contains(out, "no block of its own") {
+	if !strings.Contains(out, "couldn't read this unit's plan from OpenTofu's output · read the whole log: terrace show z9z9 --log") ||
+		strings.Contains(out, "has changed") || strings.Contains(out, "has no section for") {
 		t.Errorf("show of an address in a text not read whole prints\n%s\nwant the line saying it couldn't be read alone", out)
 	}
 }

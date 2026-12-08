@@ -58,7 +58,7 @@ type NoRepoError struct {
 
 // Error is the error on one line, for a log; the CLI words it for people.
 func (e *NoRepoError) Error() string {
-	return fmt.Sprintf("no %s or git work tree at or above %s", ConfigFile, e.Dir)
+	return fmt.Sprintf("no %s or git repository at or above %s", ConfigFile, e.Dir)
 }
 
 // Kind is errkind.KindNoRepo.
@@ -73,7 +73,7 @@ type NestedConfigError struct {
 
 // Error is the error on one line, for a log; the CLI words it for people.
 func (e *NestedConfigError) Error() string {
-	return fmt.Sprintf("%s sits below %s in one git work tree", e.Inner, e.Outer)
+	return fmt.Sprintf("%s sits below %s in one git repository", e.Inner, e.Outer)
 }
 
 // Kind is errkind.KindConfig.
@@ -99,7 +99,7 @@ func (e *ConfigFileError) Kind() errkind.Kind { return errkind.KindConfig }
 
 // ErrOutsideGitTop is returned, wrapped, for a folder git places in a work
 // tree whose top isn't one of the folders above it.
-var ErrOutsideGitTop = errors.New("not inside the top of its own git work tree")
+var ErrOutsideGitTop = errors.New("not inside the top of its own git repository")
 
 // Find finds the repo holding dir. Its root is the nearest folder at or above
 // dir that holds ConfigFile, looking no higher than the top of dir's git work
@@ -108,7 +108,7 @@ var ErrOutsideGitTop = errors.New("not inside the top of its own git work tree")
 func (f Finder) Find(ctx context.Context, dir string) (Repo, error) {
 	dir, err := realpath(dir)
 	if err != nil {
-		return Repo{}, fmt.Errorf("find the repo: %w", err)
+		return Repo{}, fmt.Errorf("couldn't find the repo: %w", err)
 	}
 	top, main, err := f.gitTop(ctx, dir)
 	if err != nil {
@@ -126,11 +126,11 @@ func (f Finder) Find(ctx context.Context, dir string) (Repo, error) {
 func findInGit(dir, top string) (Repo, error) {
 	stop, err := os.Lstat(top)
 	if err != nil {
-		return Repo{}, fmt.Errorf("find the repo: %w", err)
+		return Repo{}, fmt.Errorf("couldn't find the repo: %w", err)
 	}
 	reached := above(dir, stop)
 	if reached == "" {
-		return Repo{}, fmt.Errorf("find the repo: %s below %s: %w", dir, top, ErrOutsideGitTop)
+		return Repo{}, fmt.Errorf("couldn't find the repo: %s below %s: %w", dir, top, ErrOutsideGitTop)
 	}
 	configs, err := configsIn(span{From: dir, To: reached, WithTo: true, Limit: 2})
 	switch {
@@ -152,7 +152,7 @@ func (f Finder) findOutsideGit(dir string) (Repo, error) {
 	if f.Stop != "" {
 		stop, err := os.Stat(f.Stop)
 		if err != nil {
-			return Repo{}, fmt.Errorf("find the repo: %w", err)
+			return Repo{}, fmt.Errorf("couldn't find the repo: %w", err)
 		}
 		if reached := above(dir, stop); reached != "" {
 			to = reached
@@ -176,13 +176,13 @@ func (f Finder) gitTop(ctx context.Context, dir string) (top, main string, err e
 		return "", "", nil
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("find the repo: %w", err)
+		return "", "", fmt.Errorf("couldn't find the repo: %w", err)
 	}
 	if top, err = realpath(top); err != nil {
-		return "", "", fmt.Errorf("find the repo: %w", err)
+		return "", "", fmt.Errorf("couldn't find the repo: %w", err)
 	}
 	if main, err = mainOf(common); err != nil {
-		return "", "", fmt.Errorf("find the repo: %w", err)
+		return "", "", fmt.Errorf("couldn't find the repo: %w", err)
 	}
 	return top, main, nil
 }

@@ -81,22 +81,22 @@ func TestHookAsksAboutAnApproveWithTheRunsOneLineSummary(t *testing.T) {
 		wantReason string
 	}{
 		{"an apply waiting for the click", func(w *world) { w.waiting(seam.NeedClick) },
-			"terrace k7f2: apply acme-prod/production (tier production) · ~4 · then the apply"},
+			"terrace k7f2: apply acme-prod/production (tier production) · Yes applies 4 changes across 2 units"},
 		{"an apply waiting for the click and the sign-in", func(w *world) { w.waiting(seam.NeedClickAndSignin) },
-			"terrace k7f2: apply acme-prod/production (tier production) · ~4 · then the delete sign-in"},
+			"terrace k7f2: apply acme-prod/production (tier production) · Yes applies 4 changes across 2 units; then your delete sign-in, in terrace watch k7f2"},
 		{"a plan whose offer stands", func(w *world) { w.planned(seam.NeedClick) },
-			"terrace k7f2: plan acme-prod/production (tier production) · +1 ~1 · then the apply"},
+			"terrace k7f2: plan acme-prod/production (tier production) · Yes applies 2 changes across 2 units"},
 		{"a destroy waiting", func(w *world) {
 			run := w.start(started("destroy"))
 			w.append(run,
 				seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClick,
 					Units: []seam.UnitChanges{{Unit: vpc, Changes: []seam.Change{{Kind: seam.ChangeKindDestroy, Address: "aws_vpc.main"}}}}},
 				seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: epoch.Add(time.Hour)})
-		}, "terrace k7f2: destroy acme-prod/production (tier production) · -1 · then the destroy"},
+		}, "terrace k7f2: destroy acme-prod/production (tier production) · Yes destroys 1 resource in platform/vpc"},
 		{"an apply with flags", func(w *world) {
 			sum := fullSummary()
 			w.start(started("apply"), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
-		}, "terrace k7f2: apply acme-prod/production (tier production) · +1 ±1 -1 · ✖ replaces aws_db_instance.main, which holds data · ✗ acme-prod/production/ops/alarms failed to plan · ▲ 1 destroy · then the delete sign-in"},
+		}, "terrace k7f2: apply acme-prod/production (tier production) · ✖ replaces aws_db_instance.main, which holds data · ✗ acme-prod/production/ops/alarms failed to plan · ▲ destroys 1 other resource · Yes applies 3 changes across 2 units; 2 resources will be destroyed; then your delete sign-in, in terrace watch k7f2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,7 +124,7 @@ func TestHookNamesTheTargetFromTheRoot(t *testing.T) {
 
 	got := w.hook(w.toolCall("terrace approve k7f2"))
 
-	const want = "terrace k7f2: apply acme-prod/production (tier production) · ~4 · then the apply"
+	const want = "terrace k7f2: apply acme-prod/production (tier production) · Yes applies 4 changes across 2 units"
 	if got == nil || got.Decision.Reason != want {
 		t.Errorf("the hook's decision = %+v; want an ask, %q", got, want)
 	}
@@ -152,7 +152,7 @@ func TestTheApproveTheHookPassesApprovesTheQuestionShown(t *testing.T) {
 
 	code, stdout, _ := w.terrace(strings.Fields(asked.Decision.UpdatedInput["command"])[1:]...)
 
-	if want := "approved; k7f2 is applying: terrace watch k7f2\n"; code != 0 || stdout != want {
+	if want := "approved; k7f2 goes on to apply: terrace watch k7f2\n"; code != 0 || stdout != want {
 		t.Errorf("terrace %s = %d, %q; want 0 and %q", asked.Decision.UpdatedInput["command"], code, stdout, want)
 	}
 	if st := stateOf(t, run); st.Answer == nil || st.Answer.Answered.Question != q1 || st.Answer.Answered.Via != seam.ViaPrompt {
@@ -177,17 +177,17 @@ func TestHookRefusesAnApproveOfARunWithNothingToApprove(t *testing.T) {
 			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
-		}, wantReason: "run k7f2 isn't waiting: it's applying"},
+		}, wantReason: "run k7f2 has nothing to approve: it's applying"},
 		{name: "a run whose click is held for a login", arrange: func(t *testing.T, w *world) {
 			heldFor(t, w, "acme-prod-apply")
-		}, wantReason: "run k7f2 isn't waiting for approval: its click has landed, and it waits for profile acme-prod-apply to sign in"},
+		}, wantReason: "run k7f2 is already approved: it waits for the user to log in to profile acme-prod-apply"},
 		{name: "a run waiting for the sign-in", arrange: func(t *testing.T, w *world) {
 			run := w.waiting(seam.NeedClickAndSignin)
 			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
-		}, wantReason: "run k7f2 isn't waiting: it's waiting for the delete sign-in"},
-		{name: "no run", arrange: func(*testing.T, *world) {}, wantReason: `no kept run has code "k7f2"`},
+		}, wantReason: "run k7f2 is already approved: it waits for the user's delete sign-in, which they give in terrace watch k7f2"},
+		{name: "no run", arrange: func(*testing.T, *world) {}, wantReason: "there's no run k7f2 in this repo (terrace keeps runs for 30 days)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

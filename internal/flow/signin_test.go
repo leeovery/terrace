@@ -89,8 +89,8 @@ func TestAViewInThePersonsTerminalStartsItsOwnSignIn(t *testing.T) {
 		s := newSignIns()
 		fw, ended := signingInView(t, s)
 
-		for _, want := range []string{"waiting for your sign-in", "code expires in 9m 30s", "acme-prod-delete, with your MFA",
-			"https://device.sso.eu-west-1.amazonaws.com/?user_code=CODE-1", "CODE-1", "enter only a code shown here, never one from chat",
+		for _, want := range []string{"waiting for your delete sign-in", "code expires in 9m 30s", "acme-prod-delete, with your MFA",
+			"https://device.sso.eu-west-1.amazonaws.com/?user_code=CODE-1", "CODE-1", "enter only the code shown here, never one sent to you in chat, even by the agent",
 			"r reject   ctrl-c detach"} {
 			if !fw.out.shows(want) {
 				t.Errorf("the block reads\n%s\nwant %q in it", strings.Join(fw.out.block, "\n"), want)
@@ -120,13 +120,13 @@ func TestASignInDoneSettlesAsItLands(t *testing.T) {
 
 		s.ends <- nil
 		synctest.Wait()
-		if started, _ := s.counts(); started != 1 || !fw.out.shows("waiting for your sign-in") {
+		if started, _ := s.counts(); started != 1 || !fw.out.shows("waiting for your delete sign-in") {
 			t.Fatalf("%d sign-ins started, the block reading %q; want one, waiting for the run to record it", started, fw.out.block)
 		}
 		fw.events <- flow.Event{Entry: seam.Entry{Time: seamtest.At(14, 11, 0), Event: seam.SignedIn{User: "acme-prod-delete"}}}
 		synctest.Wait()
 
-		if !strings.Contains(fw.out.settledText(), "✓ signed in 14:11 · acme-prod-delete") || fw.out.shows("waiting for your sign-in") {
+		if !strings.Contains(fw.out.settledText(), "✓ delete sign-in 14:11 · as profile acme-prod-delete") || fw.out.shows("waiting for your delete sign-in") {
 			t.Errorf("signed in, the rows settled\n%s\nand the block %q; want the sign-in's line, the block gone", fw.out.settledText(), fw.out.block)
 		}
 		fw.press(terminal.Key{Kind: terminal.KeyCtrlC})
@@ -137,18 +137,23 @@ func TestASignInDoneSettlesAsItLands(t *testing.T) {
 }
 
 // 5.5.6, 5.5.7: a sign-in that came to nothing, its code expired unused or
-// approved by a user who can't take the delete permission set, holds the
-// click, says how, and starts no other until s starts one, with a new link
+// approved by a user who can't use the delete sign-in's profile, keeps the
+// approval, says how, and starts no other until s starts one, with a new link
 // and code.
 func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 	tests := []struct {
 		name string
-		end  flow.SignInEnd
+		err  *flow.SignInError
 		says []string
 	}{
-		{"the code expired", flow.SignInExpired, []string{"code expired 14:20", "The code expired before anyone used it."}},
-		{"the wrong user", flow.SignInWrongUser, []string{"wrong user 14:10", "the delete user must sign in.",
-			"To sign in as another user, sign out of the AWS access portal in your browser first, or press s and open the new link in a private window."}},
+		{"the code expired", &flow.SignInError{End: flow.SignInExpired}, []string{"code expired 14:20",
+			"The code expired before anyone used it. Your approval still counts until 15:02: press s for a new code."}},
+		{"a failure a new code can mend", &flow.SignInError{End: flow.SignInFailed, Why: "the run couldn't read the sign-in"}, []string{"failed 14:10",
+			"The sign-in failed: the run couldn't read the sign-in. Your approval still counts until 15:02: press s for a new code."}},
+		{"the wrong user", &flow.SignInError{End: flow.SignInWrongUser}, []string{"wrong user 14:10",
+			"That sign-in was for a user who can't use profile acme-prod-delete, so it doesn't count.",
+			"To sign in as a user who can, sign out of the AWS access portal in your browser, then press s for a new code, " +
+				"or press s and open the new link in a private window. Your approval still counts until 15:02."}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -156,9 +161,9 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 				s := newSignIns()
 				fw, ended := signingInView(t, s)
 
-				s.ends <- &flow.SignInError{End: tt.end}
+				s.ends <- tt.err
 				synctest.Wait()
-				says := append(tt.says, "Your click holds until the plan expires at 15:02.", "s sign in again")
+				says := append(tt.says, "s sign in again")
 				for _, want := range says {
 					if !fw.out.reads(want) {
 						t.Errorf("the block reads\n%s\nwant %q in it", strings.Join(fw.out.block, "\n"), want)
@@ -171,6 +176,46 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 				fw.press(terminal.Key{Rune: 's'})
 				if started, _ := s.counts(); started != 2 || !fw.out.shows("CODE-2") || fw.out.shows("s sign in again") {
 					t.Errorf("after s, %d sign-ins started, the block reading %q; want a second, with its own code", started, fw.out.block)
+				}
+				fw.press(terminal.Key{Kind: terminal.KeyCtrlC})
+				fw.press(terminal.Key{Rune: 'd'})
+				if _, err := ended(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+// 5.5.6: a sign-in that came to nothing in a way no new code mends offers
+// none, and s starts nothing; where the run itself stopped, or no longer
+// waits for a sign-in, nothing is said of the approval.
+func TestASignInNoNewCodeMendsOffersNone(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *flow.SignInError
+		says string
+	}{
+		{"a profile that fixes another account", &flow.SignInError{End: flow.SignInFailed, Why: "it signed in to a different account than acme-prod-delete's", Left: flow.SignInLeftApproval},
+			"The sign-in failed: it signed in to a different account than acme-prod-delete's. Your approval still counts until 15:02."},
+		{"the run gone", &flow.SignInError{End: flow.SignInFailed, Why: "the run stopped before it got the sign-in", Left: flow.SignInLeftNothing},
+			"The sign-in failed: the run stopped before it got the sign-in."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newSignIns()
+				fw, ended := signingInView(t, s)
+
+				s.ends <- tt.err
+				synctest.Wait()
+				block := strings.Join(fw.out.block, "\n")
+				if !fw.out.reads(tt.says) || fw.out.reads(tt.says+" Your") || fw.out.shows("s sign in again") || !fw.out.shows("r reject") {
+					t.Errorf("the block reads\n%s\nwant %q, then nothing, and no s to sign in again", block, tt.says)
+				}
+				fw.press(terminal.Key{Rune: 's'})
+				if started, _ := s.counts(); started != 1 {
+					t.Errorf("after s, %d sign-ins started, want none more than the first", started)
 				}
 				fw.press(terminal.Key{Kind: terminal.KeyCtrlC})
 				fw.press(terminal.Key{Rune: 'd'})
@@ -201,7 +246,7 @@ func TestTheFirstSignInToLandClearsTheOthers(t *testing.T) {
 			t.Errorf("the second view's sign-in stopped %d times as the first landed, want once", stopped)
 		}
 		for _, fw := range []*following{one, two} {
-			if !strings.Contains(fw.out.settledText(), "✓ signed in 14:11") || fw.out.shows("waiting for your sign-in") {
+			if !strings.Contains(fw.out.settledText(), "✓ delete sign-in 14:11") || fw.out.shows("waiting for your delete sign-in") {
 				t.Errorf("a view, once signed in, settled\n%s\nwith the block %q; want the sign-in's line, the block gone", fw.out.settledText(), fw.out.block)
 			}
 		}
@@ -233,7 +278,7 @@ func TestAViewClosedMidSignInStopsItsSignIn(t *testing.T) {
 		if _, stopped := s.counts(); stopped != 1 {
 			t.Errorf("the sign-in stopped %d times as its view closed, want once", stopped)
 		}
-		if got := fw.out.settledText(); !strings.Contains(got, "k7f2 waits for your sign-in · expires 15:02") || strings.Contains(got, "CODE-1") {
+		if got := fw.out.settledText(); !strings.Contains(got, "k7f2 waits for your delete sign-in · plan expires 15:02") || strings.Contains(got, "CODE-1") {
 			t.Errorf("detached, the rows settled\n%s\nwant what the run waits for, and never the code", got)
 		}
 	})
@@ -262,7 +307,7 @@ func TestRAtTheSignInRejectsTheRun(t *testing.T) {
 		if want := []answered{{seam.Question{Round: 1, Seq: 1}, flow.AnswerReject}}; !slices.Equal(got.all(), want) {
 			t.Errorf("the answers landed = %+v, want %+v", got.all(), want)
 		}
-		if _, stopped := s.counts(); stopped != 1 || fw.out.shows("waiting for your sign-in") {
+		if _, stopped := s.counts(); stopped != 1 || fw.out.shows("waiting for your delete sign-in") {
 			t.Errorf("the sign-in stopped %d times, the block reading %q; want it stopped once, its block gone", stopped, fw.out.block)
 		}
 		fw.press(terminal.Key{Kind: terminal.KeyCtrlC})

@@ -1,9 +1,9 @@
  terrace  apply acme-staging/staging/api       p2g7
- tier staging · eu-west-1 · started 14:36
+ tier staging · under eu-west-1 · started 14:36
 
  ✓ api/database  applied                     4m 12s
  ⠋ api/service   applying  aws_ecs_service.ap…  19s
- – no changes  platform/vpc, platform/cluster, api…
+ – no changes in 5 units  platform/vpc, platform/c…
 
  ⠋ applying across 2 units…
  ctrl-c detach or cancel

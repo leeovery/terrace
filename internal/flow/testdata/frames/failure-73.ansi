@@ -1,5 +1,5 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production                                [0;1mk7f2
-[0m [0;2mround 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02
+[0m [0;2mround 1 of 2 · under eu-west-1 · planned 14:02 · expires 15:02
 
 [0m [0;38;2;98;163;251m◆[0m [0;1mplatform/ecr[0m        planned · [0;32m1[0m to add                             [0;2m5s
 [0m     [0;1m# aws_ecr_repository.worker will be created
@@ -267,18 +267,19 @@ ace
 [0m   [0;31mengine_version 15.4 → 16.1 forces replacement · it holds data
 [0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect (api/alb)
 [0m [0;33m▲[0m [0;33mdestroys aws_route53_record.old_api (api/dns)
-[0m [0;33m▲[0m [0;33mdrift: aws_security_group.db changed outside terrace (api/database)
-[0m   [0;33mthis apply puts it back
-[0m [0;36m·[0m imports aws_s3_bucket.logs cleanly (data/bucket)
+[0m [0;33m▲[0m [0;33mreverts aws_security_group.db,
+[0m   [0;33mchanged outside OpenTofu (api/database)
+[0m [0;36m·[0m imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
  [0;1mthe agent's note[0m  [0;2m14:04
 [0m [0;2m│[0m The Postgres 16 upgrade is what this change is for, so replacing
  [0;2m│[0m api/database is expected; a snapshot was taken at 13:58. The drifted
  [0;2m│[0m rule opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;1m3 destroyed. Apply 39 changes across 23 units?[0m  [0;2mapproved 14:10
+ [0;1m3 resources will be destroyed. Apply 39 changes across 23 units?
+[0m [0;2mapproved 14:10 by you
 
-[0m [0;32m✓[0m signed in 14:11[0;2m · [0macme-prod-delete
+[0m [0;32m✓[0m delete sign-in 14:11[0;2m · [0mas profile acme-prod-delete
 
  [0;32m✓[0m [0;1mplatform/ecr[0m        [0;32mapplied[0m                                        [0;2m6s
 [0m [0;32m✓[0m [0;1mops/sns[0m             [0;32mapplied[0m                                        [0;2m4s
@@ -295,18 +296,18 @@ ace
 [0m [0;32m✓[0m [0;1mdata/stream[0m         [0;32mapplied[0m                                       [0;2m48s
 [0m [0;32m✓[0m [0;1mweb/bucket[0m          [0;32mapplied[0m                                        [0;2m2s
 [0m [0;32m✓[0m [0;1mauth/lambda[0m         [0;32mapplied[0m                                       [0;2m11s
-[0m [0;2m·[0m [0;1mapi/service[0m         [0;2mnot run · needs api/database
+[0m [0;2m·[0m [0;1mapi/service[0m         [0;2mnot run · needs api/database, which failed
 [0m [0;32m✓[0m [0;1mapi/alb[0m             [0;32mapplied[0m                                        [0;2m4s
 [0m [0;32m✓[0m [0;1mdata/warehouse[0m      [0;32mapplied[0m                                    [0;2m2m 31s
-[0m [0;2m·[0m [0;1mdata/etl[0m            [0;2mnot reached · its round never ran
+[0m [0;2m·[0m [0;1mdata/etl[0m            [0;2mnot run · round 2 never started
 [0m [0;32m✓[0m [0;1mweb/cdn[0m             [0;32mapplied[0m                                    [0;2m4m 47s
 [0m [0;32m✓[0m [0;1mapi/dns[0m             [0;32mapplied[0m                                       [0;2m38s
 [0m [0;32m✓[0m [0;1mweb/service[0m         [0;32mapplied[0m                                    [0;2m1m 21s
 [0m [0;32m✓[0m [0;1mweb/dns[0m             [0;32mapplied[0m                                       [0;2m36s
 [0m [0;32m✓[0m [0;1mdata/alarms[0m         [0;32mapplied[0m                                        [0;2m3s
-[0m [0;2m·[0m [0;1mops/alarms[0m          [0;2mnot run · needs api/database
+[0m [0;2m·[0m [0;1mops/alarms[0m          [0;2mnot run · needs api/database, which failed
 
-[0m [0;1;31m✗[0m [0;1;31mfailed 14:22 · api/database · 11m 04s
+[0m [0;1;31m✗[0m [0;1;31mfailed 14:22 · api/database failed · 35 changes applied · 11m 04s
 
 [0m   ╷
    │ Error: creating RDS DB Instance (acme-prod-api): operation error
@@ -320,5 +321,8 @@ ace
    │
    ╵
 
-   [0;36mterrace show k7f2 --log
-[0m   [0;36mterrace apply acme-prod/production[0m
+ [0;1mnext
+[0m   read the whole log
+     [0;36mterrace show k7f2 --log
+[0m   once it's fixed, run it again: it plans the whole target afresh
+     [0;36mterrace apply acme-prod/production[0m

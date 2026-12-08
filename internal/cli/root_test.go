@@ -20,7 +20,7 @@ func executeOn(ctx context.Context, t *testing.T, root *cobra.Command, args ...s
 	var out, errOut bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&errOut)
-	code = cli.Execute(ctx, root, args, cli.ShowError(&errOut, nil))
+	code = cli.Execute(ctx, root, args, cli.ShowError(&errOut, func(string) string { return "" }, nil))
 	return code, out.String(), errOut.String()
 }
 
@@ -35,34 +35,34 @@ func TestExecutePrintsTheVersion(t *testing.T) {
 // The usage lists every command but the run's process and Claude Code's
 // hook, which people never run.
 func TestExecutePrintsUsage(t *testing.T) {
-	const usage = "Shared live runs over Terragrunt, with tiered policy and a human approval gate\n" +
+	const usage = "Plan and apply with your AI agent, over Terragrunt, with your approval where it matters\n" +
 		"\n" +
 		"Usage:\n" +
 		"  terrace [flags]\n" +
 		"  terrace [command]\n" +
 		"\n" +
 		"Available Commands:\n" +
-		"  accounts    List each account's login, delete sign-in and write-access warning\n" +
+		"  accounts    Show each AWS account: whether you're logged in, its delete sign-in, and whether your everyday login can delete\n" +
 		"  agent       Print the guide an agent reads before it runs terrace\n" +
-		"  apply       Plan a target's units, then apply them once approved\n" +
-		"  approve     Approve a run that waits for approval\n" +
-		"  cancel      Cancel a run, wait while its running units finish, then print its close\n" +
+		"  apply       Plan the units under a target folder, then apply them once approved\n" +
+		"  approve     Approve a waiting run's plan\n" +
+		"  cancel      Cancel a run: it stops once any units already running finish\n" +
 		"  claude      Set up Claude Code in this repo, so the agent asks you before it approves a run\n" +
-		"  destroy     Plan a destroy of a target's units, then destroy them once approved\n" +
+		"  destroy     Plan a destroy of the units under a target folder, then destroy them once approved\n" +
 		"  help        Help about any command\n" +
 		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +
-		"  note        Attach the agent's read to a run\n" +
+		"  note        Add the agent's note to a run, shown at approval\n" +
 		"  output      Print each unit's outputs\n" +
-		"  plan        Plan a target's units\n" +
+		"  plan        Plan the units under a target folder\n" +
 		"  runs        List today's runs, newest first\n" +
 		"  setup       Print the guide an agent follows to set terrace up for an estate\n" +
-		"  show        Print a run as its view settled it, a unit's plans, one resource's block, or the log\n" +
+		"  show        Print a run as it ended, one unit's plan, one resource's change, or the tools' log\n" +
 		"  wait        Wait until a run ends or needs approval\n" +
-		"  watch       Follow a run as it happens, or wait for the next one\n" +
+		"  watch       Watch a run as it happens, or wait for the next one\n" +
 		"\n" +
 		"Flags:\n" +
 		"  -h, --help      help for terrace\n" +
-		"  -v, --version   version for terrace\n" +
+		"  -v, --version   print terrace's version\n" +
 		"\n" +
 		"Use \"terrace [command] --help\" for more information about a command.\n"
 	if code, stdout, stderr := execute(t.Context(), t, "--help"); code != 0 || stdout != usage || stderr != "" {

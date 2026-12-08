@@ -4,4 +4,4 @@
  ◆ api/database  planned · 1 to change                                                                               4s
  – no changes  platform/vpc
 
- ✗ failed 14:00 · 9s
+ ✗ failed 14:00 · the run stopped while planning · 9s

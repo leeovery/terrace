@@ -1,5 +1,5 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production           [0;1mu3k9
-[0m [0;2meu-west-1 · planned 12:08 · expires 13:08
+[0m [0;2munder eu-west-1 · planned 12:08 · expires 13:08
 
 [0m [0;38;2;98;163;251m◆[0m [0;1mdata/bucket[0m  planned · [0;33m1[0m to change            [0;2m1s
 [0m     [0;1m# aws_s3_bucket_lifecycle_configuration.raw wil
@@ -36,12 +36,15 @@ on" "raw" {
 [0m               [0;2mdata/alarms, ops/alarms,
 [0m               [0;2mops/dashboards
 
-[0m [0;1mNothing is destroyed. Apply 2 changes
+[0m [0;1mNothing will be destroyed. Apply 2 changes
 [0m [0;1macross 2 units?
-[0m [0;2mapproved 12:12
+[0m [0;2mapproved 12:12 by you
 
 [0m [0;32m✓[0m [0;1mdata/bucket[0m  [0;32mapplied[0m                          [0;2m9s
 [0m [0;32m✓[0m [0;1mweb/service[0m  [0;32mapplied[0m                      [0;2m1m 41s
 
 [0m [0;32m✓[0m applied 12:13 · 2 changes · 1m 41s
-   [0;36mterrace show u3k9[0m
+
+ [0;1mnext
+[0m   see each unit's changes, and the log
+     [0;36mterrace show u3k9[0m

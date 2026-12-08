@@ -45,10 +45,10 @@ func TestARunReadsAsItStands(t *testing.T) {
 		run  listview.Run
 		want string
 	}{
-		{"waits for the click", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClick},
-			"waits for your click"},
-		{"waits for the click and sign-in", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClickAndSignin},
-			"waits for your click and sign-in"},
+		{"waits for the approval", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClick},
+			"waits for your approval"},
+		{"waits for the approval and delete sign-in", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClickAndSignin},
+			"waits for your approval, then your delete sign-in"},
 		{"waits for the sign-in", listview.Run{RunStarted: one, State: seam.StateSigningIn},
 			"waits for your sign-in"},
 		{"a plan's offer stands", listview.Run{RunStarted: plan, State: seam.StatePlanned},
@@ -653,5 +653,33 @@ func TestAListDrawsWithinTheFlowsWidths(t *testing.T) {
 	}
 	if narrow, least := text(runs.Rows(40)), text(runs.Rows(flow.LeastWidth)); narrow != least {
 		t.Errorf("at 40 runs reads\n%s\nwant it as at 52\n%s", narrow, least)
+	}
+}
+
+// Decision 86: with no run today, a last run that waits on a person says
+// when its plan expires, a clock time with its day where it isn't today's,
+// never an age, and an ended one how long ago.
+func TestTheLastRunBeforeTodaySaysItsTimesInTheirWords(t *testing.T) {
+	t.Parallel()
+	now := listview.When{Now: seamtest.At(14, 31, 0), Zone: seamtest.Zone}
+	tests := []struct {
+		name string
+		last flow.LastRun
+		want string
+	}{
+		{"waiting", flow.LastRun{State: seam.StateWaiting, ExpiresAt: seamtest.At(15, 2, 0), Applies: true}, "? waiting for approval · plan expires 15:02"},
+		{"waiting, its plan expiring on a later day", flow.LastRun{State: seam.StateWaiting, ExpiresAt: seamtest.At(24, 20, 0), Applies: true},
+			"? waiting for approval · plan expires Wed 18 Nov 00:20"},
+		{"ended", flow.LastRun{State: seam.StateDone, At: seamtest.At(12, 31, 0), Applies: true}, "✓ applied 2h ago"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			last := tt.last
+			last.Code, last.Verb, last.Target = "k7f2", config.VerbApply, "acme-prod/production"
+			if got := text(listview.Runs{Repo: "~/infra", Last: &last, When: now}.Rows(138)); !strings.Contains(got, tt.want) {
+				t.Errorf("the empty runs list reads\n%s\nwant %q", got, tt.want)
+			}
+		})
 	}
 }
