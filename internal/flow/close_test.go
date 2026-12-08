@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/seam/seamtest"
@@ -29,7 +30,15 @@ func TestEachEndingClosesOnItsLineThenItsNextStepsWithTheirLeads(t *testing.T) {
 			" next",
 			"   read the whole log",
 			"     terrace show k7f2 --log",
-			"   once the failure is fixed, run it again: it plans the whole target afresh",
+			"   once it's fixed, run it again: it plans the whole target afresh",
+			"     terrace apply acme-prod/production",
+		}},
+		{"cancelled", seamtest.K7F2Cancelled(), []string{
+			" ■ cancelled 14:17 by you · 24 changes applied · 9m 52s", "",
+			" next",
+			"   see what applied, and the log",
+			"     terrace show k7f2",
+			"   run it again: it plans the whole target afresh",
 			"     terrace apply acme-prod/production",
 		}},
 		{"rejected", seamtest.K7F2Rejected(), []string{
@@ -92,6 +101,8 @@ func TestAFailedCloseSaysWhatFailedOrWhatTheRunWasDoing(t *testing.T) {
 			"✗ failed 14:00 · the run stopped while waiting for approval · 9s"},
 		{"the process stopped at the delete sign-in", nil, seam.RunFinished{StoppedWhile: seam.StateSigningIn},
 			"✗ failed 14:00 · the run stopped while waiting for the delete sign-in · 9s"},
+		{"the process stopped with its plan held", nil, seam.RunFinished{StoppedWhile: seam.StatePlanned},
+			"✗ failed 14:00 · the run stopped while its plan could still be applied · 9s"},
 		{"nothing known", nil, seam.RunFinished{}, "✗ failed 14:00 · 9s"},
 	}
 	for _, tt := range tests {
@@ -111,6 +122,66 @@ func TestAFailedCloseSaysWhatFailedOrWhatTheRunWasDoing(t *testing.T) {
 				t.Errorf("the run ends\n%s\nwant its close to read %q", tail(out, 4), tt.want)
 			}
 		})
+	}
+}
+
+// Decision 86, rule 1: an expired close says how far its round had come:
+// "not approved" only where no approval landed; approved, its apply not
+// begun; or waiting for the delete sign-in. A plan's own expiry says it
+// wasn't applied, but a plan taken for an apply expires as an apply does.
+func TestAnExpiredCloseSaysHowFarItsRoundHadCome(t *testing.T) {
+	t.Parallel()
+	q := seam.Question{Round: 1, Seq: 1}
+	approved := seam.Answered{Question: q, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal}
+	tests := []struct {
+		name     string
+		verb     config.Verb
+		need     seam.Need
+		answered []seam.Event
+		want     string
+	}{
+		{"unanswered", config.VerbApply, seam.NeedClick, nil,
+			"◷ expired 15:00, not approved · nothing applied · 1h 00m"},
+		{"approved, its apply not begun", config.VerbApply, seam.NeedClick, []seam.Event{approved},
+			"◷ expired 15:00 · approved, not applied · 1h 00m"},
+		{"approved, waiting for the delete sign-in", config.VerbApply, seam.NeedClickAndSignin, []seam.Event{approved},
+			"◷ expired 15:00 · waiting for the delete sign-in · 1h 00m"},
+		{"a plan not taken", config.VerbPlan, seam.NeedClick, nil,
+			"◷ plan expired 15:00, not applied · 1h 00m"},
+		{"a plan taken for an apply", config.VerbPlan, seam.NeedClick, []seam.Event{approved},
+			"◷ expired 15:00 · approved, not applied · 1h 00m"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			run := seamtest.K7F2Started()
+			u := run.Units[0]
+			run.Verb, run.Units, run.Count = tt.verb, run.Units[:1], 1
+			e := &entriesAt{at: seamtest.At(14, 0, 0)}
+			e.add(0, run, seam.UnitStarted{Unit: u.Path, Phase: seam.PhasePlan, Round: 1})
+			e.add(time.Second,
+				seam.UnitPlanned{Unit: u.Path, Round: 1, Duration: time.Second, Changes: []seam.Change{{Kind: seam.ChangeKindAdd, Address: "aws_sns_topic.a"}}},
+				seam.ApprovalWaiting{Round: 1, Needs: tt.need, ExpiresAt: e.at.Add(time.Hour), SignIn: "acme-prod-delete"})
+			e.add(2*time.Second, tt.answered...)
+			e.add(time.Hour,
+				seam.Answered{Question: q, Answer: seam.AnswerExpired},
+				seam.RunFinished{End: seam.StateExpired, Round: 1, Rounds: 1, Duration: time.Hour})
+			out := linesOf(t, record(e.entries).Rows(flow.MostWidth))
+			if !strings.Contains(out, " "+tt.want+"\n") {
+				t.Errorf("the run ends\n%s\nwant its close to read %q", tail(out, 4), tt.want)
+			}
+		})
+	}
+}
+
+// Decision 86, rule 1: a cancelled run's show step says what applied only
+// where something did.
+func TestTheShowStepAfterACancelSaysWhatAppliedWhereAnythingDid(t *testing.T) {
+	t.Parallel()
+	for applied, want := range map[int]string{24: "see what applied, and the log", 0: "see each unit's changes, and the log"} {
+		if got := flow.Lead(seam.StateCancelled, seam.StepKindShow, applied); got != want {
+			t.Errorf("Lead(cancelled, show, %d) = %q, want %q", applied, got, want)
+		}
 	}
 }
 

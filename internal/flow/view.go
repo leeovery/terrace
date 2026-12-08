@@ -88,9 +88,11 @@ type View struct {
 	// one that settled as rows, where no block could hold it.
 	asks, questionAsRows int
 	// need and expiresAt are what the last question asked for, and when
-	// its plan expires.
+	// its plan expires; lapsed how far the round had come where its plan
+	// expired after its question was answered.
 	need      seam.Need
 	expiresAt time.Time
+	lapsed    lapse
 	// signingIn is whether the run waits for the delete sign-in, its click
 	// given, and signInRound the round it was given in; cancelAsked whether
 	// the person cancelled at Ctrl-C's question, whose answer shows in its

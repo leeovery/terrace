@@ -34,15 +34,11 @@ func (v *View) close(s *sheet, ev seam.RunFinished, at time.Time) {
 
 // closing is a close's mark, facts and pen for how the run ended: when,
 // what applied, and the run's time. What applied counts a change for each
-// resource, as the question asked and each unit's result counts them,
-// where the run's totals count each kind: a resource moved and changed is
-// one change, as OpenTofu's Plan line says.
+// resource (Applied), where the run's totals count each kind: a resource
+// moved and changed is one change, as OpenTofu's Plan line says.
 func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, ink.Pen) {
 	took := Elapsed(ev.Duration)
-	n := 0
-	for _, r := range ev.Results {
-		n += r.Applied
-	}
+	n := Applied(ev.Results)
 	switch ev.End {
 	case seam.StateDone:
 		if v.run.Verb == config.VerbPlan && !v.offerTaken() {
@@ -67,14 +63,56 @@ func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, i
 	case seam.StateRejected:
 		return ink.S("■", ink.YellowPen), []string{"rejected " + v.byAt(v.answeredAt(at)), appliedWords(n), took}, ink.Plain
 	case seam.StateExpired:
-		if v.run.Verb == config.VerbPlan && !v.offerTaken() {
-			return ink.S("◷", ink.Faint), []string{"plan expired " + Clock(at, v.opt.Zone) + ", not applied", took}, ink.Plain
-		}
-		return ink.S("◷", ink.Faint), []string{"expired " + Clock(at, v.opt.Zone) + ", not approved", appliedWords(n), took}, ink.Plain
+		return ink.S("◷", ink.Faint), append(v.expiredFacts(at, n), took), ink.Plain
 	case seam.StatePlanning, seam.StatePlanned, seam.StateWaiting, seam.StateSigningIn, seam.StateApplying,
 		seam.StateDestroying, seam.StateCancelling:
 	}
 	return markQuiet, []string{string(ev.End) + " " + Clock(at, v.opt.Zone), took}, ink.Plain
+}
+
+// expiredFacts are an expired run's facts but its time: when, and how far
+// its round had come: a plan's not applied; a round's not approved, with
+// what applied before it; or approved, its apply not begun or its delete
+// sign-in not given, with what applied where any did.
+func (v *View) expiredFacts(at time.Time, n int) []string {
+	when := Clock(at, v.opt.Zone)
+	var facts []string
+	switch {
+	case v.run.Verb == config.VerbPlan && !v.offerTaken():
+		return []string{"plan expired " + when + ", not applied"}
+	case v.lapsed == lapseSigningIn:
+		facts = []string{"expired " + when, "waiting for the delete sign-in"}
+	case v.lapsed == lapseApproved:
+		facts = []string{"expired " + when, "approved, not applied"}
+	default:
+		return []string{"expired " + when + ", not approved", appliedWords(n)}
+	}
+	if n > 0 {
+		facts = append(facts, appliedWords(n))
+	}
+	return facts
+}
+
+// lapse is how far a round had come as its plan expired: unanswered, or
+// approved, its apply not begun or its delete sign-in not given.
+type lapse int
+
+const (
+	lapseUnanswered lapse = iota
+	lapseApproved
+	lapseSigningIn
+)
+
+// lapseOf is how far the round had come as answer a came to a question
+// already answered: an expiry after its approval.
+func (v *View) lapseOf(a seam.Answer) lapse {
+	switch {
+	case a != seam.AnswerExpired:
+		return lapseUnanswered
+	case v.signingIn:
+		return lapseSigningIn
+	}
+	return lapseApproved
 }
 
 // failedFacts are a failed run's facts but its time: when, the units that
@@ -191,7 +229,7 @@ func (v *View) commands(s *sheet, ev seam.RunFinished) {
 	}
 	steps := make([]step, len(ev.Next))
 	for i, st := range ev.Next {
-		steps[i] = step{Lead(ev.End, st.Kind), seam.StepCommand(st.Kind, run, v.target(v.run.Target))}
+		steps[i] = step{Lead(ev.End, st.Kind, Applied(ev.Results)), seam.StepCommand(st.Kind, run, v.target(v.run.Target))}
 	}
 	writeSteps(s, steps)
 }

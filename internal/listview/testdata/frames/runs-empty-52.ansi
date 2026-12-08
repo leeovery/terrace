@@ -1,5 +1,5 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mruns[0m                     [0;2m~/infra · today
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mruns[0m                     [0;2m~/infra · today[0m
 
-[0m [0;2mno runs today
-[0m   [0;2mlast run[0m [0;1mk7f2[0;2m · [0mapply acme-prod/production
+ [0;2mno runs today[0m
+   [0;2mlast run[0m [0;1mk7f2[0;2m · [0mapply acme-prod/production
    [0;32m✓ [0mdone 19h ago

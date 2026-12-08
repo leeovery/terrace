@@ -22,7 +22,7 @@
       "command": "terrace show <code 1> --log"
     },
     {
-      "lead": "once the failure is fixed, run it again: it plans the whole target afresh",
+      "lead": "once it's fixed, run it again: it plans the whole target afresh",
       "command": "terrace apply acme-prod/production/api"
     }
   ],

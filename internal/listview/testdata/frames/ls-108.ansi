@@ -1,84 +1,84 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mls[0m                                                                            [0;2m~/infra · 63 units
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1mls[0m                                                                            [0;2m~/infra · 63 units[0m
 
-[0m   [0;2mtarget[0m                                         [0;2mtier[0m          [0;2mapplied
-[0m   [0;1macme-prod/production[0m                           [0;2mproduction[0m    [0;2m40 units · [0;33m▲1[0;2m · [0;1;33m? [0mk7f2
-   [0;2m├─[0m platform[0;2m · eu-west-1[0m                                      [0;2m8 units
-[0m   [0;2m│  ├─[0m vpc                                      [0;2mproduction[0m    [0;2m9w ago[0m   [0;2mb81c
-[0m   [0;2m│  ├─[0m kms                                      [0;2mproduction[0m    [0;2m9w ago[0m   [0;2mb81c
-[0m   [0;2m│  ├─[0m logs                                     [0;2mproduction[0m    [0;2m6w ago[0m   [0;2mq0d3
-[0m   [0;2m│  ├─[0m dns                                      [0;2mproduction[0m    [0;2m9w ago[0m   [0;2mb81c
-[0m   [0;2m│  ├─[0m ecr                                      [0;2mproduction[0m    [0;2m3w ago[0m   [0;2mh5n2[0m              [0;33m? [0mk7f2 [0;32m+1
-[0m   [0;2m│  ├─[0m endpoints                                [0;2mproduction[0m    [0;2m9w ago[0m   [0;2mb81c[0m              [0;33m? [0mk7f2 [0;32m+2
-[0m   [0;2m│  ├─[0m cluster                                  [0;2mproduction[0m    [0;2m2w ago[0m   [0;2mv7e4[0m              [0;33m? [0mk7f2 ~1
+   [0;2mtarget[0m                                         [0;2mtier[0m          [0;2mapplied[0m
+   [0;1macme-prod/production[0m                           [0;2mproduction[0m    [0;2m40 units · [0;33m▲1[0;2m · [0;1;33m? [0mk7f2
+   [0;2m├─[0m platform[0;2m · eu-west-1[0m                                      [0;2m8 units[0m
+   [0;2m│  ├─[0m vpc                                      [0;2mproduction[0m    [0;2m9w ago[0m   [0;2mb81c[0m
+   [0;2m│  ├─[0m kms                                      [0;2mproduction[0m    [0;2m9w ago[0m   [0;2mb81c[0m
+   [0;2m│  ├─[0m logs                                     [0;2mproduction[0m    [0;2m6w ago[0m   [0;2mq0d3[0m
+   [0;2m│  ├─[0m dns                                      [0;2mproduction[0m    [0;2m9w ago[0m   [0;2mb81c[0m
+   [0;2m│  ├─[0m ecr                                      [0;2mproduction[0m    [0;2m3w ago[0m   [0;2mh5n2[0m              [0;33m? [0mk7f2 [0;32m+1[0m
+   [0;2m│  ├─[0m endpoints                                [0;2mproduction[0m    [0;2m9w ago[0m   [0;2mb81c[0m              [0;33m? [0mk7f2 [0;32m+2[0m
+   [0;2m│  ├─[0m cluster                                  [0;2mproduction[0m    [0;2m2w ago[0m   [0;2mv7e4[0m              [0;33m? [0mk7f2 ~1
    [0;2m│  └─[0m nodes                                    [0;2mproduction[0m    [0;2m2w ago[0m   [0;2mv7e4[0m              [0;33m? [0mk7f2 ~2
-   [0;2m├─[0m api[0;2m · eu-west-1[0m                                           [0;2m8 units · [0;33m▲1
-[0m   [0;2m│  ├─[0m secrets                                  [0;2mproduction[0m    [0;2m2w ago[0m   [0;2mv7e4
-[0m   [0;2m│  ├─[0m database                                 [0;2mproduction[0m    [0;2m3d ago[0m   [0;2mn4p8[0m     [0;33m▲ drift[0m  [0;33m? [0mk7f2 [0;32m+1[0m ~2 [0;31m±1
-[0m   [0;2m│  ├─[0m cache                                    [0;2mproduction[0m    [0;2m3d ago[0m   [0;2mn4p8[0m              [0;33m? [0mk7f2 ~1
-   [0;2m│  ├─[0m queue                                    [0;2mproduction[0m    [0;2m12d ago[0m  [0;2mx2w6[0m              [0;33m? [0mk7f2 [0;32m+2
-[0m   [0;2m│  ├─[0m bucket                                   [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5
-[0m   [0;2m│  ├─[0m service                                  [0;2mproduction[0m    [0;2m1h ago[0m   [0;2mf9t1[0m              [0;33m? [0mk7f2 ~2
-   [0;2m│  ├─[0m alb                                      [0;2mproduction[0m    [0;2m3d ago[0m   [0;2mn4p8[0m              [0;33m? [0mk7f2 ~1 [0;31m-1
-[0m   [0;2m│  └─[0m dns                                      [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5[0m              [0;33m? [0mk7f2 [0;32m+1[0m [0;31m-1
-[0m   [0;2m├─[0m web[0;2m · eu-west-1[0m                                           [0;2m6 units
-[0m   [0;2m│  ├─[0m certs                                    [0;2mproduction[0m    [0;2m7w ago[0m   [0;2mz8a2
-[0m   [0;2m│  ├─[0m waf                                      [0;2mproduction[0m    [0;2m7w ago[0m   [0;2mz8a2
-[0m   [0;2m│  ├─[0m bucket                                   [0;2mproduction[0m    [0;2m4d ago[0m   [0;2mc6y0[0m              [0;33m? [0mk7f2 ~1
+   [0;2m├─[0m api[0;2m · eu-west-1[0m                                           [0;2m8 units · [0;33m▲1[0m
+   [0;2m│  ├─[0m secrets                                  [0;2mproduction[0m    [0;2m2w ago[0m   [0;2mv7e4[0m
+   [0;2m│  ├─[0m database                                 [0;2mproduction[0m    [0;2m3d ago[0m   [0;2mn4p8[0m     [0;33m▲ drift[0m  [0;33m? [0mk7f2 [0;32m+1[0m ~2 [0;31m±1[0m
+   [0;2m│  ├─[0m cache                                    [0;2mproduction[0m    [0;2m3d ago[0m   [0;2mn4p8[0m              [0;33m? [0mk7f2 ~1
+   [0;2m│  ├─[0m queue                                    [0;2mproduction[0m    [0;2m12d ago[0m  [0;2mx2w6[0m              [0;33m? [0mk7f2 [0;32m+2[0m
+   [0;2m│  ├─[0m bucket                                   [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5[0m
+   [0;2m│  ├─[0m service                                  [0;2mproduction[0m    [0;2m1h ago[0m   [0;2mf9t1[0m              [0;33m? [0mk7f2 ~2
+   [0;2m│  ├─[0m alb                                      [0;2mproduction[0m    [0;2m3d ago[0m   [0;2mn4p8[0m              [0;33m? [0mk7f2 ~1 [0;31m-1[0m
+   [0;2m│  └─[0m dns                                      [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5[0m              [0;33m? [0mk7f2 [0;32m+1[0m [0;31m-1[0m
+   [0;2m├─[0m web[0;2m · eu-west-1[0m                                           [0;2m6 units[0m
+   [0;2m│  ├─[0m certs                                    [0;2mproduction[0m    [0;2m7w ago[0m   [0;2mz8a2[0m
+   [0;2m│  ├─[0m waf                                      [0;2mproduction[0m    [0;2m7w ago[0m   [0;2mz8a2[0m
+   [0;2m│  ├─[0m bucket                                   [0;2mproduction[0m    [0;2m4d ago[0m   [0;2mc6y0[0m              [0;33m? [0mk7f2 ~1
    [0;2m│  ├─[0m cdn                                      [0;2mproduction[0m    [0;2m4d ago[0m   [0;2mc6y0[0m              [0;33m? [0mk7f2 ~1
    [0;2m│  ├─[0m service                                  [0;2mproduction[0m    [0;2m2h ago[0m   [0;2mu3k9[0m              [0;33m? [0mk7f2 ~1
    [0;2m│  └─[0m dns                                      [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5[0m              [0;33m? [0mk7f2 ~1
-   [0;2m├─[0m data[0;2m · eu-west-1[0m                                          [0;2m8 units
-[0m   [0;2m│  ├─[0m bucket                                   [0;2mproduction[0m    [0;2m2h ago[0m   [0;2mu3k9[0m              [0;33m? [0mk7f2 ~1 [0;36m←1
-[0m   [0;2m│  ├─[0m stream                                   [0;2mproduction[0m    [0;2mnever[0m                      [0;33m? [0mk7f2 [0;32m+3
-[0m   [0;2m│  ├─[0m database                                 [0;2mproduction[0m    [0;2m9d ago[0m   [0;2mj4s7
-[0m   [0;2m│  ├─[0m warehouse                                [0;2mproduction[0m    [0;2m9d ago[0m   [0;2mj4s7[0m              [0;33m? [0mk7f2 ~1
-   [0;2m│  ├─[0m etl                                      [0;2mproduction[0m    [0;2mnever[0m                      [0;33m? [0mk7f2 [0;32m+2
-[0m   [0;2m│  ├─[0m catalog                                  [0;2mproduction[0m    [0;2m9d ago[0m   [0;2mj4s7
-[0m   [0;2m│  ├─[0m backups                                  [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5
-[0m   [0;2m│  └─[0m alarms                                   [0;2mproduction[0m    [0;2m9d ago[0m   [0;2mj4s7[0m              [0;33m? [0mk7f2 [0;32m+4
-[0m   [0;2m├─[0m auth[0;2m · eu-west-1[0m                                          [0;2m5 units
-[0m   [0;2m│  ├─[0m secrets                                  [0;2mproduction[0m    [0;2m6d ago[0m   [0;2mg2l8
-[0m   [0;2m│  ├─[0m pool                                     [0;2mproduction[0m    [0;2m6d ago[0m   [0;2mg2l8[0m              [0;33m? [0mk7f2 ~1
-   [0;2m│  ├─[0m dns                                      [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5
-[0m   [0;2m│  ├─[0m lambda                                   [0;2mproduction[0m    [0;2m6d ago[0m   [0;2mg2l8[0m              [0;33m? [0mk7f2 ~1
-   [0;2m│  └─[0m alarms                                   [0;2mproduction[0m    [0;2m6d ago[0m   [0;2mg2l8
-[0m   [0;2m└─[0m ops[0;2m · eu-west-1[0m                                           [0;2m5 units
-[0m   [0;2m   ├─[0m budgets                                  [0;2mproduction[0m    [0;2m8w ago[0m   [0;2mw9c1
-[0m   [0;2m   ├─[0m sns                                      [0;2mproduction[0m    [0;2mnever[0m                      [0;33m? [0mk7f2 [0;32m+1
-[0m   [0;2m   ├─[0m iam                                      [0;2mproduction[0m    [0;2m1w ago[0m   [0;2me5b3[0m              [0;33m? [0mk7f2 ~2
+   [0;2m├─[0m data[0;2m · eu-west-1[0m                                          [0;2m8 units[0m
+   [0;2m│  ├─[0m bucket                                   [0;2mproduction[0m    [0;2m2h ago[0m   [0;2mu3k9[0m              [0;33m? [0mk7f2 ~1 [0;36m←1[0m
+   [0;2m│  ├─[0m stream                                   [0;2mproduction[0m    [0;2mnever[0m                      [0;33m? [0mk7f2 [0;32m+3[0m
+   [0;2m│  ├─[0m database                                 [0;2mproduction[0m    [0;2m9d ago[0m   [0;2mj4s7[0m
+   [0;2m│  ├─[0m warehouse                                [0;2mproduction[0m    [0;2m9d ago[0m   [0;2mj4s7[0m              [0;33m? [0mk7f2 ~1
+   [0;2m│  ├─[0m etl                                      [0;2mproduction[0m    [0;2mnever[0m                      [0;33m? [0mk7f2 [0;32m+2[0m
+   [0;2m│  ├─[0m catalog                                  [0;2mproduction[0m    [0;2m9d ago[0m   [0;2mj4s7[0m
+   [0;2m│  ├─[0m backups                                  [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5[0m
+   [0;2m│  └─[0m alarms                                   [0;2mproduction[0m    [0;2m9d ago[0m   [0;2mj4s7[0m              [0;33m? [0mk7f2 [0;32m+4[0m
+   [0;2m├─[0m auth[0;2m · eu-west-1[0m                                          [0;2m5 units[0m
+   [0;2m│  ├─[0m secrets                                  [0;2mproduction[0m    [0;2m6d ago[0m   [0;2mg2l8[0m
+   [0;2m│  ├─[0m pool                                     [0;2mproduction[0m    [0;2m6d ago[0m   [0;2mg2l8[0m              [0;33m? [0mk7f2 ~1
+   [0;2m│  ├─[0m dns                                      [0;2mproduction[0m    [0;2m5w ago[0m   [0;2mm1r5[0m
+   [0;2m│  ├─[0m lambda                                   [0;2mproduction[0m    [0;2m6d ago[0m   [0;2mg2l8[0m              [0;33m? [0mk7f2 ~1
+   [0;2m│  └─[0m alarms                                   [0;2mproduction[0m    [0;2m6d ago[0m   [0;2mg2l8[0m
+   [0;2m└─[0m ops[0;2m · eu-west-1[0m                                           [0;2m5 units[0m
+   [0;2m   ├─[0m budgets                                  [0;2mproduction[0m    [0;2m8w ago[0m   [0;2mw9c1[0m
+   [0;2m   ├─[0m sns                                      [0;2mproduction[0m    [0;2mnever[0m                      [0;33m? [0mk7f2 [0;32m+1[0m
+   [0;2m   ├─[0m iam                                      [0;2mproduction[0m    [0;2m1w ago[0m   [0;2me5b3[0m              [0;33m? [0mk7f2 ~2
    [0;2m   ├─[0m alarms                                   [0;2mproduction[0m    [0;2m1w ago[0m   [0;2me5b3[0m              [0;33m? [0mk7f2 ~1
-   [0;2m   └─[0m dashboards                               [0;2mproduction[0m    [0;2m1w ago[0m   [0;2me5b3
-[0m   [0;1macme-staging/staging[0m                           [0;2mstaging[0m       [0;2m18 units · [0;38;2;98;163;251m⠋ [0mm3q9
-   [0;2m├─[0m platform[0;2m · eu-west-1[0m                                      [0;2m4 units
-[0m   [0;2m│  ├─[0m vpc                                      [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m│  ├─[0m cluster                                  [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m│  ├─[0m nodes                                    [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m│  └─[0m ecr                                      [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m├─[0m api[0;2m · eu-west-1[0m                                           [0;2m6 units · [0;38;2;98;163;251m⠋ [0mm3q9
+   [0;2m   └─[0m dashboards                               [0;2mproduction[0m    [0;2m1w ago[0m   [0;2me5b3[0m
+   [0;1macme-staging/staging[0m                           [0;2mstaging[0m       [0;2m18 units · [0;38;2;98;163;251m⠋ [0mm3q9
+   [0;2m├─[0m platform[0;2m · eu-west-1[0m                                      [0;2m4 units[0m
+   [0;2m│  ├─[0m vpc                                      [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m│  ├─[0m cluster                                  [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m│  ├─[0m nodes                                    [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m│  └─[0m ecr                                      [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m├─[0m api[0;2m · eu-west-1[0m                                           [0;2m6 units · [0;38;2;98;163;251m⠋ [0mm3q9
    [0;2m│  ├─[0m database                                 [0;2mstaging[0m       [0;38;2;98;163;251m⠋ [0mplanning in m3q9
    [0;2m│  ├─[0m cache                                    [0;2mstaging[0m       [0;38;2;98;163;251m⠋ [0mplanning in m3q9
    [0;2m│  ├─[0m queue                                    [0;2mstaging[0m       [0;38;2;98;163;251m⠋ [0mplanning in m3q9
    [0;2m│  ├─[0m service                                  [0;2mstaging[0m       [0;38;2;98;163;251m⠋ [0mplanning in m3q9
    [0;2m│  ├─[0m alb                                      [0;2mstaging[0m       [0;38;2;98;163;251m⠋ [0mplanning in m3q9
    [0;2m│  └─[0m dns                                      [0;2mstaging[0m       [0;38;2;98;163;251m⠋ [0mplanning in m3q9
-   [0;2m├─[0m web[0;2m · eu-west-1[0m                                           [0;2m4 units
-[0m   [0;2m│  ├─[0m bucket                                   [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m│  ├─[0m cdn                                      [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m│  ├─[0m service                                  [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m│  └─[0m dns                                      [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m└─[0m data[0;2m · eu-west-1[0m                                          [0;2m4 units
-[0m   [0;2m   ├─[0m bucket                                   [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m   ├─[0m database                                 [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m   ├─[0m stream                                   [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;2m   └─[0m etl                                      [0;2mstaging[0m       [0;2m2d ago
-[0m   [0;1macme-shared/shared[0m                             [0;2mshared[0m        [0;2m5 units
-[0m   [0;2m├─[0m dns[0;2m · eu-west-1[0m                                           [0;2m1 unit
-[0m   [0;2m│  └─[0m zones                                    [0;2mshared[0m        [0;2m2d ago
-[0m   [0;2m├─[0m ecr[0;2m · eu-west-1[0m                                           [0;2m1 unit
-[0m   [0;2m│  └─[0m repos                                    [0;2mshared[0m        [0;2m2d ago
-[0m   [0;2m├─[0m iam[0;2m · eu-west-1[0m                                           [0;2m1 unit
-[0m   [0;2m│  └─[0m sso                                      [0;2mshared[0m        [0;2m2d ago
-[0m   [0;2m├─[0m network[0;2m · eu-west-1[0m                                       [0;2m1 unit
-[0m   [0;2m│  └─[0m transit                                  [0;2mshared[0m        [0;2m2d ago[0m            [0;2m◌ excluded
-[0m   [0;2m└─[0m logs[0;2m · eu-west-1[0m                                          [0;2m1 unit
-[0m   [0;2m   └─[0m archive                                  [0;2mshared[0m        [0;2m2d ago[0m
+   [0;2m├─[0m web[0;2m · eu-west-1[0m                                           [0;2m4 units[0m
+   [0;2m│  ├─[0m bucket                                   [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m│  ├─[0m cdn                                      [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m│  ├─[0m service                                  [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m│  └─[0m dns                                      [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m└─[0m data[0;2m · eu-west-1[0m                                          [0;2m4 units[0m
+   [0;2m   ├─[0m bucket                                   [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m   ├─[0m database                                 [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m   ├─[0m stream                                   [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;2m   └─[0m etl                                      [0;2mstaging[0m       [0;2m2d ago[0m
+   [0;1macme-shared/shared[0m                             [0;2mshared[0m        [0;2m5 units[0m
+   [0;2m├─[0m dns[0;2m · eu-west-1[0m                                           [0;2m1 unit[0m
+   [0;2m│  └─[0m zones                                    [0;2mshared[0m        [0;2m2d ago[0m
+   [0;2m├─[0m ecr[0;2m · eu-west-1[0m                                           [0;2m1 unit[0m
+   [0;2m│  └─[0m repos                                    [0;2mshared[0m        [0;2m2d ago[0m
+   [0;2m├─[0m iam[0;2m · eu-west-1[0m                                           [0;2m1 unit[0m
+   [0;2m│  └─[0m sso                                      [0;2mshared[0m        [0;2m2d ago[0m
+   [0;2m├─[0m network[0;2m · eu-west-1[0m                                       [0;2m1 unit[0m
+   [0;2m│  └─[0m transit                                  [0;2mshared[0m        [0;2m2d ago[0m            [0;2m◌ excluded[0m
+   [0;2m└─[0m logs[0;2m · eu-west-1[0m                                          [0;2m1 unit[0m
+   [0;2m   └─[0m archive                                  [0;2mshared[0m        [0;2m2d ago[0m

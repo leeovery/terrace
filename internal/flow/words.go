@@ -76,12 +76,13 @@ const clockLayout = "15:04"
 // Clock reads t as a clock time in zone.
 func Clock(t time.Time, zone *time.Location) string { return t.In(zone).Format(clockLayout) }
 
-// Lead is what a next step of kind k is for, after a run that ended as end
-// (design/terminal-ui.md, "Next", "The close").
-func Lead(end seam.State, k seam.StepKind) string {
+// Lead is what a next step of kind k is for, after a run that ended as end,
+// having applied as many changes as applied (design/terminal-ui.md,
+// "Next", "The close").
+func Lead(end seam.State, k seam.StepKind, applied int) string {
 	switch k {
 	case seam.StepKindShow:
-		if end == seam.StateCancelled {
+		if end == seam.StateCancelled && applied > 0 {
 			return "see what applied, and the log"
 		}
 		return "see each unit's changes, and the log"
@@ -100,7 +101,7 @@ func Lead(end seam.State, k seam.StepKind) string {
 func againLead(end seam.State) string {
 	switch end {
 	case seam.StateFailed:
-		return "once the failure is fixed, run it again: it plans the whole target afresh"
+		return "once it's fixed, run it again: it plans the whole target afresh"
 	case seam.StateCancelled:
 		return "run it again: it plans the whole target afresh"
 	case seam.StateRejected:
@@ -111,6 +112,16 @@ func againLead(end seam.State) string {
 		seam.StateDestroying, seam.StateCancelling, seam.StateDone:
 	}
 	return "run it again"
+}
+
+// Applied is how many changes results applied, a change for each
+// resource, as the question asked and each unit's result counts them.
+func Applied(results []seam.Result) int {
+	n := 0
+	for _, r := range results {
+		n += r.Applied
+	}
+	return n
 }
 
 // Who is who started a run, or answered it, as a view says it.
@@ -189,12 +200,12 @@ func waits(w *seam.Wait, name func(unit.Path) string) string {
 	for i, p := range w.From {
 		from[i] = name(p)
 	}
-	units := strings.Join(from, ", ")
+	units := andList(from)
 	switch w.Reason {
 	case seam.WaitReasonMockOutputs:
 		return "needs " + units + " applied first"
 	case seam.WaitReasonOutputChange:
-		return "reads " + units + "'s new outputs"
+		return "reads the new outputs of " + units
 	case seam.WaitReasonDependency:
 		return "needs " + units + ", which waits"
 	case seam.WaitReasonStale:

@@ -188,7 +188,7 @@ func (c commands) planAgain(cmd *cobra.Command, r runs.Repo, expired record.RunS
 	if _, err := fmt.Fprintf(w, "%s expired %s, nothing approved; planning again as %s\n", expired.Code, expired.EndedAt.In(zone).Format(clockLayout), st.Code); err != nil {
 		return err
 	}
-	if err := writeNext(w, []stepJSON{{Lead: flow.Lead(st.State, seam.StepKindWatch), Command: seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")}}); err != nil {
+	if err := writeNext(w, []stepJSON{{Lead: flow.Lead(st.State, seam.StepKindWatch, 0), Command: seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")}}); err != nil {
 		return err
 	}
 	return exit(statusNotApplied)

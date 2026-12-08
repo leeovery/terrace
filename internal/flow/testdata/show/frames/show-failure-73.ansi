@@ -325,6 +325,5 @@ ace
  [0;1mnext
 [0m   read the whole log
      [0;36mterrace show k7f2 --log
-[0m   once the failure is fixed, run it again: it plans the whole target
-   afresh
+[0m   once it's fixed, run it again: it plans the whole target afresh
      [0;36mterrace apply acme-prod/production[0m

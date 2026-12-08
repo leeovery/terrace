@@ -1,21 +1,21 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m                                 [0;2m~/infra · 3 accounts
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m                                 [0;2m~/infra · 3 accounts[0m
 
-[0m [0;33m▲[0m [0;1macme-prod:[0m your everyday credentials can delete here, so the agent
+ [0;33m▲[0m [0;1macme-prod:[0m your everyday credentials can delete here, so the agent
    could delete without your sign-in
-     [0;2mgive them read-only and an apply role that can't delete in
-[0m     [0;2mproduction
-[0m [0;36m·[0m [0;2macme-shared: can't check whether your everyday credentials can delete
+     [0;2mgive them read-only and an apply role that can't delete in[0m
+     [0;2mproduction[0m
+ [0;36m·[0m [0;2macme-shared: can't check whether your everyday credentials can delete[0m
 
-[0m [0;32m✓[0m [0;1macme-prod[0m      [0;2m111122223333[0m   signed in · 6h 49m left
-   [0;2mdelete sign-in[0m  acme-prod-delete  [0;2mset up
-[0m [0;32m✓[0m [0;1macme-staging[0m   [0;2m444455556666[0m   signed in · 6h 49m left
-   [0;2mdelete sign-in[0m  acme-staging-delete  [0;2mset up
-[0m [0;31m✗[0m [0;1macme-shared[0m    [0;2m777788889999[0m   [0;31msigned out · expired 13:02
-[0m   [0;2mto sign in:
-[0m     [0;36maws sso login --profile acme-shared
-[0m   [0;2mdelete sign-in[0m  acme-shared-delete  [0;33mnot set up
-[0m   [0;2mto set it up, add to ~/.aws/config:
-[0m     [0;36m[profile acme-shared-delete]
-[0m     [0;36msso_session = acme
-[0m     [0;36msso_account_id = 777788889999
-[0m     [0;36msso_role_name = DeleteAccess[0m
+ [0;32m✓[0m [0;1macme-prod[0m      [0;2m111122223333[0m   signed in · 6h 49m left
+   [0;2mdelete sign-in[0m  acme-prod-delete  [0;2mset up[0m
+ [0;32m✓[0m [0;1macme-staging[0m   [0;2m444455556666[0m   signed in · 6h 49m left
+   [0;2mdelete sign-in[0m  acme-staging-delete  [0;2mset up[0m
+ [0;31m✗[0m [0;1macme-shared[0m    [0;2m777788889999[0m   [0;31msigned out · expired 13:02[0m
+   [0;2mto sign in:[0m
+     [0;36maws sso login --profile acme-shared[0m
+   [0;2mdelete sign-in[0m  acme-shared-delete  [0;33mnot set up[0m
+   [0;2mto set it up, add to ~/.aws/config:[0m
+     [0;36m[profile acme-shared-delete][0m
+     [0;36msso_session = acme[0m
+     [0;36msso_account_id = 777788889999[0m
+     [0;36msso_role_name = DeleteAccess[0m

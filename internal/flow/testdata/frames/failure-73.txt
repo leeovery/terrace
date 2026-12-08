@@ -323,6 +323,5 @@ ace
  next
    read the whole log
      terrace show k7f2 --log
-   once the failure is fixed, run it again: it plans the whole target
-   afresh
+   once it's fixed, run it again: it plans the whole target afresh
      terrace apply acme-prod/production

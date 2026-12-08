@@ -3,7 +3,7 @@
  ■ cancelled 14:00 by the agent · nothing applied · 0s
 
  next
-   see what applied, and the log
+   see each unit's changes, and the log
      terrace show k7f2
    run it again: it plans the whole target afresh
      terrace apply acme-prod/production

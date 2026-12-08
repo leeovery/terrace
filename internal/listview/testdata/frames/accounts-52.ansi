@@ -1,10 +1,10 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m            [0;2m~/infra · 3 accounts
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m            [0;2m~/infra · 3 accounts[0m
 
-[0m [0;32m✓[0m [0;1macme-prod[0m                           [0;2m111122223333
-[0m   signed in · 6h 49m left[0;2m · [0mproduction[0;2m · 40 units
-[0m [0;32m✓[0m [0;1macme-staging[0m                        [0;2m444455556666
-[0m   signed in · 6h 49m left[0;2m · [0mstaging[0;2m · 18 units
-[0m [0;31m✗[0m [0;1macme-shared[0m                         [0;2m777788889999
-[0m   [0;31msigned out · expired 13:02[0;2m · [0mshared[0;2m · 5 units
-[0m   [0;2mto sign in:
-[0m     [0;36maws sso login --profile acme-shared[0m
+ [0;32m✓[0m [0;1macme-prod[0m                           [0;2m111122223333[0m
+   signed in · 6h 49m left[0;2m · [0mproduction[0;2m · 40 units[0m
+ [0;32m✓[0m [0;1macme-staging[0m                        [0;2m444455556666[0m
+   signed in · 6h 49m left[0;2m · [0mstaging[0;2m · 18 units[0m
+ [0;31m✗[0m [0;1macme-shared[0m                         [0;2m777788889999[0m
+   [0;31msigned out · expired 13:02[0;2m · [0mshared[0;2m · 5 units[0m
+   [0;2mto sign in:[0m
+     [0;36maws sso login --profile acme-shared[0m

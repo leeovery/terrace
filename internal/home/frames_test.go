@@ -116,11 +116,11 @@ func held(changes ...func(frametest.Grid) frametest.Grid) func(frametest.Grid) f
 
 // approvalWorded is a frame with its waiting run waiting for "your
 // approval, then your delete sign-in", in the pen of the words it
-// replaces, its flags moved right as far; or, where words and flags
-// overrun the state's column, the words alone, cut with "…" at its end:
-// two cells short of the next column, or at the end of its widest line.
+// replaces, its flags after them; or, where words and flags overrun the
+// state's column, two cells short of the next column or at the end of its
+// widest line, the words cut to their first clause.
 func approvalWorded(g frametest.Grid) frametest.Grid {
-	const old, now = "waits for your click and sign-in", "waits for your approval, then your delete sign-in"
+	const old, now, cut = "waits for your click and sign-in", "waits for your approval, then your delete sign-in", "waits for your approval …"
 	out := cloned(g)
 	edge := 0
 	for _, line := range out.Text() {
@@ -144,7 +144,7 @@ func approvalWorded(g frametest.Grid) frametest.Grid {
 		pen, flags := row[x], slices.Clone(row[end:flagsEnd])
 		words := now
 		if len(now)+len(flags) > limit-x {
-			words, flags = now[:limit-x-1]+"…", nil
+			words = cut
 		}
 		for i := x; i < flagsEnd; i++ {
 			row[i] = blankCell
