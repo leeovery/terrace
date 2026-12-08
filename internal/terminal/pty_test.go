@@ -293,9 +293,9 @@ func TestTheReaderTakesKeysAsTheyreTyped(t *testing.T) {
 	}
 	k := newKeys(tty, nil, AskBackground, restore)
 	k.asked, k.read = 1, []byte("a\x1b]11;rgb:")
+	began := time.Now()
 	k.start()
 	defer func() { _ = k.Close() }() // the test's own pty
-	began := time.Now()
 	next := func() Key {
 		t.Helper()
 		select {
