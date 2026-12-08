@@ -1038,21 +1038,25 @@ func signedOut(e *cloud.SignedOutError, v voice) said {
 
 // loginUnchecked words a login whose check couldn't be made: AWS didn't
 // answer, or the AWS config, or one of AWS's files beside it, is in the
-// way; what AWS's SDK said as detail. Any other failure of the check is
-// worded as it is, below it.
+// way; what AWS's SDK said as detail. A login that doesn't work, and a
+// check an interrupt cut short, are worded below it; any other failure is
+// AWS refusing the check, what it said as detail.
 func loginUnchecked(err error, _ voice) (said, bool) {
 	e, ok := itself[*start.LoginError](err)
 	if !ok {
 		return said{}, false
 	}
+	if _, out := errors.AsType[*cloud.SignedOutError](e.Err); out || errors.Is(e.Err, context.Canceled) || errors.Is(e.Err, context.DeadlineExceeded) {
+		return said{}, false
+	}
+	text := strings.TrimPrefix(e.Err.Error(), e.Credentials.String()+": ")
 	whys := append([]sentinelWhy{{sentinel: cloud.ErrOutOfReach, login: "AWS didn't answer"}}, configWhys...)
 	for _, w := range whys {
 		if errors.Is(e.Err, w.sentinel) {
-			text := strings.TrimPrefix(e.Err.Error(), e.Credentials.String()+": ")
 			return said{lead: "couldn't check " + loginOf(e.Credentials) + ": " + w.login, detail: sdkSaid(text, w.sentinel)}, true
 		}
 	}
-	return said{}, false
+	return said{lead: "couldn't check " + loginOf(e.Credentials) + ": AWS refused the check", detail: detailOf(text)}, true
 }
 
 // awsConfigInTheWay words the AWS config, or one of AWS's files beside it,
