@@ -50,7 +50,11 @@ func (a Accounts) Head(width int) []ink.Row {
 func (Accounts) title() []ink.Span { return []ink.Span{ink.S("accounts", ink.Bold)} }
 
 // configDoc says where terrace.hcl's account_guard block is told of.
-const configDoc = "see docs/config.md at github.com/leeovery/terrace"
+const configDoc = "how: docs/config.md at github.com/leeovery/terrace"
+
+// signinGloss says once what a delete sign-in is, where the list shows
+// one.
+const signinGloss = "a delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you approve"
 
 // Rows are the list laid out at a terminal width columns wide. Without the
 // account guard, an account the estate's own config chooses credentials
@@ -58,25 +62,39 @@ const configDoc = "see docs/config.md at github.com/leeovery/terrace"
 // says terrace doesn't know the accounts, and where there are others, it
 // points under them at the account guard that would name them. A delete
 // sign-in of an account it leaves out still shows, where no row shows it.
+// Where any delete sign-in shows, a line under the header says what one is;
+// above the accounts, each tier where a human approves that names no delete
+// sign-in is flagged, whichever accounts its units are in.
 func (a Accounts) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
 	unguarded := slices.ContainsFunc(a.Accounts, func(acc Account) bool { return acc.Name == "" })
+	unsigned := a.unsigned()
 	unknown := slices.DeleteFunc(slices.Clone(a.Accounts), func(acc Account) bool { return !acc.Unknown() })
 	a.Accounts = slices.DeleteFunc(slices.Clone(a.Accounts), Account.Unknown)
+	loose := a.unshownSignins(unknown)
 	if unguarded && len(a.Accounts) == 0 {
 		header(p, a.title(), faint(ink.Verbatim(a.Repo)))
-		p.Line().Put(1, "·", ink.CyanPen)
-		wrapAt(p, 3, "terrace doesn't know this estate's accounts yet", ink.Plain)
-		guardPointer(p, "name them with an account_guard block in terrace.hcl, and this lists each account, its login and its delete sign-in:")
-		if unshown := a.unshownSignins(unknown); len(unshown) > 0 {
+		if len(loose) > 0 {
+			glossed(p)
+		}
+		if flagUnsigned(p, unsigned) {
 			p.Gap(1)
-			unshown.draw(p)
+		}
+		p.Line().Put(1, "·", ink.CyanPen)
+		wrapAt(p, 3, "terrace doesn't know which AWS accounts this repo uses", ink.Plain)
+		guardPointer(p, "name them in an account_guard block in terrace.hcl, and this will list each account, whether you're logged in, and its delete sign-in")
+		if len(loose) > 0 {
+			p.Gap(1)
+			loose.draw(p)
 		}
 		return p.Rows()
 	}
 	n := flow.Plural(len(a.Accounts), "account", "accounts")
 	header(p, a.title(), faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
-	warned := false
+	if len(loose) > 0 || slices.ContainsFunc(a.Accounts, func(acc Account) bool { return len(acc.DeleteSignins) > 0 }) {
+		glossed(p)
+	}
+	warned := flagUnsigned(p, unsigned)
 	for _, acc := range a.Accounts {
 		warned = acc.warn(p) || warned
 	}
@@ -87,17 +105,52 @@ func (a Accounts) Rows(width int) []ink.Row {
 	for _, acc := range a.Accounts {
 		acc.row(p, cols, a.When)
 	}
-	if loose := a.unshownSignins(unknown); len(loose) > 0 {
+	if len(loose) > 0 {
 		p.Gap(1)
 		p.Line().Put(1, "·", ink.CyanPen)
-		wrapAt(p, 3, "accounts terrace doesn't know", ink.Plain)
+		wrapAt(p, 3, "delete sign-ins of accounts terrace doesn't know", ink.Plain)
 		loose.draw(p)
 	}
 	if unguarded {
 		p.Gap(1)
-		guardPointer(p, "name the estate's accounts with an account_guard block in terrace.hcl")
+		guardPointer(p, "to list every account, name them in an account_guard block in terrace.hcl")
 	}
 	return p.Rows()
+}
+
+// glossed writes what a delete sign-in is, faint, and a blank row after
+// it.
+func glossed(p *flow.Page) {
+	wrapAt(p, 1, signinGloss, ink.Faint)
+	p.Gap(1)
+}
+
+// unsigned are the tiers of a's accounts where a human approves that name
+// no delete sign-in, each once, in the order the accounts name them.
+func (a Accounts) unsigned() []config.TierName {
+	var out []config.TierName
+	for _, acc := range a.Accounts {
+		for _, t := range acc.Unsigned {
+			if !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// flagUnsigned writes a yellow ▲ for each of tiers, each naming no delete
+// sign-in where a human approves, so nothing can approve a delete or
+// replace there, and what fixes it (decision 86). It reports whether it
+// wrote any.
+func flagUnsigned(p *flow.Page, tiers []config.TierName) bool {
+	for _, t := range tiers {
+		name := ink.Verbatim(string(t))
+		p.Line().Put(1, "▲", ink.YellowPen)
+		wrapAt(p, 3, "tier "+name+" names no delete sign-in, so nothing can approve a delete or replace there", ink.Plain)
+		wrapAt(p, 5, "to fix: name a delete_signin profile for tier "+name+" in terrace.hcl", ink.Faint)
+	}
+	return len(tiers) > 0
 }
 
 // looseSignin is a delete sign-in, and the account it's of.
@@ -154,28 +207,61 @@ func (acc Account) Unknown() bool {
 }
 
 // warn writes acc's write-access warning on p, where it has one: a yellow
-// ▲ where its everyday credentials can delete, and what fixes it; a note
-// where that couldn't be checked. It reports whether it wrote one.
+// ▲ where its everyday login can delete, naming the logins that can, and
+// what fixes it; a note where that couldn't be told. It reports whether it
+// wrote one.
 func (acc Account) warn(p *flow.Page) bool {
 	name := acc.Label()
 	switch acc.CanDelete() {
 	case cloud.CanDeleteYes:
+		logins, that := acc.deleting()
 		p.Line().Put(1, "▲", ink.YellowPen)
 		groups := [][]ink.Span{{ink.S(name+":", ink.Bold)}}
-		for w := range strings.SplitSeq("your everyday credentials can delete here, so the agent could delete without your sign-in", " ") {
+		for w := range strings.SplitSeq(logins+" can delete, so the agent could delete without your delete sign-in", " ") {
 			groups = append(groups, []ink.Span{ink.S(w, ink.Plain)})
 		}
 		p.Groups(3, groups, flow.PartedBy(ink.S(" ", ink.Plain)))
-		fix := "give them read-only and an apply role that can't delete in " + strings.Join(tierNames(acc.Gated), " and ")
+		fix := "to fix: give " + that + " a role that can plan and apply but not delete, so deletes in " +
+			strings.Join(tierNames(acc.Gated), " and ") + " need the delete sign-in"
 		wrapAt(p, 5, fix, ink.Faint)
 		return true
 	case cloud.CanDeleteUnknown:
+		words := name + ": can't tell whether your everyday login can delete"
+		if u := acc.unchecked(); u.Reason == lists.UncheckedSignedOut {
+			words += " until you log in"
+		} else {
+			words = because(words, u)
+		}
 		p.Line().Put(1, "·", ink.CyanPen)
-		wrapAt(p, 3, because(name+": can't check whether your everyday credentials can delete", acc.unchecked()), ink.Faint)
+		wrapAt(p, 3, words, ink.Faint)
 		return true
 	case cloud.CanDeleteNo:
 	}
 	return false
+}
+
+// deleting are acc's everyday logins that can delete, as its warning names
+// them, each by its profile where it has one; and what its fix calls them.
+func (acc Account) deleting() (logins, that string) {
+	var names []string
+	n := 0
+	for _, p := range acc.Profiles {
+		if p.Write.CanDelete != cloud.CanDeleteYes {
+			continue
+		}
+		n++
+		if p.Profile != "" {
+			names = append(names, ink.Verbatim(string(p.Profile)))
+		}
+	}
+	logins, that = "your everyday login", "that login"
+	if n > 1 {
+		logins, that = "your everyday logins", "those logins"
+	}
+	if len(names) > 0 {
+		logins += ", " + strings.Join(names, " and ") + ","
+	}
+	return logins, that
 }
 
 // unchecked is why the write-access check of acc's first profile it
@@ -192,17 +278,17 @@ func (acc Account) unchecked() lists.Unchecked {
 // reasons word why a check couldn't tell, as a person reads it; a reason
 // the account's row says already, as signed out, has none.
 var reasons = map[lists.UncheckedReason]string{
-	lists.UncheckedOutOfReach:                            "the cloud is out of reach",
-	lists.UncheckedReason(cloud.UncheckedDenied):         "AWS refused the question",
-	lists.UncheckedReason(cloud.UncheckedMissingContext): "the answer turns on context AWS wasn't given",
+	lists.UncheckedOutOfReach:                            "AWS didn't answer",
+	lists.UncheckedReason(cloud.UncheckedDenied):         "AWS refused terrace's check",
+	lists.UncheckedReason(cloud.UncheckedMissingContext): "AWS's answer depends on details of each request, such as tags",
 	lists.UncheckedReason(cloud.UncheckedNoRole):         "the permission set has no role in this account",
-	lists.UncheckedReason(cloud.UncheckedPrincipal):      "terrace couldn't find whose credentials they are",
-	lists.UncheckedReason(cloud.UncheckedSignIn):         "terrace couldn't read the sign-in",
+	lists.UncheckedReason(cloud.UncheckedPrincipal):      "terrace couldn't tell whose login it is",
+	lists.UncheckedReason(cloud.UncheckedSignIn):         "terrace couldn't read the login",
 }
 
 // because is words, then why u couldn't tell, where there's a reason to
 // give: the action, keys, permission set or principal it names after it,
-// but for the cloud out of reach, whose detail is an error's.
+// but for AWS not answering, whose detail is an error's.
 func because(words string, u lists.Unchecked) string {
 	why, ok := reasons[u.Reason]
 	if !ok {
@@ -301,7 +387,7 @@ func (acc Account) row(p *flow.Page, c accountColumns, w When) {
 		p.Next()
 	}
 	if len(st.logins) > 0 {
-		p.Line().Put(3, "to sign in:", ink.Faint)
+		p.Line().Put(3, "to log in:", ink.Faint)
 		p.Next()
 		for _, l := range st.logins {
 			p.Line().Put(5, ink.Verbatim(l), ink.CyanPen)
@@ -318,22 +404,27 @@ func (acc Account) environment() []ink.Span {
 	if len(acc.Tiers) == 0 {
 		return nil
 	}
-	env := []ink.Span{ink.S(strings.Join(tierNames(acc.Tiers), ", "), ink.Plain)}
+	tiers := "tier "
+	if len(acc.Tiers) > 1 {
+		tiers = "tiers "
+	}
+	env := []ink.Span{ink.S(tiers+strings.Join(tierNames(acc.Tiers), ", "), ink.Plain)}
 	if acc.Units > 0 {
 		env = append(env, ink.S(" · ", ink.Faint), ink.S(flow.Plural(acc.Units, "unit", "units"), ink.Faint))
 	}
 	return env
 }
 
-// deleteSignin writes a delete sign-in's row: its profile, set up or not,
-// and where it isn't, what its profile in the AWS config should read.
+// deleteSignin writes a delete sign-in's row: set up or not, and as which
+// profile; and where it isn't, what its profile in the AWS config should
+// read.
 func (acc Account) deleteSignin(p *flow.Page, d lists.DeleteSignin) {
 	profile := ink.Verbatim(string(d.Profile))
 	state := ink.S("set up", ink.Faint)
 	if !d.SetUp() {
 		state = ink.S("not set up", ink.YellowPen)
 	}
-	p.Groups(3, [][]ink.Span{{ink.S("delete sign-in", ink.Faint)}, {ink.S(profile, ink.Plain)}, {state}},
+	p.Groups(3, [][]ink.Span{{ink.S("delete sign-in", ink.Faint)}, {state, ink.S(", as profile ", ink.Faint), ink.S(profile, ink.Plain)}},
 		flow.PartedBy(ink.S("  ", ink.Plain)))
 	if d.SetUp() {
 		return
@@ -372,7 +463,7 @@ func signinLead(p *flow.Page, gap lists.SigninGap, header string) []string {
 }
 
 // Label names acc: by its name, or without the account guard, its
-// profile's, or the environment's credentials.
+// profile's, or the AWS login in the environment.
 func (acc Account) Label() string {
 	switch {
 	case acc.Name != "":
@@ -380,27 +471,30 @@ func (acc Account) Label() string {
 	case len(acc.Profiles) == 1 && acc.Profiles[0].Profile != "":
 		return ink.Verbatim(string(acc.Profiles[0].Profile))
 	case len(acc.Profiles) == 1:
-		return "the environment's credentials"
+		return "the AWS login in your environment"
 	}
-	return "an account"
+	return "an account terrace can't name"
 }
 
 // standing is how an account's login stands: its mark, its words and
-// their pen, whether it's signed in, and the commands that sign it in
-// where it's signed out.
+// their pen, them in a word or two, whether it's logged in, and the
+// commands that log it in where it's logged out.
 type standing struct {
 	mark     ink.Span
 	words    string
 	pen      ink.Pen
+	short    string
 	signedIn bool
 	logins   []string
 }
 
 // Login is how an account's everyday logins stand together, as its row
-// says: its mark, whether every one is signed in to the account the guard
-// expects, and the commands that sign in those signed out.
+// says: its mark; how they stand in a word or two, empty where every one
+// is logged in to the account the guard expects, as SignedIn says; and the
+// commands that log in those logged out.
 type Login struct {
 	Mark     ink.Span
+	Short    string
 	SignedIn bool
 	Logins   []string
 }
@@ -408,12 +502,12 @@ type Login struct {
 // Login is how acc's everyday logins stand together at w.
 func (acc Account) Login(w When) Login {
 	st := acc.standing(w)
-	return Login{Mark: st.mark, SignedIn: st.signedIn, Logins: st.logins}
+	return Login{Mark: st.mark, Short: st.short, SignedIn: st.signedIn, Logins: st.logins}
 }
 
-// standing is how acc's everyday logins stand together at w: signed out
-// where any is, in another account where any reaches one, unknown where
-// any couldn't be told, and else signed in, until the soonest end.
+// standing is how acc's everyday logins stand together at w: logged out
+// where any is, in the wrong account where any reaches another, untold
+// where any couldn't be told, and else logged in, until the soonest end.
 func (acc Account) standing(w When) standing {
 	var out, reaches, untold []lists.Profile
 	for _, p := range acc.Profiles {
@@ -426,36 +520,61 @@ func (acc Account) standing(w When) standing {
 			reaches = append(reaches, p)
 		}
 	}
-	bad := ink.S("✗", ink.RedPen)
 	switch {
 	case len(out) > 0:
-		return signedOut(out, w)
+		return acc.signedOut(out, w)
 	case len(reaches) > 0:
-		return standing{mark: bad, words: "signed in to " + string(reaches[0].Login.Reaches) + ", not this one", pen: ink.RedPen}
+		words := "wrong account: logged in to " + string(reaches[0].Login.Reaches)
+		return standing{mark: ink.S("✗", ink.RedPen), words: words, pen: ink.RedPen, short: "wrong account"}
 	case len(untold) > 0:
-		return standing{mark: ink.S("·", ink.Faint), words: because("can't check the login", untold[0].Login.Unchecked), pen: ink.YellowPen}
+		words := because("can't tell if you're logged in", untold[0].Login.Unchecked)
+		return standing{mark: ink.S("·", ink.Faint), words: words, pen: ink.YellowPen, short: "can't tell"}
 	}
-	words := "signed in"
+	words := "logged in"
 	if until := soonest(acc.Profiles); !until.IsZero() {
 		words += " · " + flow.Countdown(until.Sub(w.Now)) + " left"
 	}
 	return standing{mark: ink.S("✓", ink.GreenPen), words: words, pen: ink.Plain, signedIn: true}
 }
 
-// signedOut is the standing of an account whose profiles out are signed
-// out: when the first expired, where it's known, at its clock time where
-// it's today's, else as an age; and each one's login.
-func signedOut(out []lists.Profile, w When) standing {
-	st := standing{mark: ink.S("✗", ink.RedPen), words: "signed out", pen: ink.RedPen}
+// signedOut is the standing of acc, whose profiles out are logged out:
+// which, by the phases they're named for, where acc has more than one
+// profile; when the first expired, where it's known, at its clock time
+// where it's today's, else as an age; and each one's login.
+func (acc Account) signedOut(out []lists.Profile, w When) standing {
+	st := standing{mark: ink.S("✗", ink.RedPen), words: "logged out", pen: ink.RedPen, short: "logged out"}
+	if len(acc.Profiles) > 1 {
+		var whose []string
+		for _, p := range out {
+			if login := phaseWords(p.Phases) + " login"; len(p.Phases) > 0 && !slices.Contains(whose, login) {
+				whose = append(whose, login)
+			}
+		}
+		if len(whose) > 0 {
+			st.words = strings.Join(whose, " and ") + " " + st.words
+		}
+	}
+	expired := false
 	for _, p := range out {
-		if at := p.Login.ExpiredAt; !at.IsZero() && st.words == "signed out" {
+		if at := p.Login.ExpiredAt; !at.IsZero() && !expired {
 			st.words += " · expired " + w.when(at)
+			expired = true
 		}
 		if c := p.Login.Command; c != "" && !slices.Contains(st.logins, c) {
 			st.logins = append(st.logins, c)
 		}
 	}
 	return st
+}
+
+// phaseWords are phases as the login named for them says them: plan and
+// apply.
+func phaseWords(phases []config.Phase) string {
+	words := make([]string, len(phases))
+	for i, ph := range phases {
+		words[i] = string(ph)
+	}
+	return strings.Join(words, " and ")
 }
 
 // soonest is when the first of profiles' sign-ins ends, zero where none's

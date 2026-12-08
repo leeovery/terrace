@@ -123,7 +123,7 @@ A change is a `kind`, an `address`, and optional `deposed`, `from` (where a move
 | `drift` | optional: `resources`, `run` and `at` of the newest plan that found it changed outside OpenTofu |
 | `runs` | the runs that hold it, each `code`, optional `verb`, `state`, `totals` and `unreadable` |
 
-`accounts --json` gives `accounts`, a list, each with `name` and `id` (optional), `tiers`, `signed_in` and `can_delete` (true, false, or null where terrace couldn't tell), `profiles` and `delete_sign_ins` (each `profile` and `set_up`). A profile:
+`accounts --json` gives `accounts`, a list, each with `name` and `id` (optional), `tiers`, `signed_in` and `can_delete` (true, false, or null where terrace couldn't tell), `profiles`, `delete_sign_ins` (each `profile` and `set_up`), and `tiers_without_delete_sign_in`, optional: its tiers where the user approves that name no delete sign-in, so nothing can approve a delete or replace there. A profile:
 
 | field | holds |
 |---|---|

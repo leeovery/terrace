@@ -104,7 +104,10 @@
           }
         }
       ],
-      "delete_sign_ins": []
+      "delete_sign_ins": [],
+      "tiers_without_delete_sign_in": [
+        "staging"
+      ]
     }
   ]
 }

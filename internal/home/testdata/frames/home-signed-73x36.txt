@@ -1,9 +1,9 @@
  terrace ─ ~/infra                                 3 accounts · 63 units
 
- ? k7f2  apply acme-prod/production                       expires in 52m
-         waits for your approval, then your delete sign-in · ✖1 ▲3
+ ? k7f2  apply acme-prod/production                  plan expires in 52m
+         waits for your approval, then your delete sign-in · flags ✖1 ▲3
  ⠋ m3q9  plan acme-staging/staging/api                            1m 12s
-         agent · 4 of 6 planned
+         started by the agent · 4 of 6 units planned
 
  acme-prod/production      │ api · eu-west-1
  40 units · ? k7f2         │ 8 units · ▲1 drift
@@ -21,9 +21,9 @@
 
  api/database  acme-prod/production/api/eu-west-1
  tier       production · apply and destroy need you
- applied    3d ago by n4p8 ✓
- drift      ▲ aws_security_group.db · found by k7f2 at 14:02
- in k7f2    +1 ~2 ±1  waits for you
+ applied    3d ago in run n4p8 ✓
+ drift      ▲ aws_security_group.db · found in run k7f2's plan at 14:02
+ run k7f2   +1 ~2 ±1 · waits for your approval
             ± db_instance.main engine_version, parameter_group_name
             ~ security_group.db ingress
             ~ iam_role_policy.snapshot_export policy
@@ -31,6 +31,6 @@
  needs      platform/kms, platform/vpc
  needed by  api/service, ops/alarms
 
- ✓ acme-prod ▲   ✓ acme-staging   ✓ acme-shared
+ logins  ✓ acme-prod ▲ can delete   ✓ acme-staging   ✓ acme-shared
 
- ↑↓ move   ←→ out, in   ⏎ open   / find   s show   w watch   q quit
+ ↑↓ move   ←→ columns   ⏎ open   / search   s show run   q quit

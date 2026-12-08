@@ -16,15 +16,15 @@ import (
 // terminal-ui.md, "Home's keys").
 var (
 	keys = []screen.Key{
-		{Key: "↑↓", Does: "move"}, {Key: "←→", Does: "out, in"}, {Key: "⏎", Does: "open"}, {Key: "/", Does: "find"},
-		{Key: "s", Does: "show"}, {Key: "w", Does: "watch"}, {Key: "p", Does: "plan"}, {Key: "a", Does: "apply"},
+		{Key: "↑↓", Does: "move"}, {Key: "←→", Does: "columns"}, {Key: "⏎", Does: "open"}, {Key: "/", Does: "search"},
+		{Key: "s", Does: "show run"}, {Key: "w", Does: "watch run"}, {Key: "p", Does: "plan"}, {Key: "a", Does: "apply"},
 		{Key: "q", Does: "quit"},
 	}
 	keysDrop = []string{"p", "a", "w", "s", "←→"}
 	// searchKeys are the search's keys, which name only those that work
 	// there (decision 76).
 	searchKeys = []screen.Key{
-		{Key: "↑↓", Does: "move"}, {Key: "⏎", Does: "open"}, {Key: "esc", Does: "back"}, {Key: "ctrl-c", Does: "quit"},
+		{Key: "↑↓", Does: "move"}, {Key: "⏎", Does: "open"}, {Key: "esc", Does: "clears"}, {Key: "ctrl-c", Does: "quit"},
 	}
 	searchKeysDrop = []string{"esc", "⏎"}
 )
@@ -156,7 +156,7 @@ func (h *Home) going(c *canvas, y int, now time.Time) {
 // as far left as they need, its target cut to make room.
 func (h *Home) goingOnOneRow(c *canvas, y int, r listview.Run, stateX, end int) {
 	if r.State.Asking() {
-		stateX = min(stateX, end-ink.SpansWidth(flagCounts(r.Summary)))
+		stateX = min(stateX, end-ink.SpansWidth(flagged(r.Summary)))
 	}
 	c.put(goingVerb, y, cutWhat(r, stateX-2-goingVerb), ink.Plain)
 	room := end - stateX
@@ -177,19 +177,25 @@ func what(r listview.Run) string { return string(r.Verb) + " " + ink.Verbatim(r.
 // plan expires, where it waits; else how long it has run.
 func (h *Home) goingAt(r listview.Run, now time.Time) string {
 	if r.State.Asking() && !r.ExpiresAt.IsZero() {
-		return "expires in " + flow.Countdown(r.ExpiresAt.Sub(now))
+		return "plan expires in " + flow.Countdown(r.ExpiresAt.Sub(now))
 	}
 	return flow.Elapsed(now.Sub(r.StartedAt))
 }
 
 // goingState is how r stands, in room cells: what it waits for, yellow,
-// and its flags counted by level, the words giving way before the flags,
-// and going where no word fits beside them; or who started it and how far
-// it's come, faint.
+// and its flags counted by level after the word that says they're flags,
+// which goes first where it alone keeps the words from fitting whole; then
+// the words give way before the flags, going where no word fits beside
+// them. Or who started it and how far it's come, faint: "started by"
+// shortened to "by" where it alone keeps them from fitting, then cut
+// whole.
 func (h *Home) goingState(r listview.Run, room int) []ink.Span {
 	if r.State.Asking() {
 		words, pen := r.Stands(listview.When{})
-		flags := flagCounts(r.Summary)
+		flags := flagged(r.Summary)
+		if counts := flagCounts(r.Summary); fits(words, counts, room) && !fits(words, flags, room) {
+			flags = counts
+		}
 		if len(flags) > 0 {
 			room -= ink.Width(sep.Text) + ink.SpansWidth(flags)
 			if room < 1 {
@@ -198,13 +204,31 @@ func (h *Home) goingState(r listview.Run, room int) []ink.Span {
 		}
 		return joined([]ink.Span{ink.S(cutWhole(words, room), pen)}, flags)
 	}
-	words := string(r.By)
-	if p := r.Progressed(); p != "" {
-		words += " · " + p
-	} else if r.State == seam.StateCancelling {
-		words += " · " + string(r.State)
+	how := r.Progressed()
+	if how == "" && r.State == seam.StateCancelling {
+		how = string(r.State)
 	}
-	return []ink.Span{faint(words)}
+	var words string
+	for _, who := range []string{"started by ", "by "} {
+		if words = joinedWords(who+flow.Who(r.By), how); ink.Width(words) <= room {
+			break
+		}
+	}
+	return []ink.Span{faint(cutWhole(words, room))}
+}
+
+// joinedWords is words, then more after " · " where there's more.
+func joinedWords(words, more string) string {
+	if more == "" {
+		return words
+	}
+	return words + sep.Text + more
+}
+
+// fits reports whether words, whole, and flags after them fit in room
+// cells.
+func fits(words string, flags []ink.Span, room int) bool {
+	return ink.SpansWidth(joined([]ink.Span{ink.S(words, ink.Plain)}, flags)) <= room
 }
 
 // cutWhole is words in room cells: whole where they fit, else cut at the
@@ -223,6 +247,16 @@ func cutWhole(words string, room int) string {
 		}
 	}
 	return ink.Cut(words, room)
+}
+
+// flagged are a plan's red and amber flags, counted, after the faint word
+// that says they are: flags ✖1 ▲3. None where it has none.
+func flagged(s *seam.Summary) []ink.Span {
+	counts := flagCounts(s)
+	if len(counts) == 0 {
+		return nil
+	}
+	return append([]ink.Span{faint("flags ")}, counts...)
 }
 
 // flagCounts are a plan's red and amber flags, each level counted after

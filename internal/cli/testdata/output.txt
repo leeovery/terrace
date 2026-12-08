@@ -9,16 +9,17 @@
    no outputs
 
  web/cdn
-   excluded · exclude block
+   excluded · left out by its exclude block
 
  api/broken
-   failed · run error · downloading source url file:///no/such/module
+   couldn't read its outputs: the unit failed to run
+   downloading source url file:///no/such/module
 
  ops/alarms
-   its outputs printed JSON terrace can't read
+   its outputs came back in a form terrace can't read
 
  ops/logs
-   its outputs couldn't be read whole: Terragrunt's log cut a character in them
+   its outputs came back cut short, so terrace can't show them
 
  ops/quiet
-   its output command printed nothing
+   OpenTofu printed nothing for its outputs

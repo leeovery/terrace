@@ -110,7 +110,7 @@ func TestE2EBareTerracePrintsTheLogins(t *testing.T) {
 
 	code, out := w.terrace()
 
-	for _, want := range []string{"no runs going or waiting", "✓ acme-prod", "✗ acme-shared signed out; to sign in:", "aws sso login"} {
+	for _, want := range []string{"no runs going or waiting", "✓ acme-prod", "✗ acme-shared logged out; to log in:", "aws sso login"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("terrace = %d, printed\n%s\nwant %q in it", code, out, want)
 		}

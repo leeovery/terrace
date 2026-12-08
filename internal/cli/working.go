@@ -72,15 +72,12 @@ func (r reports) under(parts ...naming) []flow.Part {
 // The parts of the commands' work as their working lines name them
 // (design/terminal-ui.md, "The working line").
 var (
-	terragruntPart    = called(start.PartTerragrunt, "Terragrunt")
+	terragruntPart    = called(start.PartTerragrunt, "Terragrunt's version")
 	unitsPart         = called(start.PartUnits, "units")
 	loginsPart        = loginsFor(start.PartLogins, "account", "accounts")
 	profileLoginsPart = loginsFor(lists.PartProfileLogins, "profile", "profiles")
-	configPart        = called(start.PartConfig, "the config")
-	writeAccessPart   = called(lists.PartWriteAccess, "write access")
-	outputsPart       = naming{part: lists.PartOutputs, words: func(r progress.Report) flow.Part {
-		return flow.Part{Name: flow.Plural(r.Count, "unit", "units")}
-	}}
+	configPart        = called(start.PartConfig, "the units' config")
+	writeAccessPart   = called(lists.PartWriteAccess, "whether they can delete")
 )
 
 // loginsFor names the logins part, counting what it checks the logins of,
@@ -110,10 +107,14 @@ func accountsDoing(r reports) flow.Doing {
 func lsDoing(reports) flow.Doing { return flow.Doing{Verb: "finding units"} }
 
 // outputDoing is what output is doing: a start's checks, then reading its
-// units' outputs.
+// units' outputs, counting the units while they're read once it's told how
+// many.
 func outputDoing(r reports) flow.Doing {
-	if _, reading := r[lists.PartOutputs]; reading {
-		return flow.Doing{Verb: "reading outputs", Parts: r.under(outputsPart)}
+	if got, reading := r[lists.PartOutputs]; reading {
+		if got.Count == 0 || got.Landed {
+			return flow.Doing{Verb: "reading outputs"}
+		}
+		return flow.Doing{Verb: "reading the outputs of " + flow.Plural(got.Count, "unit", "units")}
 	}
 	return flow.Doing{Verb: "checking", Parts: r.under(unitsPart, loginsPart, configPart)}
 }
@@ -125,12 +126,12 @@ func startDoing(r reports) flow.Doing {
 }
 
 // cancelDoing is what cancel is doing: waiting while the run's running
-// units finish, where it knows of any, and else for the run's close.
+// units finish, where it knows of any, and else for the run to stop.
 func cancelDoing(r reports) flow.Doing {
 	if f := r[runs.PartFinishing]; f.Count > 0 {
 		return flow.Doing{Verb: "waiting while " + flow.Plural(f.Count, "unit finishes", "units finish")}
 	}
-	return flow.Doing{Verb: "waiting for the run to close"}
+	return flow.Doing{Verb: "waiting for the run to stop"}
 }
 
 // showing is how a command shows a person its work before what it prints

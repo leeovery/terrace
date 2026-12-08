@@ -194,8 +194,8 @@ func TestRunsLeavesAnUnreadStartsTargetBlank(t *testing.T) {
 
 	_, plain, _ := w.terrace("runs")
 
-	if line := strings.Fields(lineOf(plain, "k7f2")); strings.Join(line, " ") != "· k7f2 unreadable" {
-		t.Errorf("terrace runs reads %q, want k7f2 unreadable, no time or target", lineOf(plain, "k7f2"))
+	if line := strings.Fields(lineOf(plain, "k7f2")); strings.Join(line, " ") != "· k7f2 record can't be read" {
+		t.Errorf("terrace runs reads %q, want k7f2's record can't be read, no time or target", lineOf(plain, "k7f2"))
 	}
 }
 

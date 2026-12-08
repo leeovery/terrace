@@ -89,6 +89,8 @@ var folded = regexp.MustCompile(`▼ \d+ more`)
 // rule" with its reason; the test fails on one no longer drawn.
 var sweepAccepted = map[string]string{
 	"long 109x53: a cut name with room": cutForThePreview,
+	"long 108x44: a cut name with room": cutForThePreview,
+	"long 108x24: a cut name with room": cutForThePreview,
 }
 
 // cutForThePreview is why a unit's long name is cut beside blank cells: the

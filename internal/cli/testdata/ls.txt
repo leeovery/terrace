@@ -1,11 +1,12 @@
  terrace ─ ls acme-prod                                                                            /srv/infra · 3 units
 
-   target                                         tier          applied
-   production                                                   3 units · ▲1 · ? k7f2
-   ├─ platform                                                  1 unit · ▲1 · ? k7f2
+   target                                         tier          applied  run
+   production                                                   3 units · ▲1 drift · ? k7f2
+   ├─ platform                                                  1 unit · ▲1 drift · ? k7f2
    │  └─ vpc                                      production    3d ago   n4p8     ▲ drift  ? k7f2 ~1
    ├─ api                                                       1 unit · ? k7f2
-   │  └─ database                                 production    never                      ? k7f2
+   │  └─ database                                 production    —                          ? k7f2
    └─ web                                                       1 unit
-      └─ cdn
-         default  never  · x9q2 unreadable  ◌ excluded
+      └─ cdn                                      default       —
+                                                                                  · x9q2's record can't be read
+                                                                                  ◌ excluded from runs

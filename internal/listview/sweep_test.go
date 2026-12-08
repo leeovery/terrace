@@ -22,12 +22,8 @@ var sweepSizes = [][2]int{{73, 61}, {73, 36}, {138, 30}, {138, 15}, {108, 44}, {
 // with its reason; the test fails on one no longer drawn.
 var accepted = map[string]string{
 	"long-accounts 52x30: a wrapped row": "a login command is never cut or wrapped, and this one is wider than 52 columns",
-	"note 138x30: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 138x15: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 108x44: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 108x24: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 173x53: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
-	"note 109x53: a wasted third":        "note prints one short line, as note-108 does (round3.py's ON_PURPOSE)",
+	"note 73x61: a wasted third":         "note's one line, too wide for 73 columns, parts at its · into two short ones, each whole",
+	"note 73x36: a wasted third":         "note's one line, too wide for 73 columns, parts at its · into two short ones, each whole",
 }
 
 // wrapped is a row the terminal wrapped, wider than the width.
@@ -46,6 +42,7 @@ func TestTheWidthSweepFindsNoBreak(t *testing.T) {
 		"accounts-delete":            listview.Accounts{Repo: "~/infra", Accounts: deletingAccounts(), When: listedAt}.Rows,
 		"accounts-unguarded":         listview.Accounts{Repo: "~/infra", Accounts: unguardedAccounts(), When: listedAt}.Rows,
 		"accounts-unguarded-profile": listview.Accounts{Repo: "~/infra", Accounts: unguardedProfileAccounts(), When: listedAt}.Rows,
+		"accounts-unsigned":          listview.Accounts{Repo: "~/infra", Accounts: unsignedAccounts(), When: listedAt}.Rows,
 		"accounts-unguarded-mixed":   listview.Accounts{Repo: "~/infra", Accounts: unguardedMixedAccounts(), When: listedAt}.Rows,
 		"accounts-unguarded-delete":  listview.Accounts{Repo: "~/infra", Accounts: unguardedDeleteAccounts(), When: listedAt}.Rows,
 		"ls":                         listview.Ls{Repo: "~/infra", Tree: listview.Tree{From: unit.Root(), Units: frameUnits(), When: listedAt}}.Rows,

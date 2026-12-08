@@ -1,9 +1,9 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m ~/infra                                 [0;2m3 accounts · 63 units[0m
 
- [0;1;33m?[0m [0;1mk7f2[0m  apply acme-prod/production                       [0;2mexpires in 52m[0m
-         [0;33mwaits for your approval, then your delete sign-in[0m[0;2m · [0m[0;31m✖1[0m [0;33m▲3[0m
+ [0;1;33m?[0m [0;1mk7f2[0m  apply acme-prod/production                  [0;2mplan expires in 52m[0m
+         [0;33mwaits for your approval, then your delete sign-in[0m[0;2m · flags [0m[0;31m✖1[0m [0;33m▲3[0m
  [0;38;2;98;163;251m⠋[0m [0;1mm3q9[0m  plan acme-staging/staging/api                            [0;2m1m 12s[0m
-         [0;2magent · 4 of 6 planned[0m
+         [0;2mstarted by the agent · 4 of 6 units planned[0m
 
  [0;1macme-prod/production[0m      [0;2m│[0m [0;1mapi[0m[0;2m · eu-west-1[0m
  [0;2m40 units · [0m[0;33m? [0m[0;2mk7f2[0m         [0;2m│[0m [0;2m8 units · [0m[0;33m▲1 drift[0m
@@ -21,9 +21,9 @@
 
  [0;1mapi/database[0m  [0;2macme-prod/production/api/eu-west-1[0m
  [0;2mtier[0m       production[0;2m · apply and destroy need you[0m
- [0;2mapplied[0m    3d ago[0;2m by [0mn4p8[0;32m ✓[0m
- [0;2mdrift[0m      [0;33m▲ [0maws_security_group.db[0;2m · found by k7f2 at 14:02[0m
- [0;2min k7f2[0m    [0;32m+1[0m ~2 [0;31m±1[0m  [0;33mwaits for you[0m
+ [0;2mapplied[0m    3d ago[0;2m in run [0mn4p8[0;32m ✓[0m
+ [0;2mdrift[0m      [0;33m▲ [0maws_security_group.db[0;2m · found in run k7f2's plan at 14:02[0m
+ [0;2mrun k7f2[0m   [0;32m+1[0m ~2 [0;31m±1[0m[0;2m · [0m[0;33mwaits for your approval[0m
             [0;31m±[0m [0;2mdb_instance.main[0m engine_version, parameter_group_name
             ~ [0;2msecurity_group.db[0m ingress
             ~ [0;2miam_role_policy.snapshot_export[0m policy
@@ -33,4 +33,4 @@
 
  [0;38;2;98;163;251m⠋[0m[0;2m checking logins[0m
 
- [0;1;38;2;98;163;251m↑↓[0m [0;2mmove[0m   [0;1;38;2;98;163;251m←→[0m [0;2mout, in[0m   [0;1;38;2;98;163;251m⏎[0m [0;2mopen[0m   [0;1;38;2;98;163;251m/[0m [0;2mfind[0m   [0;1;38;2;98;163;251ms[0m [0;2mshow[0m   [0;1;38;2;98;163;251mw[0m [0;2mwatch[0m   [0;1;38;2;98;163;251mq[0m [0;2mquit[0m
+ [0;1;38;2;98;163;251m↑↓[0m [0;2mmove[0m   [0;1;38;2;98;163;251m←→[0m [0;2mcolumns[0m   [0;1;38;2;98;163;251m⏎[0m [0;2mopen[0m   [0;1;38;2;98;163;251m/[0m [0;2msearch[0m   [0;1;38;2;98;163;251ms[0m [0;2mshow run[0m   [0;1;38;2;98;163;251mq[0m [0;2mquit[0m

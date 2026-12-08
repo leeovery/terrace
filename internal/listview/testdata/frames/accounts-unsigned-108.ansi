@@ -1,0 +1,14 @@
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m                                                                    [0;2m~/infra · 3 accounts
+
+[0m [0;2ma delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you
+[0m [0;2mapprove
+
+[0m [0;33m▲[0m tier staging names no delete sign-in, so nothing can approve a delete or replace there
+     [0;2mto fix: name a delete_signin profile for tier staging in terrace.hcl
+
+[0m [0;32m✓[0m [0;1macme-prod[0m      [0;2m111122223333[0m   logged in · 6h 49m left      tier production[0;2m · 40 units
+[0m   [0;2mdelete sign-in[0m  [0;2mset up, as profile [0macme-prod-delete
+ [0;32m✓[0m [0;1macme-staging[0m   [0;2m444455556666[0m   logged in · 6h 49m left      tier staging[0;2m · 18 units
+[0m [0;31m✗[0m [0;1macme-shared[0m    [0;2m777788889999[0m   [0;31mlogged out · expired 13:02[0m   tier shared[0;2m · 5 units
+[0m   [0;2mto log in:
+[0m     [0;36maws sso login --profile acme-shared[0m

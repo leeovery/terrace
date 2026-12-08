@@ -1,0 +1,24 @@
+ terrace ─ accounts            ~/infra · 3 accounts
+
+ a delete sign-in is the second sign-in terrace
+ asks for before a delete or replace, in a tier
+ where you approve
+
+ ▲ tier staging names no delete sign-in, so nothing
+   can approve a delete or replace there
+     to fix: name a delete_signin profile for tier
+     staging in terrace.hcl
+
+ ✓ acme-prod                           111122223333
+   logged in · 6h 49m left · tier production
+   40 units
+   delete sign-in
+   set up, as profile acme-prod-delete
+ ✓ acme-staging                        444455556666
+   logged in · 6h 49m left · tier staging
+   18 units
+ ✗ acme-shared                         777788889999
+   logged out · expired 13:02 · tier shared
+   5 units
+   to log in:
+     aws sso login --profile acme-shared

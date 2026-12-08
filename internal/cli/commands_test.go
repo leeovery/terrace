@@ -210,7 +210,7 @@ func TestNoteAttachesTheAgentsRead(t *testing.T) {
 
 	code, stdout, _ := w.terrace("note", "k7f2", "the replacement is expected")
 
-	if want := " ✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
+	if want := " ✓ note added to run k7f2 at 14:00 · you'll see it in watch and when you approve\n"; code != 0 || stdout != want {
 		t.Errorf("terrace note = %d, %q; want 0 and %q", code, stdout, want)
 	}
 	if st, err := run.State(t.Context()); err != nil || len(st.Notes) != 1 || st.Notes[0].Text != "the replacement is expected" {
@@ -231,7 +231,7 @@ func TestANoteThatTookIsAttachedThoughWhatFollowedFailed(t *testing.T) {
 
 	code, stdout, stderr := w.terrace("note", "k7f2", "the replacement is expected")
 
-	if want := " ✓ note attached to k7f2 at 14:00 · it shows in watch and at approval\n"; code != 0 || stdout != want {
+	if want := " ✓ note added to run k7f2 at 14:00 · you'll see it in watch and when you approve\n"; code != 0 || stdout != want {
 		t.Errorf("terrace note = %d, %q; want 0 and %q", code, stdout, want)
 	}
 	if !strings.HasPrefix(stderr, "terrace: the note is attached, but the record reported a failure beside it: ") || !strings.Contains(stderr, "permission denied") {

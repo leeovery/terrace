@@ -81,7 +81,7 @@ func (c Cancel) stands(p *flow.Page) {
 }
 
 // Note is the line terrace note prints (design/terminal-ui.md, "Per
-// command"): the note attached to its run, and when.
+// command"): the note added to its run, and when.
 type Note struct {
 	Code seam.Code
 	At   time.Time
@@ -95,8 +95,8 @@ func (n Note) Rows(width int) []ink.Row {
 	p.Line().Put(1, "✓", ink.GreenPen)
 	at := When{Zone: n.Zone}.zone()
 	p.Groups(3, [][]ink.Span{
-		{ink.S("note attached to ", ink.Plain), ink.S(string(n.Code), ink.Bold), ink.S(" at "+flow.Clock(n.At, at), ink.Plain)},
-		faint("it shows in watch and at approval"),
+		{ink.S("note added to run ", ink.Plain), ink.S(string(n.Code), ink.Bold), ink.S(" at "+flow.Clock(n.At, at), ink.Plain)},
+		faint("you'll see it in watch and when you approve"),
 	})
 	return p.Rows()
 }

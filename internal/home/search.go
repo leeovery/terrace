@@ -162,7 +162,7 @@ func (h *Home) drawSearch(c *canvas, now time.Time) {
 		}
 	}
 	if more := len(laid.Rows) - from - shown; more > 0 {
-		c.put(3, y+shown, "▼ "+strconv.Itoa(more)+" more below", ink.Faint)
+		c.put(3, y+shown, "▼ "+strconv.Itoa(more)+" more rows below", ink.Faint)
 	}
 	if side {
 		h.searchSide(c, treeTop, y, treeEnd, now)

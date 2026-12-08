@@ -19,6 +19,10 @@ import (
 // labelW is the column the unit under the cursor's labels take.
 const labelW = 11
 
+// runLabel leads the label of the line of a run that holds the unit, its
+// changes listed under it.
+const runLabel = "run "
+
 // line is a line of the unit under the cursor: its label, faint, what it
 // says, and what joins it where there's room, after " · ".
 type line struct {
@@ -53,7 +57,7 @@ func (h *Home) shownUnit(p unit.Path, now time.Time) (shown, bool) {
 		s.lines = append(s.lines, h.drift(d, now))
 	}
 	if hd, ok := firstHolding(u); ok {
-		s.lines = append(s.lines, line{label: "in " + string(hd.Run), parts: holding(hd)})
+		s.lines = append(s.lines, holding(hd))
 		s.changes = h.changesIn(hd.Run, p)
 	}
 	if len(u.Needs) > 0 {
@@ -93,13 +97,14 @@ var needs = map[config.Level]struct{ both, one string }{
 }
 
 // applied is a unit's last apply: how long ago, the run that made it, and
-// how that run ended; never where none did.
+// how that run ended; that there's none on record where no kept run
+// applied it.
 func applied(a *runs.Apply, now time.Time) []ink.Span {
 	if a == nil {
-		return []ink.Span{faint("never")}
+		return []ink.Span{faint("no apply on record")}
 	}
 	mark, _ := flow.RunMark(a.State)
-	return []ink.Span{ink.S(flow.Age(now.Sub(a.At)), ink.Plain), faint(" by "), ink.S(string(a.Run), ink.Plain),
+	return []ink.Span{ink.S(flow.Age(now.Sub(a.At)), ink.Plain), faint(" in run "), ink.S(string(a.Run), ink.Plain),
 		ink.S(" "+mark.Text, mark.Pen)}
 }
 
@@ -117,7 +122,7 @@ func (h *Home) drift(d *runs.Drift, now time.Time) line {
 	if !sameDay(now, d.At, h.world.zone()) {
 		when = flow.Age(now.Sub(d.At))
 	}
-	l.more = []ink.Span{faint("found by " + string(d.Run) + " " + when)}
+	l.more = []ink.Span{faint("found in run " + string(d.Run) + "'s plan " + when)}
 	return l
 }
 
@@ -131,17 +136,32 @@ func firstHolding(u lists.Unit) (runs.Holding, bool) {
 	return runs.Holding{}, false
 }
 
-// holding is what a run that holds a unit plans for it, and where the run
-// stands: waiting for the person, yellow, or its state, faint.
-func holding(hd runs.Holding) []ink.Span {
-	var out []ink.Span
+// holding is the line of a run that holds a unit: what it plans for it,
+// and where the run stands, joining them where there's room: what it waits
+// on the person for, or that its plan can still be applied, yellow; or its
+// state, faint.
+func holding(hd runs.Holding) line {
+	l := line{label: runLabel + string(hd.Run), parts: []ink.Span{stands(hd.State)}}
 	if hd.Totals != nil && !hd.Totals.IsZero() {
-		out = append(flow.CountSpans(*hd.Totals), ink.S("  ", ink.Plain))
+		l.parts, l.more = flow.CountSpans(*hd.Totals), l.parts
 	}
-	if hd.State.Asking() {
-		return append(out, ink.S("waits for you", ink.YellowPen))
+	return l
+}
+
+// stands is where a run in state stands, as the unit under the cursor
+// says it.
+func stands(state seam.State) ink.Span {
+	switch state {
+	case seam.StateWaiting:
+		return ink.S("waits for your approval", ink.YellowPen)
+	case seam.StateSigningIn:
+		return ink.S("waits for your delete sign-in", ink.YellowPen)
+	case seam.StatePlanned:
+		return ink.S("can still be applied", ink.YellowPen)
+	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying, seam.StateCancelling, seam.StateDone,
+		seam.StateFailed, seam.StateCancelled, seam.StateRejected, seam.StateExpired:
 	}
-	return append(out, faint(string(hd.State)))
+	return faint(string(state))
 }
 
 // changesIn are the unit at p's changes in the plan of run code, where
@@ -214,7 +234,10 @@ func (s shown) laidOut(b box) []line {
 		}
 	}
 	if len(s.changes) > 0 && b.rows-len(out) >= len(s.changes) {
-		at := slices.IndexFunc(out, func(l line) bool { return strings.HasPrefix(l.label, "in ") }) + 1
+		at := slices.IndexFunc(out, func(l line) bool { return strings.HasPrefix(l.label, runLabel) }) + 1
+		for at > 0 && at < len(out) && out[at].label == "" {
+			at++
+		}
 		var items []line
 		for _, ch := range bySeverity(s.changes) {
 			items = append(items, line{parts: b.item(ch)})

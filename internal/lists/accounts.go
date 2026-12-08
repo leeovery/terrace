@@ -40,6 +40,10 @@ type Account struct {
 	Profiles []Profile
 	// DeleteSignins are the delete sign-ins its tiers name, each once.
 	DeleteSignins []DeleteSignin
+	// Unsigned are those of its tiers where a human approves that name no
+	// delete sign-in, so nothing can approve a delete or replace there
+	// (5.1.6), in the order its units come.
+	Unsigned []config.TierName
 }
 
 // Profile is an everyday profile, the empty one the environment's own
@@ -263,6 +267,7 @@ type group struct {
 	units    int
 	everyday []everyday
 	deletes  []config.ProfileName
+	unsigned []config.TierName
 }
 
 // rowKey is what a row is of: an account's folder, or without the guard,
@@ -340,16 +345,20 @@ func everydayPhases(tier config.Tier) []config.Phase {
 }
 
 // add adds to g tier's naming of profiles[phase] for phase, and its delete
-// sign-in where tier runs one.
+// sign-in where tier runs one, or that it names none where it runs one.
 func (g *group) add(tier config.Tier, phase config.Phase, profiles map[config.Phase]config.ProfileName) {
+	s, named := profiles[config.PhaseDeleteSignin]
+	signs := slices.Contains(tier.Phases(), config.PhaseDeleteSignin)
 	if !slices.Contains(g.tiers, tier.Name) {
 		g.tiers = append(g.tiers, tier.Name)
 		if gates(tier) {
 			g.gated = append(g.gated, tier.Name)
 		}
+		if signs && !named {
+			g.unsigned = append(g.unsigned, tier.Name)
+		}
 	}
-	s, ok := profiles[config.PhaseDeleteSignin]
-	if ok && slices.Contains(tier.Phases(), config.PhaseDeleteSignin) && !slices.Contains(g.deletes, s) {
+	if named && signs && !slices.Contains(g.deletes, s) {
 		g.deletes = append(g.deletes, s)
 	}
 	profile := profiles[phase]
@@ -422,7 +431,9 @@ func (a asking) logins(ctx context.Context, groups []group, tell progress.Tell) 
 // account is g's account, asked of the cloud, its logins as ids found
 // them.
 func (a asking) account(ctx context.Context, g group, ids map[cloud.Credentials]login) (Account, error) {
-	out := Account{Name: g.account.Name, Dir: g.account.Dir, ID: g.account.ID, Tiers: g.tiers, Gated: g.gated, Units: g.units}
+	out := Account{
+		Name: g.account.Name, Dir: g.account.Dir, ID: g.account.ID, Tiers: g.tiers, Gated: g.gated, Units: g.units, Unsigned: g.unsigned,
+	}
 	for _, e := range g.everyday {
 		l := ids[cloud.CredentialsFor(e.profile)]
 		if out.ID == "" && l.id != nil {

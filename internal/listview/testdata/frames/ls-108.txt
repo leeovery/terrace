@@ -1,7 +1,7 @@
  terrace ─ ls                                                                            ~/infra · 63 units
 
-   target                                         tier          applied
-   acme-prod/production                           production    40 units · ▲1 · ? k7f2
+   target                                         tier          applied  run
+   acme-prod/production                           production    40 units · ▲1 drift · ? k7f2
    ├─ platform · eu-west-1                                      8 units
    │  ├─ vpc                                      production    9w ago   b81c
    │  ├─ kms                                      production    9w ago   b81c
@@ -11,7 +11,7 @@
    │  ├─ endpoints                                production    9w ago   b81c              ? k7f2 +2
    │  ├─ cluster                                  production    2w ago   v7e4              ? k7f2 ~1
    │  └─ nodes                                    production    2w ago   v7e4              ? k7f2 ~2
-   ├─ api · eu-west-1                                           8 units · ▲1
+   ├─ api · eu-west-1                                           8 units · ▲1 drift
    │  ├─ secrets                                  production    2w ago   v7e4
    │  ├─ database                                 production    3d ago   n4p8     ▲ drift  ? k7f2 +1 ~2 ±1
    │  ├─ cache                                    production    3d ago   n4p8              ? k7f2 ~1
@@ -29,10 +29,10 @@
    │  └─ dns                                      production    5w ago   m1r5              ? k7f2 ~1
    ├─ data · eu-west-1                                          8 units
    │  ├─ bucket                                   production    2h ago   u3k9              ? k7f2 ~1 ←1
-   │  ├─ stream                                   production    never                      ? k7f2 +3
+   │  ├─ stream                                   production    —                          ? k7f2 +3
    │  ├─ database                                 production    9d ago   j4s7
    │  ├─ warehouse                                production    9d ago   j4s7              ? k7f2 ~1
-   │  ├─ etl                                      production    never                      ? k7f2 +2
+   │  ├─ etl                                      production    —                          ? k7f2 +2
    │  ├─ catalog                                  production    9d ago   j4s7
    │  ├─ backups                                  production    5w ago   m1r5
    │  └─ alarms                                   production    9d ago   j4s7              ? k7f2 +4
@@ -44,7 +44,7 @@
    │  └─ alarms                                   production    6d ago   g2l8
    └─ ops · eu-west-1                                           5 units
       ├─ budgets                                  production    8w ago   w9c1
-      ├─ sns                                      production    never                      ? k7f2 +1
+      ├─ sns                                      production    —                          ? k7f2 +1
       ├─ iam                                      production    1w ago   e5b3              ? k7f2 ~2
       ├─ alarms                                   production    1w ago   e5b3              ? k7f2 ~1
       └─ dashboards                               production    1w ago   e5b3
@@ -79,6 +79,6 @@
    ├─ iam · eu-west-1                                           1 unit
    │  └─ sso                                      shared        2d ago
    ├─ network · eu-west-1                                       1 unit
-   │  └─ transit                                  shared        2d ago            ◌ excluded
+   │  └─ transit                                  shared        2d ago            ◌ excluded from runs
    └─ logs · eu-west-1                                          1 unit
       └─ archive                                  shared        2d ago

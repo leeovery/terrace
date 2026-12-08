@@ -40,6 +40,11 @@ func TestARunReadsAsItStands(t *testing.T) {
 	failedBoth := applied(two)
 	failedBoth[0].Outcome, failedBoth[1].Outcome = seam.OutcomeFailed, seam.OutcomeFailed
 	at := seamtest.At(13, 0, 0)
+	question := seam.Question{Round: 1, Seq: 1}
+	approvedThenExpired := []record.Answer{
+		{Answered: seam.Answered{Question: question, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal}},
+		{Answered: seam.Answered{Question: question, Answer: seam.AnswerExpired}},
+	}
 	tests := []struct {
 		name string
 		run  listview.Run
@@ -49,37 +54,53 @@ func TestARunReadsAsItStands(t *testing.T) {
 			"waits for your approval"},
 		{"waits for the approval and delete sign-in", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClickAndSignin},
 			"waits for your approval, then your delete sign-in"},
-		{"waits for the sign-in", listview.Run{RunStarted: one, State: seam.StateSigningIn},
-			"waits for your sign-in"},
-		{"a plan's offer stands", listview.Run{RunStarted: plan, State: seam.StatePlanned},
-			"planned · offer open"},
+		{"waits for the delete sign-in", listview.Run{RunStarted: one, State: seam.StateSigningIn},
+			"waits for your delete sign-in"},
+		{"a plan that can still be applied", listview.Run{RunStarted: plan, State: seam.StatePlanned},
+			"planned · can still be applied"},
+		{"planning, as far as it's come", listview.Run{
+			Progress:   &seam.Progress{Phase: seam.PhasePlan, Done: 5, Total: 6},
+			RunStarted: two, State: seam.StatePlanning,
+		}, "planning · 5 of 6 units planned"},
 		{"planning, its progress unknown", listview.Run{RunStarted: one, State: seam.StatePlanning},
 			"planning  "},
 		{"applying, as far as it's come", listview.Run{
 			Progress:   &seam.Progress{Phase: seam.PhaseApply, Done: 10, Total: 24},
 			RunStarted: two, State: seam.StateApplying,
-		}, "applying · 10 of 24 applied"},
-		{"cancelling", listview.Run{RunStarted: one, State: seam.StateCancelling}, "cancelling"},
+		}, "applying · 10 of 24 units applied"},
+		{"cancelling", listview.Run{RunStarted: one, State: seam.StateCancelling}, "cancelling · running units finishing"},
 		{"done, one unit", listview.Run{RunStarted: one, State: seam.StateDone, EndedAt: at,
 			Finished: &seam.RunFinished{Results: applied(one)}}, "done 13:00  "},
 		{"done, units affected", listview.Run{RunStarted: two, State: seam.StateDone, EndedAt: at,
-			Finished: &seam.RunFinished{Results: applied(two)}}, "done 13:00 · 2 units affected"},
+			Finished: &seam.RunFinished{Results: applied(two)}}, "done 13:00 · 2 units changed"},
 		{"done after rounds", listview.Run{RunStarted: two, State: seam.StateDone, EndedAt: at, Rounds: 2,
-			Finished: &seam.RunFinished{Results: applied(two)}}, "done 13:00 · 2 rounds"},
+			Finished: &seam.RunFinished{Results: applied(two)}}, "done 13:00 · 2 units changed over 2 rounds"},
+		{"done after rounds that changed nothing", listview.Run{RunStarted: two, State: seam.StateDone, EndedAt: at, Rounds: 2,
+			Finished: &seam.RunFinished{}}, "done 13:00 · 2 rounds"},
 		{"a plan done", listview.Run{RunStarted: plan, State: seam.StateDone, EndedAt: at,
 			Finished: &seam.RunFinished{}}, "planned 13:00  "},
 		{"a plan whose offer was taken, done as the apply it became", listview.Run{RunStarted: plan, OfferTaken: true, State: seam.StateDone,
-			EndedAt: at, Finished: &seam.RunFinished{Results: applied(plan)}}, "done 13:00 · 2 units affected"},
+			EndedAt: at, Finished: &seam.RunFinished{Results: applied(plan)}}, "done 13:00 · 2 units changed"},
 		{"failed, its failed units named", listview.Run{RunStarted: two, State: seam.StateFailed, EndedAt: at,
 			Finished: &seam.RunFinished{Results: failedBoth}}, "failed 13:00 · api/service, api/cache failed"},
 		{"failed, naming none", listview.Run{RunStarted: two, State: seam.StateFailed, EndedAt: at},
 			"failed 13:00  "},
 		{"a plan expired", listview.Run{RunStarted: plan, State: seam.StateExpired, EndedAt: at},
 			"expired 13:00  "},
+		{"expired unanswered", listview.Run{RunStarted: one, State: seam.StateExpired, EndedAt: at, Question: question,
+			Answers: approvedThenExpired[1:]}, "expired 13:00, not approved  "},
+		{"expired approved, not applied", listview.Run{RunStarted: one, State: seam.StateExpired, EndedAt: at, Question: question,
+			Needs: seam.NeedClick, Answers: approvedThenExpired}, "expired 13:00 · approved, not applied  "},
+		{"expired approved, waiting for the delete sign-in", listview.Run{RunStarted: one, State: seam.StateExpired, EndedAt: at,
+			Question: question, Needs: seam.NeedClickAndSignin, Answers: approvedThenExpired},
+			"expired 13:00 · waiting for the delete sign-in  "},
+		{"expired, an earlier question approved", listview.Run{RunStarted: one, State: seam.StateExpired, EndedAt: at,
+			Question: seam.Question{Round: 2, Seq: 2}, Answers: approvedThenExpired}, "expired 13:00, not approved  "},
 		{"rejected by the agent", listview.Run{RunStarted: one, State: seam.StateRejected, EndedAt: at,
 			Answers: []record.Answer{{Answered: seam.Answered{Answer: seam.AnswerRejected, By: seam.ByAgent}, At: at.Add(-time.Minute)}}},
 			"rejected 12:59 by the agent"},
 		{"unreadable", listview.Run{RunStarted: one, Unreadable: errors.New("bad")}, "· a1b2"},
+		{"unreadable, said so", listview.Run{RunStarted: one, Unreadable: errors.New("bad")}, "record can't be read"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,8 +154,75 @@ func TestAnUnreadableRunWithNoStartLeavesItsTimeAndTargetBlank(t *testing.T) {
 
 	got := text(listview.RunTable([]listview.Run{run}, 120, listedAt))
 
-	if words := strings.Fields(got); strings.Join(words, " ") != "· a1b2 unreadable" {
+	if words := strings.Fields(got); strings.Join(words, " ") != "· a1b2 record can't be read" {
 		t.Errorf("the run's row reads %q, want its code and state alone, no time or target", got)
+	}
+}
+
+// Decision 86: runs counts today's runs apart from those whose record
+// can't be read, which may have started any day, each count on a line of
+// its own, a count of none left out.
+func TestRunsCountsTodaysRunsApartFromThoseItCantRead(t *testing.T) {
+	t.Parallel()
+	one := started("a1b2", config.VerbApply, "acme-prod/production/api", seam.ByAgent, "service")
+	today := listview.Run{RunStarted: one, StartedAt: seamtest.At(12, 0, 0), State: seam.StateWaiting}
+	unread := listview.Run{RunStarted: one, StartedAt: listedAt.Now.Add(-50 * time.Hour), Unreadable: errors.New("bad")}
+	tests := []struct {
+		name string
+		runs []listview.Run
+		want string
+	}{
+		{"both", []listview.Run{today, unread}, "\n 1 run today\n 1 run whose record can't be read"},
+		{"today's alone", []listview.Run{today, today}, "\n 2 runs today"},
+		{"unreadable alone", []listview.Run{unread, unread}, "\n\n 2 runs whose records can't be read"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := text(listview.Runs{Repo: "~/infra", Today: tt.runs, When: listedAt}.Rows(120)); !strings.HasSuffix(got, tt.want) {
+				t.Errorf("runs reads\n%s\nwant it to end %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// runs names its table's columns over its rows where each run takes a
+// line, its who column saying agent or you; home's recent runs say "by
+// agent"; and a run of two or three lines says who started it in full,
+// with no headings.
+func TestARunTableSaysWhoStartedEachRun(t *testing.T) {
+	t.Parallel()
+	run := listview.Run{RunStarted: started("a1b2", config.VerbApply, "acme-prod/production/api", seam.ByAgent, "service"),
+		Target: "acme-prod/production/api", StartedAt: seamtest.At(12, 0, 0), State: seam.StateWaiting}
+	runs := func(width int) []ink.Row {
+		return listview.Runs{Repo: "~/infra", Today: []listview.Run{run}, When: listedAt}.Rows(width)
+	}
+	recent := func(width int) []ink.Row { return listview.RunTable([]listview.Run{run}, width, listedAt) }
+	tests := []struct {
+		name         string
+		rows         []ink.Row
+		want, unwant []string
+	}{
+		{"runs, a line to each", runs(120), []string{"   run   verb    target", "state", "started  by", "  agent"}, []string{"by agent", "started by"}},
+		{"recent runs, a line to each", recent(120), []string{"  by agent"}, []string{"verb", "started"}},
+		{"runs, two lines to each", runs(73), []string{"waits for your approval · started by the agent"}, []string{"verb"}},
+		{"recent runs, two lines to each", recent(73), []string{"waits for your approval · started by the agent"}, []string{"by agent"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := text(tt.rows)
+			for _, want := range tt.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("the table reads\n%s\nwant %q in it", got, want)
+				}
+			}
+			for _, not := range tt.unwant {
+				if strings.Contains(got, not) {
+					t.Errorf("the table reads\n%s\nwant no %q in it", got, not)
+				}
+			}
+		})
 	}
 }
 
@@ -188,7 +276,7 @@ func TestARunFromAnEarlierDayReadsAnAge(t *testing.T) {
 
 	got := text(listview.RunTable([]listview.Run{run}, 120, listedAt))
 
-	for _, want := range []string{"done · 2 units affected", "3d ago"} {
+	for _, want := range []string{"done · 2 units changed", "3d ago"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the run's row reads\n%s\nwant %q in it", got, want)
 		}
@@ -196,8 +284,9 @@ func TestARunFromAnEarlierDayReadsAnAge(t *testing.T) {
 }
 
 // An account's login reads as its everyday profiles stand together:
-// signed out where any is, with each one's login; in another account where
-// any reaches one; unknown where any couldn't be told; else signed in,
+// logged out where any is, naming which by its phases where it has more
+// than one profile, with each one's login; in the wrong account where any
+// reaches another; can't tell where any couldn't be told; else logged in,
 // until the soonest end where one's known.
 func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 	t.Parallel()
@@ -212,19 +301,26 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 		profiles []lists.Profile
 		want     []string
 	}{
-		{"signed in, renewing itself", []lists.Profile{in(time.Time{})}, []string{"✓ acme-prod   111122223333   signed in\n"}},
-		{"signed in until the soonest end", []lists.Profile{in(listedAt.Now.Add(3 * time.Hour)), in(listedAt.Now.Add(65 * time.Minute))},
-			[]string{"signed in · 1h 05m left"}},
-		{"signed out, each login given", []lists.Profile{in(time.Time{}), out("acme-prod-plan"), out("acme-prod-apply")},
-			[]string{"✗ acme-prod", "signed out", "to sign in:", "aws sso login --profile acme-prod-plan", "aws sso login --profile acme-prod-apply"}},
-		{"in another account", []lists.Profile{{Login: lists.Login{SignedIn: true, Reaches: "444455556666"}}},
-			[]string{"✗ acme-prod", "signed in to 444455556666, not this one"}},
-		{"out of reach", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "dial tcp: timeout"}}}},
-			[]string{"· acme-prod", "can't check the login: the cloud is out of reach\n"}},
-		{"signed out today", []lists.Profile{{Login: lists.Login{ExpiredAt: listedAt.Now.Add(-time.Hour)}}},
-			[]string{"signed out · expired 13:11"}},
-		{"signed out an earlier day", []lists.Profile{{Login: lists.Login{ExpiredAt: listedAt.Now.Add(-50 * time.Hour)}}},
-			[]string{"signed out · expired 2d ago"}},
+		{"logged in, renewing itself", []lists.Profile{in(time.Time{})}, []string{"✓ acme-prod   111122223333   logged in\n"}},
+		{"logged in until the soonest end", []lists.Profile{in(listedAt.Now.Add(3 * time.Hour)), in(listedAt.Now.Add(65 * time.Minute))},
+			[]string{"logged in · 1h 05m left"}},
+		{"logged out, each login given", []lists.Profile{in(time.Time{}), out("acme-prod-plan"), out("acme-prod-apply")},
+			[]string{"✗ acme-prod", "logged out", "to log in:", "aws sso login --profile acme-prod-plan", "aws sso login --profile acme-prod-apply"}},
+		{"its apply login logged out", []lists.Profile{phased(in(time.Time{}), config.PhasePlan), phased(out("acme-prod-apply"), config.PhaseApply)},
+			[]string{"✗ acme-prod   111122223333   apply login logged out\n"}},
+		{"its plan and apply logins logged out", []lists.Profile{
+			phased(out("acme-prod-plan"), config.PhasePlan), phased(out("acme-prod-apply"), config.PhaseApply),
+		}, []string{"   plan login and apply login logged out\n"}},
+		{"one profile for both, logged out", []lists.Profile{phased(out("acme-prod"), config.PhasePlan, config.PhaseApply)},
+			[]string{"   111122223333   logged out\n"}},
+		{"in the wrong account", []lists.Profile{{Login: lists.Login{SignedIn: true, Reaches: "444455556666"}}},
+			[]string{"✗ acme-prod", "wrong account: logged in to 444455556666\n"}},
+		{"AWS didn't answer", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "dial tcp: timeout"}}}},
+			[]string{"· acme-prod", "can't tell if you're logged in: AWS didn't answer\n"}},
+		{"logged out today", []lists.Profile{{Login: lists.Login{ExpiredAt: listedAt.Now.Add(-time.Hour)}}},
+			[]string{"logged out · expired 13:11"}},
+		{"logged out an earlier day", []lists.Profile{{Login: lists.Login{ExpiredAt: listedAt.Now.Add(-50 * time.Hour)}}},
+			[]string{"logged out · expired 2d ago"}},
 		{"a login command shown safe", []lists.Profile{{Login: lists.Login{Command: "aws sso login --profile acme\x1b[2J"}}},
 			[]string{"     aws sso login --profile acme\n"}},
 	}
@@ -245,9 +341,10 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 	}
 }
 
-// An account's login stands as its row says, for home's login line: signed
-// in only where every profile is, in the account the guard expects; the
-// commands of those signed out.
+// An account's login stands as its row says, for home's login line: logged
+// in only where every profile is, in the account the guard expects; how it
+// stands in a word or two where it isn't; the commands of those logged
+// out.
 func TestAnAccountsLoginStandsAsItsRowSays(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -255,29 +352,31 @@ func TestAnAccountsLoginStandsAsItsRowSays(t *testing.T) {
 		profiles []lists.Profile
 		want     listview.Login
 	}{
-		{"signed in", []lists.Profile{{Login: lists.Login{SignedIn: true}}},
+		{"logged in", []lists.Profile{{Login: lists.Login{SignedIn: true}}},
 			listview.Login{Mark: ink.S("✓", ink.GreenPen), SignedIn: true}},
-		{"signed out", []lists.Profile{{Login: lists.Login{SignedIn: true}}, {Login: lists.Login{Command: "aws sso login --profile acme-prod"}}},
-			listview.Login{Mark: ink.S("✗", ink.RedPen), Logins: []string{"aws sso login --profile acme-prod"}}},
-		{"in another account", []lists.Profile{{Login: lists.Login{SignedIn: true, Reaches: "444455556666"}}},
-			listview.Login{Mark: ink.S("✗", ink.RedPen)}},
+		{"logged out", []lists.Profile{{Login: lists.Login{SignedIn: true}}, {Login: lists.Login{Command: "aws sso login --profile acme-prod"}}},
+			listview.Login{Mark: ink.S("✗", ink.RedPen), Short: "logged out", Logins: []string{"aws sso login --profile acme-prod"}}},
+		{"in the wrong account", []lists.Profile{{Login: lists.Login{SignedIn: true, Reaches: "444455556666"}}},
+			listview.Login{Mark: ink.S("✗", ink.RedPen), Short: "wrong account"}},
 		{"untold", []lists.Profile{{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach}}}},
-			listview.Login{Mark: ink.S("·", ink.Faint)}},
+			listview.Login{Mark: ink.S("·", ink.Faint), Short: "can't tell"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := listview.Account{Name: "acme-prod", Profiles: tt.profiles}.Login(listedAt)
-			if got.Mark != tt.want.Mark || got.SignedIn != tt.want.SignedIn || !slices.Equal(got.Logins, tt.want.Logins) {
+			if got.Mark != tt.want.Mark || got.Short != tt.want.Short || got.SignedIn != tt.want.SignedIn || !slices.Equal(got.Logins, tt.want.Logins) {
 				t.Errorf("Login() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
 }
 
-// The write-access warning's fix names only the tiers where a human
-// approves, where the gate holds (5.7.2); where the check couldn't tell,
-// the note says why, but where the account's row says it already.
+// The write-access warning names the logins that can delete, and its fix
+// only the tiers where a human approves, where the gate holds (5.7.2);
+// where the check couldn't tell, the note says why, or where the login is
+// logged out, that it can tell once you log in; but nothing where the
+// account's row says why already.
 func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.T) {
 	t.Parallel()
 	account := func(w lists.Write) listview.Account {
@@ -293,15 +392,19 @@ func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.
 		write lists.Write
 		want  string
 	}{
-		{"can delete", lists.Write{CanDelete: cloud.CanDeleteYes}, "give them read-only and an apply role that can't delete in production ✓"},
+		{"can delete", lists.Write{CanDelete: cloud.CanDeleteYes},
+			"▲ acme-prod: your everyday login, acme-prod, can delete, so the agent could delete without your delete sign-in " +
+				"to fix: give that login a role that can plan and apply but not delete, so deletes in production need the delete sign-in ✓"},
 		{"denied", unchecked(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy"),
-			"acme-prod: can't check whether your everyday credentials can delete: AWS refused the question (iam:SimulatePrincipalPolicy) ✓"},
+			"acme-prod: can't tell whether your everyday login can delete: AWS refused terrace's check (iam:SimulatePrincipalPolicy) ✓"},
 		{"no role", unchecked(cloud.UncheckedNoRole, "ApplyAccess"),
 			"can delete: the permission set has no role in this account (ApplyAccess) ✓"},
-		{"out of reach", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "dial tcp: timeout"}},
-			"can delete: the cloud is out of reach ✓"},
-		{"signed out, which its row says", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}},
-			"can't check whether your everyday credentials can delete ✓"},
+		{"AWS didn't answer", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "dial tcp: timeout"}},
+			"can delete: AWS didn't answer ✓"},
+		{"logged out", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}},
+			"can't tell whether your everyday login can delete until you log in ✓"},
+		{"in the wrong account, which its row says", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: "444455556666"}},
+			"can't tell whether your everyday login can delete ✓"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -312,6 +415,26 @@ func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.
 				t.Errorf("accounts reads\n%s\nwant %q in it", got, tt.want)
 			}
 		})
+	}
+}
+
+// Decision 86: a tier where a human approves that names no delete sign-in
+// is flagged above the accounts, once however many accounts' units take
+// it, with what fixes it; with none, nothing is.
+func TestATierWithNoDeleteSigninIsFlagged(t *testing.T) {
+	t.Parallel()
+	flag := "▲ tier staging names no delete sign-in, so nothing can approve a delete or replace there\n" +
+		"     to fix: name a delete_signin profile for tier staging in terrace.hcl\n"
+	accs := unsignedAccounts()
+	accs[2].Unsigned = []config.TierName{"staging"}
+
+	got := text(listview.Accounts{Repo: "~/infra", Accounts: accs, When: listedAt}.Rows(120)) + "\n"
+
+	if n := strings.Count(got, flag); n != 1 {
+		t.Errorf("accounts reads\n%s\nwant staging flagged once, not %d times", got, n)
+	}
+	if got := text(listview.Accounts{Repo: "~/infra", Accounts: frameAccounts(), When: listedAt}.Rows(120)); strings.Contains(got, "names no delete sign-in") {
+		t.Errorf("accounts reads\n%s\nwant no tier flagged", got)
 	}
 }
 
@@ -329,10 +452,10 @@ func TestOnlyTheAccountWhoseLoginDoesntFitIsStacked(t *testing.T) {
 
 	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{in, far}, When: listedAt}.Rows(73))
 
-	if line := lineWith(got, "✓ acme-prod"); !strings.Contains(line, "signed in   production") {
+	if line := lineWith(got, "✓ acme-prod"); !strings.Contains(line, "logged in   tier production") {
 		t.Errorf("acme-prod reads %q, want its login and tier beside it", line)
 	}
-	if line := lineWith(got, "· acme-shared "); strings.Contains(line, "can't check") || !strings.Contains(got, "\n   can't check the login") {
+	if line := lineWith(got, "· acme-shared "); strings.Contains(line, "can't tell") || !strings.Contains(got, "\n   can't tell if you're logged in") {
 		t.Errorf("accounts reads\n%s\nwant acme-shared's login under it", got)
 	}
 }
@@ -350,7 +473,7 @@ func TestTheWriteAccessNoteSkipsAProfileNoGateNames(t *testing.T) {
 
 	got := strings.Join(strings.Fields(text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))), " ")
 
-	if want := "can delete: terrace couldn't read the sign-in"; !strings.Contains(got, want) {
+	if want := "can delete: terrace couldn't read the login"; !strings.Contains(got, want) {
 		t.Errorf("accounts reads %q, want %q", got, want)
 	}
 }
@@ -371,7 +494,7 @@ func TestADeleteSigninNotSetUpNamesItsSession(t *testing.T) {
 	}
 }
 
-// An account's units are counted beside its tiers.
+// An account's units are counted beside its tiers, each named as a tier.
 func TestAnAccountCountsItsUnits(t *testing.T) {
 	t.Parallel()
 	acc := listview.Account{Name: "acme-prod", ID: "111122223333", Units: 40,
@@ -379,8 +502,12 @@ func TestAnAccountCountsItsUnits(t *testing.T) {
 
 	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))
 
-	if !strings.Contains(got, "production · 40 units") {
+	if !strings.Contains(got, "tier production · 40 units") {
 		t.Errorf("accounts reads\n%s\nwant its 40 units beside its tier", got)
+	}
+	acc.Tiers = append(acc.Tiers, "legacy")
+	if got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120)); !strings.Contains(got, "tiers production, legacy · 40 units") {
+		t.Errorf("accounts reads\n%s\nwant its tiers named as tiers", got)
 	}
 }
 
@@ -395,7 +522,7 @@ func TestADeleteSigninNotSetUpSaysWhatSetsItUp(t *testing.T) {
 
 	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))
 
-	want := "   delete sign-in  acme-shared-delete  not set up\n" +
+	want := "   delete sign-in  not set up, as profile acme-shared-delete\n" +
 		"   to set it up, add to ~/.aws/config:\n" +
 		"     [profile acme-shared-delete]\n" +
 		"     sso_account_id = 777788889999\n" +
@@ -433,7 +560,7 @@ func TestADeleteSigninWhoseProfileExistsSaysWhatItShouldRead(t *testing.T) {
 
 			got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(160))
 
-			if want := "   delete sign-in  acme-shared-delete  not set up\n" + tt.want + lines; !strings.HasSuffix(got, want) {
+			if want := "   delete sign-in  not set up, as profile acme-shared-delete\n" + tt.want + lines; !strings.HasSuffix(got, want) {
 				t.Errorf("accounts reads\n%s\nwant it to end\n%s", got, want)
 			}
 		})
@@ -441,7 +568,7 @@ func TestADeleteSigninWhoseProfileExistsSaysWhatItShouldRead(t *testing.T) {
 }
 
 // Without the account guard, an account is named by its profile, or as the
-// environment's credentials where its tiers name none (2.5.6).
+// AWS login in the environment where its tiers name none (2.5.6).
 func TestAnAccountWithoutTheGuardIsNamedByItsProfile(t *testing.T) {
 	t.Parallel()
 	signedIn := lists.Login{SignedIn: true}
@@ -452,7 +579,7 @@ func TestAnAccountWithoutTheGuardIsNamedByItsProfile(t *testing.T) {
 
 	got := text(listview.Accounts{Repo: "~/infra", Accounts: accs, When: listedAt}.Rows(120))
 
-	for _, want := range []string{"✓ acme-prod ", "✓ the environment's credentials "} {
+	for _, want := range []string{"✓ acme-prod ", "✓ the AWS login in your environment "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("accounts reads\n%s\nwant %q in it", got, want)
 		}
@@ -473,8 +600,10 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 	chosen := listview.Account{Tiers: []config.TierName{"production"}, Gated: []config.TierName{"production"}, Profiles: []lists.Profile{empty}}
 	profiled := listview.Account{ID: "111122223333", Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true},
 		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}
-	pointer := "name the estate's accounts with an account_guard block in terrace.hcl"
-	link := "\n   see docs/config.md at github.com/leeovery/terrace\n"
+	pointer := "to list every account, name them in an account_guard block in terrace.hcl"
+	link := "\n   how: docs/config.md at github.com/leeovery/terrace\n"
+	unknownAll := " · terrace doesn't know which AWS accounts this repo uses\n"
+	gloss := " a delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you approve\n"
 	signin := []lists.DeleteSignin{{Profile: "acme-delete", NotSetUp: lists.SigninMissing}}
 	chosenDeleting := chosen
 	chosenDeleting.DeleteSignins = signin
@@ -483,12 +612,12 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 	chosenDeletingTwo := chosen
 	chosenDeletingTwo.DeleteSignins = append(slices.Clone(signin), lists.DeleteSignin{Profile: "acme-other-delete", NotSetUp: lists.SigninMissing})
 	notSetUp := strings.Join([]string{
-		"   delete sign-in  acme-delete  not set up",
+		"   delete sign-in  not set up, as profile acme-delete",
 		"   to set it up, add to ~/.aws/config:",
 		"     [profile acme-delete]",
 		"     sso_role_name = <the permission set that can delete>\n",
 	}, "\n")
-	unknownHead := "\n\n · accounts terrace doesn't know\n"
+	unknownHead := "\n\n · delete sign-ins of accounts terrace doesn't know\n"
 	tests := []struct {
 		name     string
 		accounts []listview.Account
@@ -497,32 +626,34 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 		once     []string
 	}{
 		{"no guard, the environment empty", []listview.Account{chosen},
-			[]string{"~/infra\n", " · terrace doesn't know this estate's accounts yet\n", "   name them with an account_guard block in terrace.hcl", link},
-			[]string{"account ", "accounts\n", "the environment's credentials", "can't check", "chooses its credentials", pointer, "   delete sign-in  "}, nil},
+			[]string{"~/infra\n", unknownAll,
+				"   name them in an account_guard block in terrace.hcl, and this will list each account", link},
+			[]string{"account ", "accounts\n", "the AWS login in your environment", "can't tell", "chooses its credentials", pointer, "   delete sign-in  ", gloss},
+			nil},
 		{"no guard, the environment empty, a delete sign-in named", []listview.Account{chosenDeleting},
-			[]string{"~/infra\n", " · terrace doesn't know this estate's accounts yet\n", link + "\n" + notSetUp},
-			[]string{"account ", "the environment's credentials", "can't check"}, nil},
+			[]string{"~/infra\n\n" + gloss + "\n" + unknownAll, link + "\n" + notSetUp},
+			[]string{"account ", "the AWS login in your environment", "can't tell"}, nil},
 		{"no guard, the environment empty, two delete sign-ins named", []listview.Account{chosenDeletingTwo},
-			[]string{link + "\n" + notSetUp + "   delete sign-in  acme-other-delete  not set up\n"},
+			[]string{link + "\n" + notSetUp + "   delete sign-in  not set up, as profile acme-other-delete\n"},
 			nil,
-			[]string{"delete sign-in  acme-delete ", "delete sign-in  acme-other-delete "}},
+			[]string{"as profile acme-delete\n", "as profile acme-other-delete\n", gloss}},
 		{"no guard, a profile named", []listview.Account{profiled},
 			[]string{"~/infra · 1 account", "✓ acme-prod ", "\n   " + pointer + "\n", link},
-			[]string{"doesn't know"}, nil},
+			[]string{"doesn't know", gloss}, nil},
 		{"no guard, a profile beside the environment empty", []listview.Account{profiled, chosen},
 			[]string{"~/infra · 1 account", "✓ acme-prod ", pointer, link},
-			[]string{"the environment's credentials", "can't check", "doesn't know"}, nil},
+			[]string{"the AWS login in your environment", "can't tell", "doesn't know"}, nil},
 		{"no guard, a profile beside a delete sign-in of the environment empty", []listview.Account{profiled, chosenDeleting},
-			[]string{"~/infra · 1 account", "signed in" + unknownHead + notSetUp + "\n   " + pointer + "\n", link},
-			[]string{"the environment's credentials", "can't check", "doesn't know this estate's"}, nil},
+			[]string{"~/infra · 1 account\n\n" + gloss, "logged in" + unknownHead + notSetUp + "\n   " + pointer + "\n", link},
+			[]string{"the AWS login in your environment", "can't tell", "which AWS accounts"}, nil},
 		{"no guard, the delete sign-in shown under a profile's row", []listview.Account{profiledDeleting, chosenDeleting},
-			[]string{"signed in\n   delete sign-in  acme-delete  not set up\n",
+			[]string{"logged in\n   delete sign-in  not set up, as profile acme-delete\n",
 				"     sso_account_id = 111122223333\n     sso_role_name = <the permission set that can delete>\n\n   " + pointer},
 			[]string{"accounts terrace doesn't know"},
-			[]string{"delete sign-in  acme-delete "}},
+			[]string{"as profile acme-delete\n", gloss}},
 		{"the guard set", deletingAccounts(),
-			[]string{"~/infra · 3 accounts", "▲ acme-prod: your everyday credentials can delete here",
-				"   delete sign-in  acme-prod-delete  set up\n", "   delete sign-in  acme-shared-delete  not set up\n"},
+			[]string{"~/infra · 3 accounts\n\n" + gloss, "▲ acme-prod: your everyday login, acme-prod, can delete",
+				"   delete sign-in  set up, as profile acme-prod-delete\n", "   delete sign-in  not set up, as profile acme-shared-delete\n"},
 			[]string{"account_guard", "docs/config.md", "doesn't know"}, nil},
 	}
 	for _, tt := range tests {
@@ -548,8 +679,9 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 	}
 }
 
-// A unit whose read gave no outputs says why, in its place: none, left out,
-// failed with what Terragrunt said, or unreadable.
+// A unit whose read gave no outputs says why, in its place, in terrace's
+// words: none; left out, and why, or its error ignored; failed, with what
+// Terragrunt said under it; not read, and why; or its outputs unreadable.
 func TestAUnitWithNoOutputsSaysWhy(t *testing.T) {
 	t.Parallel()
 	read := func(status terragrunt.Status) terragrunt.UnitOutputs {
@@ -559,18 +691,31 @@ func TestAUnitWithNoOutputsSaysWhy(t *testing.T) {
 	}
 	excluded, failed, cut, unreadable := read(terragrunt.StatusExcluded), read(terragrunt.StatusFailed), read(terragrunt.StatusSucceeded), read(terragrunt.StatusSucceeded)
 	excluded.Reason = terragrunt.ReasonExcludeBlock
+	ignored := read(terragrunt.StatusExcluded)
+	ignored.Reason = terragrunt.ReasonErrorIgnored
 	failed.Reason, failed.Cause = terragrunt.ReasonRunError, "downloading source url\nfile:///no/such/module\n"
-	cut.Err, unreadable.Err = terragrunt.ErrCutOutputs, terragrunt.ErrUnreadableOutputs
+	empty := read(terragrunt.StatusSucceeded)
+	cut.Err, unreadable.Err, empty.Err = terragrunt.ErrCutOutputs, terragrunt.ErrUnreadableOutputs, terragrunt.ErrNoOutputsPrinted
+	other := read("held back")
+	other.Reason = "a reason of its own"
 	tests := []struct {
 		name string
 		read terragrunt.UnitOutputs
 		want string
 	}{
 		{"none", read(terragrunt.StatusSucceeded), "   no outputs"},
-		{"left out", excluded, "   excluded · exclude block"},
-		{"failed", failed, "   failed · run error · downloading source url file:///no/such/module"},
-		{"cut", cut, "   its outputs couldn't be read whole: Terragrunt's log cut a character in them"},
-		{"unreadable", unreadable, "   its outputs printed JSON terrace can't read"},
+		{"left out", excluded, "   excluded · left out by its exclude block"},
+		{"its error ignored", ignored, "   error ignored · its Terragrunt config ignores this error"},
+		{"failed", failed, "   couldn't read its outputs: the unit failed to run\n   downloading source url file:///no/such/module"},
+		{"a unit it depends on failed", read(terragrunt.StatusEarlyExit), "   not read: a unit it depends on failed"},
+		{"its error ignored, as Terragrunt reports it", read(terragrunt.StatusErrorIgnored), "   not read: its error was ignored, as its config says"},
+		{"not run", read(terragrunt.StatusNotRun), "   not read"},
+		{"unknown", read(terragrunt.StatusUnknown), "   can't tell what happened to it"},
+		{"cancelled", read(terragrunt.StatusCancelled), "   not read: the read was cancelled"},
+		{"a status terrace doesn't word", other, "   held back · a reason of its own"},
+		{"cut", cut, "   its outputs came back cut short, so terrace can't show them"},
+		{"printed nothing", empty, "   OpenTofu printed nothing for its outputs"},
+		{"unreadable", unreadable, "   its outputs came back in a form terrace can't read"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -632,6 +777,12 @@ func TestARollupNamesTheRunsThatHoldItsUnits(t *testing.T) {
 	if top := lineWith(text(listview.Tree{From: path("."), Units: frameUnits(), When: listedAt}.Rows(120)), "acme-prod/production"); !strings.Contains(top, "? k7f2") {
 		t.Errorf("the top row reads %q, want k7f2, which holds some of its units", top)
 	}
+}
+
+// phased is p, named for phases.
+func phased(p lists.Profile, phases ...config.Phase) lists.Profile {
+	p.Phases = phases
+	return p
 }
 
 func lineWith(text, part string) string {

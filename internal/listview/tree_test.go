@@ -1,8 +1,10 @@
 package listview_test
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -125,6 +127,45 @@ func TestALongNamePutsItsOwnRowsPartsUnderIt(t *testing.T) {
 		return
 	}
 	t.Errorf("tree reads\n%s\nwant %s whole", got, long)
+}
+
+// A unit whose name fits but whose flags run past the end keeps its tier
+// and last apply in their columns on its row, and its flags that don't fit
+// go on the lines under it from a column past them, never under its name.
+func TestFlagsThatDontFitGoUnderTheirColumn(t *testing.T) {
+	t.Parallel()
+	u := applied2d("acme-prod/production/web/cdn")
+	u.LastApply = nil
+	u.Holding = []runs.Holding{{Run: "x9q2", Unreadable: errors.New("bad")}}
+	u.Excluded = &runs.Excluded{Reason: "exclude block", Run: "x9q2"}
+	lines := strings.Split(text(listview.Tree{From: path("acme-prod/production"), Units: []lists.Unit{u}, When: listedAt}.Rows(108)), "\n")
+
+	row := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "cdn") })
+	if row < 0 || row+2 >= len(lines) || !strings.Contains(lines[row], "production    —") {
+		t.Fatalf("tree reads\n%s\nwant cdn's tier and last apply beside it, its flags under it", strings.Join(lines, "\n"))
+	}
+	record, excluded := lines[row+1], lines[row+2]
+	at := strings.Index(record, "· x9q2's record can't be read")
+	if at < 0 || strings.TrimSpace(record[:at]) != "" || uniseg.StringWidth(record[:at]) <= uniseg.StringWidth(lines[row][:strings.Index(lines[row], "—")]) ||
+		strings.Index(excluded, "◌ excluded from runs") != at {
+		t.Errorf("tree reads\n%s\nwant the flags under cdn in a column past its last apply", strings.Join(lines, "\n"))
+	}
+}
+
+// The full form's headings name the run that last applied a unit; a unit
+// no kept run applied reads a dash, claiming nothing.
+func TestTheHeadingsNameTheRunAndANeverAppliedUnitReadsADash(t *testing.T) {
+	t.Parallel()
+	u := applied2d("acme-prod/production/api/database")
+	u.LastApply = nil
+	got := text(listview.Tree{From: path("acme-prod/production"), Units: []lists.Unit{applied2d("acme-prod/production/api/cache"), u}, When: listedAt}.Rows(108))
+
+	if heading, _, _ := strings.Cut(got, "\n"); !strings.HasSuffix(heading, "applied  run") {
+		t.Errorf("the headings read %q, want them to end with applied, then run", heading)
+	}
+	if line := lineWith(got, "database"); !strings.HasSuffix(line, "production    —") {
+		t.Errorf("database reads %q, want a dash for its last apply", line)
+	}
 }
 
 // A second run under way in a unit's row is one of its flags, its code
