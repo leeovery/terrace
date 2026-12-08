@@ -132,7 +132,7 @@ func (v *View) phaseBlock(screen Screen, t Tick) []ink.Row {
 
 // block lays the block out at f and t, having given way gave, keeping
 // keep of its units on rows of their own: the run's title until it has
-// settled, the units' rows, then, after a blank row, what the apply is
+// settled, the units' rows, then, after a blank row, what the round is
 // doing, and the key line.
 func (v *View) block(f form, t Tick, gave giving, keep int) []ink.Row {
 	s := newSheet(f)
@@ -143,20 +143,30 @@ func (v *View) block(f form, t Tick, gave giving, keep int) []ink.Row {
 		}
 	}
 	v.liveRows(s, t, keep)
-	if gave&giveFootBlank == 0 && (!v.opt.KeysUnread || v.phase.kind == seam.PhaseApply) {
+	if gave&giveFootBlank == 0 {
 		s.gap(1)
 	}
-	if v.phase.kind == seam.PhaseApply {
-		row := s.line()
-		sp := Spin(t.Frame)
-		row.Put(1, sp.Text, sp.Pen)
-		row.Put(3, ink.Cut("applying "+v.across()+"…", f.end()-3), ink.Plain)
-		s.next()
-	}
+	row := s.line()
+	sp := Spin(t.Frame)
+	row.Put(1, sp.Text, sp.Pen)
+	row.Put(3, ink.Cut(v.doing()+"…", f.end()-3), ink.Plain)
+	s.next()
 	if !v.opt.KeysUnread {
 		v.foot(s)
 	}
 	return s.done()
+}
+
+// doing is what the round under way is doing: applying, across what;
+// planning a later round, which round; or planning the first, what.
+func (v *View) doing() string {
+	switch {
+	case v.phase.kind == seam.PhaseApply:
+		return "applying " + v.across()
+	case v.phase.round > 1:
+		return "planning round " + itoa(v.phase.round) + " of " + itoa(v.rounds)
+	}
+	return "planning " + v.planning()
 }
 
 // across is what an apply takes in: its one unit's name, or how many.
@@ -166,6 +176,21 @@ func (v *View) across() string {
 		return v.name(us[0].path)
 	}
 	return "across " + Plural(len(us), "unit", "units")
+}
+
+// planning is what a plan takes in: its one unit's name, or how many,
+// those left out of it not counted.
+func (v *View) planning() string {
+	var us []*unitState
+	for _, u := range v.units {
+		if v.phase.units[u.path] && u.status != statusExcluded {
+			us = append(us, u)
+		}
+	}
+	if len(us) == 1 {
+		return v.name(us[0].path)
+	}
+	return Plural(len(us), "unit", "units")
 }
 
 // foot is the block's last lines: the key line, or the Ctrl-C question in

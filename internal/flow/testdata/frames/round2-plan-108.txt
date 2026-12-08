@@ -299,4 +299,5 @@
 
  ⠋ data/etl  planning  data.aws_iam_policy_document.glue_assume: Reading...                              9s
 
+ ⠋ planning round 2 of 2…
  ctrl-c detach or cancel

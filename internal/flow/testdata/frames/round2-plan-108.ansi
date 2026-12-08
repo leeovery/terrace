@@ -299,4 +299,5 @@
 
  [0;38;2;98;163;251m⠋[0m [0;1mdata/etl[0m  planning  [0;2mdata.aws_iam_policy_document.glue_assume: Reading...[0m                              [0;2m9s
 
-[0m [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m
+[0m [0;38;2;98;163;251m⠋[0m planning round 2 of 2…
+ [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m

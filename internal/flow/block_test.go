@@ -106,21 +106,22 @@ func TestAnApplysBlockGivesWayInOrder(t *testing.T) {
 	})
 }
 
-// Short of rows, a plan's block gives the blank row above its key line
+// Short of rows, a plan's block gives the blank row above what it's doing
 // first, then the blank row under the run's title, then folds its rows;
-// its title is kept.
+// its title, what it's doing and its key line are kept.
 func TestAPlansBlockGivesWayInOrder(t *testing.T) {
 	t.Parallel()
 	title := " terrace  apply acme-prod/production"
-	foot := []string{" – no changes in 15 units  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secr…", "", " ctrl-c detach or cancel"}
+	unchanged := " – no changes in 15 units  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secr…"
+	doing := []string{" ⠋ planning 40 units…", " ctrl-c detach or cancel"}
 	view := func() *flow.View { return k7f2At(t, seamtest.K7F2Planning, 108) }
-	giving{view, 108, seamtest.K7F2Planning, foot}.check(t, []gives{
-		{"room for all", 32, []string{title, " ◆ platform/ecr", " · ops/dashboards"}, nil},
+	giving{view, 108, seamtest.K7F2Planning, append([]string{unchanged, ""}, doing...)}.check(t, []gives{
+		{"room for all", 33, []string{title, " ◆ platform/ecr", " · ops/dashboards"}, nil},
 	})
-	giving{view, 108, seamtest.K7F2Planning, append(foot[:1:1], " ctrl-c detach or cancel")}.check(t, []gives{
-		{"the blank row above the keys gone", 31, []string{title, " ◆ platform/ecr", " · ops/dashboards", ""}, nil},
-		{"the blank row under the title gone", 30, []string{title, " ◆ platform/ecr", " · ops/dashboards"}, []string{""}},
-		{"the rows folded", 12, []string{title, " ⠋ api/service", " ⠋ web/cdn", " · 19 more units · 12 planned · 1 waiting · 6 queued"}, []string{" · ops/dashboards"}},
+	giving{view, 108, seamtest.K7F2Planning, append([]string{unchanged}, doing...)}.check(t, []gives{
+		{"the blank row above what it's doing gone", 32, []string{title, " ◆ platform/ecr", " · ops/dashboards", ""}, nil},
+		{"the blank row under the title gone", 31, []string{title, " ◆ platform/ecr", " · ops/dashboards"}, []string{""}},
+		{"the rows folded", 12, []string{title, " ⠋ api/service", " ⠋ web/cdn", " · 20 more units · 13 planned · 1 waiting · 6 queued"}, []string{" · ops/dashboards"}},
 	})
 }
 

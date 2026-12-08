@@ -28,4 +28,5 @@
 [0m [0;2m·[0m [0;1mops/dashboards[0m      [0;2mqueued
 [0m [0;2m–[0m [0;2mno changes in 15 units  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/sec…
 
-[0m [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m
+[0m [0;38;2;98;163;251m⠋[0m planning 40 units…
+ [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m
