@@ -150,8 +150,6 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 			"The code expired before anyone used it. Your approval still counts until 15:02: press s for a new code."}},
 		{"a failure a new code can mend", &flow.SignInError{End: flow.SignInFailed, Why: "the run couldn't read the sign-in"}, []string{"failed 14:10",
 			"The sign-in failed: the run couldn't read the sign-in. Your approval still counts until 15:02: press s for a new code."}},
-		{"a failure no new code mends", &flow.SignInError{End: flow.SignInFailed, Why: "the run stopped before it got the sign-in", NewCodeWontHelp: true},
-			[]string{"failed 14:10", "The sign-in failed: the run stopped before it got the sign-in. Your approval still counts until 15:02."}},
 		{"the wrong user", &flow.SignInError{End: flow.SignInWrongUser}, []string{"wrong user 14:10",
 			"That sign-in was for a user who can't use profile acme-prod-delete, so it doesn't count.",
 			"To sign in as a user who can, sign out of the AWS access portal in your browser, then press s for a new code, " +
@@ -178,6 +176,46 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 				fw.press(terminal.Key{Rune: 's'})
 				if started, _ := s.counts(); started != 2 || !fw.out.shows("CODE-2") || fw.out.shows("s sign in again") {
 					t.Errorf("after s, %d sign-ins started, the block reading %q; want a second, with its own code", started, fw.out.block)
+				}
+				fw.press(terminal.Key{Kind: terminal.KeyCtrlC})
+				fw.press(terminal.Key{Rune: 'd'})
+				if _, err := ended(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+// 5.5.6: a sign-in that came to nothing in a way no new code mends offers
+// none, and s starts nothing; where the run itself stopped, or no longer
+// waits for a sign-in, nothing is said of the approval.
+func TestASignInNoNewCodeMendsOffersNone(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *flow.SignInError
+		says string
+	}{
+		{"a profile that fixes another account", &flow.SignInError{End: flow.SignInFailed, Why: "it signed in to a different account than acme-prod-delete's", Left: flow.SignInLeftApproval},
+			"The sign-in failed: it signed in to a different account than acme-prod-delete's. Your approval still counts until 15:02."},
+		{"the run gone", &flow.SignInError{End: flow.SignInFailed, Why: "the run stopped before it got the sign-in", Left: flow.SignInLeftNothing},
+			"The sign-in failed: the run stopped before it got the sign-in."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newSignIns()
+				fw, ended := signingInView(t, s)
+
+				s.ends <- tt.err
+				synctest.Wait()
+				block := strings.Join(fw.out.block, "\n")
+				if !fw.out.reads(tt.says) || fw.out.reads(tt.says+" Your") || fw.out.shows("s sign in again") || !fw.out.shows("r reject") {
+					t.Errorf("the block reads\n%s\nwant %q, then nothing, and no s to sign in again", block, tt.says)
+				}
+				fw.press(terminal.Key{Rune: 's'})
+				if started, _ := s.counts(); started != 1 {
+					t.Errorf("after s, %d sign-ins started, want none more than the first", started)
 				}
 				fw.press(terminal.Key{Kind: terminal.KeyCtrlC})
 				fw.press(terminal.Key{Rune: 'd'})

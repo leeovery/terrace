@@ -76,6 +76,17 @@ const clockLayout = "15:04"
 // Clock reads t as a clock time in zone.
 func Clock(t time.Time, zone *time.Location) string { return t.In(zone).Format(clockLayout) }
 
+// ClockOn reads t as a clock time in zone, with its day where it isn't
+// now's: a time to come is never an age.
+func ClockOn(t, now time.Time, zone *time.Location) string {
+	ty, tm, td := t.In(zone).Date()
+	ny, nm, nd := now.In(zone).Date()
+	if ty == ny && tm == nm && td == nd {
+		return Clock(t, zone)
+	}
+	return t.In(zone).Format("Mon 2 Jan " + clockLayout)
+}
+
 // Lead is what a next step of kind k is for, after a run that ended as end,
 // having applied as many changes as applied (design/terminal-ui.md,
 // "Next", "The close").

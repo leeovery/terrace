@@ -176,7 +176,7 @@ func (v *View) risks(s *sheet, sum seam.Summary) {
 		if !raised(f) {
 			continue
 		}
-		v.risk(s, say(f, sum, v.name))
+		v.risk(s, say(f, sum, v.name, raised))
 		if u, ok := v.byPath[f.Unit]; ok && len(f.Diagnostic) > 0 {
 			u.diagnosed = true
 		}

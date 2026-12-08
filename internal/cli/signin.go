@@ -143,14 +143,22 @@ func (c commands) cameToNothing(ctx context.Context, profile config.ProfileName,
 	if refusedAs(err, handoff.RefusedNotWaiting) {
 		return nil
 	}
-	return &flow.SignInError{End: flow.SignInFailed, Why: c.signInFailure(profile, err), NewCodeWontHelp: newCodeWontHelp(err)}
+	return &flow.SignInError{End: flow.SignInFailed, Why: c.signInFailure(profile, err), Left: leftAfter(err)}
 }
 
-// newCodeWontHelp reports whether a sign-in failed in a way no new code
-// mends: the run no longer waits for it, or stopped, or the profile has no
-// Identity Center sign-in to start.
-func newCodeWontHelp(err error) bool {
-	return errors.Is(err, handoff.ErrNotListening) || errors.Is(err, handoff.ErrHungUp) || errors.Is(err, cloud.ErrNoDeviceSignIn)
+// leftAfter is what's left after a sign-in that failed with err: nothing
+// to say of the approval where the run stopped or no longer waits for a
+// sign-in; the approval, but no new code that mends it, where the profile
+// fixes the account or role that didn't match, or names no Identity Center
+// sign-in; and otherwise a new code.
+func leftAfter(err error) flow.SignInLeft {
+	switch {
+	case errors.Is(err, handoff.ErrNotListening), errors.Is(err, handoff.ErrHungUp):
+		return flow.SignInLeftNothing
+	case errors.Is(err, cloud.ErrNoDeviceSignIn), refusedAs(err, handoff.RefusedAccount), refusedAs(err, handoff.RefusedRole):
+		return flow.SignInLeftApproval
+	}
+	return flow.SignInLeftNewCode
 }
 
 // signInFailure words why a sign-in to profile failed.

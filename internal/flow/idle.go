@@ -40,6 +40,9 @@ type LastRun struct {
 	// up for, so it can't be approved.
 	ExpiresAt     time.Time
 	SignInMissing bool
+	// Held is whether its approval is held for the apply login, which is
+	// logged out.
+	Held bool
 	// Applies is whether it applies: an apply or a destroy, or a plan whose
 	// plan was taken to apply.
 	Applies bool
@@ -86,6 +89,9 @@ func (l LastRun) stands(times RunTimes) []string {
 		}
 		return []string{"planned", "can still be applied until " + times.Expires(l.ExpiresAt)}
 	case seam.StateWaiting:
+		if l.Held {
+			return []string{"approved", "apply login logged out", expires}
+		}
 		if l.SignInMissing {
 			return []string{missing, expires}
 		}
@@ -142,8 +148,9 @@ func (i Idle) Block(screen Screen, t Tick) []ink.Row {
 	row.Right(s.f.end(), ink.S(waited, ink.Faint))
 	s.next()
 	if l := i.Last; l != nil {
-		clock := func(t time.Time) string { return Clock(t, i.zone()) }
-		s.groups(3, l.Groups(s.f.end()-3, RunTimes{Ended: clock, Expires: clock}))
+		ended := func(at time.Time) string { return Clock(at, i.zone()) }
+		expires := func(at time.Time) string { return ClockOn(at, t.Now, i.zone()) }
+		s.groups(3, l.Groups(s.f.end()-3, RunTimes{Ended: ended, Expires: expires}))
 	}
 	s.gap(1)
 	s.keyLine(idleKeys)

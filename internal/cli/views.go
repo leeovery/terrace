@@ -595,6 +595,6 @@ func lastRun(all []record.RunState, r runs.Repo) *flow.LastRun {
 	}
 	return &flow.LastRun{
 		Code: last.Code, Verb: last.Verb, Target: r.Target(last.Target), State: last.State, At: last.EndedAt,
-		ExpiresAt: last.ExpiresAt, SignInMissing: last.SignInMissing, Applies: last.Applies(),
+		ExpiresAt: last.ExpiresAt, SignInMissing: last.SignInMissing, Held: last.Held != nil, Applies: last.Applies(),
 	}
 }

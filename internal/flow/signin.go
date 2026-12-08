@@ -33,13 +33,27 @@ const (
 )
 
 // SignInError is a view's sign-in that came to nothing, and how. Why words
-// a failure, for the view to say; NewCodeWontHelp is a failure another
-// code can't mend, so the view doesn't offer one.
+// a failure, for the view to say, and Left what's left after it.
 type SignInError struct {
-	End             SignInEnd
-	Why             string
-	NewCodeWontHelp bool
+	End  SignInEnd
+	Why  string
+	Left SignInLeft
 }
+
+// SignInLeft is what's left after a sign-in that came to nothing, which
+// the view says and offers.
+type SignInLeft uint8
+
+// What's left: a new code may mend it, the approval still counting; no
+// new code mends it, as the profile fixes the account and role it signs in
+// to, or names no Identity Center sign-in, though the approval still
+// counts; or the run stopped, or no longer waits for a sign-in, so nothing
+// can be said of the approval.
+const (
+	SignInLeftNewCode SignInLeft = iota
+	SignInLeftApproval
+	SignInLeftNothing
+)
 
 func (e *SignInError) Error() string {
 	if e.Why != "" {
@@ -67,13 +81,13 @@ type viewSignIn struct {
 	shown, asRows int
 }
 
-// signInEnded is how a sign-in came to nothing, and when, and whether a
-// new code can't help.
+// signInEnded is how a sign-in came to nothing, and when, and what's left
+// after it.
 type signInEnded struct {
-	end             SignInEnd
-	why             string
-	newCodeWontHelp bool
-	at              time.Time
+	end  SignInEnd
+	why  string
+	left SignInLeft
+	at   time.Time
 }
 
 // The keys at the sign-in: while it's under way, and once it came to
@@ -156,7 +170,7 @@ func (v *View) SignInEnded(try int, err error, at time.Time) {
 	}
 	e := signInEnded{end: SignInFailed, at: at}
 	if se, ok := errors.AsType[*SignInError](err); ok {
-		e.end, e.why, e.newCodeWontHelp = se.End, se.Why, se.NewCodeWontHelp
+		e.end, e.why, e.left = se.End, se.Why, se.Left
 	}
 	if d := v.signIn.device; e.end == SignInExpired && d != nil {
 		e.at = d.ExpiresAt
@@ -166,10 +180,10 @@ func (v *View) SignInEnded(try int, err error, at time.Time) {
 }
 
 // SignInAgain has the view start a new sign-in, with a new link and code,
-// where its last came to nothing, as s does (5.5.6, 5.5.7), and reports
-// whether it will.
+// where its last came to nothing in a way a new code may mend, as s does
+// (5.5.6, 5.5.7), and reports whether it will.
 func (v *View) SignInAgain() bool {
-	if !v.SigningIn() || v.signIn.ended == nil {
+	if !v.SigningIn() || !v.signIn.ended.mendable() {
 		return false
 	}
 	v.signIn.ended = nil
@@ -207,7 +221,7 @@ func (v *View) signInBlock(s *sheet, t Tick) {
 		s.keyLine(detachKeys)
 	case v.detaching:
 		v.ask(s)
-	case v.signIn.ended != nil:
+	case v.signIn.ended.mendable():
 		s.keyLine(signInAgainKeys)
 	default:
 		s.keyLine(signInKeys)
@@ -241,18 +255,26 @@ func (v *View) signInWaiting(s *sheet, t Tick) {
 	wrapped(s, 3, "enter only the code shown here, never one sent to you in chat, even by the agent", ink.Faint)
 }
 
-// signInCameToNothing is a sign-in that came to nothing: how, and when, and
-// that the approval still counts until the plan expires, and that s gives
-// a new code where one can help and how it came to nothing hasn't said so.
+// mendable reports whether a new code may mend the sign-in that came to
+// nothing, e, so s starts one: false where none did.
+func (e *signInEnded) mendable() bool { return e != nil && e.left == SignInLeftNewCode }
+
+// signInCameToNothing is a sign-in that came to nothing: how, and when;
+// where the run still waits, that the approval still counts until the plan
+// expires; and that s gives a new code where one can help and how it came
+// to nothing hasn't said so.
 func (v *View) signInCameToNothing(s *sheet, e signInEnded) {
 	signInHead(s, ink.S("?", ink.YellowBold), endedWord(e.end)+" "+Clock(e.at, v.opt.Zone))
+	said := v.endedWhy(e)
 	counts := " Your approval still counts until " + Clock(v.expiresAt, v.opt.Zone)
-	if e.end == SignInWrongUser || e.newCodeWontHelp {
-		counts += "."
-	} else {
-		counts += ": press s for a new code."
+	switch {
+	case e.left == SignInLeftNothing:
+	case e.end == SignInWrongUser || e.left == SignInLeftApproval:
+		said += counts + "."
+	default:
+		said += counts + ": press s for a new code."
 	}
-	wrapped(s, 3, v.endedWhy(e)+counts, ink.Plain)
+	wrapped(s, 3, said, ink.Plain)
 }
 
 // endedWord is how a sign-in that came to nothing reads at the block's

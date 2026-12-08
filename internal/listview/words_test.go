@@ -657,7 +657,8 @@ func TestAListDrawsWithinTheFlowsWidths(t *testing.T) {
 }
 
 // Decision 86: with no run today, a last run that waits on a person says
-// when its plan expires, a clock time, and an ended one how long ago.
+// when its plan expires, a clock time with its day where it isn't today's,
+// never an age, and an ended one how long ago.
 func TestTheLastRunBeforeTodaySaysItsTimesInTheirWords(t *testing.T) {
 	t.Parallel()
 	now := listview.When{Now: seamtest.At(14, 31, 0), Zone: seamtest.Zone}
@@ -667,6 +668,8 @@ func TestTheLastRunBeforeTodaySaysItsTimesInTheirWords(t *testing.T) {
 		want string
 	}{
 		{"waiting", flow.LastRun{State: seam.StateWaiting, ExpiresAt: seamtest.At(15, 2, 0), Applies: true}, "? waiting for approval · plan expires 15:02"},
+		{"waiting, its plan expiring on a later day", flow.LastRun{State: seam.StateWaiting, ExpiresAt: seamtest.At(24, 20, 0), Applies: true},
+			"? waiting for approval · plan expires Wed 18 Nov 00:20"},
 		{"ended", flow.LastRun{State: seam.StateDone, At: seamtest.At(12, 31, 0), Applies: true}, "✓ applied 2h ago"},
 	}
 	for _, tt := range tests {

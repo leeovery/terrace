@@ -42,7 +42,7 @@ func (r Runs) Rows(width int) []ink.Row {
 		p.Line().Put(1, "no runs today", ink.Faint)
 		p.Next()
 		if l := r.Last; l != nil {
-			p.Groups(3, l.Groups(p.End()-3, flow.RunTimes{Ended: r.When.age, Expires: r.When.when}))
+			p.Groups(3, l.Groups(p.End()-3, flow.RunTimes{Ended: r.When.age, Expires: r.When.ahead}))
 		}
 		return p.Rows()
 	}

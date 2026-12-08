@@ -46,10 +46,10 @@ func flagMark(l seam.FlagLevel) ink.Span {
 	return markFailed
 }
 
-// say words flag f of a round's summary sum: its unit by name, and where
-// it forces a replacement, the values the plan gives the attributes that
-// force it.
-func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
+// say words flag f of a round's summary sum, among the flags printed
+// prints: its unit by name, and where it forces a replacement, the values
+// the plan gives the attributes that force it.
+func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string, printed func(seam.Flag) bool) said {
 	s := said{level: f.Level, kind: f.Kind, mark: flagMark(f.Level), diagnostic: f.Diagnostic}
 	if !f.Unit.IsZero() {
 		s.unit = name(f.Unit)
@@ -67,7 +67,7 @@ func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
 	case seam.FlagKindDestroy:
 		s.what = "destroys " + addr
 		if f.Count > 0 {
-			s.what = "destroys " + foldedDestroys(f.Count, sum)
+			s.what = "destroys " + foldedDestroys(f.Count, sum.Flags, printed)
 		}
 	case seam.FlagKindImport:
 		s.what = "imports " + addr + importThen(f.Then)
@@ -113,12 +113,11 @@ func importThen(then seam.ChangeKind) string {
 }
 
 // foldedDestroys counts the n destroys a destroy run's flags fold into one
-// (7.3.6): other resources, where round sum raises a flag of its own that
-// names a destroy.
-func foldedDestroys(n int, sum seam.Summary) string {
-	raised := raises(sum)
-	for _, f := range sum.Flags {
-		if f.Kind == seam.FlagKindDestroy && f.Count == 0 && raised(f) {
+// (7.3.6): other resources, where printed prints a flag of flags that names
+// a destroy of its own.
+func foldedDestroys(n int, flags []seam.Flag, printed func(seam.Flag) bool) string {
+	for _, f := range flags {
+		if f.Kind == seam.FlagKindDestroy && f.Count == 0 && printed(f) {
 			return Plural(n, "other resource", "other resources")
 		}
 	}

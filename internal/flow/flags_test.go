@@ -39,6 +39,19 @@ func TestAFoldedDestroyCountsTheResourcesNoOtherFlagNames(t *testing.T) {
 	}
 }
 
+// The compact summary prints every flag, a destroy the round doesn't
+// raise among them, so its folded destroy counts other resources beside it.
+func TestTheCompactSummarysFoldedDestroyCountsWhatItPrints(t *testing.T) {
+	t.Parallel()
+	data, other := pathOf(t, "acme-prod/production/data"), pathOf(t, "acme-prod/production/web")
+	folded := seam.Flag{Level: seam.FlagLevelAmber, Kind: seam.FlagKindDestroy, Count: 24}
+	bucket := seam.Flag{Level: seam.FlagLevelRed, Kind: seam.FlagKindDestroy, Address: "aws_s3_bucket.logs", Unit: data}
+	sum := seam.Summary{Round: 1, Needs: seam.NeedClick, Flags: []seam.Flag{bucket, folded}, Applies: []unit.Path{other}}
+	if got, want := flow.CompactFlagWhat(folded, sum), "destroys 24 other resources"; got != want {
+		t.Errorf("the compact summary's folded flag reads %q, want %q", got, want)
+	}
+}
+
 // pathOf is the unit at s.
 func pathOf(t *testing.T, s string) unit.Path {
 	t.Helper()
