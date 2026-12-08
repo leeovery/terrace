@@ -33,25 +33,95 @@ type LastRun struct {
 	Verb   config.Verb
 	Target string
 	State  seam.State
-	At     time.Time
+	// At is when it ended, zero for a run that hasn't.
+	At time.Time
+	// ExpiresAt is when the plan it asks about, or holds, expires, and
+	// SignInMissing whether that plan needs a delete sign-in none was set
+	// up for, so it can't be approved.
+	ExpiresAt     time.Time
+	SignInMissing bool
+	// Held is whether its approval is held for the apply login, which is
+	// logged out.
+	Held bool
+	// Applies is whether it applies: an apply or a destroy, or a plan whose
+	// plan was taken to apply.
+	Applies bool
+}
+
+// RunTimes word a last run's times: when it ended, and when its plan
+// expires.
+type RunTimes struct {
+	Ended, Expires func(time.Time) string
 }
 
 // Groups are the last run as a line names it, in lines room cells wide:
-// its code, its verb and target, and how it stands, with when it ended, or
-// stands from, as when. A target too long for a line is cut from its start.
-func (l LastRun) Groups(room int, when string) [][]ink.Span {
-	m, word := RunMark(l.State)
+// its code, its verb and target, and how it stands, worded with times. A
+// target too long for a line is cut from its start.
+func (l LastRun) Groups(room int, times RunTimes) [][]ink.Span {
+	m, _ := RunMark(l.State)
 	verb := string(l.Verb)
 	target := ink.CutPath(ink.Verbatim(l.Target), room-ink.Width(verb)-1)
-	return [][]ink.Span{
+	groups := [][]ink.Span{
 		{ink.S("last run", ink.Faint), ink.S(" ", ink.Plain), ink.S(string(l.Code), ink.Bold)},
 		{ink.S(verb+" "+target, ink.Plain)},
-		{ink.S(m.Text+" ", m.Pen), ink.S(word+" "+when, ink.Plain)},
 	}
+	for i, part := range l.stands(times) {
+		g := []ink.Span{ink.S(part, ink.Plain)}
+		if i == 0 {
+			g = append([]ink.Span{ink.S(m.Text+" ", m.Pen)}, g...)
+		}
+		groups = append(groups, g)
+	}
+	return groups
+}
+
+// stands is how the last run stands, in parts: a run that waits on a
+// person, what it waits for and what comes next, since the record has no
+// time of its own for where it stands; one under way, what it's doing; and
+// one that ended, how and when, a run done by what it did.
+func (l LastRun) stands(times RunTimes) []string {
+	expires := "plan expires " + times.Expires(l.ExpiresAt)
+	const missing = "can't be approved: no delete sign-in was set up"
+	switch l.State {
+	case seam.StatePlanned:
+		if l.SignInMissing {
+			return []string{"planned", missing}
+		}
+		return []string{"planned", "can still be applied until " + times.Expires(l.ExpiresAt)}
+	case seam.StateWaiting:
+		if l.Held {
+			return []string{"approved", "apply login logged out", expires}
+		}
+		if l.SignInMissing {
+			return []string{missing, expires}
+		}
+		return []string{"waiting for approval", expires}
+	case seam.StateSigningIn:
+		return []string{"waiting for your delete sign-in", expires}
+	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying, seam.StateCancelling:
+		_, word := RunMark(l.State)
+		return []string{word}
+	case seam.StateDone:
+		return []string{l.doneWord() + " " + times.Ended(l.At)}
+	case seam.StateFailed, seam.StateCancelled, seam.StateRejected, seam.StateExpired:
+	}
+	_, word := RunMark(l.State)
+	return []string{word + " " + times.Ended(l.At)}
+}
+
+// doneWord is what the last run did, once it's done.
+func (l LastRun) doneWord() string {
+	switch {
+	case l.Verb == config.VerbDestroy:
+		return "destroyed"
+	case l.Applies:
+		return "applied"
+	}
+	return "planned"
 }
 
 // idleKeys are watch's keys while it waits.
-var idleKeys = []key{{"ctrl-c", "stop"}}
+var idleKeys = []key{{"ctrl-c", "stop watching"}}
 
 // Header is watch's header, which settles once.
 func (i Idle) Header(width int) []ink.Row {
@@ -72,13 +142,15 @@ func (i Idle) Block(screen Screen, t Tick) []ink.Row {
 	sp := Spin(t.Frame)
 	row.Put(1, sp.Text, sp.Pen)
 	const waiting = "waiting for the next run in "
-	waited := Duration(t.Now.Sub(i.Since))
+	waited := Elapsed(t.Now.Sub(i.Since))
 	repo := ink.CutPath(ink.Verbatim(i.Repo), s.f.end()-ink.Width(waited)-2-3-ink.Width(waiting))
 	row.Put(3, waiting+repo, ink.Plain)
 	row.Right(s.f.end(), ink.S(waited, ink.Faint))
 	s.next()
 	if l := i.Last; l != nil {
-		s.groups(3, l.Groups(s.f.end()-3, Clock(l.At, i.zone())))
+		ended := func(at time.Time) string { return Clock(at, i.zone()) }
+		expires := func(at time.Time) string { return ClockOn(at, t.Now, i.zone()) }
+		s.groups(3, l.Groups(s.f.end()-3, RunTimes{Ended: ended, Expires: expires}))
 	}
 	s.gap(1)
 	s.keyLine(idleKeys)

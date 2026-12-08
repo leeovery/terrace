@@ -47,6 +47,15 @@ func (w When) clock(t time.Time) string {
 // age is how long before Now t was.
 func (w When) age(t time.Time) string { return flow.Age(w.Now.Sub(t)) }
 
+// ahead is t, a time to come, as a clock time, with its day where it isn't
+// Now's; empty where it's unknown, zero.
+func (w When) ahead(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return flow.ClockOn(t, w.Now, w.zone())
+}
+
 // when is t as a row reads it: its clock time where it's today's, else its
 // age; empty where it's unknown, zero.
 func (w When) when(t time.Time) string {

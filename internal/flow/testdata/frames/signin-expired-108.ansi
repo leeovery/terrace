@@ -1,5 +1,5 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production                                                                   [0;1mk7f2
-[0m [0;2mround 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02
+[0m [0;2mround 1 of 2 · under eu-west-1 · planned 14:02 · expires 15:02
 
 [0m [0;38;2;98;163;251m◆[0m [0;1mplatform/ecr[0m        planned · [0;32m1[0m to add                                                                [0;2m5s
 [0m     [0;1m# aws_ecr_repository.worker will be created
@@ -260,16 +260,16 @@
 [0m   [0;31mit holds data
 [0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect (api/alb)
 [0m [0;33m▲[0m [0;33mdestroys aws_route53_record.old_api (api/dns)
-[0m [0;33m▲[0m [0;33mdrift: aws_security_group.db changed outside terrace (api/database) · this apply puts it back
-[0m [0;36m·[0m imports aws_s3_bucket.logs cleanly (data/bucket)
+[0m [0;33m▲[0m [0;33mreverts aws_security_group.db, changed outside OpenTofu (api/database)
+[0m [0;36m·[0m imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
  [0;1mthe agent's note[0m  [0;2m14:04
 [0m [0;2m│[0m The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot
  [0;2m│[0m was taken at 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;1m3 destroyed. Apply 39 changes across 23 units?[0m  [0;2mapproved 14:10
+ [0;1m3 resources will be destroyed. Apply 39 changes across 23 units?[0m  [0;2mapproved 14:10 by you
 
-[0m [0;1;33m?[0m [0;1;33mwaiting for your sign-in[0m                                                              [0;2mcode expired 14:20
-[0m   The code expired before anyone used it. Your click holds until the plan expires at 15:02.
+[0m [0;1;33m?[0m [0;1;33mwaiting for your delete sign-in[0m                                                       [0;2mcode expired 14:20
+[0m   The code expired before anyone used it. Your approval still counts until 15:02: press s for a new code.
 
  [0;1;38;2;98;163;251ms[0m [0;2msign in again[0m   [0;1;38;2;98;163;251mr[0m [0;2mreject[0m   [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach[0m

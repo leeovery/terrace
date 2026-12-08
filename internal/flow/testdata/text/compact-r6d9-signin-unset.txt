@@ -5,7 +5,7 @@ planned 15:06 · plan expires 16:06 · can't be approved: no delete sign-in was 
 ✖ destroys aws_db_instance.main (database): it holds data
 ✖ destroys aws_kms_key.db (database): it holds data
 ✖ destroys aws_secretsmanager_secret.db_password (database): it holds data
-▲ 24 resources destroyed
+▲ destroys 24 other resources
 
 28 to destroy
 4 units will change

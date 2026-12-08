@@ -1,5 +1,5 @@
  terrace  destroy acme-staging/staging/data                         r6d9
- eu-west-1 · planned 15:06 · expires 16:06
+ under eu-west-1 · planned 15:06 · expires 16:06
 
  ◆ bucket    planned · 7 to destroy                                   1s
      # aws_s3_bucket.raw will be destroyed
@@ -132,7 +132,7 @@ troyed
  ✖ destroys aws_kms_key.db (database) · it holds data
  ✖ destroys aws_secretsmanager_secret.db_password (database)
    it holds data
- ▲ 24 resources destroyed
+ ▲ destroys 24 other resources
 
  Destroy 28 resources across 4 units?
  a approve, then sign in   r reject

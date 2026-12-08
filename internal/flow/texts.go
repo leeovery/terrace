@@ -71,7 +71,7 @@ func Compact(b Brief) string {
 	if flags := sorted(sum.Flags); len(flags) > 0 {
 		lines = append(lines, "")
 		for _, f := range flags {
-			lines = append(lines, compactFlag(say(f, sum, b.name)))
+			lines = append(lines, compactFlag(say(f, sum, b.name, everyFlag)))
 		}
 	}
 	lines = append(lines, "")
@@ -92,7 +92,7 @@ func (b Brief) when() []string {
 	switch {
 	case b.Standing:
 		if !sum.ExpiresAt.IsZero() {
-			when = append(when, "plan expires "+Clock(sum.ExpiresAt, b.zone()))
+			when = append(when, "plan expires "+ClockOn(sum.ExpiresAt, sum.PlannedAt, b.zone()))
 		}
 		if b.SignInMissing {
 			return append(when, "can't be approved: no delete sign-in was set up")
@@ -185,7 +185,7 @@ func OneLine(b Brief) string {
 	for _, f := range sorted(sum.Flags) {
 		switch f.Level {
 		case seam.FlagLevelRed, seam.FlagLevelError:
-			parts = append(parts, oneLineFlag(say(f, sum, b.name)))
+			parts = append(parts, oneLineFlag(say(f, sum, b.name, namedInOneLine)))
 			redDeletes = redDeletes || f.Level == seam.FlagLevelRed && deletes(f.Kind)
 		case seam.FlagLevelAmber:
 			if amber[f.Kind] == 0 {
@@ -303,4 +303,14 @@ func Approved(run seam.RunStarted, needs seam.Need) string {
 		does = "destroy"
 	}
 	return "approved; " + string(run.Code) + " goes on to " + does + ": " + watch
+}
+
+// everyFlag reports that the compact summary prints flag f: it prints them
+// all.
+func everyFlag(seam.Flag) bool { return true }
+
+// namedInOneLine reports whether the one-line summary prints flag f by
+// name: a red flag or an error, the amber ones only counted.
+func namedInOneLine(f seam.Flag) bool {
+	return f.Level == seam.FlagLevelRed || f.Level == seam.FlagLevelError
 }

@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -266,21 +267,26 @@ func (k *keys) Close() error {
 }
 
 // drawnOut is a command's stdout that says when a live block is first
-// drawn on it, the cursor hidden.
+// drawn on it, the cursor hidden; where mark is set, once mark is drawn
+// too, as a run's code is by its own view, never by the start's display
+// before it.
 type drawnOut struct {
 	mu    sync.Mutex
 	b     bytes.Buffer
 	shown chan struct{}
 	once  sync.Once
+	mark  string
 }
 
 func (o *drawnOut) Write(p []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if bytes.Contains(p, []byte(hideCursor)) {
+	n, err := o.b.Write(p)
+	drawn := o.b.Bytes()
+	if bytes.Contains(drawn, []byte(hideCursor)) && bytes.Contains(drawn, []byte(o.mark)) {
 		o.once.Do(func() { close(o.shown) })
 	}
-	return o.b.Write(p)
+	return n, err
 }
 
 func (o *drawnOut) String() string {
@@ -295,17 +301,21 @@ const (
 )
 
 // live runs a plan in a terminal in w, its units planned as it starts and
-// its close recorded once its view's block is up, and is its exit status
-// and stdout.
+// its close recorded once its run's view is up, and is its exit status
+// and stdout. The start's display hides the cursor before the run's view
+// draws, while the run is still being made, so the view is known by the
+// run's code.
 func live(t *testing.T, w *world) (int, string) {
 	t.Helper()
 	w.terminals = cli.Terminals{Stdin: true, Stdout: true}
 	w.launcher.then = planned(seam.RunFinished{})[:4]
-	out := &drawnOut{shown: make(chan struct{})}
+	out := &drawnOut{shown: make(chan struct{}), mark: "k7f2"}
+	ctx, cancel := context.WithTimeout(t.Context(), liveWithin)
+	defer cancel()
 	alongside(t, func() {
 		select {
 		case <-out.shown:
-		case <-t.Context().Done():
+		case <-ctx.Done():
 			return
 		}
 		run, err := w.store.Run("k7f2")
@@ -313,14 +323,21 @@ func live(t *testing.T, w *world) (int, string) {
 			t.Error(err)
 			return
 		}
-		w.append(run, seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 9 * time.Second})
+		w.appendIn(context.WithoutCancel(ctx), run, seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1, Duration: 9 * time.Second})
 	})
 	root := cli.NewRootCommand(w.deps())
 	root.SetOut(out)
 	root.SetErr(io.Discard)
-	code := cli.Execute(t.Context(), root, []string{"plan", "acme-prod/production"}, cli.Shower{Stderr: io.Discard, Zone: zone})
+	code := cli.Execute(ctx, root, []string{"plan", "acme-prod/production"}, cli.Shower{Stderr: io.Discard, Zone: zone})
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("the run's view never closed within %s; it drew:\n%q", liveWithin, out.String())
+	}
 	return code, out.String()
 }
+
+// liveWithin is how long live gives a run's view to draw and close, far
+// longer than it takes, so a view that never does fails rather than hangs.
+const liveWithin = 30 * time.Second
 
 // 4.1.6, 8.2.1: in a terminal, the command that starts a run shows it live:
 // the cursor hidden and the block redrawn in place, then, as the run

@@ -89,7 +89,7 @@ func H3W8() Run {
 		"iam/sso":      {move, update("aws_ssoadmin_permission_set_inline_policy.read_only", "inline_policy")},
 		"logs/archive": {change(seam.ChangeKindForget, "aws_s3_bucket.cloudtrail_2019")},
 	}
-	excluded := seam.UnitExcluded{Unit: h3w8Path("network/transit"), Reason: "its exclude block leaves it out"}
+	excluded := seam.UnitExcluded{Unit: h3w8Path("network/transit"), Reason: "exclude block"}
 	s.at(started.Add(time.Second), excluded)
 	at := started.Add(2 * time.Second)
 	sum := seam.Summary{

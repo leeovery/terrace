@@ -1,5 +1,5 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production                                                                               [0;1mk7f2
-[0m [0;2mtier production · eu-west-1 · started 14:00
+[0m [0;2mtier production · under eu-west-1 · started 14:00
 
 [0m [0;2mround 1 of 2 · planned 14:02 · expires 15:02
 
@@ -261,15 +261,15 @@
 [0m [0;31m✖[0m [0;31mreplaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds data
 [0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect (api/alb)
 [0m [0;33m▲[0m [0;33mdestroys aws_route53_record.old_api (api/dns)
-[0m [0;33m▲[0m [0;33mdrift: aws_security_group.db changed outside terrace (api/database) · this apply puts it back
-[0m [0;36m·[0m imports aws_s3_bucket.logs cleanly (data/bucket)
+[0m [0;33m▲[0m [0;33mreverts aws_security_group.db, changed outside OpenTofu (api/database)
+[0m [0;36m·[0m imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
  [0;1mthe agent's note[0m  [0;2m14:04
 [0m [0;2m│[0m The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot was taken at
  [0;2m│[0m 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;2mk7f2 waits for your approval, then your delete sign-in · expires 15:02
+ [0;2mk7f2 waits for your approval, then your delete sign-in · plan expires 15:02
 
 [0m [0;1mnext
-[0m   to see it in full, and approve it there
+[0m   see the plan and approve it
      [0;36mterrace watch k7f2[0m

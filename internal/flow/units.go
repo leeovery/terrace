@@ -63,8 +63,8 @@ type unitState struct {
 	wait  *seam.Wait
 	// needs is the failed unit that kept it from running; failure how it
 	// failed, and diagnosed whether its round's risks printed the tools'
-	// diagnostic of it; result how its part in the run ended; excluded why
-	// its exclude block left it out.
+	// diagnostic of it; result how its part in the run ended; excluded the
+	// reason Terragrunt gave for leaving it out.
 	needs     unit.Path
 	failure   *seam.UnitFailed
 	diagnosed bool
@@ -188,7 +188,8 @@ func (v *View) liveRows(s *sheet, t Tick, keep int) {
 	if len(folded) > 0 {
 		foldRow(s, folded)
 	}
-	if text := v.noChanges(); text != "" {
+	if names := v.noChanges(); len(names) > 0 {
+		text := "no changes in " + Plural(len(names), "unit", "units") + "  " + strings.Join(names, ", ")
 		s.line().Put(1, markNoChanges.Text, markNoChanges.Pen)
 		s.line().Put(3, ink.Cut(text, s.f.end()-3), ink.Faint)
 		s.next()
@@ -239,7 +240,7 @@ func foldRow(s *sheet, us []*unitState) {
 		}
 		counts[w]++
 	}
-	parts := []string{itoa(len(us)) + " more"}
+	parts := []string{Plural(len(us), "more unit", "more units")}
 	for _, w := range words {
 		parts = append(parts, itoa(counts[w])+" "+w)
 	}
@@ -268,10 +269,8 @@ func headWord(st status) string {
 		return "applied"
 	case statusFailed:
 		return "failed"
-	case statusSkipped, statusCancelled:
+	case statusSkipped, statusCancelled, statusNotReached:
 		return "not run"
-	case statusNotReached:
-		return "not reached"
 	case statusUnknown, statusUnchanged, statusExcluded:
 	}
 	return "other"
@@ -280,26 +279,24 @@ func headWord(st status) string {
 // noChangesHead opens the line of the phase's units with no changes.
 const noChangesHead = "no changes  "
 
-// noChanges is the line of the phase's units with no changes (decision
-// 70.2), empty where it has none.
-func (v *View) noChanges() string {
+// noChanges are the names of the phase's units with no changes, which
+// share a line (decision 70.2).
+func (v *View) noChanges() []string {
 	var names []string
 	for _, u := range v.units {
 		if v.phase.units[u.path] && u.status == statusUnchanged {
 			names = append(names, v.name(u.path))
 		}
 	}
-	if len(names) == 0 {
-		return ""
-	}
-	return noChangesHead + strings.Join(names, ", ")
+	return names
 }
 
 // noChangesSettled settles the line of the phase's units with no changes,
-// faint, wrapped under its first name.
+// faint, wrapped under its first name: whole, it names them all, so it
+// needs no count, where the live line, cut at the edge, has one.
 func (v *View) noChangesSettled(s *sheet) {
-	if text := v.noChanges(); text != "" {
-		noChangesRow(s, text)
+	if names := v.noChanges(); len(names) > 0 {
+		noChangesRow(s, noChangesHead+strings.Join(names, ", "))
 	}
 }
 
@@ -417,13 +414,13 @@ func (v *View) statusWords(u *unitState) []ink.Span {
 	case statusFailed:
 		return v.failedWords(u)
 	case statusSkipped:
-		return []ink.Span{ink.S("not run · needs "+v.name(u.needs), ink.Faint)}
+		return []ink.Span{ink.S("not run · needs "+v.name(u.needs)+", which failed", ink.Faint)}
 	case statusCancelled:
 		return []ink.Span{ink.S("not run · cancelled before it started", ink.Faint)}
 	case statusNotReached:
 		return []ink.Span{ink.S(v.notReachedWords(u), ink.Faint)}
 	case statusUnknown:
-		return []ink.Span{ink.S("may have applied", ink.Faint)}
+		return []ink.Span{ink.S("can't tell whether it applied", ink.Faint)}
 	case statusUnchanged, statusExcluded:
 	}
 	return nil
@@ -431,19 +428,7 @@ func (v *View) statusWords(u *unitState) []ink.Span {
 
 // waitsWords are why a unit waits for the next round.
 func (v *View) waitsWords(u *unitState) string {
-	why := "waits for round " + itoa(u.round+1)
-	from := make([]string, len(u.wait.From))
-	for i, p := range u.wait.From {
-		from[i] = v.name(p)
-	}
-	switch u.wait.Reason {
-	case seam.WaitReasonMockOutputs:
-		return why + " · needs " + strings.Join(from, ", ") + " applied first"
-	case seam.WaitReasonOutputChange:
-		return why + " · reads " + strings.Join(from, ", ") + "'s new outputs"
-	case seam.WaitReasonDependency, seam.WaitReasonStale:
-	}
-	return why + " · " + waits(u.wait, v.name)
+	return "waits for round " + itoa(u.round+1) + " · " + waits(u.wait, v.name)
 }
 
 // failedWords are a failed unit's status: failed, and where its apply
@@ -461,15 +446,19 @@ func (v *View) failedWords(u *unitState) []ink.Span {
 	return append(out, ink.S(" · "+strings.Join(more, " · "), ink.Faint))
 }
 
-// notReachedWords say why a unit the run never reached didn't apply.
+// notReachedWords say why a unit the run never reached didn't apply: its
+// plan read mock outputs the run never makes real, or the round it waited
+// for never started, named.
 func (v *View) notReachedWords(u *unitState) string {
 	switch r := u.result; {
 	case r != nil && r.Mocks != nil:
-		return "not reached · its plan read mock outputs no round makes real"
-	case u.wait != nil || r != nil && r.Round > v.phase.round:
-		return "not reached · its round never ran"
+		return "not run · its plan used mock outputs this run doesn't apply"
+	case r != nil && r.Round > v.phase.round:
+		return "not run · round " + itoa(r.Round) + " never started"
+	case u.wait != nil:
+		return "not run · round " + itoa(u.round+1) + " never started"
 	}
-	return "not applied"
+	return "not run"
 }
 
 func appliedOf(applied, planned int) string {

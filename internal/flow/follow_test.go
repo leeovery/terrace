@@ -160,7 +160,7 @@ func TestAFollowerReplaysThenDrawsTheBlock(t *testing.T) {
 		}
 		ended := fw.run(ctx)
 		synctest.Wait()
-		if fw.out.drawnBlocks() != 0 || !strings.Contains(fw.out.settledText(), "✓ signed in 14:11") {
+		if fw.out.drawnBlocks() != 0 || !strings.Contains(fw.out.settledText(), "✓ delete sign-in 14:11") {
 			t.Fatalf("replaying, %d blocks drawn and rows settled\n%s\nwant every row so far and no block", fw.out.drawnBlocks(), fw.out.settledText())
 		}
 
@@ -241,9 +241,9 @@ func TestAFollowerEndsAtTheCloseOrTheQuestion(t *testing.T) {
 	}{
 		{"the close", seamtest.K7F2().Entries, flow.EndClosed, []string{"✓ applied 14:26 · 41 changes · 15m 02s"}},
 		{"the question", seamtest.K7F2().Until(seamtest.At(14, 3, 0)), flow.EndWaits,
-			[]string{"k7f2 waits for your approval, then your delete sign-in · expires 15:02", "to see it in full, and approve it there"}},
+			[]string{"k7f2 waits for your approval, then your delete sign-in · plan expires 15:02", "see the plan and approve it"}},
 		{"the sign-in", seamtest.K7F2().Until(seamtest.At(14, 10, 30)), flow.EndWaits,
-			[]string{"k7f2 waits for your sign-in · expires 15:02", "to sign in there"}},
+			[]string{"k7f2 waits for your delete sign-in · plan expires 15:02", "give the delete sign-in there"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

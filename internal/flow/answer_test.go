@@ -37,7 +37,7 @@ var k7f2Round2 = seamtest.At(14, 24, 52)
 // 5.4.1: approve on a run whose question waits at a later round opens at
 // that round's plan, under the run's title: the earlier rounds'
 // approvals, replayed, end nothing. Its keys answer that round's question,
-// and once it's approved, approve ends on how to follow the apply.
+// and once it's approved, approve ends on how to watch the apply.
 func TestApproveOpensAtTheRoundWhoseQuestionWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := k7f2Round2
@@ -52,10 +52,10 @@ func TestApproveOpensAtTheRoundWhoseQuestionWaits(t *testing.T) {
 		synctest.Wait()
 		settled := fw.out.settledText()
 		if !strings.HasPrefix(strings.TrimSpace(settled), "terrace  apply acme-prod/production") ||
-			!strings.Contains(settled, "round 2 of 2 · eu-west-1 · planned 14:24") || strings.Contains(settled, "round 1 of 2") {
+			!strings.Contains(settled, "round 2 of 2 · under eu-west-1 · planned 14:24") || strings.Contains(settled, "round 1 of 2") {
 			t.Errorf("approve at round 2 settled\n%s\nwant it opened at round 2's plan, under the run's title", settled)
 		}
-		if !fw.out.shows("Nothing is destroyed. Apply 2 changes to data/etl?") {
+		if !fw.out.shows("Nothing will be destroyed. Apply 2 changes to data/etl?") {
 			t.Fatalf("the block reads %q, want round 2's question", fw.out.block)
 		}
 		fw.keys <- typed('a', at, time.Second)
@@ -66,8 +66,8 @@ func TestApproveOpensAtTheRoundWhoseQuestionWaits(t *testing.T) {
 		if end != flow.EndApproved || err != nil {
 			t.Errorf("Run() = %d, %v; want it ended on the approval", end, err)
 		}
-		if !strings.Contains(fw.out.settledText(), "follow the apply") {
-			t.Errorf("approve ended\n%s\nwant next, follow the apply", fw.out.settledText())
+		if !strings.Contains(fw.out.settledText(), "watch the apply") {
+			t.Errorf("approve ended\n%s\nwant next, watch the apply", fw.out.settledText())
 		}
 	})
 }
@@ -240,7 +240,7 @@ func TestAnAnswerLandedTakesNoOtherKey(t *testing.T) {
 		if len(got.all()) != 1 {
 			t.Errorf("a, q, a landed %v, want the first a alone", got.all())
 		}
-		if !strings.Contains(fw.out.settledText(), "3 destroyed. Apply 39 changes across 23 units?  approved 14:09") || !fw.out.shows("waiting for your sign-in") {
+		if !strings.Contains(fw.out.settledText(), "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:09 by you") || !fw.out.shows("waiting for your delete sign-in") {
 			t.Errorf("the rows settled end\n%s\nthe block %q; want the offer taken, then the wait for the sign-in", fw.out.settledText(), fw.out.block)
 		}
 		fw.keys <- terminal.Key{Kind: terminal.KeyCtrlC, At: at.Add(2 * time.Second)}
@@ -250,7 +250,7 @@ func TestAnAnswerLandedTakesNoOtherKey(t *testing.T) {
 			t.Errorf("Run() = %d, %v; want a detach", end, err)
 		}
 		settled := fw.out.settledText()
-		if strings.Contains(settled, "offer to apply its plan stands") || !strings.Contains(settled, "k7f2 waits for your sign-in") {
+		if strings.Contains(settled, "can still be applied until") || !strings.Contains(settled, "k7f2 waits for your delete sign-in") {
 			t.Errorf("detached, the rows settled end\n%s\nwant the run waiting for the sign-in, never the offer standing", settled)
 		}
 	})
@@ -274,7 +274,7 @@ func TestAnOfferHeldByAnotherRunStaysUp(t *testing.T) {
 		synctest.Wait()
 		fw.keys <- typed('a', at, time.Second)
 		synctest.Wait()
-		if !fw.out.shows("w3k1 holds these units: try again once it's done") || !fw.out.shows("a apply, then sign in   q done") {
+		if !fw.out.shows("run w3k1 is using some of these units: press a again once it's finished") || !fw.out.shows("a apply, then sign in   q not now") {
 			t.Errorf("the block reads %q, want the offer up, saying w3k1 holds its units", fw.out.block)
 		}
 		fw.keys <- typed('a', at, 2*time.Second)

@@ -1,5 +1,5 @@
  terrace  plan acme-prod/production            k7f2
- round 1 of 2 · eu-west-1 · planned 14:02
+ round 1 of 2 · under eu-west-1 · planned 14:02
  expires 15:02
 
  ◆ platform/ecr       planned · 1 to add         5s
@@ -314,9 +314,10 @@ xx" {
  ▲ destroys aws_lb_listener_rule.legacy_redirect
    (api/alb)
  ▲ destroys aws_route53_record.old_api (api/dns)
- ▲ drift: aws_security_group.db changed outside
-   terrace (api/database) · this apply puts it back
- · imports aws_s3_bucket.logs cleanly (data/bucket)
+ ▲ reverts aws_security_group.db,
+   changed outside OpenTofu (api/database)
+ · imports aws_s3_bucket.logs,
+   with no change to it (data/bucket)
 
  ◷ plan expired 15:02, not applied · 1h 02m
 
