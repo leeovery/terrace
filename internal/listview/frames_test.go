@@ -1,9 +1,7 @@
 package listview_test
 
 import (
-	"slices"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/leeovery/terrace/internal/flow"
@@ -12,7 +10,6 @@ import (
 	"github.com/leeovery/terrace/internal/listview"
 	"github.com/leeovery/terrace/internal/seam/seamtest"
 	"github.com/leeovery/terrace/internal/unit"
-	"github.com/rivo/uniseg"
 )
 
 // framesDir holds the lists' golden frames, copied from design/paper/round3's
@@ -39,64 +36,6 @@ func printed(t *testing.T, w, h int, rows []ink.Row) *frametest.Terminal {
 	return term
 }
 
-// etlNamed is why the runs frames disagree: they name d8x3's failed unit
-// data/etl, its path from acme-staging/staging, where d8x3's target is
-// acme-staging/staging/data and the engine names it from there, etl.
-const etlNamed = `the frame names d8x3's failed unit "data/etl", where the engine names it from d8x3's target, "etl"`
-
-// disagreeing are the frames known to disagree with what draws them: each
-// a finding reported, never a frame rewritten.
-var disagreeing = map[string]frametest.Disagreement{
-	"runs-52":  {Why: etlNamed, Held: shortened("data/etl failed", "etl failed", 5, tall)},
-	"runs-73":  {Why: etlNamed, Held: shortened("data/etl failed", "etl failed", 5, tall)},
-	"runs-108": {Why: etlNamed, Held: shortened("data/etl failed", "etl failed", 1, tableTop)},
-	"runs-138": {Why: etlNamed, Held: shortened("data/etl failed", "etl failed", 1, tableTop)},
-}
-
-// tableTop is the row a list's first row is drawn on, under its header and
-// a blank row.
-const tableTop = 2
-
-// shortened is a frame held with old, in a row, drawn as new, shorter, in
-// old's pen, blank to old's end, and what follows old drawn shift cells to
-// the left in every row from top to old's: a table's whose columns follow
-// old's, or with top past it, old's row alone.
-func shortened(old, new string, shift, top int) func(frametest.Grid) frametest.Grid {
-	return func(g frametest.Grid) frametest.Grid {
-		out := make(frametest.Grid, len(g))
-		for y, row := range g {
-			out[y] = slices.Clone(row)
-		}
-		for y := range g {
-			text := g[y : y+1].Text()[0]
-			before, _, ok := strings.Cut(text, old)
-			if !ok {
-				continue
-			}
-			col := uniseg.StringWidth(before)
-			end := col + uniseg.StringWidth(old)
-			blank := frametest.Cell{Glyph: " ", FG: "default", BG: "default"}
-			for i := col; i < end; i++ {
-				out[y][i].Glyph = " "
-			}
-			for i, r := range []rune(new) {
-				out[y][col+i].Glyph = string(r)
-			}
-			for i := col + uniseg.StringWidth(new); i < end; i++ {
-				out[y][i] = blank
-			}
-			for m := min(top, y); m <= y; m++ {
-				row := out[m]
-				copy(row[end-shift:], row[end:])
-				for i := len(row) - shift; i < len(row); i++ {
-					row[i] = blank
-				}
-			}
-		}
-		return out
-	}
-}
-
 // TestListFramesDrawAsTheirGoldenFrames holds each list, printed to a
 // virtual terminal at each frame's width, to its golden frame, cell for
 // cell.
@@ -112,7 +51,7 @@ func TestListFramesDrawAsTheirGoldenFrames(t *testing.T) {
 			drawn[name(stem)] = printed(t, w, tall, rows).ANSI()
 		}
 	}
-	frametest.Check(t, framesDir, drawn, disagreeing)
+	frametest.Check(t, framesDir, drawn, nil)
 }
 
 // framed are each list as the frames draw it, at width w.

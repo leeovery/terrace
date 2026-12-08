@@ -1,15 +1,15 @@
  terrace ─ ~/infra                                                                                                  3 accounts · 63 units
 
- ? k7f2  apply acme-prod/production       waits for your click and sign-in · ✖1 ▲3                                         expires in 52m
- ⠋ m3q9  plan acme-staging/staging/api    agent · 4 of 6 planned                                                                   1m 12s
+ ? k7f2  apply acme-prod/production       waits for your approval, then your delete sign-in · flags ✖1 ▲3             plan expires in 52m
+ ⠋ m3q9  plan acme-staging/staging/api    started by the agent · 4 of 6 units planned                                              1m 12s
 
-   acme-prod/production                           production    40 units · 4 match · ▲1 · ? k7f2
-   ├─ api · eu-west-1                                           8 units · ▲1
+   acme-prod/production                           production    40 units · 4 match · ▲1 drift · ? k7f2
+   ├─ api · eu-west-1                                           8 units · ▲1 drift
 ▌  │  ├─ database                                 production    3d ago   n4p8     ▲ drift  ? k7f2 +1 ~2 ±1
-   │  └─ 7 more
+   │  └─ 7 more units
    ├─ data · eu-west-1                                          8 units
-   ▼ 15 more below
+   ▼ 15 more rows below
  / datab                                                                                                 7 of 63 units match · esc clears
- ✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:
+ logins  ✓ acme-prod   ✓ acme-staging   ✗ acme-shared logged out; to log in:
    aws sso login --profile acme-shared
- ↑↓ move   ←→ out, in   ⏎ open   / find   s show   w watch   p plan   a apply   q quit
+ ↑↓ move   ⏎ open   esc clears   ctrl-c quit

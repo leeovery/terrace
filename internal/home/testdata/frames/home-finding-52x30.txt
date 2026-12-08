@@ -1,9 +1,9 @@
- terrace ─ ~/infra      ⠋ finding units · 41 so far
+ terrace ─ ~/infra                  ⠋ finding units
 
- ? k7f2  apply acme-prod/production  expires in 52m
-         waits for your click and sign-in · ✖1 ▲3
+ ? k7f2  apply …/production     plan expires in 52m
+         waits for your approval … · flags ✖1 ▲3
  ⠋ m3q9  plan acme-staging/staging/api       1m 12s
-         agent · 4 of 6 planned
+         by the agent · 4 of 6 units planned
 
  acme-prod/production › api · eu-west-1
  8 units · ▲1 drift
@@ -19,12 +19,12 @@
 
  api/database  acme-prod/production/api/eu-west-1
  tier       production · apply and destroy need you
- applied    3d ago by n4p8 ✓
+ applied    3d ago in run n4p8 ✓
  drift      ▲ aws_security_group.db
- in k7f2    +1 ~2 ±1  waits for you
+ run k7f2   +1 ~2 ±1 · waits for your approval
  needs      platform/kms, platform/vpc
- needed by  api/service, ops/alarms
+ needed by  api/service
 
- ✓ 2 signed in   ✗ acme-shared signed out:
+ ✓ 2 accounts logged in   ✗ acme-shared logged out:
    aws sso login --profile acme-shared
- ↑↓ move   ←→ out, in   ⏎ open   / find   q quit
+ ↑↓ move   ←→ columns   ⏎ open   / search   q quit
