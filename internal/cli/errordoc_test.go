@@ -302,7 +302,7 @@ func TestAnInterruptedCommandSaysSo(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		var stdout, stderr bytes.Buffer
-		root := cli.NewRootCommand(w.deps()) //nolint:contextcheck // each command's context is cmd.Context(), which Execute sets from ctx
+		root := cli.NewRootCommand(w.deps())
 		root.SetOut(&stdout)
 		root.SetErr(&stderr)
 		code := cli.Execute(ctx, root, args, cli.ShowError(&stderr, w.getenv, nil))
