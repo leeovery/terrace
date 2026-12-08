@@ -207,6 +207,9 @@ func waits(w *seam.Wait, name func(unit.Path) string) string {
 	case seam.WaitReasonOutputChange:
 		return "reads the new outputs of " + units
 	case seam.WaitReasonDependency:
+		if len(from) > 1 {
+			return "needs " + units + ", which wait"
+		}
 		return "needs " + units + ", which waits"
 	case seam.WaitReasonStale:
 		return "OpenTofu found its plan stale"

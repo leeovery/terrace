@@ -178,10 +178,21 @@ func TestAnExpiredCloseSaysHowFarItsRoundHadCome(t *testing.T) {
 // where something did.
 func TestTheShowStepAfterACancelSaysWhatAppliedWhereAnythingDid(t *testing.T) {
 	t.Parallel()
-	for applied, want := range map[int]string{24: "see what applied, and the log", 0: "see each unit's changes, and the log"} {
-		if got := flow.Lead(seam.StateCancelled, seam.StepKindShow, applied); got != want {
-			t.Errorf("Lead(cancelled, show, %d) = %q, want %q", applied, got, want)
-		}
+	tests := []struct {
+		name    string
+		applied int
+		want    string
+	}{
+		{"changes applied", 24, "see what applied, and the log"},
+		{"nothing applied", 0, "see each unit's changes, and the log"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := flow.Lead(seam.StateCancelled, seam.StepKindShow, tt.applied); got != tt.want {
+				t.Errorf("Lead(cancelled, show, %d) = %q, want %q", tt.applied, got, tt.want)
+			}
+		})
 	}
 }
 

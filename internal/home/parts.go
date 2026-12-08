@@ -145,12 +145,22 @@ func (h *Home) going(c *canvas, y int, now time.Time) {
 			room := c.end() - goingVerb
 			c.run(goingVerb, y, ink.CutSpans(h.goingState(r, room), room)...)
 		} else {
-			c.put(goingVerb, y, cutWhat(r, stateX-2-goingVerb), ink.Plain)
-			room := c.end() - ink.Width(at.Text) - 2 - stateX
-			c.run(stateX, y, ink.CutSpans(h.goingState(r, room), room)...)
+			h.goingOnOneRow(c, y, r, stateX, c.end()-ink.Width(at.Text)-2)
 		}
 		y++
 	}
+}
+
+// goingOnOneRow draws r's verb and target, and from stateX its state up to
+// end, on row y: where a waiting run's flags wouldn't fit, its state starts
+// as far left as they need, its target cut to make room.
+func (h *Home) goingOnOneRow(c *canvas, y int, r listview.Run, stateX, end int) {
+	if r.State.Asking() {
+		stateX = min(stateX, end-ink.SpansWidth(flagCounts(r.Summary)))
+	}
+	c.put(goingVerb, y, cutWhat(r, stateX-2-goingVerb), ink.Plain)
+	room := end - stateX
+	c.run(stateX, y, ink.CutSpans(h.goingState(r, room), room)...)
 }
 
 // cutWhat is r's verb and target in room cells, its target cut from its
@@ -173,14 +183,18 @@ func (h *Home) goingAt(r listview.Run, now time.Time) string {
 }
 
 // goingState is how r stands, in room cells: what it waits for, yellow,
-// and its flags counted by level, the words giving way before the flags;
-// or who started it and how far it's come, faint.
+// and its flags counted by level, the words giving way before the flags,
+// and going where no word fits beside them; or who started it and how far
+// it's come, faint.
 func (h *Home) goingState(r listview.Run, room int) []ink.Span {
 	if r.State.Asking() {
 		words, pen := r.Stands(listview.When{})
 		flags := flagCounts(r.Summary)
 		if len(flags) > 0 {
 			room -= ink.Width(sep.Text) + ink.SpansWidth(flags)
+			if room < 1 {
+				return flags
+			}
 		}
 		return joined([]ink.Span{ink.S(cutWhole(words, room), pen)}, flags)
 	}

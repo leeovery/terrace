@@ -47,7 +47,7 @@ func TestAgesReadInTheirUnit(t *testing.T) {
 // unit it waits on, as a sentence lists them.
 func TestWhyAUnitWaitsNamesEachUnitItWaitsOn(t *testing.T) {
 	t.Parallel()
-	stream, bucket := mustPath(t, "data/stream"), mustPath(t, "data/bucket")
+	stream, bucket, queue := mustPath(t, "data/stream"), mustPath(t, "data/bucket"), mustPath(t, "data/queue")
 	tests := []struct {
 		name string
 		wait seam.Wait
@@ -57,6 +57,11 @@ func TestWhyAUnitWaitsNamesEachUnitItWaitsOn(t *testing.T) {
 		{"new outputs", seam.Wait{Reason: seam.WaitReasonOutputChange, From: []unit.Path{stream}}, "reads the new outputs of data/stream"},
 		{"new outputs of two", seam.Wait{Reason: seam.WaitReasonOutputChange, From: []unit.Path{stream, bucket}},
 			"reads the new outputs of data/stream and data/bucket"},
+		{"new outputs of three", seam.Wait{Reason: seam.WaitReasonOutputChange, From: []unit.Path{stream, bucket, queue}},
+			"reads the new outputs of data/stream, data/bucket and data/queue"},
+		{"a dependency", seam.Wait{Reason: seam.WaitReasonDependency, From: []unit.Path{stream}}, "needs data/stream, which waits"},
+		{"a dependency on two", seam.Wait{Reason: seam.WaitReasonDependency, From: []unit.Path{stream, bucket}},
+			"needs data/stream and data/bucket, which wait"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

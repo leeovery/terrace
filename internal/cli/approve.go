@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -157,9 +158,17 @@ func (c commands) warnRecorded(w io.Writer, recorded error) {
 }
 
 // expiredUnanswered reports whether e refuses an approve of the very
-// question that expired: a late Yes, which plans again (4.4.5).
+// question that expired with no approval landed: a late Yes, which plans
+// again (4.4.5). One approved before it expired, its apply not begun or
+// its delete sign-in not given, was answered.
 func expiredUnanswered(e *record.NotWaitingError) bool {
-	return e.Run.State == seam.StateExpired && e.Answered != nil && e.Answered.Answered.Answer == seam.AnswerExpired
+	if e.Run.State != seam.StateExpired || e.Answered == nil || e.Answered.Answered.Answer != seam.AnswerExpired {
+		return false
+	}
+	q := e.Answered.Answered.Question
+	return !slices.ContainsFunc(e.Run.Answers, func(a record.Answer) bool {
+		return a.Answered.Answer == seam.AnswerApproved && a.Answered.Question == q
+	})
 }
 
 // approved is what approve tells the agent of the run in st, once its
