@@ -118,10 +118,10 @@ func TestE2EApproveThroughThePrompt(t *testing.T) {
 	asked := w.hook("terrace approve " + string(r.Code))
 	code, out := w.yes(asked)
 
-	if prefix := "terrace " + string(r.Code) + ": apply " + prodVPC + " (tier production) · "; !strings.HasPrefix(asked.Reason, prefix) || !strings.HasSuffix(asked.Reason, " · then the apply") {
+	if prefix := "terrace " + string(r.Code) + ": apply " + prodVPC + " (tier production) · "; !strings.HasPrefix(asked.Reason, prefix) || !strings.Contains(asked.Reason, " · Yes applies ") || strings.Contains(asked.Reason, "delete sign-in") {
 		t.Errorf("the prompt's reason = %q; want terrace's one-line summary of the run", asked.Reason)
 	}
-	if want := "approved; " + string(r.Code) + " is applying: terrace watch " + string(r.Code) + "\n"; code != 0 || out != want {
+	if want := "approved; " + string(r.Code) + " goes on to apply: terrace watch " + string(r.Code) + "\n"; code != 0 || out != want {
 		t.Errorf("terrace approve = %d, %q; want 0 and %q", code, out, want)
 	}
 	if done := w.wait(r.Code, 0); done.State != seam.StateDone {
@@ -145,10 +145,10 @@ func TestE2EApproveOfAReplacementLeavesTheSignInToTheUser(t *testing.T) {
 	asked := w.hook("terrace approve " + string(r.Code))
 	code, out := w.yes(asked)
 
-	if !strings.HasSuffix(asked.Reason, " · then the delete sign-in") {
+	if !strings.HasSuffix(asked.Reason, "; then your delete sign-in, in terrace watch "+string(r.Code)) {
 		t.Errorf("the prompt's reason = %q; want it to lead to the delete sign-in", asked.Reason)
 	}
-	if want := "approved; waiting for the delete sign-in in the user's terminal: terrace watch " + string(r.Code) + "\n"; code != 4 || out != want {
+	if want := "approved; " + string(r.Code) + " now waits for the user's delete sign-in, which they give in their own terminal: terrace watch " + string(r.Code) + "\n"; code != 4 || out != want {
 		t.Errorf("terrace approve = %d, %q; want 4 and %q", code, out, want)
 	}
 	_, shown := w.terrace("show", string(r.Code), "--json")
@@ -171,10 +171,10 @@ func TestE2EAPlansOfferTakenThroughThePrompt(t *testing.T) {
 	asked := w.hook("terrace approve " + string(r.Code))
 	code, out := w.yes(asked)
 
-	if prefix := "terrace " + string(r.Code) + ": plan " + prodVPC + " (tier production) · "; !strings.HasPrefix(asked.Reason, prefix) || !strings.HasSuffix(asked.Reason, " · then the apply") {
+	if prefix := "terrace " + string(r.Code) + ": plan " + prodVPC + " (tier production) · "; !strings.HasPrefix(asked.Reason, prefix) || !strings.Contains(asked.Reason, " · Yes applies ") || strings.Contains(asked.Reason, "delete sign-in") {
 		t.Errorf("the prompt's reason = %q; want the plan's one-line summary, leading to the apply", asked.Reason)
 	}
-	if want := "approved; " + string(r.Code) + " is applying: terrace watch " + string(r.Code) + "\n"; code != 0 || out != want {
+	if want := "approved; " + string(r.Code) + " goes on to apply: terrace watch " + string(r.Code) + "\n"; code != 0 || out != want {
 		t.Errorf("terrace approve = %d, %q; want 0 and %q", code, out, want)
 	}
 	if done := w.wait(r.Code, 0); done.State != seam.StateDone {
@@ -290,10 +290,10 @@ func TestE2EClaudeCodeSessionRunbook(t *testing.T) {
 	w.asked(clicked.Code, 1)
 	asked := w.hook("terrace approve " + string(clicked.Code))
 	code, out := w.yes(asked)
-	if want := "terrace " + string(clicked.Code) + ": apply " + prodService + " (tier production) · ~2 · then the apply"; asked.Reason != want {
+	if want := "terrace " + string(clicked.Code) + ": apply " + prodService + " (tier production) · Yes applies 2 changes to service"; asked.Reason != want {
 		t.Errorf("the prompt's reason = %q, want %q", asked.Reason, want)
 	}
-	if want := "approved; " + string(clicked.Code) + " is applying: terrace watch " + string(clicked.Code) + "\n"; code != 0 || out != want {
+	if want := "approved; " + string(clicked.Code) + " goes on to apply: terrace watch " + string(clicked.Code) + "\n"; code != 0 || out != want {
 		t.Errorf("terrace approve = %d, %q; want 0 and %q", code, out, want)
 	}
 	if done := w.wait(clicked.Code, 0); done.State != seam.StateDone {
@@ -316,10 +316,10 @@ func TestE2EClaudeCodeSessionRunbook(t *testing.T) {
 
 	asked = w.hook("terrace approve " + string(replaced.Code))
 	code, out = w.yes(asked)
-	if !strings.HasSuffix(asked.Reason, " · ✖ replaces terraform_data.main, which holds data · then the delete sign-in") {
+	if !strings.Contains(asked.Reason, " · ✖ replaces terraform_data.main, which holds data · Yes applies ") || !strings.HasSuffix(asked.Reason, "; then your delete sign-in, in terrace watch "+string(replaced.Code)) {
 		t.Errorf("the prompt's reason = %q; want the replacement flagged, leading to the delete sign-in", asked.Reason)
 	}
-	if want := "approved; waiting for the delete sign-in in the user's terminal: terrace watch " + string(replaced.Code) + "\n"; code != 4 || out != want {
+	if want := "approved; " + string(replaced.Code) + " now waits for the user's delete sign-in, which they give in their own terminal: terrace watch " + string(replaced.Code) + "\n"; code != 4 || out != want {
 		t.Errorf("terrace approve = %d, %q; want 4 and %q", code, out, want)
 	}
 	runs, listed := w.listed()

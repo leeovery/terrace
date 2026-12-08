@@ -20,10 +20,11 @@ func TestTheTextsSayWhatTheQuestionAsksFor(t *testing.T) {
 	asking := record.RunState{
 		Code: "k7f2", Verb: config.VerbApply,
 		State: seam.StateWaiting, Round: 2, Needs: seam.NeedClick, Summary: &seam.Summary{Round: 2, Needs: seam.NeedClickAndSignin},
+		Question: seam.Question{Round: 2, Seq: 1},
 	}
 	b := brief(asking, "acme-prod/production", time.UTC)
-	if line := flow.OneLine(b); !strings.HasSuffix(line, "then the apply") {
-		t.Errorf("the one-line summary = %q, want it to lead to the apply", line)
+	if line := flow.OneLine(b); strings.Contains(line, "delete sign-in") {
+		t.Errorf("the one-line summary = %q, want it to need no delete sign-in", line)
 	}
 	if compact := flow.Compact(b); !strings.Contains(compact, "needs your approval\n") {
 		t.Errorf("the compact summary =\n%s\nwant it to need the approval", compact)
@@ -48,6 +49,32 @@ func TestTheTextsSayWhatTheQuestionAsksFor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := asks(tt.st); got != tt.want {
 				t.Errorf("asks() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// Rule 1 of CLAUDE.md's Words: the texts say how the summary's own
+// question was answered, never an answer to an earlier round's question.
+func TestTheTextsTakeTheAnswerToTheSummarysQuestion(t *testing.T) {
+	at := time.Date(2026, 1, 2, 14, 10, 0, 0, time.UTC)
+	approvedOf := func(q seam.Question) []record.Answer {
+		return []record.Answer{{Answered: seam.Answered{Question: q, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}, At: at}}
+	}
+	r1, r2 := seam.Question{Round: 1, Seq: 1}, seam.Question{Round: 2, Seq: 2}
+	tests := []struct {
+		name string
+		st   record.RunState
+		want seam.Answer
+	}{
+		{"answered at the summary's round", record.RunState{Question: r2, Answers: approvedOf(r2), Summary: &seam.Summary{Round: 2}}, seam.AnswerApproved},
+		{"answered at an earlier round", record.RunState{Question: r1, Answers: approvedOf(r1), Summary: &seam.Summary{Round: 2}}, ""},
+		{"unanswered", record.RunState{Question: r2, Summary: &seam.Summary{Round: 2}}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := brief(tt.st, "acme-prod/production", time.UTC).Answer; got != tt.want {
+				t.Errorf("brief().Answer = %q, want %q", got, tt.want)
 			}
 		})
 	}

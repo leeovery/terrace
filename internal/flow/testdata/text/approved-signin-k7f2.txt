@@ -1,1 +1,1 @@
-approved; waiting for the delete sign-in in the user's terminal: terrace watch k7f2
+approved; k7f2 now waits for the user's delete sign-in, which they give in their own terminal: terrace watch k7f2

@@ -1,1 +1,1 @@
-terrace h3w8: apply acme-shared/shared (tier shared) · +1 ~2 →1 ⊖1 · then the apply
+terrace h3w8: apply acme-shared/shared (tier shared) · Yes applies 5 changes across 3 units

@@ -88,7 +88,7 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace <code 1> · apply acme-prod/production/platform/eu-west-1/vpc · tier production\nplanned <clock> · expires <clock> · needs your approval\n\n+1 add · ~0 change · ±0 replace · -0 destroy · ←0 import\n1 unit change\n\nto see it in full:\nterrace show <code 1>\n"
+    "compact": "terrace <code 1> · apply acme-prod/production/platform/eu-west-1/vpc · tier production\nplanned <clock> · rejected <clock>\n\n1 to add\n1 unit will change\n\nto see the run in full:\nterrace show <code 1>\n"
   },
   "results": [
     {

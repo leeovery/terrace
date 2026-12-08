@@ -209,7 +209,7 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace <code 1> · apply acme-prod/production/api/eu-west-1/service · tier production\nplanned <clock> · expires <clock> · needs your approval\n\n· api/service waits for round 3: needs api/database applied first\n\n+4 add · ~0 change · ±0 replace · -0 destroy · ←0 import\n2 units change\n\nto see it in full:\nterrace show <code 1>\n"
+    "compact": "terrace <code 1> · apply acme-prod/production/api/eu-west-1/service · tier production\nplanned <clock> · approved <clock>\n\n· api/service waits for round 3: needs api/database applied first\n\n4 to add\n2 units will change\n\nto see the run in full:\nterrace show <code 1>\n"
   },
   "results": [
     {

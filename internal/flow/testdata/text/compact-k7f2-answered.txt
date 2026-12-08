@@ -1,5 +1,5 @@
 terrace k7f2 · apply acme-prod/production · tier production
-planned 14:02 · expires 15:02 · needs your approval, then your delete sign-in
+planned 14:02 · approved 14:10
 
 ✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data
 ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
@@ -8,8 +8,8 @@ planned 14:02 · expires 15:02 · needs your approval, then your delete sign-in
 · imports aws_s3_bucket.logs cleanly (data/bucket)
 · data/etl waits for round 2: needs data/stream applied first
 
-+17 add · ~20 change · ±1 replace · -2 destroy · ←1 import
-24 units change, 16 unchanged
+17 to add, 20 to change, 1 to replace, 2 to destroy, 1 to import
+24 units will change, 16 won't
 
-to see it in full:
+to see the run in full:
 terrace show k7f2
