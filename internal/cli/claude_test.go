@@ -125,7 +125,7 @@ func TestClaudeNamesItsFilesFromTheFolderItRunsIn(t *testing.T) {
 		"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails\n" +
 		"../.claude/skills/terrace/SKILL.md\n" +
 		"  the agent's guide, as a skill\n" +
-		"\n" + commitBoth
+		"\nCommit both files so every clone has them, and start a new Claude Code session in .. to load the hook.\n"
 	if stdout != want {
 		t.Errorf("terrace claude = %q, want %q", stdout, want)
 	}
@@ -144,7 +144,7 @@ func TestClaudeSaysWhatUndoesTheHook(t *testing.T) {
 
 	const undoes = " turns off every hook (disableAllHooks), terrace's included, so the agent can't ask you to approve runs through Claude Code. terrace claude leaves it alone: remove it.\n"
 	want := w.claude.User + undoes +
-		w.claude.Managed + " isn't valid Claude Code settings: /permissions holds the wrong kind of value. Until it's fixed, the agent can't approve runs through Claude Code.\n" +
+		w.claude.Managed + " isn't valid Claude Code settings: /permissions holds the wrong kind of value, so the agent can't approve runs through Claude Code until it's fixed\n" +
 		"terrace claude added:\n" + addsEverything + "\n" + commitBoth
 	if code != 0 || stdout != want {
 		t.Errorf("terrace claude = %d, %q; want 0 and %q", code, stdout, want)
@@ -169,7 +169,7 @@ func TestClaudeRefusesSettingsChangedWhileItAsked(t *testing.T) {
 
 	code, _, stderr := w.terrace("claude")
 
-	want := "terrace: " + settings + " changed while terrace claude asked, so nothing is written: run terrace claude again\n"
+	want := "terrace: .claude/settings.json changed while terrace claude asked, so nothing is written: run terrace claude again\n"
 	if code != 3 || stderr != want {
 		t.Errorf("terrace claude = %d, %q; want 3 and %q", code, stderr, want)
 	}
@@ -219,7 +219,7 @@ func TestClaudeRefusesSettingsItCantRead(t *testing.T) {
 
 	code, stdout, stderr := w.terrace("claude")
 
-	want := "terrace: " + settings + " isn't valid Claude Code settings: /permissions holds the wrong kind of value. Until it's fixed, the agent can't approve runs through Claude Code.\n"
+	want := "terrace: .claude/settings.json isn't valid Claude Code settings: /permissions holds the wrong kind of value, so the agent can't approve runs through Claude Code until it's fixed\n"
 	if code != 3 || stdout != "" || stderr != want {
 		t.Errorf("terrace claude = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
 	}
@@ -261,8 +261,8 @@ func TestClaudeSaysWhichSettingsArentJSON(t *testing.T) {
 	}
 }
 
-// Where claude changes one file alone, it names that file in what to do
-// next.
+// Where claude changes one file alone, it says what it did to it, and
+// names it in what to do next.
 func TestClaudeNamesTheOneFileItChanged(t *testing.T) {
 	w := newWorld(t)
 	w.onDisk()
@@ -273,8 +273,68 @@ func TestClaudeNamesTheOneFileItChanged(t *testing.T) {
 
 	_, stdout, _ := w.terrace("claude")
 
-	want := "terrace claude added:\n.claude/skills/terrace/SKILL.md\n  the agent's guide, updated to this version of terrace\n\n" +
+	want := "terrace claude updated:\n.claude/skills/terrace/SKILL.md\n  the agent's guide, updated to this version of terrace\n\n" +
 		"Commit .claude/skills/terrace/SKILL.md so every clone has it, and start a new Claude Code session here to load it.\n"
+	if stdout != want {
+		t.Errorf("terrace claude = %q, want %q", stdout, want)
+	}
+}
+
+// Settings that can't be read in a repo claude has set up: claude says
+// the rules and hook are there, but won't work until they're fixed.
+func TestClaudeSaysASetUpRepoWontWorkWhileSettingsCantBeRead(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	if code, _, stderr := w.terrace("claude"); code != 0 {
+		t.Fatalf("terrace claude = %d, %q", code, stderr)
+	}
+	writeFile(t, filepath.Join(w.root, ".claude", "settings.local.json"), `{bad`)
+
+	code, stdout, _ := w.terrace("claude")
+
+	want := ".claude/settings.local.json isn't valid JSON, so the agent can't approve runs through Claude Code until it's fixed\n" +
+		"  jsontext: invalid character 'b' at start of value after offset 1\n" +
+		"terrace's rules and hook are in .claude/settings.json, but won't work until the settings above are fixed\n"
+	if code != 0 || stdout != want {
+		t.Errorf("terrace claude = %d, %q; want 0 and %q", code, stdout, want)
+	}
+}
+
+// Where claude adds to both files but the hook was there already, a new
+// session loads what it added, not the hook.
+func TestClaudeSaysANewSessionLoadsWhatItAdded(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	writeFile(t, filepath.Join(w.root, ".claude", "settings.json"), `{"permissions": {"ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", `+
+		`"Edit(/.claude/settings.json)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", `+
+		`"hooks": [{"type": "command", "command": "terrace hook || exit 2", "onFailure": "block"}]}]}}`)
+
+	_, stdout, _ := w.terrace("claude")
+
+	want := "terrace claude added:\n.claude/settings.json\n  ask rule  Edit(/.claude/settings.local.json)\n" +
+		".claude/skills/terrace/SKILL.md\n  the agent's guide, as a skill\n\n" +
+		"Commit both files so every clone has them, and start a new Claude Code session here to load them.\n"
+	if stdout != want {
+		t.Errorf("terrace claude = %q, want %q", stdout, want)
+	}
+}
+
+// In a terminal, claude asks and answers in the words of what it does: an
+// update of the one file it changes.
+func TestClaudeAsksInTheWordsOfWhatItDoes(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	if code, _, stderr := w.terrace("claude"); code != 0 {
+		t.Fatalf("terrace claude = %d, %q", code, stderr)
+	}
+	writeFile(t, filepath.Join(w.root, ".claude", "skills", "terrace", "SKILL.md"), "an older guide")
+	w.terminals = cli.Terminals{Stdin: true, Stdout: true}
+	w.stdin = "y\n"
+
+	_, stdout, _ := w.terrace("claude")
+
+	want := "terrace claude will update:\n.claude/skills/terrace/SKILL.md\n  the agent's guide, updated to this version of terrace\n\n" +
+		"Update it? (y/n) Updated. Commit .claude/skills/terrace/SKILL.md so every clone has it, and start a new Claude Code session here to load it.\n"
 	if stdout != want {
 		t.Errorf("terrace claude = %q, want %q", stdout, want)
 	}

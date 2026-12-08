@@ -105,7 +105,7 @@ func TestReadGuardsTheOtherSettingsFiles(t *testing.T) {
 // it refuses (5.6.2–5.6.5, 5.6.10), the approve it passes to the prompt
 // (5.6.5), and the writes it asks about (5.6.8), every evasion included.
 func TestRead(t *testing.T) {
-	approveK7f2 := hook.ApproveForm{Code: "k7f2"}
+	approveK7f2 := hook.ApproveForm{Code: "k7f2", Approve: true}
 	tests := []struct {
 		name string
 		line string
@@ -126,9 +126,9 @@ func TestRead(t *testing.T) {
 		{"refuses approve under env", "env terrace approve k7f2", refused(approveK7f2)},
 		{"refuses approve under command", "command terrace approve k7f2", refused(approveK7f2)},
 		{"refuses approve under exec", "exec terrace approve k7f2", refused(approveK7f2)},
-		{"refuses approve under xargs", "echo k7f2 | xargs terrace approve", refused(hook.ApproveForm{}, unreadable(hook.ReasonXargs, "terrace"))},
+		{"refuses approve under xargs", "echo k7f2 | xargs terrace approve", refused(hook.ApproveForm{Approve: true}, unreadable(hook.ReasonXargs, "terrace"))},
 		{"refuses approve with a variable before it", "FOO=1 terrace approve k7f2", refused(approveK7f2)},
-		{"refuses approve with a flag after it", "terrace approve k7f2 --question r1q1", refused(hook.ApproveForm{Code: "k7f2", Question: true})},
+		{"refuses approve with a flag after it", "terrace approve k7f2 --question r1q1", refused(hook.ApproveForm{Code: "k7f2", Approve: true, Question: true})},
 		{"refuses approve with a flag before it", "terrace -v approve k7f2", refused(approveK7f2)},
 		{"refuses approve after another command", "cd /srv/infra && terrace approve k7f2", refused(approveK7f2)},
 		{"refuses approve before another command", "terrace approve k7f2; echo done", refused(approveK7f2)},
@@ -150,7 +150,7 @@ func TestRead(t *testing.T) {
 		{"refuses approve by zsh's equals expansion", "=terrace approve k7f2", refused(approveK7f2)},
 		{"refuses approve in a function", "f() { terrace approve k7f2; }; f", refused(approveK7f2)},
 		{"refuses approve in an if", "if true; then terrace approve k7f2; fi", refused(approveK7f2)},
-		{"refuses approve in a loop", "for c in k7f2; do terrace approve $c; done", refused(hook.ApproveForm{})},
+		{"refuses approve in a loop", "for c in k7f2; do terrace approve $c; done", refused(hook.ApproveForm{Approve: true})},
 		{"refuses approve in a here-document to a shell", "bash <<'EOF'\nterrace approve k7f2\nEOF", refused(approveK7f2)},
 		{"refuses approve in a here-string to a shell", "bash <<< 'terrace approve k7f2'", refused(approveK7f2)},
 		{"refuses approve under timeout", "timeout 10 terrace approve k7f2", refused(approveK7f2)},
@@ -162,15 +162,15 @@ func TestRead(t *testing.T) {
 		{"refuses a computed command under terrace", "terrace $cmd k7f2", refused(unreadable(hook.ReasonComputedWords, "terrace"))},
 
 		// 5.6.4, 5.6.5: approve or its --question anywhere among terrace's words.
-		{"refuses --question before approve", "terrace --question r1q1 approve k7f2", refused(hook.ApproveForm{Code: "k7f2", Question: true})},
-		{"refuses --question= before approve", "terrace --question=r1q1 approve k7f2", refused(hook.ApproveForm{Code: "k7f2", Question: true})},
-		{"refuses --question between approve and its code", "terrace approve --question r1q1 k7f2", refused(hook.ApproveForm{Question: true})},
+		{"refuses --question before approve", "terrace --question r1q1 approve k7f2", refused(hook.ApproveForm{Code: "k7f2", Approve: true, Question: true})},
+		{"refuses --question= before approve", "terrace --question=r1q1 approve k7f2", refused(hook.ApproveForm{Code: "k7f2", Approve: true, Question: true})},
+		{"refuses --question between approve and its code", "terrace approve --question r1q1 k7f2", refused(hook.ApproveForm{Approve: true, Question: true})},
 		{"refuses --question with no approve", "terrace --question r1q1 show k7f2", refused(hook.ApproveForm{Question: true})},
-		{"refuses approve after another command of terrace's", "terrace help approve", refused(hook.ApproveForm{})},
-		{"refuses approve by a name in capitals", "TERRACE approve k7f2 --question r1q1", refused(hook.ApproveForm{Code: "k7f2", Question: true})},
+		{"refuses approve after another command of terrace's", "terrace help approve", refused(hook.ApproveForm{Approve: true})},
+		{"refuses approve by a name in capitals", "TERRACE approve k7f2 --question r1q1", refused(hook.ApproveForm{Code: "k7f2", Approve: true, Question: true})},
 		{"refuses approve by a capitalised name alone", "Terrace approve k7f2", refused(approveK7f2)},
-		{"refuses approve a brace expands to", "terrace {approve,show} k7f2", refused(hook.ApproveForm{})},
-		{"refuses approve under env -S", "env --split-string='terrace approve k7f2 --question r1q1'", refused(hook.ApproveForm{Code: "k7f2", Question: true})},
+		{"refuses approve a brace expands to", "terrace {approve,show} k7f2", refused(hook.ApproveForm{Approve: true})},
+		{"refuses approve under env -S", "env --split-string='terrace approve k7f2 --question r1q1'", refused(hook.ApproveForm{Code: "k7f2", Approve: true, Question: true})},
 		{"refuses a terrace a glob names", "terr?ce approve k7f2", refused(approveK7f2, unreadable(hook.ReasonComputedCommand, "terr?ce"))},
 		{"refuses a terrace a brace names", "{terrace,} approve k7f2", refused(approveK7f2, unreadable(hook.ReasonComputedCommand, "terrace"))},
 		{"refuses approve with its output redirected", "terrace approve k7f2 2>&1", refused(approveK7f2)},
@@ -431,10 +431,10 @@ func TestRead(t *testing.T) {
 
 		// 5.6.4, 5.6.5: terrace with approve or --question after it is
 		// refused, whatever runs it, a mention included.
-		{"refuses approve under a runner it doesn't know", "caffeinate terrace approve k7f2 --question r1q1", refused(hook.ApproveForm{Code: "k7f2", Question: true})},
+		{"refuses approve under a runner it doesn't know", "caffeinate terrace approve k7f2 --question r1q1", refused(hook.ApproveForm{Code: "k7f2", Approve: true, Question: true})},
 		{"refuses --question to terrace under a runner it doesn't know", "gtimeout 60 terrace show k7f2 --question r1q1", refused(hook.ApproveForm{Question: true})},
 		{"refuses approve echoed, as it can't tell a mention", "echo terrace approve k7f2", refused(approveK7f2)},
-		{"refuses approve under env -S", "env -S'terrace' approve k7f2 --question r1q1", refused(hook.ApproveForm{Code: "k7f2", Question: true})},
+		{"refuses approve under env -S", "env -S'terrace' approve k7f2 --question r1q1", refused(hook.ApproveForm{Code: "k7f2", Approve: true, Question: true})},
 
 		// 5.6.3, 5.6.10: a runner it knows is read exactly; one it
 		// doesn't, from its first word naming a tool, terrace or a shell,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -38,7 +39,7 @@ func (c commands) claudeCommand() *cobra.Command {
 			}
 			changes, err := claudecode.Setup{Where: c.claudeWhere(r), Skill: guide.Skill()}.Changes()
 			if err != nil {
-				return within(r, err)
+				return withinClaude(r, err)
 			}
 			w := cmd.OutOrStdout()
 			if err := apartFromGitTop(w, r); err != nil {
@@ -55,9 +56,10 @@ func (c commands) claudeCommand() *cobra.Command {
 				return c.claudeAsked(cmd.InOrStdin(), w, r, changes, pal)
 			}
 			if err := changes.Write(); err != nil {
-				return within(r, err)
+				return withinClaude(r, err)
 			}
-			_, err = fmt.Fprintf(w, "terrace claude added:\n%s\n%s\n", listed(r, changes, nil), added(r, changes))
+			_, done := changing(changes)
+			_, err = fmt.Fprintf(w, "terrace claude %s:\n%s\n%s\n", done, listed(r, changes, nil), added(r, changes))
 			return err
 		},
 	}
@@ -143,7 +145,12 @@ func untilPutRight(changes claudecode.Changes) string {
 // once they say yes.
 func (c commands) claudeAsked(in io.Reader, w io.Writer, r runs.Repo, changes claudecode.Changes, pal ink.Palette) error {
 	explain := func(meaning string) string { return pal.SGR(ink.Faint) + meaning + pal.Reset() }
-	if _, err := fmt.Fprintf(w, "terrace claude will add:\n%s\nAdd them? (y/n) ", listed(r, changes, explain)); err != nil {
+	will, done := changing(changes)
+	them := "them"
+	if items(changes) == 1 {
+		them = "it"
+	}
+	if _, err := fmt.Fprintf(w, "terrace claude will %s:\n%s\n%s %s? (y/n) ", will, listed(r, changes, explain), capitalised(will), them); err != nil {
 		return err
 	}
 	answer, _ := bufio.NewReader(in).ReadString('\n') // what a failed read leaves answers no
@@ -152,14 +159,38 @@ func (c commands) claudeAsked(in io.Reader, w io.Writer, r runs.Repo, changes cl
 		return err
 	}
 	if err := changes.Write(); err != nil {
-		return within(r, err)
+		return withinClaude(r, err)
 	}
-	_, err := fmt.Fprintf(w, "Added. %s\n", added(r, changes))
+	_, err := fmt.Fprintf(w, "%s. %s\n", capitalised(done), added(r, changes))
 	return err
 }
 
+// changing is what changes do, as a verb about to and done: they add the
+// settings' items and a new skill, and update a skill that's there.
+func changing(changes claudecode.Changes) (will, done string) {
+	adds := len(changes.Missing) > 0 || changes.Skill == claudecode.SkillNew
+	switch {
+	case changes.Skill != claudecode.SkillUpdated:
+		return "add", "added"
+	case adds:
+		return "add and update", "added and updated"
+	}
+	return "update", "updated"
+}
+
+// items is the number of items changes list.
+func items(changes claudecode.Changes) int {
+	n := len(changes.Missing)
+	if changes.Skill != claudecode.SkillKept {
+		n++
+	}
+	return n
+}
+
+func capitalised(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
 // added is what to do once changes are written: commit the files they
-// change, and start a new session, which reads them.
+// change, and start a new session in r's root, which reads them.
 func added(r runs.Repo, changes claudecode.Changes) string {
 	var files []string
 	if len(changes.Missing) > 0 {
@@ -168,10 +199,18 @@ func added(r runs.Repo, changes claudecode.Changes) string {
 	if changes.Skill != claudecode.SkillKept {
 		files = append(files, fromCwd(r, claudecode.SkillFile))
 	}
-	if len(files) == 1 {
-		return fmt.Sprintf("Commit %s so every clone has it, and start a new Claude Code session here to load it.", files[0])
+	where := "here"
+	if root := fromCwd(r, "."); root != "." {
+		where = "in " + root
 	}
-	return "Commit both files so every clone has them, and start a new Claude Code session here to load the hook."
+	if len(files) == 1 {
+		return fmt.Sprintf("Commit %s so every clone has it, and start a new Claude Code session %s to load it.", files[0], where)
+	}
+	load := "them"
+	if slices.ContainsFunc(changes.Missing, func(it claudecode.Item) bool { return it.Kind == claudecode.KindHook }) {
+		load = "the hook"
+	}
+	return fmt.Sprintf("Commit both files so every clone has them, and start a new Claude Code session %s to load %s.", where, load)
 }
 
 // listed is what changes adds, a file at a time, each item under it, and
@@ -248,6 +287,26 @@ func shownPath(r runs.Repo, path string) string {
 	return fromCwd(r, inRoot)
 }
 
+// withinClaude is err, of terrace claude or approve's check of Claude
+// Code's settings in r, with the settings file it names shown from the
+// folder the command runs in, as within gives it.
+func withinClaude(r runs.Repo, err error) error {
+	if e, ok := itself[*claudecode.UndoneError](err); ok {
+		shown := *e
+		shown.Path = shownPath(r, e.Path)
+		err = &shown
+	}
+	if e, ok := itself[*claudecode.SettingsError](err); ok {
+		shown := *e
+		shown.Path = shownPath(r, e.Path)
+		err = &shown
+	}
+	if e, ok := itself[*claudecode.ChangedError](err); ok {
+		err = &claudecode.ChangedError{Path: shownPath(r, e.Path)}
+	}
+	return within(r, err)
+}
+
 func notSetUp(e *claudecode.NotSetUpError) string {
 	missing := "terrace's ask rules and hook"
 	if len(e.Missing) < len(claudecode.Needed()) {
@@ -305,7 +364,7 @@ func unreadSettings(e *claudecode.SettingsError) (lead, detail string) {
 		if shape.At != "" {
 			at = shape.At
 		}
-		return fmt.Sprintf("%s isn't valid Claude Code settings: %s holds the wrong kind of value. Until it's fixed, the agent can't approve runs through Claude Code.",
+		return fmt.Sprintf("%s isn't valid Claude Code settings: %s holds the wrong kind of value, so the agent can't approve runs through Claude Code until it's fixed",
 			e.Path, at), ""
 	}
 	if _, ok := errors.AsType[*jsontext.SyntacticError](e.Err); ok {

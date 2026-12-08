@@ -210,8 +210,9 @@ func TestApproveRefusesATimeoutClaudeResolvesNamingClaude(t *testing.T) {
 }
 
 // 5.4.5: with no terminal, approve refuses in a repo whose settings, the
-// person's own for it, or theirs for every project, undo the hook, and
-// approves nothing.
+// person's own for it, or theirs for every project, undo the hook, naming
+// the repo's own file from the folder it runs in and any other in full,
+// and approves nothing.
 func TestApproveRefusesARepoWhoseSettingsUndoTheHook(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -242,7 +243,11 @@ func TestApproveRefusesARepoWhoseSettingsUndoTheHook(t *testing.T) {
 
 			code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-			want := "terrace: " + file + tt.want
+			shown := file
+			if file == w.localSettings() {
+				shown = ".claude/settings.local.json"
+			}
+			want := "terrace: " + shown + tt.want
 			if code != 3 || stdout != "" || stderr != want {
 				t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
 			}

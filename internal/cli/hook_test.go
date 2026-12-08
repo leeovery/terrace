@@ -209,8 +209,8 @@ func TestHookRefusesAnApproveOfARunWithNothingToApprove(t *testing.T) {
 
 // 5.1.6, decision 86: for an approve of a run whose delete sign-in wasn't
 // set up when it started, which no approval can pass, the hook refuses
-// before any prompt, in approve's own words, and says where to see how to
-// set one up.
+// before any prompt, says where to see how to set one up, and to plan
+// again.
 func TestHookRefusesAnApproveOfARunWithNoDeleteSignIn(t *testing.T) {
 	w := newWorld(t)
 	w.setUp()
@@ -219,10 +219,10 @@ func TestHookRefusesAnApproveOfARunWithNoDeleteSignIn(t *testing.T) {
 
 	got := w.hook(w.toolCall("terrace approve k7f2"))
 
-	const lead, next = "run k7f2 can't be approved: it needs ", ". See how to set one up: terrace accounts"
-	if got == nil || got.Decision.Permission != "deny" || !strings.HasPrefix(got.Decision.Reason, lead) ||
-		!strings.HasSuffix(got.Decision.Reason, next) || got.Decision.UpdatedInput != nil {
-		t.Errorf("the hook's decision = %+v; want a deny, %q…%q", got, lead, next)
+	const want = "run k7f2 can't be approved: it needs a delete sign-in, and none was set up when it started. " +
+		"See how to set one up with terrace accounts, then plan it again."
+	if got == nil || got.Decision.Permission != "deny" || got.Decision.Reason != want || got.Decision.UpdatedInput != nil {
+		t.Errorf("the hook's decision = %+v; want a deny, %q", got, want)
 	}
 }
 
@@ -248,10 +248,10 @@ func TestHookRefusesSayingWhatToRunInstead(t *testing.T) {
 		{"a state removal", "tofu state rm aws_s3_bucket.logs",
 			"terrace refuses a state removal run straight through `tofu`: imports, moves and removals go through OpenTofu's import, moved and removed blocks, applied with `terrace apply <target> --json`."},
 		{"a state write of the user's", "terraform force-unlock 1234",
-			"terrace refuses `force-unlock` run straight through `terraform`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses a `force-unlock` run straight through `terraform`, which writes state: ask the user to run it in their own terminal."},
 		{"two refusals", "tofu apply; tofu taint aws_instance.web",
 			"terrace refuses an apply run straight through `tofu`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies. " +
-				"terrace refuses `taint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
+				"terrace refuses a `taint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"a script piped to a shell", "echo 'tofu apply' | sh",
 			"terrace's hook can't read this command line, so it refuses it: sh reads its script from a pipe. Write it as plain commands, with the tool's words literal."},
 		{"a line that doesn't parse", "echo 'unterminated",
@@ -259,13 +259,19 @@ func TestHookRefusesSayingWhatToRunInstead(t *testing.T) {
 		{"a refresh", "tofu refresh",
 			"terrace refuses a refresh run straight through `tofu`, which writes state: `terrace plan <target> --json` shows the drift, and `terrace apply <target> --json` takes it in."},
 		{"a test", "tofu test",
-			"terrace refuses a test run straight through `tofu`, which applies real resources: ask the user to run it in their own terminal."},
+			"terrace refuses a `test` run straight through `tofu`, which applies real resources: ask the user to run it in their own terminal."},
+		{"terragrunt's apply-all", "terragrunt apply-all",
+			"terrace refuses an apply run straight through `terragrunt`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."},
+		{"terragrunt's destroy-all", "terragrunt destroy-all",
+			"terrace refuses a destroy run straight through `terragrunt`: run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."},
+		{"a command named by a vowel", "tofu untaint aws_instance.web",
+			"terrace refuses an `untaint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"a workspace delete", "tofu workspace delete acme-staging",
-			"terrace refuses `workspace delete` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses a `workspace delete` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"approve given --question", "terrace approve k7f2 --question r1q1",
-			"only terrace's hook adds --question: run `terrace approve k7f2` on its own."},
+			"Only terrace's hook adds --question: run `terrace approve k7f2` on its own."},
 		{"--question given another command", "terrace show k7f2 --question r1q1",
-			"only terrace's hook adds --question: run `terrace approve <code>` on its own."},
+			"Only terrace's hook adds --question: run the command without it."},
 		{"a computed command", `"$tool" apply`,
 			"terrace's hook can't read this command line, so it refuses it: a command's name is computed, so the hook can't tell what it runs. Write it as plain commands, with the tool's words literal."},
 		{"a glob qualifier", "ls *(e:'tofu apply':)",
@@ -334,14 +340,14 @@ func TestHookReadsPathsFromTheFolderItRunsIn(t *testing.T) {
 	}
 }
 
-// mayWrite is the reason of the hook's ask about writes to the files
-// named.
-func mayWrite(names ...string) string {
-	sets := "sets"
-	if len(names) > 1 {
-		sets = "set"
-	}
-	return "This command may change " + strings.Join(names, " and ") + ", which " + sets + " what needs your approval, so terrace asks you first."
+// mayWrite is the reason of the hook's ask about writes to the file
+// named, and mayWriteAll about writes to the files listed.
+func mayWrite(name string) string {
+	return "This command may change " + name + ", which sets what needs your approval, so terrace asks you first."
+}
+
+func mayWriteAll(listed string) string {
+	return "This command may change " + listed + ", which set what needs your approval, so terrace asks you first."
 }
 
 // 5.6.8: the hook asks git what a git command writes, from the folder the
@@ -363,7 +369,7 @@ func TestHookAsksGitWhatAGitCommandWrites(t *testing.T) {
 		{"leaves a checkout of a file git tracks be", "git checkout README.md",
 			fakeGit{tracked: map[string]bool{"README.md": true}}, ""},
 		{"asks about every tracked guarded file where a checkout's operand is neither", "git checkout feature",
-			fakeGit{}, mayWrite("terrace.hcl", ".claude/settings.json")},
+			fakeGit{}, mayWriteAll("terrace.hcl and .claude/settings.json")},
 		{"asks where a stash -u takes an untracked one", "git stash -u",
 			fakeGit{named: map[string][]string{"untracked": {".claude/settings.local.json"}}}, mayWrite(".claude/settings.local.json")},
 		{"asks where a stash pop puts an untracked one back", "git stash pop",
@@ -375,7 +381,7 @@ func TestHookAsksGitWhatAGitCommandWrites(t *testing.T) {
 			fakeGit{named: map[string][]string{"applies fix.patch": {"live/main.tf", "terrace.hcl"}}}, mayWrite("terrace.hcl")},
 		{"asks about every guarded file a question may name where git can't tell", "git stash -u",
 			fakeGit{err: errors.New("git ls-files: exit status 128")},
-			mayWrite("terrace.hcl", ".claude/settings.json", ".claude/settings.local.json")},
+			mayWriteAll("terrace.hcl, .claude/settings.json and .claude/settings.local.json")},
 		{"asks where a pull git's config says rebases moves across one", "git pull",
 			fakeGit{rebases: map[string]bool{"HEAD": true}, named: map[string][]string{"diff HEAD..@{u}": {"terrace.hcl"}}},
 			mayWrite("terrace.hcl")},

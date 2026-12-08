@@ -345,13 +345,21 @@ func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code)
 		return deny(message(&record.NotWaitingError{Run: st}, zone))
 	}
 	if st.SignInMissing {
-		return deny(message(&record.SignInMissingError{Run: st}, zone) + ". See how to set one up: terrace accounts")
+		return deny(signInMissingRefused(st.Code))
 	}
 	input, err := withCommand(in.ToolInput, approveLine(code, st.Question))
 	if err != nil {
 		return deny("terrace's hook couldn't pin the question to approve, so it refuses it: " + err.Error())
 	}
 	return ask(flow.OneLine(brief(st, st.Target.String(), zone)), input)
+}
+
+// signInMissingRefused words the hook's refusal of an approve of run code,
+// whose delete sign-in wasn't set up when it started: no approval can pass
+// it, so it says how to set one up, and to plan again.
+func signInMissingRefused(code seam.Code) string {
+	return "run " + string(code) + " can't be approved: it needs a delete sign-in, and none was set up when it started. " +
+		"See how to set one up with terrace accounts, then plan it again."
 }
 
 // runState is the run code names, as it stands, in the repo of the folder
@@ -406,18 +414,27 @@ func refusal(f hook.Refusal) string {
 	case hook.ToolCommand:
 		return toolRefused(f)
 	case hook.ApproveForm:
-		code := "<code>"
-		if f.Code != "" {
-			code = string(f.Code)
-		}
-		if f.Question {
-			return fmt.Sprintf("only terrace's hook adds --question: run `terrace approve %s` on its own.", code)
-		}
-		return fmt.Sprintf("terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve %s`.", code)
+		return approveRefused(f)
 	case hook.Unreadable:
 		return fmt.Sprintf("terrace's hook can't read this command line, so it refuses it: %s. Write it as plain commands, with the tool's words literal.", unreadableWhy(f))
 	}
 	return fmt.Sprintf("terrace's hook refuses this command line: %v.", f)
+}
+
+// approveRefused words approve in a form Claude Code's ask rule doesn't
+// match, or --question given, and the command to run instead.
+func approveRefused(f hook.ApproveForm) string {
+	code := "<code>"
+	if f.Code != "" {
+		code = string(f.Code)
+	}
+	switch {
+	case f.Question && f.Approve:
+		return fmt.Sprintf("Only terrace's hook adds --question: run `terrace approve %s` on its own.", code)
+	case f.Question:
+		return "Only terrace's hook adds --question: run the command without it."
+	}
+	return fmt.Sprintf("terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve %s`.", code)
 }
 
 // toolRefused words a raw tool command refused, and the way terrace
@@ -425,9 +442,9 @@ func refusal(f hook.Refusal) string {
 func toolRefused(f hook.ToolCommand) string {
 	raw := fmt.Sprintf("terrace refuses %s run straight through `%s`", toolCommandNoun(f.Command), f.Tool)
 	switch f.Command {
-	case "apply":
+	case "apply", "apply-all":
 		return raw + ": run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."
-	case "destroy", "apply -destroy":
+	case "destroy", "apply -destroy", "destroy-all":
 		return raw + ": run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."
 	case "import", "state mv", "state rm":
 		return raw + ": imports, moves and removals go through OpenTofu's import, moved and removed blocks, applied with `terrace apply <target> --json`."
@@ -452,14 +469,16 @@ var toolCommandNouns = map[string]string{
 	"state mv":       "a state move",
 	"state rm":       "a state removal",
 	"refresh":        "a refresh",
-	"test":           "a test",
 }
 
 func toolCommandNoun(command string) string {
 	if noun, ok := toolCommandNouns[command]; ok {
 		return noun
 	}
-	return "`" + command + "`"
+	if strings.IndexAny(command, "aeiou") == 0 {
+		return "an `" + command + "`"
+	}
+	return "a `" + command + "`"
 }
 
 // unreadableWhy words why the hook can't read a command.
@@ -492,5 +511,13 @@ func writes(names []string) string {
 	if len(names) == 1 {
 		sets = "sets"
 	}
-	return fmt.Sprintf("This command may change %s, which %s what needs your approval, so terrace asks you first.", strings.Join(names, " and "), sets)
+	return fmt.Sprintf("This command may change %s, which %s what needs your approval, so terrace asks you first.", andList(names), sets)
+}
+
+// andList is items as a sentence lists them: a, b and c.
+func andList(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
