@@ -1,38 +1,38 @@
- [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1moutput[0m acme-prod/production/api                                                        [0;2meu-west-1[0m
+ [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1moutput[0m acme-prod/production/api                                                        [0;2meu-west-1
 
- [0;1malb[0m
-   arn                [0;2m"arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/acme-prod-api/[0m
-                      [0;2m4f2a9c1e7b3d5a60"[0m
-   dns_name           [0;2m"acme-prod-api-1846203917.eu-west-1.elb.amazonaws.com"[0m
-   zone_id            [0;2m"Z32O12XQLNTSW2"[0m
+[0m [0;1malb
+[0m   arn                [0;2m"arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/acme-prod-api/
+[0m                      [0;2m4f2a9c1e7b3d5a60"
+[0m   dns_name           [0;2m"acme-prod-api-1846203917.eu-west-1.elb.amazonaws.com"
+[0m   zone_id            [0;2m"Z32O12XQLNTSW2"
 
- [0;1mbucket[0m
-   arn                [0;2m"arn:aws:s3:::acme-prod-api-uploads"[0m
-   name               [0;2m"acme-prod-api-uploads"[0m
+[0m [0;1mbucket
+[0m   arn                [0;2m"arn:aws:s3:::acme-prod-api-uploads"
+[0m   name               [0;2m"acme-prod-api-uploads"
 
- [0;1mcache[0m
-   auth_token         [0;33m(sensitive)[0m
-   port               [0;2m6379[0m
-   primary_endpoint   [0;2m"master.acme-prod-api.x7k2pq.euw1.cache.amazonaws.com"[0m
+[0m [0;1mcache
+[0m   auth_token         [0;33m(sensitive)
+[0m   port               [0;2m6379
+[0m   primary_endpoint   [0;2m"master.acme-prod-api.x7k2pq.euw1.cache.amazonaws.com"
 
- [0;1mdatabase[0m
-   address            [0;2m"acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com"[0m
-   password           [0;33m(sensitive)[0m
-   port               [0;2m5432[0m
-   security_group_id  [0;2m"sg-0a4f9c2e71b3d5806"[0m
+[0m [0;1mdatabase
+[0m   address            [0;2m"acme-prod-api.c9x2k4mzt1qa.eu-west-1.rds.amazonaws.com"
+[0m   password           [0;33m(sensitive)
+[0m   port               [0;2m5432
+[0m   security_group_id  [0;2m"sg-0a4f9c2e71b3d5806"
 
- [0;1mdns[0m
-   fqdn               [0;2m"api.acme.example"[0m
-   zone_id            [0;2m"Z04812733KQ1V9F5XHC2R"[0m
+[0m [0;1mdns
+[0m   fqdn               [0;2m"api.acme.example"
+[0m   zone_id            [0;2m"Z04812733KQ1V9F5XHC2R"
 
- [0;1mqueue[0m
-   dlq_url            [0;2m"https://sqs.eu-west-1.amazonaws.com/111122223333/acme-prod-jobs-dlq"[0m
-   url                [0;2m"https://sqs.eu-west-1.amazonaws.com/111122223333/acme-prod-jobs"[0m
+[0m [0;1mqueue
+[0m   dlq_url            [0;2m"https://sqs.eu-west-1.amazonaws.com/111122223333/acme-prod-jobs-dlq"
+[0m   url                [0;2m"https://sqs.eu-west-1.amazonaws.com/111122223333/acme-prod-jobs"
 
- [0;1msecrets[0m
-   db_password_arn    [0;2m"arn:aws:secretsmanager:eu-west-1:111122223333:secret:acme-prod-api-db-3fK9xQ"[0m
+[0m [0;1msecrets
+[0m   db_password_arn    [0;2m"arn:aws:secretsmanager:eu-west-1:111122223333:secret:acme-prod-api-db-3fK9xQ"
 
- [0;1mservice[0m
-   cluster            [0;2m"acme-prod"[0m
-   name               [0;2m"api"[0m
-   task_role_arn      [0;2m"arn:aws:iam::111122223333:role/acme-prod-api-task"[0m
+[0m [0;1mservice
+[0m   cluster            [0;2m"acme-prod"
+[0m   name               [0;2m"api"
+[0m   task_role_arn      [0;2m"arn:aws:iam::111122223333:role/acme-prod-api-task"[0m

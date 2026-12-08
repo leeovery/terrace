@@ -1,5 +1,5 @@
 terrace r6d9 · destroy acme-staging/staging/data · tier staging
-planned 15:06 · expires 16:06 · needs your click and sign-in
+planned 15:06 · expires 16:06 · needs your approval, then your delete sign-in
 
 ✖ destroys aws_s3_bucket.raw (bucket): it holds data
 ✖ destroys aws_db_instance.main (database): it holds data

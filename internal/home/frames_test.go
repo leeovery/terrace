@@ -82,24 +82,108 @@ const (
 	searchKeyed = `the frame's key line offers the columns' keys, q, s, w, p and a among them, which type into the query in the search: its key line names only the keys that work there (decision 76)`
 	// keptUncounted is what home shows while discovery runs (decision 76).
 	keptUncounted = `the frame counts the units found "so far" and marks the folders still being read, where Terragrunt's discovery returns its units whole: home shows those the last discovery kept, its header saying only "⠋ finding units" (decision 76)`
+	// approvalAsked is the waiting run's state (decision 86).
+	approvalAsked = `the frame's waiting run waits for "your click and sign-in", where it waits for "your approval, then your delete sign-in" (decision 86)`
 )
 
 // disagreeing are home's frames known to disagree with what draws them:
 // each a finding, never a frame rewritten.
 var disagreeing = map[string]frametest.Disagreement{
-	"home-173x53":         {Why: etlNamed, Held: etlRenamed},
+	"home-173x53":         {Why: etlNamed + "; and " + approvalAsked, Held: held(etlRenamed, approvalWorded)},
 	"home-idle-173x53":    {Why: etlNamed, Held: etlRenamed},
-	"home-signed-173x53":  {Why: etlNamed, Held: etlRenamed},
-	"search-52x30":        {Why: searchKeyed, Held: searchKeys},
-	"search-73x36":        {Why: searchKeyed, Held: searchKeys},
-	"search-108x24":       {Why: searchKeyed, Held: searchKeys},
-	"search-138x15":       {Why: searchKeyed, Held: searchKeys},
-	"search-173x53":       {Why: searchKeyed, Held: searchKeys},
-	"home-finding-52x30":  {Why: keptUncounted + "; and " + foundLater, Held: finding},
-	"home-finding-73x36":  {Why: keptUncounted + "; and " + foundLater, Held: finding},
-	"home-finding-108x24": {Why: keptUncounted + "; and " + foundLater, Held: finding},
-	"home-finding-138x15": {Why: keptUncounted + "; and " + foundLater, Held: finding},
-	"home-finding-173x53": {Why: keptUncounted + "; and " + foundLater + "; and " + etlNamed, Held: func(g frametest.Grid) frametest.Grid { return etlRenamed(finding(g)) }},
+	"home-signed-173x53":  {Why: etlNamed + "; and " + approvalAsked, Held: held(etlRenamed, approvalWorded)},
+	"search-52x30":        {Why: searchKeyed + "; and " + approvalAsked, Held: held(searchKeys, approvalWorded)},
+	"search-73x36":        {Why: searchKeyed + "; and " + approvalAsked, Held: held(searchKeys, approvalWorded)},
+	"search-108x24":       {Why: searchKeyed + "; and " + approvalAsked, Held: held(searchKeys, approvalWorded)},
+	"search-138x15":       {Why: searchKeyed + "; and " + approvalAsked, Held: held(searchKeys, approvalWorded)},
+	"search-173x53":       {Why: searchKeyed + "; and " + approvalAsked, Held: held(searchKeys, approvalWorded)},
+	"home-finding-52x30":  {Why: keptUncounted + "; and " + foundLater + "; and " + approvalAsked, Held: held(finding, approvalWorded)},
+	"home-finding-73x36":  {Why: keptUncounted + "; and " + foundLater + "; and " + approvalAsked, Held: held(finding, approvalWorded)},
+	"home-finding-108x24": {Why: keptUncounted + "; and " + foundLater + "; and " + approvalAsked, Held: held(finding, approvalWorded)},
+	"home-finding-138x15": {Why: keptUncounted + "; and " + foundLater + "; and " + approvalAsked, Held: held(finding, approvalWorded)},
+	"home-finding-173x53": {Why: keptUncounted + "; and " + foundLater + "; and " + etlNamed + "; and " + approvalAsked, Held: held(finding, etlRenamed, approvalWorded)},
+}
+
+// held is a frame changed by each of changes in turn.
+func held(changes ...func(frametest.Grid) frametest.Grid) func(frametest.Grid) frametest.Grid {
+	return func(g frametest.Grid) frametest.Grid {
+		for _, change := range changes {
+			g = change(g)
+		}
+		return g
+	}
+}
+
+// approvalWorded is a frame with its waiting run waiting for "your
+// approval, then your delete sign-in", in the pen of the words it
+// replaces, its flags moved right as far; or, where words and flags
+// overrun the state's column, the words alone, cut with "…" at its end:
+// two cells short of the next column, or at the end of its widest line.
+func approvalWorded(g frametest.Grid) frametest.Grid {
+	const old, now = "waits for your click and sign-in", "waits for your approval, then your delete sign-in"
+	out := cloned(g)
+	edge := 0
+	for _, line := range out.Text() {
+		edge = max(edge, uniseg.StringWidth(line))
+	}
+	for y := range out {
+		x := column(out, y, old)
+		if x < 0 {
+			continue
+		}
+		for len(out[y]) < edge {
+			out[y] = append(out[y], blankCell)
+		}
+		row := out[y]
+		end := x + len(old)
+		flagsEnd := blanksFrom(row, end, 2)
+		limit := edge
+		if next := wordFrom(row, flagsEnd); next < edge {
+			limit = next - 2
+		}
+		pen, flags := row[x], slices.Clone(row[end:flagsEnd])
+		words := now
+		if len(now)+len(flags) > limit-x {
+			words, flags = now[:limit-x-1]+"…", nil
+		}
+		for i := x; i < flagsEnd; i++ {
+			row[i] = blankCell
+		}
+		x = put(row, x, words, pen)
+		copy(row[x:], flags)
+	}
+	return out
+}
+
+// blanksFrom is where in row, from x, n blank cells in a row begin, or its
+// end.
+func blanksFrom(row []frametest.Cell, x, n int) int {
+	for ; x < len(row); x++ {
+		if x+n <= len(row) && slices.IndexFunc(row[x:x+n], func(c frametest.Cell) bool { return c.Glyph != " " }) < 0 {
+			return x
+		}
+	}
+	return len(row)
+}
+
+// wordFrom is where in row, from x, the next cell that isn't blank is, or
+// its end.
+func wordFrom(row []frametest.Cell, x int) int {
+	for x < len(row) && row[x].Glyph == " " {
+		x++
+	}
+	return x
+}
+
+// put writes text into row from x, in pen's colours, and is where it ends.
+func put(row []frametest.Cell, x int, text string, pen frametest.Cell) int {
+	for _, r := range text {
+		c := pen
+		c.Glyph = string(r)
+		row[x] = c
+		x++
+	}
+	return x
 }
 
 // finding is a home-finding frame as home draws it over a discovery kept.

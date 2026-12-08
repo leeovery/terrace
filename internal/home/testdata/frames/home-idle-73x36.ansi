@@ -1,9 +1,9 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m ~/infra                                 [0;2m3 accounts · 63 units[0m
 
- [0;1macme-prod/production[0m      [0;2m│[0m [0;1mapi[0;2m · eu-west-1[0m
+ [0;1macme-prod/production[0m      [0;2m│[0m [0;1mapi[0m[0;2m · eu-west-1[0m
  [0;2m40 units[0m                  [0;2m│[0m [0;2m8 units[0m
                            [0;2m│[0m   [0;2munit[0m       [0;2mtier[0m        [0;2mapplied[0m
-   platform [0;2m8 units[0m        [0;2m│[0;1;38;2;98;163;251;48;2;57;76;105m▌[0;48;2;57;76;105m  [0;1;48;2;57;76;105mdatabase[0;48;2;57;76;105m   [0;2;48;2;57;76;105mproduction[0;48;2;57;76;105m  [0;2;48;2;57;76;105m10m ago[0;48;2;57;76;105m   [0m
+   platform [0;2m8 units[0m        [0;2m│[0m[0;1;38;2;98;163;251;48;2;57;76;105m▌[0m[0;48;2;57;76;105m  [0m[0;1;48;2;57;76;105mdatabase[0m[0;48;2;57;76;105m   [0m[0;2;48;2;57;76;105mproduction[0m[0;48;2;57;76;105m  [0m[0;2;48;2;57;76;105m10m ago[0m[0;48;2;57;76;105m   [0m
    [0;1mapi[0m      [0;2m8 units[0m      [0;1;38;2;98;163;251m›[0m [0;2m│[0m   alb        [0;2mproduction[0m  [0;2m12m ago[0m
    web      [0;2m6 units[0m        [0;2m│[0m   bucket     [0;2mproduction[0m  [0;2m5w ago[0m
    data     [0;2m8 units[0m        [0;2m│[0m   cache      [0;2mproduction[0m  [0;2m13m ago[0m
@@ -20,9 +20,9 @@
 
  [0;1mrecent runs[0m
  [0;32m✓[0m [0;1mk7f2[0m  apply   acme-prod/production                              [0;2m14:00[0m
-                 done 14:26 · 2 rounds[0;2m · agent · [0;32m+17[0m ~20 [0;31m±1[0m [0;31m-2[0m [0;36m←1[0m
+                 done 14:26 · 2 rounds[0;2m · agent · [0m[0;32m+17[0m ~20 [0;31m±1[0m [0;31m-2[0m [0;36m←1[0m
  [0;32m✓[0m [0;1mm3q9[0m  plan    acme-staging/staging/api                          [0;2m14:08[0m
-                 planned 14:12[0;2m · agent · [0;32m+1[0m ~3
+                 planned 14:12[0;2m · agent · [0m[0;32m+1[0m ~3
  [0;32m✓[0m [0;1mf9t1[0m  apply   acme-prod/production/api/service                  [0;2m13:07[0m
                  done 13:09[0;2m · you · [0m~2
  [0;32m✓[0m [0;1mu3k9[0m  apply   acme-prod/production                              [0;2m12:06[0m

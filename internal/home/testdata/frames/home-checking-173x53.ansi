@@ -1,6 +1,6 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m ~/infra                                                                                                                                     [0;2m3 accounts · 63 units[0m
 
- [0;1;33m?[0m [0;1mk7f2[0m  apply acme-prod/production       [0;33mwaits for your click and sign-in[0m[0;2m · [0m[0;31m✖1[0m [0;33m▲3[0m                                                                            [0;2mexpires in 52m[0m
+ [0;1;33m?[0m [0;1mk7f2[0m  apply acme-prod/production       [0;33mwaits for your approval, then your delete sign-in[0m[0;2m · [0m[0;31m✖1[0m [0;33m▲3[0m                                                           [0;2mexpires in 52m[0m
  [0;38;2;98;163;251m⠋[0m [0;1mm3q9[0m  plan acme-staging/staging/api    [0;2magent · 4 of 6 planned[0m                                                                                                      [0;2m1m 12s[0m
 
  [0;1m~/infra[0m                     [0;2m│[0m [0;1macme-prod/production[0m      [0;2m│[0m [0;1mapi[0m[0;2m · eu-west-1[0m                     [0;2m│[0m [0;1mapi/database[0m

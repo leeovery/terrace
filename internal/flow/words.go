@@ -82,15 +82,15 @@ func Lead(end seam.State, k seam.StepKind) string {
 	switch k {
 	case seam.StepKindShow:
 		if end == seam.StateCancelled {
-			return "what applied, and its log"
+			return "see what applied, and the log"
 		}
-		return "every unit, its changes and its log"
+		return "see each unit's changes, and the log"
 	case seam.StepKindLog:
-		return "the whole log"
+		return "read the whole log"
 	case seam.StepKindWatch:
-		return "follow the run"
+		return "watch the run"
 	case seam.StepKindPlan:
-		return "plan again to apply it"
+		return "plan it again, to apply it"
 	case seam.StepKindAgain:
 		return againLead(end)
 	}
@@ -100,13 +100,13 @@ func Lead(end seam.State, k seam.StepKind) string {
 func againLead(end seam.State) string {
 	switch end {
 	case seam.StateFailed:
-		return "once it's fixed, plan what's left and ask again"
+		return "once the failure is fixed, run it again: it plans the whole target afresh"
 	case seam.StateCancelled:
-		return "plan what's left and ask again"
+		return "run it again: it plans the whole target afresh"
 	case seam.StateRejected:
-		return "once it's changed, plan and ask again"
+		return "once the change is reworked, run it again"
 	case seam.StateExpired:
-		return "plan again and ask again"
+		return "run it again, to plan afresh"
 	case seam.StatePlanning, seam.StatePlanned, seam.StateWaiting, seam.StateSigningIn, seam.StateApplying,
 		seam.StateDestroying, seam.StateCancelling, seam.StateDone:
 	}
@@ -130,6 +130,14 @@ func Plural(n int, one, many string) string {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// andList is items as a sentence lists them: a, b and c.
+func andList(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
 
 // ChangeMark is a change's mark, and the pen it's drawn in.
 func ChangeMark(k seam.ChangeKind) ink.Span {
@@ -184,9 +192,9 @@ func waits(w *seam.Wait, name func(unit.Path) string) string {
 	units := strings.Join(from, ", ")
 	switch w.Reason {
 	case seam.WaitReasonMockOutputs:
-		return "planned against mock outputs from " + units
+		return "needs " + units + " applied first"
 	case seam.WaitReasonOutputChange:
-		return "reads outputs the apply of " + units + " changes"
+		return "reads " + units + "'s new outputs"
 	case seam.WaitReasonDependency:
 		return "needs " + units + ", which waits"
 	case seam.WaitReasonStale:

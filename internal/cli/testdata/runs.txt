@@ -1,6 +1,6 @@
  terrace ─ runs                                                                                      /srv/infra · today
 
- ⠋ u3k9  plan    acme-prod/production  planning                          14:01  agent
- ? b6m3  apply   acme-prod/production  waits for your click and sign-in  14:00  agent  ~4
+ ⠋ u3k9  plan    acme-prod/production  planning                                           14:01  agent
+ ? b6m3  apply   acme-prod/production  waits for your approval, then your delete sign-in  14:00  agent  ~4
 
  2 runs today

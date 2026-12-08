@@ -17,11 +17,11 @@
   "watch": "terrace watch k7f2",
   "next": [
     {
-      "lead": "the whole log",
+      "lead": "read the whole log",
       "command": "terrace show k7f2 --log"
     },
     {
-      "lead": "once it's fixed, plan what's left and ask again",
+      "lead": "once the failure is fixed, run it again: it plans the whole target afresh",
       "command": "terrace apply acme-prod/production"
     }
   ],

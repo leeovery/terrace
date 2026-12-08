@@ -220,7 +220,7 @@ func TestCtrlCAsksWhetherToDetachOrCancel(t *testing.T) {
 		if end != flow.EndDetached || err != nil {
 			t.Errorf("Run() = %d, %v; want a detach", end, err)
 		}
-		if got := fw.out.settledText(); !strings.Contains(got, "k7f2 still running · detached 14:17") || !strings.Contains(got, "terrace watch k7f2") {
+		if got := fw.out.settledText(); !strings.Contains(got, "you stopped watching at 14:17 · k7f2 is still running") || !strings.Contains(got, "terrace watch k7f2") {
 			t.Errorf("detached, the rows settled end\n%s\nwant the run still running and how to follow it", got)
 		}
 		if !fw.out.isClosed() {
@@ -241,7 +241,7 @@ func TestAFollowerEndsAtTheCloseOrTheQuestion(t *testing.T) {
 	}{
 		{"the close", seamtest.K7F2().Entries, flow.EndClosed, []string{"✓ applied 14:26 · 41 changes · 15m 02s"}},
 		{"the question", seamtest.K7F2().Until(seamtest.At(14, 3, 0)), flow.EndWaits,
-			[]string{"k7f2 waits for your click and sign-in · expires 15:02", "to see it in full, and approve it there"}},
+			[]string{"k7f2 waits for your approval, then your delete sign-in · expires 15:02", "to see it in full, and approve it there"}},
 		{"the sign-in", seamtest.K7F2().Until(seamtest.At(14, 10, 30)), flow.EndWaits,
 			[]string{"k7f2 waits for your sign-in · expires 15:02", "to sign in there"}},
 	}

@@ -25,8 +25,8 @@ func TestTheTextsSayWhatTheQuestionAsksFor(t *testing.T) {
 	if line := flow.OneLine(b); !strings.HasSuffix(line, "then the apply") {
 		t.Errorf("the one-line summary = %q, want it to lead to the apply", line)
 	}
-	if compact := flow.Compact(b); !strings.Contains(compact, "needs your click\n") {
-		t.Errorf("the compact summary =\n%s\nwant it to need the click", compact)
+	if compact := flow.Compact(b); !strings.Contains(compact, "needs your approval\n") {
+		t.Errorf("the compact summary =\n%s\nwant it to need the approval", compact)
 	}
 
 	moved := asking

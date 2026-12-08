@@ -18,11 +18,11 @@
   "watch": "terrace watch k7f2",
   "next": [
     {
-      "lead": "the whole log",
+      "lead": "read the whole log",
       "command": "terrace show k7f2 --log"
     },
     {
-      "lead": "once it's fixed, plan what's left and ask again",
+      "lead": "once the failure is fixed, run it again: it plans the whole target afresh",
       "command": "terrace apply acme-prod/production"
     }
   ],
@@ -223,7 +223,7 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace k7f2 · apply acme-prod/production · tier production\nplanned 14:00 · expires 15:00 · needs your click\n\n+0 add · ~4 change · ±0 replace · -0 destroy · ←0 import\n2 units change\n\nto see it in full:\nterrace show k7f2\n"
+    "compact": "terrace k7f2 · apply acme-prod/production · tier production\nplanned 14:00 · expires 15:00 · needs your approval\n\n+0 add · ~4 change · ±0 replace · -0 destroy · ←0 import\n2 units change\n\nto see it in full:\nterrace show k7f2\n"
   },
   "results": [
     {

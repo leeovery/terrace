@@ -1,8 +1,8 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m ~/infra                                                                                                  [0;2m3 accounts · 63 units[0m
 
- [0;1macme-prod/production[0m      [0;2m│[0m [0;1mapi[0;2m · eu-west-1 · 8 units[0m           [0;2m│[0m [0;1mapi/database[0;2m · acme-prod/production/api/eu-west-1[0m
+ [0;1macme-prod/production[0m      [0;2m│[0m [0;1mapi[0m[0;2m · eu-west-1 · 8 units[0m           [0;2m│[0m [0;1mapi/database[0m[0;2m · acme-prod/production/api/eu-west-1[0m
                            [0;2m│[0m   [0;2munit[0m       [0;2mtier[0m        [0;2mapplied[0m    [0;2m│[0m
-   platform [0;2m8 units[0m        [0;2m│[0;1;38;2;98;163;251;48;2;57;76;105m▌[0;48;2;57;76;105m  [0;1;48;2;57;76;105mdatabase[0;48;2;57;76;105m   [0;2;48;2;57;76;105mproduction[0;48;2;57;76;105m  [0;2;48;2;57;76;105m10m ago[0;48;2;57;76;105m   [0m [0;2m│[0m [0;2mtier[0m       production[0;2m · apply and destroy need you[0m
+   platform [0;2m8 units[0m        [0;2m│[0m[0;1;38;2;98;163;251;48;2;57;76;105m▌[0m[0;48;2;57;76;105m  [0m[0;1;48;2;57;76;105mdatabase[0m[0;48;2;57;76;105m   [0m[0;2;48;2;57;76;105mproduction[0m[0;48;2;57;76;105m  [0m[0;2;48;2;57;76;105m10m ago[0m[0;48;2;57;76;105m   [0m [0;2m│[0m [0;2mtier[0m       production[0;2m · apply and destroy need you[0m
    [0;1mapi[0m      [0;2m8 units[0m      [0;1;38;2;98;163;251m›[0m [0;2m│[0m   alb        [0;2mproduction[0m  [0;2m12m ago[0m    [0;2m│[0m [0;2mapplied[0m    10m ago[0;2m by [0mk7f2[0;32m ✓[0m
    web      [0;2m6 units[0m        [0;2m│[0m   bucket     [0;2mproduction[0m  [0;2m5w ago[0m     [0;2m│[0m [0;2mneeds[0m      platform/kms[0;2m, [0mplatform/vpc
    data     [0;2m8 units[0m        [0;2m│[0m   cache      [0;2mproduction[0m  [0;2m13m ago[0m    [0;2m│[0m [0;2mneeded by[0m  api/service[0;2m, [0mops/alarms

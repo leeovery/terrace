@@ -51,5 +51,9 @@ orget.
    (logs/archive) · the bucket stays in AWS;
    OpenTofu stops managing it
 
- ◷ expired 12:21 · nothing applied · 1h 01m
-   terrace apply acme-shared/shared
+ ◷ expired 12:21, not approved · nothing applied
+   1h 01m
+
+ next
+   run it again, to plan afresh
+     terrace apply acme-shared/shared

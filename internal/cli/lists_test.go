@@ -296,7 +296,7 @@ func TestAListStopsOnSIGTERMAndSIGHUP(t *testing.T) {
 	if code != 130 {
 		t.Errorf("terrace output . as SIGTERM comes = %d, want 130, as an interrupt", code)
 	}
-	if planCode != 0 || planErr != "" || !strings.Contains(planOut, "k7f2 still running · detached") {
+	if planCode != 0 || planErr != "" || !strings.Contains(planOut, "you stopped watching at 14:00 · k7f2 is still running") {
 		t.Errorf("terrace plan as SIGTERM comes = %d, %q, stderr %q; want 0, its view detached from the run", planCode, planOut, planErr)
 	}
 	if len(terminated) != 2 {
