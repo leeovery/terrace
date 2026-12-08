@@ -1,0 +1,10 @@
+ terrace  apply acme-prod/production           k7f2
+ tier production · under eu-west-1 · started 14:00
+ ⠋ api/service        planning  data.aws_iam_p…  7s
+ ⠋ data/warehouse     planning  aws_redshift_c…  9s
+ ⠋ web/cdn            planning  aws_cloudfron…  39s
+ · 22 more units · 15 planned · 1 waiting · 6 queu…
+ – no changes in 15 units  platform/vpc, platform/…
+ ⠋ planning 40 units…
+ ctrl-c detach or cancel
+

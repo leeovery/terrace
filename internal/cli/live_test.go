@@ -266,21 +266,26 @@ func (k *keys) Close() error {
 }
 
 // drawnOut is a command's stdout that says when a live block is first
-// drawn on it, the cursor hidden.
+// drawn on it, the cursor hidden; where mark is set, once mark is drawn
+// too, as a run's code is by its own view, never by the start's display
+// before it.
 type drawnOut struct {
 	mu    sync.Mutex
 	b     bytes.Buffer
 	shown chan struct{}
 	once  sync.Once
+	mark  string
 }
 
 func (o *drawnOut) Write(p []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if bytes.Contains(p, []byte(hideCursor)) {
+	n, err := o.b.Write(p)
+	drawn := o.b.Bytes()
+	if bytes.Contains(drawn, []byte(hideCursor)) && bytes.Contains(drawn, []byte(o.mark)) {
 		o.once.Do(func() { close(o.shown) })
 	}
-	return o.b.Write(p)
+	return n, err
 }
 
 func (o *drawnOut) String() string {
@@ -295,13 +300,15 @@ const (
 )
 
 // live runs a plan in a terminal in w, its units planned as it starts and
-// its close recorded once its view's block is up, and is its exit status
-// and stdout.
+// its close recorded once its run's view is up, and is its exit status
+// and stdout. The start's display hides the cursor before the run's view
+// draws, while the run is still being made, so the view is known by the
+// run's code.
 func live(t *testing.T, w *world) (int, string) {
 	t.Helper()
 	w.terminals = cli.Terminals{Stdin: true, Stdout: true}
 	w.launcher.then = planned(seam.RunFinished{})[:4]
-	out := &drawnOut{shown: make(chan struct{})}
+	out := &drawnOut{shown: make(chan struct{}), mark: "k7f2"}
 	alongside(t, func() {
 		select {
 		case <-out.shown:

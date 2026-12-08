@@ -272,7 +272,7 @@ func (v *View) signedIn(s *sheet, user string, at time.Time) {
 	v.signingIn = false
 	v.space(s)
 	s.line().Put(1, markApplied.Text, markApplied.Pen)
-	s.groups(3, []group{{ink.S("signed in "+Clock(at, v.opt.Zone), ink.Plain)}, {ink.S(ink.Verbatim(user), ink.Plain)}})
+	s.groups(3, []group{{ink.S("delete sign-in "+Clock(at, v.opt.Zone), ink.Plain)}, {ink.S("as profile "+ink.Verbatim(user), ink.Plain)}})
 	s.gap(1)
 	v.approvedHere(s, v.signInRound)
 }

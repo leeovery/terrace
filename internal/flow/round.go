@@ -166,20 +166,14 @@ func (v *View) excludedRow(s *sheet, p unit.Path, reason string) {
 	})
 }
 
-// risks are the round's flags, most serious first, each on a line of its
-// own as decision 22 words it, wrapping under itself: its mark, what it
-// says, its unit, and its detail. A unit waiting for the next round says
-// so on its own row, so its flag isn't repeated, and the changes of a unit
-// the round doesn't apply are raised with the round that does. A blank row
-// follows them.
+// risks are the round's flags it raises, most serious first, each on a
+// line of its own as decision 22 words it, wrapping under itself: its
+// mark, what it says, its unit, and its detail. A blank row follows them.
 func (v *View) risks(s *sheet, sum seam.Summary) {
-	applies := sum.Applies
-	if len(applies) == 0 && sum.Needs != seam.NeedNone {
-		applies = sum.ApplyUnits()
-	}
 	n := 0
+	raised := raises(sum)
 	for _, f := range sorted(sum.Flags) {
-		if f.Kind == seam.FlagKindNextRound || f.Kind.OfChange() && !f.Unit.IsZero() && !slices.Contains(applies, f.Unit) {
+		if !raised(f) {
 			continue
 		}
 		v.risk(s, say(f, sum, v.name))
@@ -289,4 +283,17 @@ func (v *View) noteRows(s *sheet, text string, at time.Time) {
 		}
 	}
 	s.gap(1)
+}
+
+// raises reports which of round sum's flags its risks raise: not a unit's
+// wait for the next round, which says so on its own row, nor the changes
+// of a unit the round doesn't apply, raised with the round that does.
+func raises(sum seam.Summary) func(seam.Flag) bool {
+	applies := sum.Applies
+	if len(applies) == 0 && sum.Needs != seam.NeedNone {
+		applies = sum.ApplyUnits()
+	}
+	return func(f seam.Flag) bool {
+		return f.Kind != seam.FlagKindNextRound && (!f.Kind.OfChange() || f.Unit.IsZero() || slices.Contains(applies, f.Unit))
+	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // Screen is the terminal a block is drawn for: its size, a height of 0
@@ -166,7 +167,7 @@ func (v *View) doing() string {
 	case v.phase.round > 1:
 		return "planning round " + itoa(v.phase.round) + " of " + itoa(v.rounds)
 	}
-	return "planning " + v.planning()
+	return v.planning()
 }
 
 // across is what an apply takes in: its one unit's name, or how many.
@@ -178,19 +179,24 @@ func (v *View) across() string {
 	return "across " + Plural(len(us), "unit", "units")
 }
 
-// planning is what a plan takes in: its one unit's name, or how many,
-// those left out of it not counted.
+// planning is what the first round's plan takes in: its one unit's name,
+// or how many, and nothing more where it has none. It counts the units
+// Terragrunt queued, those its report later says it left out among them,
+// since the real build hears of an exclusion only as the plan ends.
 func (v *View) planning() string {
-	var us []*unitState
+	var us []unit.Path
 	for _, u := range v.units {
-		if v.phase.units[u.path] && u.status != statusExcluded {
-			us = append(us, u)
+		if v.phase.units[u.path] {
+			us = append(us, u.path)
 		}
 	}
-	if len(us) == 1 {
-		return v.name(us[0].path)
+	switch len(us) {
+	case 0:
+		return "planning"
+	case 1:
+		return "planning " + v.name(us[0])
 	}
-	return Plural(len(us), "unit", "units")
+	return "planning " + Plural(len(us), "unit", "units")
 }
 
 // foot is the block's last lines: the key line, or the Ctrl-C question in

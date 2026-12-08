@@ -240,7 +240,7 @@ func TestAnAnswerLandedTakesNoOtherKey(t *testing.T) {
 		if len(got.all()) != 1 {
 			t.Errorf("a, q, a landed %v, want the first a alone", got.all())
 		}
-		if !strings.Contains(fw.out.settledText(), "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:09 by you") || !fw.out.shows("waiting for your sign-in") {
+		if !strings.Contains(fw.out.settledText(), "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:09 by you") || !fw.out.shows("waiting for your delete sign-in") {
 			t.Errorf("the rows settled end\n%s\nthe block %q; want the offer taken, then the wait for the sign-in", fw.out.settledText(), fw.out.block)
 		}
 		fw.keys <- terminal.Key{Kind: terminal.KeyCtrlC, At: at.Add(2 * time.Second)}

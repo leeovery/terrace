@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -137,7 +138,7 @@ func TestApproveInATerminalFollowsToTheSignIn(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("terrace approve = %d, stderr %q; want 0 once signed in", code, stderr)
 	}
-	for _, want := range []string{"waiting for your sign-in", signInLink, "signed in", "acme-prod-delete", "watch the apply"} {
+	for _, want := range []string{"waiting for your delete sign-in", signInLink, "delete sign-in 14:", "as profile acme-prod-delete", "watch the apply"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("terrace approve wrote no %q:\n%s", want, out)
 		}
@@ -288,6 +289,10 @@ func mustEntries(t *testing.T, run *record.Run) []seam.Entry {
 	return entries
 }
 
+// escapes are the terminal's escape sequences, which a drawn line's words
+// are read without.
+var escapes = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")
+
 // 5.5.6, 5.5.7: a sign-in that comes to nothing says how in the person's
 // view, each as the cloud or the run's process said it: the code expired
 // unused, a user who can't take the permission set, the run refusing its
@@ -305,12 +310,12 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 		{"its code expired", fmt.Errorf("device sign-in: %w", cloud.ErrCodeExpired), true, nil, "The code expired before anyone used it."},
 		{"the wrong user", fmt.Errorf("profile acme-prod-delete: %w", cloud.ErrRoleRefused), true, nil, "so it doesn't count"},
 		{"denied in the browser", cloud.ErrSignInDenied, true, nil, "The sign-in was denied in the browser."},
-		{"no run listening", nil, false, nil, "The sign-in failed: the run is no longer waiting for a sign-in."},
+		{"no run listening", nil, false, nil, "The sign-in failed: the run is no longer waiting for a sign-in. Your approval still counts until 15:00."},
 		{"keys of another account", nil, true, []handoff.Refusal{handoff.RefusedAccount},
 			"The sign-in failed: it signed in to a different account than acme-prod-delete's."},
 		{"keys the run can't record", nil, true, []handoff.Refusal{handoff.RefusedUnrecorded},
 			"The sign-in failed: the sign-in worked, but the run couldn't save it."},
-		{"keys the run can't check, each time", nil, true, unchecked, "The sign-in failed: the run couldn't check the sign-in with AWS."},
+		{"keys the run can't check, each time", nil, true, unchecked, "The sign-in failed: the run couldn't check the sign-in with AWS. Your approval still counts until 15:00: press s for a new code."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -330,7 +335,9 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 			}
 
 			drawn, detach := inTerminal(t, w, "watch", "k7f2")
-			waitUntil(t, func() bool { return strings.Contains(strings.Join(strings.Fields(drawn()), " "), tt.says) })
+			waitUntil(t, func() bool {
+				return strings.Contains(strings.Join(strings.Fields(escapes.ReplaceAllString(drawn(), "")), " "), tt.says)
+			})
 
 			if code := detach(); code != 0 {
 				t.Errorf("the watch, detached, = %d, want 0", code)
@@ -356,7 +363,7 @@ func TestKeysTheRunCouldntCheckAreHandedOverAgain(t *testing.T) {
 	taken := listening(t, run, handoff.RefusedUnchecked)
 
 	drawn, detach := inTerminal(t, w, "watch", "k7f2")
-	waitUntil(t, func() bool { return strings.Contains(drawn(), "signed in") })
+	waitUntil(t, func() bool { return strings.Contains(drawn(), "delete sign-in 14:") })
 	detach()
 
 	if strings.Contains(drawn(), "The sign-in failed") || len(taken) != 1 {

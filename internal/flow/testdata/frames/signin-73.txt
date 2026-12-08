@@ -279,7 +279,7 @@ ace
  3 resources will be destroyed. Apply 39 changes across 23 units?
  approved 14:10 by you
 
- ⠋ waiting for your sign-in                       code expires in 9m 40s
+ ⠋ waiting for your delete sign-in                code expires in 9m 40s
    This apply replaces and destroys resources, so it needs your delete
    sign-in too, as profile acme-prod-delete, with your MFA. Open the
    link and check it shows this code, or enter the code there:

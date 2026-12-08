@@ -160,7 +160,7 @@ func TestAFollowerReplaysThenDrawsTheBlock(t *testing.T) {
 		}
 		ended := fw.run(ctx)
 		synctest.Wait()
-		if fw.out.drawnBlocks() != 0 || !strings.Contains(fw.out.settledText(), "✓ signed in 14:11") {
+		if fw.out.drawnBlocks() != 0 || !strings.Contains(fw.out.settledText(), "✓ delete sign-in 14:11") {
 			t.Fatalf("replaying, %d blocks drawn and rows settled\n%s\nwant every row so far and no block", fw.out.drawnBlocks(), fw.out.settledText())
 		}
 

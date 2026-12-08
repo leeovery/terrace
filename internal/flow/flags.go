@@ -67,7 +67,7 @@ func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
 	case seam.FlagKindDestroy:
 		s.what = "destroys " + addr
 		if f.Count > 0 {
-			s.what = "destroys " + foldedDestroys(f.Count, sum.Flags)
+			s.what = "destroys " + foldedDestroys(f.Count, sum)
 		}
 	case seam.FlagKindImport:
 		s.what = "imports " + addr + importThen(f.Then)
@@ -113,11 +113,12 @@ func importThen(then seam.ChangeKind) string {
 }
 
 // foldedDestroys counts the n destroys a destroy run's flags fold into one
-// (7.3.6): other resources, where a flag of flags names a destroy of its
-// own above it.
-func foldedDestroys(n int, flags []seam.Flag) string {
-	for _, f := range flags {
-		if f.Kind == seam.FlagKindDestroy && f.Count == 0 {
+// (7.3.6): other resources, where round sum raises a flag of its own that
+// names a destroy.
+func foldedDestroys(n int, sum seam.Summary) string {
+	raised := raises(sum)
+	for _, f := range sum.Flags {
+		if f.Kind == seam.FlagKindDestroy && f.Count == 0 && raised(f) {
 			return Plural(n, "other resource", "other resources")
 		}
 	}

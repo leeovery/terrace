@@ -176,6 +176,10 @@ func TestRunFramesDrawAsTheirGoldenFrames(t *testing.T) {
 		d := draw(t, size[0], size[1], nordfox).play(k7f2.Until(seamtest.K7F2Applying)).at(seamtest.K7F2Applying)
 		drawn["short-"+itoa(size[0])+"x"+itoa(size[1])] = d.term.ScreenANSI()
 	}
+	for _, size := range [][2]int{{73, 12}, {52, 10}} {
+		d := draw(t, size[0], size[1], nordfox).play(k7f2.Until(seamtest.K7F2Planning)).at(seamtest.K7F2Planning)
+		drawn["short-plan-"+itoa(size[0])+"x"+itoa(size[1])] = d.term.ScreenANSI()
+	}
 	frametest.Check(t, framesDir, drawn, disagreeing)
 }
 
@@ -288,7 +292,7 @@ func idleAt(t *testing.T, w, h int) *frametest.Terminal {
 	region := flow.NewRegion(term, nordfox, fixed(w))
 	view := flow.Idle{
 		Repo: "~/infra", Since: seamtest.At(14, 26, 48), Zone: seamtest.Zone,
-		Last: &flow.LastRun{Code: "k7f2", Verb: "apply", Target: "acme-prod/production", State: seam.StateDone, At: seamtest.At(14, 26, 2)},
+		Last: &flow.LastRun{Code: "k7f2", Verb: "apply", Target: "acme-prod/production", State: seam.StateDone, At: seamtest.At(14, 26, 2), Applies: true},
 	}
 	screen := flow.Screen{Width: w, Height: h}
 	if err := region.Draw(view.Header(w), view.Block(screen, flow.Tick{Now: seamtest.At(14, 31, 0)})); err != nil {

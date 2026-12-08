@@ -33,10 +33,12 @@ const (
 )
 
 // SignInError is a view's sign-in that came to nothing, and how. Why words
-// a failure, for the view to say.
+// a failure, for the view to say; NewCodeWontHelp is a failure another
+// code can't mend, so the view doesn't offer one.
 type SignInError struct {
-	End SignInEnd
-	Why string
+	End             SignInEnd
+	Why             string
+	NewCodeWontHelp bool
 }
 
 func (e *SignInError) Error() string {
@@ -65,11 +67,13 @@ type viewSignIn struct {
 	shown, asRows int
 }
 
-// signInEnded is how a sign-in came to nothing, and when.
+// signInEnded is how a sign-in came to nothing, and when, and whether a
+// new code can't help.
 type signInEnded struct {
-	end SignInEnd
-	why string
-	at  time.Time
+	end             SignInEnd
+	why             string
+	newCodeWontHelp bool
+	at              time.Time
 }
 
 // The keys at the sign-in: while it's under way, and once it came to
@@ -80,7 +84,25 @@ var (
 )
 
 // signInWaits is what the block says the run waits for.
-const signInWaits = "waiting for your sign-in"
+const signInWaits = "waiting for your delete sign-in"
+
+// signInHead is the sign-in block's first line: its mark, what the run
+// waits for, and where it's given, faint, how its code stands, at the
+// right edge, or under it where both don't fit.
+func signInHead(s *sheet, mark ink.Span, code string) {
+	row := s.line()
+	row.Put(1, mark.Text, mark.Pen)
+	row.Put(3, signInWaits, ink.YellowBold)
+	if code != "" && 3+ink.Width(signInWaits)+2+ink.Width(code) <= s.f.end() {
+		row.Right(s.f.end(), ink.S(code, ink.Faint))
+		code = ""
+	}
+	s.next()
+	if code != "" {
+		s.line().Put(3, code, ink.Faint)
+		s.next()
+	}
+}
 
 // SigningIn reports whether the run waits for the delete sign-in, its
 // click given.
@@ -134,7 +156,7 @@ func (v *View) SignInEnded(try int, err error, at time.Time) {
 	}
 	e := signInEnded{end: SignInFailed, at: at}
 	if se, ok := errors.AsType[*SignInError](err); ok {
-		e.end, e.why = se.End, se.Why
+		e.end, e.why, e.newCodeWontHelp = se.End, se.Why, se.NewCodeWontHelp
 	}
 	if d := v.signIn.device; e.end == SignInExpired && d != nil {
 		e.at = d.ExpiresAt
@@ -198,14 +220,11 @@ func (v *View) signInBlock(s *sheet, t Tick) {
 // code shown here (5.5.4).
 func (v *View) signInWaiting(s *sheet, t Tick) {
 	d := v.signIn.device
-	row := s.line()
-	sp := Spin(t.Frame)
-	row.Put(1, sp.Text, sp.Pen)
-	row.Put(3, signInWaits, ink.YellowBold)
+	var code string
 	if d != nil {
-		row.Right(s.f.end(), ink.S("code expires in "+codeLeft(d.ExpiresAt.Sub(t.Now)), ink.Faint))
+		code = "code expires in " + codeLeft(d.ExpiresAt.Sub(t.Now))
 	}
-	s.next()
+	signInHead(s, Spin(t.Frame), code)
 	if d == nil {
 		wrapped(s, 3, v.signInFor(), ink.Plain)
 		return
@@ -223,16 +242,12 @@ func (v *View) signInWaiting(s *sheet, t Tick) {
 }
 
 // signInCameToNothing is a sign-in that came to nothing: how, and when, and
-// that the approval still counts until the plan expires, and s gives a new
-// code, where how it came to nothing hasn't said so.
+// that the approval still counts until the plan expires, and that s gives
+// a new code where one can help and how it came to nothing hasn't said so.
 func (v *View) signInCameToNothing(s *sheet, e signInEnded) {
-	row := s.line()
-	row.Put(1, "?", ink.YellowBold)
-	row.Put(3, signInWaits, ink.YellowBold)
-	row.Right(s.f.end(), ink.S(endedWord(e.end)+" "+Clock(e.at, v.opt.Zone), ink.Faint))
-	s.next()
+	signInHead(s, ink.S("?", ink.YellowBold), endedWord(e.end)+" "+Clock(e.at, v.opt.Zone))
 	counts := " Your approval still counts until " + Clock(v.expiresAt, v.opt.Zone)
-	if e.end == SignInWrongUser {
+	if e.end == SignInWrongUser || e.newCodeWontHelp {
 		counts += "."
 	} else {
 		counts += ": press s for a new code."

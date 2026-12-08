@@ -268,7 +268,7 @@
 
  3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:10 by you
 
- ✓ signed in 14:11 · acme-prod-delete
+ ✓ delete sign-in 14:11 · as profile acme-prod-delete
 
  ✓ platform/ecr        applied                                                                                       6s
  ✓ ops/sns             applied                                                                                       4s

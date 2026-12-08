@@ -268,7 +268,7 @@
 
  [0;1m3 resources will be destroyed. Apply 39 changes across 23 units?[0m  [0;2mapproved 14:10 by you
 
-[0m [0;32m✓[0m signed in 14:11[0;2m · [0macme-prod-delete
+[0m [0;32m✓[0m delete sign-in 14:11[0;2m · [0mas profile acme-prod-delete
 
  [0;32m✓[0m [0;1mplatform/ecr[0m        [0;32mapplied[0m                                                                                       [0;2m6s
 [0m [0;32m✓[0m [0;1mops/sns[0m             [0;32mapplied[0m                                                                                       [0;2m4s

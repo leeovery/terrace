@@ -16,6 +16,7 @@ func TestAnExcludedUnitReadsWhyInTerracesWords(t *testing.T) {
 	}{
 		{"exclude block", "left out by its exclude block"},
 		{"--queue-exclude-dir", "left out by --queue-exclude-dir"},
+		{"error ignored", "ran, and its error was ignored"},
 		{"excluded", "left out by Terragrunt"},
 		{"", "left out by Terragrunt"},
 	}

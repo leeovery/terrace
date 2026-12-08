@@ -269,7 +269,7 @@
 
  [0;1m3 resources will be destroyed. Apply 39 changes across 23 units?[0m  [0;2mapproved 14:10 by you
 
-[0m [0;1;33m?[0m [0;1;33mwaiting for your sign-in[0m                                                              [0;2mcode expired 14:20
+[0m [0;1;33m?[0m [0;1;33mwaiting for your delete sign-in[0m                                                       [0;2mcode expired 14:20
 [0m   The code expired before anyone used it. Your approval still counts until 15:02: press s for a new code.
 
  [0;1;38;2;98;163;251ms[0m [0;2msign in again[0m   [0;1;38;2;98;163;251mr[0m [0;2mreject[0m   [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach[0m

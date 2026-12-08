@@ -329,7 +329,8 @@ xx" {
  across 23 units?
  approved 14:10 by you
 
- ? waiting for your sign-in      code expired 14:20
+ ? waiting for your delete sign-in
+   code expired 14:20
    The code expired before anyone used it. Your
    approval still counts until 15:02: press s for a
    new code.

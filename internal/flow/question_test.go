@@ -147,7 +147,7 @@ func TestAnApprovalGivenElsewhereAnswersTheQuestionLive(t *testing.T) {
 		if want := "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:10 by you"; !strings.Contains(fw.out.settledText(), want) {
 			t.Errorf("the rows settled end\n%s\nwant %q", fw.out.settledText(), want)
 		}
-		if fw.out.shows("a approve") || !fw.out.shows("waiting for your sign-in") {
+		if fw.out.shows("a approve") || !fw.out.shows("waiting for your delete sign-in") {
 			t.Errorf("the block reads %q, want the keys gone and the wait for the sign-in", fw.out.block)
 		}
 		if len(got.all()) != 0 {
