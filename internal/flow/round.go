@@ -157,12 +157,12 @@ func (v *View) roundFacts() []string {
 	return []string{"round " + itoa(v.round) + " of " + itoa(v.rounds)}
 }
 
-// excludedRow is unit p, which Terragrunt left out for reason, and why,
-// as the view shows it.
+// excludedRow is unit p, which Terragrunt gave reason for, what that made
+// it and why, as the view shows it.
 func (v *View) excludedRow(s *sheet, p unit.Path, reason string) {
 	s.line().Put(1, "◌", ink.Faint)
 	s.wrapSpans(3, 5, s.f.end(), []ink.Span{
-		ink.S(v.name(p)+"  excluded", ink.Plain), sep, ink.S(ExcludedWhy(reason), ink.Faint),
+		ink.S(v.name(p)+"  "+ExcludedLabel(reason), ink.Plain), sep, ink.S(ExcludedWhy(reason), ink.Faint),
 	})
 }
 

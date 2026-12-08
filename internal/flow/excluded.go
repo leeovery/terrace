@@ -10,10 +10,20 @@ const (
 	excludedErrorIgnored = "error ignored"
 )
 
-// ExcludedWhy is why a unit was left out of the run, in terrace's words,
-// from the reason Terragrunt's report gave: its exclude block,
-// --queue-exclude-dir, an error Terragrunt ignored in a unit that ran, or
-// Terragrunt itself for a reason, or a bare status, terrace doesn't word.
+// ExcludedLabel is what a unit Terragrunt's report gave reason for reads
+// as beside its name: error ignored for a unit that ran and whose error its
+// config ignores, which wasn't left out, and excluded for the rest.
+func ExcludedLabel(reason string) string {
+	if reason == excludedErrorIgnored {
+		return "error ignored"
+	}
+	return "excluded"
+}
+
+// ExcludedWhy is why, in terrace's words, from the reason Terragrunt's
+// report gave: its exclude block, --queue-exclude-dir, its config ignoring
+// its error, or Terragrunt itself for a reason, or a bare status, terrace
+// doesn't word.
 func ExcludedWhy(reason string) string {
 	switch reason {
 	case excludedByBlock:
@@ -21,7 +31,7 @@ func ExcludedWhy(reason string) string {
 	case excludedByDir:
 		return "left out by " + excludedByDir
 	case excludedErrorIgnored:
-		return "ran, and its error was ignored"
+		return "its Terragrunt config ignores this error"
 	}
 	return "left out by Terragrunt"
 }

@@ -29,7 +29,7 @@ func TestTheViewWordsEachReasonTheRecordKeepsForAUnitLeftOut(t *testing.T) {
 		{"--queue-exclude-dir", terragrunt.Result{Status: terragrunt.StatusExcluded, Reason: "--queue-exclude-dir"},
 			"left out by --queue-exclude-dir"},
 		{"an error ignored", terragrunt.Result{Status: terragrunt.StatusErrorIgnored, Reason: terragrunt.ReasonErrorIgnored},
-			"ran, and its error was ignored"},
+			"its Terragrunt config ignores this error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
