@@ -88,23 +88,36 @@ func statusOf(ctx context.Context, err error) int {
 	return statusFailed
 }
 
-// kindOf is err's kind (3.4.16): its own; for a run whose process didn't
-// start, state; and internal for an error of no other kind, so none goes
-// without one.
+// kindOf is err's kind (3.4.16): state for a command interrupted, or a run
+// whose process didn't start; else its own; and internal for an error of
+// no other kind, so none goes without one.
 func kindOf(err error) errkind.Kind {
+	if _, ok := errors.AsType[*interruptedError](err); ok {
+		return errkind.KindState
+	}
 	if kind, ok := errkind.Of(err); ok {
 		return kind
 	}
-	if e, ok := errors.AsType[*launch.RunError](err); ok && !e.Started {
+	if notStarted(err) {
 		return errkind.KindState
 	}
 	return errkind.KindInternal
 }
 
+// notStarted reports whether err is a run's launch whose process didn't
+// start.
+func notStarted(err error) bool {
+	e, ok := errors.AsType[*launch.RunError](err)
+	return ok && !e.Started
+}
+
 // reasonOf is the reason that refines kind, err's, read from the error
 // that gave err its kind; empty where its facts give none.
 func reasonOf(err error, kind errkind.Kind) errkind.Reason {
-	if e, ok := errors.AsType[*launch.RunError](err); ok && !e.Started && kind == errkind.KindState {
+	if _, ok := errors.AsType[*interruptedError](err); ok {
+		return errkind.ReasonInterrupted
+	}
+	if notStarted(err) && kind == errkind.KindState {
 		return errkind.ReasonLaunch
 	}
 	kinded, ok := errors.AsType[errkind.Kinded](err)
@@ -189,6 +202,9 @@ func configReason(e errkind.Kinded) errkind.Reason {
 		}
 		return ""
 	}
+	if call, ok := itself[*terragrunt.Error](e); ok && !configRefused(call) {
+		return ""
+	}
 	switch e.(type) {
 	case *repo.ConfigFileError, *repo.NestedConfigError, *terragrunt.PlanArgsError, *terragrunt.NarrowedDestroyError:
 		return errkind.ReasonTerraceHCL
@@ -266,6 +282,15 @@ type signalledError struct {
 func (e *signalledError) Error() string { return e.err.Error() }
 func (e *signalledError) Unwrap() error { return e.err }
 
+// interruptedError is the error of a command that exits as interrupted,
+// as Execute shows it.
+type interruptedError struct {
+	err error
+}
+
+func (e *interruptedError) Error() string { return e.err.Error() }
+func (e *interruptedError) Unwrap() error { return e.err }
+
 // startError is a run's start refused or failed, with the command line that
 // asked for it, which a refusal's next steps run again in part.
 type startError struct {
@@ -313,8 +338,10 @@ func repoOf(err error) runs.Repo {
 	return runs.Repo{}
 }
 
-// runIn is the run err names: the run in the way, or one recorded before
-// its launch failed.
+// runIn is the run err names: the run in the way, one with nothing to
+// approve, one nothing can approve, or one that started but couldn't be
+// followed. A run whose process never started is left out: its record
+// says what it was about to do, not what it's doing.
 func runIn(err error) (record.RunState, bool) {
 	if e, ok := errors.AsType[*record.OverlapError](err); ok {
 		return e.Run, true
@@ -325,7 +352,7 @@ func runIn(err error) (record.RunState, bool) {
 	if e, ok := errors.AsType[*record.SignInMissingError](err); ok {
 		return e.Run, true
 	}
-	if e, ok := errors.AsType[*launch.RunError](err); ok {
+	if e, ok := errors.AsType[*launch.RunError](err); ok && e.Started {
 		return e.Run, true
 	}
 	return record.RunState{}, false
@@ -343,21 +370,24 @@ type Shower struct {
 	// whole.
 	Home string
 	// Palette is what the detail's faint is drawn in: ink.None where
-	// Stderr isn't a terminal.
+	// Stderr shows no colour.
 	Palette ink.Palette
 	// Profiles reads the AWS config, for the login command a held click in
 	// the run in the way gives; nil gives none.
 	Profiles Profiles
 }
 
-// ShowError is a Shower to w, in the local zone, reading profiles: its
-// detail faint where w is a terminal.
-func ShowError(w io.Writer, profiles Profiles) Shower {
-	s := Shower{Stderr: w, Zone: time.Local, Profiles: profiles}
-	if f, ok := w.(*os.File); ok && terminal.IsTerminal(f) {
-		s.Palette = ink.Palette{Depth: ink.Depth16}
+// ShowError is a Shower to w, in the local zone, reading profiles, with
+// the home folder and the colour w shows as getenv says: its detail faint
+// where w is a terminal, or FORCE_COLOR asks for colour, and neither
+// NO_COLOR, FORCE_COLOR=0 nor a dumb terminal turns it off.
+func ShowError(w io.Writer, getenv func(string) string, profiles Profiles) Shower {
+	f, ok := w.(*os.File)
+	depth := ink.DepthOf(getenv, ok && terminal.IsTerminal(f))
+	if getenv("TERM") == "dumb" {
+		depth = ink.DepthNone
 	}
-	return s
+	return Shower{Stderr: w, Zone: time.Local, Home: getenv("HOME"), Palette: ink.Palette{Depth: depth}, Profiles: profiles}
 }
 
 // voice is what s words an error that ended a command in r with.
@@ -384,9 +414,7 @@ func (s Shower) detailLine(d string) string {
 	if d == "" {
 		return ""
 	}
-	var row ink.Row
-	row.Put(0, "  "+d, ink.Faint)
-	return row.Encode(s.Palette)
+	return s.Palette.SGR(ink.Faint) + indented(d) + s.Palette.Reset()
 }
 
 // writeNext writes steps to w as plain text's next, nothing where there

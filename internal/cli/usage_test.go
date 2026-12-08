@@ -58,11 +58,11 @@ func TestExecuteRefusesUsageErrors(t *testing.T) {
 		stderr string
 	}{
 		{"an unknown command", []string{"deploy"}, "terrace: there's no command \"deploy\"\n" + seeTheCommands},
-		{"an unknown flag", []string{"--force"}, "terrace: terrace has no flag --force\n\nnext\n  see terrace's flags\n    terrace --help\n"},
+		{"an unknown flag", []string{"--force"}, "terrace: terrace has no flag --force\n\nnext\n  see the flags of terrace\n    terrace --help\n"},
 		{"an unknown flag on a command", []string{"approve", "--plan", "p1", "--force"},
-			"terrace: approve has no flag --force\n\nnext\n  see approve's flags\n    terrace approve --help\n"},
+			"terrace: approve has no flag --force\n\nnext\n  see the flags of terrace approve\n    terrace approve --help\n"},
 		{"an unknown short flag", []string{"approve", "--plan", "p1", "-x"},
-			"terrace: approve has no flag -x\n\nnext\n  see approve's flags\n    terrace approve --help\n"},
+			"terrace: approve has no flag -x\n\nnext\n  see the flags of terrace approve\n    terrace approve --help\n"},
 		{"a missing required flag", []string{"approve"}, "terrace: required flag(s) \"plan\" not set\n"},
 		{"a missing required flag where cobra takes the arguments", []string{"list", "any"}, "terrace: required flag(s) \"state\" not set\n"},
 		{"flags that exclude each other", []string{"show", "p1", "--plain", "--text"},
@@ -85,19 +85,6 @@ func TestExecuteRefusesUsageErrors(t *testing.T) {
 				t.Errorf("terrace %q ran the hook, want the usage error first", tt.args)
 			}
 		})
-	}
-}
-
-// A root that leaves its arguments to cobra refuses an unknown command while
-// cobra finds the command, before any check runs.
-func TestExecuteRefusesAnUnknownCommandCobraFinds(t *testing.T) {
-	root := (&commands{}).root()
-	root.Args = nil
-
-	code, stdout, stderr := executeOn(t.Context(), t, root, "deploy")
-
-	if want := "terrace: there's no command \"deploy\"\n" + seeTheCommands; code != 2 || stdout != "" || stderr != want {
-		t.Errorf("terrace deploy = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
 	}
 }
 

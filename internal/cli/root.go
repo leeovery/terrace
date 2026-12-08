@@ -253,13 +253,20 @@ func (e usageError) Unwrap() error { return e.err }
 func (usageError) Kind() errkind.Kind { return errkind.KindUsage }
 
 // takes is Args that take least to most arguments, and refuse any other
-// count in terrace's words: what the command takes, and how it's run.
-func takes(least, most int, what string) cobra.PositionalArgs {
+// count in terrace's words, then how the command is run: too few as needs
+// says, and too many as many says, with how many were given where it
+// takes any.
+func takes(least, most int, needs, many string) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
-		if len(args) >= least && len(args) <= most {
-			return nil
+		switch {
+		case len(args) < least:
+			return usageError{fmt.Errorf("%s %s: %s", cmd.Name(), needs, usage(cmd))}
+		case len(args) > most && most == 0:
+			return usageError{fmt.Errorf("%s %s: %s", cmd.Name(), many, usage(cmd))}
+		case len(args) > most:
+			return usageError{fmt.Errorf("%s %s, not %d: %s", cmd.Name(), many, len(args), usage(cmd))}
 		}
-		return usageError{fmt.Errorf("%s %s: %s", cmd.Name(), what, usage(cmd))}
+		return nil
 	}
 }
 
@@ -300,7 +307,7 @@ func flagRefused(cmd *cobra.Command, err error) error {
 	}
 	return &stepsError{
 		err:  usageError{fmt.Errorf("%s has no flag %s", cmd.Name(), flag)},
-		next: []stepJSON{{Lead: "see " + cmd.Name() + "'s flags", Command: cmd.CommandPath() + " --help"}},
+		next: []stepJSON{{Lead: "see the flags of " + cmd.CommandPath(), Command: cmd.CommandPath() + " --help"}},
 	}
 }
 
@@ -363,17 +370,14 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 	}
 	root.SetArgs(args)
 	root.InitDefaultHelpCmd()
-	// cobra finds the command before it parses a flag; a command it can't
-	// find is the only error finding gives. Checked before markUsage sets
-	// every command's Args, which turns cobra's own check off.
-	if _, rest, err := root.Find(args); err != nil {
-		show.Text(unknownCommand(firstWord(rest)))
-		return statusUsage
-	}
 	markUsage(root)
 	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil || errors.Is(err, errVersionShown) {
 		return statusOK
+	}
+	status := statusOf(ctx, err)
+	if status == statusInterrupted {
+		err = &interruptedError{err: err}
 	}
 	if _, shown := errors.AsType[*statusError](err); !shown {
 		if asksJSON(cmd, args) {
@@ -382,17 +386,7 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, show Showe
 			show.Text(err)
 		}
 	}
-	return statusOf(ctx, err)
-}
-
-// firstWord is the first of args that isn't a flag, empty for none.
-func firstWord(args []string) string {
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			return a
-		}
-	}
-	return ""
+	return status
 }
 
 // asksJSON reports whether args ask cmd, which has --json, for it: --json

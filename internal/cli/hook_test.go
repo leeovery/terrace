@@ -191,7 +191,7 @@ func TestHookRefusesAnApproveOfARunWithNothingToApprove(t *testing.T) {
 			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
-		}, wantReason: "run k7f2 has nothing to approve: it's approved, and waits for the user's delete sign-in, which they give in terrace watch k7f2"},
+		}, wantReason: "run k7f2 is already approved: it waits for the user's delete sign-in, which they give in terrace watch k7f2"},
 		{name: "no run", arrange: func(*testing.T, *world) {}, wantReason: "there's no run k7f2 in this repo (terrace keeps runs for 30 days)"},
 	}
 	for _, tt := range tests {

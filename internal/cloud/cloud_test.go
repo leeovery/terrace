@@ -63,6 +63,20 @@ func TestOutOfReachIsOfKindCloud(t *testing.T) {
 	}
 }
 
+// An AWS config, or a sign-in file beside it, in the way is of kind
+// config: logging in doesn't fix it.
+func TestTheAWSConfigInTheWayIsOfKindConfig(t *testing.T) {
+	for _, sentinel := range []error{cloud.ErrBadProfile, cloud.ErrUnreadable, cloud.ErrUnwritable} {
+		t.Run(sentinel.Error(), func(t *testing.T) {
+			err := fmt.Errorf("profile acme-prod: %w: open ~/.aws/config: permission denied", sentinel)
+
+			if kind, _ := errkind.Of(err); kind != errkind.KindConfig || !errors.Is(err, sentinel) {
+				t.Errorf("errkind.Of(%v) = %q, want %q, the error still the sentinel", err, kind, errkind.KindConfig)
+			}
+		})
+	}
+}
+
 func TestErrorsNameTheirCredentialsOnce(t *testing.T) {
 	tests := []struct {
 		name string

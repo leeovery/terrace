@@ -235,7 +235,9 @@ func (w *world) terrace(args ...string) (code int, stdout, stderr string) {
 	root.SetIn(in)
 	root.SetOut(&out)
 	root.SetErr(&errOut)
-	code = cli.Execute(w.t.Context(), root, args, cli.Shower{Stderr: &errOut, Zone: zone, Home: w.getenv("HOME"), Profiles: w.cloud})
+	show := cli.ShowError(&errOut, w.getenv, w.cloud)
+	show.Zone = zone
+	code = cli.Execute(w.t.Context(), root, args, show)
 	return code, out.String(), errOut.String()
 }
 

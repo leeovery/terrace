@@ -106,6 +106,9 @@ const (
 	ReasonFolder Reason = "folder"
 	// ReasonLaunch is a run whose process didn't start: KindState.
 	ReasonLaunch Reason = "launch"
+	// ReasonInterrupted is a command an interrupt, or SIGTERM or SIGHUP,
+	// ended: KindState.
+	ReasonInterrupted Reason = "interrupted"
 )
 
 // Reasons are the reasons that refine kind, none for a kind with none.
@@ -118,7 +121,7 @@ func Reasons(kind Kind) []Reason {
 	case KindConfig:
 		return []Reason{ReasonTerraceHCL, ReasonUnitConfig, ReasonSigninMissing}
 	case KindState:
-		return []Reason{ReasonFolder, ReasonLaunch}
+		return []Reason{ReasonFolder, ReasonLaunch, ReasonInterrupted}
 	case KindUsage, KindNoRepo, KindNoUnits, KindNever, KindProfiles, KindOverlap, KindAccountMismatch, KindNoAccount,
 		KindNotFound, KindNotWaiting, KindCloud, KindInternal:
 	}

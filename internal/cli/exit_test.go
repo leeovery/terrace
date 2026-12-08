@@ -136,9 +136,9 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 		{"the wrong account", &cloud.AccountMismatchError{Unit: vpc, Credentials: prod, Expected: "777788889999", Found: "111122223333", GuardFile: "account.hcl"},
 			"profile acme-prod logs in to account 111122223333, but " + vpc.String() + " is in account 777788889999, as its account.hcl says: " +
 				"check the profile in ~/.aws/config, or the tier's profile in terrace.hcl"},
-		{"the wrong account for the environment's keys", &cloud.AccountMismatchError{Unit: vpc, Credentials: cloud.EnvironmentCredentials(), Expected: "777788889999", Found: "111122223333"},
-			"the AWS keys in your environment log in to account 111122223333, but " + vpc.String() + " is in account 777788889999, as its guard file says: " +
-				"check the AWS keys in your environment, or name a profile for the tier in terrace.hcl"},
+		{"the wrong account for the environment's login", &cloud.AccountMismatchError{Unit: vpc, Credentials: cloud.EnvironmentCredentials(), Expected: "777788889999", Found: "111122223333"},
+			"the AWS login in your environment logs in to account 111122223333, but " + vpc.String() + " is in account 777788889999, as its guard file says: " +
+				"check the AWS login in your environment, or name a profile for the tier in terrace.hcl"},
 		{"the wrong account for no unit", &cloud.AccountMismatchError{Credentials: prod, Expected: "777788889999", Found: "111122223333"},
 			"profile acme-prod logs in to account 111122223333, not 777788889999"},
 		{"a tool below its minimum", &terragrunt.VersionError{Tool: terragrunt.ToolTerragrunt, Found: "0.99.0", Minimum: terragrunt.ToolTerragrunt.Minimum()},
@@ -682,10 +682,11 @@ func TestJSONIsReadFromTheArgumentsWhateverElseFails(t *testing.T) {
 	}
 }
 
-// A launch that fails once its run is recorded gives the run, and the step
-// that shows it, and exits 1: the run exists, and a retry would start a
-// second.
-func TestAFailedLaunchGivesItsRun(t *testing.T) {
+// A launch that fails once its run is recorded gives the run's code, and
+// the step that shows it, and exits 1: the run exists, and a retry would
+// start a second. Its process never started, so --json gives no run: its
+// record says what it was about to do, not what it's doing.
+func TestAFailedLaunchGivesItsCode(t *testing.T) {
 	failing := func(t *testing.T) *world {
 		t.Helper()
 		w := newWorld(t)

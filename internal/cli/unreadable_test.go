@@ -143,6 +143,20 @@ func TestShowOfAUnitRefusesARecordItCantRead(t *testing.T) {
 	}
 }
 
+// 86.5: the hook's deny of an approve of such a record gives its lead,
+// then its detail on a line of its own, indented, as text does.
+func TestTheHookDeniesARecordItCantReadInTheErrorsShape(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := noStart(t, w.start(started(config.VerbApply)))
+
+	got := w.hook(w.toolCall("terrace approve k7f2"))
+
+	if want := newerRecord + "\n  folder: " + run.Dir(); got == nil || got.Decision.Permission != "deny" || got.Decision.Reason != want {
+		t.Errorf("the hook's decision = %+v; want a deny, %q", got, want)
+	}
+}
+
 // Every write to such a record is refused alike: a note, as the record's
 // being unreadable, exiting 1.
 func TestNoteRefusesARecordItCantRead(t *testing.T) {

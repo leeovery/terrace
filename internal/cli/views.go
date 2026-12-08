@@ -470,7 +470,7 @@ func (c commands) watchCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "watch [code]",
 		Short: "Watch a run as it happens, or wait for the next one",
-		Args:  takes(0, 1, "takes at most a run's code"),
+		Args:  takes(0, 1, "", "takes at most a run's code"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				r, run, err := c.run(cmd.Context(), args[0])

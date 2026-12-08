@@ -19,15 +19,23 @@ var (
 	ErrOutOfReach error = outOfReachError{}
 	// ErrBadProfile is an AWS config terrace can't read: a profile whose
 	// source_profile is missing, a file it can't parse, or a CA bundle it
-	// can't load. Signing in doesn't fix it.
-	ErrBadProfile = errors.New("the AWS config can't be read")
+	// can't load. Signing in doesn't fix it. Its kind is errkind.KindConfig.
+	ErrBadProfile error = configError("the AWS config can't be read")
 	// ErrUnreadable is a sign-in file terrace may not read. Signing in
-	// doesn't fix it.
-	ErrUnreadable = errors.New("a sign-in file can't be read")
+	// doesn't fix it. Its kind is errkind.KindConfig.
+	ErrUnreadable error = configError("a sign-in file can't be read")
 	// ErrUnwritable is a sign-in terrace renewed but may not cache again.
-	// Signing in doesn't fix it.
-	ErrUnwritable = errors.New("a sign-in file can't be written")
+	// Signing in doesn't fix it. Its kind is errkind.KindConfig.
+	ErrUnwritable error = configError("a sign-in file can't be written")
 )
+
+// configError is the AWS config, or a file beside it, that's in the way.
+type configError string
+
+func (e configError) Error() string { return string(e) }
+
+// Kind is errkind.KindConfig.
+func (configError) Kind() errkind.Kind { return errkind.KindConfig }
 
 // Why credentials don't work, each the Err of a *SignedOutError, wrapped.
 var (

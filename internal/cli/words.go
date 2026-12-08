@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/hcldiag"
+	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/record"
@@ -43,8 +46,31 @@ type said struct {
 	detail []string
 }
 
-// String is s as one text: its lead, then its detail, a line apiece.
-func (s said) String() string { return strings.Join(append([]string{s.lead}, s.detail...), "\n") }
+// String is s as text shows it: its lead, then its detail, each line on
+// its own, indented.
+func (s said) String() string {
+	var b strings.Builder
+	b.WriteString(s.lead)
+	for _, d := range s.detail {
+		b.WriteString("\n")
+		if d != "" {
+			b.WriteString(indented(d))
+		}
+	}
+	return b.String()
+}
+
+// indented is d, a line of detail, as text shows it, indented two spaces:
+// as its producer wrote it, tabs and trailing spaces kept, but for each
+// escape sequence, removed whole, and any other control character, which
+// shows as its picture, so none reaches the terminal.
+func indented(d string) string {
+	parts := strings.Split(d, "\t")
+	for i, p := range parts {
+		parts[i] = ink.Verbatim(p)
+	}
+	return "  " + strings.Join(parts, "\t")
+}
 
 // voice is what an error is worded with: the zone its times are given in,
 // the home folder ~ names, and the repo's root, which its config's paths
@@ -186,13 +212,17 @@ type several interface {
 }
 
 // worded is err worded from its facts, in v, and false where the wordings
-// don't know it.
+// don't know it. The errors worded from the words of an error they wrap
+// are worded here, out of wordings, which explain reads.
 func worded(err error, v voice) (said, bool) {
+	if e, ok := itself[*interruptedError](err); ok {
+		return interrupted(e, v), true
+	}
 	if e, ok := itself[*record.NotWaitingError](err); ok {
 		return said{lead: notWaiting(e, v.zone)}, true
 	}
 	if e, ok := itself[*planAgainError](err); ok {
-		return lines(planAgainRefused(e, v.zone)), true
+		return planAgainRefused(e, v), true
 	}
 	for _, word := range wordings {
 		if words, ok := word(err, v); ok {
@@ -254,6 +284,7 @@ var wordings = []wording{
 	as(profiles),
 	spoken(noRepo),
 	loginUnchecked,
+	awsConfigInTheWay,
 	spoken(signedOut),
 	as(badTarget),
 	spoken(boundary),
@@ -271,6 +302,16 @@ var wordings = []wording{
 	as(undone),
 	as(settingsUnread),
 	as(changedMeanwhile),
+}
+
+// interrupted words a command an interrupt, or SIGTERM or SIGHUP, ended:
+// what it was doing as detail, where it says more than that it stopped.
+func interrupted(e *interruptedError, v voice) said {
+	why := explain(e.err, v)
+	if why.lead == context.Canceled.Error() {
+		return said{lead: "terrace was interrupted", detail: why.detail}
+	}
+	return said{lead: "terrace was interrupted", detail: append([]string{why.lead}, why.detail...)}
 }
 
 // emptyTarget words a target given empty, which names no folder.
@@ -361,9 +402,9 @@ func stepFailed(err error, v voice) (said, bool) {
 		return said{}, false
 	}
 	if e.Step == terragrunt.StepVersion {
-		return said{lead: versionCallFailed(calls[0]), detail: detailOf(calls[0].Says())}, true
+		return said{lead: stepLead(e, calls[0]), detail: detailOf(calls[0].Says())}, true
 	}
-	return said{lead: stepLead(e), detail: callsDetail(calls, v)}, true
+	return said{lead: stepLead(e, calls[0]), detail: callsDetail(calls, v)}, true
 }
 
 // terragruntFailed words a Terragrunt call that failed outside any step,
@@ -395,25 +436,51 @@ func terragruntCalls(err error) ([]*terragrunt.Error, bool) {
 	return calls, len(calls) > 0
 }
 
-// stepLead is what failed in e, a step Terragrunt failed.
-func stepLead(e *terragrunt.StepError) string {
-	switch e.Step {
-	case terragrunt.StepValidate:
+// stepLead is what failed in e, a step Terragrunt failed, as call, its
+// failing call, was classed: a tool missing, the units' config refused by
+// a check of it, or Terragrunt failing while it took the step.
+func stepLead(e *terragrunt.StepError, call *terragrunt.Error) string {
+	switch {
+	case errors.Is(call, terragrunt.ErrNotInstalled):
+		return fmt.Sprintf("terrace needs Terragrunt %s or later, and found none", terragrunt.ToolTerragrunt.Minimum())
+	case errors.Is(call, terragrunt.ErrToolNotFound):
+		return "Terragrunt can't find the OpenTofu or Terraform the units run"
+	case e.Step == terragrunt.StepVersion:
+		return versionCallFailed(call)
+	case e.Step == terragrunt.StepValidate && configRefused(call):
 		if len(e.Units) == 1 {
 			return e.Units[0].String() + "'s Terragrunt config has an error, so the run didn't start"
 		}
 		return "the units' Terragrunt config has an error, so the run didn't start"
-	case terragrunt.StepFind:
-		return "Terragrunt failed while it found the units"
-	case terragrunt.StepStacks:
-		return "Terragrunt failed while it generated the stacks"
-	case terragrunt.StepOutputs:
-		return "Terragrunt failed while it read the outputs"
-	case terragrunt.StepToolVersions:
-		return "Terragrunt failed while it checked the tools' versions"
-	case terragrunt.StepVersion:
 	}
-	return "Terragrunt failed"
+	return "Terragrunt failed while it " + stepDoing(e.Step)
+}
+
+// configRefused reports whether call failed for the units' config: of kind
+// config, Terragrunt exiting by itself, no signal or crash ending it.
+func configRefused(call *terragrunt.Error) bool {
+	exit, ok := errors.AsType[*runner.ExitError](call.Err)
+	kind, _ := errkind.Of(call)
+	return ok && exit.Code > 0 && kind == errkind.KindConfig
+}
+
+// stepDoing is what Terragrunt was doing in step, said after "while it".
+func stepDoing(step terragrunt.Step) string {
+	switch step {
+	case terragrunt.StepValidate:
+		return "checked the units' config"
+	case terragrunt.StepFind:
+		return "found the units"
+	case terragrunt.StepStacks:
+		return "generated the stacks"
+	case terragrunt.StepOutputs:
+		return "read the outputs"
+	case terragrunt.StepToolVersions:
+		return "checked the tools' versions"
+	case terragrunt.StepVersion:
+		return "said its version"
+	}
+	return "ran"
 }
 
 // versionCallFailed is terragrunt --version failing, and how it exited.
@@ -465,7 +532,7 @@ func guardName(f account.GuardFile) string {
 }
 
 func noRepo(e *repo.NoRepoError, v voice) said {
-	return said{lead: fmt.Sprintf("%s isn't in a git repository, and terrace works inside one: there's no git repository or %s here or in any folder above",
+	return said{lead: fmt.Sprintf("%s isn't in a git repository, and has no %s in it or any folder above it, so terrace can't tell where the repo is",
 		homed(e.Dir, v.home), repo.ConfigFile)}
 }
 
@@ -572,17 +639,46 @@ func movedRange(r *hcl.Range, rel func(string) string) *hcl.Range {
 	return &moved
 }
 
-// diagnosedFiles are the files e's errors are in, each once, in order.
+// diagnosedFiles are the files e's errors are in, each once, in order. An
+// error that names no file is in the file e read, where it read one, and
+// else in one of the files it read, where they share a name, as guard
+// files do.
 func diagnosedFiles(e *hcldiag.Error) []string {
 	var files []string
+	unnamed := false
 	for _, d := range e.Diagnostics.Errs() {
 		diag, ok := errors.AsType[*hcl.Diagnostic](d)
-		if !ok || diag.Subject == nil || slices.Contains(files, diag.Subject.Filename) {
-			continue
+		switch {
+		case !ok || diag.Subject == nil:
+			unnamed = true
+		case !slices.Contains(files, diag.Subject.Filename):
+			files = append(files, diag.Subject.Filename)
 		}
-		files = append(files, diag.Subject.Filename)
+	}
+	if read, ok := readFile(e.Files); unnamed && ok && !slices.Contains(files, read) {
+		files = append(files, read)
 	}
 	return files
+}
+
+// readFile names the file of files, those a config's error read: the one
+// it read, or one of those it read, where all share a name; false where
+// it read none, or files of different names.
+func readFile(files map[string]*hcl.File) (string, bool) {
+	names := slices.Sorted(maps.Keys(files))
+	switch {
+	case len(names) == 0:
+		return "", false
+	case len(names) == 1:
+		return names[0], true
+	}
+	base := filepath.Base(names[0])
+	for _, n := range names[1:] {
+		if filepath.Base(n) != base {
+			return "", false
+		}
+	}
+	return "one of the " + base + " files", true
 }
 
 // unfilterable words a folder Terragrunt's filters can't name, and what to
@@ -698,7 +794,7 @@ func notWaiting(e *record.NotWaitingError, zone *time.Location) string {
 		return fmt.Sprintf("run %s has moved on since the user was asked, so nothing is approved: %s", st.Code, standing(st, zone))
 	case st.State.Ended():
 		return fmt.Sprintf("run %s has already ended: %s", st.Code, endedAt(st, zone))
-	case st.Held != nil:
+	case st.Held != nil, st.State == seam.StateSigningIn:
 		return fmt.Sprintf("run %s is already approved: %s", st.Code, standing(st, zone))
 	}
 	return fmt.Sprintf("run %s has nothing to approve: %s", st.Code, standing(st, zone))
@@ -736,7 +832,7 @@ func standing(st record.RunState, zone *time.Location) string {
 	case st.Held != nil:
 		return fmt.Sprintf("it waits for the user to log in to profile %s", st.Held.Profile)
 	case st.State == seam.StateSigningIn:
-		return "it's approved, and waits for the user's delete sign-in, which they give in " + seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")
+		return "it waits for the user's delete sign-in, which they give in " + seam.StepCommand(seam.StepKindWatch, st.RunStarted, "")
 	case st.AwaitsApproval():
 		return roundWaits(st.Question.Round)
 	}
@@ -806,7 +902,7 @@ func accountMismatch(e *cloud.AccountMismatchError) string {
 	}
 	check := "check the profile in ~/.aws/config, or the tier's profile in " + repo.ConfigFile
 	if _, named := e.Credentials.Profile(); !named {
-		check = "check the AWS keys in your environment, or name a profile for the tier in " + repo.ConfigFile
+		check = "check the AWS login in your environment, or name a profile for the tier in " + repo.ConfigFile
 	}
 	return fmt.Sprintf("%s account %s, but %s is in account %s, as its %s says: %s",
 		logsInTo(e.Credentials), e.Found, e.Unit, e.Expected, guardName(e.GuardFile), check)
@@ -818,9 +914,9 @@ func logsInTo(c cloud.Credentials) string {
 		return fmt.Sprintf("profile %s logs in to", p)
 	}
 	if c.IsEnvironment() {
-		return "the AWS keys in your environment log in to"
+		return "the AWS login in your environment logs in to"
 	}
-	return c.String() + " log in to"
+	return c.String() + " logs in to"
 }
 
 func toolVersion(e *terragrunt.VersionError) string {
@@ -839,7 +935,7 @@ func toolVersion(e *terragrunt.VersionError) string {
 }
 
 func profiles(e *config.ProfilesError) string {
-	return "this run can't start: " + strings.Join(profileParts(e), "; ")
+	return "this run can't start: " + strings.Join(profileParts(e, "its units"), "; ")
 }
 
 // crossingProfiles words profiles that differ in a run under --with-deps,
@@ -855,19 +951,20 @@ func crossingProfiles(err error, _ voice) (said, bool) {
 	if !ok || len(e.Conflicts) == 0 {
 		return said{}, false
 	}
-	return said{lead: "this run can't start: its units, with their dependencies, cross accounts, and " + strings.Join(profileParts(e), "; ")}, true
+	return said{lead: "this run can't start: its units, with their dependencies, cross accounts, and " + strings.Join(profileParts(e, "they"), "; ")}, true
 }
 
 // profileParts are what refuses a run's profiles, each worded: the
-// profiles its units need that differ, then those it can't make.
-func profileParts(e *config.ProfilesError) []string {
+// profiles the units, as units names them, need that differ, then those
+// it can't make.
+func profileParts(e *config.ProfilesError, units string) []string {
 	var parts []string
 	if len(e.Conflicts) > 0 {
 		differ := make([]string, len(e.Conflicts))
 		for i, c := range e.Conflicts {
 			differ[i] = fmt.Sprintf("different %s profiles (%s)", phaseWords(c.Phase), needsWords(c.Needs, "needs"))
 		}
-		parts = append(parts, "its units need "+joinAnd(differ)+", and one run uses one profile for each step, so run each account's units on its own")
+		parts = append(parts, units+" need "+joinAnd(differ)+", and one run uses one profile for each step, so run each account's units on its own")
 	}
 	return append(parts, unmadeProfiles(e)...)
 }
@@ -931,14 +1028,55 @@ func signedOut(e *cloud.SignedOutError, v voice) said {
 	return said{lead: credentialsName(e.Credentials) + " can't be used", detail: detailOf(e.Err.Error())}
 }
 
-// loginUnchecked words a login whose check AWS didn't answer, what it said
-// as detail; any other failure of the check is worded as it is, below it.
+// loginUnchecked words a login whose check couldn't be made: AWS didn't
+// answer, or the AWS config, or a sign-in file beside it, is in the way;
+// what AWS's SDK said as detail. Any other failure of the check is worded
+// as it is, below it.
 func loginUnchecked(err error, _ voice) (said, bool) {
 	e, ok := itself[*start.LoginError](err)
-	if !ok || !errors.Is(e.Err, cloud.ErrOutOfReach) {
+	if !ok {
 		return said{}, false
 	}
-	return said{lead: "couldn't check " + loginOf(e.Credentials) + ": AWS didn't answer", detail: detailOf(e.Err.Error())}, true
+	for _, w := range append([]sentinelWhy{{cloud.ErrOutOfReach, "AWS didn't answer"}}, configWhys...) {
+		if errors.Is(e.Err, w.sentinel) {
+			text := strings.TrimPrefix(e.Err.Error(), e.Credentials.String()+": ")
+			return said{lead: "couldn't check " + loginOf(e.Credentials) + ": " + w.why, detail: sdkSaid(text, w.sentinel)}, true
+		}
+	}
+	return said{}, false
+}
+
+// awsConfigInTheWay words the AWS config, or a sign-in file beside it, in
+// the way of anything else terrace asks of AWS: the error that gives its
+// sentinel, what AWS's SDK said as detail.
+func awsConfigInTheWay(err error, _ voice) (said, bool) {
+	for _, w := range configWhys {
+		if errors.Is(err, w.sentinel) && strings.HasPrefix(err.Error(), w.sentinel.Error()) {
+			return said{lead: w.why, detail: sdkSaid(err.Error(), w.sentinel)}, true
+		}
+	}
+	return said{}, false
+}
+
+// sentinelWhy is what a sentinel of the cloud package's says, in words.
+type sentinelWhy struct {
+	sentinel error
+	why      string
+}
+
+// configWhys are the AWS config, or a sign-in file beside it, in the way,
+// by the cloud package's sentinel.
+var configWhys = []sentinelWhy{
+	{cloud.ErrBadProfile, "terrace can't read the AWS config"},
+	{cloud.ErrUnreadable, "terrace can't read a sign-in file of AWS's"},
+	{cloud.ErrUnwritable, "terrace can't save a renewed sign-in to AWS's files"},
+}
+
+// sdkSaid is what AWS's SDK said, as detail: text, the cloud package's
+// words, without the sentinel it writes before them, which the lead says.
+func sdkSaid(text string, sentinel error) []string {
+	text = strings.TrimPrefix(text, sentinel.Error())
+	return detailOf(strings.TrimPrefix(text, ": "))
 }
 
 // credentialsName names c, as a person reads it.

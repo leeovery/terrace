@@ -246,10 +246,11 @@ func (e *Error) Error() string {
 // Says is what Terragrunt said of its failure, then each error joined in
 // the run's error, a line apiece, but the runner's exit where Terragrunt
 // exited by itself, which its words explain: a signal terrace didn't send
-// is kept. Where it said nothing, the run's error is given whole.
+// is kept. Where it said nothing, the run's error is given whole. What it
+// said is kept as it wrote it, but for the blank lines at either end.
 func (e *Error) Says() string {
-	said := strings.TrimSpace(e.Said)
-	if said == "" {
+	said := strings.Trim(e.Said, "\n")
+	if strings.TrimSpace(said) == "" {
 		return e.Err.Error()
 	}
 	return strings.Join(append([]string{said}, runner.BesideExit(e.Err)...), "\n")

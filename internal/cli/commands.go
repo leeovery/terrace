@@ -70,7 +70,7 @@ func (c commands) startCommand(verb config.Verb, short string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   string(verb) + " <target>",
 		Short: short,
-		Args:  takes(1, 1, "needs a target, the folder of units to "+verbPhrase(verb)),
+		Args:  takes(1, 1, "needs a target, the folder of units to "+verbPhrase(verb), "takes one target"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := start.Input{Verb: verb, Target: args[0], Flags: flags, By: c.deps.Terminals.by()}
 			if out.json {
@@ -150,7 +150,7 @@ func (c commands) waitCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "wait <code>",
 		Short: "Wait until a run ends or needs approval",
-		Args:  takes(1, 1, "needs a run's code"),
+		Args:  takes(1, 1, "needs a run's code", "takes one run's code"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, run, err := c.run(cmd.Context(), args[0])
 			if err != nil {
@@ -179,7 +179,7 @@ func (c commands) cancelCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cancel <code>",
 		Short: "Cancel a run: it stops once any units already running finish",
-		Args:  takes(1, 1, "needs a run's code"),
+		Args:  takes(1, 1, "needs a run's code", "takes one run's code"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, run, err := c.run(cmd.Context(), args[0])
 			if err != nil {
@@ -250,7 +250,7 @@ func (c commands) showCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show <code> [unit] [resource]",
 		Short: "Print a run as it ended, one unit's plan, one resource's change, or the tools' log",
-		Args:  takes(1, 3, "takes a run's code, then at most a unit and a resource"),
+		Args:  takes(1, 3, "needs a run's code", "takes a run's code, then at most a unit and a resource"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if out.json && log {
 				return &stepsError{
@@ -395,7 +395,7 @@ func (c commands) runsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "runs",
 		Short: "List today's runs, newest first",
-		Args:  takes(0, 0, "takes no arguments"),
+		Args:  takes(0, 0, "", "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r, err := c.open(cmd.Context())
 			if err != nil {
@@ -468,7 +468,7 @@ func (c commands) noteCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   `note <code> "<text>"`,
 		Short: "Add the agent's note to a run, shown at approval",
-		Args:  takes(2, 2, "needs a run's code and the note's text"),
+		Args:  takes(2, 2, "needs a run's code and the note's text", "takes a run's code and the note's text"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text := strings.TrimSpace(args[1])
 			if text == "" {

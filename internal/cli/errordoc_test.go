@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -17,7 +19,6 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/hcldiag"
-	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/repo"
@@ -51,6 +52,18 @@ func errorDocOf(t *testing.T, stdout string) errorDoc {
 		t.Fatalf("%q isn't an error document: %v", stdout, err)
 	}
 	return got.Error
+}
+
+// validateFailed is Terragrunt's check of database's config ending with
+// res and err, as the terragrunt package reads it from the runner.
+func validateFailed(t *testing.T, res runner.Result, err error) error {
+	t.Helper()
+	in := terragrunt.RunInput{Root: root, Units: []terragrunt.Unit{{Path: database}}}
+	unseeded := runnertest.New()
+	_ = terragrunt.Client{Runner: unseeded}.Validate(t.Context(), in)
+	fake := runnertest.New()
+	fake.Seed(root, unseeded.Ran()[0].String(), res, err)
+	return terragrunt.Client{Runner: fake}.Validate(t.Context(), in)
 }
 
 // versionFailed is terragrunt --version failing, as the terragrunt
@@ -99,7 +112,29 @@ func TestAnErrorsDocumentLeadsWithTerracesWordsAndCarriesTheRawAsDetail(t *testi
 			errorDoc{Kind: errkind.KindVersion, Reason: errkind.ReasonToolOld, Message: "terrace needs Terragrunt 1.1.6 or later, and found 0.99.0"}},
 		{"AWS not answering", &start.LoginError{Credentials: prod, Err: fmt.Errorf("%s: %w: %s", prod, cloud.ErrOutOfReach, sdk)},
 			errorDoc{Kind: errkind.KindCloud, Message: "couldn't check profile acme-prod's login: AWS didn't answer",
-				Detail: []string{"profile acme-prod: AWS didn't answer: " + sdk}}},
+				Detail: []string{sdk}}},
+		{"an AWS config terrace can't read", &start.LoginError{Credentials: prod, Err: fmt.Errorf("%s: %w: %s", prod, cloud.ErrBadProfile, "source profile acme-root not found")},
+			errorDoc{Kind: errkind.KindConfig, Message: "couldn't check profile acme-prod's login: terrace can't read the AWS config",
+				Detail: []string{"source profile acme-root not found"}}},
+		{"a sign-in file terrace can't read", &start.LoginError{Credentials: cloud.EnvironmentCredentials(),
+			Err: fmt.Errorf("%w: %s", cloud.ErrUnreadable, "open cache.json: permission denied")},
+			errorDoc{Kind: errkind.KindConfig, Message: "couldn't check the AWS login in your environment: terrace can't read a sign-in file of AWS's",
+				Detail: []string{"open cache.json: permission denied"}}},
+		{"a renewed sign-in terrace can't save", &start.LoginError{Credentials: prod, Err: fmt.Errorf("%s: %w: %s", prod, cloud.ErrUnwritable, "read-only file system")},
+			errorDoc{Kind: errkind.KindConfig, Message: "couldn't check profile acme-prod's login: terrace can't save a renewed sign-in to AWS's files",
+				Detail: []string{"read-only file system"}}},
+		{"an AWS config in the way of anything else", fmt.Errorf("%s: %w", prod, fmt.Errorf("%w: %s", cloud.ErrBadProfile, "bad CA bundle")),
+			errorDoc{Kind: errkind.KindConfig, Message: "terrace can't read the AWS config", Detail: []string{"bad CA bundle"}}},
+		{"a guard file's error that names no file", &hcldiag.Error{
+			Diagnostics: hcl.Diagnostics{{Severity: hcl.DiagError, Summary: "Unsuitable value", Detail: "account_id must be a string."}},
+			Files:       map[string]*hcl.File{root + "/acme-prod/account.hcl": {}},
+		}, errorDoc{Kind: errkind.KindConfig, Message: "acme-prod/account.hcl has 1 error, so nothing ran",
+			Detail: []string{"Error: Unsuitable value", "", "account_id must be a string."}}},
+		{"an error that names no file, of guard files read", &hcldiag.Error{
+			Diagnostics: hcl.Diagnostics{{Severity: hcl.DiagError, Summary: "Unsuitable value", Detail: "account_id must be a string."}},
+			Files:       map[string]*hcl.File{root + "/acme-prod/account.hcl": {}, root + "/acme-shared/account.hcl": {}},
+		}, errorDoc{Kind: errkind.KindConfig, Message: "one of the account.hcl files has 1 error, so nothing ran",
+			Detail: []string{"Error: Unsuitable value", "", "account_id must be a string."}}},
 		{"a login logged out", &cloud.SignedOutError{Credentials: prod, Login: "aws sso login --profile acme-prod", Err: cloud.ErrSignedOut},
 			errorDoc{Kind: errkind.KindSignedOut, Reason: errkind.ReasonLoggedOut, Message: "profile acme-prod is logged out"}},
 		{"a login expired, when unknown", &cloud.SignedOutError{Credentials: prod, Login: "aws sso login --profile acme-prod", Err: cloud.ErrExpired},
@@ -116,7 +151,7 @@ func TestAnErrorsDocumentLeadsWithTerracesWordsAndCarriesTheRawAsDetail(t *testi
 			errorDoc{Kind: errkind.KindState, Reason: errkind.ReasonFolder, Message: "terrace couldn't read or write this run's files in its state folder",
 				Detail: []string{"open /state/k7f2/log: permission denied"}}},
 		{"a folder in no repo", &repo.NoRepoError{Dir: root + "/elsewhere"}, errorDoc{Kind: errkind.KindNoRepo,
-			Message: "~/infra/elsewhere isn't in a git repository, and terrace works inside one: there's no git repository or terrace.hcl here or in any folder above"}},
+			Message: "~/infra/elsewhere isn't in a git repository, and has no terrace.hcl in it or any folder above it, so terrace can't tell where the repo is"}},
 		{"an error of terrace's own", errors.New("fork failed"), errorDoc{Kind: errkind.KindInternal, Message: "fork failed"}},
 	}
 	for _, tt := range tests {
@@ -138,27 +173,70 @@ func TestAnErrorsDocumentLeadsWithTerracesWordsAndCarriesTheRawAsDetail(t *testi
 	}
 }
 
-// 86.5: in text, the error's detail follows its lead, each line indented
-// two spaces and faint where stderr draws it.
-func TestAnErrorsDetailIsIndentedAndFaint(t *testing.T) {
-	err := &terragrunt.FolderError{Err: errors.New("open /state/k7f2/log: permission denied")}
+// Rule 1: Terragrunt's check of the units' config says the config has an
+// error only where Terragrunt refused it; a Terragrunt missing is the
+// version kind's, and one a signal ended failed while it checked.
+func TestAChecksLeadFollowsHowTerragruntFailed(t *testing.T) {
 	tests := []struct {
-		name    string
-		palette ink.Palette
-		want    string
+		name   string
+		err    error
+		kind   errkind.Kind
+		reason errkind.Reason
+		lead   string
 	}{
-		{"where stderr is no terminal", ink.None, "  open /state/k7f2/log: permission denied\n"},
-		{"where stderr is a terminal", ink.Palette{Depth: ink.Depth16}, "\x1b[0;2m  open /state/k7f2/log: permission denied\x1b[0m\n"},
+		{"the config refused", validateFailed(t, runner.Result{Stderr: []byte("Error: Unsupported attribute\n")}, runnertest.Exit(1)),
+			errkind.KindConfig, errkind.ReasonUnitConfig, database.String() + "'s Terragrunt config has an error, so the run didn't start"},
+		{"no Terragrunt", validateFailed(t, runner.Result{}, runnertest.NotFound("terragrunt")),
+			errkind.KindVersion, errkind.ReasonToolMissing, "terrace needs Terragrunt 1.1.6 or later, and found none"},
+		{"a signal", validateFailed(t, runner.Result{}, &runner.ExitError{Code: -1, Err: errors.New("signal: killed")}),
+			errkind.KindConfig, "", "Terragrunt failed while it checked the units' config"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.launcher.err = tt.err
+
+			_, stdout, _ := w.terrace("apply", "acme-prod/production", "--json")
+
+			if got := errorDocOf(t, stdout); got.Kind != tt.kind || got.Reason != tt.reason || got.Message != tt.lead {
+				t.Errorf("terrace apply --json = %+v, want %s, %q, %q", got, tt.kind, tt.reason, tt.lead)
+			}
+		})
+	}
+}
+
+// 86.5: in text, the error's detail follows its lead, each line indented
+// two spaces, as its producer wrote it, tabs and trailing spaces kept, but
+// for each escape sequence, removed whole; and faint where the environment
+// draws colour on stderr. Paths under the home folder are written from ~.
+func TestAnErrorsDetailIsVerbatimIndentedAndFaint(t *testing.T) {
+	err := &terragrunt.StepError{Step: terragrunt.StepFind, Err: &terragrunt.Error{
+		Dir: "/home/acme/infra", Args: []string{"find"}, Said: "\t* boom   \n\x1b[31mError:\x1b[0m bad", Err: &runner.ExitError{Code: 1},
+	}}
+	lines := []string{"\t* boom   ", "Error: bad", "ran: terragrunt find in ~/infra"}
+	plain := "  " + strings.Join(lines, "\n  ") + "\n"
+	faint := "\x1b[0;2m  " + strings.Join(lines, "\x1b[0m\n\x1b[0;2m  ") + "\x1b[0m\n"
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"where stderr shows no colour", map[string]string{}, plain},
+		{"where the environment asks for colour", map[string]string{"FORCE_COLOR": "1"}, faint},
+		{"where NO_COLOR turns it off", map[string]string{"FORCE_COLOR": "1", "NO_COLOR": "1"}, plain},
+		{"where FORCE_COLOR=0 turns it off", map[string]string{"FORCE_COLOR": "0"}, plain},
+		{"where the terminal is dumb", map[string]string{"FORCE_COLOR": "1", "TERM": "dumb"}, plain},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stderr strings.Builder
+			tt.env["HOME"] = "/home/acme"
 
-			cli.Shower{Stderr: &stderr, Zone: zone, Palette: tt.palette}.Text(err)
+			cli.ShowError(&stderr, func(name string) string { return tt.env[name] }, nil).Text(err)
 
-			want := "terrace: terrace couldn't read or write this run's files in its state folder\n" + tt.want
+			want := "terrace: Terragrunt failed while it found the units\n" + tt.want
 			if stderr.String() != want {
-				t.Errorf("Shower.Text() = %q, want %q", stderr.String(), want)
+				t.Errorf("ShowError().Text() = %q, want %q", stderr.String(), want)
 			}
 		})
 	}
@@ -215,6 +293,33 @@ func TestAGuardFilesDiagnosticsNameItsFile(t *testing.T) {
 	}
 }
 
+// 3.5, 86.5: a command an interrupt ended exits 130, its error of kind
+// state, reason interrupted, which says so in text and --json alike.
+func TestAnInterruptedCommandSaysSo(t *testing.T) {
+	interrupted := func(args ...string) (int, string, string) {
+		w := newWorld(t)
+		w.launcher.err = context.Canceled
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		var stdout, stderr bytes.Buffer
+		root := cli.NewRootCommand(w.deps()) //nolint:contextcheck // each command's context is cmd.Context(), which Execute sets from ctx
+		root.SetOut(&stdout)
+		root.SetErr(&stderr)
+		code := cli.Execute(ctx, root, args, cli.ShowError(&stderr, w.getenv, nil))
+		return code, stdout.String(), stderr.String()
+	}
+
+	code, stdout, _ := interrupted("apply", "acme-prod/production", "--json")
+	textCode, _, stderr := interrupted("apply", "acme-prod/production")
+
+	if got := errorDocOf(t, stdout); code != 130 || got.Kind != errkind.KindState || got.Reason != errkind.ReasonInterrupted || got.Message != "terrace was interrupted" {
+		t.Errorf("terrace apply --json, interrupted = %d, %+v; want 130, state, interrupted, \"terrace was interrupted\"", code, got)
+	}
+	if textCode != 130 || stderr != "terrace: terrace was interrupted\n" {
+		t.Errorf("terrace apply, interrupted = %d, %q; want 130 and \"terrace: terrace was interrupted\\n\"", textCode, stderr)
+	}
+}
+
 // 86.7: a refusal names its next step where one exists: a code no run has,
 // today's runs; a folder in no repo, setting terrace up; a run nothing can
 // approve, where to see how to set a delete sign-in up, then the run again.
@@ -251,18 +356,20 @@ func TestARefusalNamesItsNextStep(t *testing.T) {
 	}
 }
 
-// Rule 7: a command given the wrong number of arguments says in terrace's
-// words what it takes, and how it's run.
+// Rule 7: a command given too few arguments, or too many, says in terrace's
+// words what it takes, how many it was given where it takes any, and how
+// it's run.
 func TestACommandSaysWhatArgumentsItTakes(t *testing.T) {
 	tests := []struct {
 		args []string
 		want string
 	}{
 		{[]string{"plan"}, "plan needs a target, the folder of units to plan: terrace plan <target>"},
-		{[]string{"destroy", "a", "b"}, "destroy needs a target, the folder of units to destroy: terrace destroy <target>"},
+		{[]string{"destroy", "a", "b"}, "destroy takes one target, not 2: terrace destroy <target>"},
 		{[]string{"note", "k7f2"}, `note needs a run's code and the note's text: terrace note <code> "<text>"`},
-		{[]string{"show", "k7f2", "a", "b", "c"}, "show takes a run's code, then at most a unit and a resource: terrace show <code> [unit] [resource]"},
+		{[]string{"show", "k7f2", "a", "b", "c"}, "show takes a run's code, then at most a unit and a resource, not 4: terrace show <code> [unit] [resource]"},
 		{[]string{"runs", "today"}, "runs takes no arguments: terrace runs"},
+		{[]string{"wait", "k7f2", "b6m3"}, "wait takes one run's code, not 2: terrace wait <code>"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {

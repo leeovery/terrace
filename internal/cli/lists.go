@@ -130,7 +130,7 @@ func (c commands) outputCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "output <target>",
 		Short: "Print each unit's outputs",
-		Args:  takes(1, 1, "needs a target, the folder of units whose outputs to read"),
+		Args:  takes(1, 1, "needs a target, the folder of units whose outputs to read", "takes one target"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, r, err := c.here(cmd.Context())
 			if err != nil {
@@ -174,7 +174,7 @@ func (c commands) lsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls [path]",
 		Short: "List the units under a path with their tiers, last applies, drift and the runs that hold them",
-		Args:  takes(0, 1, "takes at most a path, the folder of units to list"),
+		Args:  takes(0, 1, "", "takes at most a path, the folder of units to list"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := "."
 			if len(args) > 0 {
@@ -206,7 +206,7 @@ func (c commands) accountsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "accounts",
 		Short: "Show each AWS account: whether you're logged in, its delete sign-in, and whether your everyday login can delete",
-		Args:  takes(0, 0, "takes no arguments"),
+		Args:  takes(0, 0, "", "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cwd, r, err := c.here(cmd.Context())
 			if err != nil {
@@ -251,7 +251,7 @@ func listProfiles(err error, _ voice) (said, bool) {
 		return said{}, false
 	}
 	if len(e.Conflicts) == 0 {
-		return said{lead: "terrace output can't start: " + strings.Join(profileParts(e), "; ")}, true
+		return said{lead: "terrace output can't start: " + strings.Join(profileParts(e, "its units"), "; ")}, true
 	}
 	var needs []config.ProfileNeed
 	for _, c := range e.Conflicts {
