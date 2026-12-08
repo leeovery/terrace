@@ -1,5 +1,5 @@
  terrace  apply acme-prod/production                                                                   k7f2
- tier production · eu-west-1 · started 14:00
+ tier production · under eu-west-1 · started 14:00
 
  ◆ platform/ecr        planned · 1 to add                                                                5s
  ◆ ops/sns             planned · 1 to add                                                                4s
@@ -26,6 +26,7 @@
  · data/alarms         queued
  · ops/alarms          queued
  · ops/dashboards      queued
- – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/sec…
+ – no changes in 15 units  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secr…
 
+ ⠋ planning 40 units…
  ctrl-c detach or cancel

@@ -2,6 +2,6 @@
 
  ⠋ waiting for the next run in ~/infra       4m 12s
    last run k7f2 · apply acme-prod/production
-   ✓ done 14:26
+   ✓ applied 14:26
 
- ctrl-c stop
+ ctrl-c stop watching

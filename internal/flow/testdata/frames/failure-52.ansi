@@ -1,5 +1,5 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production           [0;1mk7f2
-[0m [0;2mround 1 of 2 · eu-west-1 · planned 14:02
+[0m [0;2mround 1 of 2 · under eu-west-1 · planned 14:02
 [0m [0;2mexpires 15:02
 
 [0m [0;38;2;98;163;251m◆[0m [0;1mplatform/ecr[0m       planned · [0;32m1[0m to add         [0;2m5s
@@ -314,9 +314,10 @@ xx" {
 [0m [0;33m▲[0m [0;33mdestroys aws_lb_listener_rule.legacy_redirect
 [0m   [0;33m(api/alb)
 [0m [0;33m▲[0m [0;33mdestroys aws_route53_record.old_api (api/dns)
-[0m [0;33m▲[0m [0;33mdrift: aws_security_group.db changed outside
-[0m   [0;33mterrace (api/database) · this apply puts it back
-[0m [0;36m·[0m imports aws_s3_bucket.logs cleanly (data/bucket)
+[0m [0;33m▲[0m [0;33mreverts aws_security_group.db,
+[0m   [0;33mchanged outside OpenTofu (api/database)
+[0m [0;36m·[0m imports aws_s3_bucket.logs,
+   with no change to it (data/bucket)
 
  [0;1mthe agent's note[0m  [0;2m14:04
 [0m [0;2m│[0m The Postgres 16 upgrade is what this change is
@@ -324,10 +325,12 @@ xx" {
  [0;2m│[0m snapshot was taken at 13:58. The drifted rule
  [0;2m│[0m opened port 5432 to 0.0.0.0/0 and should go.
 
- [0;1m3 destroyed. Apply 39 changes across 23 units?
-[0m [0;2mapproved 14:10
+ [0;1m3 resources will be destroyed. Apply 39 changes
+[0m [0;1macross 23 units?
+[0m [0;2mapproved 14:10 by you
 
-[0m [0;32m✓[0m signed in 14:11[0;2m · [0macme-prod-delete
+[0m [0;32m✓[0m delete sign-in 14:11
+   as profile acme-prod-delete
 
  [0;32m✓[0m [0;1mplatform/ecr[0m       [0;32mapplied[0m                    [0;2m6s
 [0m [0;32m✓[0m [0;1mops/sns[0m            [0;32mapplied[0m                    [0;2m4s
@@ -346,17 +349,19 @@ xx" {
 [0m [0;32m✓[0m [0;1mdata/stream[0m        [0;32mapplied[0m                   [0;2m48s
 [0m [0;32m✓[0m [0;1mweb/bucket[0m         [0;32mapplied[0m                    [0;2m2s
 [0m [0;32m✓[0m [0;1mauth/lambda[0m        [0;32mapplied[0m                   [0;2m11s
-[0m [0;2m·[0m [0;1mapi/service[0m        [0;2mnot run · needs api/database
+[0m [0;2m·[0m [0;1mapi/service[0m        [0;2mnot run · needs api/database,
+[0m                      [0;2mwhich failed
 [0m [0;32m✓[0m [0;1mapi/alb[0m            [0;32mapplied[0m                    [0;2m4s
 [0m [0;32m✓[0m [0;1mdata/warehouse[0m     [0;32mapplied[0m                [0;2m2m 31s
-[0m [0;2m·[0m [0;1mdata/etl[0m           [0;2mnot reached
-[0m                      [0;2mits round never ran
+[0m [0;2m·[0m [0;1mdata/etl[0m           [0;2mnot run
+[0m                      [0;2mround 2 never started
 [0m [0;32m✓[0m [0;1mweb/cdn[0m            [0;32mapplied[0m                [0;2m4m 47s
 [0m [0;32m✓[0m [0;1mapi/dns[0m            [0;32mapplied[0m                   [0;2m38s
 [0m [0;32m✓[0m [0;1mweb/service[0m        [0;32mapplied[0m                [0;2m1m 21s
 [0m [0;32m✓[0m [0;1mweb/dns[0m            [0;32mapplied[0m                   [0;2m36s
 [0m [0;32m✓[0m [0;1mdata/alarms[0m        [0;32mapplied[0m                    [0;2m3s
-[0m [0;2m·[0m [0;1mops/alarms[0m         [0;2mnot run · needs api/database
+[0m [0;2m·[0m [0;1mops/alarms[0m         [0;2mnot run · needs api/database,
+[0m                      [0;2mwhich failed
 
 [0m [0;1;31m✗[0m [0;1;31mfailed 14:22 · api/database failed
 [0m   [0;1;31m35 changes applied · 11m 04s

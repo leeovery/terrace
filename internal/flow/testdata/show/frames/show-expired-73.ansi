@@ -1,5 +1,5 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-shared/shared                                  [0;1mh3w8
-[0m [0;2mtier shared · eu-west-1 · started 11:20
+[0m [0;2mtier shared · under eu-west-1 · started 11:20
 
 [0m [0;2mplanned 11:21 · expires 12:21
 
@@ -37,7 +37,7 @@ ate but will not be destroyed
    [0;1mPlan: 0 to add, 0 to change, 0 to destroy, 1 to forget.
 
 [0m [0;2m–[0m [0;2mno changes  dns/zones
-[0m [0;2m◌[0m network/transit  excluded[0;2m · its exclude block leaves it out
+[0m [0;2m◌[0m network/transit  excluded[0;2m · left out by its exclude block
 
 [0m [0;36m·[0m moves aws_ssoadmin_permission_set.readonly to read_only (iam/sso)
  [0;36m·[0m removes aws_s3_bucket.cloudtrail_2019 from state (logs/archive)

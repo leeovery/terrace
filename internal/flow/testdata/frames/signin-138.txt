@@ -1,5 +1,5 @@
  terrace  apply acme-prod/production                                                                               k7f2
- round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02
+ round 1 of 2 · under eu-west-1 · planned 14:02 · expires 15:02
 
  ◆ platform/ecr        planned · 1 to add                                                                            5s
      # aws_ecr_repository.worker will be created
@@ -259,20 +259,20 @@
  ✖ replaces aws_db_instance.main (api/database) · engine_version 15.4 → 16.1 forces replacement · it holds data
  ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
  ▲ destroys aws_route53_record.old_api (api/dns)
- ▲ drift: aws_security_group.db changed outside terrace (api/database) · this apply puts it back
- · imports aws_s3_bucket.logs cleanly (data/bucket)
+ ▲ reverts aws_security_group.db, changed outside OpenTofu (api/database)
+ · imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
  the agent's note  14:04
  │ The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot was taken at
  │ 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- 3 destroyed. Apply 39 changes across 23 units?  approved 14:10
+ 3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:10 by you
 
- ⠋ waiting for your sign-in                                                                      code expires in 9m 40s
-   This apply replaces and destroys, so it needs the delete sign-in too: acme-prod-delete, with your MFA. Open the link
-   and check, or enter, the code:
+ ⠋ waiting for your delete sign-in                                                               code expires in 9m 40s
+   This apply replaces and destroys resources, so it needs your delete sign-in too, as profile acme-prod-delete, with
+   your MFA. Open the link and check it shows this code, or enter the code there:
    https://device.sso.eu-west-1.amazonaws.com/?user_code=QRVM-XKTB
    QRVM-XKTB
-   enter only a code shown here, never one from chat
+   enter only the code shown here, never one sent to you in chat, even by the agent
 
  r reject   ctrl-c detach

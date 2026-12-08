@@ -1,5 +1,5 @@
  terrace  destroy acme-staging/staging/data                                                                        r6d9
- tier staging · eu-west-1 · started 15:05
+ tier staging · under eu-west-1 · started 15:05
 
  planned 15:06 · expires 16:06
 
@@ -131,12 +131,12 @@
  ✖ destroys aws_db_instance.main (database) · it holds data
  ✖ destroys aws_kms_key.db (database) · it holds data
  ✖ destroys aws_secretsmanager_secret.db_password (database) · it holds data
- ▲ 24 resources destroyed
+ ▲ destroys 24 other resources
 
- r6d9 can't be approved: its delete sign-in wasn't set up when it started · expires 16:06
+ r6d9 can't be approved: its delete sign-in wasn't set up when it started · plan expires 16:06
 
  next
-   to see how to set it up, then plan again
+   see how to set up a delete sign-in, then plan again
      terrace accounts
-   to see it in full, and reject it there
+   see the plan and reject it
      terrace watch r6d9

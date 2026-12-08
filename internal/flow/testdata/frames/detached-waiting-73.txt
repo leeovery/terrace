@@ -1,5 +1,5 @@
  terrace  apply acme-prod/production                                k7f2
- round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02
+ round 1 of 2 · under eu-west-1 · planned 14:02 · expires 15:02
 
  ◆ platform/ecr        planned · 1 to add                             5s
      # aws_ecr_repository.worker will be created
@@ -267,18 +267,18 @@ ace
    engine_version 15.4 → 16.1 forces replacement · it holds data
  ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
  ▲ destroys aws_route53_record.old_api (api/dns)
- ▲ drift: aws_security_group.db changed outside terrace (api/database)
-   this apply puts it back
- · imports aws_s3_bucket.logs cleanly (data/bucket)
+ ▲ reverts aws_security_group.db,
+   changed outside OpenTofu (api/database)
+ · imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
  the agent's note  14:04
  │ The Postgres 16 upgrade is what this change is for, so replacing
  │ api/database is expected; a snapshot was taken at 13:58. The drifted
  │ rule opened port 5432 to 0.0.0.0/0 and should go.
 
- k7f2 waits for your approval, then your delete sign-in · expires 15:02
- detached 14:05
+ k7f2 waits for your approval, then your delete sign-in
+ plan expires 15:02 · you stopped watching at 14:05
 
  next
-   to see it in full, and approve it there
+   see the plan and approve it
      terrace watch k7f2

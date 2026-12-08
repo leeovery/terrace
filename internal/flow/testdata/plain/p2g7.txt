@@ -1,2 +1,2 @@
  terrace  apply acme-staging/staging/api                                                                           p2g7
- tier staging · eu-west-1 · started 14:36
+ tier staging · under eu-west-1 · started 14:36

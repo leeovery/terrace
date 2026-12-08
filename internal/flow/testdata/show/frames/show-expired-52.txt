@@ -1,5 +1,5 @@
  terrace  apply acme-shared/shared             h3w8
- tier shared · eu-west-1 · started 11:20
+ tier shared · under eu-west-1 · started 11:20
 
  planned 11:21 · expires 12:21
 
@@ -45,7 +45,7 @@ orget.
 
  – no changes  dns/zones
  ◌ network/transit  excluded
-     its exclude block leaves it out
+     left out by its exclude block
 
  · moves aws_ssoadmin_permission_set.readonly to
    read_only (iam/sso)

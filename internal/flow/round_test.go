@@ -46,25 +46,25 @@ func TestEachRoundsPlanPrintsOnceAndTheRunEndsOnOneLine(t *testing.T) {
 	}{
 		{"a run of two rounds", seamtest.K7F2(), []string{
 			"terrace  apply acme-prod/production",
-			"round 1 of 2 · eu-west-1 · planned 14:02 · expires 15:02",
+			"round 1 of 2 · under eu-west-1 · planned 14:02 · expires 15:02",
 			"round 2 of 2 · planned 14:24 · expires 15:24",
 			"# aws_db_instance.main must be replaced",
 			"# aws_glue_job.events will be created",
-			"✓ round 1 applied · 39 changes · 13m 26s",
-		}, "✓ applied 14:26 · 41 changes · 15m 02s", "3 destroyed. Apply 39 changes across 23 units?  approved 14:10", true},
+			"✓ round 1 of 2 applied · 39 changes · 13m 26s",
+		}, "✓ applied 14:26 · 41 changes · 15m 02s", "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:10", true},
 		{"a failure", seamtest.K7F2Failure(), []string{
 			"terrace  apply acme-prod/production",
 			"# aws_db_instance.main must be replaced",
 			"✗ api/database        failed · 3 of 4 changes applied",
-		}, "✗ failed 14:22 · api/database failed · 35 changes applied · 11m 04s", "3 destroyed. Apply 39 changes across 23 units?  approved 14:10", true},
+		}, "✗ failed 14:22 · api/database failed · 35 changes applied · 11m 04s", "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:10", true},
 		{"a rejection", seamtest.K7F2Rejected(), []string{
 			"terrace  apply acme-prod/production",
 			"# aws_db_instance.main must be replaced",
-		}, "■ rejected 14:10 by you · nothing applied · 10m 00s", "3 destroyed. Apply 39 changes across 23 units?", false},
+		}, "■ rejected 14:10 by you · nothing applied · 10m 00s", "3 resources will be destroyed. Apply 39 changes across 23 units?", false},
 		{"an expiry", seamtest.H3W8(), []string{
 			"terrace  apply acme-shared/shared",
 			"# aws_ecr_repository.etl will be created",
-		}, "◷ expired 12:21, not approved · nothing applied · 1h 01m", "Nothing is destroyed. Apply 5 changes across 3 units?", false},
+		}, "◷ expired 12:21, not approved · nothing applied · 1h 01m", "Nothing will be destroyed. Apply 5 changes across 3 units?", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,7 +97,7 @@ func TestApprovesViewPrintsOnlyTheRoundItOpensAt(t *testing.T) {
 		d.must(d.region.Draw(d.view.Settle(e, 108), nil))
 	}
 	text := strings.Join(d.term.Grid().Text(), "\n")
-	for _, gone := range []string{"# aws_db_instance.main must be replaced", "round 1 of 2", "round 1 applied"} {
+	for _, gone := range []string{"# aws_db_instance.main must be replaced", "round 1 of 2", "round 1 of 2 applied"} {
 		if strings.Contains(text, gone) {
 			t.Errorf("approve at round 2 drew\n%s\nwant nothing of round 1, such as %q", text, gone)
 		}
@@ -168,7 +168,7 @@ func TestANameWiderThanTheLineSettlesWhole(t *testing.T) {
 func TestARoundsLineWrapsAsWholeFacts(t *testing.T) {
 	t.Parallel()
 	text := liveText(t, seamtest.K7F2(), flow.LeastWidth)
-	if !strings.Contains(text, " round 1 of 2 · eu-west-1 · planned 14:02\n expires 15:02\n") {
+	if !strings.Contains(text, " round 1 of 2 · under eu-west-1 · planned 14:02\n expires 15:02\n") {
 		t.Errorf("at %d the run drew\n%s\nwant round 1's line wrapped as whole facts", flow.LeastWidth, text)
 	}
 }
@@ -333,10 +333,10 @@ func TestAWaitingUnitsChangesAreRaisedWithItsOwnRound(t *testing.T) {
 	if got := strings.Join(printed, "\n"); strings.Contains(got, "aws_glue_job.old") || !strings.Contains(got, "aws_db_instance.main") {
 		t.Errorf("the round printed\n%s\nwant the replacement among its risks, and nothing of the waiting unit's destroy", got)
 	}
-	if got, want := blockText(v, e.at.Add(4*time.Second)), "1 destroyed. Apply 1 change to "; !strings.Contains(got, want) {
+	if got, want := blockText(v, e.at.Add(4*time.Second)), "1 resource will be destroyed. Apply 1 change to "; !strings.Contains(got, want) {
 		t.Errorf("the round asks\n%s\nwant %q", got, want)
 	}
-	if got, want := v.SignInFor(), "This apply replaces, so it needs"; !strings.HasPrefix(got, want) {
+	if got, want := v.SignInFor(), "This apply replaces resources, so it needs"; !strings.HasPrefix(got, want) {
 		t.Errorf("the sign-in is for %q, want %q", got, want)
 	}
 }
@@ -438,7 +438,7 @@ func TestAPlanWhoseTextCantBeReadSaysSo(t *testing.T) {
 			changes := []seam.Change{{Kind: seam.ChangeKindChange, Address: "aws_iam_role.deploy"}}
 			out := plainOf(t, oneUnitPlanned(tt.lines, changes))
 			want := " ◆ iam/roles  planned · 1 to change"
-			if !strings.Contains(out, want+" ") || !strings.Contains(out, "\n   OpenTofu's plan text couldn't be read · terrace show z9z9 --log\n") {
+			if !strings.Contains(out, want+" ") || !strings.Contains(out, "\n   couldn't read this unit's plan from OpenTofu's output · read the whole log: terrace show z9z9 --log\n") {
 				t.Errorf("the plan printed\n%s\nwant %q, and under it that its text couldn't be read", out, want)
 			}
 			if strings.Contains(out, "has changed") {
@@ -583,7 +583,7 @@ func TestARoundsLineCountsEachResourceItApplied(t *testing.T) {
 		seam.UnitApplied{Unit: a, Round: 1, Changes: moved, Duration: 5 * time.Second},
 		seam.RoundFinished{Round: 1, Applied: []unit.Path{a}, Totals: seam.Count(moved), Duration: 5 * time.Second,
 			Waiting: []seam.UnitWait{{Unit: b, Wait: wait}}})
-	if out := plainOf(t, e.entries); !strings.Contains(out, "✓ round 1 applied · 1 change · 5s") {
+	if out := plainOf(t, e.entries); !strings.Contains(out, "✓ round 1 of 2 applied · 1 change · 5s") {
 		t.Errorf("a round applying a resource moved and changed drew\n%s\nwant its line to count the one resource", out)
 	}
 }

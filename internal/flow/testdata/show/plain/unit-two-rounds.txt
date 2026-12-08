@@ -1,5 +1,5 @@
  terrace  apply acme-prod/production                                                                               k7f2
- tier production · eu-west-1 · started 14:00
+ tier production · under eu-west-1 · started 14:00
 
  round 1 of 2
  · data/etl  waits for round 2 · needs data/stream applied first                                                     9s

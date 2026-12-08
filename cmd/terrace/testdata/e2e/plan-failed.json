@@ -176,6 +176,6 @@
       }
     ],
     "notes": [],
-    "compact": "terrace <code 1> · plan acme-prod/production/api · tier production\nplanned <clock>\n\n· alb read mock outputs no round makes real: from acme-prod/production/platform/eu-west-1/vpc\n✗ database failed to plan\n\n3 to add\n1 unit will change\n\nto see the run in full:\nterrace show <code 1>\n"
+    "compact": "terrace <code 1> · plan acme-prod/production/api · tier production\nplanned <clock>\n\n· alb won't apply: its plan used mock outputs from acme-prod/production/platform/eu-west-1/vpc, which this run doesn't apply\n✗ database failed to plan\n\n3 to add\n1 unit will change\n\nto see the run in full:\nterrace show <code 1>\n"
   }
 }
