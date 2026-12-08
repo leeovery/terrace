@@ -41,23 +41,23 @@ parallelism  = 10
 
 With this file:
 
-- the agent applies anything outside production and legacy with no approval, and waits for your click and delete sign-in before any destroy there;
-- every apply under `acme-prod/production` waits for your click, and any delete or replacement in it also needs your delete sign-in;
+- the agent applies anything outside production and legacy with no approval, and waits for your approval, then your delete sign-in, before any destroy there;
+- every apply under `acme-prod/production` waits for your approval, and any delete or replacement in it also needs your delete sign-in;
 - nothing under `acme-shared/legacy` can be applied or destroyed, and its plans never lock state;
-- each run checks it holds the account ID that the account's `account.hcl` names, before it touches state.
+- before it touches state, each run checks that its login reaches the account whose ID the account's `account.hcl` names.
 
 ## Where terrace finds it
 
-terrace walks up from the folder you're in to find `terrace.hcl`, the way git finds `.git`. That folder is the root, and every target and tier path is read from there. The walk stops at the top of the git work tree, so a worktree nested in another checkout reads its own file.
+terrace walks up from the folder you're in to find `terrace.hcl`, the way git finds `.git`. That folder is the root, and every target and tier path is read from there. The walk stops at the top of the git repository, so a worktree nested in another checkout reads its own file.
 
-A second `terrace.hcl` above the first, in the same work tree, is an error that names both. With no `terrace.hcl` at all, the root is the top of the git work tree.
+A second `terrace.hcl` above the first, in the same git repository, is an error that names both. With no `terrace.hcl` at all, the root is the top of the git repository.
 
 ## No file means strict
 
 Without `terrace.hcl`, terrace still runs:
 
-- plans and outputs run anywhere;
-- every apply and destroy waits for a person;
+- `terrace plan` and `terrace output` run anywhere;
+- every apply and destroy waits for your approval;
 - a delete, a replace or a destroy can't be approved at all, because no tier names a delete sign-in;
 - there's no account check, though OpenTofu's own `allowed_account_ids` still holds wherever a provider sets it.
 
@@ -85,10 +85,10 @@ A run takes the strictest setting among all its units, so a folder that holds on
 | Value | The run |
 |---|---|
 | `allow` | applies with no question |
-| `human` | waits until a person approves it |
+| `human` | waits for your approval |
 | `never` | is refused before it starts |
 
-`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, both also need the delete sign-in, set up in [Credentials](credentials.md). If the run's tiers name no `delete_signin`, nothing can approve them: the run waits until it's rejected, cancelled or expires.
+`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, both also need the delete sign-in, set up in [Credentials](credentials.md). If the run's tiers name no `delete_signin`, the run can't be approved: the run waits until it's rejected, cancelled or expires.
 
 An approved apply uses exactly the saved plans you saw. An approved destroy doesn't: it runs Terragrunt's own destroy, which plans again as it goes. [Known limits](known-limits.md) says what that means.
 
@@ -109,7 +109,7 @@ Inside `default` and each `tier`:
 | `plan_expiry` | how long a plan lasts, as `"30m"` or `"2h"`; one hour if unset |
 | `plan_profile` | the AWS profile plans run with |
 | `apply_profile` | the AWS profile applies run with |
-| `delete_signin` | the profile of the sign-in that unlocks deletes and destroys |
+| `delete_signin` | the profile of the delete sign-in, which unlocks deletes and destroys |
 
 At the top of the file:
 
@@ -140,7 +140,7 @@ delete_signin = "{account}-delete"
 
 In `acme-prod`, that gives `acme-prod-delete`. An account is a folder holding the guard file, and its name is that folder's name. So `{account}` needs an `account_guard` block: without one it's an error.
 
-A tier that names no profile for a phase runs with the credentials already in your environment, and the run's record says so. [Credentials](credentials.md) covers the profiles in full.
+A tier that names no profile for a phase runs with the AWS login already in your environment, and the run's record says so. [Credentials](credentials.md) covers the profiles in full.
 
 ## The account guard
 
@@ -158,7 +158,7 @@ locals {
 }
 ```
 
-Before a run starts, terrace asks AWS whose credentials it holds, once per account. If the account isn't the one in the nearest `account.hcl` above the unit, the run is refused before it touches state. The refusal names the unit, both account IDs and the profile.
+Before a run starts, terrace asks AWS which account each profile logs in to, once per account. If the account isn't the one in the nearest `account.hcl` above the unit, the run is refused before it touches state. The refusal names the unit, both account IDs and the profile.
 
 With the guard set, a unit with no guard file above it can't be applied or destroyed. Its plans and outputs still run.
 
@@ -176,7 +176,7 @@ A delete or replacement of a resource that holds data raises a red flag in the p
 
 ## Units at once, and local modules
 
-`parallelism` caps how many units Terragrunt runs at once, through its `--parallelism`. Left unset, Terragrunt's own default holds. Set it if a large plan in one account hits the AWS sign-in rate limit.
+`parallelism` caps how many units Terragrunt runs at once, through its `--parallelism`. Left unset, Terragrunt's own default holds. Set it if a large plan in one account hits the AWS login rate limit.
 
 `source_map` maps a module source to a local checkout. `--local` on a plan, apply or destroy passes it to Terragrunt's `--source-map`:
 

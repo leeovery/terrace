@@ -25,8 +25,13 @@ func TestTheGuideSaysHowToRunTerrace(t *testing.T) {
 		name, says string
 	}{
 		{"start every run with --json (9.1.3)", "Start it with `--json`"},
-		{"hand the person watch (9.1.3)", "Hand the user `terrace watch <code>`"},
+		{"hand the user watch (9.1.3)", "Hand the user `terrace watch <code>`"},
 		{"follow with wait in the background (9.1.3)", "`terrace wait <code> --json`, run in the background"},
+		{"wait on a waiting run waits for its next change", "On a run already waiting, it waits for the next change: to read where a run stands now, use `terrace show <code> --json`"},
+		{"rounds explained (86.13)", "round 2 holds units that needed round 1 applied first"},
+		{"report the outcome, not the summary", "Report how it ended, from `state` and `results` (`summary` is the plan it asked about, not the outcome)"},
+		{"an error's detail and reason (86.5)", "optional `reason`, which says more than the kind, optional `detail`"},
+		{"the hook refuses an approve that can't succeed (86.9)", "terrace's hook refuses `terrace approve` on a run that carries `signin_missing`"},
 		{"paste the compact summary unchanged (9.1.4)", "paste `summary.compact` into chat unchanged"},
 		{"label its own read (9.1.4)", "`My read, as the agent:`"},
 		{"attach its read with note (9.1.4)", "`terrace note <code> \"<text>\"`"},
@@ -45,8 +50,8 @@ func TestTheGuideSaysHowToRunTerrace(t *testing.T) {
 		{"help reads (5.6.3)", "any command's `-help`"},
 		{"no apply through an alias, script or make target", "Never apply, destroy or write state through an alias, a script or a make target"},
 		{"tool commands with literal words", "write tool commands with literal words"},
-		{"a Yes leaves the run applying or destroying, by verb", "says the run is `applying`, or `destroying` for a destroy, and exits 0"},
-		{"a Yes on a deletion waits for the sign-in", "waits for the delete sign-in, and `approve` exits 4"},
+		{"a Yes leaves the run going on to apply or destroy, by verb", "says the run goes on to apply, or to destroy for a destroy, and exits 0"},
+		{"a Yes on a deletion waits for the delete sign-in", "waits for the user's delete sign-in, and `approve` exits 4"},
 		{"a late Yes plans again", "terrace plans again as a new run, `approve` names its code and exits 5"},
 		{"a question gone is approved again", "`approve` exits 1 and says what the run is doing; where it asks again, approve again"},
 		{"an approve with no question, or no setup", "`approve` exits 2 where it names no question"},
@@ -145,9 +150,9 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"terrace needs Terragrunt", "Terragrunt 1.1.6 or later, on `PATH`"},
 		{"terrace needs the tools Terragrunt runs", "OpenTofu 1.7 or later, or Terraform 1.7 or later"},
 		{"terrace needs AWS for its checks and the sign-in", "AWS, for the account and login checks and the delete sign-in"},
-		{"read the estate before asking", "Before you ask the person anything, read:"},
+		{"read the estate before asking", "Before you ask the user anything, read:"},
 		{"the root config's provider and profile", "the root config, such as `root.hcl`: its provider, the AWS profile it names"},
-		{"ask only what the files can't say", "ask the person only what the files can't tell you"},
+		{"ask only what the files can't say", "ask the user only what the files can't tell you"},
 		{"the dangerous parts", "Production, legacy and anything shared"},
 		{"what each verb needs", "`apply` and `destroy` each take `allow`, `human` or `never`"},
 		{"the profiles each account uses", "**Which profiles each account uses.**"},
@@ -155,7 +160,7 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"the guard comes from the file read", "because it gives the account guard"},
 		{"the guard names the accounts, checks them and fills {account}", "terrace knows the estate's accounts by name, checks that each run reaches the right account, and fills `{account}`"},
 		{"{account} needs the guard", "A profile with `{account}` in it needs the guard"},
-		{"accounts without the guard lists the profiles", "Without the account guard, it lists a row for each profile the tiers name, with the account each reaches, and points to the guard under them."},
+		{"accounts without the guard lists the profiles", "Without the account guard, it lists a row for each profile the tiers name, with the account each logs in to, and points to the guard under them."},
 		{"accounts without the guard or profiles knows none", "If no tier names a profile either, it says it doesn't know the accounts."},
 		{"terrace.hcl in full", "\n## terrace.hcl: say what each part of the estate needs\n"},
 		{"the everyday profiles", "\n### The everyday profiles\n"},
@@ -165,7 +170,7 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"accounts shows the sign-ins", "**`terrace accounts`** shows each account's login, and whether its delete sign-in is set up"},
 		{"nothing applied to check", "Nothing needs applying to check a config"},
 		{"wire Claude Code", "\nterrace claude\n"},
-		{"show the person what claude wrote, to commit", "Show the person what it wrote, and ask them to commit both files"},
+		{"show the user what claude wrote, to commit", "Show the user what it wrote, and ask them to commit both files"},
 		{"the hook fails closed", "everyone who starts Claude Code there then needs terrace installed"},
 		{"read the agent's guide next", "\nterrace agent\n"},
 	}
@@ -183,9 +188,9 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 func TestTheSetupGuideGoesInOrder(t *testing.T) {
 	want := []string{
 		"## What terrace is and needs\n",
-		"## Work out the policy with the person\n",
+		"## Work out the policy with the user\n",
 		"## terrace.hcl: say what each part of the estate needs\n",
-		"## Set up the credentials\n",
+		"## Set up the AWS profiles\n",
 		"## Check the config\n",
 		"## Wire up Claude Code\n",
 		"## Then read terrace agent\n",
@@ -213,7 +218,7 @@ func TestTheSetupGuideHoldsTheReferenceWhereItLinksToIt(t *testing.T) {
 		{"a section of the reference, a level down", "\n### The account guard\n"},
 		{"a comment in fenced code, as it is", "\n```hcl\n# acme-prod/account.hcl\n"},
 		{"a link to another page, on GitHub", "[Credentials](https://github.com/leeovery/terrace/blob/main/docs/credentials.md)"},
-		{"the credentials after the reference's end", "what `terrace claude` guards in this file.\n\n## Set up the credentials\n"},
+		{"the AWS profiles after the reference's end", "what `terrace claude` guards in this file.\n\n## Set up the AWS profiles\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
