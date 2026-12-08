@@ -32,8 +32,8 @@ func TestExecutePrintsTheVersion(t *testing.T) {
 	}
 }
 
-// The usage lists every command but the run's process, which people never
-// run.
+// The usage lists every command but the run's process and Claude Code's
+// hook, which people never run.
 func TestExecutePrintsUsage(t *testing.T) {
 	const usage = "Shared live runs over Terragrunt, with tiered policy and a human approval gate\n" +
 		"\n" +
@@ -50,7 +50,6 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  claude      Write terrace's ask rules, hook and skill into the repo's Claude Code settings\n" +
 		"  destroy     Plan a destroy of a target's units, then destroy them once approved\n" +
 		"  help        Help about any command\n" +
-		"  hook        Claude Code's PreToolUse hook: Claude Code runs it, people don't\n" +
 		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +
 		"  note        Attach the agent's read to a run\n" +
 		"  output      Print each unit's outputs\n" +
