@@ -47,7 +47,7 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  apply       Plan a target's units, then apply them once approved\n" +
 		"  approve     Approve a run that waits for approval\n" +
 		"  cancel      Cancel a run, wait while its running units finish, then print its close\n" +
-		"  claude      Write terrace's ask rules, hook and skill into the repo's Claude Code settings\n" +
+		"  claude      Set up Claude Code in this repo, so the agent asks you before it approves a run\n" +
 		"  destroy     Plan a destroy of a target's units, then destroy them once approved\n" +
 		"  help        Help about any command\n" +
 		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +

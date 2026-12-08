@@ -176,10 +176,8 @@ func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 
 	code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-	want := "terrace: " + w.root + "/.claude/settings.json lacks what stops the agent approving its own runs, " +
-		"the ask rule Bash(terrace approve *); the ask rule Edit(/terrace.hcl); the ask rule Edit(/.claude/settings.json); " +
-		"the ask rule Edit(/.claude/settings.local.json); " +
-		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails, so approve with no terminal is refused: terrace claude adds them\n" +
+	want := "terrace: Claude Code isn't set up for terrace in this repo: .claude/settings.json is missing terrace's ask rules and hook, " +
+		"which make the agent ask you before it approves, so the agent can't approve runs through Claude Code\n" +
 		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace claude\n"
 	if code != 3 || stdout != "" || stderr != want {
 		t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
@@ -203,8 +201,8 @@ func TestApproveRefusesATimeoutClaudeResolvesNamingClaude(t *testing.T) {
 
 	code, _, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-	want := "terrace: " + w.root + "/.claude/settings.json lacks what stops the agent approving its own runs, " +
-		"the hook PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails, so approve with no terminal is refused: terrace claude adds them\n" +
+	want := "terrace: Claude Code isn't set up for terrace in this repo: .claude/settings.json is missing some of terrace's ask rules and hook, " +
+		"which make the agent ask you before it approves, so the agent can't approve runs through Claude Code\n" +
 		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace claude\n"
 	if code != 3 || stderr != want {
 		t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)
@@ -222,17 +220,17 @@ func TestApproveRefusesARepoWhoseSettingsUndoTheHook(t *testing.T) {
 		want     string
 	}{
 		{"every hook off", (*world).localSettings, `{"disableAllHooks": true}`,
-			": its disableAllHooks turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
 		{"every hook off in the git top's own settings", (*world).topSettings, `{"disableAllHooks": true}`,
-			": its disableAllHooks turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
 		{"every hook off in the main checkout's own settings", (*world).mainSettings, `{"disableAllHooks": true}`,
-			": its disableAllHooks turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
 		{"every hook off for every project", (*world).userSettings, `{"disableAllHooks": true}`,
-			": its disableAllHooks turns off every hook, terrace's included, so approve with no terminal is refused: remove it\n"},
+			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
 		{"the project's hooks kept from running", (*world).managedSettings, `{"allowManagedHooksOnly": true}`,
-			": its allowManagedHooksOnly runs the managed settings' hooks alone, not terrace's, so approve with no terminal is refused: remove it\n"},
+			" runs only the managed settings' hooks (allowManagedHooksOnly), not terrace's, so the agent can't approve runs through Claude Code: remove that setting\n"},
 		{"a timeout on terrace's hook", (*world).localSettings, `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`,
-			": the timeout at /hooks/PreToolUse/0/hooks/0/timeout lets Claude Code run the command unchecked once it passes, so approve with no terminal is refused: remove it\n"},
+			" has a timeout at /hooks/PreToolUse/0/hooks/0/timeout, which lets Claude Code run the command unchecked once it passes, so the agent can't approve runs through Claude Code: remove that setting\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

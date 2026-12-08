@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/guide"
+	"github.com/leeovery/terrace/internal/ink"
+	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runs"
 )
 
@@ -22,12 +25,12 @@ import (
 func (c commands) claudeCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "claude",
-		Short: "Write terrace's ask rules, hook and skill into the repo's Claude Code settings",
+		Short: "Set up Claude Code in this repo, so the agent asks you before it approves a run",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cwd, err := c.deps.Getwd()
 			if err != nil {
-				return fmt.Errorf("read the current folder: %w", err)
+				return fmt.Errorf("couldn't read the folder you're in: %w", err)
 			}
 			r, err := c.deps.Records.Locate(cmd.Context(), cwd)
 			if err != nil {
@@ -41,21 +44,20 @@ func (c commands) claudeCommand() *cobra.Command {
 			if err := apartFromGitTop(w, r); err != nil {
 				return err
 			}
-			if err := undoneApart(w, changes); err != nil {
+			if err := undoneApart(w, r, changes); err != nil {
 				return err
 			}
 			if changes.None() {
-				_, err := fmt.Fprintf(w, "nothing to add: %s holds terrace's ask rules and hook, and %s this terrace's guide\n",
-					fromCwd(r, claudecode.SettingsFile), fromCwd(r, claudecode.SkillFile))
-				return err
+				return alreadySetUp(w, r, changes)
 			}
 			if c.deps.Terminals.asks() {
-				return c.claudeAsked(cmd.InOrStdin(), w, r, changes)
+				pal := ink.Palette{Depth: ink.DepthOf(c.getenv(), c.deps.Terminals.Stdout)}
+				return c.claudeAsked(cmd.InOrStdin(), w, r, changes, pal)
 			}
 			if err := changes.Write(); err != nil {
 				return within(r, err)
 			}
-			_, err = fmt.Fprintf(w, "terrace claude wrote:\n%s", listed(r, changes))
+			_, err = fmt.Fprintf(w, "terrace claude added:\n%s\n%s\n", listed(r, changes, nil), added(r, changes))
 			return err
 		},
 	}
@@ -68,8 +70,8 @@ func apartFromGitTop(w io.Writer, r runs.Repo) error {
 	if r.GitTop == "" || r.GitTop == r.Root {
 		return nil
 	}
-	_, err := fmt.Fprintf(w, "terrace's root, %s, isn't the top of its git work tree, %s: a Claude Code session started at %s won't read the settings terrace claude writes here, so start Claude Code at %s\n",
-		r.Root, r.GitTop, r.GitTop, r.Root)
+	_, err := fmt.Fprintf(w, "Start Claude Code in %s, not %s: Claude Code reads settings from the folder it starts in, and terrace's settings go in %s, below the top of the git repository.\n",
+		r.Root, r.GitTop, r.Root)
 	return err
 }
 
@@ -86,53 +88,112 @@ func (c commands) claudeWhere(r runs.Repo) claudecode.Where {
 
 // undoneApart says what of changes' settings undoes the hook, and what
 // can't be read, so may, neither of which terrace claude changes.
-func undoneApart(w io.Writer, changes claudecode.Changes) error {
+func undoneApart(w io.Writer, r runs.Repo, changes claudecode.Changes) error {
 	for _, u := range changes.Undone {
-		if _, err := fmt.Fprintf(w, "%s: %s. terrace claude leaves that setting as it is: remove it\n", u.Path, undoing(u)); err != nil {
+		if _, err := fmt.Fprintf(w, "%s %s, so the agent can't ask you to approve runs through Claude Code. terrace claude leaves it alone: remove it.\n",
+			shownPath(r, u.Path), undoing(u)); err != nil {
 			return err
 		}
 	}
 	for _, u := range changes.Unread {
-		if _, err := fmt.Fprintf(w, "%s, so approve with no terminal is refused until it reads\n", settingsUnread(&u)); err != nil {
+		u.Path = shownPath(r, u.Path)
+		lead, detail := unreadSettings(&u)
+		if _, err := fmt.Fprintln(w, lead); err != nil {
+			return err
+		}
+		if detail == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "  %s\n", detail); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// alreadySetUp says that the repo holds all terrace claude adds, and
+// where a setting undoes the hook, or can't be read, that it won't work
+// until that's put right.
+func alreadySetUp(w io.Writer, r runs.Repo, changes claudecode.Changes) error {
+	settings := fromCwd(r, claudecode.SettingsFile)
+	if until := untilPutRight(changes); until != "" {
+		_, err := fmt.Fprintf(w, "terrace's rules and hook are in %s, but won't work until %s\n", settings, until)
+		return err
+	}
+	_, err := fmt.Fprintf(w, "Claude Code is already set up for terrace here: %s has its ask rules and hook, and %s has the guide for this version\n",
+		settings, fromCwd(r, claudecode.SkillFile))
+	return err
+}
+
+// untilPutRight is what has to happen before changes' settings let the
+// hook work, empty where nothing does.
+func untilPutRight(changes claudecode.Changes) string {
+	switch {
+	case len(changes.Unread) > 0:
+		return "the settings above are fixed"
+	case len(changes.Undone) == 1:
+		return "that setting is removed"
+	case len(changes.Undone) > 1:
+		return "those settings are removed"
+	}
+	return ""
+}
+
 // claudeAsked shows the person what terrace claude adds, and writes it
 // once they say yes.
-func (c commands) claudeAsked(in io.Reader, w io.Writer, r runs.Repo, changes claudecode.Changes) error {
-	if _, err := fmt.Fprintf(w, "terrace claude adds:\n%s\nWrite them? (y/n) ", listed(r, changes)); err != nil {
+func (c commands) claudeAsked(in io.Reader, w io.Writer, r runs.Repo, changes claudecode.Changes, pal ink.Palette) error {
+	explain := func(meaning string) string { return pal.SGR(ink.Faint) + meaning + pal.Reset() }
+	if _, err := fmt.Fprintf(w, "terrace claude will add:\n%s\nAdd them? (y/n) ", listed(r, changes, explain)); err != nil {
 		return err
 	}
 	answer, _ := bufio.NewReader(in).ReadString('\n') // what a failed read leaves answers no
 	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-		_, err := fmt.Fprintln(w, "nothing written")
+		_, err := fmt.Fprintln(w, "Nothing changed.")
 		return err
 	}
 	if err := changes.Write(); err != nil {
 		return within(r, err)
 	}
-	_, err := fmt.Fprintln(w, "written")
+	_, err := fmt.Fprintf(w, "Added. %s\n", added(r, changes))
 	return err
 }
 
-// listed is what changes adds, a file at a time, each item under it.
-func listed(r runs.Repo, changes claudecode.Changes) string {
+// added is what to do once changes are written: commit the files they
+// change, and start a new session, which reads them.
+func added(r runs.Repo, changes claudecode.Changes) string {
+	var files []string
+	if len(changes.Missing) > 0 {
+		files = append(files, fromCwd(r, claudecode.SettingsFile))
+	}
+	if changes.Skill != claudecode.SkillKept {
+		files = append(files, fromCwd(r, claudecode.SkillFile))
+	}
+	if len(files) == 1 {
+		return fmt.Sprintf("Commit %s so every clone has it, and start a new Claude Code session here to load it.", files[0])
+	}
+	return "Commit both files so every clone has them, and start a new Claude Code session here to load the hook."
+}
+
+// listed is what changes adds, a file at a time, each item under it, and
+// under each item what it means, as explain shows it, where explain isn't
+// nil.
+func listed(r runs.Repo, changes claudecode.Changes, explain func(meaning string) string) string {
 	var b strings.Builder
 	if len(changes.Missing) > 0 {
 		fmt.Fprintf(&b, "%s\n", fromCwd(r, claudecode.SettingsFile))
 		for _, it := range changes.Missing {
 			what, holds := item(it)
 			fmt.Fprintf(&b, "  %-9s %s\n", what, holds)
+			if m := meaning(it); explain != nil && m != "" {
+				fmt.Fprintf(&b, "  %-9s %s\n", "", explain(m))
+			}
 		}
 	}
 	switch changes.Skill {
 	case claudecode.SkillNew:
 		fmt.Fprintf(&b, "%s\n  the agent's guide, as a skill\n", fromCwd(r, claudecode.SkillFile))
 	case claudecode.SkillUpdated:
-		fmt.Fprintf(&b, "%s\n  the agent's guide, as this terrace gives it, over the one it holds\n", fromCwd(r, claudecode.SkillFile))
+		fmt.Fprintf(&b, "%s\n  the agent's guide, updated to this version of terrace\n", fromCwd(r, claudecode.SkillFile))
 	case claudecode.SkillKept:
 	}
 	return b.String()
@@ -150,6 +211,22 @@ func item(it claudecode.Item) (what, holds string) {
 	return string(it.Kind), it.Value
 }
 
+// meaning is what an item does, in words, for a person who doesn't read
+// Claude Code's settings; empty for an item it doesn't know.
+func meaning(it claudecode.Item) string {
+	switch it.Value {
+	case "Bash(terrace approve *)":
+		return "Claude Code asks you before the agent approves a run"
+	case "Edit(/" + repo.ConfigFile + ")":
+		return "Claude Code asks you before the agent edits " + repo.ConfigFile
+	case "Edit(/" + claudecode.SettingsFile + ")", "Edit(/" + claudecode.LocalSettingsFile + ")":
+		return "Claude Code asks you before the agent edits Claude Code's settings"
+	case claudecode.HookCommand:
+		return "checks every command the agent runs, refuses direct applies and destroys, and blocks every command if terrace isn't installed"
+	}
+	return ""
+}
+
 // fromCwd is file, a path from r's root, as written from the folder the
 // command runs in.
 func fromCwd(r runs.Repo, file string) string {
@@ -160,52 +237,79 @@ func fromCwd(r runs.Repo, file string) string {
 	return filepath.ToSlash(rel)
 }
 
-func notSetUp(e *claudecode.NotSetUpError) string {
-	items := make([]string, len(e.Missing))
-	for i, it := range e.Missing {
-		what, holds := item(it)
-		items[i] = fmt.Sprintf("the %s %s", what, holds)
+// shownPath is path, absolute, as written from the folder the command
+// runs in where it's in r's root, and in full where it's outside it, as
+// the person's own settings are.
+func shownPath(r runs.Repo, path string) string {
+	inRoot, err := filepath.Rel(r.Root, path)
+	if err != nil || r.Root == "" || inRoot == ".." || strings.HasPrefix(inRoot, "../") {
+		return path
 	}
-	return fmt.Sprintf("%s lacks what stops the agent approving its own runs, %s, so approve with no terminal is refused: terrace claude adds them",
-		e.Path, strings.Join(items, "; "))
+	return fromCwd(r, inRoot)
+}
+
+func notSetUp(e *claudecode.NotSetUpError) string {
+	missing := "terrace's ask rules and hook"
+	if len(e.Missing) < len(claudecode.Needed()) {
+		missing = "some of " + missing
+	}
+	return fmt.Sprintf("Claude Code isn't set up for terrace in this repo: %s is missing %s, which make the agent ask you before it approves, so the agent can't approve runs through Claude Code",
+		claudecode.SettingsFile, missing)
 }
 
 func undone(e *claudecode.UndoneError) string {
-	return fmt.Sprintf("%s: %s, so approve with no terminal is refused: remove it", e.Path, undoing(*e))
+	return fmt.Sprintf("%s %s, so the agent can't approve runs through Claude Code: remove that setting", e.Path, undoing(*e))
 }
 
-// undoing is what u's setting does to the hook.
+// undoing is what u's setting does to the hook, said of the file that
+// holds it.
 func undoing(u claudecode.UndoneError) string {
 	switch u.By {
 	case claudecode.UndoingDisableAllHooks:
-		return "its disableAllHooks turns off every hook, terrace's included"
+		return "turns off every hook (disableAllHooks), terrace's included"
 	case claudecode.UndoingManagedHooksOnly:
-		return "its allowManagedHooksOnly runs the managed settings' hooks alone, not terrace's"
+		return "runs only the managed settings' hooks (allowManagedHooksOnly), not terrace's"
 	case claudecode.UndoingTimeout:
-		return fmt.Sprintf("the timeout at %s lets Claude Code run the command unchecked once it passes", u.At)
+		return fmt.Sprintf("has a timeout at %s, which lets Claude Code run the command unchecked once it passes", u.At)
 	case claudecode.UndoingIf:
-		return fmt.Sprintf("the if at %s runs terrace's hook only for the commands it matches", u.At)
+		return fmt.Sprintf("has an if at %s, which runs terrace's hook only for the commands it matches", u.At)
 	case claudecode.UndoingAsync, claudecode.UndoingAsyncRewake:
-		return fmt.Sprintf("the %s at %s runs terrace's hook without waiting for its decision", u.By, u.At)
+		return fmt.Sprintf("has %s at %s, which runs terrace's hook without waiting for its decision", u.By, u.At)
 	case claudecode.UndoingArgs:
-		return fmt.Sprintf("the args at %s run terrace's hook without the shell its command needs", u.At)
+		return fmt.Sprintf("has args at %s, which run terrace's hook without the shell its command needs", u.At)
 	case claudecode.UndoingShell:
-		return fmt.Sprintf("the shell at %s runs terrace's hook in a shell other than bash", u.At)
+		return fmt.Sprintf("has a shell at %s, which runs terrace's hook in a shell other than bash", u.At)
 	}
-	return fmt.Sprintf("the %s at %s undoes terrace's hook", u.By, u.At)
+	return fmt.Sprintf("has %s at %s, which undoes terrace's hook", u.By, u.At)
 }
 
 func changedMeanwhile(e *claudecode.ChangedError) string {
 	return fmt.Sprintf("%s changed while terrace claude asked, so nothing is written: run terrace claude again", e.Path)
 }
 
+// settingsUnread words settings that can't be read, the reader's own
+// words after terrace's.
 func settingsUnread(e *claudecode.SettingsError) string {
+	lead, detail := unreadSettings(e)
+	if detail == "" {
+		return lead
+	}
+	return lead + ": " + detail
+}
+
+// unreadSettings is what terrace says of settings that can't be read, and
+// the reader's own words of why, empty where terrace's say it all.
+func unreadSettings(e *claudecode.SettingsError) (lead, detail string) {
 	if shape, ok := errors.AsType[*claudecode.ShapeError](e.Err); ok {
-		at := "its top"
+		at := "its top level"
 		if shape.At != "" {
 			at = shape.At
 		}
-		return fmt.Sprintf("%s can't be read as Claude Code's settings: what it holds at %s isn't what they take there", e.Path, at)
+		return fmt.Sprintf("%s isn't valid Claude Code settings: %s holds the wrong kind of value. Until it's fixed, the agent can't approve runs through Claude Code.",
+			e.Path, at), ""
 	}
-	return fmt.Sprintf("%s can't be read as Claude Code's settings: %s", e.Path, osCause(e.Err))
+	if _, ok := errors.AsType[*jsontext.SyntacticError](e.Err); ok {
+		return fmt.Sprintf("%s isn't valid JSON, so the agent can't approve runs through Claude Code until it's fixed", e.Path), osCause(e.Err)
+	}
+	return fmt.Sprintf("%s can't be read, so the agent can't approve runs through Claude Code until it can", e.Path), osCause(e.Err)
 }

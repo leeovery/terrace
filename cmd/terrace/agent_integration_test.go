@@ -58,8 +58,8 @@ func (w *world) hook(command string) *decision {
 // wireClaude runs terrace claude in the estate, which writes and exits 0.
 func (w *world) wireClaude() {
 	w.t.Helper()
-	if code, out := w.terrace("claude"); code != 0 || !strings.HasPrefix(out, "terrace claude wrote:\n") {
-		w.t.Fatalf("terrace claude = %d, %q; want 0, and what it wrote", code, out)
+	if code, out := w.terrace("claude"); code != 0 || !strings.HasPrefix(out, "terrace claude added:\n") {
+		w.t.Fatalf("terrace claude = %d, %q; want 0, and what it added", code, out)
 	}
 }
 
@@ -100,7 +100,7 @@ func TestE2EClaudeTwice(t *testing.T) {
 	if !strings.Contains(string(first), `"Bash(git status)"`) || !strings.Contains(string(first), `"Bash(terrace approve *)"`) {
 		t.Errorf("the settings once set up =\n%s\nwant their own rule and terrace's", first)
 	}
-	if again, err := os.ReadFile(settings); code != 0 || !strings.HasPrefix(out, "nothing to add: ") || err != nil || string(again) != string(first) {
+	if again, err := os.ReadFile(settings); code != 0 || !strings.HasPrefix(out, "Claude Code is already set up for terrace here: ") || err != nil || string(again) != string(first) {
 		t.Errorf("terrace claude again = %d, %q, and the settings changed: %v", code, out, err)
 	}
 }
