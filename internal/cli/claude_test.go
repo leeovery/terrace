@@ -305,9 +305,7 @@ func TestClaudeSaysASetUpRepoWontWorkWhileSettingsCantBeRead(t *testing.T) {
 func TestClaudeSaysANewSessionLoadsWhatItAdded(t *testing.T) {
 	w := newWorld(t)
 	w.onDisk()
-	writeFile(t, filepath.Join(w.root, ".claude", "settings.json"), `{"permissions": {"ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", `+
-		`"Edit(/.claude/settings.json)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", `+
-		`"hooks": [{"type": "command", "command": "terrace hook || exit 2", "onFailure": "block"}]}]}}`)
+	w.withAnAskRuleMissing()
 
 	_, stdout, _ := w.terrace("claude")
 
@@ -337,5 +335,85 @@ func TestClaudeAsksInTheWordsOfWhatItDoes(t *testing.T) {
 		"Update it? (y/n) Updated. Commit .claude/skills/terrace/SKILL.md so every clone has it, and start a new Claude Code session here to load it.\n"
 	if stdout != want {
 		t.Errorf("terrace claude = %q, want %q", stdout, want)
+	}
+}
+
+// withAnAskRuleMissing writes the repo's settings with terrace's hook and
+// all but one of its ask rules, as terrace claude would add the last.
+func (w *world) withAnAskRuleMissing() {
+	w.t.Helper()
+	writeFile(w.t, filepath.Join(w.root, ".claude", "settings.json"), `{"permissions": {"ask": ["Bash(terrace approve *)", "Edit(/terrace.hcl)", `+
+		`"Edit(/.claude/settings.json)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", `+
+		`"hooks": [{"type": "command", "command": "terrace hook || exit 2", "onFailure": "block"}]}]}}`)
+}
+
+// Where claude adds to the settings and updates the skill, it says it
+// does both, asking about several items in a terminal, and saying what it
+// did without one.
+func TestClaudeSaysItAddsAndUpdates(t *testing.T) {
+	const list = ".claude/settings.json\n  ask rule  Edit(/.claude/settings.local.json)\n" +
+		".claude/skills/terrace/SKILL.md\n  the agent's guide, updated to this version of terrace\n"
+	const next = "Commit both files so every clone has them, and start a new Claude Code session here to load them.\n"
+	tests := []struct {
+		name      string
+		terminals cli.Terminals
+		want      string
+	}{
+		{"in a terminal", cli.Terminals{Stdin: true, Stdout: true},
+			"terrace claude will add and update:\n" + strings.Replace(list, "local.json)\n",
+				"local.json)\n            \x1b[0;2mClaude Code asks you before the agent edits Claude Code's settings\x1b[0m\n", 1) +
+				"\nAdd and update them? (y/n) Added and updated. " + next},
+		{"with no terminal", cli.Terminals{}, "terrace claude added and updated:\n" + list + "\n" + next},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.onDisk()
+			w.withAnAskRuleMissing()
+			writeFile(t, filepath.Join(w.root, ".claude", "skills", "terrace", "SKILL.md"), "an older guide")
+			w.terminals = tt.terminals
+			w.stdin = "y\n"
+
+			_, stdout, _ := w.terrace("claude")
+
+			if stdout != tt.want {
+				t.Errorf("terrace claude = %q, want %q", stdout, tt.want)
+			}
+		})
+	}
+}
+
+// From a folder below the root, claude names the repo's files from there,
+// and says to start the session in the root.
+func TestClaudeNamesTheRootFromAFolderBelowIt(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	w.cwd = filepath.Join(w.root, "acme-prod", "production")
+
+	_, stdout, _ := w.terrace("claude")
+
+	const want = "\nCommit both files so every clone has them, and start a new Claude Code session in ../.. to load the hook.\n"
+	if !strings.HasSuffix(stdout, want) {
+		t.Errorf("terrace claude = %q, want it to end %q", stdout, want)
+	}
+}
+
+// From a folder below the root, claude names a setting that undoes the
+// hook in the repo's settings from there.
+func TestClaudeNamesASettingThatUndoesTheHookFromAFolderBelowTheRoot(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	if code, _, stderr := w.terrace("claude"); code != 0 {
+		t.Fatalf("terrace claude = %d, %q", code, stderr)
+	}
+	writeFile(t, filepath.Join(w.root, ".claude", "settings.local.json"), `{"disableAllHooks": true}`)
+	w.cwd = filepath.Join(w.root, "acme-prod")
+
+	code, stdout, _ := w.terrace("claude")
+
+	want := "../.claude/settings.local.json turns off every hook (disableAllHooks), terrace's included, so the agent can't ask you to approve runs through Claude Code. terrace claude leaves it alone: remove it.\n" +
+		"terrace's rules and hook are in ../.claude/settings.json, but won't work until that setting is removed\n"
+	if code != 0 || stdout != want {
+		t.Errorf("terrace claude = %d, %q; want 0 and %q", code, stdout, want)
 	}
 }

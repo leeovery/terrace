@@ -133,8 +133,8 @@ type ApproveForm struct {
 	// Code is the code approve names, empty where it names none that
 	// reads as one.
 	Code seam.Code
-	// Approve is whether terrace's words name approve, and Question
-	// whether they give --question.
+	// Approve is whether terrace's words name approve, or may, as a word
+	// computed or globbed may; Question is whether they give --question.
 	Approve, Question bool
 }
 

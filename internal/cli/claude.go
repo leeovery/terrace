@@ -277,14 +277,24 @@ func fromCwd(r runs.Repo, file string) string {
 }
 
 // shownPath is path, absolute, as written from the folder the command
-// runs in where it's in r's root, and in full where it's outside it, as
-// the person's own settings are.
+// runs in where it's in r's root or its git work tree's top, and in full
+// where it's outside both, as the person's own settings are.
 func shownPath(r runs.Repo, path string) string {
-	inRoot, err := filepath.Rel(r.Root, path)
-	if err != nil || r.Root == "" || inRoot == ".." || strings.HasPrefix(inRoot, "../") {
+	if r.Cwd == "" || !inside(r.Root, path) && !inside(r.GitTop, path) {
 		return path
 	}
-	return fromCwd(r, inRoot)
+	rel, err := filepath.Rel(r.Cwd, path)
+	if err != nil {
+		return path
+	}
+	return filepath.ToSlash(rel)
+}
+
+// inside reports whether path is in the folder dir, none where dir is
+// empty.
+func inside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return dir != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
 // withinClaude is err, of terrace claude or approve's check of Claude

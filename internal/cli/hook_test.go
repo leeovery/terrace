@@ -270,6 +270,8 @@ func TestHookRefusesSayingWhatToRunInstead(t *testing.T) {
 			"terrace refuses a `workspace delete` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"approve given --question", "terrace approve k7f2 --question r1q1",
 			"Only terrace's hook adds --question: run `terrace approve k7f2` on its own."},
+		{"--question given a command that may be approve", `terrace --question r1q1 "$verb" k7f2`,
+			"Only terrace's hook adds --question: run `terrace approve <code>` on its own."},
 		{"--question given another command", "terrace show k7f2 --question r1q1",
 			"Only terrace's hook adds --question: run the command without it."},
 		{"a computed command", `"$tool" apply`,

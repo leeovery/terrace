@@ -211,26 +211,30 @@ func TestApproveRefusesATimeoutClaudeResolvesNamingClaude(t *testing.T) {
 
 // 5.4.5: with no terminal, approve refuses in a repo whose settings, the
 // person's own for it, or theirs for every project, undo the hook, naming
-// the repo's own file from the folder it runs in and any other in full,
-// and approves nothing.
+// a file in the repo or its git work tree from the folder it runs in and
+// any other in full, and approves nothing.
 func TestApproveRefusesARepoWhoseSettingsUndoTheHook(t *testing.T) {
 	tests := []struct {
-		name     string
-		file     func(w *world) string
+		name string
+		file func(w *world) string
+		// shown is the file as the refusal names it, empty for its full path.
+		shown    string
 		settings string
 		want     string
 	}{
-		{"every hook off", (*world).localSettings, `{"disableAllHooks": true}`,
+		{"every hook off", (*world).localSettings, ".claude/settings.local.json", `{"disableAllHooks": true}`,
 			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
-		{"every hook off in the git top's own settings", (*world).topSettings, `{"disableAllHooks": true}`,
+		{"every hook off, run from a folder below the root", (*world).localSettingsFromBelow, "../.claude/settings.local.json", `{"disableAllHooks": true}`,
 			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
-		{"every hook off in the main checkout's own settings", (*world).mainSettings, `{"disableAllHooks": true}`,
+		{"every hook off in the git top's own settings", (*world).topSettings, "../.claude/settings.local.json", `{"disableAllHooks": true}`,
 			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
-		{"every hook off for every project", (*world).userSettings, `{"disableAllHooks": true}`,
+		{"every hook off in the main checkout's own settings", (*world).mainSettings, "", `{"disableAllHooks": true}`,
 			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
-		{"the project's hooks kept from running", (*world).managedSettings, `{"allowManagedHooksOnly": true}`,
+		{"every hook off for every project", (*world).userSettings, "", `{"disableAllHooks": true}`,
+			" turns off every hook (disableAllHooks), terrace's included, so the agent can't approve runs through Claude Code: remove that setting\n"},
+		{"the project's hooks kept from running", (*world).managedSettings, "", `{"allowManagedHooksOnly": true}`,
 			" runs only the managed settings' hooks (allowManagedHooksOnly), not terrace's, so the agent can't approve runs through Claude Code: remove that setting\n"},
-		{"a timeout on terrace's hook", (*world).localSettings, `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`,
+		{"a timeout on terrace's hook", (*world).localSettings, ".claude/settings.local.json", `{"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "timeout": 1}]}]}}`,
 			" has a timeout at /hooks/PreToolUse/0/hooks/0/timeout, which lets Claude Code run the command unchecked once it passes, so the agent can't approve runs through Claude Code: remove that setting\n"},
 	}
 	for _, tt := range tests {
@@ -243,9 +247,9 @@ func TestApproveRefusesARepoWhoseSettingsUndoTheHook(t *testing.T) {
 
 			code, stdout, stderr := w.terrace("approve", "k7f2", "--question", "r1q1")
 
-			shown := file
-			if file == w.localSettings() {
-				shown = ".claude/settings.local.json"
+			shown := tt.shown
+			if shown == "" {
+				shown = file
 			}
 			want := "terrace: " + shown + tt.want
 			if code != 3 || stdout != "" || stderr != want {
@@ -408,6 +412,13 @@ func TestApproveAfterTheExpirySaysWhyItDidntPlanAgain(t *testing.T) {
 
 func (w *world) localSettings() string {
 	return filepath.Join(w.root, ".claude", "settings.local.json")
+}
+
+// localSettingsFromBelow is localSettings, with the command run from a
+// folder below the root.
+func (w *world) localSettingsFromBelow() string {
+	w.cwd = filepath.Join(w.root, "acme-prod")
+	return w.localSettings()
 }
 
 func (w *world) userSettings() string { return w.claude.User }
