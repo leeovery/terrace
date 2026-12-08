@@ -45,7 +45,7 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  accounts    Show each AWS account: whether you're logged in, its delete sign-in, and whether your everyday login can delete\n" +
 		"  agent       Print the guide an agent reads before it runs terrace\n" +
 		"  apply       Plan the units under a target folder, then apply them once approved\n" +
-		"  approve     Approve a run that waits for approval\n" +
+		"  approve     Approve a waiting run's plan\n" +
 		"  cancel      Cancel a run: it stops once any units already running finish\n" +
 		"  claude      Write terrace's ask rules, hook and skill into the repo's Claude Code settings\n" +
 		"  destroy     Plan a destroy of the units under a target folder, then destroy them once approved\n" +

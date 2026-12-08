@@ -18,11 +18,11 @@
   "watch": "terrace watch k7f2",
   "next": [
     {
-      "lead": "the whole log",
+      "lead": "read the whole log",
       "command": "terrace show k7f2 --log"
     },
     {
-      "lead": "once it's fixed, plan what's left and ask again",
+      "lead": "once it's fixed, run it again: it plans the whole target afresh",
       "command": "terrace apply acme-prod/production"
     }
   ],
@@ -174,7 +174,7 @@
     ],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace k7f2 · plan acme-prod/production · tier production\nplanned 14:00 · expires 15:00 · needs your click\n\n✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data\n▲ destroys aws_vpc_endpoint.s3 (platform/vpc)\n· api/service read mock outputs no round makes real: from acme-shared/shared/platform/dns\n✗ ops/alarms failed to plan\n\n+1 add · ~0 change · ±1 replace · -1 destroy · ←0 import\n2 units change, 1 unchanged\n\nto see it in full:\nterrace show k7f2\n"
+    "compact": "terrace k7f2 · plan acme-prod/production · tier production\nplanned 14:00 · approved 14:00\n\n✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data\n▲ destroys aws_vpc_endpoint.s3 (platform/vpc)\n· api/service read mock outputs no round makes real: from acme-shared/shared/platform/dns\n✗ ops/alarms failed to plan\n\n1 to add, 1 to replace, 1 to destroy\n2 units will change, 1 won't\n\nto see the run in full:\nterrace show k7f2\n"
   },
   "results": [
     {

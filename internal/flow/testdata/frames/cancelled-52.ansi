@@ -366,5 +366,9 @@ xx" {
 
 [0m [0;33m■[0m cancelled 14:17 by you · 24 changes applied
    9m 52s
-   [0;36mterrace show k7f2
-[0m   [0;36mterrace apply acme-prod/production[0m
+
+ [0;1mnext
+[0m   see what applied, and the log
+     [0;36mterrace show k7f2
+[0m   run it again: it plans the whole target afresh
+     [0;36mterrace apply acme-prod/production[0m

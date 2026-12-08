@@ -174,6 +174,6 @@
         "at": "2026-11-17T14:00:00+01:00"
       }
     ],
-    "compact": "terrace k7f2 · apply acme-prod/production · tier production\nplanned 14:00 · expires 15:00 · needs your click and sign-in\n\n✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data\n▲ destroys aws_vpc_endpoint.s3 (platform/vpc)\n· api/service read mock outputs no round makes real: from acme-shared/shared/platform/dns\n✗ ops/alarms failed to plan\n\n+1 add · ~0 change · ±1 replace · -1 destroy · ←0 import\n2 units change, 1 unchanged\n\nto see it in full, and approve it there:\nterrace watch k7f2\n"
+    "compact": "terrace k7f2 · apply acme-prod/production · tier production\nplanned 14:00 · plan expires 15:00 · needs your approval, then your delete sign-in\n\n✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data\n▲ destroys aws_vpc_endpoint.s3 (platform/vpc)\n· api/service read mock outputs no round makes real: from acme-shared/shared/platform/dns\n✗ ops/alarms failed to plan\n\n1 to add, 1 to replace, 1 to destroy\n2 units will change, 1 won't\n\nto see the plan and approve it:\nterrace watch k7f2\n"
   }
 }

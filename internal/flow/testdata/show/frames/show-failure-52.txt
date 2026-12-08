@@ -359,7 +359,8 @@ xx" {
  ✓ data/alarms        applied                    3s
  · ops/alarms         not run · needs api/database
 
- ✗ failed 14:22 · api/database · 11m 04s
+ ✗ failed 14:22 · api/database failed
+   35 changes applied · 11m 04s
 
    ╷
    │ Error: creating RDS DB Instance
@@ -377,5 +378,9 @@ xx" {
    │
    ╵
 
-   terrace show k7f2 --log
-   terrace apply acme-prod/production
+ next
+   read the whole log
+     terrace show k7f2 --log
+   once it's fixed, run it again: it plans the
+   whole target afresh
+     terrace apply acme-prod/production

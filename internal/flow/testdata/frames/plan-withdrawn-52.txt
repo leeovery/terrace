@@ -318,5 +318,8 @@ xx" {
    terrace (api/database) · this apply puts it back
  · imports aws_s3_bucket.logs cleanly (data/bucket)
 
- ◷ expired 15:02 · nothing applied · 1h 02m
-   terrace plan acme-prod/production
+ ◷ plan expired 15:02, not applied · 1h 02m
+
+ next
+   plan it again, to apply it
+     terrace plan acme-prod/production

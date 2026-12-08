@@ -90,7 +90,7 @@ func TestShowOfARunStillGoingNamesWatchAsNext(t *testing.T) {
 
 	code, out, _ := w.terrace("show", "k7f2")
 
-	want := " k7f2 still running\n\n next\n   follow the plan\n     terrace watch k7f2\n"
+	want := " k7f2 is still running\n\n next\n   watch the plan\n     terrace watch k7f2\n"
 	if code != 0 || !strings.HasSuffix(out, want) {
 		t.Errorf("terrace show = %d,\n%s\nwant 0, ending\n%s", code, out, want)
 	}
