@@ -302,6 +302,16 @@ func (v *View) Approved() bool { return v.approved }
 // which applies as an apply does.
 func (v *View) offerTaken() bool { return v.run.Verb == config.VerbPlan && v.taken }
 
+// expires is when the plan up expires, as a clock time, with its day where
+// it isn't the day the plan was planned.
+func (v *View) expires() string {
+	planned := v.expiresAt
+	if v.summary != nil {
+		planned = v.summary.PlannedAt
+	}
+	return ClockOn(v.expiresAt, planned, v.opt.Zone)
+}
+
 // waitsFor is what the run waits on a person for now: the approval, the
 // approval and the delete sign-in, or the delete sign-in alone, after the
 // approval.
@@ -322,7 +332,7 @@ func (v *View) waitsFor() string {
 func (v *View) waitsLine(s *sheet, detached *time.Time) {
 	code := string(v.run.Code)
 	watch := seam.StepCommand(seam.StepKindWatch, v.run, "")
-	expires := Clock(v.expiresAt, v.opt.Zone)
+	expires := v.expires()
 	waits, steps := code+" waits for "+v.waitsFor(), []step{{"see the plan and approve it", watch}}
 	groups := []group{{ink.S("plan expires "+expires, ink.Faint)}}
 	switch {

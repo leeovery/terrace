@@ -92,7 +92,7 @@ func (b Brief) when() []string {
 	switch {
 	case b.Standing:
 		if !sum.ExpiresAt.IsZero() {
-			when = append(when, "plan expires "+Clock(sum.ExpiresAt, b.zone()))
+			when = append(when, "plan expires "+ClockOn(sum.ExpiresAt, sum.PlannedAt, b.zone()))
 		}
 		if b.SignInMissing {
 			return append(when, "can't be approved: no delete sign-in was set up")

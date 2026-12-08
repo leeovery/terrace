@@ -310,7 +310,7 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 		{"its code expired", fmt.Errorf("device sign-in: %w", cloud.ErrCodeExpired), true, nil, "The code expired before anyone used it."},
 		{"the wrong user", fmt.Errorf("profile acme-prod-delete: %w", cloud.ErrRoleRefused), true, nil, "so it doesn't count"},
 		{"denied in the browser", cloud.ErrSignInDenied, true, nil, "The sign-in was denied in the browser."},
-		{"no run listening", nil, false, nil, "The sign-in failed: the run is no longer waiting for a sign-in. r reject"},
+		{"no run listening", nil, false, nil, "The sign-in failed: the run didn't take the sign-in. Your approval still counts until 15:00: press s for a new code."},
 		{"keys of another account", nil, true, []handoff.Refusal{handoff.RefusedAccount},
 			"The sign-in failed: it signed in to a different account than acme-prod-delete's. Your approval still counts until 15:00. r reject"},
 		{"keys the run can't record", nil, true, []handoff.Refusal{handoff.RefusedUnrecorded},

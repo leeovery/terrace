@@ -145,7 +145,7 @@ func (v *View) regionFacts() []string {
 func (v *View) plannedFacts(sum seam.Summary) []string {
 	facts := []string{"planned " + Clock(sum.PlannedAt, v.opt.Zone)}
 	if !sum.ExpiresAt.IsZero() {
-		facts = append(facts, "expires "+Clock(sum.ExpiresAt, v.opt.Zone))
+		facts = append(facts, "expires "+ClockOn(sum.ExpiresAt, sum.PlannedAt, v.opt.Zone))
 	}
 	return facts
 }

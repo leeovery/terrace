@@ -147,13 +147,13 @@ func (c commands) cameToNothing(ctx context.Context, profile config.ProfileName,
 }
 
 // leftAfter is what's left after a sign-in that failed with err: nothing
-// to say of the approval where the run stopped or no longer waits for a
-// sign-in; the approval, but no new code that mends it, where the profile
+// to say of the approval where the run stopped; a run not listening may
+// still wait, and listen for a later sign-in, so that's a new code's; the approval, but no new code that mends it, where the profile
 // fixes the account or role that didn't match, or names no Identity Center
 // sign-in; and otherwise a new code.
 func leftAfter(err error) flow.SignInLeft {
 	switch {
-	case errors.Is(err, handoff.ErrNotListening), errors.Is(err, handoff.ErrHungUp):
+	case errors.Is(err, handoff.ErrHungUp):
 		return flow.SignInLeftNothing
 	case errors.Is(err, cloud.ErrNoDeviceSignIn), refusedAs(err, handoff.RefusedAccount), refusedAs(err, handoff.RefusedRole):
 		return flow.SignInLeftApproval
@@ -184,7 +184,7 @@ func (c commands) signInFailure(profile config.ProfileName, err error) string {
 	case errors.Is(err, cloud.ErrNoDeviceSignIn):
 		return "profile " + name + " has no Identity Center sign-in set up"
 	case errors.Is(err, handoff.ErrNotListening):
-		return "the run is no longer waiting for a sign-in"
+		return "the run didn't take the sign-in"
 	case errors.Is(err, handoff.ErrHungUp):
 		return "the run stopped before it got the sign-in"
 	}

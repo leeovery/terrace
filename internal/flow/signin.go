@@ -47,8 +47,7 @@ type SignInLeft uint8
 // What's left: a new code may mend it, the approval still counting; no
 // new code mends it, as the profile fixes the account and role it signs in
 // to, or names no Identity Center sign-in, though the approval still
-// counts; or the run stopped, or no longer waits for a sign-in, so nothing
-// can be said of the approval.
+// counts; or the run stopped, so nothing can be said of the approval.
 const (
 	SignInLeftNewCode SignInLeft = iota
 	SignInLeftApproval
@@ -266,9 +265,10 @@ func (e *signInEnded) mendable() bool { return e != nil && e.left == SignInLeftN
 func (v *View) signInCameToNothing(s *sheet, e signInEnded) {
 	signInHead(s, ink.S("?", ink.YellowBold), endedWord(e.end)+" "+Clock(e.at, v.opt.Zone))
 	said := v.endedWhy(e)
-	counts := " Your approval still counts until " + Clock(v.expiresAt, v.opt.Zone)
+	counts := " Your approval still counts until " + v.expires()
 	switch {
 	case e.left == SignInLeftNothing:
+		// The run stopped: nothing can be said of the approval, nor offered.
 	case e.end == SignInWrongUser || e.left == SignInLeftApproval:
 		said += counts + "."
 	default:

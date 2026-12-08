@@ -77,10 +77,10 @@ const clockLayout = "15:04"
 func Clock(t time.Time, zone *time.Location) string { return t.In(zone).Format(clockLayout) }
 
 // ClockOn reads t as a clock time in zone, with its day where it isn't
-// now's: a time to come is never an age.
-func ClockOn(t, now time.Time, zone *time.Location) string {
+// on's, the day it's read against: a time to come is never an age.
+func ClockOn(t, on time.Time, zone *time.Location) string {
 	ty, tm, td := t.In(zone).Date()
-	ny, nm, nd := now.In(zone).Date()
+	ny, nm, nd := on.In(zone).Date()
 	if ty == ny && tm == nm && td == nd {
 		return Clock(t, zone)
 	}
