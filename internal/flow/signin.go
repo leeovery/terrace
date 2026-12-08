@@ -210,7 +210,7 @@ func (v *View) signInWaiting(s *sheet, t Tick) {
 		wrapped(s, 3, v.signInFor(), ink.Plain)
 		return
 	}
-	wrapped(s, 3, v.signInFor()+" Open the link and check, or enter, the code:", ink.Plain)
+	wrapped(s, 3, v.signInFor()+" Open the link and check it shows this code, or enter the code there:", ink.Plain)
 	link := ink.Verbatim(d.Link)
 	if 3+ink.Width(link) > s.f.end() {
 		link = ink.Verbatim(d.BaseLink)
@@ -219,18 +219,25 @@ func (v *View) signInWaiting(s *sheet, t Tick) {
 	s.next()
 	s.line().Put(3, ink.Verbatim(d.Code), ink.CyanPen)
 	s.next()
-	wrapped(s, 3, "enter only a code shown here, never one from chat", ink.Faint)
+	wrapped(s, 3, "enter only the code shown here, never one sent to you in chat, even by the agent", ink.Faint)
 }
 
 // signInCameToNothing is a sign-in that came to nothing: how, and when, and
-// that the click holds until the plan expires.
+// that the approval still counts until the plan expires, and s gives a new
+// code, where how it came to nothing hasn't said so.
 func (v *View) signInCameToNothing(s *sheet, e signInEnded) {
 	row := s.line()
 	row.Put(1, "?", ink.YellowBold)
 	row.Put(3, signInWaits, ink.YellowBold)
 	row.Right(s.f.end(), ink.S(endedWord(e.end)+" "+Clock(e.at, v.opt.Zone), ink.Faint))
 	s.next()
-	wrapped(s, 3, v.endedWhy(e)+" Your click holds until the plan expires at "+Clock(v.expiresAt, v.opt.Zone)+".", ink.Plain)
+	counts := " Your approval still counts until " + Clock(v.expiresAt, v.opt.Zone)
+	if e.end == SignInWrongUser {
+		counts += "."
+	} else {
+		counts += ": press s for a new code."
+	}
+	wrapped(s, 3, v.endedWhy(e)+counts, ink.Plain)
 }
 
 // endedWord is how a sign-in that came to nothing reads at the block's
@@ -256,8 +263,9 @@ func (v *View) endedWhy(e signInEnded) string {
 	case SignInDenied:
 		return "The sign-in was denied in the browser."
 	case SignInWrongUser:
-		return "The user who signed in can't take " + v.signInWhose() + " permission set, so their sign-in approves nothing: the delete user must sign in. " +
-			"To sign in as another user, sign out of the AWS access portal in your browser first, or press s and open the new link in a private window."
+		return "That sign-in was for a user who can't use " + v.signInProfileWords() + ", so it doesn't count. " +
+			"To sign in as a user who can, sign out of the AWS access portal in your browser, then press s for a new code, " +
+			"or press s and open the new link in a private window."
 	case SignInFailed:
 	}
 	if e.why == "" {
@@ -266,20 +274,22 @@ func (v *View) endedWhy(e signInEnded) string {
 	return "The sign-in failed: " + ink.Verbatim(e.why) + "."
 }
 
-// signInWhose is the delete sign-in's profile's, as a possessive.
-func (v *View) signInWhose() string {
+// signInProfileWords names the delete sign-in's profile: as profile
+// acme-prod-delete, or as the delete sign-in's where the question named
+// none.
+func (v *View) signInProfileWords() string {
 	if v.signInProfile == "" {
-		return "the delete sign-in's"
+		return "the delete sign-in's profile"
 	}
-	return ink.Verbatim(string(v.signInProfile)) + "'s"
+	return "profile " + ink.Verbatim(string(v.signInProfile))
 }
 
-// signInFor is why the run needs the sign-in: what its plan deletes, and
-// whose sign-in it is.
+// signInFor is why the run needs the delete sign-in: what its plan
+// deletes, and the profile it signs in as.
 func (v *View) signInFor() string {
-	needs := "the delete sign-in too"
+	needs := "your delete sign-in too"
 	if v.signInProfile != "" {
-		needs += ": " + ink.Verbatim(string(v.signInProfile))
+		needs += ", as profile " + ink.Verbatim(string(v.signInProfile))
 	}
 	needs += ", with your MFA."
 	if v.run.Verb == config.VerbDestroy {
@@ -300,11 +310,11 @@ func (v *View) deletes() string {
 	t := v.summary.Applying().Totals()
 	switch replaces, destroys := t.Of(seam.ChangeKindReplace) > 0, t.Of(seam.ChangeKindDestroy) > 0; {
 	case replaces && destroys:
-		return "replaces and destroys"
+		return "replaces and destroys resources"
 	case replaces:
-		return "replaces"
+		return "replaces resources"
 	case destroys:
-		return "destroys"
+		return "destroys resources"
 	}
 	return ""
 }

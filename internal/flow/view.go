@@ -195,7 +195,7 @@ func (v *View) take(s *sheet, e seam.Entry) {
 		u.status, u.needs = statusSkipped, ev.Needs
 	case seam.UnitExcluded:
 		u := v.unit(ev.Unit)
-		u.status, u.excluded = statusExcluded, ink.Verbatim(ev.Reason)
+		u.status, u.excluded = statusExcluded, ev.Reason
 	case seam.Summary:
 		v.summarised(s, ev, v.now(e.Time))
 	case seam.NoteAttached:
@@ -368,7 +368,7 @@ func (v *View) roundFinished(s *sheet, ev seam.RoundFinished, at time.Time) {
 	s.gap(1)
 	s.line().Put(1, markApplied.Text, markApplied.Pen)
 	s.groups(3, []group{
-		{ink.S("round "+itoa(ev.Round)+" applied", ink.Plain)},
+		{ink.S("round "+itoa(ev.Round)+" of "+itoa(v.rounds)+" applied", ink.Plain)},
 		{ink.S(changesWords(n, outputs), ink.Plain)},
 		{ink.S(Elapsed(ev.Duration), ink.Plain)},
 	}, PartedBy(ink.S(" · ", ink.Plain)))

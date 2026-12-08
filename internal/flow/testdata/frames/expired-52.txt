@@ -1,5 +1,5 @@
  terrace  apply acme-shared/shared             h3w8
- eu-west-1 · planned 11:21 · expires 12:21
+ under eu-west-1 · planned 11:21 · expires 12:21
 
  ◆ ecr/repos     planned · 1 to add,             5s
                  1 to change
@@ -43,7 +43,7 @@ orget.
 
  – no changes  dns/zones
  ◌ network/transit  excluded
-     its exclude block leaves it out
+     left out by its exclude block
 
  · moves aws_ssoadmin_permission_set.readonly to
    read_only (iam/sso)

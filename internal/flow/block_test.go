@@ -100,9 +100,9 @@ func TestAnApplysBlockGivesWayInOrder(t *testing.T) {
 	giving{func() *flow.View { return k7f2Applying(t) }, 73, seamtest.K7F2Applying, foot}.check(t, []gives{
 		{"room for all", 27, []string{" ✓ platform/ecr", " · ops/alarms", ""}, []string{" · 1 more"}},
 		{"the blank row above the keys gone", 26, []string{" ✓ platform/ecr", " · ops/alarms"}, []string{""}},
-		{"the rows that say least folded", 14, []string{" ⠋ ops/iam", " ⠋ web/cdn", " · 13 more · 4 applied · 9 queued"}, []string{" · ops/alarms"}},
+		{"the rows that say least folded", 14, []string{" ⠋ ops/iam", " ⠋ web/cdn", " · 13 more units · 4 applied · 9 queued"}, []string{" · ops/alarms"}},
 		{"the busy kept longest", 6, []string{" ⠋ ops/iam", " ⠋ api/database", " · 21 more"}, []string{" ✓ platform/ecr"}},
-		{"a terminal that gives no height, capped at 24", 0, []string{" ⠋ web/cdn", " · 3 more · 3 queued"}, nil},
+		{"a terminal that gives no height, capped at 24", 0, []string{" ⠋ web/cdn", " · 3 more units · 3 queued"}, nil},
 	})
 }
 
@@ -112,7 +112,7 @@ func TestAnApplysBlockGivesWayInOrder(t *testing.T) {
 func TestAPlansBlockGivesWayInOrder(t *testing.T) {
 	t.Parallel()
 	title := " terrace  apply acme-prod/production"
-	foot := []string{" – no changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/sec…", "", " ctrl-c detach or cancel"}
+	foot := []string{" – no changes in 15 units  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secr…", "", " ctrl-c detach or cancel"}
 	view := func() *flow.View { return k7f2At(t, seamtest.K7F2Planning, 108) }
 	giving{view, 108, seamtest.K7F2Planning, foot}.check(t, []gives{
 		{"room for all", 32, []string{title, " ◆ platform/ecr", " · ops/dashboards"}, nil},
@@ -120,7 +120,7 @@ func TestAPlansBlockGivesWayInOrder(t *testing.T) {
 	giving{view, 108, seamtest.K7F2Planning, append(foot[:1:1], " ctrl-c detach or cancel")}.check(t, []gives{
 		{"the blank row above the keys gone", 31, []string{title, " ◆ platform/ecr", " · ops/dashboards", ""}, nil},
 		{"the blank row under the title gone", 30, []string{title, " ◆ platform/ecr", " · ops/dashboards"}, []string{""}},
-		{"the rows folded", 12, []string{title, " ⠋ api/service", " ⠋ web/cdn", " · 19 more · 12 planned · 1 waiting · 6 queued"}, []string{" · ops/dashboards"}},
+		{"the rows folded", 12, []string{title, " ⠋ api/service", " ⠋ web/cdn", " · 19 more units · 12 planned · 1 waiting · 6 queued"}, []string{" · ops/dashboards"}},
 	})
 }
 

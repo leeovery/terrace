@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/seam/seamtest"
@@ -112,5 +113,43 @@ func TestTheLastRunsLongTargetIsCut(t *testing.T) {
 				t.Errorf("at %d the last run reads %q, want its target cut from the start", w, text)
 			}
 		}
+	}
+}
+
+// Decision 86: the last run says how it stands in words: what it waits for
+// and since when, a plan that can still be applied, and a run done by
+// what it did, never a bare done.
+func TestTheLastRunSaysHowItStands(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		verb  config.Verb
+		state seam.State
+		want  string
+	}{
+		{"waiting for approval", config.VerbApply, seam.StateWaiting, "? waiting for approval since 14:02"},
+		{"waiting for the delete sign-in", config.VerbApply, seam.StateSigningIn, "? waiting for your delete sign-in since 14:02"},
+		{"a plan that can still be applied", config.VerbPlan, seam.StatePlanned, "? planned 14:02 · can still be applied"},
+		{"a plan done", config.VerbPlan, seam.StateDone, "✓ planned 14:02"},
+		{"an apply done", config.VerbApply, seam.StateDone, "✓ applied 14:02"},
+		{"a destroy done", config.VerbDestroy, seam.StateDone, "✓ destroyed 14:02"},
+		{"a failure", config.VerbApply, seam.StateFailed, "✗ failed 14:02"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			last := flow.LastRun{Code: "k7f2", Verb: tt.verb, Target: "acme-prod/production", State: tt.state}
+			var stands []string
+			for _, g := range last.Groups(100, "14:02")[2:] {
+				var text strings.Builder
+				for _, sp := range g {
+					text.WriteString(sp.Text)
+				}
+				stands = append(stands, text.String())
+			}
+			if got := strings.Join(stands, " · "); got != tt.want {
+				t.Errorf("the last run, a %s %s, stands %q, want %q", tt.verb, tt.state, got, tt.want)
+			}
+		})
 	}
 }

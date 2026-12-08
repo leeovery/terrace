@@ -40,7 +40,7 @@ func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 	v.space(s)
 	v.noChangesSettled(s)
 	for _, x := range sum.Excluded {
-		v.excludedRow(s, x.Unit, ink.Verbatim(x.Reason))
+		v.excludedRow(s, x.Unit, x.Reason)
 	}
 	v.space(s)
 	v.risks(s, sum)
@@ -53,8 +53,8 @@ func (v *View) printRound(s *sheet, sum seam.Summary, now time.Time) {
 func (v *View) planLines(s *sheet, u *unitState) {
 	if !u.planRead() {
 		s.groups(3, []group{
-			{ink.S("OpenTofu's plan text couldn't be read", ink.Faint)},
-			{ink.S("terrace show "+string(v.run.Code)+" --log", ink.Faint)},
+			{ink.S("couldn't read this unit's plan from OpenTofu's output", ink.Faint)},
+			{ink.S("read the whole log: terrace show "+string(v.run.Code)+" --log", ink.Faint)},
 		})
 		return
 	}
@@ -128,11 +128,13 @@ func (v *View) runFacts() []string {
 		[]string{"started " + Clock(v.started, v.opt.Zone)})
 }
 
-// regionFacts are the region the units' names leave out (decision 32),
-// where they leave one out, said once, on the line under the title.
+// regionFacts are the folder every unit shares, which their names leave
+// out (decision 32), where they leave one out, said once, on the line under
+// the title. It's named a folder they're under, not a region: nothing says
+// the folder is one.
 func (v *View) regionFacts() []string {
 	if r := ink.Verbatim(v.run.Region); r != "" {
-		return []string{r}
+		return []string{"under " + r}
 	}
 	return nil
 }
@@ -155,12 +157,12 @@ func (v *View) roundFacts() []string {
 	return []string{"round " + itoa(v.round) + " of " + itoa(v.rounds)}
 }
 
-// excludedRow is unit p, which its exclude block leaves out, and why, as
-// the view shows it.
-func (v *View) excludedRow(s *sheet, p unit.Path, why string) {
+// excludedRow is unit p, which Terragrunt left out for reason, and why,
+// as the view shows it.
+func (v *View) excludedRow(s *sheet, p unit.Path, reason string) {
 	s.line().Put(1, "◌", ink.Faint)
 	s.wrapSpans(3, 5, s.f.end(), []ink.Span{
-		ink.S(v.name(p)+"  excluded", ink.Plain), sep, ink.S(why, ink.Faint),
+		ink.S(v.name(p)+"  excluded", ink.Plain), sep, ink.S(ExcludedWhy(reason), ink.Faint),
 	})
 }
 

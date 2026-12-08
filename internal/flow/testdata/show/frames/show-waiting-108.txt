@@ -1,5 +1,5 @@
  terrace  apply acme-prod/production                                                                   k7f2
- tier production · eu-west-1 · started 14:00
+ tier production · under eu-west-1 · started 14:00
 
  round 1 of 2 · planned 14:02 · expires 15:02
 
@@ -262,15 +262,15 @@
    it holds data
  ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
  ▲ destroys aws_route53_record.old_api (api/dns)
- ▲ drift: aws_security_group.db changed outside terrace (api/database) · this apply puts it back
- · imports aws_s3_bucket.logs cleanly (data/bucket)
+ ▲ reverts aws_security_group.db, changed outside OpenTofu (api/database)
+ · imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
  the agent's note  14:04
  │ The Postgres 16 upgrade is what this change is for, so replacing api/database is expected; a snapshot
  │ was taken at 13:58. The drifted rule opened port 5432 to 0.0.0.0/0 and should go.
 
- k7f2 waits for your click and sign-in · expires 15:02
+ k7f2 waits for your click and sign-in · plan expires 15:02
 
  next
-   to see it in full, and approve it there
+   see the plan and approve it
      terrace watch k7f2

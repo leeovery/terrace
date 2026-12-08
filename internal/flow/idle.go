@@ -40,18 +40,53 @@ type LastRun struct {
 // its code, its verb and target, and how it stands, with when it ended, or
 // stands from, as when. A target too long for a line is cut from its start.
 func (l LastRun) Groups(room int, when string) [][]ink.Span {
-	m, word := RunMark(l.State)
+	m, _ := RunMark(l.State)
 	verb := string(l.Verb)
 	target := ink.CutPath(ink.Verbatim(l.Target), room-ink.Width(verb)-1)
-	return [][]ink.Span{
+	groups := [][]ink.Span{
 		{ink.S("last run", ink.Faint), ink.S(" ", ink.Plain), ink.S(string(l.Code), ink.Bold)},
 		{ink.S(verb+" "+target, ink.Plain)},
-		{ink.S(m.Text+" ", m.Pen), ink.S(word+" "+when, ink.Plain)},
+		{ink.S(m.Text+" ", m.Pen), ink.S(l.stands(when), ink.Plain)},
 	}
+	if l.State == seam.StatePlanned {
+		groups = append(groups, []ink.Span{ink.S("can still be applied", ink.Plain)})
+	}
+	return groups
+}
+
+// stands is how the last run stands, with when: what it waits for and since
+// when, or how it ended and when, a run done by what it did.
+func (l LastRun) stands(when string) string {
+	switch l.State {
+	case seam.StateWaiting:
+		return "waiting for approval since " + when
+	case seam.StateSigningIn:
+		return "waiting for your delete sign-in since " + when
+	case seam.StatePlanned:
+		return "planned " + when
+	case seam.StateDone:
+		return doneWord(l.Verb) + " " + when
+	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying, seam.StateCancelling,
+		seam.StateFailed, seam.StateCancelled, seam.StateRejected, seam.StateExpired:
+	}
+	_, word := RunMark(l.State)
+	return word + " " + when
+}
+
+// doneWord is what a run of verb did, once it's done.
+func doneWord(verb config.Verb) string {
+	switch verb {
+	case config.VerbPlan:
+		return "planned"
+	case config.VerbDestroy:
+		return "destroyed"
+	case config.VerbApply, config.VerbOutput:
+	}
+	return "applied"
 }
 
 // idleKeys are watch's keys while it waits.
-var idleKeys = []key{{"ctrl-c", "stop"}}
+var idleKeys = []key{{"ctrl-c", "stop watching"}}
 
 // Header is watch's header, which settles once.
 func (i Idle) Header(width int) []ink.Row {
@@ -72,7 +107,7 @@ func (i Idle) Block(screen Screen, t Tick) []ink.Row {
 	sp := Spin(t.Frame)
 	row.Put(1, sp.Text, sp.Pen)
 	const waiting = "waiting for the next run in "
-	waited := Duration(t.Now.Sub(i.Since))
+	waited := Elapsed(t.Now.Sub(i.Since))
 	repo := ink.CutPath(ink.Verbatim(i.Repo), s.f.end()-ink.Width(waited)-2-3-ink.Width(waiting))
 	row.Put(3, waiting+repo, ink.Plain)
 	row.Right(s.f.end(), ink.S(waited, ink.Faint))

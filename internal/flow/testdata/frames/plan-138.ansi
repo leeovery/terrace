@@ -1,5 +1,5 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mapply[0m acme-prod/production                                                                               [0;1mk7f2
-[0m [0;2mtier production · eu-west-1 · started 14:00
+[0m [0;2mtier production · under eu-west-1 · started 14:00
 
 [0m [0;38;2;98;163;251m◆[0m [0;1mplatform/ecr[0m        planned · [0;32m1[0m to add                                                                            [0;2m5s
 [0m [0;38;2;98;163;251m◆[0m [0;1mops/sns[0m             planned · [0;32m1[0m to add                                                                            [0;2m4s
@@ -26,6 +26,6 @@
 [0m [0;2m·[0m [0;1mdata/alarms[0m         [0;2mqueued
 [0m [0;2m·[0m [0;1mops/alarms[0m          [0;2mqueued
 [0m [0;2m·[0m [0;1mops/dashboards[0m      [0;2mqueued
-[0m [0;2m–[0m [0;2mno changes  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/secrets, web/ce…
+[0m [0;2m–[0m [0;2mno changes in 15 units  platform/vpc, platform/kms, platform/logs, platform/dns, ops/budgets, auth/secrets, api/sec…
 
 [0m [0;1;38;2;98;163;251mctrl-c[0m [0;2mdetach or cancel[0m

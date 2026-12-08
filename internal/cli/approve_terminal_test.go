@@ -104,7 +104,7 @@ func TestApproveInATerminalAsksAndEndsOnHowToFollow(t *testing.T) {
 	if code != 0 {
 		t.Errorf("terrace approve = %d, want 0", code)
 	}
-	for _, want := range []string{"terrace  apply acme-prod/production", "Nothing is destroyed. Apply 4 changes across 2 units?  approved", "follow the apply", "terrace watch k7f2"} {
+	for _, want := range []string{"terrace  apply acme-prod/production", "Nothing will be destroyed. Apply 4 changes across 2 units?  approved", "watch the apply", "terrace watch k7f2"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("terrace approve wrote no %q:\n%s", want, out)
 		}
@@ -170,7 +170,7 @@ func TestAnOfferHeldByAnotherRunStaysUp(t *testing.T) {
 
 	code, out, stderr := approving(t, w, run, press{keys: "aq"})
 
-	if held := string(holding.Code()) + " holds these units: try again once it's done"; code != 0 || !strings.Contains(out, held) {
+	if held := string(holding.Code()) + " is using some of these units: press a again once it's finished"; code != 0 || !strings.Contains(out, held) {
 		t.Errorf("terrace approve = %d, %q,\n%s\nwant 0, the offer up, saying %q", code, stderr, out, held)
 	}
 	if st, err := run.State(t.Context()); err != nil || st.State != seam.StatePlanned || st.OfferTaken {

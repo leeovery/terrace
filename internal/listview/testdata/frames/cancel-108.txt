@@ -17,7 +17,7 @@
  · api/service         not run · cancelled before it started
  · api/alb             not run · cancelled before it started
  ✓ data/warehouse      applied                                                                       2m 31s
- · data/etl            not reached · its round never ran
+ · data/etl            not run · round 2 never started
  ✓ web/cdn             applied                                                                       4m 47s
  · api/dns             not run · cancelled before it started
  · web/service         not run · cancelled before it started

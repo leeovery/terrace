@@ -137,7 +137,7 @@ func TestApproveInATerminalFollowsToTheSignIn(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("terrace approve = %d, stderr %q; want 0 once signed in", code, stderr)
 	}
-	for _, want := range []string{"waiting for your sign-in", signInLink, "signed in", "acme-prod-delete", "follow the apply"} {
+	for _, want := range []string{"waiting for your sign-in", signInLink, "signed in", "acme-prod-delete", "watch the apply"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("terrace approve wrote no %q:\n%s", want, out)
 		}
@@ -303,14 +303,14 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 		says     string
 	}{
 		{"its code expired", fmt.Errorf("device sign-in: %w", cloud.ErrCodeExpired), true, nil, "The code expired before anyone used it."},
-		{"the wrong user", fmt.Errorf("profile acme-prod-delete: %w", cloud.ErrRoleRefused), true, nil, "the delete user must sign in"},
+		{"the wrong user", fmt.Errorf("profile acme-prod-delete: %w", cloud.ErrRoleRefused), true, nil, "so it doesn't count"},
 		{"denied in the browser", cloud.ErrSignInDenied, true, nil, "The sign-in was denied in the browser."},
-		{"no run listening", nil, false, nil, "The sign-in failed: the run isn't listening for it."},
+		{"no run listening", nil, false, nil, "The sign-in failed: the run is no longer waiting for a sign-in."},
 		{"keys of another account", nil, true, []handoff.Refusal{handoff.RefusedAccount},
-			"The sign-in failed: its keys are for another account than the delete sign-in's."},
+			"The sign-in failed: it signed in to a different account than acme-prod-delete's."},
 		{"keys the run can't record", nil, true, []handoff.Refusal{handoff.RefusedUnrecorded},
-			"The sign-in failed: the run checked its keys, but couldn't record the sign-in."},
-		{"keys the run can't check, each time", nil, true, unchecked, "The sign-in failed: the run couldn't check its keys with AWS."},
+			"The sign-in failed: the sign-in worked, but the run couldn't save it."},
+		{"keys the run can't check, each time", nil, true, unchecked, "The sign-in failed: the run couldn't check the sign-in with AWS."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

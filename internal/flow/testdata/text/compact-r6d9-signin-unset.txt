@@ -5,7 +5,7 @@ planned 15:06 · expires 16:06 · needs your click and sign-in
 ✖ destroys aws_db_instance.main (database): it holds data
 ✖ destroys aws_kms_key.db (database): it holds data
 ✖ destroys aws_secretsmanager_secret.db_password (database): it holds data
-▲ 24 resources destroyed
+▲ destroys 24 other resources
 
 +0 add · ~0 change · ±0 replace · -28 destroy · ←0 import
 4 units change

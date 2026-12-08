@@ -73,7 +73,7 @@ func TestAUnitsLaterWordReplacesItsEarlier(t *testing.T) {
 	v.Settle(seam.Entry{Time: started, Event: run}, flow.MostWidth)
 	v.Settle(seam.Entry{Time: started.Add(time.Second), Event: seam.UnitStarted{Unit: u.Path, Phase: seam.PhasePlan, Round: 1}}, flow.MostWidth)
 	v.Settle(seam.Entry{Time: started.Add(2 * time.Second), Event: seam.UnitPlanned{Unit: u.Path, Round: 1, Duration: time.Second}}, flow.MostWidth)
-	if got := blockText(v, started.Add(2*time.Second)); !strings.Contains(got, "– no changes  "+u.Name) {
+	if got := blockText(v, started.Add(2*time.Second)); !strings.Contains(got, "– no changes in 1 unit  "+u.Name) {
 		t.Fatalf("planned with no changes, the block reads\n%s\nwant it among the no changes", got)
 	}
 	v.Settle(seam.Entry{Time: started.Add(3 * time.Second), Event: seam.UnitFailed{
@@ -141,7 +141,7 @@ func TestAnApplysUnitsQueueUntilTheyStart(t *testing.T) {
 func TestTheQuestionCountsWhatTheRoundApplies(t *testing.T) {
 	t.Parallel()
 	text := liveText(t, seamtest.K7F2(), 108)
-	for _, want := range []string{"3 destroyed. Apply 39 changes across 23 units?", "✓ round 1 applied · 39 changes"} {
+	for _, want := range []string{"3 resources will be destroyed. Apply 39 changes across 23 units?", "✓ round 1 of 2 applied · 39 changes"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the run drew\n%s\nwant %q", text, want)
 		}
@@ -161,7 +161,7 @@ func TestAnOldRecordsQuestionCountsEveryUnitItChanges(t *testing.T) {
 		}
 		v.Settle(e, flow.MostWidth)
 	}
-	if got, want := blockText(v, seamtest.K7F2Asking), "3 destroyed. Apply 41 changes across 24 units?"; !strings.Contains(got, want) {
+	if got, want := blockText(v, seamtest.K7F2Asking), "3 resources will be destroyed. Apply 41 changes across 24 units?"; !strings.Contains(got, want) {
 		t.Errorf("an old record asks\n%s\nwant %q", got, want)
 	}
 }

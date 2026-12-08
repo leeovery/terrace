@@ -4,8 +4,8 @@ planned 14:02 · expires 15:02 · needs your click and sign-in
 ✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data
 ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
 ▲ destroys aws_route53_record.old_api (api/dns)
-▲ drift: aws_security_group.db changed outside terrace (api/database); this apply puts it back
-· imports aws_s3_bucket.logs cleanly (data/bucket)
+▲ reverts aws_security_group.db, changed outside OpenTofu (api/database)
+· imports aws_s3_bucket.logs, with no change to it (data/bucket)
 · data/etl waits for round 2: planned against mock outputs from data/stream
 
 +17 add · ~20 change · ±1 replace · -2 destroy · ←1 import

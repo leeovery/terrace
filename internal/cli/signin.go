@@ -49,7 +49,7 @@ func (c commands) signingIn(run *record.Run, warn func(warning)) func(context.Co
 	return func(ctx context.Context, profile config.ProfileName, shown func(flow.DeviceSignIn)) error {
 		d, err := c.deps.SignIns.StartSignIn(ctx, profile)
 		if err != nil {
-			return c.cameToNothing(ctx, err)
+			return c.cameToNothing(ctx, profile, err)
 		}
 		if goes, err := c.signInStarted(ctx, run, profile, d, warn); !goes || err != nil {
 			return err
@@ -57,9 +57,9 @@ func (c commands) signingIn(run *record.Run, warn func(warning)) func(context.Co
 		shown(flow.DeviceSignIn{Link: d.Link, BaseLink: d.BaseLink, Code: d.Code, ExpiresAt: d.ExpiresAt})
 		keys, err := d.Wait(ctx)
 		if err != nil {
-			return c.cameToNothing(ctx, err)
+			return c.cameToNothing(ctx, profile, err)
 		}
-		return c.cameToNothing(ctx, handOff(ctx, handoff.Folder(run.Dir()), keys, c.deps.Now))
+		return c.cameToNothing(ctx, profile, handOff(ctx, handoff.Folder(run.Dir()), keys, c.deps.Now))
 	}
 }
 
@@ -70,7 +70,7 @@ func (c commands) signingIn(run *record.Run, warn func(warning)) func(context.Co
 func (c commands) signInStarted(ctx context.Context, run *record.Run, profile config.ProfileName, d cloud.DeviceSignIn, warn func(warning)) (bool, error) {
 	st, err := runs.State(ctx, run)
 	if err != nil {
-		return false, c.cameToNothing(ctx, err)
+		return false, c.cameToNothing(ctx, profile, err)
 	}
 	var deletes []seam.Deletion
 	if st.Summary != nil {
@@ -85,7 +85,7 @@ func (c commands) signInStarted(ctx context.Context, run *record.Run, profile co
 		return false, nil
 	}
 	if met != nil {
-		return false, c.cameToNothing(ctx, met)
+		return false, c.cameToNothing(ctx, profile, met)
 	}
 	return true, nil
 }
@@ -121,10 +121,10 @@ func refusedAs(err error, why handoff.Refusal) bool {
 	return ok && refused.Why == why
 }
 
-// cameToNothing is how a sign-in that met err came to nothing, as its view
-// words it: nil where err is, or where the run no longer waits for the
-// sign-in, whose own events say why; ctx's error where it ended.
-func (c commands) cameToNothing(ctx context.Context, err error) error {
+// cameToNothing is how a sign-in to profile that met err came to nothing,
+// as its view words it: nil where err is, or where the run no longer waits
+// for the sign-in, whose own events say why; ctx's error where it ended.
+func (c commands) cameToNothing(ctx context.Context, profile config.ProfileName, err error) error {
 	if err == nil || ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -143,34 +143,35 @@ func (c commands) cameToNothing(ctx context.Context, err error) error {
 	if refusedAs(err, handoff.RefusedNotWaiting) {
 		return nil
 	}
-	return &flow.SignInError{End: flow.SignInFailed, Why: c.signInFailure(err)}
+	return &flow.SignInError{End: flow.SignInFailed, Why: c.signInFailure(profile, err)}
 }
 
-// signInFailure words why a sign-in failed.
-func (c commands) signInFailure(err error) string {
+// signInFailure words why a sign-in to profile failed.
+func (c commands) signInFailure(profile config.ProfileName, err error) string {
+	name := string(profile)
 	if refused, ok := errors.AsType[*handoff.RefusedError](err); ok {
 		switch refused.Why {
 		case handoff.RefusedAccount:
-			return "its keys are for another account than the delete sign-in's"
+			return "it signed in to a different account than " + name + "'s"
 		case handoff.RefusedRole:
-			return "its keys act as another role than the delete sign-in's"
+			return "it signed in as a different role than " + name + "'s"
 		case handoff.RefusedUnchecked:
-			return "the run couldn't check its keys with AWS"
+			return "the run couldn't check the sign-in with AWS"
 		case handoff.RefusedExpired:
-			return "its keys had stopped working by the time the run had them"
+			return "the sign-in had expired by the time the run got it"
 		case handoff.RefusedUnrecorded:
-			return "the run checked its keys, but couldn't record the sign-in"
+			return "the sign-in worked, but the run couldn't save it"
 		case handoff.RefusedNotWaiting, handoff.RefusedUnreadable:
 		}
-		return "the run couldn't read its keys"
+		return "the run couldn't read the sign-in"
 	}
 	switch {
 	case errors.Is(err, cloud.ErrNoDeviceSignIn):
-		return "its profile names no Identity Center sign-in of its own"
+		return "profile " + name + " has no Identity Center sign-in set up"
 	case errors.Is(err, handoff.ErrNotListening):
-		return "the run isn't listening for it"
+		return "the run is no longer waiting for a sign-in"
 	case errors.Is(err, handoff.ErrHungUp):
-		return "the run hung up before it took the keys"
+		return "the run stopped before it got the sign-in"
 	}
 	return message(err, c.deps.Now().Location())
 }

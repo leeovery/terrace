@@ -71,9 +71,9 @@ func (v *View) questionParts() []string {
 	if v.run.Verb == config.VerbDestroy {
 		return []string{"Destroy " + Plural(n, "resource", "resources"), where + "?"}
 	}
-	first := "Nothing is destroyed."
+	first := "Nothing will be destroyed."
 	if gone := len(applying.Deletions()); gone > 0 {
-		first = itoa(gone) + " destroyed."
+		first = Plural(gone, "resource", "resources") + " will be destroyed."
 	}
 	what := Plural(n, "change", "changes")
 	if n == 0 {
@@ -99,7 +99,7 @@ func (v *View) questionKeys() []key {
 		keys = append(keys, key{"a", does})
 	}
 	if v.offer() {
-		return append(keys, key{"q", "done"})
+		return append(keys, key{"q", "not now"})
 	}
 	return append(keys, key{"r", "reject"})
 }
@@ -143,14 +143,14 @@ func (v *View) questionBlock(s *sheet) {
 		keys = nil
 	}
 	if v.question.SignInMissing {
-		wrapped(s, 1, "it needs the delete sign-in, which wasn't set up when it started, so nothing can approve it", ink.YellowPen)
-		s.line().Put(3, "to set it up, then plan again:", ink.Faint)
+		wrapped(s, 1, "it needs a delete sign-in, and none was set up when it started, so it can't be approved", ink.YellowPen)
+		s.line().Put(3, "to see how to set one up, then plan again:", ink.Faint)
 		s.next()
 		s.line().Put(5, accountsCommand, ink.CyanPen)
 		s.next()
 	}
 	if v.heldBy != "" {
-		wrapped(s, 1, string(v.heldBy)+" holds these units: try again once it's done", ink.YellowPen)
+		wrapped(s, 1, "run "+string(v.heldBy)+" is using some of these units: press a again once it's finished", ink.YellowPen)
 	}
 	switch {
 	case v.detaching && v.askedAsRows:
@@ -225,7 +225,7 @@ func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 		v.signingIn = v.signingIn && ev.Answer != seam.AnswerRejected
 		return
 	}
-	answer := answerWord(ev.Answer) + " " + Clock(at, v.opt.Zone)
+	answer := answerWord(ev.Answer) + " " + v.byAt(at, ev.By)
 	switch {
 	case v.questionAsRows == v.asks:
 		v.space(s)
@@ -279,7 +279,7 @@ func (v *View) signedIn(s *sheet, user string, at time.Time) {
 
 // approvedHere ends approve's view once the question of the round it
 // opened at is approved and needs no more of the person: then next, how
-// to follow the apply, which a plan's offer taken is too (4.4.11). An
+// to watch the apply, which a plan's offer taken is too (4.4.11). An
 // earlier round's approval, replayed, ends nothing.
 func (v *View) approvedHere(s *sheet, round int) {
 	if !v.opt.Approving || round != v.opt.From {
@@ -290,7 +290,7 @@ func (v *View) approvedHere(s *sheet, round int) {
 	if v.offerTaken() {
 		verb = string(config.VerbApply)
 	}
-	writeSteps(s, []step{{"follow the " + verb, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
+	writeSteps(s, []step{{"watch the " + verb, seam.StepCommand(seam.StepKindWatch, v.run, "")}})
 }
 
 // Approved reports whether approve's view ended on the approval it asked
@@ -301,40 +301,44 @@ func (v *View) Approved() bool { return v.approved }
 // which applies as an apply does.
 func (v *View) offerTaken() bool { return v.run.Verb == config.VerbPlan && v.taken }
 
-// waitsFor is what the run waits on a person for now: the click, the click
-// and the sign-in, or the sign-in alone, after the click.
+// waitsFor is what the run waits on a person for now: the approval, the
+// approval and the delete sign-in, or the delete sign-in alone, after the
+// approval.
 func (v *View) waitsFor() string {
 	if v.signingIn {
-		return "your sign-in"
+		return "your delete sign-in"
 	}
 	return NeedWords(v.need)
 }
 
-// waitsLine is the line saying what the run waits for and until when,
-// that a plan's offer stands, or that nothing can approve it, its sign-in
-// not set up as it started, with when the person detached where they did,
-// faint, wrapping as whole groups; then where to answer it, or to see how
-// to set the sign-in up, and where an approval's, to reject it: an offer
-// has no reject.
+// waitsLine is the line saying what the run waits for and when its plan
+// expires, that a plan can still be applied until then, or that nothing
+// can approve it, its delete sign-in not set up as it started, with when
+// the person stopped watching where they did, faint, wrapping as whole
+// groups; then where to answer it, or to see how to set a delete sign-in
+// up, and where an approval's, to reject it: a plan held for later has no
+// reject.
 func (v *View) waitsLine(s *sheet, detached *time.Time) {
 	code := string(v.run.Code)
 	watch := seam.StepCommand(seam.StepKindWatch, v.run, "")
-	waits, steps := code+" waits for "+v.waitsFor(), []step{{"to see it in full, and approve it there", watch}}
+	expires := Clock(v.expiresAt, v.opt.Zone)
+	waits, steps := code+" waits for "+v.waitsFor(), []step{{"see the plan and approve it", watch}}
+	groups := []group{{ink.S("plan expires "+expires, ink.Faint)}}
 	switch {
 	case v.signingIn:
-		steps = []step{{"to sign in there", watch}}
+		steps = []step{{"give the delete sign-in there", watch}}
 	case v.question != nil && v.question.SignInMissing:
 		waits = code + " can't be approved: its delete sign-in wasn't set up when it started"
-		steps = []step{{"to see how to set it up, then plan again", accountsCommand}}
+		steps = []step{{"see how to set up a delete sign-in, then plan again", accountsCommand}}
 		if !v.offer() {
-			steps = append(steps, step{"to see it in full, and reject it there", watch})
+			steps = append(steps, step{"see the plan and reject it", watch})
 		}
 	case v.offer():
-		waits, steps = code+"'s offer to apply its plan stands", []step{{"to see it in full, and apply it there", watch}}
+		waits, steps, groups = code+"'s plan can still be applied until "+expires, []step{{"apply it later", watch}}, nil
 	}
-	groups := []group{{ink.S(waits, ink.Faint)}, {ink.S("expires "+Clock(v.expiresAt, v.opt.Zone), ink.Faint)}}
+	groups = append([]group{{ink.S(waits, ink.Faint)}}, groups...)
 	if detached != nil {
-		groups = append(groups, group{ink.S("detached "+Clock(*detached, v.opt.Zone), ink.Faint)})
+		groups = append(groups, group{ink.S("you stopped watching at "+Clock(*detached, v.opt.Zone), ink.Faint)})
 	}
 	s.groups(1, groups)
 	writeSteps(s, steps)

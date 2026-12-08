@@ -90,7 +90,7 @@ func TestAViewInThePersonsTerminalStartsItsOwnSignIn(t *testing.T) {
 		fw, ended := signingInView(t, s)
 
 		for _, want := range []string{"waiting for your sign-in", "code expires in 9m 30s", "acme-prod-delete, with your MFA",
-			"https://device.sso.eu-west-1.amazonaws.com/?user_code=CODE-1", "CODE-1", "enter only a code shown here, never one from chat",
+			"https://device.sso.eu-west-1.amazonaws.com/?user_code=CODE-1", "CODE-1", "enter only the code shown here, never one sent to you in chat, even by the agent",
 			"r reject   ctrl-c detach"} {
 			if !fw.out.shows(want) {
 				t.Errorf("the block reads\n%s\nwant %q in it", strings.Join(fw.out.block, "\n"), want)
@@ -137,8 +137,8 @@ func TestASignInDoneSettlesAsItLands(t *testing.T) {
 }
 
 // 5.5.6, 5.5.7: a sign-in that came to nothing, its code expired unused or
-// approved by a user who can't take the delete permission set, holds the
-// click, says how, and starts no other until s starts one, with a new link
+// approved by a user who can't use the delete sign-in's profile, keeps the
+// approval, says how, and starts no other until s starts one, with a new link
 // and code.
 func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 	tests := []struct {
@@ -146,9 +146,12 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 		end  flow.SignInEnd
 		says []string
 	}{
-		{"the code expired", flow.SignInExpired, []string{"code expired 14:20", "The code expired before anyone used it."}},
-		{"the wrong user", flow.SignInWrongUser, []string{"wrong user 14:10", "the delete user must sign in.",
-			"To sign in as another user, sign out of the AWS access portal in your browser first, or press s and open the new link in a private window."}},
+		{"the code expired", flow.SignInExpired, []string{"code expired 14:20",
+			"The code expired before anyone used it. Your approval still counts until 15:02: press s for a new code."}},
+		{"the wrong user", flow.SignInWrongUser, []string{"wrong user 14:10",
+			"That sign-in was for a user who can't use profile acme-prod-delete, so it doesn't count.",
+			"To sign in as a user who can, sign out of the AWS access portal in your browser, then press s for a new code, " +
+				"or press s and open the new link in a private window. Your approval still counts until 15:02."}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -158,7 +161,7 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 
 				s.ends <- &flow.SignInError{End: tt.end}
 				synctest.Wait()
-				says := append(tt.says, "Your click holds until the plan expires at 15:02.", "s sign in again")
+				says := append(tt.says, "s sign in again")
 				for _, want := range says {
 					if !fw.out.reads(want) {
 						t.Errorf("the block reads\n%s\nwant %q in it", strings.Join(fw.out.block, "\n"), want)
@@ -233,7 +236,7 @@ func TestAViewClosedMidSignInStopsItsSignIn(t *testing.T) {
 		if _, stopped := s.counts(); stopped != 1 {
 			t.Errorf("the sign-in stopped %d times as its view closed, want once", stopped)
 		}
-		if got := fw.out.settledText(); !strings.Contains(got, "k7f2 waits for your sign-in · expires 15:02") || strings.Contains(got, "CODE-1") {
+		if got := fw.out.settledText(); !strings.Contains(got, "k7f2 waits for your delete sign-in · plan expires 15:02") || strings.Contains(got, "CODE-1") {
 			t.Errorf("detached, the rows settled\n%s\nwant what the run waits for, and never the code", got)
 		}
 	})

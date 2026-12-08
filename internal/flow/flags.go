@@ -67,13 +67,12 @@ func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
 	case seam.FlagKindDestroy:
 		s.what = "destroys " + addr
 		if f.Count > 0 {
-			s.what = Plural(f.Count, "resource", "resources") + " destroyed"
+			s.what = "destroys " + foldedDestroys(f.Count, sum.Flags)
 		}
 	case seam.FlagKindImport:
 		s.what = "imports " + addr + importThen(f.Then)
 	case seam.FlagKindDrift:
-		s.what = "drift: " + addr + " changed outside terrace"
-		s.detail = append(s.detail, "this apply puts it back")
+		s.what = "reverts " + addr + ", changed outside OpenTofu"
 	case seam.FlagKindMove:
 		s.what = "moves " + ink.Verbatim(f.From) + " to " + ink.Verbatim(moveTarget(f.From, f.Address))
 	case seam.FlagKindForget:
@@ -85,10 +84,11 @@ func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
 			s.detail = append(s.detail, waits(f.Wait, name))
 		}
 	case seam.FlagKindMocked:
-		s.what = "read mock outputs no round makes real"
+		s.what = "won't apply: its plan used mock outputs"
 		if from := mockedFrom(f.Mocks, name); from != "" {
-			s.detail = append(s.detail, "from "+from)
+			s.what += " from " + from
 		}
+		s.what += ", which this run doesn't apply"
 	case seam.FlagKindError:
 		s.what = "failed to plan"
 	}
@@ -99,7 +99,8 @@ func say(f seam.Flag, sum seam.Summary, name func(unit.Path) string) said {
 }
 
 // importThen is what the same apply does to a resource it imports, as an
-// import's flag says it: nothing, for a clean import.
+// import's flag says it: no change, for a clean import. It reads only the
+// apply's change to that resource, so it claims nothing of the others.
 func importThen(then seam.ChangeKind) string {
 	switch then {
 	case seam.ChangeKindReplace:
@@ -108,7 +109,19 @@ func importThen(then seam.ChangeKind) string {
 		return ", then destroys it"
 	case seam.ChangeKindAdd, seam.ChangeKindChange, seam.ChangeKindImport, seam.ChangeKindMove, seam.ChangeKindForget:
 	}
-	return " cleanly"
+	return ", with no change to it"
+}
+
+// foldedDestroys counts the n destroys a destroy run's flags fold into one
+// (7.3.6): other resources, where a flag of flags names a destroy of its
+// own above it.
+func foldedDestroys(n int, flags []seam.Flag) string {
+	for _, f := range flags {
+		if f.Kind == seam.FlagKindDestroy && f.Count == 0 {
+			return Plural(n, "other resource", "other resources")
+		}
+	}
+	return Plural(n, "resource", "resources")
 }
 
 // forcedBy is what forces a replacement: each attribute that does, with

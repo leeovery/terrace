@@ -1,5 +1,5 @@
  [0;1;38;2;98;163;251mterrace[0m  [0;1mdestroy[0m acme-staging/staging/data                         [0;1mr6d9
-[0m [0;2meu-west-1 · planned 15:06 · expires 16:06
+[0m [0;2munder eu-west-1 · planned 15:06 · expires 16:06
 
 [0m [0;38;2;98;163;251m◆[0m [0;1mbucket[0m    planned · [0;31m7[0m to destroy                                   [0;2m1s
 [0m     [0;1m# aws_s3_bucket.raw will be destroyed
@@ -132,7 +132,7 @@ troyed
 [0m [0;31m✖[0m [0;31mdestroys aws_kms_key.db (database) · it holds data
 [0m [0;31m✖[0m [0;31mdestroys aws_secretsmanager_secret.db_password (database)
 [0m   [0;31mit holds data
-[0m [0;33m▲[0m [0;33m24 resources destroyed
+[0m [0;33m▲[0m [0;33mdestroys 24 other resources
 
 [0m [0;1;33mDestroy 28 resources across 4 units?
 [0m [0;1;38;2;98;163;251ma[0m [0;2mapprove, then sign in[0m   [0;1;38;2;98;163;251mr[0m [0;2mreject[0m
