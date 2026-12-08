@@ -240,7 +240,8 @@ func runsCode(name string) bool { return guardedTools[name] || name == "terrace"
 // pin refuses a statement that gives terrace approve or approve's
 // --question, which only the hook pins, whatever runs it (5.6.4, 5.6.5): a
 // word naming terrace, or the program go run builds, with approve or a
-// word led by --question after it.
+// word led by --question after it, the refusal saying whether it gives
+// --question.
 func (r *reader) pin(ws []word) {
 	if !r.note(pinned{&ws[0]}) {
 		return
@@ -250,11 +251,10 @@ func (r *reader) pin(ws []word) {
 		if !names(ws[i], "terrace") && !goProgram(ws, i) {
 			continue
 		}
-		for _, w := range ws[i+1:] {
-			if w.named("approve") || strings.HasPrefix(w.head, "--question") {
-				r.refuse(ApproveForm{Code: codeAfterApprove(ws[i+1:])})
-				return
-			}
+		args := ws[i+1:]
+		question := slices.ContainsFunc(args, func(w word) bool { return strings.HasPrefix(w.head, "--question") })
+		if question || slices.ContainsFunc(args, func(w word) bool { return w.named("approve") }) {
+			r.refuse(ApproveForm{Code: codeAfterApprove(args), Question: question})
 		}
 		return
 	}

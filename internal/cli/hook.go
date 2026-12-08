@@ -410,7 +410,10 @@ func refusal(f hook.Refusal) string {
 		if f.Code != "" {
 			code = string(f.Code)
 		}
-		return fmt.Sprintf("terrace approve has to be the whole command line, on its own, so Claude Code asks the user, and only terrace's hook adds --question: run `terrace approve %s`.", code)
+		if f.Question {
+			return fmt.Sprintf("only terrace's hook adds --question: run `terrace approve %s` on its own.", code)
+		}
+		return fmt.Sprintf("terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve %s`.", code)
 	case hook.Unreadable:
 		return fmt.Sprintf("terrace's hook can't read this command line, so it refuses it: %s. Write it as plain commands, with the tool's words literal.", unreadableWhy(f))
 	}

@@ -128,10 +128,11 @@ type ToolCommand struct {
 
 // ApproveForm is `terrace approve` in a form Claude Code's ask rule
 // doesn't match, or terrace given approve's --question, which only the
-// hook pins (5.6.4, 5.6.5); and the code it names, empty where it names
-// none that reads as one.
+// hook pins (5.6.4, 5.6.5); the code it names, empty where it names none
+// that reads as one; and whether it gives --question.
 type ApproveForm struct {
-	Code seam.Code
+	Code     seam.Code
+	Question bool
 }
 
 // Unreadable is a command the hook can't read, and why (5.6.10). Command
