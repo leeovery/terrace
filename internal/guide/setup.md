@@ -82,7 +82,7 @@ In a `human` tier, the apply profile should be unable to delete. An IAM deny on 
 
 ### The delete sign-in
 
-`delete_signin` names the profile that unlocks a delete, a replace or a destroy, once the user approves it. terrace starts that sign-in itself, in the user's terminal. So the profile must be an IAM Identity Center one:
+`delete_signin` names the profile that unlocks a delete, a replace or a destroy, once the user approves it. terrace starts the delete sign-in itself, in the user's terminal. So the profile must be an IAM Identity Center one:
 
 - `sso_session`, `sso_account_id` and `sso_role_name`;
 - or `sso_start_url` and `sso_region` in place of the session.

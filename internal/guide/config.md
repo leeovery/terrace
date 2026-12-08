@@ -48,9 +48,9 @@ With this file:
 
 ## Where terrace finds it
 
-terrace walks up from the folder you're in to find `terrace.hcl`, the way git finds `.git`. That folder is the root, and every target and tier path is read from there. The walk stops at the top of the git repository, so a worktree nested in another checkout reads its own file.
+terrace walks up from the folder you're in to find `terrace.hcl`, the way git finds `.git`. That folder is the root, and every target and tier path is read from there. The walk stops at the top of the checkout you're in, so a worktree nested in another checkout reads its own file.
 
-A second `terrace.hcl` above the first, in the same git repository, is an error that names both. With no `terrace.hcl` at all, the root is the top of the git repository.
+A second `terrace.hcl` above the first, in the same checkout, is an error that names both. With no `terrace.hcl` at all, the root is the top of the checkout you're in.
 
 ## No file means strict
 
@@ -88,7 +88,7 @@ A run takes the strictest setting among all its units, so a folder that holds on
 | `human` | waits for your approval |
 | `never` | is refused before it starts |
 
-`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, both also need the delete sign-in, set up in [Credentials](credentials.md). If the run's tiers name no `delete_signin`, the run can't be approved: the run waits until it's rejected, cancelled or expires.
+`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, both also need the delete sign-in, set up in [Credentials](credentials.md). If the run's tiers name no `delete_signin`, the run can't be approved, and waits until it's rejected, cancelled or expires.
 
 An approved apply uses exactly the saved plans you saw. An approved destroy doesn't: it runs Terragrunt's own destroy, which plans again as it goes. [Known limits](known-limits.md) says what that means.
 
@@ -158,7 +158,7 @@ locals {
 }
 ```
 
-Before a run starts, terrace asks AWS which account each profile logs in to, once per account. If the account isn't the one in the nearest `account.hcl` above the unit, the run is refused before it touches state. The refusal names the unit, both account IDs and the profile.
+Before a run starts, terrace asks AWS, once per account, which account the run's profile logs in to. If the account isn't the one in the nearest `account.hcl` above the unit, the run is refused before it touches state. The refusal names the unit, both account IDs and the profile.
 
 With the guard set, a unit with no guard file above it can't be applied or destroyed. Its plans and outputs still run.
 

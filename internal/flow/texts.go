@@ -129,10 +129,7 @@ func (b Brief) ending() []string {
 	case !b.Standing:
 		return []string{"to see the run in full:", seam.StepCommand(seam.StepKindShow, b.Run, "")}
 	case b.SignInMissing:
-		return []string{
-			"It can't be approved: it needs a delete sign-in, and none was set up when it started.",
-			"to see how to set one up, then plan again:", accountsCommand,
-		}
+		return []string{"to see how to set one up, then plan again:", accountsCommand}
 	case b.Offer:
 		return []string{"to see the plan and apply it:", watch}
 	}
@@ -261,13 +258,13 @@ func (b Brief) yes() string {
 	}
 	var parts []string
 	if b.Run.Verb == config.VerbDestroy {
-		parts = append(parts, "Yes destroys "+Plural(n, "resource", "resources")+" "+b.where(applying, "in"))
+		parts = append(parts, "Yes destroys "+Plural(n, "resource", "resources")+b.where(applying, "in"))
 	} else {
 		what := Plural(n, "change", "changes")
 		if n == 0 {
 			what = "the output changes"
 		}
-		parts = append(parts, "Yes applies "+what+" "+b.where(applying, "to"))
+		parts = append(parts, "Yes applies "+what+b.where(applying, "to"))
 		if gone := len(applying.Deletions()); gone > 0 {
 			parts = append(parts, Plural(gone, "resource", "resources")+" will be destroyed")
 		}
@@ -278,13 +275,17 @@ func (b Brief) yes() string {
 	return strings.Join(parts, "; ")
 }
 
-// where is where a Yes acts on the units of s: across them, or in one,
-// named after the word one takes.
+// where is where a Yes acts on the units of s, after a space: across
+// them, or in one, named after the word one takes; nothing where it acts
+// on none, as for output changes alone.
 func (b Brief) where(s seam.Summary, one string) string {
-	if len(s.Units) == 1 {
-		return one + " " + b.name(s.Units[0].Unit)
+	switch len(s.Units) {
+	case 0:
+		return ""
+	case 1:
+		return " " + one + " " + b.name(s.Units[0].Unit)
 	}
-	return "across " + Plural(len(s.Units), "unit", "units")
+	return " across " + Plural(len(s.Units), "unit", "units")
 }
 
 // Approved is what approve tells the agent once Claude Code's prompt

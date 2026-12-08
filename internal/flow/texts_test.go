@@ -141,8 +141,11 @@ func TestTheCompactSummaryCountsTheUnitsThatWillChange(t *testing.T) {
 func TestTheOneLineSummarySaysWhatYesDoes(t *testing.T) {
 	t.Parallel()
 	k7f2 := briefOf(t, seamtest.K7F2())
-	click, unset := k7f2, k7f2
+	click, unset, outputs := k7f2, k7f2, k7f2
 	click.Needs, unset.SignInMissing = seam.NeedClick, true
+	outputs.Needs, outputs.Summary.Units, outputs.Summary.Flags = seam.NeedClick, nil, nil
+	destroy := briefOf(t, seamtest.R6D9())
+	destroy.Needs = seam.NeedClick
 	tests := []struct {
 		name string
 		b    flow.Brief
@@ -151,6 +154,8 @@ func TestTheOneLineSummarySaysWhatYesDoes(t *testing.T) {
 		{"needing the delete sign-in", k7f2, " · Yes applies 39 changes across 23 units; 3 resources will be destroyed; then your delete sign-in, in terrace watch k7f2"},
 		{"needing the approval alone", click, " · Yes applies 39 changes across 23 units; 3 resources will be destroyed"},
 		{"with no delete sign-in set up", unset, " · it can't be approved: no delete sign-in was set up when it started"},
+		{"a destroy across several units", destroy, " · Yes destroys 28 resources across 4 units"},
+		{"output changes alone, in no unit", outputs, " · Yes applies the output changes"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

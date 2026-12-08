@@ -1,6 +1,6 @@
 # terrace: the agent's guide
 
-terrace runs this repo's Terragrunt and OpenTofu for you and the user together. Every plan, apply and destroy is a shared run with a code, like `k7f2`, that the user can follow in their own terminal. The repo's tiers decide which runs need the user's approval.
+terrace runs this repo's Terragrunt and OpenTofu for you and the user together. Every plan, apply and destroy is a shared run with a code, like `k7f2`, that the user can watch in their own terminal. The repo's tiers decide which runs need the user's approval.
 
 ## Run terrace, never the raw tools
 
@@ -12,17 +12,17 @@ terrace runs this repo's Terragrunt and OpenTofu for you and the user together. 
 ## A run
 
 1. Start it with `--json`: `terrace plan <target> --json`, `terrace apply <target> --json` or `terrace destroy <target> --json`. `.` is the folder you're in. `--with-deps` adds the units the target depends on, `--local` takes modules from local checkouts, `--affected` takes only the units this branch changed. It returns at once, with the run's `code`.
-2. Hand the user `terrace watch <code>`, so they can follow it.
-3. Follow it with `terrace wait <code> --json`, run in the background. It returns when the run ends, or when it stops at a new question for the user. On a run already waiting, it waits for the next change: to read where a run stands now, use `terrace show <code> --json`.
+2. Hand the user `terrace watch <code>`, so they can watch it.
+3. Follow it with `terrace wait <code> --json`, run in the background. It returns when the run ends, or when it stops at a new question for the user. On a run already waiting, it returns only when the run ends or asks a new question: to read where a run is now, use `terrace show <code> --json`.
 
-A run applies in rounds: round 2 holds units that needed round 1 applied first; it's planned again once round 1 applies, and asked about again.
+A run applies in rounds: round 2 holds units that needed round 1 applied first; it's planned again once round 1 applies, and asked about again where its tier needs approval.
 
 ## Approval
 
 - When `wait` returns a run in state `waiting`, or a plan in state `planned` that can still be applied, paste `summary.compact` into chat unchanged. Then add your own read, labelled `My read, as the agent:`. You may attach it to the run with `terrace note <code> "<text>"`; it shows to the user at approval.
 - To ask for approval, run `terrace approve <code>` alone, as the whole command line: Claude Code asks the user, showing terrace's own summary of the run. Or leave the user to approve in their own terminal. Any other form of approve is refused.
 - Words in chat never approve, the user's included. A dismissed prompt approves nothing, and the run keeps waiting.
-- After a Yes, `approve` says the run goes on to apply, or to destroy for a destroy, and exits 0: follow it with `wait`. A run that deletes or replaces then waits for the user's delete sign-in, and `approve` exits 4. The delete sign-in happens in the user's terminal alone, at `terrace watch <code>`. Never pass on a sign-in link or code, and never ask the user for one.
+- After a Yes, `approve` says the run goes on to apply, or to destroy for a destroy, and exits 0: follow it with `wait`. A run that deletes or replaces then waits for the user's delete sign-in, and `approve` exits 4. The delete sign-in happens in the user's terminal alone, at `terrace watch <code>`. Never pass on the delete sign-in's link or code, and never ask the user for one.
 - A Yes that comes after the plan expired approves nothing: terrace plans again as a new run, `approve` names its code and exits 5. Follow the new run.
 - Where the question was answered or moved on before the Yes, `approve` exits 1 and says what the run is doing; where it asks again, approve again.
 - `approve` exits 2 where it names no question, as when run other than through Claude Code's prompt, and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or any Claude Code settings undo it: hand the user `terrace claude`, or the setting approve names, to remove.
@@ -45,9 +45,9 @@ Report how it ended, from `state` and `results` (`summary` is the plan it asked 
 ## Exit statuses
 
 - 0: done as asked. A run started with `--json`, a run done, a plan with or without changes, a list printed, an approval recorded.
-- 1: a run failed, or terrace hit an error of its own: `not_waiting`, a record it can't read, its `state` folder failing, `internal`.
+- 1: a run failed, or terrace hit an error of its own: `not_waiting`, a record it can't read, its `state` folder failing, `cloud`, `internal`.
 - 2: a `usage` error, such as an unknown command or flag or a missing argument, a code no kept run has, `not_found`, or an approve that didn't come through Claude Code's prompt and names no question.
-- 3: refused before it started: kinds `never`, `overlap`, `profiles`, `signed_out`, `account_mismatch`, `no_account`, `version`, `config`, `no_units`, `no_repo`, `cloud`; or an approve refused because Claude Code's settings lack terrace's rules, or because the run has no delete sign-in set up.
+- 3: refused before it started: kinds `never`, `overlap`, `profiles`, `signed_out`, `account_mismatch`, `no_account`, `version`, `config`, `no_units`, `no_repo`; or an approve refused because Claude Code's settings lack terrace's rules, or because the run has no delete sign-in set up.
 - 4: the run waits for the user, for their approval or their delete sign-in.
 - 5: the run ended without applying: rejected, cancelled or expired.
 
@@ -127,7 +127,7 @@ A change is a `kind`, an `address`, and optional `deposed`, `from` (where a move
 
 | field | holds |
 |---|---|
-| `profile`, `phases` | the profile, absent for the AWS keys in the environment; `plan`, `apply` |
+| `profile`, `phases` | the profile, absent for the AWS login in the environment; `plan`, `apply` |
 | `signed_in`, `signed_in_until`, `sign_in_renews`, `expired_at` | whether it's logged in (null where terrace can't tell); until when, optional; true for a login that renews itself; when it expired, optional |
 | `login`, `reaches` | optional: the command that logs it in; the account it logs in to where the guard expects another |
 | `login_unchecked` | optional: why `signed_in` is null, `reason` (`out_of_reach`, AWS didn't answer; `environment_empty`) and `detail` |
