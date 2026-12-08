@@ -138,7 +138,7 @@ func TestPolicyRefusesChangingAUnitWithNoAccount(t *testing.T) {
 			if !ok {
 				t.Fatalf("Policy(%s) = %v, want a NoAccountError", v, err)
 			}
-			want := config.NoAccountError{Verb: v, Units: paths(t, "loose/app", "loose/db")}
+			want := config.NoAccountError{Verb: v, Units: paths(t, "loose/app", "loose/db"), GuardFile: "account.hcl"}
 			if !reflect.DeepEqual(*refusal, want) {
 				t.Errorf("NoAccountError = %+v, want %+v", *refusal, want)
 			}
@@ -469,6 +469,9 @@ func TestPolicyRefusesAnAccountProfileWithoutAnAccount(t *testing.T) {
 	want := []config.AccountlessProfile{{Unit: path(t, "loose/production/api"), Phase: config.PhasePlan, Profile: "{account}"}}
 	if !slices.Equal(refusal.Accountless, want) || len(refusal.Conflicts) != 0 {
 		t.Errorf("refusal = %+v, want accountless %+v alone", refusal, want)
+	}
+	if refusal.GuardFile != "account.hcl" {
+		t.Errorf("refusal's guard file = %q, want the account guard's, account.hcl", refusal.GuardFile)
 	}
 }
 

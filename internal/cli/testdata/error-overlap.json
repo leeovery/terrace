@@ -1,7 +1,7 @@
 {
   "error": {
     "kind": "overlap",
-    "message": "run k7f2 holds units this run needs: it's waiting for approval",
+    "message": "this run can't start: run k7f2 is using some of the same units, and it's waiting for approval",
     "run": {
       "code": "k7f2",
       "verb": "apply",
@@ -25,7 +25,7 @@
     },
     "next": [
       {
-        "lead": "follow it",
+        "lead": "watch run k7f2",
         "command": "terrace watch k7f2"
       },
       {

@@ -169,6 +169,7 @@ import (
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/runner"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // binary is the name terrace runs Terragrunt by, found on the PATH.
@@ -245,13 +246,35 @@ func (e *Error) Error() string {
 // Says is what Terragrunt said of its failure, then each error joined in
 // the run's error, a line apiece, but the runner's exit where Terragrunt
 // exited by itself, which its words explain: a signal terrace didn't send
-// is kept. Where it said nothing, the run's error is given whole.
+// is kept. Where it said nothing, the run's error is given whole. What it
+// said is kept as it wrote it, but for the blank lines at either end and
+// each line's carriage return.
 func (e *Error) Says() string {
-	said := strings.TrimSpace(e.Said)
-	if said == "" {
+	lines := strings.Split(e.Said, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimSuffix(l, "\r")
+	}
+	blank := func(l string) bool { return strings.TrimSpace(l) == "" }
+	for len(lines) > 0 && blank(lines[0]) {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && blank(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) == 0 {
 		return e.Err.Error()
 	}
-	return strings.Join(append([]string{said}, runner.BesideExit(e.Err)...), "\n")
+	return strings.Join(append(lines, runner.BesideExit(e.Err)...), "\n")
+}
+
+// withStdout is what a call said on stdout, then on stderr, said, the two
+// on lines of their own.
+func withStdout(stdout []byte, said string) string {
+	out := string(stdout)
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return out + said
 }
 
 // Unwrap gives the class what Terragrunt said was read as, where there is
@@ -296,6 +319,33 @@ func (e *FolderError) Unwrap() error { return e.Err }
 
 // Kind is errkind.KindState: a run's folder is in terrace's state folder.
 func (e *FolderError) Kind() errkind.Kind { return errkind.KindState }
+
+// Step is what terrace asked of Terragrunt before a run.
+type Step string
+
+// The steps, each worded as what terrace couldn't do.
+const (
+	StepVersion      Step = "check Terragrunt's version"
+	StepToolVersions Step = "check the units' tools' versions"
+	StepStacks       Step = "generate the stacks"
+	StepFind         Step = "find the units"
+	StepValidate     Step = "check the units' config"
+	StepOutputs      Step = "read the units' outputs"
+)
+
+// StepError is a step that failed: Err says how, an *Error, or several
+// joined, where Terragrunt failed. Units are the units it asked about,
+// where the step names them.
+type StepError struct {
+	Step  Step
+	Units []unit.Path
+	Err   error
+}
+
+func (e *StepError) Error() string { return fmt.Sprintf("couldn't %s: %v", e.Step, e.Err) }
+
+// Unwrap gives how it failed.
+func (e *StepError) Unwrap() error { return e.Err }
 
 // unexpected is a sentinel of Terragrunt's saying what terrace doesn't
 // know: output in a shape it can't read, or a run that leaves out a unit.

@@ -383,7 +383,7 @@ func (s Starter) discover(ctx context.Context, w where, flags seam.Flags) (found
 	}
 	root, err := os.OpenRoot(w.repo.Root)
 	if err != nil {
-		return found{}, fmt.Errorf("read the account guard: %w", err)
+		return found{}, fmt.Errorf("couldn't read the account files: %w", err)
 	}
 	defer func() { _ = root.Close() }() // read only
 	accounts, err := account.Find(account.Input{
@@ -426,7 +426,7 @@ func (s Starter) check(ctx context.Context, tell progress.Tell, in terragrunt.Ru
 	}
 	dir, err := os.MkdirTemp("", "terrace-start-")
 	if err != nil {
-		return checked{}, fmt.Errorf("check the units' tools: %w", err)
+		return checked{}, fmt.Errorf("couldn't check the units' tools: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }() // the version check's report, read by then
 	in.Dir = dir

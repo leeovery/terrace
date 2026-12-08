@@ -323,7 +323,7 @@ func TestStartRefusesCredentialsInAnotherAccount(t *testing.T) {
 
 	_, err := w.start(t, config.VerbPlan, prodAPI.String())
 
-	want := cloud.AccountMismatchError{Unit: prodAPI, Credentials: profile("acme-prod"), Expected: accountIDs["acme-prod"], Found: accountIDs["acme-staging"]}
+	want := cloud.AccountMismatchError{Unit: prodAPI, Credentials: profile("acme-prod"), Expected: accountIDs["acme-prod"], Found: accountIDs["acme-staging"], GuardFile: "account.hcl"}
 	if e, ok := errors.AsType[*cloud.AccountMismatchError](err); !ok || *e != want {
 		t.Errorf("Start() error = %v, want %+v", err, want)
 	}
@@ -338,7 +338,7 @@ func TestStartRefusesCredentialsThatReachOneOfTheRunsAccounts(t *testing.T) {
 	_, err := w.start(t, config.VerbApply, ".")
 
 	want := cloud.AccountMismatchError{
-		Unit: stagingApp, Credentials: cloud.EnvironmentCredentials(), Expected: accountIDs["acme-staging"], Found: accountIDs["acme-prod"],
+		Unit: stagingApp, Credentials: cloud.EnvironmentCredentials(), Expected: accountIDs["acme-staging"], Found: accountIDs["acme-prod"], GuardFile: "account.hcl",
 	}
 	if e, ok := errors.AsType[*cloud.AccountMismatchError](err); !ok || *e != want {
 		t.Errorf("Start() error = %v, want %+v", err, want)
@@ -406,8 +406,8 @@ func TestStartRefusesTheEnvironmentsCredentialsSignedOut(t *testing.T) {
 	}
 }
 
-// A cloud out of reach says nothing of the login: the start fails with the
-// cloud's error, not a refusal of a kind.
+// AWS out of reach says nothing of the login: the start fails with the
+// cloud's error, of kind cloud, naming the login it couldn't check.
 func TestStartFailsWhereTheCloudIsOutOfReach(t *testing.T) {
 	w := newWorld(t, estate)
 	w.discover(prodAPI)
@@ -415,8 +415,9 @@ func TestStartFailsWhereTheCloudIsOutOfReach(t *testing.T) {
 
 	_, err := w.start(t, config.VerbPlan, prodAPI.String())
 
-	if _, kinded := errkind.Of(err); !errors.Is(err, cloud.ErrOutOfReach) || kinded {
-		t.Errorf("Start() error = %v, want cloud.ErrOutOfReach, of no kind", err)
+	check, ok := errors.AsType[*start.LoginError](err)
+	if kind, _ := errkind.Of(err); !errors.Is(err, cloud.ErrOutOfReach) || kind != errkind.KindCloud || !ok || check.Credentials != profile("acme-prod") {
+		t.Errorf("Start() error = %v, want cloud.ErrOutOfReach in a *start.LoginError of profile acme-prod, of kind cloud", err)
 	}
 }
 

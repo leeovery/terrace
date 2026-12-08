@@ -404,13 +404,14 @@ type warning struct {
 	answer bool
 }
 
-// what is what the warning says happened: the answer recorded, where the
-// failure followed its write, and else no more than the record's report.
+// what is what the warning says happened: the answer saved, where the
+// failure followed its write, and else the run's record saved, an event
+// of the run's own written before the failure.
 func (w warning) what() string {
 	if w.answer {
-		return "the answer is recorded, but the record reported a failure beside it"
+		return "your answer is saved, but something after it failed"
 	}
-	return "the record reported a failure beside the answer"
+	return "the run's record is saved, but something after it failed"
 }
 
 // cancelling is how a view cancels run: as whoever runs the command, from
@@ -468,8 +469,8 @@ func followed(ctx context.Context, run followable) (<-chan flow.Event, func()) {
 func (c commands) watchCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "watch [code]",
-		Short: "Follow a run as it happens, or wait for the next one",
-		Args:  cobra.MaximumNArgs(1),
+		Short: "Watch a run as it happens, or wait for the next one",
+		Args:  takes(0, 1, "", "takes at most a run's code"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				r, run, err := c.run(cmd.Context(), args[0])
@@ -544,7 +545,12 @@ func (c commands) idle(ctx context.Context, r runs.Repo, d display, below bool) 
 
 // homed is folder as people read it: under the home folder, from ~.
 func (c commands) homed(folder string) string {
-	home := c.getenv()("HOME")
+	return homed(folder, c.getenv()("HOME"))
+}
+
+// homed is folder as people read it: under home, from ~, and as it is
+// where home is empty.
+func homed(folder, home string) string {
 	if home == "" {
 		return folder
 	}

@@ -2,6 +2,7 @@ package cloud_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -53,6 +54,29 @@ func TestCheckAccountRefusesAnotherAccount(t *testing.T) {
 	}
 }
 
+// 3.4.16: AWS not answering is of kind cloud, however it's wrapped.
+func TestOutOfReachIsOfKindCloud(t *testing.T) {
+	err := fmt.Errorf("profile acme-prod: %w: operation error STS: GetCallerIdentity", cloud.ErrOutOfReach)
+
+	if kind, _ := errkind.Of(err); kind != errkind.KindCloud || !errors.Is(err, cloud.ErrOutOfReach) {
+		t.Errorf("errkind.Of(%v) = %q, want %q, the error still ErrOutOfReach", err, kind, errkind.KindCloud)
+	}
+}
+
+// An AWS config, or a sign-in file beside it, in the way is of kind
+// config: logging in doesn't fix it.
+func TestTheAWSConfigInTheWayIsOfKindConfig(t *testing.T) {
+	for _, sentinel := range []error{cloud.ErrBadProfile, cloud.ErrUnreadable, cloud.ErrUnwritable} {
+		t.Run(sentinel.Error(), func(t *testing.T) {
+			err := fmt.Errorf("profile acme-prod: %w: open ~/.aws/config: permission denied", sentinel)
+
+			if kind, _ := errkind.Of(err); kind != errkind.KindConfig || !errors.Is(err, sentinel) {
+				t.Errorf("errkind.Of(%v) = %q, want %q, the error still the sentinel", err, kind, errkind.KindConfig)
+			}
+		})
+	}
+}
+
 func TestErrorsNameTheirCredentialsOnce(t *testing.T) {
 	tests := []struct {
 		name string
@@ -60,9 +84,9 @@ func TestErrorsNameTheirCredentialsOnce(t *testing.T) {
 		want string
 	}{
 		{"a signed-out profile", &cloud.SignedOutError{Credentials: cloud.ProfileCredentials("acme-shared"), Err: cloud.ErrExpired},
-			"profile acme-shared: sign-in expired"},
+			"profile acme-shared: login expired"},
 		{"the environment's signed out", &cloud.SignedOutError{Credentials: cloud.EnvironmentCredentials(), Err: cloud.ErrNoCredentials},
-			"the environment's credentials: no credentials terrace can use"},
+			"the environment's credentials: no AWS login terrace can use"},
 		{"a mismatch with no unit", &cloud.AccountMismatchError{Credentials: cloud.EnvironmentCredentials(), Expected: prodID, Found: stagingID},
 			"the environment's credentials reaches account 444455556666, not 111122223333"},
 	}

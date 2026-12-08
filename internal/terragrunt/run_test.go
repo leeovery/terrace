@@ -2198,6 +2198,11 @@ func TestTerragruntsErrorSaysEveryFactBesideItsWords(t *testing.T) {
 			call + "Run failed: 1 error occurred\nsignal: killed"},
 		{"no words", "", exit, folder,
 			call + "exit status 1\nread terragrunt's report: input/output error"},
+		{"its words as it wrote them, but the blank lines at either end", "\n\t* boom   \n  at line 3\n\n", exit, nil,
+			call + "\t* boom   \n  at line 3"},
+		{"its words, but lines of blanks at either end and carriage returns", " \t\r\n\t* boom   \r\n\r\n  at line 3\r\n  \n", exit, nil,
+			call + "\t* boom   \n\n  at line 3"},
+		{"only blanks", " \n\t\n", exit, nil, call + "exit status 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
