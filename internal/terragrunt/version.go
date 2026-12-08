@@ -116,7 +116,7 @@ func (c Client) TerragruntVersion(ctx context.Context, dir string) (Version, err
 		e.class = ErrNoVersion
 		// A version manager's shim, as mise's or tenv's, writes why it
 		// failed to stdout.
-		e.Said = string(out) + e.Said
+		e.Said = withStdout(out, e.Said)
 	}
 	if err != nil {
 		return Version{}, &StepError{Step: StepVersion, Err: err}

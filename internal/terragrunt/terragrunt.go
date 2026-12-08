@@ -267,6 +267,16 @@ func (e *Error) Says() string {
 	return strings.Join(append(lines, runner.BesideExit(e.Err)...), "\n")
 }
 
+// withStdout is what a call said on stdout, then on stderr, said, the two
+// on lines of their own.
+func withStdout(stdout []byte, said string) string {
+	out := string(stdout)
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return out + said
+}
+
 // Unwrap gives the class what Terragrunt said was read as, where there is
 // one, and the run's own error.
 func (e *Error) Unwrap() []error {

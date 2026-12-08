@@ -297,7 +297,9 @@ func unknownCommand(name string) error {
 // command line, as a usage error: one cmd hasn't got in terrace's words,
 // with where to see the flags it has, and any other as pflag says it. On
 // the root, whose flags cobra parses where args name no command, a first
-// word that names none is the error, not the flag.
+// argument that's a word naming none is the error, not the flag. Past a
+// flag, which word is the command can't be told from a flag's value, so
+// the flag's refusal stands.
 func flagRefused(cmd *cobra.Command, err error, args []string) error {
 	if word := firstWord(args); !cmd.HasParent() && word != "" {
 		if found, _, ferr := cmd.Find([]string{word}); ferr != nil || found == cmd {
@@ -318,14 +320,13 @@ func flagRefused(cmd *cobra.Command, err error, args []string) error {
 	}
 }
 
-// firstWord is the first of args that isn't a flag, empty for none.
+// firstWord is the first of args where it isn't a flag, empty where it is
+// one, or there are none.
 func firstWord(args []string) string {
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			return a
-		}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return ""
 	}
-	return ""
+	return args[0]
 }
 
 // markUsage makes every check cobra makes of a command line, args, in c

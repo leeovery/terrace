@@ -51,7 +51,8 @@ const seeTheCommands = "\nnext\n  see the commands\n    terrace --help\n"
 // any hook runs: a hook that fails can't hide one. Each is in terrace's
 // words, never cobra's (rule 7), and an unknown command or flag names
 // where to see those there are (86.7): a mistyped command before a flag
-// is the command's error, not the flag's.
+// is the command's error, not the flag's; a flag first stays the flag's,
+// since its value can't be told from a command.
 func TestExecuteRefusesUsageErrors(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -73,6 +74,10 @@ func TestExecuteRefusesUsageErrors(t *testing.T) {
 		{"an argument after --version", []string{"--version", "extra"}, "terrace: there's no command \"extra\"\n" + seeTheCommands},
 		{"a mistyped command, then its flag", []string{"plann", "x", "--with-deps"}, "terrace: there's no command \"plann\"\n" + seeTheCommands},
 		{"a mistyped command, then --json", []string{"bogus", "--json"}, "terrace: there's no command \"bogus\"\n" + seeTheCommands},
+		{"a flag the root hasn't got, with a value, before a mistyped command", []string{"--profile", "acme-prod", "plna"},
+			"terrace: terrace has no flag --profile\n\nnext\n  see the flags of terrace\n    terrace --help\n"},
+		{"a flag of a command's, with a value, before a mistyped command", []string{"--unit", "app", "plna"},
+			"terrace: terrace has no flag --unit\n\nnext\n  see the flags of terrace\n    terrace --help\n"},
 		{"help on no command", []string{"help", "frobnicate"}, "terrace: there's no command \"frobnicate\"\n" + seeTheCommands},
 	}
 	for _, tt := range tests {

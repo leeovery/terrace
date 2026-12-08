@@ -1039,8 +1039,9 @@ func signedOut(e *cloud.SignedOutError, v voice) said {
 // loginUnchecked words a login whose check couldn't be made: AWS didn't
 // answer, or the AWS config, or one of AWS's files beside it, is in the
 // way; what AWS's SDK said as detail. A login that doesn't work, and a
-// check an interrupt cut short, are worded below it; any other failure is
-// AWS refusing the check, what it said as detail.
+// check an interrupt cut short, are worded below it; any other failure,
+// of a cause terrace can't tell, as the check that failed, its raw text
+// as detail.
 func loginUnchecked(err error, _ voice) (said, bool) {
 	e, ok := itself[*start.LoginError](err)
 	if !ok {
@@ -1056,7 +1057,7 @@ func loginUnchecked(err error, _ voice) (said, bool) {
 			return said{lead: "couldn't check " + loginOf(e.Credentials) + ": " + w.login, detail: sdkSaid(text, w.sentinel)}, true
 		}
 	}
-	return said{lead: "couldn't check " + loginOf(e.Credentials) + ": AWS refused the check", detail: detailOf(text)}, true
+	return said{lead: "couldn't check " + loginOf(e.Credentials), detail: detailOf(text)}, true
 }
 
 // awsConfigInTheWay words the AWS config, or one of AWS's files beside it,
@@ -1101,10 +1102,15 @@ var configWhys = []sentinelWhy{
 // file or what in it can't be read.
 func oneLine(err error, v voice) string {
 	words := explain(err, v)
-	if _, ok := configWhy(err); ok && len(words.detail) > 0 {
-		return words.lead + ": " + ink.Verbatim(words.detail[0])
+	if _, ok := configWhy(err); !ok || len(words.detail) == 0 {
+		return words.lead
 	}
-	return words.lead
+	// The view ends the line with a full stop of its own.
+	first := strings.TrimSuffix(strings.TrimSpace(ink.Verbatim(words.detail[0])), ".")
+	if first == "" {
+		return words.lead
+	}
+	return words.lead + ": " + first
 }
 
 // sdkSaid is what AWS's SDK said, as detail: text, the cloud package's

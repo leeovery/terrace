@@ -25,7 +25,7 @@ func (c Client) Validate(ctx context.Context, in RunInput) error {
 	if e, ok := errors.AsType[*Error](err); ok {
 		// hcl validate writes the diagnostics to stdout, its count of them
 		// to stderr.
-		e.Said = string(out) + e.Said
+		e.Said = withStdout(out, e.Said)
 	}
 	if err != nil {
 		return &StepError{Step: StepValidate, Units: paths(in.Units), Err: err}

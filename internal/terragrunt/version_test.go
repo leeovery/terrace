@@ -150,9 +150,10 @@ func TestTerragruntVersionThatFailsIsOfKindVersion(t *testing.T) {
 }
 
 // A version manager's shim that fails, as mise's or tenv's, says why on
-// stdout: the error keeps it, before what went to stderr.
+// stdout: the error keeps it, before what went to stderr, each on lines
+// of its own.
 func TestTerragruntVersionThatFailsKeepsWhatItPrinted(t *testing.T) {
-	_, err := terragruntVersion(t, runner.Result{Stdout: []byte("mise ERROR no version of terragrunt is set\n"), Stderr: []byte("exit\n")}, runnertest.Exit(42))
+	_, err := terragruntVersion(t, runner.Result{Stdout: []byte("mise ERROR no version of terragrunt is set"), Stderr: []byte("exit\n")}, runnertest.Exit(42))
 
 	if e, ok := errors.AsType[*terragrunt.Error](err); !ok || e.Said != "mise ERROR no version of terragrunt is set\nexit\n" {
 		t.Errorf("TerragruntVersion() error = %v, want a *terragrunt.Error saying the shim's stdout, then its stderr", err)
