@@ -30,7 +30,7 @@
 
  / datab                                7 of 63 units match · esc clears
 
- ✓ 2 accounts logged in   ✗ acme-shared logged out:
+ ✓ 2 accounts logged in   ✗ acme-shared logged out; to log in:
    aws sso login --profile acme-shared
 
  ↑↓ move   ⏎ open   esc clears   ctrl-c quit

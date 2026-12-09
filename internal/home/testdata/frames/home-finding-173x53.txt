@@ -8,7 +8,7 @@
                              │                           │   unit       tier        applied    │
    acme-prod/production ? ›  │   platform 8 units        │▌  database   production  3d ago   ▲ │ tier       production · apply and destroy need you
    acme-staging/staging ⠋    │   api      8 units  ▲1  › │   alb        production  3d ago     │ applied    3d ago in run n4p8 ✓
-                             │   web      6 units        │   bucket     production  5w ago     │ drift      ▲ aws_security_group.db · found in run k7f2's plan at 14:02
+                             │   web      6 units        │   bucket     production  5w ago     │ drift      ▲ aws_security_group.db · found at 14:02 in run k7f2's plan
                              │   data     3 units        │   cache      production  3d ago     │ run k7f2   +1 ~2 ±1 · waits for your approval
                              │                           │   dns        production  5w ago     │            ± aws_db_instance.main engine_version, parameter_group_name
                              │                           │   queue      production  12d ago    │            ~ aws_security_group.db ingress

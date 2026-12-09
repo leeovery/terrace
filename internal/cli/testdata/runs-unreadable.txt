@@ -1,6 +1,6 @@
  terrace ─ runs                                                                                      /srv/infra · today
 
-   run   verb    target                state                    started  by
+   run   verb    target                state                    started  by     changes
  ? b6m3  apply   acme-prod/production  waits for your approval  14:00    agent  ~4
  · k7f2  apply   acme-prod/production  record can't be read     2d ago   agent
 

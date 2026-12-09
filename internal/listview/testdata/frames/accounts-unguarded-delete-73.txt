@@ -6,7 +6,7 @@
  · terrace doesn't know which AWS accounts this repo uses
    name them in an account_guard block in terrace.hcl, and this will
    list each account, whether you're logged in, and its delete sign-in
-   how: docs/config.md at github.com/leeovery/terrace
+   how: github.com/leeovery/terrace, docs/config.md
 
    delete sign-in  not set up, as profile acme-delete
    to set it up, add to ~/.aws/config:

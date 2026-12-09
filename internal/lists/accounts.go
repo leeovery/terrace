@@ -41,9 +41,39 @@ type Account struct {
 	// DeleteSignins are the delete sign-ins its tiers name, each once.
 	DeleteSignins []DeleteSignin
 	// Unsigned are those of its tiers where a human approves that name no
-	// delete sign-in, so nothing can approve a delete or replace there
-	// (5.1.6), in the order its units come.
-	Unsigned []config.TierName
+	// delete sign-in, so nothing can approve what needs one there (5.1.6),
+	// in the order its units come.
+	Unsigned []UnsignedTier
+}
+
+// UnsignedTier is a tier where a human approves that names no delete
+// sign-in, and what nothing can approve there for it.
+type UnsignedTier struct {
+	Tier         config.TierName
+	Unapprovable Unapprovable
+}
+
+// Unapprovable is what nothing can approve in a tier with no delete
+// sign-in.
+type Unapprovable string
+
+// What a tier with no delete sign-in can't have approved (5.1.3).
+const (
+	// UnapprovableDeletes is a tier where a human approves applies, whose
+	// deletes and replaces, as any destroy a human approves, need the
+	// delete sign-in.
+	UnapprovableDeletes Unapprovable = "deletes_and_replaces"
+	// UnapprovableDestroys is a tier where a human approves destroys
+	// alone: its applies, deletes and all, need no approval.
+	UnapprovableDestroys Unapprovable = "destroys"
+)
+
+// unsignedOf is tier, which names no delete sign-in, as an UnsignedTier.
+func unsignedOf(tier config.Tier) UnsignedTier {
+	if tier.Apply == config.LevelHuman {
+		return UnsignedTier{Tier: tier.Name, Unapprovable: UnapprovableDeletes}
+	}
+	return UnsignedTier{Tier: tier.Name, Unapprovable: UnapprovableDestroys}
 }
 
 // Profile is an everyday profile, the empty one the environment's own
@@ -267,7 +297,7 @@ type group struct {
 	units    int
 	everyday []everyday
 	deletes  []config.ProfileName
-	unsigned []config.TierName
+	unsigned []UnsignedTier
 }
 
 // rowKey is what a row is of: an account's folder, or without the guard,
@@ -355,7 +385,7 @@ func (g *group) add(tier config.Tier, phase config.Phase, profiles map[config.Ph
 			g.gated = append(g.gated, tier.Name)
 		}
 		if signs && !named {
-			g.unsigned = append(g.unsigned, tier.Name)
+			g.unsigned = append(g.unsigned, unsignedOf(tier))
 		}
 	}
 	if named && signs && !slices.Contains(g.deletes, s) {

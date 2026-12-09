@@ -13,10 +13,10 @@
                            │   service    production  9m ago     │
 
  recent runs
- ✓ k7f2  apply   acme-prod/production              done 14:26 · 2 rounds  14:00  by agent  +17 ~20 ±1 -2 ←1
- ✓ m3q9  plan    acme-staging/staging/api          planned 14:12          14:08  by agent  +1 ~3
- ✓ f9t1  apply   acme-prod/production/api/service  done 13:09             13:07  by you    ~2
-   ▼ 10 more runs
+ ✓ k7f2  apply   acme-prod/production      done 14:26 · 6 units changed over 2 rounds  14:00  by agent
+ ✓ m3q9  plan    acme-staging/staging/api  planned 14:12                               14:08  by agent
+   ▼ 11 more runs
+
 
  logins  ✓ acme-prod   ✓ acme-staging   ✗ acme-shared logged out; to log in:
    aws sso login --profile acme-shared

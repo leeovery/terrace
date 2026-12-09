@@ -30,7 +30,7 @@
 
  [0;1;38;2;98;163;251m/[0m [0;1mdatab[0m[0;7m [0m                               7 of 63 units match[0;2m · [0m[0;1;38;2;98;163;251mesc[0m[0;2m clears[0m
 
- [0;32m✓[0m 2 accounts logged in   [0;31m✗[0m acme-shared[0;2m logged out:[0m
+ [0;32m✓[0m 2 accounts logged in   [0;31m✗[0m acme-shared[0;2m logged out; to log in:[0m
    [0;36maws sso login --profile acme-shared[0m
 
  [0;1;38;2;98;163;251m↑↓[0m [0;2mmove[0m   [0;1;38;2;98;163;251m⏎[0m [0;2mopen[0m   [0;1;38;2;98;163;251mesc[0m [0;2mclears[0m   [0;1;38;2;98;163;251mctrl-c[0m [0;2mquit[0m

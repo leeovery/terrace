@@ -50,7 +50,7 @@ func (a Accounts) Head(width int) []ink.Row {
 func (Accounts) title() []ink.Span { return []ink.Span{ink.S("accounts", ink.Bold)} }
 
 // configDoc says where terrace.hcl's account_guard block is told of.
-const configDoc = "how: docs/config.md at github.com/leeovery/terrace"
+const configDoc = "how: github.com/leeovery/terrace, docs/config.md"
 
 // signinGloss says once what a delete sign-in is, where the list shows
 // one.
@@ -62,9 +62,10 @@ const signinGloss = "a delete sign-in is the second sign-in terrace asks for bef
 // says terrace doesn't know the accounts, and where there are others, it
 // points under them at the account guard that would name them. A delete
 // sign-in of an account it leaves out still shows, where no row shows it.
-// Where any delete sign-in shows, a line under the header says what one is;
-// above the accounts, each tier where a human approves that names no delete
-// sign-in is flagged, whichever accounts its units are in.
+// Where any delete sign-in shows, or a tier is flagged for naming none, a
+// line under the header says what one is; above the accounts, each tier
+// where a human approves that names no delete sign-in is flagged,
+// whichever accounts its units are in.
 func (a Accounts) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
 	unguarded := slices.ContainsFunc(a.Accounts, func(acc Account) bool { return acc.Name == "" })
@@ -74,7 +75,7 @@ func (a Accounts) Rows(width int) []ink.Row {
 	loose := a.unshownSignins(unknown)
 	if unguarded && len(a.Accounts) == 0 {
 		header(p, a.title(), faint(ink.Verbatim(a.Repo)))
-		if len(loose) > 0 {
+		if len(loose) > 0 || len(unsigned) > 0 {
 			glossed(p)
 		}
 		if flagUnsigned(p, unsigned) {
@@ -91,7 +92,7 @@ func (a Accounts) Rows(width int) []ink.Row {
 	}
 	n := flow.Plural(len(a.Accounts), "account", "accounts")
 	header(p, a.title(), faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
-	if len(loose) > 0 || slices.ContainsFunc(a.Accounts, func(acc Account) bool { return len(acc.DeleteSignins) > 0 }) {
+	if len(loose) > 0 || len(unsigned) > 0 || slices.ContainsFunc(a.Accounts, func(acc Account) bool { return len(acc.DeleteSignins) > 0 }) {
 		glossed(p)
 	}
 	warned := flagUnsigned(p, unsigned)
@@ -127,11 +128,11 @@ func glossed(p *flow.Page) {
 
 // unsigned are the tiers of a's accounts where a human approves that name
 // no delete sign-in, each once, in the order the accounts name them.
-func (a Accounts) unsigned() []config.TierName {
-	var out []config.TierName
+func (a Accounts) unsigned() []lists.UnsignedTier {
+	var out []lists.UnsignedTier
 	for _, acc := range a.Accounts {
 		for _, t := range acc.Unsigned {
-			if !slices.Contains(out, t) {
+			if !slices.ContainsFunc(out, func(u lists.UnsignedTier) bool { return u.Tier == t.Tier }) {
 				out = append(out, t)
 			}
 		}
@@ -139,15 +140,21 @@ func (a Accounts) unsigned() []config.TierName {
 	return out
 }
 
+// unapprovable words what nothing can approve in a tier with no delete
+// sign-in.
+var unapprovable = map[lists.Unapprovable]string{
+	lists.UnapprovableDeletes:  "a delete or replace",
+	lists.UnapprovableDestroys: "a destroy",
+}
+
 // flagUnsigned writes a yellow ▲ for each of tiers, each naming no delete
-// sign-in where a human approves, so nothing can approve a delete or
-// replace there, and what fixes it (decision 86). It reports whether it
-// wrote any.
-func flagUnsigned(p *flow.Page, tiers []config.TierName) bool {
+// sign-in where a human approves, so nothing can approve there what needs
+// one, and what fixes it (decision 86). It reports whether it wrote any.
+func flagUnsigned(p *flow.Page, tiers []lists.UnsignedTier) bool {
 	for _, t := range tiers {
-		name := ink.Verbatim(string(t))
+		name := ink.Verbatim(string(t.Tier))
 		p.Line().Put(1, "▲", ink.YellowPen)
-		wrapAt(p, 3, "tier "+name+" names no delete sign-in, so nothing can approve a delete or replace there", ink.Plain)
+		wrapAt(p, 3, "tier "+name+" names no delete sign-in, so nothing can approve "+unapprovable[t.Unapprovable]+" there", ink.Plain)
 		wrapAt(p, 5, "to fix: name a delete_signin profile for tier "+name+" in terrace.hcl", ink.Faint)
 	}
 	return len(tiers) > 0
@@ -221,7 +228,7 @@ func (acc Account) warn(p *flow.Page) bool {
 			groups = append(groups, []ink.Span{ink.S(w, ink.Plain)})
 		}
 		p.Groups(3, groups, flow.PartedBy(ink.S(" ", ink.Plain)))
-		fix := "to fix: give " + that + " a role that can plan and apply but not delete, so deletes in " +
+		fix := "to fix: let " + that + " plan and apply but not delete, so deletes in " +
 			strings.Join(tierNames(acc.Gated), " and ") + " need the delete sign-in"
 		wrapAt(p, 5, fix, ink.Faint)
 		return true
@@ -284,6 +291,7 @@ var reasons = map[lists.UncheckedReason]string{
 	lists.UncheckedReason(cloud.UncheckedNoRole):         "the permission set has no role in this account",
 	lists.UncheckedReason(cloud.UncheckedPrincipal):      "terrace couldn't tell whose login it is",
 	lists.UncheckedReason(cloud.UncheckedSignIn):         "terrace couldn't read the login",
+	lists.UncheckedAccountMismatch:                       "logged in to the wrong account",
 }
 
 // because is words, then why u couldn't tell, where there's a reason to

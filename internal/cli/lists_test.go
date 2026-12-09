@@ -536,7 +536,7 @@ func someAccounts() []lists.Account {
 			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", NotSetUp: lists.SigninMissing}},
 		},
 		{
-			Name: "acme-staging", ID: "444455556666", Tiers: []config.TierName{"staging"}, Unsigned: []config.TierName{"staging"},
+			Name: "acme-staging", ID: "444455556666", Tiers: []config.TierName{"staging"}, Unsigned: []lists.UnsignedTier{{Tier: "staging", Unapprovable: lists.UnapprovableDestroys}},
 			Profiles: []lists.Profile{
 				{Profile: "acme-staging", Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
 					Login: lists.Login{Unchecked: outOfReach}, Write: lists.Write{Unchecked: outOfReach}},

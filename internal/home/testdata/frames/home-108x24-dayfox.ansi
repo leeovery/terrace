@@ -10,8 +10,8 @@
    [0;1mapi[0m      [0;2m8 units[0m  [0;33m▲1[0m  [0;1;38;2;41;107;189m›[0m [0;2m│[0m   alb        [0;2mproduction[0m  [0;2m3d ago[0m     [0;2m│[0m            [0;2mapply and destroy need you[0m
    web      [0;2m6 units[0m        [0;2m│[0m   bucket     [0;2mproduction[0m  [0;2m5w ago[0m     [0;2m│[0m [0;2mapplied[0m    3d ago[0;2m in run [0mn4p8[0;32m ✓[0m
    data     [0;2m8 units[0m        [0;2m│[0m   cache      [0;2mproduction[0m  [0;2m3d ago[0m     [0;2m│[0m [0;2mdrift[0m      [0;33m▲ [0maws_security_group.db
-   auth     [0;2m5 units[0m        [0;2m│[0m   dns        [0;2mproduction[0m  [0;2m5w ago[0m     [0;2m│[0m            [0;2mfound in run k7f2's plan at[0m
-   ops      [0;2m5 units[0m        [0;2m│[0m   queue      [0;2mproduction[0m  [0;2m12d ago[0m    [0;2m│[0m            [0;2m14:02[0m
+   auth     [0;2m5 units[0m        [0;2m│[0m   dns        [0;2mproduction[0m  [0;2m5w ago[0m     [0;2m│[0m            [0;2mfound at 14:02 in run k7f2's[0m
+   ops      [0;2m5 units[0m        [0;2m│[0m   queue      [0;2mproduction[0m  [0;2m12d ago[0m    [0;2m│[0m            [0;2mplan[0m
                            [0;2m│[0m   secrets    [0;2mproduction[0m  [0;2m2w ago[0m     [0;2m│[0m [0;2mrun k7f2[0m   [0;32m+1[0m ~2 [0;31m±1[0m
                            [0;2m│[0m   service    [0;2mproduction[0m  [0;2m1h ago[0m     [0;2m│[0m            [0;33mwaits for your approval[0m
                            [0;2m│[0m                                     [0;2m│[0m [0;2mneeds[0m      platform/kms[0;2m, [0mplatform/vpc

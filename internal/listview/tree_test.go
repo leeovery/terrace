@@ -152,6 +152,19 @@ func TestFlagsThatDontFitGoUnderTheirColumn(t *testing.T) {
 	}
 }
 
+// A unit whose error its config ignored is flagged so, not as left out.
+func TestAUnitWhoseErrorWasIgnoredIsFlaggedSo(t *testing.T) {
+	t.Parallel()
+	u := applied2d("acme-prod/production/api/database")
+	u.Excluded = &runs.Excluded{Reason: "error ignored", Run: "x9q2"}
+
+	got := text(listview.Tree{From: path("acme-prod/production"), Units: []lists.Unit{u}, When: listedAt}.Rows(108))
+
+	if line := lineWith(got, "database"); !strings.HasSuffix(line, "◌ error ignored") || strings.Contains(got, "excluded") {
+		t.Errorf("database reads %q, want it flagged ◌ error ignored", line)
+	}
+}
+
 // The full form's headings name the run that last applied a unit; a unit
 // no kept run applied reads a dash, claiming nothing.
 func TestTheHeadingsNameTheRunAndANeverAppliedUnitReadsADash(t *testing.T) {

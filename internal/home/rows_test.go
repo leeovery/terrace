@@ -188,7 +188,9 @@ func TestALongNameIsCutSoEveryColumnKeepsItsRoom(t *testing.T) {
 
 // Short of room, the logins count the accounts logged in, and how many of
 // them can delete where any can, and name those that aren't, each with its
-// own ▲ where its login can.
+// own ▲ where its login can. The accounts that aren't logged in, and every
+// ▲, never give way: at 52 columns the count of those that can delete is a
+// ▲ alone, and the words to the login command go.
 func TestTheShortLoginsMarkWhoCanDelete(t *testing.T) {
 	t.Parallel()
 	outDeleting := signedOut("acme-shared")
@@ -199,16 +201,16 @@ func TestTheShortLoginsMarkWhoCanDelete(t *testing.T) {
 		want   string
 	}{
 		{"one logged out can delete", []home.Login{login(signedIn("acme-prod")), login(signedIn("acme-staging")), login(outDeleting)},
-			" ✓ 2 accounts logged in   ✗ acme-shared ▲ can delete logged out:"},
+			" ✓ 2 accounts logged in  ✗ acme-shared logged out ▲"},
 		{"one logged in can delete", []home.Login{login(deleting("acme-prod")), login(signedIn("acme-staging")), login(signedOut("acme-shared"))},
-			" ✓ 2 accounts logged in   ▲ 1 can delete   ✗ acme-shared logged out:"},
+			" ✓ 2 accounts logged in ▲  ✗ acme-shared logged out"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			w := homeWorld()
 			w.Logins = tt.logins
-			if lines := drawn(t, w, screen.Size{Cols: 73, Rows: 36}); !has(lines, tt.want) {
+			if lines := drawn(t, w, screen.Size{Cols: 52, Rows: 30}); !has(lines, tt.want) {
 				t.Errorf("home reads\n%s\nwant %q in it", strings.Join(lines, "\n"), tt.want)
 			}
 		})

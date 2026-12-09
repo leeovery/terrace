@@ -157,7 +157,7 @@ func table(cells []runCells, width int, headings *runCells) []ink.Row {
 	form := layout(laid, end, width < 70)
 	var rows []ink.Row
 	if headings != nil && (form == formAll || form == formLine) {
-		rows = append(rows, laid[len(laid)-1].heading())
+		rows = append(rows, laid[len(laid)-1].heading(form))
 	}
 	for _, c := range laid[:len(cells)] {
 		rows = append(rows, c.rows(form, end)...)
@@ -165,14 +165,18 @@ func table(cells []runCells, width int, headings *runCells) []ink.Row {
 	return rows
 }
 
-// heading is the faint row of a table's headings, c, at its columns.
-func (c runCells) heading() ink.Row {
+// heading is the faint row of a table's headings, c, at its columns, in
+// form, which names the changes' column where it has one.
+func (c runCells) heading(form runForm) ink.Row {
 	var row ink.Row
 	for _, col := range []struct {
 		x    int
 		text string
 	}{{runCode, c.code}, {runVerb, c.verb}, {runTarget, c.target}, {c.stateX, c.what.Text}, {c.atX, c.at}, {c.byX, c.by}} {
 		row.Put(col.x, col.text, ink.Faint)
+	}
+	if form == formAll {
+		row.Put(c.changeX, "changes", ink.Faint)
 	}
 	return row
 }
@@ -312,8 +316,8 @@ func (r Run) done(w When) string {
 
 // expired is how an expired run reads: when, and how far its round had
 // come, as its close says it: a plan's offer, or a round, not approved; or
-// approved, waiting for the delete sign-in where the round needed it, or
-// else not applied.
+// approved, waiting for the delete sign-in where the round needed one not
+// yet given, or else not applied.
 func (r Run) expired(w When) string {
 	at := ended("expired", w.clock(r.EndedAt))
 	switch {
@@ -321,7 +325,7 @@ func (r Run) expired(w When) string {
 		return at
 	case !r.approved():
 		return at + ", not approved"
-	case r.Needs == seam.NeedClickAndSignin:
+	case r.Needs == seam.NeedClickAndSignin && !r.SignedIn:
 		return parted(at, "waiting for the delete sign-in")
 	}
 	return parted(at, "approved, not applied")
@@ -379,14 +383,7 @@ func (r Run) Progressed() string {
 	if p.Phase == seam.PhaseApply {
 		verb = "applied"
 	}
-	return fmt.Sprintf("%d of %d %s %s", p.Done, p.Total, unitsWord(p.Total), verb)
-}
-
-func unitsWord(n int) string {
-	if n == 1 {
-		return "unit"
-	}
-	return "units"
+	return fmt.Sprintf("%d of %s %s", p.Done, flow.Plural(p.Total, "unit", "units"), verb)
 }
 
 // affected is how many units a run of several applied changes to, empty

@@ -6,8 +6,7 @@
          by the agent · 4 of 6 units planned
 
    target
-   acme-prod/production   4 match · ▲1 drift
-                                    ? k7f2
+   acme-prod/production   4 match · ▲1 · ? k7f2
    ├─ api · eu-west-1     8 units · ▲1 drift
 ▌  │  ├─ database         ▲ drift  ? k7f2 +1 ~2 ±1
    │  └─ 7 more units
@@ -20,7 +19,8 @@
    acme-staging/staging   3 match · ⠋ m3q9
    ├─ api · eu-west-1     6 units · ⠋ m3q9
    │  ├─ database         ⠋ planning in m3q9
-   ▼ 7 more rows below
+   │  └─ 5 more units
+   ▼ 6 more rows below
 
  / datab           7 of 63 units match · esc clears
 

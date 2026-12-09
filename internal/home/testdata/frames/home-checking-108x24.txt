@@ -10,8 +10,8 @@
    api      8 units  ▲1  › │   alb        production  3d ago     │            apply and destroy need you
    web      6 units        │   bucket     production  5w ago     │ applied    3d ago in run n4p8 ✓
    data     8 units        │   cache      production  3d ago     │ drift      ▲ aws_security_group.db
-   auth     5 units        │   dns        production  5w ago     │            found in run k7f2's plan at
-   ops      5 units        │   queue      production  12d ago    │            14:02
+   auth     5 units        │   dns        production  5w ago     │            found at 14:02 in run k7f2's
+   ops      5 units        │   queue      production  12d ago    │            plan
                            │   secrets    production  2w ago     │ run k7f2   +1 ~2 ±1
                            │   service    production  1h ago     │            waits for your approval
                            │                                     │ needs      platform/kms, platform/vpc

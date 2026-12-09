@@ -1,6 +1,6 @@
  terrace ─ runs                                                                                         ~/infra · today
 
-   run   verb    target                            state                            started  by
+   run   verb    target                            state                            started  by     changes
  ? k7f2  apply   acme-prod/production              waits for your delete sign-in    14:00    agent  +17 ~20 ±1 -2 ←1
  ⠋ m3q9  plan    acme-staging/staging/api          planning · 5 of 6 units planned  14:08    agent
  ✓ f9t1  apply   acme-prod/production/api/service  done 13:09                       13:07    you    ~2

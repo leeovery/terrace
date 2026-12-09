@@ -13,4 +13,4 @@
 [0m     [0;36msso_role_name = DeleteAccess
 
 [0m   [0;2mto list every account, name them in an account_guard block in terrace.hcl
-[0m   [0;2mhow: docs/config.md at github.com/leeovery/terrace[0m
+[0m   [0;2mhow: github.com/leeovery/terrace, docs/config.md[0m

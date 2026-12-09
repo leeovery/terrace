@@ -1,6 +1,7 @@
 package home_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,5 +54,25 @@ func TestTheUnitUnderTheCursorSaysWhatItsRunWaitsFor(t *testing.T) {
 				t.Errorf("home reads\n%s\nwant %q in it", strings.Join(lines, "\n"), tt.want)
 			}
 		})
+	}
+}
+
+// Where the run that holds the unit under the cursor says where it stands
+// under its counts, short of room, its changes follow that line, not the
+// counts' own.
+func TestTheRunsChangesFollowItsWrappedLine(t *testing.T) {
+	t.Parallel()
+	w := homeWorld()
+	for i := range w.Units {
+		for k := range w.Units[i].Holding {
+			w.Units[i].Holding[k].State = seam.StateSigningIn
+		}
+	}
+
+	lines := drawn(t, w, screen.Size{Cols: 108, Rows: 44}, toDatabase...)
+
+	at := slices.IndexFunc(lines, func(l string) bool { return strings.HasSuffix(l, "│ run k7f2   +1 ~2 ±1") })
+	if at < 0 || at+2 >= len(lines) || !strings.HasSuffix(lines[at+1], "│            waits for your delete sign-in") || !strings.Contains(lines[at+2], "│            ± ") {
+		t.Errorf("home reads\n%s\nwant k7f2's counts, where it stands under them, then its changes", strings.Join(lines, "\n"))
 	}
 }

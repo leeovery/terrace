@@ -6,7 +6,7 @@
  acme-prod/production      │ api · eu-west-1                     │ api/database · acme-prod/production/api/eu-west-1
    platform 8 units        │▌  database   production  3d ago   ▲ │ tier       production · apply and destroy need you
    api      8 units  ▲1  › │   alb        production  3d ago     │ applied    3d ago in run n4p8 ✓
-   web      6 units        │   bucket     production  5w ago     │ drift      ▲ aws_security_group.db · found in run k7f2's plan at 14:02
+   web      6 units        │   bucket     production  5w ago     │ drift      ▲ aws_security_group.db · found at 14:02 in run k7f2's plan
    data     8 units        │   cache      production  3d ago     │ run k7f2   +1 ~2 ±1 · waits for your approval
    auth     5 units        │   dns        production  5w ago     │ needs      platform/kms, platform/vpc
    ops      5 units        │   queue      production  12d ago    │ needed by  api/service, ops/alarms

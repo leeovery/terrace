@@ -9,8 +9,7 @@
    [0;2mname them in an account_guard block in
 [0m   [0;2mterrace.hcl, and this will list each account,
 [0m   [0;2mwhether you're logged in, and its delete sign-in
-[0m   [0;2mhow: docs/config.md at
-[0m   [0;2mgithub.com/leeovery/terrace
+[0m   [0;2mhow: github.com/leeovery/terrace, docs/config.md
 
 [0m   [0;2mdelete sign-in
 [0m   [0;33mnot set up[0;2m, as profile [0macme-delete

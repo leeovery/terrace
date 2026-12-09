@@ -106,7 +106,10 @@
       ],
       "delete_sign_ins": [],
       "tiers_without_delete_sign_in": [
-        "staging"
+        {
+          "tier": "staging",
+          "cannot_approve": "destroys"
+        }
       ]
     }
   ]

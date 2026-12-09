@@ -94,6 +94,9 @@ func TestARunReadsAsItStands(t *testing.T) {
 		{"expired approved, waiting for the delete sign-in", listview.Run{RunStarted: one, State: seam.StateExpired, EndedAt: at,
 			Question: question, Needs: seam.NeedClickAndSignin, Answers: approvedThenExpired},
 			"expired 13:00 · waiting for the delete sign-in  "},
+		{"expired approved, its delete sign-in given", listview.Run{RunStarted: one, State: seam.StateExpired, EndedAt: at,
+			Question: question, Needs: seam.NeedClickAndSignin, SignedIn: true, Answers: approvedThenExpired},
+			"expired 13:00 · approved, not applied  "},
 		{"expired, an earlier question approved", listview.Run{RunStarted: one, State: seam.StateExpired, EndedAt: at,
 			Question: seam.Question{Round: 2, Seq: 2}, Answers: approvedThenExpired}, "expired 13:00, not approved  "},
 		{"rejected by the agent", listview.Run{RunStarted: one, State: seam.StateRejected, EndedAt: at,
@@ -203,7 +206,7 @@ func TestARunTableSaysWhoStartedEachRun(t *testing.T) {
 		rows         []ink.Row
 		want, unwant []string
 	}{
-		{"runs, a line to each", runs(120), []string{"   run   verb    target", "state", "started  by", "  agent"}, []string{"by agent", "started by"}},
+		{"runs, a line to each", runs(120), []string{"   run   verb    target", "state", "started  by     changes", "  agent"}, []string{"by agent", "started by"}},
 		{"recent runs, a line to each", recent(120), []string{"  by agent"}, []string{"verb", "started"}},
 		{"runs, two lines to each", runs(73), []string{"waits for your approval · started by the agent"}, []string{"verb"}},
 		{"recent runs, two lines to each", recent(73), []string{"waits for your approval · started by the agent"}, []string{"by agent"}},
@@ -394,7 +397,7 @@ func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.
 	}{
 		{"can delete", lists.Write{CanDelete: cloud.CanDeleteYes},
 			"▲ acme-prod: your everyday login, acme-prod, can delete, so the agent could delete without your delete sign-in " +
-				"to fix: give that login a role that can plan and apply but not delete, so deletes in production need the delete sign-in ✓"},
+				"to fix: let that login plan and apply but not delete, so deletes in production need the delete sign-in ✓"},
 		{"denied", unchecked(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy"),
 			"acme-prod: can't tell whether your everyday login can delete: AWS refused terrace's check (iam:SimulatePrincipalPolicy) ✓"},
 		{"no role", unchecked(cloud.UncheckedNoRole, "ApplyAccess"),
@@ -403,8 +406,8 @@ func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.
 			"can delete: AWS didn't answer ✓"},
 		{"logged out", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}},
 			"can't tell whether your everyday login can delete until you log in ✓"},
-		{"in the wrong account, which its row says", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: "444455556666"}},
-			"can't tell whether your everyday login can delete ✓"},
+		{"in the wrong account", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: "444455556666"}},
+			"can't tell whether your everyday login can delete: logged in to the wrong account (444455556666) ✓"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -420,18 +423,35 @@ func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.
 
 // Decision 86: a tier where a human approves that names no delete sign-in
 // is flagged above the accounts, once however many accounts' units take
-// it, with what fixes it; with none, nothing is.
+// it, by what nothing can approve there, with what fixes it, and the line
+// that says what a delete sign-in is; with none, nothing is.
 func TestATierWithNoDeleteSigninIsFlagged(t *testing.T) {
 	t.Parallel()
-	flag := "▲ tier staging names no delete sign-in, so nothing can approve a delete or replace there\n" +
-		"     to fix: name a delete_signin profile for tier staging in terrace.hcl\n"
-	accs := unsignedAccounts()
-	accs[2].Unsigned = []config.TierName{"staging"}
+	fix := "\n     to fix: name a delete_signin profile for tier staging in terrace.hcl\n"
+	tests := []struct {
+		name         string
+		unapprovable lists.Unapprovable
+		want         string
+	}{
+		{"applies approved", lists.UnapprovableDeletes,
+			"▲ tier staging names no delete sign-in, so nothing can approve a delete or replace there" + fix},
+		{"destroys approved alone", lists.UnapprovableDestroys,
+			"▲ tier staging names no delete sign-in, so nothing can approve a destroy there" + fix},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			accs := frameAccounts()
+			for _, i := range []int{1, 2} {
+				accs[i].Unsigned = []lists.UnsignedTier{{Tier: "staging", Unapprovable: tt.unapprovable}}
+			}
 
-	got := text(listview.Accounts{Repo: "~/infra", Accounts: accs, When: listedAt}.Rows(120)) + "\n"
+			got := text(listview.Accounts{Repo: "~/infra", Accounts: accs, When: listedAt}.Rows(120)) + "\n"
 
-	if n := strings.Count(got, flag); n != 1 {
-		t.Errorf("accounts reads\n%s\nwant staging flagged once, not %d times", got, n)
+			if n := strings.Count(got, tt.want); n != 1 || !strings.Contains(got, "a delete sign-in is the second sign-in") {
+				t.Errorf("accounts reads\n%s\nwant staging flagged once, not %d times, and what a delete sign-in is", got, n)
+			}
+		})
 	}
 	if got := text(listview.Accounts{Repo: "~/infra", Accounts: frameAccounts(), When: listedAt}.Rows(120)); strings.Contains(got, "names no delete sign-in") {
 		t.Errorf("accounts reads\n%s\nwant no tier flagged", got)
@@ -601,7 +621,7 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 	profiled := listview.Account{ID: "111122223333", Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true},
 		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}
 	pointer := "to list every account, name them in an account_guard block in terrace.hcl"
-	link := "\n   how: docs/config.md at github.com/leeovery/terrace\n"
+	link := "\n   how: github.com/leeovery/terrace, docs/config.md\n"
 	unknownAll := " · terrace doesn't know which AWS accounts this repo uses\n"
 	gloss := " a delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you approve\n"
 	signin := []lists.DeleteSignin{{Profile: "acme-delete", NotSetUp: lists.SigninMissing}}

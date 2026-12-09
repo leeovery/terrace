@@ -21,7 +21,7 @@
  api/database  acme-prod/production/api/eu-west-1
  tier       production · apply and destroy need you
  applied    3d ago in run n4p8 ✓
- drift      ▲ aws_security_group.db · found in run k7f2's plan at 14:02
+ drift      ▲ aws_security_group.db · found at 14:02 in run k7f2's plan
  run k7f2   +1 ~2 ±1 · waits for your approval
             ± db_instance.main engine_version, parameter_group_name
             ~ security_group.db ingress
@@ -30,7 +30,7 @@
  needs      platform/kms, platform/vpc
  needed by  api/service
 
- ✓ 2 accounts logged in   ✗ acme-shared logged out:
+ ✓ 2 accounts logged in   ✗ acme-shared logged out; to log in:
    aws sso login --profile acme-shared
 
  ↑↓ move   ←→ columns   ⏎ open   / search   s show run   q quit

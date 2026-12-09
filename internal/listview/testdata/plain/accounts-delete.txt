@@ -3,8 +3,7 @@
  a delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you approve
 
  ▲ acme-prod: your everyday login, acme-prod, can delete, so the agent could delete without your delete sign-in
-     to fix: give that login a role that can plan and apply but not delete, so deletes in production need the delete
-     sign-in
+     to fix: let that login plan and apply but not delete, so deletes in production need the delete sign-in
  · acme-shared: can't tell whether your everyday login can delete until you log in
 
  ✓ acme-prod      111122223333   logged in · 6h 49m left      tier production · 40 units

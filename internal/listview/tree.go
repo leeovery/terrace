@@ -404,16 +404,16 @@ const (
 	// rollup, keep before the page's end, which names push the columns no
 	// further than: a drift, then a run that holds it with its counts,
 	// "▲ drift  ? k7f2 +1 ~2 ±1"; and a count, a drift and a run,
-	// "8 units · ▲1 drift · ? k7f2", 27 cells.
+	// "8 units · ▲1 · ? k7f2", 21 cells, its drift's word given way.
 	flagsRoom  = driftColumn + 15
-	rollupRoom = 27
+	rollupRoom = 21
 )
 
 // treeColumns are where a tree's parts start, -1 where its form leaves
 // one out: a unit's tier, last apply, the run that applied it and its
-// flags, and a folder's rollup.
+// flags, and a folder's rollup; and the page's end.
 type treeColumns struct {
-	tier, apply, by, flags, rollup int
+	tier, apply, by, flags, rollup, end int
 	// counted is whether a top row's rollup counts its units.
 	counted bool
 }
@@ -440,7 +440,7 @@ func columns(nodes []node, f treeForm, end int) treeColumns {
 	units := func(n node) bool { return n.unit != nil || n.depth == 0 }
 	folders := func(n node) bool { return n.unit == nil }
 	either := func(node) bool { return true }
-	c := treeColumns{tier: -1, apply: -1, by: -1, counted: f != treeNarrow}
+	c := treeColumns{tier: -1, apply: -1, by: -1, end: end, counted: f != treeNarrow}
 	switch f {
 	case treeFull:
 		limit := end - tierW - tierGap - 2*applyColumn - flagsRoom
@@ -679,8 +679,18 @@ func tierOf(units []lists.Unit) (string, bool) {
 // the first parted by " · ": how many units it holds, how many have
 // drifted, and each run that holds them, by its mark and code: for a top
 // folder, every run that holds any; below them, the runs that hold all of
-// them. Below 70 columns a top folder leaves out its count.
+// them. Below 70 columns a top folder leaves out its count. The drift's
+// word gives way where the rollup wouldn't fit before c's end with it.
 func rollup(n node, c treeColumns) []part {
+	if parts := rollupParts(n, c, " drift"); len(parts) == 0 || parts[len(parts)-1].end() <= c.end {
+		return parts
+	}
+	return rollupParts(n, c, "")
+}
+
+// rollupParts are n's rollup at c's columns, its drift's count followed by
+// drift, the word that names it.
+func rollupParts(n node, c treeColumns, drift string) []part {
 	var groups [][]ink.Span
 	if !n.top || c.counted {
 		groups = append(groups, faint(flow.Plural(len(n.under), "unit", "units")))
@@ -698,7 +708,7 @@ func rollup(n node, c treeColumns) []part {
 		}
 	}
 	if drifted > 0 {
-		groups = append(groups, []ink.Span{ink.S("▲"+strconv.Itoa(drifted)+" drift", ink.YellowPen)})
+		groups = append(groups, []ink.Span{ink.S("▲"+strconv.Itoa(drifted)+drift, ink.YellowPen)})
 	}
 	for _, h := range n.holding() {
 		m, _ := flow.RunMark(h.State)

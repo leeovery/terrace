@@ -13,19 +13,19 @@
                              [0;2m│[0m                           [0;2m│[0m   service    [0;2mproduction[0m  [0;2m9m ago[0m     [0;2m│[0m
 
  [0;1mrecent runs[0m
- [0;32m✓[0m [0;1mk7f2[0m  apply   acme-prod/production              done 14:26 · 2 rounds         [0;2m14:00[0m    [0;2mby agent[0m  [0;32m+17[0m ~20 [0;31m±1[0m [0;31m-2[0m [0;36m←1[0m
- [0;32m✓[0m [0;1mm3q9[0m  plan    acme-staging/staging/api          planned 14:12                 [0;2m14:08[0m    [0;2mby agent[0m  [0;32m+1[0m ~3
- [0;32m✓[0m [0;1mf9t1[0m  apply   acme-prod/production/api/service  done 13:09                    [0;2m13:07[0m    [0;2mby you[0m    ~2
- [0;32m✓[0m [0;1mu3k9[0m  apply   acme-prod/production              done 12:14 · 2 units changed  [0;2m12:06[0m    [0;2mby agent[0m  ~2
- [0;2m◷[0m [0;1mh3w8[0m  apply   acme-shared/shared                [0;2mexpired 12:21, not approved[0m   [0;2m11:20[0m    [0;2mby agent[0m  [0;32m+1[0m ~2 [0;36m→1[0m [0;36m⊖1[0m
- [0;2m■[0m [0;1mw2j5[0m  destroy acme-staging/staging/web/cdn      [0;2mcancelled 10:42 by you[0m        [0;2m10:39[0m    [0;2mby agent[0m  [0;31m-3[0m
- [0;31m✗[0m [0;1md8x3[0m  apply   acme-staging/staging/data         [0;31mfailed 09:58 · etl failed[0m     [0;2m09:51[0m    [0;2mby agent[0m  [0;32m+4[0m ~1
- [0;32m✓[0m [0;1mn4p8[0m  apply   acme-prod/production/api          done · 3 units changed        [0;2m3d ago[0m   [0;2mby agent[0m  ~3
- [0;32m✓[0m [0;1mc6y0[0m  apply   acme-prod/production/web          done · 2 units changed        [0;2m4d ago[0m   [0;2mby you[0m    ~2
- [0;32m✓[0m [0;1mg2l8[0m  apply   acme-prod/production/auth         done · 4 units changed        [0;2m6d ago[0m   [0;2mby agent[0m  [0;32m+1[0m ~3
- [0;32m✓[0m [0;1me5b3[0m  apply   acme-prod/production/ops          done · 3 units changed        [0;2m1w ago[0m   [0;2mby agent[0m  [0;32m+2[0m ~1
- [0;32m✓[0m [0;1mj4s7[0m  apply   acme-prod/production/data         done · 4 units changed        [0;2m9d ago[0m   [0;2mby you[0m    [0;32m+3[0m ~2
- [0;32m✓[0m [0;1mx2w6[0m  apply   acme-prod/production/api/queue    done                          [0;2m12d ago[0m  [0;2mby agent[0m  [0;32m+2[0m
+ [0;32m✓[0m [0;1mk7f2[0m  apply   acme-prod/production              done 14:26 · 6 units changed over 2 rounds  [0;2m14:00[0m    [0;2mby agent[0m  [0;32m+17[0m ~20 [0;31m±1[0m [0;31m-2[0m [0;36m←1[0m
+ [0;32m✓[0m [0;1mm3q9[0m  plan    acme-staging/staging/api          planned 14:12                               [0;2m14:08[0m    [0;2mby agent[0m  [0;32m+1[0m ~3
+ [0;32m✓[0m [0;1mf9t1[0m  apply   acme-prod/production/api/service  done 13:09                                  [0;2m13:07[0m    [0;2mby you[0m    ~2
+ [0;32m✓[0m [0;1mu3k9[0m  apply   acme-prod/production              done 12:14 · 2 units changed                [0;2m12:06[0m    [0;2mby agent[0m  ~2
+ [0;2m◷[0m [0;1mh3w8[0m  apply   acme-shared/shared                [0;2mexpired 12:21, not approved[0m                 [0;2m11:20[0m    [0;2mby agent[0m  [0;32m+1[0m ~2 [0;36m→1[0m [0;36m⊖1[0m
+ [0;2m■[0m [0;1mw2j5[0m  destroy acme-staging/staging/web/cdn      [0;2mcancelled 10:42 by you[0m                      [0;2m10:39[0m    [0;2mby agent[0m  [0;31m-3[0m
+ [0;31m✗[0m [0;1md8x3[0m  apply   acme-staging/staging/data         [0;31mfailed 09:58 · etl failed[0m                   [0;2m09:51[0m    [0;2mby agent[0m  [0;32m+4[0m ~1
+ [0;32m✓[0m [0;1mn4p8[0m  apply   acme-prod/production/api          done · 3 units changed                      [0;2m3d ago[0m   [0;2mby agent[0m  ~3
+ [0;32m✓[0m [0;1mc6y0[0m  apply   acme-prod/production/web          done · 2 units changed                      [0;2m4d ago[0m   [0;2mby you[0m    ~2
+ [0;32m✓[0m [0;1mg2l8[0m  apply   acme-prod/production/auth         done · 4 units changed                      [0;2m6d ago[0m   [0;2mby agent[0m  [0;32m+1[0m ~3
+ [0;32m✓[0m [0;1me5b3[0m  apply   acme-prod/production/ops          done · 3 units changed                      [0;2m1w ago[0m   [0;2mby agent[0m  [0;32m+2[0m ~1
+ [0;32m✓[0m [0;1mj4s7[0m  apply   acme-prod/production/data         done · 4 units changed                      [0;2m9d ago[0m   [0;2mby you[0m    [0;32m+3[0m ~2
+ [0;32m✓[0m [0;1mx2w6[0m  apply   acme-prod/production/api/queue    done                                        [0;2m12d ago[0m  [0;2mby agent[0m  [0;32m+2[0m
 
 
 

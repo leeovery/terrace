@@ -114,6 +114,6 @@ func unsignedAccounts() []listview.Account {
 		out[i].Profiles[0].Write = lists.Write{CanDelete: cloud.CanDeleteNo}
 	}
 	out[0].DeleteSignins = []lists.DeleteSignin{{Profile: "acme-prod-delete"}}
-	out[1].Unsigned = out[1].Tiers
+	out[1].Unsigned = []lists.UnsignedTier{{Tier: "staging", Unapprovable: lists.UnapprovableDeletes}}
 	return out
 }

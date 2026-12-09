@@ -122,7 +122,7 @@ func (h *Home) drift(d *runs.Drift, now time.Time) line {
 	if !sameDay(now, d.At, h.world.zone()) {
 		when = flow.Age(now.Sub(d.At))
 	}
-	l.more = []ink.Span{faint("found in run " + string(d.Run) + "'s plan " + when)}
+	l.more = []ink.Span{faint("found " + when + " in run " + string(d.Run) + "'s plan")}
 	return l
 }
 

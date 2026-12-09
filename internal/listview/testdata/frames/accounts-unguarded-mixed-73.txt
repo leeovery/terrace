@@ -14,4 +14,4 @@
 
    to list every account, name them in an account_guard block in
    terrace.hcl
-   how: docs/config.md at github.com/leeovery/terrace
+   how: github.com/leeovery/terrace, docs/config.md

@@ -3,4 +3,4 @@
  ✓ acme-prod   111122223333   logged in · 6h 49m left   tier production · 63 units
 
    to list every account, name them in an account_guard block in terrace.hcl
-   how: docs/config.md at github.com/leeovery/terrace
+   how: github.com/leeovery/terrace, docs/config.md

@@ -8,7 +8,7 @@
    ├─ api · eu-west-1                                           8 units · ▲1 drift                           │ tier       production · apply and destroy need you
 ▌  │  ├─ database                                 production    3d ago   n4p8     ▲ drift  ? k7f2 +1 ~2 ±1   │ applied    3d ago in run n4p8 ✓
    │  └─ 7 more units                                                                                        │ drift      ▲ aws_security_group.db
-   ├─ data · eu-west-1                                          8 units                                      │            found in run k7f2's plan at 14:02
+   ├─ data · eu-west-1                                          8 units                                      │            found at 14:02 in run k7f2's plan
    │  ├─ bucket                                   production    2h ago   u3k9              ? k7f2 ~1 ←1      │ run k7f2   +1 ~2 ±1 · waits for your approval
    │  ├─ database                                 production    9d ago   j4s7                                │            ± aws_db_instance.main engine_version, …
    │  ├─ backups                                  production    5w ago   m1r5                                │            ~ aws_security_group.db ingress
