@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -36,9 +37,10 @@ const statusBlocked = 2
 // in a deny, since any other status would let the call run.
 func (c commands) hookCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "hook",
-		Short: "Claude Code's PreToolUse hook: Claude Code runs it, people don't",
-		Args:  cobra.NoArgs,
+		Use:    "hook",
+		Short:  "Claude Code's PreToolUse hook: Claude Code runs it, people don't",
+		Hidden: true,
+		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			d := c.decide(cmd.Context(), cmd.InOrStdin())
 			if d == nil {
@@ -101,7 +103,7 @@ func (c commands) decide(ctx context.Context, stdin io.Reader) *hookDecision {
 	in, command, err := readHookInput(stdin)
 	switch {
 	case err != nil:
-		return deny("terrace's hook couldn't read the tool call Claude Code sent it, so it refuses it: " + err.Error())
+		return deny("terrace's hook couldn't read the tool call Claude Code sent it, so it refuses it.\n" + err.Error())
 	case command == nil:
 		return nil
 	}
@@ -323,7 +325,7 @@ func (c commands) cwd(named string) (string, error) {
 	}
 	wd, err := c.deps.Getwd()
 	if err != nil {
-		return "", fmt.Errorf("read the current folder: %w", err)
+		return "", fmt.Errorf("couldn't read the folder you're in: %w", err)
 	}
 	return wd, nil
 }
@@ -331,16 +333,20 @@ func (c commands) cwd(named string) (string, error) {
 // askApproval is the hook's decision on `terrace approve <code>` alone:
 // an ask, with the run's one-line summary as its reason, on the command
 // pinned to the question the run asks now (5.4.7, 5.6.6); a deny, in
-// approve's own words, for a run with nothing to approve (5.6.7), or one
+// approve's own words, for a run with nothing to approve (5.6.7), one
+// whose delete sign-in wasn't set up, which no approval can pass, or one
 // that can't be read.
 func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code) *hookDecision {
 	zone := c.deps.Now().Location()
-	st, err := c.runState(ctx, in.Cwd, code)
+	r, st, err := c.runState(ctx, in.Cwd, code)
 	if err != nil {
 		return deny(message(err, zone))
 	}
 	if !st.AwaitsApproval() {
 		return deny(message(&record.NotWaitingError{Run: st}, zone))
+	}
+	if st.SignInMissing {
+		return deny(refusedWithSteps(&record.SignInMissingError{Run: st}, r, zone))
 	}
 	input, err := withCommand(in.ToolInput, approveLine(code, st.Question))
 	if err != nil {
@@ -349,26 +355,39 @@ func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code)
 	return ask(flow.OneLine(brief(st, st.Target.String(), zone)), input)
 }
 
+// refusedWithSteps is err, an error of a command run in r, as the hook's
+// refusal words it: as approve does, then its next steps in a sentence,
+// each with its command, since the agent reads no next block here.
+func refusedWithSteps(err error, r runs.Repo, zone *time.Location) string {
+	steps := next(err, r)
+	words := make([]string, len(steps))
+	for i, s := range steps {
+		words[i] = s.Lead + " with " + s.Command
+	}
+	return message(err, zone) + ". " + capitalised(strings.Join(words, ", ")) + "."
+}
+
 // runState is the run code names, as it stands, in the repo of the folder
-// cwd, or the folder the command runs in where Claude Code names none.
-func (c commands) runState(ctx context.Context, cwd string, code seam.Code) (record.RunState, error) {
+// cwd, or the folder the command runs in where Claude Code names none, and
+// that repo.
+func (c commands) runState(ctx context.Context, cwd string, code seam.Code) (runs.Repo, record.RunState, error) {
 	cwd, err := c.cwd(cwd)
 	if err != nil {
-		return record.RunState{}, err
+		return runs.Repo{}, record.RunState{}, err
 	}
 	r, err := c.deps.Records.Open(ctx, cwd)
 	if err != nil {
-		return record.RunState{}, err
+		return runs.Repo{}, record.RunState{}, err
 	}
 	run, err := r.Store.Run(code)
 	if err != nil {
-		return record.RunState{}, err
+		return runs.Repo{}, record.RunState{}, err
 	}
 	st, err := runs.State(ctx, run)
 	if err == nil {
 		err = st.Unreadable
 	}
-	return st, err
+	return r, st, err
 }
 
 // withCommand is the tool's input with its command line command, every
@@ -401,25 +420,37 @@ func refusal(f hook.Refusal) string {
 	case hook.ToolCommand:
 		return toolRefused(f)
 	case hook.ApproveForm:
-		code := "<code>"
-		if f.Code != "" {
-			code = string(f.Code)
-		}
-		return fmt.Sprintf("terrace refuses terrace approve in this form, which Claude Code's ask rule doesn't match: run `terrace approve %s` alone, as the whole command line.", code)
+		return approveRefused(f)
 	case hook.Unreadable:
 		return fmt.Sprintf("terrace's hook can't read this command line, so it refuses it: %s. Write it as plain commands, with the tool's words literal.", unreadableWhy(f))
 	}
 	return fmt.Sprintf("terrace's hook refuses this command line: %v.", f)
 }
 
+// approveRefused words approve in a form Claude Code's ask rule doesn't
+// match, or --question given, and the command to run instead.
+func approveRefused(f hook.ApproveForm) string {
+	code := "<code>"
+	if f.Code != "" {
+		code = string(f.Code)
+	}
+	switch {
+	case f.Question && f.Approve:
+		return fmt.Sprintf("Only terrace's hook adds --question: run `terrace approve %s` on its own.", code)
+	case f.Question:
+		return "Only terrace's hook adds --question: run the command without it."
+	}
+	return fmt.Sprintf("terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve %s`.", code)
+}
+
 // toolRefused words a raw tool command refused, and the way terrace
 // takes instead.
 func toolRefused(f hook.ToolCommand) string {
-	raw := fmt.Sprintf("terrace refuses raw `%s %s`", f.Tool, f.Command)
+	raw := fmt.Sprintf("terrace refuses %s run straight through `%s`", toolCommandNoun(f.Command), f.Tool)
 	switch f.Command {
-	case "apply":
+	case "apply", "apply-all":
 		return raw + ": run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."
-	case "destroy", "apply -destroy":
+	case "destroy", "apply -destroy", "destroy-all":
 		return raw + ": run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."
 	case "import", "state mv", "state rm":
 		return raw + ": imports, moves and removals go through OpenTofu's import, moved and removed blocks, applied with `terrace apply <target> --json`."
@@ -431,21 +462,46 @@ func toolRefused(f hook.ToolCommand) string {
 	return raw + ", which writes state: ask the user to run it in their own terminal."
 }
 
+// toolCommandNouns name in words the tools' commands the hook refuses,
+// which the agent may have written in another form, as `terragrunt run
+// --all apply`; another is named by its own words.
+var toolCommandNouns = map[string]string{
+	"apply":          "an apply",
+	"apply-all":      "an apply",
+	"destroy":        "a destroy",
+	"apply -destroy": "a destroy",
+	"destroy-all":    "a destroy",
+	"import":         "an import",
+	"state mv":       "a state move",
+	"state rm":       "a state removal",
+	"refresh":        "a refresh",
+}
+
+func toolCommandNoun(command string) string {
+	if noun, ok := toolCommandNouns[command]; ok {
+		return noun
+	}
+	if strings.IndexAny(command, "aeiou") == 0 {
+		return "an `" + command + "`"
+	}
+	return "a `" + command + "`"
+}
+
 // unreadableWhy words why the hook can't read a command.
 func unreadableWhy(f hook.Unreadable) string {
 	switch f.Reason {
 	case hook.ReasonParse:
 		return "it doesn't parse as a shell's: " + f.Detail
 	case hook.ReasonComputedCommand:
-		return "a command's name is computed, so what it runs can't be told"
+		return "a command's name is computed, so the hook can't tell what it runs"
 	case hook.ReasonComputedScript:
 		return fmt.Sprintf("the script %s runs is computed", f.Command)
 	case hook.ReasonPipedScript:
 		return fmt.Sprintf("%s reads its script from a pipe", f.Command)
 	case hook.ReasonComputedWords:
-		return fmt.Sprintf("%s's words are computed or globbed, so what it runs can't be told", f.Command)
+		return fmt.Sprintf("%s's words are computed or globbed, so the hook can't tell what it runs", f.Command)
 	case hook.ReasonXargs:
-		return fmt.Sprintf("%s takes words from xargs or parallel, so what it runs can't be told", f.Command)
+		return fmt.Sprintf("%s takes words from xargs or parallel, so the hook can't tell what it runs", f.Command)
 	case hook.ReasonGlobQualifier:
 		return fmt.Sprintf("the word %s holds an extended glob, which zsh reads as a glob qualifier that may run a command", f.Command)
 	case hook.ReasonNested:
@@ -457,5 +513,17 @@ func unreadableWhy(f hook.Unreadable) string {
 // writes words a command line's writes to guarded files, which the person
 // approves (5.6.8).
 func writes(names []string) string {
-	return fmt.Sprintf("This command may write %s, which guards terrace's approval gate: terrace asks you first.", strings.Join(names, " and "))
+	sets := "set"
+	if len(names) == 1 {
+		sets = "sets"
+	}
+	return fmt.Sprintf("This command may change %s, which %s what needs your approval, so terrace asks you first.", andList(names), sets)
+}
+
+// andList is items as a sentence lists them: a, b and c.
+func andList(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }

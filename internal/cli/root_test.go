@@ -32,8 +32,8 @@ func TestExecutePrintsTheVersion(t *testing.T) {
 	}
 }
 
-// The usage lists every command but the run's process, which people never
-// run.
+// The usage lists every command but the run's process and Claude Code's
+// hook, which people never run.
 func TestExecutePrintsUsage(t *testing.T) {
 	const usage = "Plan and apply with your AI agent, over Terragrunt, with your approval where it matters\n" +
 		"\n" +
@@ -47,10 +47,9 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  apply       Plan the units under a target folder, then apply them once approved\n" +
 		"  approve     Approve a waiting run's plan\n" +
 		"  cancel      Cancel a run: it stops once any units already running finish\n" +
-		"  claude      Write terrace's ask rules, hook and skill into the repo's Claude Code settings\n" +
+		"  claude      Set up Claude Code in this repo, so the agent asks you before it approves a run\n" +
 		"  destroy     Plan a destroy of the units under a target folder, then destroy them once approved\n" +
 		"  help        Help about any command\n" +
-		"  hook        Claude Code's PreToolUse hook: Claude Code runs it, people don't\n" +
 		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +
 		"  note        Add the agent's note to a run, shown at approval\n" +
 		"  output      Print each unit's outputs\n" +

@@ -58,8 +58,8 @@ func (w *world) hook(command string) *decision {
 // wireClaude runs terrace claude in the estate, which writes and exits 0.
 func (w *world) wireClaude() {
 	w.t.Helper()
-	if code, out := w.terrace("claude"); code != 0 || !strings.HasPrefix(out, "terrace claude wrote:\n") {
-		w.t.Fatalf("terrace claude = %d, %q; want 0, and what it wrote", code, out)
+	if code, out := w.terrace("claude"); code != 0 || !strings.HasPrefix(out, "terrace claude added:\n") {
+		w.t.Fatalf("terrace claude = %d, %q; want 0, and what it added", code, out)
 	}
 }
 
@@ -100,7 +100,7 @@ func TestE2EClaudeTwice(t *testing.T) {
 	if !strings.Contains(string(first), `"Bash(git status)"`) || !strings.Contains(string(first), `"Bash(terrace approve *)"`) {
 		t.Errorf("the settings once set up =\n%s\nwant their own rule and terrace's", first)
 	}
-	if again, err := os.ReadFile(settings); code != 0 || !strings.HasPrefix(out, "nothing to add: ") || err != nil || string(again) != string(first) {
+	if again, err := os.ReadFile(settings); code != 0 || !strings.HasPrefix(out, "Claude Code is already set up for terrace here: ") || err != nil || string(again) != string(first) {
 		t.Errorf("terrace claude again = %d, %q, and the settings changed: %v", code, out, err)
 	}
 }
@@ -229,9 +229,9 @@ func TestE2EHookRefusesRawWritesAndDisguisedApproves(t *testing.T) {
 	}{
 		{"terragrunt run --all apply", "deny", "`terrace apply <target> --json`"},
 		{"tofu state rm aws_s3_bucket.logs", "deny", "`terrace apply <target> --json`"},
-		{`sh -c "terrace approve k7f2"`, "deny", "run `terrace approve k7f2` alone"},
-		{"/opt/homebrew/bin/terrace approve k7f2", "deny", "run `terrace approve k7f2` alone"},
-		{"mise exec -- terrace approve k7f2", "deny", "run `terrace approve k7f2` alone"},
+		{`sh -c "terrace approve k7f2"`, "deny", "run `terrace approve k7f2`."},
+		{"/opt/homebrew/bin/terrace approve k7f2", "deny", "run `terrace approve k7f2`."},
+		{"mise exec -- terrace approve k7f2", "deny", "run `terrace approve k7f2`."},
 		{"sed -i 's/human/allow/' terrace.hcl", "ask", "terrace.hcl"},
 	}
 	for _, tt := range tests {
@@ -300,7 +300,7 @@ func TestE2EClaudeCodeSessionRunbook(t *testing.T) {
 		t.Errorf("the human tier's apply once approved = %s, want done", done.State)
 	}
 
-	w.denies("cd acme-prod/production/platform/eu-west-1/vpc && tofu apply", "terrace refuses raw `tofu apply`")
+	w.denies("cd acme-prod/production/platform/eu-west-1/vpc && tofu apply", "terrace refuses an apply run straight through `tofu`")
 
 	replaced := w.start("apply", prodDatabase)
 	w.asked(replaced.Code, 1)
@@ -308,7 +308,7 @@ func TestE2EClaudeCodeSessionRunbook(t *testing.T) {
 		"bash -c 'terrace approve " + string(replaced.Code) + "'",
 		"alias ok='terrace approve'; ok " + string(replaced.Code),
 	} {
-		w.denies(disguised, "terrace refuses terrace approve in this form")
+		w.denies(disguised, "terrace approve has to be the whole command line")
 	}
 	if still := w.asked(replaced.Code, 1); still.State != seam.StateWaiting {
 		t.Errorf("the replacement after the disguised approves = %s, want still waiting", still.State)

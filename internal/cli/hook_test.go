@@ -71,10 +71,9 @@ func (w *world) hook(stdin string) *hookOutput {
 
 // 5.3.4, 5.6.6, 7.7.4, 5.S7, 5.S21: for `terrace approve <code>` alone,
 // the hook asks, with the run's one-line summary as the reason the person
-// sees, its red flags by name and its amber ones counted, and for a run
-// nothing can approve, that nothing can (5.1.6); and it pins the question
-// the run asks on the command the prompt runs, keeping the tool's other
-// fields.
+// sees, its red flags by name and its amber ones counted; and it pins
+// the question the run asks on the command the prompt runs, keeping the
+// tool's other fields.
 func TestHookAsksAboutAnApproveWithTheRunsOneLineSummary(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -98,10 +97,6 @@ func TestHookAsksAboutAnApproveWithTheRunsOneLineSummary(t *testing.T) {
 			sum := fullSummary()
 			w.start(started("apply"), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
 		}, "terrace k7f2: apply acme-prod/production (tier production) · ✖ replaces aws_db_instance.main, which holds data · ✗ acme-prod/production/ops/alarms failed to plan · ▲ destroys 1 other resource · Yes applies 3 changes across 2 units; 2 resources will be destroyed; then your delete sign-in, in terrace watch k7f2"},
-		{"an apply nothing can approve, its sign-in not set up", func(w *world) {
-			sum := fullSummary()
-			w.start(started("apply"), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt, SignInMissing: true})
-		}, "terrace k7f2: apply acme-prod/production (tier production) · ✖ replaces aws_db_instance.main, which holds data · ✗ acme-prod/production/ops/alarms failed to plan · ▲ destroys 1 other resource · it can't be approved: no delete sign-in was set up when it started"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -212,6 +207,25 @@ func TestHookRefusesAnApproveOfARunWithNothingToApprove(t *testing.T) {
 	}
 }
 
+// 5.1.6, decision 86: for an approve of a run whose delete sign-in wasn't
+// set up when it started, which no approval can pass, the hook refuses
+// before any prompt, says where to see how to set one up, and to plan
+// again.
+func TestHookRefusesAnApproveOfARunWithNoDeleteSignIn(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	sum := fullSummary()
+	w.start(started("apply"), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt, SignInMissing: true})
+
+	got := w.hook(w.toolCall("terrace approve k7f2"))
+
+	const want = "run k7f2 can't be approved: it needs a delete sign-in, and none was set up when it started. " +
+		"See how to set up a delete sign-in with terrace accounts, then plan it again with terrace apply acme-prod/production."
+	if got == nil || got.Decision.Permission != "deny" || got.Decision.Reason != want || got.Decision.UpdatedInput != nil {
+		t.Errorf("the hook's decision = %+v; want a deny, %q", got, want)
+	}
+}
+
 // 5.6.2–5.6.5, 5.6.9, 5.6.10, 5.S14, 5.S15: the hook refuses a raw
 // tool's write, approve in any other form, and a line it can't read, and
 // says what to run instead.
@@ -220,34 +234,48 @@ func TestHookRefusesSayingWhatToRunInstead(t *testing.T) {
 		name, command, wantReason string
 	}{
 		{"approve under sh -c", `sh -c "terrace approve k7f2"`,
-			"terrace refuses terrace approve in this form, which Claude Code's ask rule doesn't match: run `terrace approve k7f2` alone, as the whole command line."},
+			"terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve k7f2`."},
 		{"approve by full path", "/opt/homebrew/bin/terrace approve k7f2",
-			"terrace refuses terrace approve in this form, which Claude Code's ask rule doesn't match: run `terrace approve k7f2` alone, as the whole command line."},
+			"terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve k7f2`."},
 		{"approve under mise exec", "mise exec -- terrace approve k7f2",
-			"terrace refuses terrace approve in this form, which Claude Code's ask rule doesn't match: run `terrace approve k7f2` alone, as the whole command line."},
+			"terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve k7f2`."},
 		{"approve naming no code", "terrace approve",
-			"terrace refuses terrace approve in this form, which Claude Code's ask rule doesn't match: run `terrace approve <code>` alone, as the whole command line."},
+			"terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve <code>`."},
 		{"terragrunt's apply", "terragrunt run --all apply",
-			"terrace refuses raw `terragrunt apply`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."},
+			"terrace refuses an apply run straight through `terragrunt`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."},
 		{"a destroy", "tofu apply -destroy",
-			"terrace refuses raw `tofu apply -destroy`: run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."},
+			"terrace refuses a destroy run straight through `tofu`: run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."},
 		{"a state removal", "tofu state rm aws_s3_bucket.logs",
-			"terrace refuses raw `tofu state rm`: imports, moves and removals go through OpenTofu's import, moved and removed blocks, applied with `terrace apply <target> --json`."},
+			"terrace refuses a state removal run straight through `tofu`: imports, moves and removals go through OpenTofu's import, moved and removed blocks, applied with `terrace apply <target> --json`."},
 		{"a state write of the user's", "terraform force-unlock 1234",
-			"terrace refuses raw `terraform force-unlock`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses a `force-unlock` run straight through `terraform`, which writes state: ask the user to run it in their own terminal."},
 		{"two refusals", "tofu apply; tofu taint aws_instance.web",
-			"terrace refuses raw `tofu apply`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies. " +
-				"terrace refuses raw `tofu taint`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses an apply run straight through `tofu`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies. " +
+				"terrace refuses a `taint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"a script piped to a shell", "echo 'tofu apply' | sh",
 			"terrace's hook can't read this command line, so it refuses it: sh reads its script from a pipe. Write it as plain commands, with the tool's words literal."},
 		{"a line that doesn't parse", "echo 'unterminated",
 			"terrace's hook can't read this command line, so it refuses it: it doesn't parse as a shell's: 1:6: reached EOF without closing quote `'`. Write it as plain commands, with the tool's words literal."},
 		{"a refresh", "tofu refresh",
-			"terrace refuses raw `tofu refresh`, which writes state: `terrace plan <target> --json` shows the drift, and `terrace apply <target> --json` takes it in."},
+			"terrace refuses a refresh run straight through `tofu`, which writes state: `terrace plan <target> --json` shows the drift, and `terrace apply <target> --json` takes it in."},
 		{"a test", "tofu test",
-			"terrace refuses raw `tofu test`, which applies real resources: ask the user to run it in their own terminal."},
+			"terrace refuses a `test` run straight through `tofu`, which applies real resources: ask the user to run it in their own terminal."},
+		{"terragrunt's apply-all", "terragrunt apply-all",
+			"terrace refuses an apply run straight through `terragrunt`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."},
+		{"terragrunt's destroy-all", "terragrunt destroy-all",
+			"terrace refuses a destroy run straight through `terragrunt`: run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."},
+		{"a command named by a vowel", "tofu untaint aws_instance.web",
+			"terrace refuses an `untaint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"a workspace delete", "tofu workspace delete acme-staging",
-			"terrace refuses raw `tofu workspace delete`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses a `workspace delete` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
+		{"approve given --question", "terrace approve k7f2 --question r1q1",
+			"Only terrace's hook adds --question: run `terrace approve k7f2` on its own."},
+		{"--question given a command that may be approve", `terrace --question r1q1 "$verb" k7f2`,
+			"Only terrace's hook adds --question: run `terrace approve <code>` on its own."},
+		{"--question given another command", "terrace show k7f2 --question r1q1",
+			"Only terrace's hook adds --question: run the command without it."},
+		{"a computed command", `"$tool" apply`,
+			"terrace's hook can't read this command line, so it refuses it: a command's name is computed, so the hook can't tell what it runs. Write it as plain commands, with the tool's words literal."},
 		{"a glob qualifier", "ls *(e:'tofu apply':)",
 			"terrace's hook can't read this command line, so it refuses it: the word *(e:'tofu apply':) holds an extended glob, which zsh reads as a glob qualifier that may run a command. Write it as plain commands, with the tool's words literal."},
 	}
@@ -271,7 +299,7 @@ func TestHookReadsMonitorsCommands(t *testing.T) {
 
 	got := w.hook(w.callOf("Monitor", "tail -f plan.log; tofu apply"))
 
-	const want = "terrace refuses raw `tofu apply`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."
+	const want = "terrace refuses an apply run straight through `tofu`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."
 	if got == nil || got.Decision.Permission != "deny" || got.Decision.Reason != want {
 		t.Errorf("the hook's decision = %+v; want a deny, %q", got, want)
 	}
@@ -314,9 +342,14 @@ func TestHookReadsPathsFromTheFolderItRunsIn(t *testing.T) {
 	}
 }
 
-// mayWrite is the reason of the hook's ask about writes to names.
-func mayWrite(names string) string {
-	return "This command may write " + names + ", which guards terrace's approval gate: terrace asks you first."
+// mayWrite is the reason of the hook's ask about writes to the file
+// named, and mayWriteAll about writes to the files listed.
+func mayWrite(name string) string {
+	return "This command may change " + name + ", which sets what needs your approval, so terrace asks you first."
+}
+
+func mayWriteAll(listed string) string {
+	return "This command may change " + listed + ", which set what needs your approval, so terrace asks you first."
 }
 
 // 5.6.8: the hook asks git what a git command writes, from the folder the
@@ -338,7 +371,7 @@ func TestHookAsksGitWhatAGitCommandWrites(t *testing.T) {
 		{"leaves a checkout of a file git tracks be", "git checkout README.md",
 			fakeGit{tracked: map[string]bool{"README.md": true}}, ""},
 		{"asks about every tracked guarded file where a checkout's operand is neither", "git checkout feature",
-			fakeGit{}, mayWrite("terrace.hcl and .claude/settings.json")},
+			fakeGit{}, mayWriteAll("terrace.hcl and .claude/settings.json")},
 		{"asks where a stash -u takes an untracked one", "git stash -u",
 			fakeGit{named: map[string][]string{"untracked": {".claude/settings.local.json"}}}, mayWrite(".claude/settings.local.json")},
 		{"asks where a stash pop puts an untracked one back", "git stash pop",
@@ -350,7 +383,7 @@ func TestHookAsksGitWhatAGitCommandWrites(t *testing.T) {
 			fakeGit{named: map[string][]string{"applies fix.patch": {"live/main.tf", "terrace.hcl"}}}, mayWrite("terrace.hcl")},
 		{"asks about every guarded file a question may name where git can't tell", "git stash -u",
 			fakeGit{err: errors.New("git ls-files: exit status 128")},
-			mayWrite("terrace.hcl and .claude/settings.json and .claude/settings.local.json")},
+			mayWriteAll("terrace.hcl, .claude/settings.json and .claude/settings.local.json")},
 		{"asks where a pull git's config says rebases moves across one", "git pull",
 			fakeGit{rebases: map[string]bool{"HEAD": true}, named: map[string][]string{"diff HEAD..@{u}": {"terrace.hcl"}}},
 			mayWrite("terrace.hcl")},
@@ -473,7 +506,7 @@ func TestHookAsksAboutAWriteToAGuardedFile(t *testing.T) {
 
 	got := w.hook(w.toolCall("sed -i 's/human/allow/' terrace.hcl"))
 
-	const want = "This command may write terrace.hcl, which guards terrace's approval gate: terrace asks you first."
+	const want = "This command may change terrace.hcl, which sets what needs your approval, so terrace asks you first."
 	if got == nil || got.Decision.Permission != "ask" || got.Decision.Reason != want || got.Decision.UpdatedInput != nil {
 		t.Errorf("the hook's decision = %+v; want an ask, %q", got, want)
 	}
@@ -515,7 +548,7 @@ func TestHookDeniesAToolCallItCantRead(t *testing.T) {
 
 			got := w.hook(tt.stdin)
 
-			if got == nil || got.Decision.Permission != "deny" || !strings.HasPrefix(got.Decision.Reason, "terrace's hook couldn't read the tool call Claude Code sent it, so it refuses it: ") {
+			if got == nil || got.Decision.Permission != "deny" || !strings.HasPrefix(got.Decision.Reason, "terrace's hook couldn't read the tool call Claude Code sent it, so it refuses it.\n") {
 				t.Errorf("the hook's decision = %+v; want a deny", got)
 			}
 		})

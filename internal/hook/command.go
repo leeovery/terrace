@@ -250,15 +250,20 @@ func (r *reader) pin(ws []word) {
 		if !names(ws[i], "terrace") && !goProgram(ws, i) {
 			continue
 		}
-		for _, w := range ws[i+1:] {
-			if w.named("approve") || strings.HasPrefix(w.head, "--question") {
-				r.refuse(ApproveForm{Code: codeAfterApprove(ws[i+1:])})
-				return
-			}
+		args := ws[i+1:]
+		approve := slices.ContainsFunc(args, func(w word) bool { return w.named("approve") })
+		question := slices.ContainsFunc(args, isQuestion)
+		if approve || question {
+			mayApprove := slices.ContainsFunc(args, func(w word) bool { return (!w.ok || w.glob) && !isQuestion(w) })
+			r.refuse(ApproveForm{Code: codeAfterApprove(args), Approve: approve || mayApprove, Question: question})
 		}
 		return
 	}
 }
+
+// isQuestion reports whether w is approve's --question, or its value
+// given with it.
+func isQuestion(w word) bool { return strings.HasPrefix(w.head, "--question") }
 
 // pinned is a word pin has read, as among a statement's words: what's
 // left of them from it holds nothing pin hasn't read.
