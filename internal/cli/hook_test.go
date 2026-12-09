@@ -182,17 +182,17 @@ func TestHookRefusesAnApproveOfARunWithNothingToApprove(t *testing.T) {
 			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
-		}, wantReason: "run k7f2 isn't waiting: it's applying"},
+		}, wantReason: "run k7f2 has nothing to approve: it's applying"},
 		{name: "a run whose click is held for a login", arrange: func(t *testing.T, w *world) {
 			heldFor(t, w, "acme-prod-apply")
-		}, wantReason: "run k7f2 isn't waiting for approval: its click has landed, and it waits for profile acme-prod-apply to sign in"},
+		}, wantReason: "run k7f2 is already approved: it waits for the user to log in to profile acme-prod-apply"},
 		{name: "a run waiting for the sign-in", arrange: func(t *testing.T, w *world) {
 			run := w.waiting(seam.NeedClickAndSignin)
 			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 				t.Fatal(err)
 			}
-		}, wantReason: "run k7f2 isn't waiting: it's waiting for the delete sign-in"},
-		{name: "no run", arrange: func(*testing.T, *world) {}, wantReason: `no kept run has code "k7f2"`},
+		}, wantReason: "run k7f2 is already approved: it waits for the user's delete sign-in, which they give in terrace watch k7f2"},
+		{name: "no run", arrange: func(*testing.T, *world) {}, wantReason: "there's no run k7f2 in this repo (terrace keeps runs for 30 days)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

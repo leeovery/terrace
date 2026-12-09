@@ -1,7 +1,7 @@
 {
   "error": {
     "kind": "account_mismatch",
-    "message": "acme-prod/production/platform/eu-west-1/vpc expects account 777788889999, but profile acme-prod reaches account 111122223333",
+    "message": "profile acme-prod logs in to account 111122223333, but acme-prod/production/platform/eu-west-1/vpc is in account 777788889999, as its account.hcl says: check the profile in ~/.aws/config, or the tier's profile in terrace.hcl",
     "next": []
   }
 }

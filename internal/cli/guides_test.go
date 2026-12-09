@@ -32,7 +32,7 @@ func TestTheGuidesPrintAnywhere(t *testing.T) {
 func TestGuideIsNoCommand(t *testing.T) {
 	code, stdout, stderr := execute(t.Context(), t, "guide")
 
-	if want := "terrace: unknown command \"guide\" for \"terrace\"\n"; code != 2 || stdout != "" || stderr != want {
+	if want := "terrace: there's no command \"guide\"\n\nnext\n  see the commands\n    terrace --help\n"; code != 2 || stdout != "" || stderr != want {
 		t.Errorf("terrace guide = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
 	}
 }

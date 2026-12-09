@@ -37,3 +37,16 @@ func TestOf(t *testing.T) {
 		})
 	}
 }
+
+// A reason refines one kind alone, so a reason read names its kind too.
+func TestEachReasonRefinesOneKind(t *testing.T) {
+	refines := map[errkind.Reason]errkind.Kind{}
+	for _, k := range errkind.Kinds() {
+		for _, r := range errkind.Reasons(k) {
+			if other, ok := refines[r]; ok {
+				t.Errorf("reason %q refines %q and %q", r, other, k)
+			}
+			refines[r] = k
+		}
+	}
+}

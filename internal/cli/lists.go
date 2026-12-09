@@ -94,7 +94,7 @@ func (c commands) listPalette(ctx context.Context) (ink.Palette, error) {
 func (c commands) here(ctx context.Context) (string, runs.Repo, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
-		return "", runs.Repo{}, fmt.Errorf("read the current folder: %w", err)
+		return "", runs.Repo{}, fmt.Errorf("couldn't read the folder you're in: %w", err)
 	}
 	return cwd, c.locate(ctx, cwd), nil
 }
@@ -130,7 +130,7 @@ func (c commands) outputCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "output <target>",
 		Short: "Print each unit's outputs",
-		Args:  cobra.ExactArgs(1),
+		Args:  takes(1, 1, "needs a target, the folder of units whose outputs to read", "takes one target"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, r, err := c.here(cmd.Context())
 			if err != nil {
@@ -174,7 +174,7 @@ func (c commands) lsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls [path]",
 		Short: "List the units under a path with their tiers, last applies, drift and the runs that hold them",
-		Args:  cobra.MaximumNArgs(1),
+		Args:  takes(0, 1, "", "takes at most one path"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := "."
 			if len(args) > 0 {
@@ -205,8 +205,8 @@ func (c commands) accountsCommand() *cobra.Command {
 	var out format
 	cmd := &cobra.Command{
 		Use:   "accounts",
-		Short: "List each account's login, delete sign-in and write-access warning",
-		Args:  cobra.NoArgs,
+		Short: "Show each AWS account: whether you're logged in, its delete sign-in, and whether your everyday login can delete",
+		Args:  takes(0, 0, "", "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cwd, r, err := c.here(cmd.Context())
 			if err != nil {
@@ -241,19 +241,25 @@ func (c commands) when() listview.When {
 // listProfiles words profiles that refuse a list, err, as a read's: output
 // reads its units in one Terragrunt call, which can't give them profiles
 // that differ.
-func listProfiles(err error) (string, bool) {
+func listProfiles(err error, _ voice) (said, bool) {
 	r, ok := itself[*lists.RefusedError](err)
 	if !ok {
-		return "", false
+		return said{}, false
 	}
 	e, ok := errors.AsType[*config.ProfilesError](r.Err)
 	if !ok {
-		return "", false
+		return said{}, false
 	}
-	if len(e.Conflicts) > 0 {
-		return "this read takes one Terragrunt call, which can't give its units different profiles: " + strings.Join(profileParts(e), "; "), true
+	if len(e.Conflicts) == 0 {
+		return said{lead: "terrace output can't start: " + strings.Join(profileParts(e, "its units"), "; ")}, true
 	}
-	return "this read can't start: " + strings.Join(profileParts(e), "; "), true
+	var needs []config.ProfileNeed
+	for _, c := range e.Conflicts {
+		needs = append(needs, c.Needs...)
+	}
+	differ := fmt.Sprintf("terrace output reads all its units under one profile, and these need different ones (%s): read each account's on its own",
+		needsWords(needs, "uses"))
+	return said{lead: strings.Join(append([]string{differ}, unmadeProfiles(e)...), "; ")}, true
 }
 
 // readApart are the reads that read each account's units of a read
@@ -283,7 +289,7 @@ func readApart(e *config.ProfilesError, r *lists.RefusedError, repo runs.Repo) [
 			}
 			seen[target] = true
 			out = append(out, stepJSON{
-				Lead:    fmt.Sprintf("%s's units on their own", accountName(n.Account)),
+				Lead:    aloneLead(config.VerbOutput, n.Account),
 				Command: seam.RunCommand(config.VerbOutput, repo.Target(target), seam.Flags{}),
 			})
 		}

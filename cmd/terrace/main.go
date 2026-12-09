@@ -107,7 +107,7 @@ func run(ctx context.Context, p process) int {
 	root.SetIn(p.stdin)
 	root.SetOut(p.stdout)
 	root.SetErr(p.stderr)
-	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr, a))
+	return cli.Execute(ctx, root, p.args, cli.ShowError(p.stderr, p.app.Getenv, a))
 }
 
 // screenOf is p's terminal for a run's view, nil where stdout isn't one.

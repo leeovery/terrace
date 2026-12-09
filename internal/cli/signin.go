@@ -188,5 +188,5 @@ func (c commands) signInFailure(profile config.ProfileName, err error) string {
 	case errors.Is(err, handoff.ErrHungUp):
 		return "the run stopped before it got the sign-in"
 	}
-	return message(err, c.deps.Now().Location())
+	return oneLine(err, voice{zone: c.deps.Now().Location()})
 }

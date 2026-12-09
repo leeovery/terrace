@@ -85,6 +85,8 @@ func (e *NeverError) Kind() errkind.Kind { return errkind.KindNever }
 type NoAccountError struct {
 	Verb  Verb
 	Units []unit.Path
+	// GuardFile is the guard file's name, as the account guard names it.
+	GuardFile account.GuardFile
 }
 
 // Error is the error on one line, for a log; the CLI words it for people.
@@ -102,6 +104,9 @@ type ProfilesError struct {
 	Conflicts   []ProfileConflict
 	Accountless []AccountlessProfile
 	Invalid     []InvalidProfile
+	// GuardFile is the guard file's name, as the account guard names it,
+	// whose folder gives a unit its account; empty with no account guard.
+	GuardFile account.GuardFile
 }
 
 // ProfileConflict is a phase whose units name more than one profile.
@@ -261,7 +266,17 @@ func (c *Config) refuseAccountless(v Verb, units []Unit) error {
 	if len(accountless) == 0 {
 		return nil
 	}
-	return &NoAccountError{Verb: v, Units: accountless}
+	return &NoAccountError{Verb: v, Units: accountless, GuardFile: c.guard.File}
+}
+
+// profilesRefusal is a refusal of profiles, empty until a unit's profile
+// is refused.
+func (c *Config) profilesRefusal() *ProfilesError {
+	refusal := &ProfilesError{}
+	if c.guard != nil {
+		refusal.GuardFile = c.guard.File
+	}
+	return refusal
 }
 
 func (c *Config) shortestExpiry(indexes []int) time.Duration {
@@ -282,7 +297,7 @@ func (c *Config) args(indexes []int) (plan, output []string) {
 
 func (c *Config) profiles(v Verb, units []Unit, indexes []int) (map[Phase]ProfileName, error) {
 	profiles := map[Phase]ProfileName{}
-	refusal := &ProfilesError{}
+	refusal := c.profilesRefusal()
 	for _, phase := range v.phases() {
 		var needs []ProfileNeed
 		for n, u := range units {
@@ -311,7 +326,7 @@ func (c *Config) profiles(v Verb, units []Unit, indexes []int) (map[Phase]Profil
 // path is unit.ErrInvalidPath.
 func (c *Config) UnitProfiles(units []Unit) ([]map[Phase]ProfileName, error) {
 	out := make([]map[Phase]ProfileName, len(units))
-	refusal := &ProfilesError{}
+	refusal := c.profilesRefusal()
 	for i, u := range units {
 		if u.Path.IsZero() {
 			return nil, fmt.Errorf("profiles: unit %d has no path: %w", i, unit.ErrInvalidPath)

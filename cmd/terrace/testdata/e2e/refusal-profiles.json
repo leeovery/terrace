@@ -1,18 +1,18 @@
 {
   "error": {
     "kind": "profiles",
-    "message": "this run can't start: its units need different plan profiles: acme-prod needs acme-prod, acme-shared needs acme-shared, acme-staging needs acme-staging; its units need different apply profiles: acme-prod needs acme-prod-apply, acme-shared needs acme-shared-apply, acme-staging needs acme-staging-apply; its units need different delete_signin profiles: acme-prod needs acme-prod-delete, acme-shared needs acme-shared-delete, acme-staging needs acme-staging-delete",
+    "message": "this run can't start: its units need different plan profiles (acme-prod needs acme-prod, acme-shared needs acme-shared, acme-staging needs acme-staging), different apply profiles (acme-prod needs acme-prod-apply, acme-shared needs acme-shared-apply, acme-staging needs acme-staging-apply) and different delete sign-in profiles (acme-prod needs acme-prod-delete, acme-shared needs acme-shared-delete, acme-staging needs acme-staging-delete), and one run uses one profile for each step, so run each account's units on its own",
     "next": [
       {
-        "lead": "acme-prod's units on their own",
+        "lead": "apply acme-prod's units on their own",
         "command": "terrace apply acme-prod/production"
       },
       {
-        "lead": "acme-shared's units on their own",
+        "lead": "apply acme-shared's units on their own",
         "command": "terrace apply acme-shared/shared"
       },
       {
-        "lead": "acme-staging's units on their own",
+        "lead": "apply acme-staging's units on their own",
         "command": "terrace apply acme-staging/staging"
       }
     ]

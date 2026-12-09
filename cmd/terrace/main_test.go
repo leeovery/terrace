@@ -41,7 +41,7 @@ func TestRunPrintsTheVersion(t *testing.T) {
 func TestRunRefusesAnUnknownCommand(t *testing.T) {
 	code, stdout, stderr := runOn(t, "frobnicate")
 
-	if want := "terrace: unknown command \"frobnicate\" for \"terrace\"\n"; code != 2 || stdout != "" || stderr != want {
+	if want := "terrace: there's no command \"frobnicate\"\n\nnext\n  see the commands\n    terrace --help\n"; code != 2 || stdout != "" || stderr != want {
 		t.Errorf("run(frobnicate) = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
 	}
 }

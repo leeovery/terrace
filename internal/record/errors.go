@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"syscall"
+	"time"
 
 	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
@@ -16,7 +17,11 @@ type NotFoundError struct {
 	Code seam.Code
 }
 
-func (e *NotFoundError) Error() string { return fmt.Sprintf("no kept run has code %q", e.Code) }
+func (e *NotFoundError) Error() string { return fmt.Sprintf("there's no run %q", e.Code) }
+
+// KeptFor is how long a run is kept after it starts, which a code older
+// than that no longer finds.
+func (e *NotFoundError) KeptFor() time.Duration { return retention }
 
 // Kind is errkind.KindNotFound.
 func (e *NotFoundError) Kind() errkind.Kind { return errkind.KindNotFound }

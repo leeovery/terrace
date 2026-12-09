@@ -51,6 +51,16 @@ func TestValidateRefusesUnitsWhoseConfigTerragruntCantRead(t *testing.T) {
 	wantKind(t, err, errkind.KindConfig)
 }
 
+// What hcl validate wrote to stdout and to stderr are kept on lines of
+// their own, where stdout doesn't end its last.
+func TestValidateKeepsStdoutAndStderrOnLinesOfTheirOwn(t *testing.T) {
+	_, err := validate(t, terragrunt.Client{}, "", runner.Result{Stdout: []byte("Error: Unsupported attribute"), Stderr: []byte("1 error\n")}, runnertest.Exit(1))
+
+	if e, ok := errors.AsType[*terragrunt.Error](err); !ok || e.Said != "Error: Unsupported attribute\n1 error\n" {
+		t.Errorf("Validate() = %v, want stdout and stderr on lines of their own", err)
+	}
+}
+
 // hcl validate with no filter validates every unit, so no units is no
 // validation.
 func TestValidateRefusesNoUnits(t *testing.T) {

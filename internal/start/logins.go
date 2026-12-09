@@ -25,6 +25,21 @@ type loginCheck struct {
 	environmentEmpty bool
 }
 
+// LoginError is a login whose check failed: Err says why, a
+// *cloud.SignedOutError for one that doesn't work, or cloud.ErrOutOfReach,
+// wrapped, where AWS didn't answer.
+type LoginError struct {
+	Credentials cloud.Credentials
+	Err         error
+}
+
+func (e *LoginError) Error() string {
+	return fmt.Sprintf("couldn't check the login of %s: %v", e.Credentials, e.Err)
+}
+
+// Unwrap gives why the check failed.
+func (e *LoginError) Unwrap() error { return e.Err }
+
 // asked is what asking whose credentials they are found: whose they are,
 // or that the environment held none, which the estate's own config
 // chooses.
@@ -56,7 +71,7 @@ func (s Starter) ensureLogins(ctx context.Context, tell progress.Tell, phases []
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("check the login: %w", err)
+			return &LoginError{Credentials: creds[i], Err: err}
 		}
 		answers[i].id = id
 		return nil
@@ -69,7 +84,11 @@ func (s Starter) ensureLogins(ctx context.Context, tell progress.Tell, phases []
 			if answer.empty {
 				continue
 			}
-			if err := answer.id.CheckAccount(a.unit, a.account.ID); err != nil {
+			err := answer.id.CheckAccount(a.unit, a.account.ID)
+			if mismatch, ok := errors.AsType[*cloud.AccountMismatchError](err); ok && guard != nil {
+				mismatch.GuardFile = guard.File
+			}
+			if err != nil {
 				return loginCheck{}, err
 			}
 		}

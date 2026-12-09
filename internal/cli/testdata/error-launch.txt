@@ -1,5 +1,5 @@
-terrace: run k7f2 was recorded, but its process didn't start: not started
+terrace: run k7f2 couldn't start
 
 next
-  the run, and what its process said
+  see what happened
     terrace show k7f2

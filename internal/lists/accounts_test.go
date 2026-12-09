@@ -365,7 +365,7 @@ func TestAccountsSaysWhyALoginCouldntBeTold(t *testing.T) {
 
 		got := accounts(t, s, c)
 
-		unchecked := lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-prod: the cloud is out of reach"}
+		unchecked := lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-prod: AWS didn't answer"}
 		if len(got) != 1 || len(got[0].Profiles) == 0 || got[0].Profiles[0].Login != (lists.Login{Unchecked: unchecked}) ||
 			!reflect.DeepEqual(got[0].Profiles[0].Write, lists.Write{Unchecked: unchecked}) {
 			t.Errorf("Accounts() = %+v, want acme-prod's login and write access unchecked, %+v", got, unchecked)

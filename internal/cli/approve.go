@@ -6,7 +6,6 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -232,10 +231,12 @@ type planAgainError struct {
 func (e *planAgainError) Error() string { return e.err.Error() }
 func (e *planAgainError) Unwrap() error { return e.err }
 
-// planAgainRefused words e, its times in zone.
-func planAgainRefused(e *planAgainError, zone *time.Location) string {
-	return fmt.Sprintf("run %s's plan expired at %s, so nothing was approved, and planning it again failed: %s",
-		e.expired.Code, e.expired.EndedAt.In(zone).Format(clockLayout), message(e.err, zone))
+// planAgainRefused words e, in v: why planning again failed, and its
+// detail.
+func planAgainRefused(e *planAgainError, v voice) said {
+	why := explain(e.err, v)
+	return said{lead: fmt.Sprintf("run %s's plan expired at %s, so nothing was approved, and planning it again failed: %s",
+		e.expired.Code, e.expired.EndedAt.In(v.zone).Format(clockLayout), why.lead), detail: why.detail}
 }
 
 func unpinned(e *unpinnedError) string {

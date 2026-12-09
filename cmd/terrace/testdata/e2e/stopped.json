@@ -29,7 +29,8 @@
   "notes": [],
   "stopped_while": "applying",
   "stopped_said": [
-    "terrace: terminated signal received"
+    "terrace: the command was interrupted",
+    "  terminated signal received"
   ],
   "summary": {
     "round": 2,

@@ -351,6 +351,7 @@ type refusal struct {
 	Error struct {
 		Kind    errkind.Kind `json:"kind"`
 		Message string       `json:"message"`
+		Detail  []string     `json:"detail"`
 		Run     *runJSON     `json:"run"`
 		Next    []struct {
 			Command string `json:"command"`

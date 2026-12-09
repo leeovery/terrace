@@ -674,10 +674,10 @@ func (in RunInput) args(report string, extra runArgs) ([]string, error) {
 // an earlier run left, so the run's report is its own.
 func prepare(dir, report string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("prepare the run's folder: %w", &FolderError{Err: err})
+		return fmt.Errorf("couldn't prepare the run's folder: %w", &FolderError{Err: err})
 	}
 	if err := removeFile(report); err != nil {
-		return fmt.Errorf("prepare the run's folder: %w", &FolderError{Err: err})
+		return fmt.Errorf("couldn't prepare the run's folder: %w", &FolderError{Err: err})
 	}
 	return nil
 }

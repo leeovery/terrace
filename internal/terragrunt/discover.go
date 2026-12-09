@@ -338,7 +338,7 @@ func (c Client) generateStacks(ctx context.Context, in DiscoverInput, env []stri
 	}
 	args := []string{"stack", "generate", "--no-filters-file", "--non-interactive", "--no-color"}
 	if _, err := c.run(ctx, call{Dir: dir, Env: env, Args: args}); err != nil {
-		return fmt.Errorf("generate stacks: %w", err)
+		return &StepError{Step: StepStacks, Err: err}
 	}
 	return nil
 }
@@ -502,7 +502,7 @@ func (c Client) find(ctx context.Context, dir string, env, filters []string, fro
 	}, filters)
 	out, err := c.run(ctx, call{Dir: dir, Env: env, Args: args})
 	if err != nil {
-		return nil, fmt.Errorf("find units: %w", err)
+		return nil, &StepError{Step: StepFind, Err: err}
 	}
 	found, err := readFind(out)
 	if err != nil {
