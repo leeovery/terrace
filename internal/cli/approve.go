@@ -124,7 +124,7 @@ func (c commands) approveFromPrompt(cmd *cobra.Command, code seam.Code, q seam.Q
 		return err
 	}
 	if err := claudecode.Check(c.claudeWhere(r)); err != nil {
-		return within(r, err)
+		return withinClaude(r, err)
 	}
 	if q.IsZero() {
 		return &stepsError{

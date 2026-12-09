@@ -311,9 +311,9 @@ var wordings = []wording{
 	as(outside),
 	as(namedAlike),
 	as(unpinned),
-	as(notSetUp),
+	spoken(notSetUp),
 	as(undone),
-	as(settingsUnread),
+	spoken(settingsUnread),
 	as(changedMeanwhile),
 }
 

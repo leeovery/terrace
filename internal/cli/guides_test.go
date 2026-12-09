@@ -53,7 +53,7 @@ func TestTheSetupCommandsSayWhatTheyDo(t *testing.T) {
 			"steps of a run, approval, refusals, every exit status and every --json field.\n" +
 			"terrace claude writes the same text into the repo as a Claude Code skill.\n\n" +
 			"It runs anywhere, and reads nothing.\n"},
-		{"claude", "Write terrace's ask rules, hook and skill into the repo's Claude Code settings\n"},
+		{"claude", "Set up Claude Code in this repo, so the agent asks you before it approves a run\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.command, func(t *testing.T) {
