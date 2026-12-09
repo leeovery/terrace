@@ -559,7 +559,7 @@ func unguardedAccounts() []lists.Account {
 
 // outOfReach is a login, and a write-access check, the cloud out of reach
 // couldn't tell.
-var outOfReach = lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-staging: the cloud is out of reach"}
+var outOfReach = lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-staging: AWS didn't answer"}
 
 // 3.4.13, 3.4.21, 5.7: accounts --json gives each account with every
 // everyday profile's login and write-access check, its delete sign-ins and
