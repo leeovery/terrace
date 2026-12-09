@@ -417,3 +417,19 @@ func TestClaudeNamesASettingThatUndoesTheHookFromAFolderBelowTheRoot(t *testing.
 		t.Errorf("terrace claude = %d, %q; want 0 and %q", code, stdout, want)
 	}
 }
+
+// The repo's settings that aren't JSON refuse claude in terrace's words,
+// the parser's on a line of their own.
+func TestClaudeRefusesSettingsThatArentJSON(t *testing.T) {
+	w := newWorld(t)
+	w.onDisk()
+	writeFile(t, filepath.Join(w.root, ".claude", "settings.json"), `{bad`)
+
+	code, _, stderr := w.terrace("claude")
+
+	const want = "terrace: .claude/settings.json isn't valid JSON, so the agent can't approve runs through Claude Code until it's fixed\n" +
+		"  jsontext: invalid character 'b' at start of value after offset 1\n"
+	if code != 3 || stderr != want {
+		t.Errorf("terrace claude = %d, %q; want 3 and %q", code, stderr, want)
+	}
+}

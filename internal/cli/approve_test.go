@@ -168,8 +168,8 @@ func TestApproveFromThePromptTakesAPlansOffer(t *testing.T) {
 }
 
 // 5.4.5, 5.S19: with no terminal, approve refuses in a repo whose
-// settings lack terrace's ask rules and hook, naming terrace claude, and
-// approves nothing.
+// settings lack terrace's ask rules and hook, each it lacks on a line of
+// its own, naming terrace claude, and approves nothing.
 func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 	w := newWorld(t)
 	w.root = t.TempDir()
@@ -179,6 +179,11 @@ func TestApproveRefusesARepoNotSetUp(t *testing.T) {
 
 	want := "terrace: Claude Code isn't set up for terrace in this repo: .claude/settings.json is missing terrace's ask rules and hook, " +
 		"which make the agent ask you before it approves, so the agent can't approve runs through Claude Code\n" +
+		"  ask rule  Bash(terrace approve *)\n" +
+		"  ask rule  Edit(/terrace.hcl)\n" +
+		"  ask rule  Edit(/.claude/settings.json)\n" +
+		"  ask rule  Edit(/.claude/settings.local.json)\n" +
+		"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails\n" +
 		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace claude\n"
 	if code != 3 || stdout != "" || stderr != want {
 		t.Errorf("terrace approve = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
@@ -204,6 +209,7 @@ func TestApproveRefusesATimeoutClaudeResolvesNamingClaude(t *testing.T) {
 
 	want := "terrace: Claude Code isn't set up for terrace in this repo: .claude/settings.json is missing some of terrace's ask rules and hook, " +
 		"which make the agent ask you before it approves, so the agent can't approve runs through Claude Code\n" +
+		"  hook      PreToolUse on Bash and Monitor: terrace hook || exit 2, blocking where it fails\n" +
 		"\nnext\n  add terrace's ask rules and hook to the repo's Claude Code settings\n    terrace claude\n"
 	if code != 3 || stderr != want {
 		t.Errorf("terrace approve = %d, %q; want 3 and %q", code, stderr, want)

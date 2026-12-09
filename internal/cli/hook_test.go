@@ -220,7 +220,7 @@ func TestHookRefusesAnApproveOfARunWithNoDeleteSignIn(t *testing.T) {
 	got := w.hook(w.toolCall("terrace approve k7f2"))
 
 	const want = "run k7f2 can't be approved: it needs a delete sign-in, and none was set up when it started. " +
-		"See how to set one up with terrace accounts, then plan it again."
+		"See how to set up a delete sign-in with terrace accounts, then plan it again with terrace apply acme-prod/production."
 	if got == nil || got.Decision.Permission != "deny" || got.Decision.Reason != want || got.Decision.UpdatedInput != nil {
 		t.Errorf("the hook's decision = %+v; want a deny, %q", got, want)
 	}

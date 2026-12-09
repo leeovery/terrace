@@ -99,14 +99,7 @@ func undoneApart(w io.Writer, r runs.Repo, changes claudecode.Changes) error {
 	}
 	for _, u := range changes.Unread {
 		u.Path = shownPath(r, u.Path)
-		lead, detail := unreadSettings(&u)
-		if _, err := fmt.Fprintln(w, lead); err != nil {
-			return err
-		}
-		if detail == "" {
-			continue
-		}
-		if _, err := fmt.Fprintf(w, "  %s\n", detail); err != nil {
+		if _, err := fmt.Fprintln(w, settingsUnread(&u, voice{})); err != nil {
 			return err
 		}
 	}
@@ -317,13 +310,21 @@ func withinClaude(r runs.Repo, err error) error {
 	return within(r, err)
 }
 
-func notSetUp(e *claudecode.NotSetUpError) string {
+// notSetUp words the repo's settings lacking items the approval gate
+// needs, each it lacks a line of detail, as terrace claude lists it.
+func notSetUp(e *claudecode.NotSetUpError, _ voice) said {
 	missing := "terrace's ask rules and hook"
 	if len(e.Missing) < len(claudecode.Needed()) {
 		missing = "some of " + missing
 	}
-	return fmt.Sprintf("Claude Code isn't set up for terrace in this repo: %s is missing %s, which make the agent ask you before it approves, so the agent can't approve runs through Claude Code",
+	lead := fmt.Sprintf("Claude Code isn't set up for terrace in this repo: %s is missing %s, which make the agent ask you before it approves, so the agent can't approve runs through Claude Code",
 		claudecode.SettingsFile, missing)
+	detail := make([]string, len(e.Missing))
+	for i, it := range e.Missing {
+		what, holds := item(it)
+		detail[i] = fmt.Sprintf("%-9s %s", what, holds)
+	}
+	return said{lead: lead, detail: detail}
 }
 
 func undone(e *claudecode.UndoneError) string {
@@ -356,29 +357,20 @@ func changedMeanwhile(e *claudecode.ChangedError) string {
 	return fmt.Sprintf("%s changed while terrace claude asked, so nothing is written: run terrace claude again", e.Path)
 }
 
-// settingsUnread words settings that can't be read, the reader's own
-// words after terrace's.
-func settingsUnread(e *claudecode.SettingsError) string {
-	lead, detail := unreadSettings(e)
-	if detail == "" {
-		return lead
-	}
-	return lead + ": " + detail
-}
-
-// unreadSettings is what terrace says of settings that can't be read, and
-// the reader's own words of why, empty where terrace's say it all.
-func unreadSettings(e *claudecode.SettingsError) (lead, detail string) {
+// settingsUnread words settings that can't be read: what's wrong, in
+// terrace's words, then the reader's own as detail, none where terrace's
+// say it all.
+func settingsUnread(e *claudecode.SettingsError, _ voice) said {
 	if shape, ok := errors.AsType[*claudecode.ShapeError](e.Err); ok {
 		at := "its top level"
 		if shape.At != "" {
 			at = shape.At
 		}
-		return fmt.Sprintf("%s isn't valid Claude Code settings: %s holds the wrong kind of value, so the agent can't approve runs through Claude Code until it's fixed",
-			e.Path, at), ""
+		return said{lead: fmt.Sprintf("%s isn't valid Claude Code settings: %s holds the wrong kind of value, so the agent can't approve runs through Claude Code until it's fixed",
+			e.Path, at)}
 	}
 	if _, ok := errors.AsType[*jsontext.SyntacticError](e.Err); ok {
-		return fmt.Sprintf("%s isn't valid JSON, so the agent can't approve runs through Claude Code until it's fixed", e.Path), osCause(e.Err)
+		return said{lead: fmt.Sprintf("%s isn't valid JSON, so the agent can't approve runs through Claude Code until it's fixed", e.Path), detail: detailOf(osCause(e.Err))}
 	}
-	return fmt.Sprintf("%s can't be read, so the agent can't approve runs through Claude Code until it can", e.Path), osCause(e.Err)
+	return said{lead: fmt.Sprintf("%s can't be read, so the agent can't approve runs through Claude Code until it can", e.Path), detail: detailOf(osCause(e.Err))}
 }

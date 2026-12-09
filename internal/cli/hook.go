@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -337,7 +338,7 @@ func (c commands) cwd(named string) (string, error) {
 // that can't be read.
 func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code) *hookDecision {
 	zone := c.deps.Now().Location()
-	st, err := c.runState(ctx, in.Cwd, code)
+	r, st, err := c.runState(ctx, in.Cwd, code)
 	if err != nil {
 		return deny(message(err, zone))
 	}
@@ -345,7 +346,7 @@ func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code)
 		return deny(message(&record.NotWaitingError{Run: st}, zone))
 	}
 	if st.SignInMissing {
-		return deny(signInMissingRefused(st.Code))
+		return deny(refusedWithSteps(&record.SignInMissingError{Run: st}, r, zone))
 	}
 	input, err := withCommand(in.ToolInput, approveLine(code, st.Question))
 	if err != nil {
@@ -354,34 +355,39 @@ func (c commands) askApproval(ctx context.Context, in hookInput, code seam.Code)
 	return ask(flow.OneLine(brief(st, st.Target.String(), zone)), input)
 }
 
-// signInMissingRefused words the hook's refusal of an approve of run code,
-// whose delete sign-in wasn't set up when it started: no approval can pass
-// it, so it says how to set one up, and to plan again.
-func signInMissingRefused(code seam.Code) string {
-	return "run " + string(code) + " can't be approved: it needs a delete sign-in, and none was set up when it started. " +
-		"See how to set one up with terrace accounts, then plan it again."
+// refusedWithSteps is err, an error of a command run in r, as the hook's
+// refusal words it: as approve does, then its next steps in a sentence,
+// each with its command, since the agent reads no next block here.
+func refusedWithSteps(err error, r runs.Repo, zone *time.Location) string {
+	steps := next(err, r)
+	words := make([]string, len(steps))
+	for i, s := range steps {
+		words[i] = s.Lead + " with " + s.Command
+	}
+	return message(err, zone) + ". " + capitalised(strings.Join(words, ", ")) + "."
 }
 
 // runState is the run code names, as it stands, in the repo of the folder
-// cwd, or the folder the command runs in where Claude Code names none.
-func (c commands) runState(ctx context.Context, cwd string, code seam.Code) (record.RunState, error) {
+// cwd, or the folder the command runs in where Claude Code names none, and
+// that repo.
+func (c commands) runState(ctx context.Context, cwd string, code seam.Code) (runs.Repo, record.RunState, error) {
 	cwd, err := c.cwd(cwd)
 	if err != nil {
-		return record.RunState{}, err
+		return runs.Repo{}, record.RunState{}, err
 	}
 	r, err := c.deps.Records.Open(ctx, cwd)
 	if err != nil {
-		return record.RunState{}, err
+		return runs.Repo{}, record.RunState{}, err
 	}
 	run, err := r.Store.Run(code)
 	if err != nil {
-		return record.RunState{}, err
+		return runs.Repo{}, record.RunState{}, err
 	}
 	st, err := runs.State(ctx, run)
 	if err == nil {
 		err = st.Unreadable
 	}
-	return st, err
+	return r, st, err
 }
 
 // withCommand is the tool's input with its command line command, every
