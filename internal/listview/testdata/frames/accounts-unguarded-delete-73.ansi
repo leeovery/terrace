@@ -1,7 +1,7 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m                                              [0;2m~/infra
 
-[0m [0;2ma delete sign-in is the second sign-in terrace asks for before a delete
-[0m [0;2mor replace, in a tier where you approve
+[0m [0;2ma delete sign-in is a second sign-in terrace asks for before a delete,
+[0m [0;2mreplace or destroy in a tier where you approve
 
 [0m [0;36m·[0m terrace doesn't know which AWS accounts this repo uses
    [0;2mname them in an account_guard block in terrace.hcl, and this will

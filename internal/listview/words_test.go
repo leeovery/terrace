@@ -448,7 +448,7 @@ func TestATierWithNoDeleteSigninIsFlagged(t *testing.T) {
 
 			got := text(listview.Accounts{Repo: "~/infra", Accounts: accs, When: listedAt}.Rows(120)) + "\n"
 
-			if n := strings.Count(got, tt.want); n != 1 || !strings.Contains(got, "a delete sign-in is the second sign-in") {
+			if n := strings.Count(got, tt.want); n != 1 || !strings.Contains(got, "a delete sign-in is a second sign-in") {
 				t.Errorf("accounts reads\n%s\nwant staging flagged once, not %d times, and what a delete sign-in is", got, n)
 			}
 		})
@@ -623,7 +623,7 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 	pointer := "to list every account, name them in an account_guard block in terrace.hcl"
 	link := "\n   how: github.com/leeovery/terrace, docs/config.md\n"
 	unknownAll := " · terrace doesn't know which AWS accounts this repo uses\n"
-	gloss := " a delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you approve\n"
+	gloss := " a delete sign-in is a second sign-in terrace asks for before a delete, replace or destroy in a tier where you approve\n"
 	signin := []lists.DeleteSignin{{Profile: "acme-delete", NotSetUp: lists.SigninMissing}}
 	chosenDeleting := chosen
 	chosenDeleting.DeleteSignins = signin

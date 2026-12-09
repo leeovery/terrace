@@ -402,8 +402,8 @@ func idleWorld() home.World {
 	k := k7f2()
 	k.State, k.EndedAt, k.Rounds, k.ExpiresAt = seam.StateDone, seamtest.At(14, 26, 0), 2, time.Time{}
 	k.Finished = &seam.RunFinished{End: seam.StateDone, Totals: seam.Totals{Add: 17, Change: 20, Replace: 1, Destroy: 2, Import: 1}}
-	for _, u := range []string{"database", "service", "dns", "alb", "cache", "queue"} {
-		k.Finished.Results = append(k.Finished.Results, seam.Result{Unit: prod("api/" + u), Outcome: seam.OutcomeApplied, Round: 1})
+	for i, u := range []string{"database", "dns", "alb", "cache", "queue", "service"} {
+		k.Finished.Results = append(k.Finished.Results, seam.Result{Unit: prod("api/" + u), Outcome: seam.OutcomeApplied, Round: 1 + i/5})
 	}
 	m := m3q9()
 	m.State, m.EndedAt, m.Progress = seam.StateDone, seamtest.At(14, 12, 0), nil

@@ -11,12 +11,12 @@
    ops      5 units        │   queue      production  18m ago    │
                            │   secrets    production  2w ago     │
                            │   service    production  9m ago     │
+                           │                                     │
 
  recent runs
  ✓ k7f2  apply   acme-prod/production      done 14:26 · 6 units changed over 2 rounds  14:00  by agent
  ✓ m3q9  plan    acme-staging/staging/api  planned 14:12                               14:08  by agent
    ▼ 11 more runs
-
 
  logins  ✓ acme-prod   ✓ acme-staging   ✗ acme-shared logged out; to log in:
    aws sso login --profile acme-shared

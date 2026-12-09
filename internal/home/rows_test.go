@@ -188,29 +188,42 @@ func TestALongNameIsCutSoEveryColumnKeepsItsRoom(t *testing.T) {
 
 // Short of room, the logins count the accounts logged in, and how many of
 // them can delete where any can, and name those that aren't, each with its
-// own ▲ where its login can. The accounts that aren't logged in, and every
-// ▲, never give way: at 52 columns the count of those that can delete is a
-// ▲ alone, and the words to the login command go.
+// own ▲ where its login can, the account whose login command shows under
+// the line leading to it. The accounts that aren't logged in, and every ▲,
+// never give way and are never cut: where no line naming them fits, both
+// are counted, each count with its ▲, and the line under points to the
+// list that names them.
 func TestTheShortLoginsMarkWhoCanDelete(t *testing.T) {
 	t.Parallel()
 	outDeleting := signedOut("acme-shared")
 	outDeleting.Write.CanDelete = cloud.CanDeleteYes
+	twoOut := []home.Login{login(signedIn("acme-prod")), login(signedOut("acme-staging")), login(outDeleting)}
+	threeOut := []home.Login{login(signedOut("acme-prod")), login(signedOut("acme-staging")), login(outDeleting)}
 	tests := []struct {
 		name   string
 		logins []home.Login
-		want   string
+		cols   int
+		want   []string
 	}{
-		{"one logged out can delete", []home.Login{login(signedIn("acme-prod")), login(signedIn("acme-staging")), login(outDeleting)},
-			" ✓ 2 accounts logged in  ✗ acme-shared logged out ▲"},
-		{"one logged in can delete", []home.Login{login(deleting("acme-prod")), login(signedIn("acme-staging")), login(signedOut("acme-shared"))},
-			" ✓ 2 accounts logged in ▲  ✗ acme-shared logged out"},
+		{"one logged out can delete", []home.Login{login(signedIn("acme-prod")), login(signedIn("acme-staging")), login(outDeleting)}, 52,
+			[]string{" ✓ 2 accounts logged in  ✗ acme-shared logged out ▲"}},
+		{"one logged in can delete", []home.Login{login(deleting("acme-prod")), login(signedIn("acme-staging")), login(signedOut("acme-shared"))}, 52,
+			[]string{" ✓ 2 accounts logged in ▲  ✗ acme-shared logged out"}},
+		{"one logged in and one logged out can delete", []home.Login{login(deleting("acme-prod")), login(signedIn("acme-staging")), login(outDeleting)}, 52,
+			[]string{" ✓ 2 accounts logged in ▲  ✗ 1 account logged out ▲", "   terrace accounts to see which"}},
+		{"two logged out at 52", twoOut, 52, []string{" ✓ 1 account logged in  ✗ 2 accounts logged out ▲", "   terrace accounts to see which"}},
+		{"two logged out at 73", twoOut, 73, []string{" ✓ 1 account logged in  ✗ 2 accounts logged out ▲", "   terrace accounts to see which"}},
+		{"three logged out at 52", threeOut, 52, []string{" ✗ 3 accounts logged out ▲", "   terrace accounts to see which"}},
+		{"three logged out at 73", threeOut, 73, []string{" ✗ 3 accounts logged out ▲", "   terrace accounts to see which"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			w := homeWorld()
 			w.Logins = tt.logins
-			if lines := drawn(t, w, screen.Size{Cols: 52, Rows: 30}); !has(lines, tt.want) {
+			lines := drawn(t, w, screen.Size{Cols: tt.cols, Rows: 30})
+			at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, tt.want[0]) })
+			if at < 0 || lines[at] != tt.want[0] || len(tt.want) > 1 && (at+1 >= len(lines) || lines[at+1] != tt.want[1]) {
 				t.Errorf("home reads\n%s\nwant %q in it", strings.Join(lines, "\n"), tt.want)
 			}
 		})

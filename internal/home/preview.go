@@ -109,7 +109,7 @@ func applied(a *runs.Apply, now time.Time) []ink.Span {
 }
 
 // drift is a unit's drift line: the first resource changed outside it and
-// how many more, then which run's plan found it, and when.
+// how many more, then when it was found and by which run.
 func (h *Home) drift(d *runs.Drift, now time.Time) line {
 	l := line{label: "drift", parts: []ink.Span{ink.S("▲ ", ink.YellowPen)}}
 	if len(d.Resources) > 0 {
@@ -122,7 +122,7 @@ func (h *Home) drift(d *runs.Drift, now time.Time) line {
 	if !sameDay(now, d.At, h.world.zone()) {
 		when = flow.Age(now.Sub(d.At))
 	}
-	l.more = []ink.Span{faint("found " + when + " in run " + string(d.Run) + "'s plan")}
+	l.more = []ink.Span{faint("found " + when + " by run " + string(d.Run))}
 	return l
 }
 

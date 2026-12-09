@@ -11,12 +11,12 @@
    ops      [0;2m5 units[0m        [0;2m│[0m   queue      [0;2mproduction[0m  [0;2m18m ago[0m    [0;2m│[0m
                            [0;2m│[0m   secrets    [0;2mproduction[0m  [0;2m2w ago[0m     [0;2m│[0m
                            [0;2m│[0m   service    [0;2mproduction[0m  [0;2m9m ago[0m     [0;2m│[0m
+                           [0;2m│[0m                                     [0;2m│[0m
 
  [0;1mrecent runs[0m
  [0;32m✓[0m [0;1mk7f2[0m  apply   acme-prod/production      done 14:26 · 6 units changed over 2 rounds  [0;2m14:00[0m  [0;2mby agent[0m
  [0;32m✓[0m [0;1mm3q9[0m  plan    acme-staging/staging/api  planned 14:12                               [0;2m14:08[0m  [0;2mby agent[0m
    [0;2m▼ 11 more runs[0m
-
 
  [0;2mlogins[0m  [0;32m✓[0m acme-prod   [0;32m✓[0m acme-staging   [0;31m✗[0m acme-shared[0;2m logged out; to log in:[0m
    [0;36maws sso login --profile acme-shared[0m

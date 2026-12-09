@@ -32,12 +32,14 @@ func (h *Home) command() string {
 }
 
 // logins draws the account logins on row y at now (design/terminal-ui.md,
-// "The logins"), in the first of loginsForms that fits, the last cut where
-// none does. Under them, the first logged out's login command, alone on
-// its line. A login of no account terrace knows is left out, and where
-// every one is, the line says terrace doesn't know the accounts, and what
-// names them. Until the logins first answer, the spinner and that they're
-// being checked (decision 85).
+// "The logins"), in the first of loginsForms that fits whole, and under
+// them, the login command of the first account not logged in that has one,
+// alone on its line. Where no form fits, the accounts are counted, as
+// counted says, and the line under points to the list that names them. A
+// login of no account terrace knows is left out, and where every one is,
+// the line says terrace doesn't know the accounts, and what names them.
+// Until the logins first answer, the spinner and that they're being
+// checked (decision 85).
 func (h *Home) logins(c *canvas, y int, now time.Time) {
 	if h.world.Logins == nil && h.world.CheckingLogins {
 		c.run(1, y, flow.Spin(flow.FrameAt(now)), faint(" checking logins"))
@@ -49,23 +51,27 @@ func (h *Home) logins(c *canvas, y int, now time.Time) {
 		c.run(1, y, ink.CutSpans([]ink.Span{faint(unknown)}, c.end()-1)...)
 		return
 	}
-	var line []ink.Span
+	cmd := h.command()
 	for _, f := range loginsForms {
-		if line = f.line(known); 1+ink.SpansWidth(line) <= c.end() {
-			break
+		if line := f.line(known, cmd); 1+ink.SpansWidth(line) <= c.end() {
+			c.run(1, y, line...)
+			if cmd != "" {
+				c.put(3, y+1, ink.Verbatim(cmd), ink.CyanPen)
+			}
+			return
 		}
 	}
-	c.run(1, y, ink.CutSpans(line, c.end()-1)...)
-	if cmd := h.command(); cmd != "" {
-		c.put(3, y+1, ink.Verbatim(cmd), ink.CyanPen)
+	c.run(1, y, counted(known)...)
+	if cmd != "" {
+		c.run(3, y+1, ink.S("terrace accounts", ink.CyanPen), faint(" to see which"))
 	}
 }
 
 // loginsForm is a form the logins line takes: every account by name after
 // a faint word saying what they are, or short of room, those logged in
-// counted; a login that can delete saying so, or marked ▲ alone; what
-// follows an account logged out that has a login command; and the gap
-// between accounts, three cells, or two at the narrowest.
+// counted and those that aren't named; a login that can delete saying so,
+// or marked ▲ alone; what follows the account whose login command shows
+// under the line; and the gap between accounts, three cells, or two.
 type loginsForm struct {
 	full, deleteWords bool
 	follows, gap      string
@@ -73,18 +79,19 @@ type loginsForm struct {
 
 // loginsForms are the logins line's forms, widest first. The accounts that
 // aren't logged in, and every ▲, never give way: how many can delete goes
-// first, then the words that lead to the login command, and last a cell of
-// each gap.
+// first, then a cell of each gap, and last the words that lead to the
+// login command.
 var loginsForms = []loginsForm{
 	{full: true, deleteWords: true, follows: "; to log in:", gap: "   "},
 	{deleteWords: true, follows: "; to log in:", gap: "   "},
 	{follows: "; to log in:", gap: "   "},
 	{follows: ":", gap: "   "},
+	{follows: ":", gap: "  "},
 	{gap: "  "},
 }
 
-// line is known's logins in f.
-func (f loginsForm) line(known []Login) []ink.Span {
+// line is known's logins in f, cmd the login command under them.
+func (f loginsForm) line(known []Login, cmd string) []ink.Span {
 	var accounts []ink.Span
 	in, deleting := 0, 0
 	for _, l := range known {
@@ -97,7 +104,7 @@ func (f loginsForm) line(known []Login) []ink.Span {
 				continue
 			}
 		}
-		accounts = f.spaced(accounts, f.named(l)...)
+		accounts = f.spaced(accounts, f.named(l, cmd)...)
 	}
 	if f.full {
 		return slices.Concat([]ink.Span{faint("logins"), ink.S("  ", ink.Plain)}, accounts)
@@ -105,20 +112,20 @@ func (f loginsForm) line(known []Login) []ink.Span {
 	if in == 0 {
 		return accounts
 	}
-	counted := []ink.Span{ink.S("✓", ink.GreenPen), ink.S(" "+flow.Plural(in, "account", "accounts")+" logged in", ink.Plain)}
+	head := []ink.Span{ink.S("✓", ink.GreenPen), ink.S(" "+flow.Plural(in, "account", "accounts")+" logged in", ink.Plain)}
 	switch {
 	case deleting > 0 && f.deleteWords:
-		counted = f.spaced(counted, ink.S("▲ "+strconv.Itoa(deleting)+" can delete", ink.YellowPen))
+		head = f.spaced(head, ink.S("▲ "+strconv.Itoa(deleting)+" can delete", ink.YellowPen))
 	case deleting > 0:
-		counted = append(counted, ink.S(" ", ink.Plain), ink.S("▲", ink.YellowPen))
+		head = append(head, deletesMark()...)
 	}
-	return f.spaced(counted, accounts...)
+	return f.spaced(head, accounts...)
 }
 
 // named is l in f: its mark and account, how it stands where it isn't
-// logged in, that it can delete where it can, and where it has a login
-// command, what follows.
-func (f loginsForm) named(l Login) []ink.Span {
+// logged in, that it can delete where it can, and where its login command
+// is cmd, what follows.
+func (f loginsForm) named(l Login, cmd string) []ink.Span {
 	out := []ink.Span{l.Mark, ink.S(" "+ink.Verbatim(l.Account), ink.Plain)}
 	if !l.SignedIn {
 		out = append(out, faint(" "+l.Short))
@@ -130,7 +137,7 @@ func (f loginsForm) named(l Login) []ink.Span {
 		}
 		out = append(out, ink.S(" ", ink.Plain), ink.S(deletes, ink.YellowPen))
 	}
-	if !l.SignedIn && l.Command != "" {
+	if !l.SignedIn && l.Command != "" && l.Command == cmd {
 		out = append(out, faint(f.follows))
 	}
 	return out
@@ -143,6 +150,52 @@ func (f loginsForm) spaced(spans []ink.Span, more ...ink.Span) []ink.Span {
 		spans = append(spans, ink.S(f.gap, ink.Plain))
 	}
 	return append(spans, more...)
+}
+
+// counted is known's logins counted, the line that fits where no named
+// form does: how many accounts are logged in, and how many aren't, each
+// count followed by ▲ where any account it counts can delete. Those not
+// logged in read logged out where every one is, and else not logged in.
+func counted(known []Login) []ink.Span {
+	var in, out []Login
+	for _, l := range known {
+		if l.SignedIn {
+			in = append(in, l)
+		} else {
+			out = append(out, l)
+		}
+	}
+	var line []ink.Span
+	if len(in) > 0 {
+		line = append(line, ink.S("✓", ink.GreenPen), ink.S(" "+flow.Plural(len(in), "account", "accounts")+" logged in", ink.Plain))
+		line = append(line, deletesIn(in)...)
+	}
+	if len(out) == 0 {
+		return line
+	}
+	if len(line) > 0 {
+		line = append(line, ink.S("  ", ink.Plain))
+	}
+	words := " " + flow.Plural(len(out), "account", "accounts") + " logged out"
+	if slices.ContainsFunc(out, func(l Login) bool { return l.Short != "logged out" }) {
+		words = " " + strconv.Itoa(len(out)) + " not logged in"
+	}
+	line = append(line, ink.S("✗", ink.RedPen), ink.S(words, ink.Plain))
+	return append(line, deletesIn(out)...)
+}
+
+// deletesIn is a ▲ after a space where any of logins can delete, else
+// nothing.
+func deletesIn(logins []Login) []ink.Span {
+	if slices.ContainsFunc(logins, func(l Login) bool { return l.CanDelete }) {
+		return deletesMark()
+	}
+	return nil
+}
+
+// deletesMark is a ▲ after a space.
+func deletesMark() []ink.Span {
+	return []ink.Span{ink.S(" ", ink.Plain), ink.S("▲", ink.YellowPen)}
 }
 
 // keyLine draws the columns' keys on the last row.

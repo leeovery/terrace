@@ -63,8 +63,8 @@ const (
 	// deletes and replaces, as any destroy a human approves, need the
 	// delete sign-in.
 	UnapprovableDeletes Unapprovable = "deletes_and_replaces"
-	// UnapprovableDestroys is a tier where a human approves destroys
-	// alone: its applies, deletes and all, need no approval.
+	// UnapprovableDestroys is a tier where a human approves destroys but
+	// not applies, which there run with no approval or not at all.
 	UnapprovableDestroys Unapprovable = "destroys"
 )
 

@@ -54,7 +54,7 @@ const configDoc = "how: github.com/leeovery/terrace, docs/config.md"
 
 // signinGloss says once what a delete sign-in is, where the list shows
 // one.
-const signinGloss = "a delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you approve"
+const signinGloss = "a delete sign-in is a second sign-in terrace asks for before a delete, replace or destroy in a tier where you approve"
 
 // Rows are the list laid out at a terminal width columns wide. Without the
 // account guard, an account the estate's own config chooses credentials

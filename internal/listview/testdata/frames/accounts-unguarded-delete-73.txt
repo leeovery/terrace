@@ -1,7 +1,7 @@
  terrace ─ accounts                                              ~/infra
 
- a delete sign-in is the second sign-in terrace asks for before a delete
- or replace, in a tier where you approve
+ a delete sign-in is a second sign-in terrace asks for before a delete,
+ replace or destroy in a tier where you approve
 
  · terrace doesn't know which AWS accounts this repo uses
    name them in an account_guard block in terrace.hcl, and this will

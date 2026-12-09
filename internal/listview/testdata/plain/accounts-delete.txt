@@ -1,6 +1,6 @@
  terrace ─ accounts                                                                                ~/infra · 3 accounts
 
- a delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you approve
+ a delete sign-in is a second sign-in terrace asks for before a delete, replace or destroy in a tier where you approve
 
  ▲ acme-prod: your everyday login, acme-prod, can delete, so the agent could delete without your delete sign-in
      to fix: let that login plan and apply but not delete, so deletes in production need the delete sign-in

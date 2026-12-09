@@ -1,7 +1,7 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m                                                                    [0;2m~/infra · 3 accounts
 
-[0m [0;2ma delete sign-in is the second sign-in terrace asks for before a delete or replace, in a tier where you
-[0m [0;2mapprove
+[0m [0;2ma delete sign-in is a second sign-in terrace asks for before a delete, replace or destroy in a tier where
+[0m [0;2myou approve
 
 [0m [0;33m▲[0m tier staging names no delete sign-in, so nothing can approve a delete or replace there
      [0;2mto fix: name a delete_signin profile for tier staging in terrace.hcl

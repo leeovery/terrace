@@ -1,7 +1,7 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m                                  [0;2m~/infra · 1 account
 
-[0m [0;2ma delete sign-in is the second sign-in terrace asks for before a delete
-[0m [0;2mor replace, in a tier where you approve
+[0m [0;2ma delete sign-in is a second sign-in terrace asks for before a delete,
+[0m [0;2mreplace or destroy in a tier where you approve
 
 [0m [0;32m✓[0m [0;1macme-prod[0m   [0;2m111122223333[0m   logged in · 6h 49m left
    [0;2mdelete sign-in[0m  [0;2mset up, as profile [0macme-prod-delete
