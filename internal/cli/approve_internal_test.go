@@ -29,7 +29,7 @@ func TestALateApprovePlansAgainOnlyWhereNothingWasApproved(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			e := &record.NotWaitingError{Run: record.RunState{State: seam.StateExpired, Answers: tt.answers}, Asked: q, Answered: &expired}
+			e := &record.NotWaitingError{Run: record.RunState{State: seam.StateExpired, Question: q, Answers: tt.answers}, Asked: q, Answered: &expired}
 			if got := expiredUnanswered(e); got != tt.want {
 				t.Errorf("expiredUnanswered() = %v, want %v", got, tt.want)
 			}

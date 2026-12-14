@@ -272,5 +272,5 @@ ace
  · imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
  3 resources will be destroyed. Apply 39 changes across 23 units?
- a apply, then sign in   q not now
+ a apply, then your delete sign-in   q not now
 

@@ -309,13 +309,13 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 	}{
 		{"its code expired", fmt.Errorf("device sign-in: %w", cloud.ErrCodeExpired), true, nil, "The code expired before anyone used it."},
 		{"the wrong user", fmt.Errorf("profile acme-prod-delete: %w", cloud.ErrRoleRefused), true, nil, "so it doesn't count"},
-		{"denied in the browser", cloud.ErrSignInDenied, true, nil, "The sign-in was denied in the browser."},
-		{"no run listening", nil, false, nil, "The sign-in failed: the run didn't take the sign-in. Your approval still counts until 15:00: press s for a new code."},
+		{"denied in the browser", cloud.ErrSignInDenied, true, nil, "The delete sign-in was denied in the browser."},
+		{"no run listening", nil, false, nil, "The delete sign-in failed: the run didn't take it. Your approval still counts until 15:00: press s for a new code."},
 		{"keys of another account", nil, true, []handoff.Refusal{handoff.RefusedAccount},
-			"The sign-in failed: it signed in to a different account than acme-prod-delete's. Your approval still counts until 15:00. r reject"},
+			"The delete sign-in failed: it signed in to a different account than acme-prod-delete's. Your approval still counts until 15:00. r reject"},
 		{"keys the run can't record", nil, true, []handoff.Refusal{handoff.RefusedUnrecorded},
-			"The sign-in failed: the sign-in worked, but the run couldn't save it."},
-		{"keys the run can't check, each time", nil, true, unchecked, "The sign-in failed: the run couldn't check the sign-in with AWS. Your approval still counts until 15:00: press s for a new code."},
+			"The delete sign-in failed: it went through, but the run couldn't save it."},
+		{"keys the run can't check, each time", nil, true, unchecked, "The delete sign-in failed: the run couldn't check it with AWS. Your approval still counts until 15:00: press s for a new code."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -366,7 +366,7 @@ func TestKeysTheRunCouldntCheckAreHandedOverAgain(t *testing.T) {
 	waitUntil(t, func() bool { return strings.Contains(drawn(), "delete sign-in 14:") })
 	detach()
 
-	if strings.Contains(drawn(), "The sign-in failed") || len(taken) != 1 {
+	if strings.Contains(drawn(), "The delete sign-in failed") || len(taken) != 1 {
 		t.Errorf("the run took %d sets, the view drawing\n%s\nwant the keys taken on their second hand-over, nothing failed", len(taken), drawn())
 	}
 }

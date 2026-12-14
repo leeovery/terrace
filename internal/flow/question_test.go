@@ -85,7 +85,7 @@ func TestOneKeypressAnswersTheQuestion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fw, got, ended, cancel := asked(t, seamtest.K7F2(), at)
-				if !fw.out.shows("3 resources will be destroyed. Apply 39 changes across 23 units?   a approve, then sign in   r reject") {
+				if !fw.out.shows("3 resources will be destroyed. Apply 39 changes across 23 units?\n a approve, then your delete sign-in   r reject") {
 					t.Fatalf("the block reads %q, want the question and its keys", fw.out.block)
 				}
 				for _, k := range tt.keys {
@@ -196,7 +196,7 @@ func TestQLeavesAPlansOfferStanding(t *testing.T) {
 		at := seamtest.K7F2Asking
 		fw, got, ended, cancel := asked(t, seamtest.K7F2Offer(), at)
 		defer cancel()
-		if !fw.out.shows("3 resources will be destroyed. Apply 39 changes across 23 units?   a apply, then sign in   q not now") {
+		if !fw.out.shows("3 resources will be destroyed. Apply 39 changes across 23 units?\n a apply, then your delete sign-in   q not now") {
 			t.Fatalf("the block reads %q, want the offer and its keys", fw.out.block)
 		}
 		fw.keys <- typed('r', at, time.Second)

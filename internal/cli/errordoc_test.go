@@ -405,6 +405,11 @@ func TestACommandSaysWhatArgumentsItTakes(t *testing.T) {
 		{[]string{"runs", "today"}, "runs takes no arguments: terrace runs"},
 		{[]string{"wait", "k7f2", "b6m3"}, "wait takes one run's code, not 2: terrace wait <code>"},
 		{[]string{"ls", "a", "b"}, "ls takes at most one path, not 2: terrace ls [path]"},
+		{[]string{"approve"}, "approve needs a run's code: terrace approve <code>"},
+		{[]string{"approve", "k7f2", "b6m3"}, "approve takes one run's code, not 2: terrace approve <code>"},
+		{[]string{"hook", "x"}, "hook takes no arguments: terrace hook"},
+		{[]string{"claude", "x"}, "claude takes no arguments: terrace claude"},
+		{[]string{"setup", "x"}, "setup takes no arguments: terrace setup"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {

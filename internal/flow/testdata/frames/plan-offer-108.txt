@@ -263,5 +263,6 @@
  ▲ reverts aws_security_group.db, changed outside OpenTofu (api/database)
  · imports aws_s3_bucket.logs, with no change to it (data/bucket)
 
- 3 resources will be destroyed. Apply 39 changes across 23 units?   a apply, then sign in   q not now
+ 3 resources will be destroyed. Apply 39 changes across 23 units?
+ a apply, then your delete sign-in   q not now
 

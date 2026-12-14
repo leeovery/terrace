@@ -70,49 +70,51 @@ func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, i
 	return markQuiet, []string{string(ev.End) + " " + Clock(at, v.opt.Zone), took}, ink.Plain
 }
 
-// expiredFacts are an expired run's facts but its time: when, and how far
-// its round had come: a plan's not applied; a round's not approved, with
-// what applied before it; or approved, its apply not begun or its delete
-// sign-in not given, with what applied where any did.
+// expiredFacts are an expired run's facts but its time: when and how far
+// its round had come, with what applied before it where its round wasn't
+// approved, or where any did.
 func (v *View) expiredFacts(at time.Time, n int) []string {
-	when := Clock(at, v.opt.Zone)
-	var facts []string
-	switch {
-	case v.run.Verb == config.VerbPlan && !v.offerTaken():
-		return []string{"plan expired " + when + ", not applied"}
-	case v.lapsed == lapseSigningIn:
-		facts = []string{"expired " + when, "waiting for the delete sign-in"}
-	case v.lapsed == lapseApproved:
-		facts = []string{"expired " + when, "approved, not applied"}
-	default:
-		return []string{"expired " + when + ", not approved", appliedWords(n)}
+	l := v.lapsed
+	if v.run.Verb == config.VerbPlan && !v.offerTaken() {
+		l = seam.LapsePlan
 	}
-	if n > 0 {
+	facts := Expired(Clock(at, v.opt.Zone), l)
+	if l == seam.LapseUnapproved || l != seam.LapsePlan && n > 0 {
 		facts = append(facts, appliedWords(n))
 	}
 	return facts
 }
 
-// lapse is how far a round had come as its plan expired: unanswered, or
-// approved, its apply not begun or its delete sign-in not given.
-type lapse int
-
-const (
-	lapseUnanswered lapse = iota
-	lapseApproved
-	lapseSigningIn
-)
+// Expired are an expired round's facts, the same wherever one is told: it
+// expired, at at where at isn't empty, and how far it had come (decision
+// 87.6).
+func Expired(at string, l seam.Lapse) []string {
+	expired := "expired"
+	if at != "" {
+		expired += " " + at
+	}
+	switch l {
+	case seam.LapsePlan:
+		return []string{"plan " + expired + ", not applied"}
+	case seam.LapseApproved:
+		return []string{expired, "approved, not applied"}
+	case seam.LapseSigningIn:
+		return []string{expired, "waiting for the delete sign-in"}
+	case seam.LapseUnapproved:
+	}
+	return []string{expired + ", not approved"}
+}
 
 // lapseOf is how far the round had come as answer a came to a question
 // already answered: an expiry after its approval.
-func (v *View) lapseOf(a seam.Answer) lapse {
+func (v *View) lapseOf(a seam.Answer) seam.Lapse {
 	switch {
 	case a != seam.AnswerExpired:
-		return lapseUnanswered
+		return seam.LapseUnapproved
 	case v.signingIn:
-		return lapseSigningIn
+		return seam.LapseSigningIn
 	}
-	return lapseApproved
+	return seam.LapseApproved
 }
 
 // failedFacts are a failed run's facts but its time: when, the units that

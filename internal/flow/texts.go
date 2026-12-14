@@ -16,8 +16,8 @@ import (
 // times read in (design/terminal-ui.md, "Text outside the terminal");
 // whether the summary's question stands, unanswered; whether it's a
 // plan's, which can still be applied; whether it can't be approved, as no
-// delete sign-in was set up when the run started (5.1.6); and how the
-// summary's question was answered, and when.
+// delete sign-in was set up when the run started (5.1.6); how the
+// summary's question was answered, and when; and where the run stands.
 type Brief struct {
 	Run     seam.RunStarted
 	Summary seam.Summary
@@ -33,6 +33,17 @@ type Brief struct {
 	// landed; AnsweredAt is when, an expiry's the plan's expiry.
 	Answer     seam.Answer
 	AnsweredAt time.Time
+	State      seam.State
+	// Held is whether the run's approval is held for the apply login,
+	// which is logged out.
+	Held bool
+	// Applies is whether the run applies: an apply or a destroy, or a plan
+	// whose plan was taken to apply.
+	Applies bool
+	// EndedAt is when the run ended, zero while it hasn't; Lapse, once it
+	// expired, how far its round had come.
+	EndedAt time.Time
+	Lapse   seam.Lapse
 }
 
 // needs is what the run's question asks for.
@@ -78,37 +89,84 @@ func Compact(b Brief) string {
 	if totals := totalWords(sum.Totals()); totals != "" {
 		lines = append(lines, totals)
 	}
-	lines = append(append(lines, unitsChanging(len(sum.Units), len(sum.Unchanged)), ""), b.ending()...)
+	lines = append(append(lines, b.unitsChanging(), ""), b.ending()...)
 	return strings.Join(lines, "\n") + "\n"
 }
 
 // when is the compact summary's line of times: when the run planned; then,
 // while its question stands, when the plan expires and what approving it
-// needs, or that it can't be approved; once the question is answered, how
+// needs, or that it can't be approved; once it's approved, when, and what
+// the run waits on the person for, until when; and once it has ended, how
 // and when.
 func (b Brief) when() []string {
 	sum := b.Summary
 	when := []string{"planned " + Clock(sum.PlannedAt, b.zone())}
-	switch {
-	case b.Standing:
-		if !sum.ExpiresAt.IsZero() {
-			when = append(when, "plan expires "+ClockOn(sum.ExpiresAt, sum.PlannedAt, b.zone()))
-		}
+	if b.Standing {
+		when = append(when, b.expires()...)
 		if b.SignInMissing {
 			return append(when, "can't be approved: no delete sign-in was set up")
 		}
 		if needs := b.needs(); needs != seam.NeedNone && needs != "" {
 			when = append(when, "needs "+NeedWords(needs))
 		}
-	case b.Answer != "":
-		when = append(when, string(b.Answer)+" "+Clock(b.AnsweredAt, b.zone()))
+		return when
+	}
+	if b.Answer == seam.AnswerApproved {
+		when = append(when, "approved "+Clock(b.AnsweredAt, b.zone()))
+	}
+	switch {
+	case b.State.Ended():
+		return append(when, b.ended()...)
+	case b.Held:
+		return append(append(when, "apply login logged out"), b.expires()...)
+	case b.State == seam.StateSigningIn:
+		return append(append(when, "waiting for your delete sign-in"), b.expires()...)
 	}
 	return when
 }
 
+// expires is when the summary's plan expires, where it does.
+func (b Brief) expires() []string {
+	if b.Summary.ExpiresAt.IsZero() {
+		return nil
+	}
+	return []string{"plan expires " + ClockOn(b.Summary.ExpiresAt, b.Summary.PlannedAt, b.zone())}
+}
+
+// ended is how and when the run ended, as its close words it: a run done
+// by what it did, but a plan, which the line already says; an expired one
+// with how far its round had come; any other by its end.
+func (b Brief) ended() []string {
+	at := ClockOn(b.EndedAt, b.Summary.PlannedAt, b.zone())
+	switch b.State {
+	case seam.StateDone:
+		if word := doneWord(b.Run.Verb, b.Applies); word != "planned" {
+			return []string{word + " " + at}
+		}
+		return nil
+	case seam.StateExpired:
+		return Expired(at, b.Lapse)
+	case seam.StateFailed, seam.StateCancelled, seam.StateRejected, seam.StatePlanning, seam.StatePlanned,
+		seam.StateWaiting, seam.StateSigningIn, seam.StateApplying, seam.StateDestroying, seam.StateCancelling:
+	}
+	return []string{string(b.State) + " " + at}
+}
+
 // unitsChanging is how many of the plan's units will change, and how many
-// won't, where any won't.
-func unitsChanging(changing, unchanged int) string {
+// won't, where any won't; once the run has ended, its plan's counts, in no
+// tense, as what it did is said above them.
+func (b Brief) unitsChanging() string {
+	changing, unchanged := len(b.Summary.Units), len(b.Summary.Unchanged)
+	if b.State.Ended() {
+		line := "its plan: " + Plural(changing, "unit", "units") + " to change"
+		if changing == 0 {
+			line = "its plan: no units to change"
+		}
+		if unchanged > 0 {
+			line += ", " + strconv.Itoa(unchanged) + " unchanged"
+		}
+		return line
+	}
 	line := Plural(changing, "unit", "units") + " will change"
 	if changing == 0 {
 		line = "no units will change"
@@ -121,11 +179,16 @@ func unitsChanging(changing, unchanged int) string {
 
 // ending is where the compact summary sends the reader: to approve the
 // question that stands, or apply the plan, in watch; where it can't be
-// approved, to see how to set a delete sign-in up, then plan again; and
-// where no question stands, to see the run in full.
+// approved, to see how to set a delete sign-in up, then plan again; to
+// watch, where the run waits on the person, approved; and else, to see the
+// run in full.
 func (b Brief) ending() []string {
 	watch := seam.StepCommand(seam.StepKindWatch, b.Run, "")
 	switch {
+	case b.Held:
+		return []string{"to watch it go on once you log in:", watch}
+	case b.State == seam.StateSigningIn:
+		return []string{"to give your delete sign-in:", watch}
 	case !b.Standing:
 		return []string{"to see the run in full:", seam.StepCommand(seam.StepKindShow, b.Run, "")}
 	case b.SignInMissing:

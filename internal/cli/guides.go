@@ -15,7 +15,7 @@ func (c commands) setupCommand() *cobra.Command {
 		"Print the guide an agent follows to set terrace up for an estate",
 		"Print the guide an AI agent follows to set terrace up for an estate: what\n"+
 			"terrace needs, how to work out the estate's policy with you, every setting of\n"+
-			"terrace.hcl, the credentials, how to check the config, and how to wire up\n"+
+			"terrace.hcl, the AWS profiles, how to check the config, and how to wire up\n"+
 			"Claude Code. Hand it to your agent:\n\n"+
 			"  Run `terrace setup` and follow what it prints.\n\n"+
 			"It runs anywhere, and reads nothing.")
@@ -37,7 +37,7 @@ func printCommand(use, text, short, long string) *cobra.Command {
 		Use:   use,
 		Short: short,
 		Long:  long,
-		Args:  cobra.NoArgs,
+		Args:  takes(0, 0, "", "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := io.WriteString(cmd.OutOrStdout(), text)
 			return err

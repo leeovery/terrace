@@ -83,8 +83,9 @@ func (v *View) questionParts() []string {
 }
 
 // questionKeys are the question's keys: the offer's a and q, or the
-// approval's a and r. A run that needs the sign-in says so on its a, and
-// one whose sign-in wasn't set up as it started has no a at all (5.1.6).
+// approval's a and r. A run that needs the delete sign-in says so on its a,
+// and one whose delete sign-in wasn't set up as it started has no a at all
+// (5.1.6).
 func (v *View) questionKeys() []key {
 	q := v.question
 	var keys []key
@@ -94,7 +95,7 @@ func (v *View) questionKeys() []key {
 			does = "apply"
 		}
 		if q.Needs == seam.NeedClickAndSignin {
-			does += ", then sign in"
+			does += ", then your delete sign-in"
 		}
 		keys = append(keys, key{"a", does})
 	}

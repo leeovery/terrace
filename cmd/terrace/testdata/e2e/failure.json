@@ -303,7 +303,7 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace <code 1> · apply acme-prod/production/api · tier production\nplanned <clock> · approved <clock>\n\n· service waits for round 2: needs database applied first\n\n7 to add\n3 units will change\n\nto see the run in full:\nterrace show <code 1>\n"
+    "compact": "terrace <code 1> · apply acme-prod/production/api · tier production\nplanned <clock> · approved <clock> · failed <clock>\n\n· service waits for round 2: needs database applied first\n\n7 to add\nits plan: 3 units to change\n\nto see the run in full:\nterrace show <code 1>\n"
   },
   "results": [
     {

@@ -92,7 +92,7 @@ type View struct {
 	// expired after its question was answered.
 	need      seam.Need
 	expiresAt time.Time
-	lapsed    lapse
+	lapsed    seam.Lapse
 	// signingIn is whether the run waits for the delete sign-in, its click
 	// given, and signInRound the round it was given in; cancelAsked whether
 	// the person cancelled at Ctrl-C's question, whose answer shows in its

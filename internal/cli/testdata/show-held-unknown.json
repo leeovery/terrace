@@ -217,6 +217,6 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace k7f2 · apply acme-prod/production · tier production\nplanned 14:00 · approved 14:00\n\n4 to change\n2 units will change\n\nto see the run in full:\nterrace show k7f2\n"
+    "compact": "terrace k7f2 · apply acme-prod/production · tier production\nplanned 14:00 · approved 14:00 · apply login logged out · plan expires 15:00\n\n4 to change\n2 units will change\n\nto watch it go on once you log in:\nterrace watch k7f2\n"
   }
 }

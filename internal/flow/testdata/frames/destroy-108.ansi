@@ -131,4 +131,4 @@
 [0m [0;31m✖[0m [0;31mdestroys aws_secretsmanager_secret.db_password (database) · it holds data
 [0m [0;33m▲[0m [0;33mdestroys 24 other resources
 
-[0m [0;1;33mDestroy 28 resources across 4 units?[0m   [0;1;38;2;98;163;251ma[0m [0;2mapprove, then sign in[0m   [0;1;38;2;98;163;251mr[0m [0;2mreject[0m
+[0m [0;1;33mDestroy 28 resources across 4 units?[0m   [0;1;38;2;98;163;251ma[0m [0;2mapprove, then your delete sign-in[0m   [0;1;38;2;98;163;251mr[0m [0;2mreject[0m

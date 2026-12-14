@@ -117,6 +117,23 @@ func (s State) Changing() bool {
 	return false
 }
 
+// Lapse is how far an expired run's round had come as its plan expired
+// (decision 87.6). It's drawn from the record, never written to it.
+type Lapse int
+
+// The lapses: a round unapproved; a plan whose offer wasn't taken; a
+// round approved, its apply not begun; and one approved, its delete
+// sign-in not given.
+const (
+	LapseUnapproved Lapse = iota
+	LapsePlan
+	LapseApproved
+	LapseSigningIn
+)
+
+// Approved reports whether the round was approved before it lapsed.
+func (l Lapse) Approved() bool { return l == LapseApproved || l == LapseSigningIn }
+
 // Phase is the part of a run a unit is in.
 type Phase string
 

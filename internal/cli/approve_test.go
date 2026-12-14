@@ -345,6 +345,20 @@ func TestApproveSaysWhyItApprovesNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, want: "terrace: run k7f2 was already approved at 14:05, and it's applying\n"},
+		{name: "a question approved, then expired", asked: "r1q1", arrange: func(t *testing.T, w *world) {
+			run := w.waiting(seam.NeedClick)
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+			w.clock.set(epoch.Add(2 * time.Hour))
+		}, want: "terrace: run k7f2 has already ended: expired at 15:00, approved, not applied\n"},
+		{name: "a question approved, then expired waiting for the delete sign-in", asked: "r1q1", arrange: func(t *testing.T, w *world) {
+			run := w.waiting(seam.NeedClickAndSignin)
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+			w.clock.set(epoch.Add(2 * time.Hour))
+		}, want: "terrace: run k7f2 has already ended: expired at 15:00, waiting for the delete sign-in\n"},
 		{name: "a question already rejected", asked: "r1q1", arrange: func(t *testing.T, w *world) {
 			run := w.waiting(seam.NeedClick)
 			if _, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
