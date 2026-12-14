@@ -37,7 +37,7 @@ Report how it ended, from `state` and `results` (`summary` is the plan it asked 
 ## Refusals
 
 - With `--json`, every refusal and error is one object, `error`, holding its `kind`, its `message` in terrace's words, optional `reason`, which says more than the kind, optional `detail`, a list of lines of an outside tool's or AWS's own text, the `run` in the way where there is one, and `next`, the commands that get past it, each a `lead` and a `command`. `approve` and `note` take no `--json`, and print a refusal on stderr as plain words, with its next steps after them.
-- A `reason` is, for `signed_out`: `logged_out`, `expired`, `no_profile`, `role_refused`, `refused` or `none_in_environment`; for `version`: `tool_missing`, `tool_old`, `tool_failed` or `newer_record`; for `config`: `terrace_hcl`, `unit_config` or `signin_missing`; for `state`: `folder` or `launch`.
+- A `reason` is, for `signed_out`: `logged_out`, `expired`, `no_profile`, `role_refused`, `refused` or `none_in_environment`; for `version`: `tool_missing`, `tool_old`, `tool_failed` or `newer_record`; for `config`: `terrace_hcl`, `unit_config` or `signin_missing`; for `state`: `folder`, `launch` or `interrupted`, a command interrupted by a signal.
 - `cloud` is AWS not answering; `internal` is an error terrace has no words of its own for: its `message` is the error as it came.
 - terrace's hook refuses `terrace approve` on a run that carries `signin_missing`, naming `terrace accounts`: Claude Code never asks the user about it.
 - An `overlap` refusal names the run in the way in `error.run`: wait for that run with `terrace wait`, then try again.
@@ -50,6 +50,7 @@ Report how it ended, from `state` and `results` (`summary` is the plan it asked 
 - 3: refused before it started: kinds `never`, `overlap`, `profiles`, `signed_out`, `account_mismatch`, `no_account`, `version`, `config`, `no_units`, `no_repo`; or an approve refused because Claude Code's settings lack terrace's rules, or because the run has no delete sign-in set up.
 - 4: the run waits for the user, for their approval or their delete sign-in.
 - 5: the run ended without applying: rejected, cancelled or expired.
+- 130: the command was interrupted, by Ctrl-C or a signal: kind `state`, reason `interrupted`.
 
 ## JSON
 

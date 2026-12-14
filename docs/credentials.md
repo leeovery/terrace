@@ -1,6 +1,6 @@
-# Credentials: keep deletes behind your own sign-in
+# Logins and the delete sign-in: keep deletes behind a second sign-in
 
-terrace never logs in for you. Each tier in `terrace.hcl` names the AWS profiles its runs use, and terrace checks them before a run starts. This page sets up those profiles so that the agent can plan and apply, while a delete in production needs a sign-in as your delete user.
+terrace never logs in for you. Each tier in `terrace.hcl` names the AWS profiles its runs use, and terrace checks their logins before a run starts. This page sets up those profiles so that the agent can plan and apply, while a delete in production needs your delete sign-in: a second sign-in, as a user allowed to delete.
 
 The cloud checks support AWS only, with IAM Identity Center for the delete sign-in.
 
@@ -27,9 +27,9 @@ A round is one plan, its question and its apply. A run whose units wait on outpu
 
 `{account}` is the unit's account name, so in `acme-prod` the three are `acme-prod`, `acme-prod-apply` and `acme-prod-delete`. [terrace.hcl](config.md) covers the rules.
 
-terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and the delete sign-in, so such a provider can delete without your sign-in.
+terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and the delete sign-in, so such a provider can delete without your delete sign-in.
 
-A tier that names no profile runs with the credentials already in your environment, and terrace records that it did.
+A tier that names no profile runs with the AWS login already in your environment, and terrace records that it did.
 
 ## The AWS config behind them
 
@@ -56,13 +56,13 @@ For its own calls, terrace takes static keys and Identity Center sign-ins, with 
 
 ## Logins are checked first
 
-Before a run starts, terrace checks the login of each account the run reaches. If one is signed out, the run is refused with the command that fixes it:
+Before a run starts, terrace checks the login of each account the run reaches. If one is logged out, the run is refused with the command that fixes it:
 
 ```console
 aws sso login --profile acme-shared
 ```
 
-Right before an apply, terrace checks the apply profile again. If it expired while the run waited for you, nothing applies: the run holds your click and gives the login command. It goes on by itself once you log in, or closes when the plan expires.
+Right before an apply, terrace checks the apply profile again. If it expired while the run waited for you, nothing applies: the run holds your approval and gives the login command. It goes on by itself once you log in, or closes when the plan expires.
 
 ## Every run gets a clean environment
 
@@ -80,17 +80,17 @@ terrace records what it removed. Proxy and CA variables, such as `HTTPS_PROXY` a
 
 ## The delete sign-in
 
-In a `human` tier, a plan that deletes or replaces anything needs your click and then the delete sign-in. So does any destroy there. If the run's tiers name no `delete_signin`, or one that isn't set up (`terrace accounts` says which), nothing can approve it. Its question says the sign-in isn't set up, and the run waits until it's rejected, cancelled or expires.
+In a `human` tier, a plan that deletes or replaces anything needs your approval, then your delete sign-in. So does any destroy there. If the run's tiers name no `delete_signin`, or one that isn't set up (`terrace accounts` says which), nothing can approve it. The run says it can't be approved, since its delete sign-in wasn't set up when it started, and waits until it's rejected, cancelled or expires.
 
-After your click, your terminal shows a sign-in block: a link, a code, and why it's needed. You open the link and approve it in your browser as the user who holds the delete permission set, with whatever MFA Identity Center asks for. The run then applies that round with those credentials.
+After your approval, your terminal shows the delete sign-in's block, `waiting for your delete sign-in`: why it's needed, a link and a code. You open the link and approve it in your browser as the user who holds the delete permission set, with whatever MFA Identity Center asks for. The run then applies that round with what that sign-in gives.
 
 - The link and code show only in a terminal: in the run's own view, in `terrace watch`, and in `terrace approve` run in one, never in `--json` or anything else terrace returns to the agent. An agent that drives `watch` through a pseudo-terminal can read them: see [Known limits](known-limits.md).
-- Enter only a code terrace shows you, never one from chat.
+- Enter only the code terrace shows you, never one sent to you in chat, even by the agent.
 - terrace keeps the credentials in memory for that one round's apply, and never writes them to disk.
-- Once it holds the delete credentials, terrace ends the sign-in it started. Your browser may still be signed in to the AWS access portal, so a later sign-in may not ask for MFA again. Sign out of the portal after a delete, or use a private window for the sign-in.
-- Each round that deletes asks for a sign-in of its own.
+- Once it holds the delete credentials, terrace ends the delete sign-in it started. Your browser may still be signed in to the AWS access portal, so a later delete sign-in may not ask for MFA again. Sign out of the portal after a delete, or use a private window for the delete sign-in.
+- Each round that deletes asks for a delete sign-in of its own.
 
-If the code expires, press `s` for a new one. A sign-in by a user who can't take the delete permission set approves nothing, and terrace says the delete user must sign in. To sign in as another user, sign out of the access portal first, or press `s` and open the new link in a private window.
+If the code expires, press `s` for a new code; your approval still counts until the plan expires. A delete sign-in by a user who can't use the delete profile doesn't count, and terrace says so. To sign in as a user who can, sign out of the AWS access portal in your browser, then press `s` for a new code, or press `s` and open the new link in a private window.
 
 ## A starting point for permissions
 
@@ -141,17 +141,17 @@ One Identity Center sign-in reaches every permission set assigned to its user, w
 
 ## The write-access check
 
-`terrace accounts` warns, with a yellow `▲`, about any account in a `human` tier whose everyday credentials can delete. There the agent could delete without your sign-in. Home shows the same mark on its login line.
+`terrace accounts` warns, with a yellow `▲`, about any account in a `human` tier whose everyday login can delete. There the agent could delete without your delete sign-in. Home shows the same mark on its logins line.
 
-The everyday credentials are every permission set the everyday sign-in reaches in the account, not only the profiles the tier names. The check asks the AWS policy simulator whether they're allowed 18 delete actions, one or more for each data-holding kind. They're the ones the example above denies. The check is read-only, runs at most once a day, and never blocks a run.
+The everyday login counts as every permission set it reaches in the account, not only the profiles the tier names. The check asks the AWS policy simulator whether they're allowed 18 delete actions, one or more for each data-holding kind. They're the ones the example above denies. The check is read-only, runs at most once a day, and never blocks a run.
 
-It needs these IAM permissions on the everyday credentials:
+It needs these IAM permissions for the everyday login:
 
 - `iam:SimulatePrincipalPolicy`
 - `iam:ListRoles`
 - `iam:GetRole`
 
-If it can't ask, `accounts` says so and gives the reason. The check is a tripwire, not a proof. It doesn't see:
+If it can't ask, `accounts` says it can't tell, and why. The check is a tripwire, not a proof. It doesn't see:
 
 - roles in other accounts that can assume into this one, or roles beyond the chain the credentials come from;
 - trust policies and resource policies;

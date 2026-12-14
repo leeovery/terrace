@@ -217,7 +217,7 @@ func TestTheSetupGuideHoldsTheReferenceWhereItLinksToIt(t *testing.T) {
 			"## terrace.hcl: say what each part of the estate needs\n\n"},
 		{"a section of the reference, a level down", "\n### The account guard\n"},
 		{"a comment in fenced code, as it is", "\n```hcl\n# acme-prod/account.hcl\n"},
-		{"a link to another page, on GitHub", "[Credentials](https://github.com/leeovery/terrace/blob/main/docs/credentials.md)"},
+		{"a link to another page, on GitHub", "[Logins and the delete sign-in](https://github.com/leeovery/terrace/blob/main/docs/credentials.md)"},
 		{"the AWS profiles after the reference's end", "what `terrace claude` guards in this file.\n\n## Set up the AWS profiles\n"},
 	}
 	for _, tt := range tests {

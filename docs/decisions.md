@@ -1906,3 +1906,86 @@ OpenTofu's plan text and Terragrunt's own logs stay verbatim.
 **Why.** The audits found the same few faults behind most of the confusion: one word for two things (sign-in), invented words (click, offer, stands), claims terrace can't make, the past tense before anything happened, and an outside tool's raw text leading an error. One vocabulary and a handful of rules fix them across every screen, and hold the next change to them.
 
 **Considered.** "sign-in" for both, with "delete sign-in" in full for the second: the everyday one is `aws sso login`, which terrace prints, so "login" matches what the person types.
+
+## 87. The calls made while building the words pass
+
+**Date:** 2026-12-14 · **Status:** Claude's calls (decision 71). Each builds on decision 86.
+
+**Source.** Building decision 86's words across every screen, in six slices, raised questions 86 didn't settle. Each call below names its source: decision 86's rules, CLAUDE.md's Words, or a review finding on the slice that built it.
+
+**Decision.**
+1. **Exit codes.** `cloud` and `internal` exit 1. `config`, an unreadable AWS config among them, is a refusal and exits 3.
+   - *Source:* 86.5, which added the two kinds; spec 3.5.
+   - *Why:* AWS out of reach is a failure to retry, not a refusal. A config terrace can't read won't pass on a retry; it needs fixing first, as every refusal does.
+2. **A launch that never started.** Its `--json` leaves `run` out; the lead, "run k7f2 couldn't start", and the next step, `terrace show k7f2`, carry the code.
+   - *Source:* rule 1, never claim what terrace doesn't know.
+   - *Why:* a run whose process never started has no state to report, so a `run` object would claim one.
+3. **An interrupt.** Kind `state`, reason `interrupted`, lead "the command was interrupted", and, where the inner error says more than that the command stopped, its own text as detail; exit 130.
+   - *Source:* 86.5, no error without a kind; the Ctrl-C handling of decision 85.
+   - *Why:* an interrupt is the person's act, not a failure of terrace's, so it leads with what happened. 130 is what a shell reports for SIGINT.
+4. **Terragrunt's failed check of a unit's config** reads "Terragrunt's check of api/database's config failed, so nothing ran", and the detail carries the specifics.
+   - *Source:* rule 7, terrace's own words lead every error.
+   - *Why:* it's true for every command and every way the check fails, so the lead never has to guess at the cause.
+5. **The unknown-command check** applies only when the first argument is a word, not a flag. Otherwise terrace refuses the flag.
+   - *Source:* a review finding: guessing which later word is the command drew wrong answers.
+   - *Why:* past a flag, terrace can't tell a command from a flag's value without re-parsing what cobra parses.
+6. **An expired round says how far it had come:** `not approved`, `approved, not applied`, or `waiting for the delete sign-in`. The close, home, `runs`, `terrace approve` and the hook say it the same.
+   - *Source:* rule 1; 86.11.
+   - *Why:* "expired" alone hid whether the person had approved, which is what they need to know to plan again.
+7. **Home's waiting row never drops its risk flags.** Its words give way first, cut whole at a clause, then at a word. The logged-out account in home's logins line never gives way either: where the names don't fit whole, they're counted (call 14).
+   - *Source:* rule 1; review findings on narrow widths.
+   - *Why:* the flags are what a glance at home is for; words that are cut can be read in `watch`.
+8. **Watch's last run, for a run that hasn't ended,** shows what's next and no time of its own: "planned · can still be applied until 15:02", or "approved · apply login logged out" for a held approval.
+   - *Source:* rule 3, each step has a tense.
+   - *Why:* the record has no time for where a waiting run stands, so a time there would be made up.
+9. **Future times.** Static text gives future times as clock times, with their day when it isn't today, never ages. Home, a live screen, counts down instead (`plan expires in 52m`).
+   - *Source:* decision 70's clock times in settled lines; Claude's call in the 0.3.0 release review, 2026-12-14.
+   - *Why:* text that stays on screen goes stale as a countdown, and an age reads as the past. A live screen redraws, so its countdown stays true.
+10. **The delete sign-in's block:**
+    - "press s for a new code" and the `s` key appear only where a new code can help;
+    - nothing is said of the approval once the run has stopped;
+    - a wrong user keeps `s`, since a new code, signed in as the right user, mends it;
+    - the block's header reads "waiting for your delete sign-in".
+    - *Source:* 86.9, no question that can't succeed; 86.2, the delete sign-in in full.
+    - *Why:* a key that can't help is a question that can't succeed, and an approval that no longer counts mustn't be said to.
+11. **A unit whose error its Terragrunt config ignores** reads "error ignored · its Terragrunt config ignores this error", not "excluded".
+    - *Source:* rule 1; Terragrunt's own report, which tells the two apart.
+    - *Why:* the unit ran; "excluded" would say it didn't.
+12. **The accounts flag for a tier with no delete sign-in** is worded by what's gated: "nothing can approve a delete or replace there" where an apply needs approval, and "nothing can approve a destroy there" where only a destroy does.
+    - *Source:* 86.14.
+    - *Why:* in a tier where applies need no approval, a delete inside an apply runs anyway, so only destroys are blocked; one wording would claim too much there.
+13. **The hook's refusal of an approve that can't succeed** ends with how to set up a delete sign-in, `terrace accounts`, and the command that plans the run again.
+    - *Source:* 86.9; rule 8, every refusal names its next step.
+    - *Why:* a set-up delete sign-in doesn't mend the waiting run, which kept the tiers it started with, so the user has to plan again.
+14. **Home's short logins line is never cut.**
+    - It names the accounts only where every logged-out one fits whole.
+    - Otherwise it counts them: `✗ 3 accounts logged out ▲`, or `✗ 3 not logged in` where any is in the wrong account or couldn't be checked.
+    - It then points to `terrace accounts to see which`.
+    - *Source:* review findings on the line's give-way, two rounds running.
+    - *Why:* a cut name is worse than a count: it names an account that may not be the one, and it hid which logins were out. This bounds the give-way to forms that are each true whole.
+15. **The accounts flag's `--json` field** is `tiers_without_delete_sign_in: [{tier, cannot_approve: "deletes_and_replaces" | "destroys"}]`, additive.
+    - *Source:* 86.14's "an additive `--json` field"; call 12.
+    - *Why:* the agent needs the same fact the screen shows, as a value it can act on, and existing readers are unchanged.
+16. **Home's drift line** reads "found at 14:02 by run k7f2".
+    - *Source:* a review finding at narrow widths; the vocabulary's "in run k7f2".
+    - *Why:* with the time first, it never wraps away from its word.
+
+**Why.** Each was a question the build met that 86 left open. Logged together, they're the words' record beside 86's rules.
+
+**Considered.** A decision for each call: they're small, and each follows from 86 and a finding.
+
+## 88. The frames are drawn from the build
+
+**Date:** 2026-12-14 · **Status:** Claude's call (decision 71). Extends decision 70's run screen and decision 72's `show` to every screen.
+
+**Source.** Decision 70 already has the run screen's frames come from the build, and decision 72 `show`'s. The words pass (decision 86) changed almost every line of the 17 frames still held to the old paper drawings: the runs at four widths, and 13 of home's.
+
+**Decision.**
+1. **The 17 frames held to `design/paper/round3/round3.py`, and their transforms, are retired.**
+2. **The build's golden frames are the record** for every screen: each written by its own tests with `-update`, and read at each width in review before a change to them is kept.
+3. **`round3.py` and the Paper pages stay as history.** Nothing is held to them.
+4. **`design/terminal-ui.md` quotes the frames as built,** and where it and a frame differ, the frame is right.
+
+**Why.** Keeping transforms of the paper would mean re-implementing the drawing for every change of words. The build's frames are what terrace prints, so they're the truth a reviewer needs.
+
+**Considered.** Redrawing the paper in `round3.py` to the new words: a second drawing of every screen, kept in step by hand, for frames the build already draws.

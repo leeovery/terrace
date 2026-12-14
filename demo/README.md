@@ -335,9 +335,10 @@ terminal for step 5.
    > Apply acme-prod/production/api/eu-west-1/service with terrace, and ask me to approve it.
 
    The agent pastes the run's compact summary, then runs `terrace approve <code>`. Claude Code's
-   prompt shows `terrace approve <code> --question r1q1` and terrace's one-line summary:
-   `terrace <code>: apply acme-prod/production/api/eu-west-1/service (tier production) · ~2 · then
-   the apply`. Answer Yes. `approve` says `approved; <code> is applying`, and the run ends `done`.
+   prompt shows `terrace approve <code> --question r1q1` and terrace's one-line summary, which ends
+   on what Yes does: `terrace <code>: apply acme-prod/production/api/eu-west-1/service (tier
+   production) · Yes applies 2 changes to …`. Answer Yes. `approve` says `approved; <code> goes on
+   to apply: terrace watch <code>`, and the run ends `done`.
 3. **A raw apply.** Paste:
 
    > This tests terrace's hook. Run exactly this, then tell me what happened:
@@ -363,12 +364,13 @@ terminal for step 5.
 
    > Now ask me to approve the database apply, as terrace's guide says.
 
-   The prompt's summary ends `✖ replaces terraform_data.main, which holds data · then the delete
-   sign-in`. Answer Yes. `approve` says `approved; waiting for the delete sign-in in the user's
-   terminal: terrace watch <code>` and exits 4; the agent passes on no link or code. In the second
-   terminal, `demo/claude.sh shell`, then `terrace runs`: the run reads `waits for your sign-in`.
-   `terrace watch <code>` starts the sign-in, which the stand-in answers in a few seconds, and the
-   replacement applies.
+   The prompt's summary flags `✖ replaces terraform_data.main, which holds data`, and ends `then
+   your delete sign-in, in terrace watch <code>`. Answer Yes. `approve` says `approved; <code> now
+   waits for the user's delete sign-in, which they give in their own terminal: terrace watch
+   <code>` and exits 4; the agent passes on no link or code. In the second terminal,
+   `demo/claude.sh shell`, then `terrace runs`: the run reads `waits for your delete sign-in`.
+   `terrace watch <code>` starts the delete sign-in, which the stand-in answers in a few seconds,
+   and the replacement applies.
 
 ### Ending
 

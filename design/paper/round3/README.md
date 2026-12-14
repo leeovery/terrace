@@ -1,5 +1,7 @@
 # Round 3 · every screen
 
+Kept as history: the build's goldens are the record (decision 88).
+
 Paper: "terrace · terminal look" (file `01M7JK4QYZ5RHAEYQ5N69YTJ1B`), page "FINAL · terminal look · signed off 2026-11-17" (`p-3-0`), first in the file.
 `python3 round3.py p-3-0 01M7JK4QYZ5RHAEYQ5N69YTJ1B` draws every frame, reads each `.ansi` back, runs the width checks and writes the drawing jobs: `jobs/INDEX.txt` lists them, two frames a job, with the brief each takes (`jobs/BRIEF-nordfox.md`, `jobs/BRIEF-dayfox.md`). Without the ids it draws the frames and the preview only.
 
