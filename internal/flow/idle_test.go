@@ -119,7 +119,8 @@ func TestTheLastRunsLongTargetIsCut(t *testing.T) {
 // Decision 86: the last run says how it stands in words. One that waits
 // on a person has no time of its own on record, so it says what it waits
 // for and when its plan expires; one that ended says how and when, a run
-// done by what it did, never a bare done.
+// done by what it did, never a bare done, and one expired how far its
+// round had come (87.6).
 func TestTheLastRunSaysHowItStands(t *testing.T) {
 	t.Parallel()
 	ended, expires := seamtest.At(14, 20, 0), seamtest.At(15, 2, 0)
@@ -148,6 +149,14 @@ func TestTheLastRunSaysHowItStands(t *testing.T) {
 		{"an apply done", flow.LastRun{Verb: config.VerbApply, State: seam.StateDone, At: ended, Applies: true}, "✓ applied 14:20"},
 		{"a destroy done", flow.LastRun{Verb: config.VerbDestroy, State: seam.StateDone, At: ended, Applies: true}, "✓ destroyed 14:20"},
 		{"a failure", flow.LastRun{Verb: config.VerbApply, State: seam.StateFailed, At: ended, Applies: true}, "✗ failed 14:20"},
+		{"a plan expired", flow.LastRun{Verb: config.VerbPlan, State: seam.StateExpired, At: ended, Lapse: seam.LapsePlan},
+			"◷ plan expired 14:20, not applied"},
+		{"expired, not approved", flow.LastRun{Verb: config.VerbApply, State: seam.StateExpired, At: ended, Applies: true},
+			"◷ expired 14:20, not approved"},
+		{"expired, approved", flow.LastRun{Verb: config.VerbApply, State: seam.StateExpired, At: ended, Applies: true, Lapse: seam.LapseApproved},
+			"◷ expired 14:20 · approved, not applied"},
+		{"expired, waiting for the delete sign-in", flow.LastRun{Verb: config.VerbApply, State: seam.StateExpired, At: ended, Applies: true,
+			Lapse: seam.LapseSigningIn}, "◷ expired 14:20 · waiting for the delete sign-in"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

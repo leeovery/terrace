@@ -46,6 +46,8 @@ type LastRun struct {
 	// Applies is whether it applies: an apply or a destroy, or a plan whose
 	// plan was taken to apply.
 	Applies bool
+	// Lapse is how far its round had come, where it expired.
+	Lapse seam.Lapse
 }
 
 // RunTimes word a last run's times: when it ended, and when its plan
@@ -78,7 +80,8 @@ func (l LastRun) Groups(room int, times RunTimes) [][]ink.Span {
 // stands is how the last run stands, in parts: a run that waits on a
 // person, what it waits for and what comes next, since the record has no
 // time of its own for where it stands; one under way, what it's doing; and
-// one that ended, how and when, a run done by what it did.
+// one that ended, how and when, a run done by what it did and one expired
+// with how far its round had come.
 func (l LastRun) stands(times RunTimes) []string {
 	expires := "plan expires " + times.Expires(l.ExpiresAt)
 	const missing = "can't be approved: no delete sign-in was set up"
@@ -103,7 +106,9 @@ func (l LastRun) stands(times RunTimes) []string {
 		return []string{word}
 	case seam.StateDone:
 		return []string{doneWord(l.Verb, l.Applies) + " " + times.Ended(l.At)}
-	case seam.StateFailed, seam.StateCancelled, seam.StateRejected, seam.StateExpired:
+	case seam.StateExpired:
+		return Expired(times.Ended(l.At), l.Lapse)
+	case seam.StateFailed, seam.StateCancelled, seam.StateRejected:
 	}
 	_, word := RunMark(l.State)
 	return []string{word + " " + times.Ended(l.At)}
