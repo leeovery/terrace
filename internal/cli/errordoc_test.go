@@ -405,6 +405,11 @@ func TestACommandSaysWhatArgumentsItTakes(t *testing.T) {
 		{[]string{"runs", "today"}, "runs takes no arguments: terrace runs"},
 		{[]string{"wait", "k7f2", "b6m3"}, "wait takes one run's code, not 2: terrace wait <code>"},
 		{[]string{"ls", "a", "b"}, "ls takes at most one path, not 2: terrace ls [path]"},
+		{[]string{"approve"}, "approve needs a run's code: terrace approve <code>"},
+		{[]string{"approve", "k7f2", "b6m3"}, "approve takes one run's code, not 2: terrace approve <code>"},
+		{[]string{"hook", "x"}, "hook takes no arguments: terrace hook"},
+		{[]string{"claude", "x"}, "claude takes no arguments: terrace claude"},
+		{[]string{"setup", "x"}, "setup takes no arguments: terrace setup"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -428,5 +433,46 @@ func TestWaitsLineOfAnEndedPlanSaysItPlanned(t *testing.T) {
 
 	if want := "run k7f2 planned 14:05 · see it: terrace show k7f2\n"; stdout != want {
 		t.Errorf("terrace wait = %q, want %q", stdout, want)
+	}
+}
+
+// 87.6: wait's plain line of an expired run says how far its round had
+// come, as its close does.
+func TestWaitsLineOfAnExpiredRunSaysHowFarItCame(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := w.waiting(seam.NeedClick)
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.set(epoch.Add(2 * time.Hour))
+
+	_, stdout, _ := w.terrace("wait", "k7f2")
+
+	if want := "run k7f2 expired 15:00, approved, not applied · see it: terrace show k7f2\n"; stdout != want {
+		t.Errorf("terrace wait = %q, want %q", stdout, want)
+	}
+}
+
+// 86.4: a plan whose offer was taken and applied ended applied, in wait's
+// line and in approve's refusal alike, never planned.
+func TestATakenOfferAppliedSaysItApplied(t *testing.T) {
+	w := newWorld(t)
+	w.setUp()
+	run := w.startAsked(startedOn(config.VerbPlan, "acme-prod/production"), epoch.Add(time.Hour))
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.set(epoch.Add(5 * time.Minute))
+	w.append(run, seam.ApplyStarted{Round: 1}, seam.RoundFinished{Round: 1}, seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1})
+
+	_, waited, _ := w.terrace("wait", "k7f2")
+	_, _, refused := w.terrace("approve", "k7f2", "--question", "r1q1")
+
+	if want := "run k7f2 applied 14:05 · see it: terrace show k7f2\n"; waited != want {
+		t.Errorf("terrace wait = %q, want %q", waited, want)
+	}
+	if want := "terrace: run k7f2 was already approved at 14:00, and it has ended: applied at 14:05\n"; refused != want {
+		t.Errorf("terrace approve = %q, want %q", refused, want)
 	}
 }

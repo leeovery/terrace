@@ -300,7 +300,7 @@ func TestE2EClaudeCodeSessionRunbook(t *testing.T) {
 		t.Errorf("the human tier's apply once approved = %s, want done", done.State)
 	}
 
-	w.denies("cd acme-prod/production/platform/eu-west-1/vpc && tofu apply", "terrace refuses an apply run straight through `tofu`")
+	w.denies("cd acme-prod/production/platform/eu-west-1/vpc && tofu apply", "terrace refuses to let an apply run straight through `tofu`")
 
 	replaced := w.start("apply", prodDatabase)
 	w.asked(replaced.Code, 1)

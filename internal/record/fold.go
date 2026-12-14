@@ -336,6 +336,20 @@ func (s RunState) AnswerTo(q seam.Question) *Answer {
 	return nil
 }
 
+// Lapse is how far the run's latest round had come, read once its plan
+// has expired: a plan's whose offer wasn't taken; a round unapproved; or
+// approved, waiting for the delete sign-in where it needed one not given,
+// or else not applied.
+func (s RunState) Lapse() seam.Lapse {
+	approved := slices.ContainsFunc(s.Answers, func(a Answer) bool {
+		return a.Answered.Question == s.Question && a.Answered.Answer == seam.AnswerApproved
+	})
+	return seam.LapseFacts{
+		Plan: s.Verb == config.VerbPlan, OfferTaken: s.OfferTaken, Approved: approved,
+		AwaitingSignIn: s.Needs == seam.NeedClickAndSignin && !s.SignedIn,
+	}.Lapse()
+}
+
 // UnitPaths are the paths of the run's units.
 func (s RunState) UnitPaths() []unit.Path { return unitPaths(s.Units) }
 

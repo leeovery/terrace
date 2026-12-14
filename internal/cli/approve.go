@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -69,7 +68,7 @@ func (c commands) approveCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "approve <code>",
 		Short: "Approve a waiting run's plan",
-		Args:  cobra.ExactArgs(1),
+		Args:  takes(1, 1, "needs a run's code", "takes one run's code"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			q, err := questionOf(cmd, asked)
 			if err != nil {
@@ -166,13 +165,8 @@ func (c commands) warnRecorded(w io.Writer, recorded error) {
 // again (4.4.5). One approved before it expired, its apply not begun or
 // its delete sign-in not given, was answered.
 func expiredUnanswered(e *record.NotWaitingError) bool {
-	if e.Run.State != seam.StateExpired || e.Answered == nil || e.Answered.Answered.Answer != seam.AnswerExpired {
-		return false
-	}
-	q := e.Answered.Answered.Question
-	return !slices.ContainsFunc(e.Run.Answers, func(a record.Answer) bool {
-		return a.Answered.Answer == seam.AnswerApproved && a.Answered.Question == q
-	})
+	return e.Run.State == seam.StateExpired && e.Answered != nil && e.Answered.Answered.Answer == seam.AnswerExpired &&
+		!e.Run.Lapse().Approved()
 }
 
 // planAgain starts a run of the verb, target and flags of expired, a run

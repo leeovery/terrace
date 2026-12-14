@@ -94,6 +94,6 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace <code 1> · plan acme-shared/legacy/ftp/eu-west-1/server · tier legacy\nplanned <clock>\n\n1 to add\n1 unit will change\n\nto see the run in full:\nterrace show <code 1>\n"
+    "compact": "terrace <code 1> · plan acme-shared/legacy/ftp/eu-west-1/server · tier legacy\nplanned <clock>\n\n1 to add\nits plan: 1 unit to change\n\nto see the run in full:\nterrace show <code 1>\n"
   }
 }

@@ -146,11 +146,10 @@ func (c commands) cameToNothing(ctx context.Context, profile config.ProfileName,
 	return &flow.SignInError{End: flow.SignInFailed, Why: c.signInFailure(profile, err), Left: leftAfter(err)}
 }
 
-// leftAfter is what's left after a sign-in that failed with err: nothing
-// to say of the approval where the run stopped; a run not listening may
-// still wait, and listen for a later sign-in, so that's a new code's; the approval, but no new code that mends it, where the profile
-// fixes the account or role that didn't match, or names no Identity Center
-// sign-in; and otherwise a new code.
+// leftAfter is what a delete sign-in that failed with err leaves: nothing
+// where the run stopped; the approval alone where the profile itself means
+// a new code can't help; and otherwise a new code, which even a run that
+// wasn't listening may yet take.
 func leftAfter(err error) flow.SignInLeft {
 	switch {
 	case errors.Is(err, handoff.ErrHungUp):
@@ -161,7 +160,8 @@ func leftAfter(err error) flow.SignInLeft {
 	return flow.SignInLeftNewCode
 }
 
-// signInFailure words why a sign-in to profile failed.
+// signInFailure words why a delete sign-in to profile failed, after the
+// block's "The delete sign-in failed:", so it calls the sign-in "it".
 func (c commands) signInFailure(profile config.ProfileName, err error) string {
 	name := string(profile)
 	if refused, ok := errors.AsType[*handoff.RefusedError](err); ok {
@@ -171,22 +171,22 @@ func (c commands) signInFailure(profile config.ProfileName, err error) string {
 		case handoff.RefusedRole:
 			return "it signed in as a different role than " + name + "'s"
 		case handoff.RefusedUnchecked:
-			return "the run couldn't check the sign-in with AWS"
+			return "the run couldn't check it with AWS"
 		case handoff.RefusedExpired:
-			return "the sign-in had expired by the time the run got it"
+			return "it had expired by the time the run got it"
 		case handoff.RefusedUnrecorded:
-			return "the sign-in worked, but the run couldn't save it"
+			return "it went through, but the run couldn't save it"
 		case handoff.RefusedNotWaiting, handoff.RefusedUnreadable:
 		}
-		return "the run couldn't read the sign-in"
+		return "the run couldn't read it"
 	}
 	switch {
 	case errors.Is(err, cloud.ErrNoDeviceSignIn):
 		return "profile " + name + " has no Identity Center sign-in set up"
 	case errors.Is(err, handoff.ErrNotListening):
-		return "the run didn't take the sign-in"
+		return "the run didn't take it"
 	case errors.Is(err, handoff.ErrHungUp):
-		return "the run stopped before it got the sign-in"
+		return "the run stopped before the delete sign-in reached it"
 	}
 	return oneLine(err, voice{zone: c.deps.Now().Location()})
 }

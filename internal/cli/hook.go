@@ -40,7 +40,7 @@ func (c commands) hookCommand() *cobra.Command {
 		Use:    "hook",
 		Short:  "Claude Code's PreToolUse hook: Claude Code runs it, people don't",
 		Hidden: true,
-		Args:   cobra.NoArgs,
+		Args:   takes(0, 0, "", "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			d := c.decide(cmd.Context(), cmd.InOrStdin())
 			if d == nil {
@@ -446,7 +446,7 @@ func approveRefused(f hook.ApproveForm) string {
 // toolRefused words a raw tool command refused, and the way terrace
 // takes instead.
 func toolRefused(f hook.ToolCommand) string {
-	raw := fmt.Sprintf("terrace refuses %s run straight through `%s`", toolCommandNoun(f.Command), f.Tool)
+	raw := fmt.Sprintf("terrace refuses to let %s run straight through `%s`", toolCommandNoun(f.Command), f.Tool)
 	switch f.Command {
 	case "apply", "apply-all":
 		return raw + ": run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."

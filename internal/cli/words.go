@@ -19,6 +19,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errjoin"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/hcldiag"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/launch"
@@ -112,22 +113,22 @@ func doing(state seam.State) string {
 }
 
 // ended is how the run in st ended, as prose says it: a finished run as
-// what it did, planned, applied or destroyed, and any other end as its
-// state.
+// what it did, planned, applied or destroyed, a plan whose offer was taken
+// as applied, and any other end as its state.
 func ended(st record.RunState) string {
-	if st.State != seam.StateDone {
+	if st.State != seam.StateDone || st.Verb == config.VerbOutput {
 		return string(st.State)
 	}
-	switch st.Verb {
-	case config.VerbPlan:
-		return "planned"
-	case config.VerbApply:
-		return "applied"
-	case config.VerbDestroy:
-		return "destroyed"
-	case config.VerbOutput:
+	return flow.DoneWord(st.Verb, st.Applies())
+}
+
+// endedWhen is how the run in st ended, and when, as at says it: an
+// expired one with how far its round had come, as its close says it.
+func endedWhen(st record.RunState, at string) string {
+	if st.State == seam.StateExpired {
+		return strings.Join(flow.Expired(at, st.Lapse()), ", ")
 	}
-	return string(st.State)
+	return ended(st) + " " + at
 }
 
 // line is a run on one plain line: what it did and when, and the command
@@ -139,7 +140,7 @@ func line(st record.RunState, zone *time.Location) string {
 	case st.Unreadable != nil:
 		return fmt.Sprintf("run %s's record can't be read", st.Code)
 	case st.State.Ended():
-		return fmt.Sprintf("run %s %s %s · see it: %s", st.Code, ended(st), st.EndedAt.In(zone).Format(clockLayout),
+		return fmt.Sprintf("run %s %s · see it: %s", st.Code, endedWhen(st, st.EndedAt.In(zone).Format(clockLayout)),
 			seam.StepCommand(seam.StepKindShow, st.RunStarted, ""))
 	}
 	return fmt.Sprintf("run %s is %s · watch it: %s", st.Code, doing(st.State), seam.StepCommand(seam.StepKindWatch, st.RunStarted, ""))
@@ -798,9 +799,9 @@ func overlap(e *record.OverlapError, v voice) said {
 func notWaiting(e *record.NotWaitingError, zone *time.Location) string {
 	st := e.Run
 	switch {
-	case e.Answered != nil:
+	case e.Answered != nil && e.Answered.Answered.Answer != seam.AnswerExpired:
 		said := answered(st.Code, e.Answered, zone)
-		if endedBy(st, e.Answered.Answered.Answer) {
+		if st.State == seam.StateRejected && e.Answered.Answered.Answer == seam.AnswerRejected {
 			return said
 		}
 		return said + ", and " + standing(st, zone)
@@ -814,28 +815,21 @@ func notWaiting(e *record.NotWaitingError, zone *time.Location) string {
 	return fmt.Sprintf("run %s has nothing to approve: %s", st.Code, standing(st, zone))
 }
 
-// answered is how and when a run's question was answered, a.
+// answered is how and when a run's question was answered, a, by a yes or
+// a no. An expiry is worded as how the run ended, by how far its round
+// had come.
 func answered(code seam.Code, a *record.Answer, zone *time.Location) string {
 	at := a.At.In(zone).Format(clockLayout)
-	switch a.Answered.Answer {
-	case seam.AnswerExpired:
-		return fmt.Sprintf("run %s's plan expired unapproved at %s", code, at)
-	case seam.AnswerRejected:
+	if a.Answered.Answer == seam.AnswerRejected {
 		return fmt.Sprintf("the user already rejected run %s at %s", code, at)
-	case seam.AnswerApproved:
 	}
 	return fmt.Sprintf("run %s was already approved at %s", code, at)
 }
 
-// endedBy reports whether the run in st ended as answer a ends it: a no
-// as rejected, an expiry as expired.
-func endedBy(st record.RunState, a seam.Answer) bool {
-	return a == seam.AnswerRejected && st.State == seam.StateRejected || a == seam.AnswerExpired && st.State == seam.StateExpired
-}
-
-// endedAt is how and when the run in st ended.
+// endedAt is how and when the run in st ended, an expired one with how far
+// its round had come, as its close says it.
 func endedAt(st record.RunState, zone *time.Location) string {
-	return ended(st) + " at " + st.EndedAt.In(zone).Format(clockLayout)
+	return endedWhen(st, "at "+st.EndedAt.In(zone).Format(clockLayout))
 }
 
 // standing is what the run in st is doing, or how and when it ended.

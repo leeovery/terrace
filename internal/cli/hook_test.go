@@ -171,7 +171,21 @@ func TestHookRefusesAnApproveOfARunWithNothingToApprove(t *testing.T) {
 		{name: "an expired run", arrange: func(t *testing.T, w *world) {
 			w.waiting(seam.NeedClick)
 			w.clock.set(epoch.Add(2 * time.Hour))
-		}, wantReason: "run k7f2 has already ended: expired at 15:00"},
+		}, wantReason: "run k7f2 has already ended: expired at 15:00, not approved"},
+		{name: "a run approved, then expired", arrange: func(t *testing.T, w *world) {
+			run := w.waiting(seam.NeedClick)
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+			w.clock.set(epoch.Add(2 * time.Hour))
+		}, wantReason: "run k7f2 has already ended: expired at 15:00, approved, not applied"},
+		{name: "a run expired waiting for the sign-in", arrange: func(t *testing.T, w *world) {
+			run := w.waiting(seam.NeedClickAndSignin)
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+			w.clock.set(epoch.Add(2 * time.Hour))
+		}, wantReason: "run k7f2 has already ended: expired at 15:00, waiting for the delete sign-in"},
 		{name: "a run that's applying", arrange: func(t *testing.T, w *world) {
 			run := w.waiting(seam.NeedClick)
 			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
@@ -242,32 +256,32 @@ func TestHookRefusesSayingWhatToRunInstead(t *testing.T) {
 		{"approve naming no code", "terrace approve",
 			"terrace approve has to be the whole command line, on its own, so Claude Code asks the user: run `terrace approve <code>`."},
 		{"terragrunt's apply", "terragrunt run --all apply",
-			"terrace refuses an apply run straight through `terragrunt`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."},
+			"terrace refuses to let an apply run straight through `terragrunt`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."},
 		{"a destroy", "tofu apply -destroy",
-			"terrace refuses a destroy run straight through `tofu`: run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."},
+			"terrace refuses to let a destroy run straight through `tofu`: run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."},
 		{"a state removal", "tofu state rm aws_s3_bucket.logs",
-			"terrace refuses a state removal run straight through `tofu`: imports, moves and removals go through OpenTofu's import, moved and removed blocks, applied with `terrace apply <target> --json`."},
+			"terrace refuses to let a state removal run straight through `tofu`: imports, moves and removals go through OpenTofu's import, moved and removed blocks, applied with `terrace apply <target> --json`."},
 		{"a state write of the user's", "terraform force-unlock 1234",
-			"terrace refuses a `force-unlock` run straight through `terraform`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses to let a `force-unlock` run straight through `terraform`, which writes state: ask the user to run it in their own terminal."},
 		{"two refusals", "tofu apply; tofu taint aws_instance.web",
-			"terrace refuses an apply run straight through `tofu`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies. " +
-				"terrace refuses a `taint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses to let an apply run straight through `tofu`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies. " +
+				"terrace refuses to let a `taint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"a script piped to a shell", "echo 'tofu apply' | sh",
 			"terrace's hook can't read this command line, so it refuses it: sh reads its script from a pipe. Write it as plain commands, with the tool's words literal."},
 		{"a line that doesn't parse", "echo 'unterminated",
 			"terrace's hook can't read this command line, so it refuses it: it doesn't parse as a shell's: 1:6: reached EOF without closing quote `'`. Write it as plain commands, with the tool's words literal."},
 		{"a refresh", "tofu refresh",
-			"terrace refuses a refresh run straight through `tofu`, which writes state: `terrace plan <target> --json` shows the drift, and `terrace apply <target> --json` takes it in."},
+			"terrace refuses to let a refresh run straight through `tofu`, which writes state: `terrace plan <target> --json` shows the drift, and `terrace apply <target> --json` takes it in."},
 		{"a test", "tofu test",
-			"terrace refuses a `test` run straight through `tofu`, which applies real resources: ask the user to run it in their own terminal."},
+			"terrace refuses to let a `test` run straight through `tofu`, which applies real resources: ask the user to run it in their own terminal."},
 		{"terragrunt's apply-all", "terragrunt apply-all",
-			"terrace refuses an apply run straight through `terragrunt`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."},
+			"terrace refuses to let an apply run straight through `terragrunt`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."},
 		{"terragrunt's destroy-all", "terragrunt destroy-all",
-			"terrace refuses a destroy run straight through `terragrunt`: run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."},
+			"terrace refuses to let a destroy run straight through `terragrunt`: run `terrace destroy <target> --json`, which plans the destroy, asks the user where the tier needs it, and destroys."},
 		{"a command named by a vowel", "tofu untaint aws_instance.web",
-			"terrace refuses an `untaint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses to let an `untaint` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"a workspace delete", "tofu workspace delete acme-staging",
-			"terrace refuses a `workspace delete` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
+			"terrace refuses to let a `workspace delete` run straight through `tofu`, which writes state: ask the user to run it in their own terminal."},
 		{"approve given --question", "terrace approve k7f2 --question r1q1",
 			"Only terrace's hook adds --question: run `terrace approve k7f2` on its own."},
 		{"--question given a command that may be approve", `terrace --question r1q1 "$verb" k7f2`,
@@ -299,7 +313,7 @@ func TestHookReadsMonitorsCommands(t *testing.T) {
 
 	got := w.hook(w.callOf("Monitor", "tail -f plan.log; tofu apply"))
 
-	const want = "terrace refuses an apply run straight through `tofu`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."
+	const want = "terrace refuses to let an apply run straight through `tofu`: run `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and applies."
 	if got == nil || got.Decision.Permission != "deny" || got.Decision.Reason != want {
 		t.Errorf("the hook's decision = %+v; want a deny, %q", got, want)
 	}

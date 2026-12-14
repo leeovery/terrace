@@ -502,6 +502,13 @@ func brief(st record.RunState, target string, zone *time.Location) flow.Brief {
 	b := flow.Brief{
 		Run: st.RunStarted, Needs: asks(st), Target: target, Zone: zone,
 		Standing: asking(st), Offer: st.State == seam.StatePlanned, SignInMissing: st.SignInMissing,
+		State: st.State, Applies: st.Applies(), EndedAt: st.EndedAt,
+	}
+	if st.Held != nil {
+		b.Held = st.Held.Profile
+	}
+	if st.State == seam.StateExpired {
+		b.Lapse = st.Lapse()
 	}
 	if st.Summary != nil {
 		b.Summary = *st.Summary

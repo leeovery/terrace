@@ -277,5 +277,5 @@ ace
  │ rule opened port 5432 to 0.0.0.0/0 and should go.
 
  3 resources will be destroyed. Apply 39 changes across 23 units?
- a approve, then sign in   r reject
+ a approve, then your delete sign-in   r reject
 

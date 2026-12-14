@@ -1969,6 +1969,32 @@ OpenTofu's plan text and Terragrunt's own logs stay verbatim.
 16. **Home's drift line** reads "found at 14:02 by run k7f2".
     - *Source:* a review finding at narrow widths; the vocabulary's "in run k7f2".
     - *Why:* with the time first, it never wraps away from its word.
+17. **The compact summary, once a run is approved and waits on the person,** ends where they act, in `terrace watch k7f2`:
+    - waiting for the delete sign-in, "to give your delete sign-in:";
+    - held for the apply login, "log in to profile acme-prod-apply, then watch it go on:", naming the profile as approve's refusal does.
+    - *Source:* the 0.3.0 release review, which found the compact pointing to `terrace show` in both states; rule 8, a next step named for what its command does.
+    - *Why:* the person reading the pasted summary has to act, and `show` only looks.
+18. **Line 2 of the compact keeps "plan expires" last** in those two states: "planned 14:00 · approved 14:10 · waiting for your delete sign-in · plan expires 15:00".
+    - *Source:* watch's last run (call 8), which ends the same way.
+    - *Why:* the approval lapses with the plan, so the deadline is what the person needs after what's asked of them.
+19. **An approved round that expired** shows its lapse in the compact, "planned 14:00 · expired 15:00 · approved, not applied", not the time it was approved.
+    - *Source:* call 6.
+    - *Why:* the record's last answer to that question is the expiry, and how far the round had come says the approval landed.
+20. **In prose, the expiry's forms are joined with ", "**: "run k7f2 has already ended: expired at 15:00, approved, not applied", and wait's line "run k7f2 expired 15:00, waiting for the delete sign-in". Lines and the compact keep " · ".
+    - *Source:* call 6, which the close words with " · ".
+    - *Why:* a sentence reads on with commas; a middle dot breaks it.
+21. **After "The delete sign-in failed:",** the reason calls the sign-in "it", "it went through, but the run couldn't save it", but where "it" would be unclear: "the run stopped before the delete sign-in reached it".
+    - *Source:* 86.2, the delete sign-in in full; the release review.
+    - *Why:* the lead names it in full, so a second full name in the same sentence only adds length.
+22. **Every finished run's compact names how it ended** on line 2, "· applied 14:05", "· failed 14:05", "· cancelled 14:05", and its units line reads "its plan: 2 units to change, 1 unchanged". A run that hasn't ended keeps "2 units will change, 1 won't".
+    - *Source:* rule 3, each step has a tense; the release review, which found a done run's compact in the future tense.
+    - *Why:* a run that's over can't still change anything, and the units line then tells what its plan held.
+23. **One rule for how far an expired round had come:** `seam.LapseFacts` reads it from plain facts (a plan or not, its offer taken, the question approved, a delete sign-in awaited), and the record and the run's view each supply theirs. The close, `ls`, watch's and home's last run, the compact, the plain lines of wait, cancel and show, `terrace approve` and the hook all word it through `flow.Expired`.
+    - *Source:* call 6; the release review, which found the view's rule beside the record's.
+    - *Why:* two rules drift; one can't.
+24. **A plan whose offer was taken and applied ends "applied"** in prose, as in its close and the lists: approve's refusal, the hook's and wait's line all word a finished run by what it did, through the one function watch's last run uses.
+    - *Source:* rule 1, never claim what terrace doesn't know; the release review.
+    - *Why:* the run applied changes, and "planned" said it hadn't.
 
 **Why.** Each was a question the build met that 86 left open. Logged together, they're the words' record beside 86's rules.
 

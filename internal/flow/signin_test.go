@@ -148,8 +148,8 @@ func TestASignInThatCameToNothingStartsAgainWithS(t *testing.T) {
 	}{
 		{"the code expired", &flow.SignInError{End: flow.SignInExpired}, []string{"code expired 14:20",
 			"The code expired before anyone used it. Your approval still counts until 15:02: press s for a new code."}},
-		{"a failure a new code can mend", &flow.SignInError{End: flow.SignInFailed, Why: "the run couldn't read the sign-in"}, []string{"failed 14:10",
-			"The sign-in failed: the run couldn't read the sign-in. Your approval still counts until 15:02: press s for a new code."}},
+		{"a failure a new code can mend", &flow.SignInError{End: flow.SignInFailed, Why: "the run couldn't read it"}, []string{"failed 14:10",
+			"The delete sign-in failed: the run couldn't read it. Your approval still counts until 15:02: press s for a new code."}},
 		{"the wrong user", &flow.SignInError{End: flow.SignInWrongUser}, []string{"wrong user 14:10",
 			"That sign-in was for a user who can't use profile acme-prod-delete, so it doesn't count.",
 			"To sign in as a user who can, sign out of the AWS access portal in your browser, then press s for a new code, " +
@@ -197,9 +197,9 @@ func TestASignInNoNewCodeMendsOffersNone(t *testing.T) {
 		says string
 	}{
 		{"a profile that fixes another account", &flow.SignInError{End: flow.SignInFailed, Why: "it signed in to a different account than acme-prod-delete's", Left: flow.SignInLeftApproval},
-			"The sign-in failed: it signed in to a different account than acme-prod-delete's. Your approval still counts until 15:02."},
-		{"the run gone", &flow.SignInError{End: flow.SignInFailed, Why: "the run stopped before it got the sign-in", Left: flow.SignInLeftNothing},
-			"The sign-in failed: the run stopped before it got the sign-in."},
+			"The delete sign-in failed: it signed in to a different account than acme-prod-delete's. Your approval still counts until 15:02."},
+		{"the run gone", &flow.SignInError{End: flow.SignInFailed, Why: "the run stopped before the delete sign-in reached it", Left: flow.SignInLeftNothing},
+			"The delete sign-in failed: the run stopped before the delete sign-in reached it."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

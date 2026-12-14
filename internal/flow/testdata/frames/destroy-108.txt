@@ -131,5 +131,5 @@
  ✖ destroys aws_secretsmanager_secret.db_password (database) · it holds data
  ▲ destroys 24 other resources
 
- Destroy 28 resources across 4 units?   a approve, then sign in   r reject
+ Destroy 28 resources across 4 units?   a approve, then your delete sign-in   r reject
 

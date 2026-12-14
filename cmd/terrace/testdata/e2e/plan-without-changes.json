@@ -40,7 +40,7 @@
     "excluded": [],
     "not_planned": [],
     "notes": [],
-    "compact": "terrace <code 1> · plan acme-staging/staging/platform/eu-west-1/vpc · tier staging\nplanned <clock>\n\nno units will change, 1 won't\n\nto see the run in full:\nterrace show <code 1>\n"
+    "compact": "terrace <code 1> · plan acme-staging/staging/platform/eu-west-1/vpc · tier staging\nplanned <clock>\n\nits plan: no units to change, 1 unchanged\n\nto see the run in full:\nterrace show <code 1>\n"
   },
   "unchanged": [
     "acme-staging/staging/platform/eu-west-1/vpc"

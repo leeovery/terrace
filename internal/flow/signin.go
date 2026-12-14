@@ -56,9 +56,9 @@ const (
 
 func (e *SignInError) Error() string {
 	if e.Why != "" {
-		return "the sign-in came to nothing: " + e.Why
+		return "the delete sign-in came to nothing: " + e.Why
 	}
-	return "the sign-in came to nothing"
+	return "the delete sign-in came to nothing"
 }
 
 // viewSignIn is the device sign-in a view shows while the run waits for
@@ -298,7 +298,7 @@ func (v *View) endedWhy(e signInEnded) string {
 	case SignInExpired:
 		return "The code expired before anyone used it."
 	case SignInDenied:
-		return "The sign-in was denied in the browser."
+		return "The delete sign-in was denied in the browser."
 	case SignInWrongUser:
 		return "That sign-in was for a user who can't use " + v.signInProfileWords() + ", so it doesn't count. " +
 			"To sign in as a user who can, sign out of the AWS access portal in your browser, then press s for a new code, " +
@@ -306,9 +306,9 @@ func (v *View) endedWhy(e signInEnded) string {
 	case SignInFailed:
 	}
 	if e.why == "" {
-		return "The sign-in failed."
+		return "The delete sign-in failed."
 	}
-	return "The sign-in failed: " + ink.Verbatim(e.why) + "."
+	return "The delete sign-in failed: " + ink.Verbatim(e.why) + "."
 }
 
 // signInProfileWords names the delete sign-in's profile: as profile

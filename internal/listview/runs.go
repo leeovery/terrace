@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/record"
@@ -314,29 +313,10 @@ func (r Run) done(w When) string {
 	return parted(at, r.affected())
 }
 
-// expired is how an expired run reads: when, and how far its round had
-// come, as its close says it: a plan's offer, or a round, not approved; or
-// approved, waiting for the delete sign-in where the round needed one not
-// yet given, or else not applied.
+// expired is how an expired run reads, as its close says it: when, and
+// how far its round had come.
 func (r Run) expired(w When) string {
-	at := ended("expired", w.clock(r.EndedAt))
-	switch {
-	case !r.approved() && r.Verb == config.VerbPlan:
-		return at
-	case !r.approved():
-		return at + ", not approved"
-	case r.Needs == seam.NeedClickAndSignin && !r.SignedIn:
-		return parted(at, "waiting for the delete sign-in")
-	}
-	return parted(at, "approved, not applied")
-}
-
-// approved reports whether the run's latest question was approved before
-// it ended.
-func (r Run) approved() bool {
-	return slices.ContainsFunc(r.Answers, func(a record.Answer) bool {
-		return a.Answered.Question == r.Question && a.Answered.Answer == seam.AnswerApproved
-	})
+	return strings.Join(flow.Expired(w.clock(r.EndedAt), r.Lapse()), " · ")
 }
 
 // parted is words, then more after " · " where there's more.

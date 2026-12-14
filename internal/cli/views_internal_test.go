@@ -43,3 +43,34 @@ func TestTheLastRunCarriesAHeldApproval(t *testing.T) {
 		t.Errorf("lastRun = %+v, want waiting, held, expiring at %s, and no end time", last, expires)
 	}
 }
+
+// 87.6: the last run, expired, carries how far its round had come.
+func TestTheLastRunCarriesAnExpiredRoundsLapse(t *testing.T) {
+	t.Parallel()
+	target, err := unit.ParsePath("acme-prod/production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, time.November, 17, 14, 0, 0, 0, time.UTC)
+	expires := at.Add(time.Hour)
+	q := seam.Question{Round: 1, Seq: 1}
+	var st record.RunState
+	for i, ev := range []seam.Event{
+		seam.RunStarted{Code: "k7f2", Verb: config.VerbApply, Target: target, Tier: "production"},
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: at, ExpiresAt: expires, Needs: seam.NeedClickAndSignin},
+		seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: expires},
+		seam.Answered{Question: q, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal},
+		seam.Answered{Question: q, Answer: seam.AnswerExpired},
+	} {
+		st.Apply(seam.Entry{Time: at.Add(time.Duration(i) * time.Second), Event: ev})
+	}
+	if st.State != seam.StateExpired {
+		t.Fatalf("the record folds to %s, not expired; the fixture is wrong", st.State)
+	}
+
+	last := lastRun([]record.RunState{st}, runs.Repo{})
+
+	if last == nil || last.State != seam.StateExpired || last.Lapse != seam.LapseSigningIn {
+		t.Errorf("lastRun = %+v, want expired, waiting for the delete sign-in", last)
+	}
+}

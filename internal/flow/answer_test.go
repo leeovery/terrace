@@ -274,7 +274,7 @@ func TestAnOfferHeldByAnotherRunStaysUp(t *testing.T) {
 		synctest.Wait()
 		fw.keys <- typed('a', at, time.Second)
 		synctest.Wait()
-		if !fw.out.shows("run w3k1 is using some of these units: press a again once it's finished") || !fw.out.shows("a apply, then sign in   q not now") {
+		if !fw.out.shows("run w3k1 is using some of these units: press a again once it's finished") || !fw.out.shows("a apply, then your delete sign-in   q not now") {
 			t.Errorf("the block reads %q, want the offer up, saying w3k1 holds its units", fw.out.block)
 		}
 		fw.keys <- typed('a', at, 2*time.Second)

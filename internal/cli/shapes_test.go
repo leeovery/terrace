@@ -133,6 +133,27 @@ func TestTheShapesOfARun(t *testing.T) {
 			t.Helper()
 			return heldFor(t, w, "acme-prod-apply")
 		}},
+		{"approved, waiting for the delete sign-in", "show-signing-in.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			sum := fullSummary()
+			sum.Needs = seam.NeedClickAndSignin
+			run := w.start(everyShape(config.VerbApply), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+			return run
+		}},
+		{"approved, expired before its apply began", "show-expired-approved.json", func(t *testing.T, w *world) *record.Run {
+			t.Helper()
+			sum := fullSummary()
+			sum.Needs = seam.NeedClick
+			run := w.start(everyShape(config.VerbApply), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
+				t.Fatal(err)
+			}
+			w.clock.set(epoch.Add(2 * time.Hour))
+			return run
+		}},
 		{"a close with units unchanged and left out", "show-closed.json", func(t *testing.T, w *world) *record.Run {
 			t.Helper()
 			sum := fullSummary()

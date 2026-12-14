@@ -599,8 +599,12 @@ func lastRun(all []record.RunState, r runs.Repo) *flow.LastRun {
 	if last == nil {
 		return nil
 	}
-	return &flow.LastRun{
+	l := &flow.LastRun{
 		Code: last.Code, Verb: last.Verb, Target: r.Target(last.Target), State: last.State, At: last.EndedAt,
 		ExpiresAt: last.ExpiresAt, SignInMissing: last.SignInMissing, Held: last.Held != nil, Applies: last.Applies(),
 	}
+	if last.State == seam.StateExpired {
+		l.Lapse = last.Lapse()
+	}
+	return l
 }

@@ -27,7 +27,7 @@ func (c commands) claudeCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "claude",
 		Short: "Set up Claude Code in this repo, so the agent asks you before it approves a run",
-		Args:  cobra.NoArgs,
+		Args:  takes(0, 0, "", "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cwd, err := c.deps.Getwd()
 			if err != nil {

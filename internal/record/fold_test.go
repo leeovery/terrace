@@ -392,3 +392,51 @@ func TestFoldKeepsWhetherTheQuestionsDeleteSigninWasGiven(t *testing.T) {
 		t.Errorf("once the delete sign-in is in, SignedIn = false, want true")
 	}
 }
+
+// 87.6: an expired run's round reads how far it had come, the same
+// wherever it's told: a plan's offer not taken; a round not approved; or
+// approved, waiting for the delete sign-in where it needed one not given,
+// or else not applied.
+func TestFoldTellsHowFarAnExpiredRoundHadCome(t *testing.T) {
+	signIn := []seam.Event{apply(api), summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin), approved}
+	tests := []struct {
+		name   string
+		events []seam.Event
+		want   seam.Lapse
+	}{
+		{"a plan's offer not taken", []seam.Event{plan(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), expired}, seam.LapsePlan},
+		{"a plan's offer taken, its apply not begun",
+			[]seam.Event{plan(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), approved, expired}, seam.LapseApproved},
+		{"not approved", []seam.Event{apply(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), expired}, seam.LapseUnapproved},
+		{"approved, not applied",
+			[]seam.Event{apply(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), approved, expired}, seam.LapseApproved},
+		{"waiting for the delete sign-in", append(slices.Clone(signIn), expired), seam.LapseSigningIn},
+		{"its delete sign-in given, not applied",
+			append(slices.Clone(signIn), seam.SignInStarted{User: "acme-prod-delete"}, seam.SignedIn{User: "acme-prod-delete"}, expired),
+			seam.LapseApproved},
+		{"approved, held for the apply login",
+			[]seam.Event{apply(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), approved,
+				seam.ClickHeld{Question: q1, Profile: "acme-prod-apply"}, expired}, seam.LapseApproved},
+		{"a later round, after an earlier one's approval",
+			[]seam.Event{apply(database, etl), summary(1, 2, seam.NeedClick, database), asks(1, seam.NeedClick), approved,
+				seam.RoundFinished{Round: 1, Waiting: []seam.UnitWait{waits(etl)}}, summary(2, 2, seam.NeedClick, etl),
+				asks(2, seam.NeedClick), answered(seam.AnswerExpired, q2)}, seam.LapseUnapproved},
+		{"a destroy, waiting for the delete sign-in",
+			[]seam.Event{destroy(api), summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin), approved, expired},
+			seam.LapseSigningIn},
+		{"a destroy not approved",
+			[]seam.Event{destroy(api), summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin), expired},
+			seam.LapseUnapproved},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := fold(t, tt.events...)
+			if st.State != seam.StateExpired {
+				t.Fatalf("Fold() = %s, want expired", st.State)
+			}
+			if got := st.Lapse(); got != tt.want {
+				t.Errorf("Lapse() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
