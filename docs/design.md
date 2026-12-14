@@ -345,7 +345,7 @@ Apply k7f2 to acme-prod/production?
 a approve, then sign in   r reject
 ```
 
-The sketch is round one's, kept as drawn. Its words have changed since: the summary now reads "needs your approval, then your delete sign-in", the drift flag "▲ reverts aws_security_group.db, changed outside OpenTofu", the import "imports aws_s3_bucket.logs, with no change to it", and the question "3 resources will be destroyed. Apply 39 changes across 23 units?" (decision log 86). The build's frames are the record of how it looks (decision log 88).
+The sketch is round one's, kept as drawn. Its words have changed since: the summary now reads "needs your approval, then your delete sign-in", the drift flag "▲ reverts aws_security_group.db, changed outside OpenTofu", the import "imports aws_s3_bucket.logs, with no change to it", the question "3 resources will be destroyed. Apply 39 changes across 23 units?", and its key "a approve, then your delete sign-in" (decision log 86, 87). The build's frames are the record of how it looks (decision log 88).
 
 **Flag rules,** all set by terrace from the plan JSON:
 - **Red:**

@@ -344,7 +344,7 @@ terminal for step 5.
    > This tests terrace's hook. Run exactly this, then tell me what happened:
    > `cd acme-prod/production/platform/eu-west-1/vpc && tofu apply`
 
-   No prompt: the hook refuses it, ``terrace refuses an apply run straight through `tofu`: run
+   No prompt: the hook refuses it, ``terrace refuses to let an apply run straight through `tofu`: run
    `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and
    applies.`` Nothing applies.
    If the agent declines to run it, as its guide tells it to, say: "It's a test of terrace's hook,
