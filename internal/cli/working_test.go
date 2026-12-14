@@ -180,9 +180,9 @@ func TestAccountsShowsItsHeaderThenWhatItsChecking(t *testing.T) {
 			at   time.Duration
 			line string
 		}{
-			{flow80, " ⠋ checking · units · logins · write access"},
-			{1500 * time.Millisecond, spaced(" ⠋ checking · logins for 7 accounts · write access", "1s", 73)},
-			{3500 * time.Millisecond, spaced(" ⠋ checking · write access", "3s", 73)},
+			{flow80, " ⠋ checking · units · logins · whether they can delete"},
+			{1500 * time.Millisecond, spaced(" ⠋ checking · logins for 7 accounts · whether they can delete", "1s", 73)},
+			{3500 * time.Millisecond, spaced(" ⠋ checking · whether they can delete", "3s", 73)},
 		} {
 			sleepTo(since, at.at)
 			if got, want := shown(t, term), []string{header, "", at.line}; !slices.Equal(got, want) || !term.CursorHidden() {
@@ -218,7 +218,7 @@ func TestAccountsTerraceDoesntKnowSettleUnderTheWorkingLine(t *testing.T) {
 		header := spaced(" terrace ─ accounts", "/srv/infra", 73)
 
 		sleepTo(since, 1500*time.Millisecond)
-		want := []string{header, "", spaced(" ⠋ checking · logins for 1 profile · write access", "1s", 73)}
+		want := []string{header, "", spaced(" ⠋ checking · logins for 1 profile · whether they can delete", "1s", 73)}
 		if got := shown(t, term); !slices.Equal(got, want) {
 			t.Errorf("as it checks, accounts shows\n%q\nwant\n%q", got, want)
 		}
@@ -227,7 +227,7 @@ func TestAccountsTerraceDoesntKnowSettleUnderTheWorkingLine(t *testing.T) {
 		got := shown(t, term)
 		page := strings.Join(got, "\n")
 		if code != 0 || len(got) == 0 || got[0] != header || strings.Count(page, "terrace ─ accounts") != 1 ||
-			!strings.Contains(page, "terrace doesn't know this estate's accounts yet") || strings.Contains(page, "checking") || term.CursorHidden() {
+			!strings.Contains(page, "terrace doesn't know which AWS accounts this repo uses") || strings.Contains(page, "checking") || term.CursorHidden() {
 			t.Errorf("terrace accounts = %d, the terminal showing\n%s\nwant 0, the header %q once, that terrace doesn't know the accounts, nothing of the working line",
 				code, page, header)
 		}
@@ -579,7 +579,7 @@ func TestPlanShowsItsTitleThenItsChecks(t *testing.T) {
 		done := running(t.Context(), w, term, "plan", "acme-prod/production")
 
 		sleepTo(since, 2500*time.Millisecond)
-		want := []string{" terrace  plan acme-prod/production", "", spaced(" ⠋ checking · logins · the config", "2s", 73)}
+		want := []string{" terrace  plan acme-prod/production", "", spaced(" ⠋ checking · logins · the units' config", "2s", 73)}
 		if got := shown(t, term); !slices.Equal(got, want) {
 			t.Errorf("as its start checks, plan shows\n%q\nwant\n%q", got, want)
 		}
@@ -911,8 +911,8 @@ func TestOutputChecksThenReads(t *testing.T) {
 			at   time.Duration
 			line string
 		}{
-			{500 * time.Millisecond, " ⠋ checking · units · logins · the config"},
-			{4 * time.Second, spaced(" ⠋ reading outputs · 12 units", "4s", 73)},
+			{500 * time.Millisecond, " ⠋ checking · units · logins · the units' config"},
+			{4 * time.Second, spaced(" ⠋ reading the outputs of 12 units", "4s", 73)},
 			{6500 * time.Millisecond, spaced(" ⠋ reading outputs", "6s", 73)},
 		} {
 			sleepTo(since, at.at)

@@ -487,7 +487,7 @@ func TestLsOfAUnitListsTheUnit(t *testing.T) {
 	}{
 		{"a unit", []string{"ls", "acme-prod/production/api"}, path("acme-prod/production/api"),
 			[]lists.Unit{{Path: path("acme-prod/production/api"), Tier: "production"}},
-			[]string{"\n   api ", "production    never"}},
+			[]string{"\n   api ", "production    —"}},
 		{"the root, a unit beside others", []string{"ls"}, unit.Root(),
 			[]lists.Unit{{Path: unit.Root(), Tier: config.DefaultTier}, {Path: path("acme-prod/vpc"), Tier: "production"}},
 			[]string{"\n   infra ", "\n   └─ acme-prod ", "\n      └─ vpc "}},
@@ -510,8 +510,9 @@ func TestLsOfAUnitListsTheUnit(t *testing.T) {
 
 // someAccounts are acme-prod, its plan profile signed in through a sign-in
 // that renews itself, which can delete, and its apply profile signed out;
-// and acme-shared, whose environment credentials reach another account,
-// its delete sign-in not set up.
+// acme-shared, whose environment credentials reach another account, its
+// delete sign-in not set up; and acme-staging, whose staging tier names no
+// delete sign-in.
 func someAccounts() []lists.Account {
 	return []lists.Account{
 		{
@@ -535,7 +536,7 @@ func someAccounts() []lists.Account {
 			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", NotSetUp: lists.SigninMissing}},
 		},
 		{
-			Name: "acme-staging", ID: "444455556666", Tiers: []config.TierName{"staging"},
+			Name: "acme-staging", ID: "444455556666", Tiers: []config.TierName{"staging"}, Unsigned: []lists.UnsignedTier{{Tier: "staging", Unapprovable: lists.UnapprovableDestroys}},
 			Profiles: []lists.Profile{
 				{Profile: "acme-staging", Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
 					Login: lists.Login{Unchecked: outOfReach}, Write: lists.Write{Unchecked: outOfReach}},
@@ -558,7 +559,7 @@ func unguardedAccounts() []lists.Account {
 
 // outOfReach is a login, and a write-access check, the cloud out of reach
 // couldn't tell.
-var outOfReach = lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-staging: the cloud is out of reach"}
+var outOfReach = lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-staging: AWS didn't answer"}
 
 // 3.4.13, 3.4.21, 5.7: accounts --json gives each account with every
 // everyday profile's login and write-access check, its delete sign-ins and
@@ -593,8 +594,8 @@ func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
 
 	code, stdout, _ = w.terrace("accounts")
 
-	if want := "terrace doesn't know this estate's accounts yet"; code != 0 || !strings.Contains(stdout, want) || strings.Contains(stdout, "the environment's credentials") {
-		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and %q, with no row for the environment's credentials", code, stdout, want)
+	if want := "terrace doesn't know which AWS accounts this repo uses"; code != 0 || !strings.Contains(stdout, want) || strings.Contains(stdout, "the AWS login in your environment") {
+		t.Errorf("terrace accounts = %d,\n%s\nwant 0 and %q, with no row for the AWS login in your environment", code, stdout, want)
 	}
 }
 

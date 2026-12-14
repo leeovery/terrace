@@ -20,11 +20,11 @@
 
  api/database  acme-prod/production/api/eu-west-1
  tier       production · apply and destroy need you
- applied    10m ago by k7f2 ✓
+ applied    10m ago in run k7f2 ✓
  needs      platform/kms, platform/vpc
  needed by  api/service, ops/alarms
 
- ✓ 2 signed in   ✗ acme-shared signed out:
+ ✓ 2 accounts logged in   ✗ acme-shared logged out:
    aws sso login --profile acme-shared
 
- ↑↓ move   ←→ out, in   ⏎ open   / find   q quit
+ ↑↓ move   ←→ columns   ⏎ open   / search   q quit

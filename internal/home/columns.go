@@ -216,7 +216,10 @@ func (h *Home) layOut(c *canvas, now time.Time) layout {
 // 31): under the columns, which take the rows the longest list in the
 // whole tree needs, or the rows the unit under the cursor takes beside
 // them, whichever is more; below the unit under the cursor where it's under
-// them. The columns then end at their foot.
+// them. The columns then end at their foot. Beside the unit, where runs are
+// left out, the rows they'd leave blank go to the columns: a table takes
+// two lines a run once one run's line won't fit, so one run fewer can leave
+// rows to spare.
 func (h *Home) placeRecent(c *canvas, l *layout, end int, now time.Time) {
 	if len(h.world.Recent) == 0 {
 		return
@@ -232,9 +235,13 @@ func (h *Home) placeRecent(c *canvas, l *layout, end int, now time.Time) {
 	default:
 		l.recentY = l.listTop + max(h.est.longest, len(l.unit.laidOut(all))) + 1
 	}
-	l.recentK, l.recent, l.fits = h.recentFit(end-l.recentY-1, c.w, now)
+	room := end - l.recentY - 1
+	l.recentK, l.recent, l.fits = h.recentFit(room, c.w, now)
 	if !l.fits {
 		return
+	}
+	if more := len(h.world.Recent) - l.recentK; more > 0 && !l.below {
+		l.recentY += room - len(l.recent) - 1
 	}
 	l.listEnd = l.recentY - 1
 	if l.below {

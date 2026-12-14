@@ -95,16 +95,22 @@
           "sign_in_renews": false,
           "login_unchecked": {
             "reason": "out_of_reach",
-            "detail": "profile acme-staging: the cloud is out of reach"
+            "detail": "profile acme-staging: AWS didn't answer"
           },
           "can_delete": null,
           "unchecked": {
             "reason": "out_of_reach",
-            "detail": "profile acme-staging: the cloud is out of reach"
+            "detail": "profile acme-staging: AWS didn't answer"
           }
         }
       ],
-      "delete_sign_ins": []
+      "delete_sign_ins": [],
+      "tiers_without_delete_sign_in": [
+        {
+          "tier": "staging",
+          "cannot_approve": "destroys"
+        }
+      ]
     }
   ]
 }

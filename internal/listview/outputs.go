@@ -91,47 +91,73 @@ func (o Outputs) Rows(width int) []ink.Row {
 // read writes what of u's read isn't outputs: why it has none, at column 3.
 // It reports whether u has outputs to list.
 func (u UnitOutputs) read(p *flow.Page) bool {
-	var said [][]ink.Span
 	switch {
 	case u.Err != nil:
-		said = [][]ink.Span{faint(unreadableWords(u.Err))}
+		p.Groups(3, [][]ink.Span{faint(unreadableWords(u.Err))})
 	case u.Status != terragrunt.StatusSucceeded:
-		said = resultSpans(u.Result)
+		notRead(p, u.Result)
 	case len(u.Outputs) == 0:
-		said = [][]ink.Span{faint("no outputs")}
+		p.Groups(3, [][]ink.Span{faint("no outputs")})
 	default:
 		return true
 	}
-	p.Groups(3, said)
 	return false
 }
 
-// resultSpans are a read that didn't succeed: its result, red where it
-// failed, why, and what Terragrunt said of it.
-func resultSpans(r terragrunt.Result) [][]ink.Span {
-	pen := ink.Faint
-	if r.Status == terragrunt.StatusFailed {
-		pen = ink.RedPen
+// notRead writes why a read that didn't succeed, r, has no outputs, in
+// terrace's words: a unit that failed to run, red, with what Terragrunt
+// said of it under it, faint; a unit left out, and why; or what kept it
+// from being read. A status terrace doesn't word shows as Terragrunt's
+// report gives it, with its reason and cause.
+func notRead(p *flow.Page, r terragrunt.Result) {
+	said := ink.Verbatim(strings.Join(strings.Fields(r.Cause), " "))
+	switch r.Status {
+	case terragrunt.StatusFailed:
+		wrapAt(p, 3, "couldn't read its outputs: the unit failed to run", ink.RedPen)
+		if said != "" {
+			wrapAt(p, 3, said, ink.Faint)
+		}
+		return
+	case terragrunt.StatusExcluded:
+		reason := string(r.Reason)
+		p.Groups(3, [][]ink.Span{faint(flow.ExcludedLabel(reason)), faint(flow.ExcludedWhy(reason))})
+		return
+	case terragrunt.StatusSucceeded, terragrunt.StatusEarlyExit, terragrunt.StatusErrorIgnored, terragrunt.StatusNotRun,
+		terragrunt.StatusUnknown, terragrunt.StatusCancelled:
 	}
-	out := [][]ink.Span{{ink.S(ink.Verbatim(string(r.Status)), pen)}}
+	if words, ok := notReadWords[r.Status]; ok {
+		p.Groups(3, [][]ink.Span{faint(words)})
+		return
+	}
+	groups := [][]ink.Span{faint(ink.Verbatim(string(r.Status)))}
 	if r.Reason != "" {
-		out = append(out, faint(ink.Verbatim(string(r.Reason))))
+		groups = append(groups, faint(ink.Verbatim(string(r.Reason))))
 	}
-	if said := strings.Join(strings.Fields(r.Cause), " "); said != "" {
-		out = append(out, []ink.Span{ink.S(ink.Verbatim(said), ink.Plain)})
+	if said != "" {
+		groups = append(groups, []ink.Span{ink.S(said, ink.Plain)})
 	}
-	return out
+	p.Groups(3, groups)
+}
+
+// notReadWords are why a unit wasn't read, by the status Terragrunt's report
+// gave it.
+var notReadWords = map[terragrunt.Status]string{
+	terragrunt.StatusEarlyExit:    "not read: a unit it depends on failed",
+	terragrunt.StatusErrorIgnored: "not read: its error was ignored, as its config says",
+	terragrunt.StatusNotRun:       "not read",
+	terragrunt.StatusUnknown:      "can't tell what happened to it",
+	terragrunt.StatusCancelled:    "not read: the read was cancelled",
 }
 
 // unreadableWords are why err, a read that succeeded, holds no outputs.
 func unreadableWords(err error) string {
 	switch {
 	case errors.Is(err, terragrunt.ErrCutOutputs):
-		return "its outputs couldn't be read whole: Terragrunt's log cut a character in them"
+		return "its outputs came back cut short, so terrace can't show them"
 	case errors.Is(err, terragrunt.ErrNoOutputsPrinted):
-		return "its output command printed nothing"
+		return "OpenTofu printed nothing for its outputs"
 	}
-	return "its outputs printed JSON terrace can't read"
+	return "its outputs came back in a form terrace can't read"
 }
 
 // value is an output's value as the list shows it, and its pen: masked

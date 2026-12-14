@@ -23,7 +23,8 @@ type Run struct {
 }
 
 // Runs is terrace runs (design/terminal-ui.md, "The lists"): today's runs,
-// newest first, or where there are none, the last run before them.
+// newest first, with those whose record can't be read, whenever they
+// started; or where there are none, the last run before them.
 type Runs struct {
 	// Repo is the repo's root as people read it, ~/infra.
 	Repo  string
@@ -46,11 +47,32 @@ func (r Runs) Rows(width int) []ink.Row {
 		}
 		return p.Rows()
 	}
-	p.Write(RunTable(r.Today, p.Width(), r.When))
+	p.Write(headedTable(r.Today, p.Width(), r.When))
 	p.Gap(1)
-	p.Line().Put(1, flow.Plural(len(r.Today), "run today", "runs today"), ink.Faint)
-	p.Next()
+	unreadable := 0
+	for _, run := range r.Today {
+		if run.Unreadable != nil {
+			unreadable++
+		}
+	}
+	for _, count := range []string{
+		counted(len(r.Today)-unreadable, "run today", "runs today"),
+		counted(unreadable, "run whose record can't be read", "runs whose records can't be read"),
+	} {
+		if count != "" {
+			p.Line().Put(1, count, ink.Faint)
+			p.Next()
+		}
+	}
 	return p.Rows()
+}
+
+// counted is n of a thing, empty where n is none.
+func counted(n int, one, many string) string {
+	if n == 0 {
+		return ""
+	}
+	return flow.Plural(n, one, many)
 }
 
 // The columns a run's row puts its code, verb and target at.
@@ -75,34 +97,88 @@ const (
 	formThree
 )
 
-// runCells are what a run's row says, worded.
+// runCells are what a run's row says, worded: who started it as its
+// column says it, by, and as its other lines do, startedBy.
 type runCells struct {
 	mark                      ink.Span
 	code, verb, target        string
 	what                      ink.Span
-	at, by                    string
+	at, by, startedBy         string
 	changes                   []ink.Span
 	stateX, atX, byX, changeX int
 }
 
-// RunTable is runs' rows, a row width columns wide each, as terrace runs
-// lists them: the mark, the code, the verb and the target, how the run
+// The headings over a run table's columns, where it's headed.
+var runHeadings = runCells{code: "run", verb: "verb", target: "target", what: ink.S("state", ink.Faint), at: "started", by: "by"}
+
+// RunTable is runs' rows, a row width columns wide each, as home's recent
+// runs list them: the mark, the code, the verb and the target, how the run
 // stands, when it started, who started it, and its changes, in columns
 // set by the longest of each, in the first form that fits. A run from
 // before today reads its start as an age, and its state without a clock
-// time.
+// time. Who started a run reads "by agent" where each run takes a line,
+// and "started by the agent" where it takes two or three.
 func RunTable(runs []Run, width int, w When) []ink.Row {
-	end := width - 1
+	cells := cellsOf(runs, w)
+	for i := range cells {
+		if cells[i].by != "" {
+			cells[i].by = "by " + cells[i].by
+		}
+	}
+	return table(cells, width, nil)
+}
+
+// headedTable is runs' rows as terrace runs lists them: as RunTable lays
+// them out, but where each run takes a line, under a faint row naming the
+// columns, its who column saying only agent or you.
+func headedTable(runs []Run, width int, w When) []ink.Row {
+	headings := runHeadings
+	return table(cellsOf(runs, w), width, &headings)
+}
+
+// cellsOf are runs' rows' words at w.
+func cellsOf(runs []Run, w When) []runCells {
 	cells := make([]runCells, len(runs))
 	for i, r := range runs {
 		cells[i] = r.cells(w)
 	}
-	form := layout(cells, end, width < 70)
+	return cells
+}
+
+// table is cells' rows, a row width columns wide each, in the first form
+// they fit; and where headings are given, their row over them, where each
+// run takes a line, their widths setting the columns too.
+func table(cells []runCells, width int, headings *runCells) []ink.Row {
+	end := width - 1
+	laid := cells
+	if headings != nil {
+		laid = append(slices.Clone(cells), *headings)
+	}
+	form := layout(laid, end, width < 70)
 	var rows []ink.Row
-	for _, c := range cells {
+	if headings != nil && (form == formAll || form == formLine) {
+		rows = append(rows, laid[len(laid)-1].heading(form))
+	}
+	for _, c := range laid[:len(cells)] {
 		rows = append(rows, c.rows(form, end)...)
 	}
 	return rows
+}
+
+// heading is the faint row of a table's headings, c, at its columns, in
+// form, which names the changes' column where it has one.
+func (c runCells) heading(form runForm) ink.Row {
+	var row ink.Row
+	for _, col := range []struct {
+		x    int
+		text string
+	}{{runCode, c.code}, {runVerb, c.verb}, {runTarget, c.target}, {c.stateX, c.what.Text}, {c.atX, c.at}, {c.byX, c.by}} {
+		row.Put(col.x, col.text, ink.Faint)
+	}
+	if form == formAll {
+		row.Put(c.changeX, "changes", ink.Faint)
+	}
+	return row
 }
 
 // layout sets cells' columns, and is the first form they fit in before
@@ -160,7 +236,10 @@ func (c runCells) rows(form runForm, end int) []ink.Row {
 		p.Line().Put(runCode, ink.CutPath(c.target, end-runCode), ink.Plain)
 		p.Next()
 	}
-	stands := [][]ink.Span{{c.what}, {ink.S(c.by, ink.Faint)}}
+	stands := [][]ink.Span{{c.what}}
+	if c.startedBy != "" {
+		stands = append(stands, []ink.Span{ink.S(c.startedBy, ink.Faint)})
+	}
 	if len(c.changes) > 0 {
 		stands = append(stands, c.changes)
 	}
@@ -168,13 +247,16 @@ func (c runCells) rows(form runForm, end int) []ink.Row {
 	return append([]ink.Row{head}, p.Rows()...)
 }
 
-// cells are r's row's words at w.
+// cells are r's row's words at w, who started it bare in its column.
 func (r Run) cells(w When) runCells {
 	mark, _ := flow.RunMark(r.State)
 	what, pen := r.Stands(w)
 	c := runCells{
 		mark: mark, code: string(r.Code), verb: string(r.Verb), target: ink.Verbatim(r.Target),
-		what: ink.S(what, pen), at: w.when(r.StartedAt), by: string(r.By), changes: flow.CountSpans(r.changes()),
+		what: ink.S(what, pen), at: w.when(r.StartedAt), changes: flow.CountSpans(r.changes()),
+	}
+	if r.By != "" {
+		c.by, c.startedBy = string(r.By), "started by "+flow.Who(r.By)
 	}
 	if r.Unreadable != nil {
 		c.mark = ink.S("·", ink.Faint)
@@ -187,29 +269,25 @@ func (r Run) cells(w When) runCells {
 // without applying.
 func (r Run) Stands(w When) (string, ink.Pen) {
 	if r.Unreadable != nil {
-		return "unreadable", ink.RedPen
+		return "record can't be read", ink.RedPen
 	}
 	switch r.State {
 	case seam.StateWaiting:
 		return "waits for " + flow.NeedWords(r.Needs), ink.YellowPen
 	case seam.StateSigningIn:
-		return "waits for your sign-in", ink.YellowPen
+		return "waits for your delete sign-in", ink.YellowPen
 	case seam.StatePlanned:
-		return "planned · offer open", ink.YellowPen
+		return "planned · can still be applied", ink.YellowPen
 	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying:
 		return parted(string(r.State), r.Progressed()), ink.Plain
 	case seam.StateCancelling:
-		return string(r.State), ink.Plain
+		return parted(string(r.State), "running units finishing"), ink.Plain
 	case seam.StateDone:
 		return r.done(w), ink.Plain
 	case seam.StateFailed:
 		return parted(ended("failed", w.clock(r.EndedAt)), r.failed()), ink.RedPen
 	case seam.StateExpired:
-		words := ended("expired", w.clock(r.EndedAt))
-		if r.Verb != config.VerbPlan {
-			words = parted(words, "not approved")
-		}
-		return words, ink.Faint
+		return r.expired(w), ink.Faint
 	case seam.StateCancelled:
 		return r.stopped("cancelled", w), ink.Faint
 	case seam.StateRejected:
@@ -219,16 +297,46 @@ func (r Run) Stands(w When) (string, ink.Pen) {
 }
 
 // done is how a run done reads: a plan whose offer wasn't taken, when it
-// was planned; a run of several rounds, how many; any other, how many
-// units it affected.
+// was planned; a run of several rounds, how many units it changed over
+// how many; any other, how many units it changed.
 func (r Run) done(w When) string {
+	at := ended("done", w.clock(r.EndedAt))
 	switch {
 	case !r.Applies():
 		return ended("planned", w.clock(r.EndedAt))
 	case r.Rounds > 1:
-		return parted(ended("done", w.clock(r.EndedAt)), strconv.Itoa(r.Rounds)+" rounds")
+		rounds := strconv.Itoa(r.Rounds) + " rounds"
+		if n := r.changed(); n > 0 {
+			return parted(at, flow.Plural(n, "unit changed", "units changed")+" over "+rounds)
+		}
+		return parted(at, rounds)
 	}
-	return parted(ended("done", w.clock(r.EndedAt)), r.affected())
+	return parted(at, r.affected())
+}
+
+// expired is how an expired run reads: when, and how far its round had
+// come, as its close says it: a plan's offer, or a round, not approved; or
+// approved, waiting for the delete sign-in where the round needed one not
+// yet given, or else not applied.
+func (r Run) expired(w When) string {
+	at := ended("expired", w.clock(r.EndedAt))
+	switch {
+	case !r.approved() && r.Verb == config.VerbPlan:
+		return at
+	case !r.approved():
+		return at + ", not approved"
+	case r.Needs == seam.NeedClickAndSignin && !r.SignedIn:
+		return parted(at, "waiting for the delete sign-in")
+	}
+	return parted(at, "approved, not applied")
+}
+
+// approved reports whether the run's latest question was approved before
+// it ended.
+func (r Run) approved() bool {
+	return slices.ContainsFunc(r.Answers, func(a record.Answer) bool {
+		return a.Answered.Question == r.Question && a.Answered.Answer == seam.AnswerApproved
+	})
 }
 
 // parted is words, then more after " · " where there's more.
@@ -275,14 +383,23 @@ func (r Run) Progressed() string {
 	if p.Phase == seam.PhaseApply {
 		verb = "applied"
 	}
-	return fmt.Sprintf("%d of %d %s", p.Done, p.Total, verb)
+	return fmt.Sprintf("%d of %s %s", p.Done, flow.Plural(p.Total, "unit", "units"), verb)
 }
 
 // affected is how many units a run of several applied changes to, empty
-// for a plan whose offer wasn't taken, a run of one unit, and a run that changed none.
+// for a plan whose offer wasn't taken, a run of one unit, and a run that
+// changed none.
 func (r Run) affected() string {
-	if r.Finished == nil || !r.Applies() || r.Count <= 1 {
+	if !r.Applies() || r.Count <= 1 {
 		return ""
+	}
+	return counted(r.changed(), "unit changed", "units changed")
+}
+
+// changed is how many units the run's close says applied changes.
+func (r Run) changed() int {
+	if r.Finished == nil {
+		return 0
 	}
 	n := 0
 	for _, res := range r.Finished.Results {
@@ -290,10 +407,7 @@ func (r Run) affected() string {
 			n++
 		}
 	}
-	if n == 0 {
-		return ""
-	}
-	return flow.Plural(n, "unit affected", "units affected")
+	return n
 }
 
 // failed names the units that failed, empty where the run's close names

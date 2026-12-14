@@ -101,3 +101,19 @@ func deletingAccounts() []listview.Account {
 	}
 	return out
 }
+
+// unsignedAccounts are the frames' accounts where a human approves in
+// production and staging, neither's everyday login able to delete
+// (accounts-unsigned-*): acme-prod's production tier names its delete
+// sign-in, set up, but acme-staging's staging tier names none, so nothing
+// can approve a delete or replace there.
+func unsignedAccounts() []listview.Account {
+	out := frameAccounts()
+	for _, i := range []int{0, 1} {
+		out[i].Gated = out[i].Tiers
+		out[i].Profiles[0].Write = lists.Write{CanDelete: cloud.CanDeleteNo}
+	}
+	out[0].DeleteSignins = []lists.DeleteSignin{{Profile: "acme-prod-delete"}}
+	out[1].Unsigned = []lists.UnsignedTier{{Tier: "staging", Unapprovable: lists.UnapprovableDeletes}}
+	return out
+}

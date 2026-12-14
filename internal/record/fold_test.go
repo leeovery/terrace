@@ -381,3 +381,14 @@ func TestOnlyAWaitingRunOrAStandingOfferAwaitsApproval(t *testing.T) {
 		})
 	}
 }
+
+// A question's delete sign-in is told given once it's in, and not before.
+func TestFoldKeepsWhetherTheQuestionsDeleteSigninWasGiven(t *testing.T) {
+	asked := []seam.Event{apply(api), summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin), approved}
+	if st := fold(t, asked...); st.SignedIn {
+		t.Errorf("before the delete sign-in, SignedIn = true, want false")
+	}
+	if st := fold(t, append(asked, seam.SignInStarted{User: "acme-prod-delete"}, seam.SignedIn{User: "acme-prod-delete"})...); !st.SignedIn {
+		t.Errorf("once the delete sign-in is in, SignedIn = false, want true")
+	}
+}

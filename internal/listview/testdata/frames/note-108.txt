@@ -1,1 +1,1 @@
- ✓ note attached to k7f2 at 14:04 · it shows in watch and at approval
+ ✓ note added to run k7f2 at 14:04 · you'll see it in watch and when you approve

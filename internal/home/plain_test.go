@@ -33,21 +33,21 @@ func TestPlainHomePrintsTheRunsGoingAndTheLogins(t *testing.T) {
 		want  string
 	}{
 		{"runs going", homeWorld(), strings.Join([]string{
-			" ? k7f2  apply acme-prod/production       waits for your approval, then your delete sign-in · ✖1 ▲3      expires in 52m",
-			" ⠋ m3q9  plan acme-staging/staging/api    agent · 4 of 6 planned                                                 1m 12s",
+			" ? k7f2  apply acme-prod/production       waits for your approval … · flags ✖1 ▲3                   plan expires in 52m",
+			" ⠋ m3q9  plan acme-staging/staging/api    started by the agent · 4 of 6 units planned                            1m 12s",
 			"",
-			" ✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:",
+			" logins  ✓ acme-prod   ✓ acme-staging   ✗ acme-shared logged out; to log in:",
 			"   aws sso login --profile acme-shared",
 		}, "\n")},
 		{"none going", idleWorld(), strings.Join([]string{
 			" no runs going or waiting",
 			"",
-			" ✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:",
+			" logins  ✓ acme-prod   ✓ acme-staging   ✗ acme-shared logged out; to log in:",
 			"   aws sso login --profile acme-shared",
 		}, "\n")},
 		{"the logins unknown", noLogins, strings.Join([]string{
-			" ? k7f2  apply acme-prod/production       waits for your approval, then your delete sign-in · ✖1 ▲3      expires in 52m",
-			" ⠋ m3q9  plan acme-staging/staging/api    agent · 4 of 6 planned                                                 1m 12s",
+			" ? k7f2  apply acme-prod/production       waits for your approval … · flags ✖1 ▲3                   plan expires in 52m",
+			" ⠋ m3q9  plan acme-staging/staging/api    started by the agent · 4 of 6 units planned                            1m 12s",
 		}, "\n")},
 	}
 	for _, tt := range tests {
@@ -75,9 +75,9 @@ func TestTheLoginsLeaveOutAnAccountTerraceDoesNotKnow(t *testing.T) {
 		logins []home.Login
 		want   string
 	}{
-		{"every one unknown", []home.Login{unknown}, " · accounts unknown: add an account_guard to terrace.hcl"},
-		{"one known", []home.Login{profiled, unknown}, " ✓ acme-prod"},
-		{"the guard set", logins(), " ✓ acme-prod   ✓ acme-staging   ✗ acme-shared signed out; to sign in:"},
+		{"every one unknown", []home.Login{unknown}, " · terrace doesn't know which accounts this repo uses: name them in an account_guard block in terrace.hcl"},
+		{"one known", []home.Login{profiled, unknown}, " logins  ✓ acme-prod"},
+		{"the guard set", logins(), " logins  ✓ acme-prod   ✓ acme-staging   ✗ acme-shared logged out; to log in:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

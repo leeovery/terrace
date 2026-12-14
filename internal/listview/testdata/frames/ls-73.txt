@@ -1,7 +1,7 @@
  terrace ─ ls                                         ~/infra · 63 units
 
    target                     applied
-   acme-prod/production       40 units · ▲1 · ? k7f2
+   acme-prod/production       40 units · ▲1 drift · ? k7f2
    ├─ platform · eu-west-1    8 units
    │  ├─ vpc                  9w ago
    │  ├─ kms                  9w ago
@@ -11,7 +11,7 @@
    │  ├─ endpoints            9w ago             ? k7f2 +2
    │  ├─ cluster              2w ago             ? k7f2 ~1
    │  └─ nodes                2w ago             ? k7f2 ~2
-   ├─ api · eu-west-1         8 units · ▲1
+   ├─ api · eu-west-1         8 units · ▲1 drift
    │  ├─ secrets              2w ago
    │  ├─ database             3d ago    ▲ drift  ? k7f2 +1 ~2 ±1
    │  ├─ cache                3d ago             ? k7f2 ~1
@@ -29,10 +29,10 @@
    │  └─ dns                  5w ago             ? k7f2 ~1
    ├─ data · eu-west-1        8 units
    │  ├─ bucket               2h ago             ? k7f2 ~1 ←1
-   │  ├─ stream               never              ? k7f2 +3
+   │  ├─ stream               —                  ? k7f2 +3
    │  ├─ database             9d ago
    │  ├─ warehouse            9d ago             ? k7f2 ~1
-   │  ├─ etl                  never              ? k7f2 +2
+   │  ├─ etl                  —                  ? k7f2 +2
    │  ├─ catalog              9d ago
    │  ├─ backups              5w ago
    │  └─ alarms               9d ago             ? k7f2 +4
@@ -44,7 +44,7 @@
    │  └─ alarms               6d ago
    └─ ops · eu-west-1         5 units
       ├─ budgets              8w ago
-      ├─ sns                  never              ? k7f2 +1
+      ├─ sns                  —                  ? k7f2 +1
       ├─ iam                  1w ago             ? k7f2 ~2
       ├─ alarms               1w ago             ? k7f2 ~1
       └─ dashboards           1w ago
@@ -79,6 +79,6 @@
    ├─ iam · eu-west-1         1 unit
    │  └─ sso                  2d ago
    ├─ network · eu-west-1     1 unit
-   │  └─ transit              2d ago    ◌ excluded
+   │  └─ transit              2d ago    ◌ excluded from runs
    └─ logs · eu-west-1        1 unit
       └─ archive              2d ago

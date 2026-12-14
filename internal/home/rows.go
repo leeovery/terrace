@@ -108,8 +108,17 @@ func (h *Home) list(c *canvas, col column, top, rows int) {
 		h.drawOpen(c, col, top+cursor-from, places[cursor])
 	}
 	if more := len(places) - from - shown; more > 0 {
-		c.put(col.x+2, top+shown, "▼ "+strconv.Itoa(more)+" more", ink.Faint)
+		c.put(col.x+2, top+shown, "▼ "+strconv.Itoa(more)+" more "+rowsWord(col.level), ink.Faint)
 	}
+}
+
+// rowsWord is what the rows of the column at level are: a folder's units;
+// else rows, as accounts and folders share their columns with units.
+func rowsWord(level int) string {
+	if level == levelUnits {
+		return "units"
+	}
+	return "rows"
 }
 
 // window is which of n rows show in room rows, the cursor's among them:
@@ -302,10 +311,11 @@ func (h *Home) unitRow(c *canvas, col column, y int, p place, pen ink.Pen) {
 	}
 }
 
-// age is how long ago a unit was last applied, never where it wasn't.
+// age is how long ago a unit was last applied, a dash where no kept run
+// applied it.
 func (h *Home) age(a *runs.Apply) string {
 	if a == nil {
-		return "never"
+		return "—"
 	}
 	return flow.Age(h.drawnAt.Sub(a.At))
 }

@@ -174,6 +174,17 @@ type accountJSON struct {
 	// DeleteSignins are the delete sign-ins its tiers name: profile, and
 	// set_up, whether the AWS config sets it up (5.7.1, 6.4.6).
 	DeleteSignins []deleteSigninJSON `json:"delete_sign_ins"`
+	// TiersWithoutDeleteSignin are those of its tiers where a human
+	// approves that name no delete sign-in (5.1.6): tier, and
+	// cannot_approve, what nothing can approve there, "deletes_and_replaces"
+	// where a human approves applies, "destroys" where one approves
+	// destroys alone. Optional.
+	TiersWithoutDeleteSignin []unsignedTierJSON `json:"tiers_without_delete_sign_in,omitzero"`
+}
+
+type unsignedTierJSON struct {
+	Tier          config.TierName    `json:"tier"`
+	CannotApprove lists.Unapprovable `json:"cannot_approve"`
 }
 
 // profileJSON is an everyday profile, its login and its write-access
@@ -295,6 +306,9 @@ func (sh shapes) accounts(accounts []lists.Account) accountsJSON {
 		}
 		for k, d := range a.DeleteSignins {
 			l.DeleteSignins[k] = deleteSigninJSON{Profile: d.Profile, SetUp: d.SetUp()}
+		}
+		for _, u := range a.Unsigned {
+			l.TiersWithoutDeleteSignin = append(l.TiersWithoutDeleteSignin, unsignedTierJSON{Tier: u.Tier, CannotApprove: u.Unapprovable})
 		}
 		j.Accounts[i] = l
 	}

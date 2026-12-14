@@ -1,7 +1,7 @@
  terrace ─ ls                    ~/infra · 63 units
 
    target
-   acme-prod/production     ▲1 · ? k7f2
+   acme-prod/production     ▲1 drift · ? k7f2
    ├─ platform · eu-west-1  8 units
    │  ├─ vpc
    │  ├─ kms
@@ -11,7 +11,7 @@
    │  ├─ endpoints                 ? k7f2 +2
    │  ├─ cluster                   ? k7f2 ~1
    │  └─ nodes                     ? k7f2 ~2
-   ├─ api · eu-west-1       8 units · ▲1
+   ├─ api · eu-west-1       8 units · ▲1 drift
    │  ├─ secrets
    │  ├─ database         ▲ drift  ? k7f2 +1 ~2 ±1
    │  ├─ cache                     ? k7f2 ~1
@@ -79,6 +79,6 @@
    ├─ iam · eu-west-1       1 unit
    │  └─ sso
    ├─ network · eu-west-1   1 unit
-   │  └─ transit          ◌ excluded
+   │  └─ transit          ◌ excluded from runs
    └─ logs · eu-west-1      1 unit
       └─ archive
