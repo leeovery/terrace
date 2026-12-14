@@ -14,7 +14,7 @@ Decisions and their reasoning are logged in [`decisions.md`](decisions.md). This
 
 terrace is a single Go binary that sits on top of Terragrunt, which runs OpenTofu or Terraform underneath. It adds three things those tools don't have:
 
-1. **Shared, visible runs.** Every plan and apply, whoever starts it and from whatever surface, writes a run record that any surface can follow live. The human sees what the agent is running and the agent sees what the human ran.
+1. **Shared, visible runs.** Every plan and apply, whoever starts it and from whatever surface, writes a run record that any surface can watch live. The human sees what the agent is running and the agent sees what the human ran.
 2. **Policy.** A config file says which parts of the tree are dangerous and what each verb needs there: allowed, needs a human, or never.
 3. **A real human gate.** Where a tier says a human must approve, the approval is an act only a person can perform. An agent can plan anything, but it cannot approve.
 
@@ -51,12 +51,13 @@ The agent drives most runs and reports back. Lee can still browse, plan and appl
 | **Thin layer.** Terragrunt and OpenTofu do the work. terrace builds the command, runs it, records it and applies policy. | Agreed (2026-10-02) |
 | **One code path.** A unit is a folder of one. Every verb behaves the same on one unit and on a folder. | Agreed (2026-10-02) |
 | **No layout assumptions.** terrace asks the tools what the repo contains instead of expecting a tree shape. | Agreed (2026-10-02) |
-| **Every run is shared.** Any run, from any surface, writes a record any surface can follow live. | Agreed (2026-10-02) |
+| **Every run is shared.** Any run, from any surface, writes a record any surface can watch live. | Agreed (2026-10-02) |
 | **The human gate is real.** Approving is an act only a person can perform, whatever interface the agent uses. | Agreed (2026-10-02); mechanics open, see §6 |
 | **Strict by default.** A missing or incomplete config is too strict, never too loose. | Agreed (2026-10-03) |
 | **The tools' own words.** OpenTofu and Terragrunt diagnostics reach the user verbatim. | Agreed (2026-10-02) |
+| **Lines read at a glance.** One vocabulary everywhere a person or the agent reads, `--json`'s prose included: approval, login, the delete sign-in in full, `planned` for a finished plan. terrace says only what it read, and "can't tell" otherwise; the future before anything happens; every count names its noun. terrace's own words lead every error, an outside tool's raw text follows as detail, and every error has a kind. The rules are CLAUDE.md's Words. | Claude's call (decision log 86, 87) |
 | **Show the impact, not the output.** People approve against a clear summary of what will be added, changed and removed, with the dangers flagged, not against raw plan output. | Agreed (2026-10-15; design 2026-11-16, see §8) |
-| **Never log in.** terrace detects missing or wrong credentials and says how to fix them; authentication stays the user's concern. The delete sign-in is part of approval, not a login. | Agreed (2026-11-17, decision log 46) |
+| **Never log in.** terrace detects a missing, logged-out or wrong login and says how to fix it; authentication stays the user's concern. The delete sign-in is part of approval, not a login. | Agreed (2026-11-17, decision log 46) |
 
 ## 4. Architecture
 
@@ -109,7 +110,7 @@ Still to decide:
   - Lee uses it interactively, to browse targets, run, watch and approve.
   - The agent runs the same commands from flags alone. `--json` returns the summary and the run code, never the log.
   - A run starts detached and outlives the command that started it. The agent waits in the background and is told when the run finishes or needs approval.
-  - `terrace watch` follows a run from another terminal, including one the agent started.
+  - `terrace watch` watches a run from another terminal, including one the agent started.
   - There is no MCP server in v1.
 - **The terminal is the only human surface in v1 — Agreed (decision log 18).**
   - Lee uses the CLI and its terminal UI, with `terrace watch` in another pane.
@@ -133,7 +134,7 @@ Decision log 19. The detail goes in the spec.
 | `apply <target>` | plan, summary, approval where needed, then apply | the same; the run waits for approval |
 | `destroy <target>` | the same, for destroy | the same |
 | `output <target>` | outputs, readable | outputs |
-| `watch [code]` | follow a run; with no code, the current or next one | — |
+| `watch [code]` | watch a run; with no code, the current or next one | — |
 | `wait <code>` | — | blocks until the run ends or needs approval |
 | `show <code>` | summary, per-unit changes and log, scrollable | summary, or one unit's changes |
 | `runs` | recent runs | the same |
@@ -145,7 +146,7 @@ Decision log 19. The detail goes in the spec.
 
 **A run's life:**
 1. **Start.** terrace lists the units under the target, checks their tiers and account logins, writes the run record, starts the run detached and gives it a short code: four characters, letter-digit-letter-digit, with no look-alike characters (`k7f2`), unique among the repo's kept runs (decision log 43).
-2. **Follow.** In Lee's terminal the command shows the run live. Closing the terminal doesn't stop the run, and Ctrl-C asks whether to detach or cancel. The agent gets the code back at once, hands Lee `terrace watch <code>`, and waits with `terrace wait <code>` in the background.
+2. **Watch.** In Lee's terminal the command shows the run live. Closing the terminal doesn't stop the run, and Ctrl-C asks whether to detach or cancel. The agent gets the code back at once, hands Lee `terrace watch <code>`, and waits with `terrace wait <code>` in the background.
 3. **Approve.** A run that needs a human stops after planning, shows its summary and waits.
 4. **Finish.** The agent reports the summary. The detail stays behind `terrace show <code>`, never a file path.
 
@@ -229,22 +230,27 @@ account_guard {
   | Level | When | How a person approves |
   |---|---|---|
   | None | tiers that allow it | — |
-  | Click | a human tier | Yes on Claude Code's permission prompt for `terrace approve <code>`, or `terrace approve` run by the person, or the approve key in `terrace watch` |
-  | Click and code | in a human tier, a plan that deletes or replaces anything; any destroy | the click, plus a code checked somewhere the agent can't reach |
+  | Approval | a human tier | Yes on Claude Code's permission prompt for `terrace approve <code>`, or `terrace approve` run by the person, or the approve key in `terrace watch` |
+  | Approval, then the delete sign-in | in a human tier, a plan that deletes or replaces anything; any destroy | the approval, plus a code checked somewhere the agent can't reach |
+
+  Every line a person reads says "needs your approval", or "needs your approval, then your delete sign-in"; `--json` keeps `click` and `click_and_signin` as wire values (decision log 86).
 
   - Words in chat never approve. The prompt comes from Claude Code, because the command matches an `ask` rule in the repo's `.claude/settings.json`, and the agent can't answer it.
   - An explicit ask rule prompts in auto and bypass modes too, and it beats any allow rule. In dontAsk mode and in headless `-p` runs, the command is refused.
   - Fail closed: a dismissed or unfinished prompt runs nothing. The run keeps waiting until it's approved, its plan expires, or it's cancelled.
     - Claude Code keeps a permission prompt open until it's answered, including when the prompt is forwarded to Remote Control.
     - A Yes given after the plan expires approves nothing. terrace plans again and asks again.
-  - The hook answers "ask" for `terrace approve` with terrace's one-line summary of the run. Claude Code shows that reason inside the prompt, so the person approves terrace's words, not the agent's.
+  - The hook answers "ask" for `terrace approve` with terrace's one-line summary of the run. Claude Code shows that reason inside the prompt, so the person approves terrace's words, not the agent's. The summary ends on what Yes does: "Yes applies 39 changes across 23 units; 3 resources will be destroyed; then your delete sign-in, in terrace watch k7f2" (decision log 86).
 - **The hook — Agreed.** A PreToolUse hook reads each command the agent runs in full. It refuses:
   - raw `terragrunt`, `tofu` and `terraform` applies, destroys and state commands
   - `terrace approve` in forms the ask rule doesn't match, such as `sh -c`, `mise exec` and full paths
+  - `terrace approve` on a run that can't be approved, since its tiers named no delete sign-in that was set up: it names `terrace accounts`, which shows how to set one up, and the command that plans the run again, so the person is never asked a Yes that can't succeed (decision log 86, 87)
+
+  `terrace hook` is Claude Code's alone, so it's hidden from help (decision log 86).
 - **What a local gate can't do.** It stops the agent's mistakes and misreadings. It can't stop an agent that deliberately gets round it while its shell holds credentials that can write. Only credentials the agent doesn't hold can stop that.
 - **The code and the agent's credentials — Agreed in shape (decision log 21).**
-  - The code is the cloud's own sign-in. For AWS, terrace starts an Identity Center sign-in as a user whose permission set can delete. The person approves it in a browser with their organisation's MFA, and terrace holds the credentials in memory for that one round's apply. Each round that deletes asks for a sign-in of its own.
-  - The sign-in's link and code appear only in terrace's own views in the person's terminal (`watch`, or `approve` run by the person), never in anything returned to the agent. Otherwise the agent could hand over a device sign-in of its own, and the person would sign the agent in as the delete user (decision log 36).
+  - The code is the cloud's own sign-in. For AWS, terrace starts an Identity Center sign-in as a user whose permission set can delete. The person approves it in a browser with their organisation's MFA, and terrace holds the credentials in memory for that one round's apply. Each round that deletes asks for a delete sign-in of its own.
+  - The delete sign-in's link and code appear only in terrace's own views in the person's terminal (`watch`, or `approve` run by the person), never in anything returned to the agent. Otherwise the agent could hand over a device sign-in of its own, and the person would sign the agent in as the delete user (decision log 36).
   - terrace's part:
     - per-tier plan and apply profiles, and the delete sign-in, all named in `terrace.hcl`
     - `terrace claude`, which writes the ask rules and the hook, including an ask rule on edits to `terrace.hcl`, and the agent's guide as a skill; `terrace setup` prints the guide an agent follows to set terrace up for an estate, and `terrace agent` the guide it reads before running terrace (decision log 84)
@@ -253,7 +259,7 @@ account_guard {
     - an everyday user with read-only, plus an apply set that can't delete in production
     - a second user, with MFA at every sign-in, for deletes
     - exceptions granted by switching the agent's session to a write set
-- **Login status.** The surfaces show, per account, whether the session is live or expired, with the command to log in. It costs one call per account.
+- **Login status.** The surfaces show, per account, whether it's logged in or logged out, with the command to log in. It costs one call per account.
 
 ## 7. What an approval binds to — Agreed (2026-11-03, decision log 12)
 
@@ -263,7 +269,7 @@ account_guard {
 
 **Decision:**
 - **Tiers that need a human apply from saved plans.** terrace plans every unit with `-out`, builds the summary from those plan files, and after approval applies exactly those files.
-- **A plan keeps its plan files too.** In a terminal, a plan with changes ends by offering to apply them, under the tier's approval, until they expire (decision log 34).
+- **A plan keeps its plan files too.** In a terminal, a plan with changes ends by asking whether to apply them, under the tier's approval. Its `q not now` leaves them for later: "k7f2's plan can still be applied until 15:02" (decision log 34, 86).
 - **Units whose saved plan is wrong wait for another round.** That's a unit planned against mock outputs, or one whose dependency's apply in the same run changes an output it reads. terrace detects both: Terragrunt's log flags mock-output plans, and each plan's JSON lists output changes. terrace applies the rest, re-plans the waiting units against real outputs, and asks again. A routine change is one round; building from nothing is roughly one round per layer of the dependency graph.
 - **A stale plan never applies.** OpenTofu refuses it. terrace plans again and asks again.
 - **Plans expire.** One hour by default, configurable per tier.
@@ -338,6 +344,8 @@ data/bucket    ←1         ← aws_s3_bucket.logs
 Apply k7f2 to acme-prod/production?
 a approve, then sign in   r reject
 ```
+
+The sketch is round one's, kept as drawn. Its words have changed since: the summary now reads "needs your approval, then your delete sign-in", the drift flag "▲ reverts aws_security_group.db, changed outside OpenTofu", the import "imports aws_s3_bucket.logs, with no change to it", and the question "3 resources will be destroyed. Apply 39 changes across 23 units?" (decision log 86). The build's frames are the record of how it looks (decision log 88).
 
 **Flag rules,** all set by terrace from the plan JSON:
 - **Red:**

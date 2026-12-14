@@ -88,7 +88,7 @@ A run takes the strictest setting among all its units, so a folder that holds on
 | `human` | waits for your approval |
 | `never` | is refused before it starts |
 
-`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, both also need the delete sign-in, set up in [Credentials](credentials.md). If the run's tiers name no `delete_signin`, the run can't be approved, and waits until it's rejected, cancelled or expires.
+`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, both also need the delete sign-in, set up in [Logins and the delete sign-in](credentials.md). If the run's tiers name no `delete_signin`, the run can't be approved, and waits until it's rejected, cancelled or expires.
 
 An approved apply uses exactly the saved plans you saw. An approved destroy doesn't: it runs Terragrunt's own destroy, which plans again as it goes. [Known limits](known-limits.md) says what that means.
 
@@ -140,7 +140,7 @@ delete_signin = "{account}-delete"
 
 In `acme-prod`, that gives `acme-prod-delete`. An account is a folder holding the guard file, and its name is that folder's name. So `{account}` needs an `account_guard` block: without one it's an error.
 
-A tier that names no profile for a phase runs with the AWS login already in your environment, and the run's record says so. [Credentials](credentials.md) covers the profiles in full.
+A tier that names no profile for a phase runs with the AWS login already in your environment, and the run's record says so. [Logins and the delete sign-in](credentials.md) covers the profiles in full.
 
 ## The account guard
 
@@ -190,9 +190,9 @@ source_map = {
 
 A file terrace can't read stops every command that starts a run or reads the estate. It prints HCL's own diagnostic, at the file and line, and runs nothing. That covers bad HCL, an unknown block or setting, and a value out of its set, such as `apply = "alow"`.
 
-`show`, `watch`, `wait`, `approve`, `cancel`, `note` and `runs` still work, so a run already going can be followed and cancelled while you fix the file.
+`show`, `watch`, `wait`, `approve`, `cancel`, `note` and `runs` still work, so a run already going can be watched and cancelled while you fix the file.
 
 ## Related
 
-- [Credentials](credentials.md): the profiles, the delete sign-in and the write-access check.
+- [Logins and the delete sign-in](credentials.md): the profiles, the delete sign-in and the write-access check.
 - [Agents](agents.md): how the agent runs terrace, and what `terrace claude` guards in this file.

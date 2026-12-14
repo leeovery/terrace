@@ -15,9 +15,9 @@ import (
 
 func TestMain(m *testing.M) { testguard.Main(m) }
 
-// framesDir holds home's golden frames, copied from design/paper/round3's
-// frames: `go test ./internal/home -run Frames -update` writes them again
-// from what the tests draw.
+// framesDir holds home's golden frames, the record of how home draws
+// (decision 88): `go test ./internal/home -run Frames -update` writes them
+// again from what the tests draw.
 const framesDir = "testdata/frames"
 
 // The frames' terminals' backgrounds, Nordfox and Dayfox, and the looks

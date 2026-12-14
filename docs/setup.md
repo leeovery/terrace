@@ -6,7 +6,7 @@ If terrace already serves this repo, bring it up to date: check what's done, kee
 
 ## What terrace is and needs
 
-terrace runs Terragrunt for the user and an AI agent together. Every plan, apply and destroy becomes a shared run, with a code the user follows from any terminal. Tiers in `terrace.hcl` say which runs need the user's approval. A delete in a guarded tier also needs the user's delete sign-in.
+terrace runs Terragrunt for the user and an AI agent together. Every plan, apply and destroy becomes a shared run, with a code the user watches from any terminal. Tiers in `terrace.hcl` say which runs need the user's approval. A delete in a guarded tier also needs the user's delete sign-in.
 
 terrace needs:
 
