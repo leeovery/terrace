@@ -388,6 +388,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.3.4 With `--json`, `plan`, `apply` and `destroy` return as soon as the run is under way, with its code. [decision 17]
 
+3.3.5 Every line a person or the agent reads, `--json`'s prose included, follows decision 86's vocabulary and CLAUDE.md's Words: approval, never click; login for the everyday AWS login; the delete sign-in, always in full; `planned` for a finished plan. This spec's earlier points keep the words they were written in, "the click" among them, as names for the same things; the wire values `click`, `click_and_signin` and `done` stay. Where a point quotes a line terrace prints, the build's frames hold its words (decision 88). [decision 86; decision 88; Claude's call]
+
 ### 3.4 JSON shapes
 
 3.4.1 Every `--json` command prints one JSON object on stdout and nothing else. Times are RFC 3339 with their offset, and durations are seconds. [Claude's proposal]
@@ -462,6 +464,12 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.4.36 `summary` also holds `applies`: the units of its `units` the round applies, in run order, those that wait for a later round and those planned against mock outputs from outside the run left out. The run's view counts its question, raises its round's risks, and begins its apply, from these alone. `applies` is left out where it holds none: a summary that needs an approval with none, from a record written before it held them, reads as every unit of its `units`; one that needs none, as a round that applies nothing, reads as applying none. A change's flag of a unit outside its `applies` is raised with the round that applies it, never with this one; such a unit keeps its next-round flag, which its row says, and its mocked and error flags. [decision 73; decision 74]
 
+3.4.37 Every error has a `kind`. 3.4.16's error also carries `reason`, optional, which refines its kind, and `detail`, optional: a list of lines of an outside tool's or AWS's own text, which follows terrace's words and never leads them. Its `message` is terrace's own words. The kinds gain `cloud`, for AWS not answering, and `internal`, the fallback for an error terrace has no words of its own for, whose `message` is the error as it came. The reasons are, for `signed_out`: `logged_out`, `expired`, `no_profile`, `role_refused`, `refused` and `none_in_environment`; for `version`: `tool_missing`, `tool_old`, `tool_failed` and `newer_record`; for `config`: `terrace_hcl`, `unit_config` and `signin_missing`; for `state`: `folder`, `launch` and `interrupted`. It amends 3.4.16, 3.4.19 and 3.4.20, and is additive. [decision 86; Claude's call]
+
+3.4.38 A command interrupted by a signal returns kind `state`, reason `interrupted`, the message `the command was interrupted`, and the inner error's own text as `detail`. A run whose process never started (reason `launch`) leaves `run` out; its message and its next step carry the code. [decision 87; Claude's call]
+
+3.4.39 `accounts --json` also carries `tiers_without_delete_sign_in`, optional: each tier where a human approves that names no delete sign-in, as `{tier, cannot_approve}`, where `cannot_approve` is `deletes_and_replaces` where the tier's applies need approval, or `destroys` where only its destroys do. It amends 3.4.13 and 3.4.35, and is additive. [decision 87; Claude's call]
+
 ### 3.5 Exit statuses
 
 3.5.1 Exit 0: the command did what it was asked. A run started with `--json`, a run done, a plan with or without changes, a list printed, an approval recorded, a detach. [Claude's proposal]
@@ -483,6 +491,8 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 3.5.9 `approve` in a terminal exits as its view ends: 0 once the question it asked is approved and the run needs nothing more of the person, the delete sign-in done where it was needed, or once the person detaches or leaves a plan's offer standing; as the run ended where it closes while asked, 5 for a rejection; and 1 where the run isn't waiting for the click or holding a plan's offer (`not_waiting`, 3.5.8). With no terminal, `approve` is the agent's (5.4.2) and exits as its Yes lands: 0 once the click is in and the run goes on, 4 where the run then waits for the delete sign-in (3.5.5), and 5 where the Yes came after the expiry and a new run plans again (4.4.6); 1 where the run isn't waiting for the click or holding a plan's offer, or its question moved on (`not_waiting`, 5.4.7); 2 where it names no question Claude Code's prompt showed; and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or undo them (5.4.5), or where nothing can approve the run (5.1.6). [decision 60; Claude's call]
 
 3.5.10 The lists' refusals before they read (a tool below its minimum, config, no units, profiles, signed out) exit 3, as a start's do; a read's own failure exits 1. `no_repo` exits 3. It amends 3.5.4. [decision 61; Claude's call]
+
+3.5.11 `cloud` and `internal` exit 1: AWS out of reach is a failure to retry, not a refusal. `config`, an AWS config terrace can't read among them, is a refusal and exits 3. A command interrupted by a signal exits 130 (3.4.38). It amends 3.5.2 and 3.5.4. [decision 87; Claude's call]
 
 ## 3-S. Scenarios for §3
 
@@ -851,6 +861,10 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 5.6.9 A refusal tells the agent what to run instead: the terrace command for an apply or destroy, or `terrace approve <code>` alone. [Claude's proposal]
 
 5.6.10 Left to the builder: how the hook reads shell syntax, provided a command it can't read is refused, never let through. [Claude's derivation]
+
+5.6.11 For `terrace approve <code>` on a run that carries `signin_missing`, whose tiers named no delete sign-in that was set up when it started, the hook refuses, since no Yes could approve it. The refusal ends with how to set up a delete sign-in, `terrace accounts`, and the command that plans the run again. It amends 5.6.6 and 5.6.7. [decision 86; decision 87; Claude's call]
+
+5.6.12 `terrace hook` is hidden from help: Claude Code runs it, people don't (3.1.19). [decision 86; Claude's call]
 
 ### 5.7 The write-access check
 
