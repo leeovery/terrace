@@ -113,22 +113,22 @@ func doing(state seam.State) string {
 }
 
 // ended is how the run in st ended, as prose says it: a finished run as
-// what it did, planned, applied or destroyed, and any other end as its
-// state.
+// what it did, planned, applied or destroyed, a plan whose offer was taken
+// as applied, and any other end as its state.
 func ended(st record.RunState) string {
-	if st.State != seam.StateDone {
+	if st.State != seam.StateDone || st.Verb == config.VerbOutput {
 		return string(st.State)
 	}
-	switch st.Verb {
-	case config.VerbPlan:
-		return "planned"
-	case config.VerbApply:
-		return "applied"
-	case config.VerbDestroy:
-		return "destroyed"
-	case config.VerbOutput:
+	return flow.DoneWord(st.Verb, st.Applies())
+}
+
+// endedWhen is how the run in st ended, and when, as at says it: an
+// expired one with how far its round had come, as its close says it.
+func endedWhen(st record.RunState, at string) string {
+	if st.State == seam.StateExpired {
+		return strings.Join(flow.Expired(at, st.Lapse()), ", ")
 	}
-	return string(st.State)
+	return ended(st) + " " + at
 }
 
 // line is a run on one plain line: what it did and when, and the command
@@ -140,7 +140,7 @@ func line(st record.RunState, zone *time.Location) string {
 	case st.Unreadable != nil:
 		return fmt.Sprintf("run %s's record can't be read", st.Code)
 	case st.State.Ended():
-		return fmt.Sprintf("run %s %s %s · see it: %s", st.Code, ended(st), st.EndedAt.In(zone).Format(clockLayout),
+		return fmt.Sprintf("run %s %s · see it: %s", st.Code, endedWhen(st, st.EndedAt.In(zone).Format(clockLayout)),
 			seam.StepCommand(seam.StepKindShow, st.RunStarted, ""))
 	}
 	return fmt.Sprintf("run %s is %s · watch it: %s", st.Code, doing(st.State), seam.StepCommand(seam.StepKindWatch, st.RunStarted, ""))
@@ -829,11 +829,7 @@ func answered(code seam.Code, a *record.Answer, zone *time.Location) string {
 // endedAt is how and when the run in st ended, an expired one with how far
 // its round had come, as its close says it.
 func endedAt(st record.RunState, zone *time.Location) string {
-	at := "at " + st.EndedAt.In(zone).Format(clockLayout)
-	if st.State == seam.StateExpired {
-		return strings.Join(flow.Expired(at, st.Lapse()), ", ")
-	}
-	return ended(st) + " " + at
+	return endedWhen(st, "at "+st.EndedAt.In(zone).Format(clockLayout))
 }
 
 // standing is what the run in st is doing, or how and when it ended.

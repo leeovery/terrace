@@ -198,8 +198,8 @@ func TestASignInNoNewCodeMendsOffersNone(t *testing.T) {
 	}{
 		{"a profile that fixes another account", &flow.SignInError{End: flow.SignInFailed, Why: "it signed in to a different account than acme-prod-delete's", Left: flow.SignInLeftApproval},
 			"The delete sign-in failed: it signed in to a different account than acme-prod-delete's. Your approval still counts until 15:02."},
-		{"the run gone", &flow.SignInError{End: flow.SignInFailed, Why: "the run stopped before it arrived", Left: flow.SignInLeftNothing},
-			"The delete sign-in failed: the run stopped before it arrived."},
+		{"the run gone", &flow.SignInError{End: flow.SignInFailed, Why: "the run stopped before the delete sign-in reached it", Left: flow.SignInLeftNothing},
+			"The delete sign-in failed: the run stopped before the delete sign-in reached it."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

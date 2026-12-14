@@ -134,6 +134,29 @@ const (
 // Approved reports whether the round was approved before it lapsed.
 func (l Lapse) Approved() bool { return l == LapseApproved || l == LapseSigningIn }
 
+// LapseFacts are what an expired round's lapse is read from: whether the
+// run is a plan, and its offer was taken; whether the round's question was
+// approved; and whether the round then waited for a delete sign-in it
+// needed and wasn't given.
+type LapseFacts struct {
+	Plan, OfferTaken, Approved, AwaitingSignIn bool
+}
+
+// Lapse is how far the round had come, the one rule every view and the
+// record share: a plan's offer not taken; a round not approved; or
+// approved, waiting for the delete sign-in, or else not applied.
+func (f LapseFacts) Lapse() Lapse {
+	switch {
+	case f.Plan && !f.OfferTaken:
+		return LapsePlan
+	case !f.Approved:
+		return LapseUnapproved
+	case f.AwaitingSignIn:
+		return LapseSigningIn
+	}
+	return LapseApproved
+}
+
 // Phase is the part of a run a unit is in.
 type Phase string
 

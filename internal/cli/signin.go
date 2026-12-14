@@ -186,7 +186,7 @@ func (c commands) signInFailure(profile config.ProfileName, err error) string {
 	case errors.Is(err, handoff.ErrNotListening):
 		return "the run didn't take it"
 	case errors.Is(err, handoff.ErrHungUp):
-		return "the run stopped before it arrived"
+		return "the run stopped before the delete sign-in reached it"
 	}
 	return oneLine(err, voice{zone: c.deps.Now().Location()})
 }

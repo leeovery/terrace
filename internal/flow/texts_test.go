@@ -94,7 +94,7 @@ func TestTheCompactSummarysTimesSayWhereTheQuestionStands(t *testing.T) {
 		return b
 	}
 	unset, gone, held := k7f2, k7f2, stands(seam.AnswerApproved, seam.StateWaiting)
-	unset.SignInMissing, gone.Standing, held.Held = true, false, true
+	unset.SignInMissing, gone.Standing, held.Held = true, false, "acme-prod-apply"
 	destroyed := stands(seam.AnswerApproved, seam.StateDone)
 	destroyed.Run.Verb = config.VerbDestroy
 	planned := stands("", seam.StateDone)
@@ -141,14 +141,14 @@ func TestTheCompactSummaryEndsWhereThePersonActs(t *testing.T) {
 	k7f2.Standing, k7f2.Answer = false, seam.AnswerApproved
 	signingIn, held := k7f2, k7f2
 	signingIn.State = seam.StateSigningIn
-	held.State, held.Held = seam.StateWaiting, true
+	held.State, held.Held = seam.StateWaiting, "acme-prod-apply"
 	tests := []struct {
 		name string
 		b    flow.Brief
 		want string
 	}{
 		{"waiting for the delete sign-in", signingIn, "\nto give your delete sign-in:\nterrace watch k7f2\n"},
-		{"held for the apply login", held, "\nto watch it go on once you log in:\nterrace watch k7f2\n"},
+		{"held for the apply login", held, "\nlog in to profile acme-prod-apply, then watch it go on:\nterrace watch k7f2\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -344,15 +344,10 @@ func (s RunState) Lapse() seam.Lapse {
 	approved := slices.ContainsFunc(s.Answers, func(a Answer) bool {
 		return a.Answered.Question == s.Question && a.Answered.Answer == seam.AnswerApproved
 	})
-	switch {
-	case s.Verb == config.VerbPlan && !s.OfferTaken:
-		return seam.LapsePlan
-	case !approved:
-		return seam.LapseUnapproved
-	case s.Needs == seam.NeedClickAndSignin && !s.SignedIn:
-		return seam.LapseSigningIn
-	}
-	return seam.LapseApproved
+	return seam.LapseFacts{
+		Plan: s.Verb == config.VerbPlan, OfferTaken: s.OfferTaken, Approved: approved,
+		AwaitingSignIn: s.Needs == seam.NeedClickAndSignin && !s.SignedIn,
+	}.Lapse()
 }
 
 // UnitPaths are the paths of the run's units.

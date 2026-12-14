@@ -414,6 +414,19 @@ func TestFoldTellsHowFarAnExpiredRoundHadCome(t *testing.T) {
 		{"its delete sign-in given, not applied",
 			append(slices.Clone(signIn), seam.SignInStarted{User: "acme-prod-delete"}, seam.SignedIn{User: "acme-prod-delete"}, expired),
 			seam.LapseApproved},
+		{"approved, held for the apply login",
+			[]seam.Event{apply(api), summary(1, 1, seam.NeedClick, api), asks(1, seam.NeedClick), approved,
+				seam.ClickHeld{Question: q1, Profile: "acme-prod-apply"}, expired}, seam.LapseApproved},
+		{"a later round, after an earlier one's approval",
+			[]seam.Event{apply(database, etl), summary(1, 2, seam.NeedClick, database), asks(1, seam.NeedClick), approved,
+				seam.RoundFinished{Round: 1, Waiting: []seam.UnitWait{waits(etl)}}, summary(2, 2, seam.NeedClick, etl),
+				asks(2, seam.NeedClick), answered(seam.AnswerExpired, q2)}, seam.LapseUnapproved},
+		{"a destroy, waiting for the delete sign-in",
+			[]seam.Event{destroy(api), summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin), approved, expired},
+			seam.LapseSigningIn},
+		{"a destroy not approved",
+			[]seam.Event{destroy(api), summary(1, 1, seam.NeedClickAndSignin, api), asks(1, seam.NeedClickAndSignin), expired},
+			seam.LapseUnapproved},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

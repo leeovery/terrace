@@ -34,9 +34,9 @@ type Brief struct {
 	Answer     seam.Answer
 	AnsweredAt time.Time
 	State      seam.State
-	// Held is whether the run's approval is held for the apply login,
-	// which is logged out.
-	Held bool
+	// Held is the apply profile the run's approval is held for, whose
+	// login is logged out; empty where it isn't held.
+	Held config.ProfileName
 	// Applies is whether the run applies: an apply or a destroy, or a plan
 	// whose plan was taken to apply.
 	Applies bool
@@ -117,7 +117,7 @@ func (b Brief) when() []string {
 	switch {
 	case b.State.Ended():
 		return append(when, b.ended()...)
-	case b.Held:
+	case b.Held != "":
 		return append(append(when, "apply login logged out"), b.expires()...)
 	case b.State == seam.StateSigningIn:
 		return append(append(when, "waiting for your delete sign-in"), b.expires()...)
@@ -140,7 +140,7 @@ func (b Brief) ended() []string {
 	at := ClockOn(b.EndedAt, b.Summary.PlannedAt, b.zone())
 	switch b.State {
 	case seam.StateDone:
-		if word := doneWord(b.Run.Verb, b.Applies); word != "planned" {
+		if word := DoneWord(b.Run.Verb, b.Applies); word != "planned" {
 			return []string{word + " " + at}
 		}
 		return nil
@@ -185,8 +185,8 @@ func (b Brief) unitsChanging() string {
 func (b Brief) ending() []string {
 	watch := seam.StepCommand(seam.StepKindWatch, b.Run, "")
 	switch {
-	case b.Held:
-		return []string{"to watch it go on once you log in:", watch}
+	case b.Held != "":
+		return []string{"log in to profile " + ink.Verbatim(string(b.Held)) + ", then watch it go on:", watch}
 	case b.State == seam.StateSigningIn:
 		return []string{"to give your delete sign-in:", watch}
 	case !b.Standing:

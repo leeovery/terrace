@@ -105,7 +105,7 @@ func (l LastRun) stands(times RunTimes) []string {
 		_, word := RunMark(l.State)
 		return []string{word}
 	case seam.StateDone:
-		return []string{doneWord(l.Verb, l.Applies) + " " + times.Ended(l.At)}
+		return []string{DoneWord(l.Verb, l.Applies) + " " + times.Ended(l.At)}
 	case seam.StateExpired:
 		return Expired(times.Ended(l.At), l.Lapse)
 	case seam.StateFailed, seam.StateCancelled, seam.StateRejected:
@@ -114,9 +114,9 @@ func (l LastRun) stands(times RunTimes) []string {
 	return []string{word + " " + times.Ended(l.At)}
 }
 
-// doneWord is what a run of verb did, once it's done, where applies says
+// DoneWord is what a run of verb did, once it's done, where applies says
 // whether it applied: an apply or a destroy, or a plan taken to apply.
-func doneWord(verb config.Verb, applies bool) string {
+func DoneWord(verb config.Verb, applies bool) string {
 	switch {
 	case verb == config.VerbDestroy:
 		return "destroyed"

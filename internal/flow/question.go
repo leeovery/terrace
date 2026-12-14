@@ -222,8 +222,10 @@ func answerWord(a seam.Answer) string {
 func (v *View) takeAnswer(s *sheet, ev seam.Answered, at time.Time) {
 	q := v.question
 	v.question, v.heldBy = nil, ""
+	if ev.Answer == seam.AnswerExpired {
+		v.lapsed = seam.LapseFacts{Approved: q == nil, AwaitingSignIn: v.signingIn}
+	}
 	if q == nil {
-		v.lapsed = v.lapseOf(ev.Answer)
 		v.signingIn = v.signingIn && ev.Answer != seam.AnswerRejected
 		return
 	}

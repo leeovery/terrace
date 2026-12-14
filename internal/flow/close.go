@@ -74,10 +74,9 @@ func (v *View) closing(ev seam.RunFinished, at time.Time) (ink.Span, []string, i
 // its round had come, with what applied before it where its round wasn't
 // approved, or where any did.
 func (v *View) expiredFacts(at time.Time, n int) []string {
-	l := v.lapsed
-	if v.run.Verb == config.VerbPlan && !v.offerTaken() {
-		l = seam.LapsePlan
-	}
+	f := v.lapsed
+	f.Plan, f.OfferTaken = v.run.Verb == config.VerbPlan, v.taken
+	l := f.Lapse()
 	facts := Expired(Clock(at, v.opt.Zone), l)
 	if l == seam.LapseUnapproved || l != seam.LapsePlan && n > 0 {
 		facts = append(facts, appliedWords(n))
@@ -103,18 +102,6 @@ func Expired(at string, l seam.Lapse) []string {
 	case seam.LapseUnapproved:
 	}
 	return []string{expired + ", not approved"}
-}
-
-// lapseOf is how far the round had come as answer a came to a question
-// already answered: an expiry after its approval.
-func (v *View) lapseOf(a seam.Answer) seam.Lapse {
-	switch {
-	case a != seam.AnswerExpired:
-		return seam.LapseUnapproved
-	case v.signingIn:
-		return seam.LapseSigningIn
-	}
-	return seam.LapseApproved
 }
 
 // failedFacts are a failed run's facts but its time: when, the units that
