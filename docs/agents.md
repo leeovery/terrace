@@ -26,7 +26,7 @@ terrace claude added:
 Commit both files so every clone has them, and start a new Claude Code session here to load the hook.
 ```
 
-Commit both files, so every clone and worktree has them. Start Claude Code in that same folder, terrace's root. Claude Code reads `.claude/settings.json` only from the working folder of a session, where it starts or moves to with `/cd`. In any other folder, such as the git top above the root, the ask rules and the hook don't load.
+Start Claude Code in that same folder, terrace's root. Claude Code reads `.claude/settings.json` only from the working folder of a session, where it starts or moves to with `/cd`. In any other folder, such as the git top above the root, the ask rules and the hook don't load.
 
 The hook fails closed. Once the settings are committed, everyone who starts Claude Code there needs terrace installed, or every shell command there is blocked. Take the hook out of `.claude/settings.json` before you uninstall terrace.
 
@@ -76,7 +76,7 @@ terrace h3w8: apply acme-shared/shared (tier shared) · Yes applies 5 changes ac
 
 An explicit ask rule prompts in Claude Code's auto and bypass modes too. In dontAsk mode and headless `claude -p` runs, the approve is refused.
 
-You can also approve in your own terminal: press `a` at the question in `terrace watch`, or run `terrace approve <code>` yourself. A reject is `r` at the question. The agent's commands offer it no reject, only cancel.
+You can also approve in your own terminal: press `a` at the question in `terrace watch`, or run `terrace approve <code>` yourself. A reject is `r` at the question. The agent's commands give it no reject, only cancel.
 
 A run that deletes or replaces also needs your delete sign-in after your approval. Its link and code show only in your terminal, never in `--json` or anything else terrace returns to the agent. An agent that drives `watch` through a pseudo-terminal can read them: see [Known limits](known-limits.md). [Logins and the delete sign-in](credentials.md) covers it.
 

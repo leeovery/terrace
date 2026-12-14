@@ -190,7 +190,7 @@ source_map = {
 
 A file terrace can't read stops every command that starts a run or reads the estate. It prints HCL's own diagnostic, at the file and line, and runs nothing. That covers bad HCL, an unknown block or setting, and a value out of its set, such as `apply = "alow"`.
 
-`show`, `watch`, `wait`, `approve`, `cancel`, `note` and `runs` still work, so a run already going can be followed and cancelled while you fix the file.
+`show`, `watch`, `wait`, `approve`, `cancel`, `note` and `runs` still work, so a run already going can be watched and cancelled while you fix the file.
 
 ## Related
 

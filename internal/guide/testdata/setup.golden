@@ -6,7 +6,7 @@ If terrace already serves this repo, bring it up to date: check what's done, kee
 
 ## What terrace is and needs
 
-terrace runs Terragrunt for the user and an AI agent together. Every plan, apply and destroy becomes a shared run, with a code the user follows from any terminal. Tiers in `terrace.hcl` say which runs need the user's approval. A delete in a guarded tier also needs the user's delete sign-in.
+terrace runs Terragrunt for the user and an AI agent together. Every plan, apply and destroy becomes a shared run, with a code the user watches from any terminal. Tiers in `terrace.hcl` say which runs need the user's approval. A delete in a guarded tier also needs the user's delete sign-in.
 
 terrace needs:
 
@@ -237,7 +237,7 @@ source_map = {
 
 A file terrace can't read stops every command that starts a run or reads the estate. It prints HCL's own diagnostic, at the file and line, and runs nothing. That covers bad HCL, an unknown block or setting, and a value out of its set, such as `apply = "alow"`.
 
-`show`, `watch`, `wait`, `approve`, `cancel`, `note` and `runs` still work, so a run already going can be followed and cancelled while you fix the file.
+`show`, `watch`, `wait`, `approve`, `cancel`, `note` and `runs` still work, so a run already going can be watched and cancelled while you fix the file.
 
 ### Related
 

@@ -1920,7 +1920,7 @@ OpenTofu's plan text and Terragrunt's own logs stay verbatim.
 2. **A launch that never started.** Its `--json` leaves `run` out; the lead, "run k7f2 couldn't start", and the next step, `terrace show k7f2`, carry the code.
    - *Source:* rule 1, never claim what terrace doesn't know.
    - *Why:* a run whose process never started has no state to report, so a `run` object would claim one.
-3. **An interrupt.** Kind `state`, reason `interrupted`, lead "the command was interrupted", the inner error's raw text as detail, exit 130.
+3. **An interrupt.** Kind `state`, reason `interrupted`, lead "the command was interrupted", and, where the inner error says more than that the command stopped, its own text as detail; exit 130.
    - *Source:* 86.5, no error without a kind; the Ctrl-C handling of decision 85.
    - *Why:* an interrupt is the person's act, not a failure of terrace's, so it leads with what happened. 130 is what a shell reports for SIGINT.
 4. **Terragrunt's failed check of a unit's config** reads "Terragrunt's check of api/database's config failed, so nothing ran", and the detail carries the specifics.
@@ -1929,17 +1929,17 @@ OpenTofu's plan text and Terragrunt's own logs stay verbatim.
 5. **The unknown-command check** applies only when the first argument is a word, not a flag. Otherwise terrace refuses the flag.
    - *Source:* a review finding: guessing which later word is the command drew wrong answers.
    - *Why:* past a flag, terrace can't tell a command from a flag's value without re-parsing what cobra parses.
-6. **An expired round says how far it had come:** `not approved`, `approved, not applied`, or `waiting for the delete sign-in`. The close, `ls`, home, `runs` and `terrace approve` say it the same.
+6. **An expired round says how far it had come:** `not approved`, `approved, not applied`, or `waiting for the delete sign-in`. The close, home, `runs`, `terrace approve` and the hook say it the same.
    - *Source:* rule 1; 86.11.
    - *Why:* "expired" alone hid whether the person had approved, which is what they need to know to plan again.
-7. **Home's waiting row never drops its risk flags.** Its words give way first, cut whole at a clause, then at a word. The logged-out account in home's logins line never gives way either.
+7. **Home's waiting row never drops its risk flags.** Its words give way first, cut whole at a clause, then at a word. The logged-out account in home's logins line never gives way either: where the names don't fit whole, they're counted (call 14).
    - *Source:* rule 1; review findings on narrow widths.
    - *Why:* the flags are what a glance at home is for; words that are cut can be read in `watch`.
 8. **Watch's last run, for a run that hasn't ended,** shows what's next and no time of its own: "planned · can still be applied until 15:02", or "approved · apply login logged out" for a held approval.
    - *Source:* rule 3, each step has a tense.
    - *Why:* the record has no time for where a waiting run stands, so a time there would be made up.
 9. **Future times.** Static text gives future times as clock times, with their day when it isn't today, never ages. Home, a live screen, counts down instead (`plan expires in 52m`).
-   - *Source:* decision 70's clock times in settled lines; the release review.
+   - *Source:* decision 70's clock times in settled lines; Claude's call in the 0.3.0 release review, 2026-12-14.
    - *Why:* text that stays on screen goes stale as a countdown, and an age reads as the past. A live screen redraws, so its countdown stays true.
 10. **The delete sign-in's block:**
     - "press s for a new code" and the `s` key appear only where a new code can help;

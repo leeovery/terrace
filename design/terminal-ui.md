@@ -39,7 +39,7 @@ They settle layout, marks, wording and widths; where this doc and a frame differ
 - home: the repo root, shortened to `~/…` (`~/infra`)
 - a list or watch: its name bold (`runs`, `accounts`, `watch`)
 
-On the right, faint, is where it stands: `~/infra · today` for runs, `~/infra · 3 accounts` for accounts, `3 accounts · 63 units` for home, `~/infra` for watch. Short of room, the right side gives way to its last part (`today`, `3 accounts`, `63 units`).
+On the right, faint, is where it is: `~/infra · today` for runs, `~/infra · 3 accounts` for accounts, `3 accounts · 63 units` for home, `~/infra` for watch. Short of room, the right side gives way to its last part (`today`, `3 accounts`, `63 units`).
 
 **A run's title** (decision 70). A run's view opens on its title, once: ` terrace  apply acme-prod/production`, `terrace` bold in the accent, two spaces, the verb bold and the target, cut from its start where it doesn't fit, and the code bold at the right edge. Under it, faint, a line in words: `tier production · under eu-west-1 · started 14:00` while it plans, then `round 1 of 2 · under eu-west-1 · planned 14:02 · expires 15:02` over the round's plan, the round only where there's more than one. The title is part of the live block until it settles: with the round's plan, with the block at the close or a detach, or, where no block shows it, as the run starts. It never comes again. `run-*` draws one run from its plan to its close.
 
@@ -57,7 +57,7 @@ Every state has a mark of its own, so a frame read as `.txt` says all a coloured
 | `◆` | accent | in a run's view, a unit planned with changes (decision 70) |
 | `✓` | green | a unit applied; a round or a run done; an account logged in; the delete sign-in done; after a run code, that run succeeded (`in run n4p8 ✓`) |
 | `✗` | red | a unit failed; a run failed; an account logged out, or logged in to the wrong account |
-| `◌` | faint | a unit Terragrunt leaves out of the run: `excluded`, or `error ignored` where its Terragrunt config ignores its error |
+| `◌` | faint | a unit Terragrunt leaves out of the run, `excluded`; or one that ran and whose error its Terragrunt config ignores, `error ignored` |
 | `?` | yellow bold | a run waiting for your approval or your delete sign-in; the delete sign-in's block once its code came to nothing; yellow before a code in a rollup or a tree row (`? k7f2`) |
 | `◷` | faint | a run whose plan expired before it applied |
 | `■` | yellow | a run a person stopped: `cancelled 10:42 by you`, or `rejected 14:10 by you` (decision 37). The record and `--json` keep rejected and cancelled apart |
@@ -290,7 +290,7 @@ The delete sign-in is AWS Identity Center's device sign-in. Another cloud's adap
 - **A plan with no changes** (`plan-none-*`) prints no plan and asks nothing. Its rows settle, the units with no changes on one line, then `✓ planned 14:46 · no changes · 1m 47s`. There's no next.
 - **A plan with changes** ends on its plan and its question (decision 34, `plan-offer-*`), with `a apply   q not now`, or `a apply, then sign in   q not now` where the plan deletes or replaces. `q` leaves the plan for later, and says so in the question's place: `k7f2's plan can still be applied until 15:02`, then next: `apply it later`, then `terrace watch k7f2`.
 - **A plan that expired unapplied** (`plan-withdrawn-*`): `◷ plan expired 15:02, not applied · 1h 02m`, the mark faint, then `terrace plan acme-prod/production`.
-- **A run that expired before it applied** (decision 87, `expired-*`) says how far its round had come: `◷ expired 12:21, not approved · nothing applied · 1h 01m`; `◷ expired 12:21 · approved, not applied` where the approval came but the apply didn't start, as where its apply login was logged out; or `◷ expired 12:21 · waiting for the delete sign-in`. Then `terrace apply acme-shared/shared`. `ls`, home, `runs` and `terrace approve` word it the same.
+- **A run that expired before it applied** (decision 87, `expired-*`) says how far its round had come: `◷ expired 12:21, not approved · nothing applied · 1h 01m`; `◷ expired 12:21 · approved, not applied` where the approval came but the apply didn't start, as where its apply login was logged out; or `◷ expired 12:21 · waiting for the delete sign-in`. Then `terrace apply acme-shared/shared`. Home, `runs`, `terrace approve` and the hook word it the same.
 - **A run rejected** (decision 37, `rejected-*`): `■ rejected 14:10 by you · nothing applied · 10m 00s`, the mark yellow, then `terrace apply acme-prod/production`.
 - **A run cancelled** (`cancelled-*`; `cancel-*` from `terrace cancel`): the apply's rows settle as they stand, a unit never started reading `not run · cancelled before it started`; then `■ cancelled 14:17 by you · 24 changes applied · 9m 52s`, then `terrace show k7f2` and `terrace apply acme-prod/production`.
 - **A run that can't be approved**, since its tiers named no delete sign-in that was set up when it started: in the question's place, `k7f2 can't be approved: its delete sign-in wasn't set up when it started · plan expires 15:02`, then next, as under Next. It waits until it's rejected, cancelled or expires.
@@ -498,7 +498,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 | `UnitOutput` | the unit, one line of the tools' own output verbatim, the time |
 | `UnitPlanned` | the unit; its changes (kind, address, the attributes that change); its counts; its time; whether it was planned against mock outputs, and from which unit |
 | `UnitApplied` | the unit, the changes it applied, its time |
-| `UnitFailed` | the unit; how many changes applied of how many; which didn't, and what stands; the diagnostic lines verbatim; its time |
+| `UnitFailed` | the unit; how many changes applied of how many; which didn't, and what's still in place; the diagnostic lines verbatim; its time |
 | `UnitSkipped` | the unit, and the failed unit it needs |
 | `UnitExcluded` | the unit, and why |
 | `Progress` | done of total and its verb; running, queued, no changes and waiting for the next round; the estimate |
@@ -509,7 +509,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 | `SignInStarted` | the delete sign-in's user, what the plan deletes or replaces, and when the code expires. The link and code never enter the record: the sign-in view in the person's terminal gets them from the device sign-in it starts itself (decisions 36, 47) |
 | `SignedIn` | the time |
 | `RoundFinished` | the round, the units applied and their totals, its time, and the units that wait for the next round with the units they read from |
-| `RunFinished` | how it ended (done, failed, cancelled, rejected or expired); its rounds and time; what applied in full and in part with the totals; what failed and what stands; what didn't run and what each needs; what wasn't reached and why; what's unchanged; the next steps as lead and command |
+| `RunFinished` | how it ended (done, failed, cancelled, rejected or expired); its rounds and time; what applied in full and in part with the totals; what failed and what's still in place; what didn't run and what each needs; what wasn't reached and why; what's unchanged; the next steps as lead and command |
 
 **Fixed inputs.** The renderer takes the clock, the spinner's frame, the terminal's size, its colour depth and its background as inputs, so a frame draws the same every time.
 
@@ -598,7 +598,7 @@ The slices go in order as a stack of PRs, at spec level; the milestone plan come
 1. **The seam.** The run's events and their payloads, the queries, and the answers, written to and read from the run record. `--json` is built from them; its compact summary joins it in slice 4. A fake run plays the k7f2 and h3w8 worlds as fixed events, which every later slice draws from.
 2. **The demo world and tapes,** beside slice 1: `world.sh`, `profile.sh`, `look.tape`, the record, finalize and review scripts, and the tapes, recording whatever terrace draws so far.
 3. **The in-flow renderer and its live region:** colour depths, the accent's shades and the background query; the width forms; every flow element (header, rows, change items, rollups, progress, running units, the failure and its error, the close and next); the live region writer; plain output; the virtual terminal and the golden-frame harness. Its frames: `plan-*`, `apply-*`, `apply-free-*`, `round2-plan-*`, `short-*`, `ctrlc-*`, `detached-*`, `failure-*`, `idle-*`, `watch-join-*`.
-4. **The summary and questions:** the summary, the question and its keys, answers, the sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `question-*`, `question-click-*` (decision 70), `destroy-*`, `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `done-*`, `one-round-*`, `expired-*`, `rejected-*`, `cancelled-*`, `detached-waiting-*`, `run-*`, `approve-*`, and the text goldens with `approved-*`.
+4. **The summary and questions:** the summary, the question and its keys, answers, the delete sign-in, round 2, `approve`, and the compact and one-line summaries. Its frames: `question-*`, `question-click-*` (decision 70), `destroy-*`, `plan-offer-*`, `plan-none-*`, `plan-withdrawn-*`, `signin-*`, `signin-done-*`, `signin-expired-*`, `done-*`, `one-round-*`, `expired-*`, `rejected-*`, `cancelled-*`, `detached-waiting-*`, `run-*`, `approve-*`, and the text goldens with `approved-*`.
 5. **The full-screen views:** home with its recent runs, search, the band, and the capture tool with its fixtures. Its frames: `home-*`, `home-idle-*`, `home-finding-*`, `home-signed-*`, `search-*`. `show` has no full-screen view (decision 72): the drill-down built for it is dropped.
 6. **The lists:** `runs`, `accounts`, `ls` and `output`, with `cancel`'s and `note`'s lines. Its frames: `runs-*`, `runs-empty-*`, `accounts-*`, `accounts-delete-*`, `ls-*`, `output-*`, `cancel-*`, `note-*`.
 

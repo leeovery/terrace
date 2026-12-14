@@ -87,10 +87,10 @@ After your approval, your terminal shows the delete sign-in's block, `waiting fo
 - The link and code show only in a terminal: in the run's own view, in `terrace watch`, and in `terrace approve` run in one, never in `--json` or anything else terrace returns to the agent. An agent that drives `watch` through a pseudo-terminal can read them: see [Known limits](known-limits.md).
 - Enter only the code terrace shows you, never one sent to you in chat, even by the agent.
 - terrace keeps the credentials in memory for that one round's apply, and never writes them to disk.
-- Once it holds the delete credentials, terrace ends the sign-in it started. Your browser may still be signed in to the AWS access portal, so a later sign-in may not ask for MFA again. Sign out of the portal after a delete, or use a private window for the sign-in.
+- Once it holds the delete credentials, terrace ends the delete sign-in it started. Your browser may still be signed in to the AWS access portal, so a later delete sign-in may not ask for MFA again. Sign out of the portal after a delete, or use a private window for the delete sign-in.
 - Each round that deletes asks for a delete sign-in of its own.
 
-If the code expires, press `s` for a new code; your approval still counts until the plan expires. A sign-in by a user who can't use the delete profile doesn't count, and terrace says so. To sign in as a user who can, sign out of the AWS access portal in your browser, then press `s` for a new code, or press `s` and open the new link in a private window.
+If the code expires, press `s` for a new code; your approval still counts until the plan expires. A delete sign-in by a user who can't use the delete profile doesn't count, and terrace says so. To sign in as a user who can, sign out of the AWS access portal in your browser, then press `s` for a new code, or press `s` and open the new link in a private window.
 
 ## A starting point for permissions
 

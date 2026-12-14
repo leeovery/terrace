@@ -466,9 +466,9 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 3.4.37 Every error has a `kind`. 3.4.16's error also carries `reason`, optional, which refines its kind, and `detail`, optional: a list of lines of an outside tool's or AWS's own text, which follows terrace's words and never leads them. Its `message` is terrace's own words. The kinds gain `cloud`, for AWS not answering, and `internal`, the fallback for an error terrace has no words of its own for, whose `message` is the error as it came. The reasons are, for `signed_out`: `logged_out`, `expired`, `no_profile`, `role_refused`, `refused` and `none_in_environment`; for `version`: `tool_missing`, `tool_old`, `tool_failed` and `newer_record`; for `config`: `terrace_hcl`, `unit_config` and `signin_missing`; for `state`: `folder`, `launch` and `interrupted`. It amends 3.4.16, 3.4.19 and 3.4.20, and is additive. [decision 86; Claude's call]
 
-3.4.38 A command interrupted by a signal returns kind `state`, reason `interrupted`, the message `the command was interrupted`, and the inner error's own text as `detail`. A run whose process never started (reason `launch`) leaves `run` out; its message and its next step carry the code. [decision 87; Claude's call]
+3.4.38 A command interrupted by a signal returns kind `state`, reason `interrupted`, the message `the command was interrupted`, and, where the inner error says more than that the command stopped, its own text as `detail`. A run whose process never started (reason `launch`) leaves `run` out; its message and its next step carry the code. [decision 87; Claude's call]
 
-3.4.39 `accounts --json` also carries `tiers_without_delete_sign_in`, optional: each tier where a human approves that names no delete sign-in, as `{tier, cannot_approve}`, where `cannot_approve` is `deletes_and_replaces` where the tier's applies need approval, or `destroys` where only its destroys do. It amends 3.4.13 and 3.4.35, and is additive. [decision 87; Claude's call]
+3.4.39 Each account in `accounts --json` also carries `tiers_without_delete_sign_in`, optional: each of its tiers where a human approves that names no delete sign-in, as `{tier, cannot_approve}`, where `cannot_approve` is `deletes_and_replaces` where the tier's applies need approval, or `destroys` where only its destroys do. It amends 3.4.13 and 3.4.35, and is additive. [decision 87; Claude's call]
 
 ### 3.5 Exit statuses
 
@@ -864,7 +864,7 @@ source_map   = { "git::https://github.com/acme/modules.git" = "../modules" }
 
 5.6.11 For `terrace approve <code>` on a run that carries `signin_missing`, whose tiers named no delete sign-in that was set up when it started, the hook refuses, since no Yes could approve it. The refusal ends with how to set up a delete sign-in, `terrace accounts`, and the command that plans the run again. It amends 5.6.6 and 5.6.7. [decision 86; decision 87; Claude's call]
 
-5.6.12 `terrace hook` is hidden from help: Claude Code runs it, people don't (3.1.19). [decision 86; Claude's call]
+5.6.12 `terrace hook` is hidden from help: Claude Code runs it, people don't. It amends 3.1.19. [decision 86; Claude's call]
 
 ### 5.7 The write-access check
 

@@ -12,9 +12,9 @@ import (
 	"github.com/leeovery/terrace/internal/unit"
 )
 
-// framesDir holds the lists' golden frames, copied from design/paper/round3's
-// frames: `go test ./internal/listview -run Frames -update` writes them
-// again from what the tests draw.
+// framesDir holds the lists' golden frames, the record of how the lists
+// draw (decision 88): `go test ./internal/listview -run Frames -update`
+// writes them again from what the tests draw.
 const framesDir = "testdata/frames"
 
 // tall is a terminal tall enough that nothing a frame draws scrolls away.

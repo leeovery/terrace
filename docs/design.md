@@ -233,7 +233,7 @@ account_guard {
   | Approval | a human tier | Yes on Claude Code's permission prompt for `terrace approve <code>`, or `terrace approve` run by the person, or the approve key in `terrace watch` |
   | Approval, then the delete sign-in | in a human tier, a plan that deletes or replaces anything; any destroy | the approval, plus a code checked somewhere the agent can't reach |
 
-  Every line a person reads calls these "needs your approval" and "needs your approval, then your delete sign-in"; `--json` keeps `click` and `click_and_signin` as wire values (decision log 86).
+  Every line a person reads says "needs your approval", or "needs your approval, then your delete sign-in"; `--json` keeps `click` and `click_and_signin` as wire values (decision log 86).
 
   - Words in chat never approve. The prompt comes from Claude Code, because the command matches an `ask` rule in the repo's `.claude/settings.json`, and the agent can't answer it.
   - An explicit ask rule prompts in auto and bypass modes too, and it beats any allow rule. In dontAsk mode and in headless `-p` runs, the command is refused.
