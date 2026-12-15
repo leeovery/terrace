@@ -1,16 +1,31 @@
 # Product
 
-terrace is a Go CLI over Terragrunt, which runs OpenTofu or Terraform. It gives a person and an AI agent shared live runs, tiered policy, and a real human approval gate. v1 is built from the build spec, milestone by milestone. 0.3.0 is released and public, through Homebrew and `go install`.
+terrace is a Go CLI over Terragrunt, which runs OpenTofu or Terraform. It gives a person and an AI agent shared live runs, tiered policy, and a real human approval gate. v1 was built from its build spec, milestone by milestone. 0.3.0 is released and public, through Homebrew and `go install`.
 
-Until work first reaches an area, its record stays in the docs below.
+## Approval
 
-- **The build spec and milestones:** what v1 is, one checkable point to a numbered line, with the milestones and their amendments. See `docs/spec.md`, with its review in `docs/spec.review.md`.
+- terrace uses the person's own AWS permissions, and never needs a profile, role or permission set made for it (D1).
+- In a tier where a person approves, deletes, replaces and destroys take the same approval as any change; every surface the person approves from leads with what gets destroyed or replaced; a delete sign-in is needed only where a tier names one (D6).
+- terrace doesn't check or warn whether the everyday login can delete (D9 (Claude's call)).
+
+## The agent's side
+
+- terrace blocks nothing outside itself: the agent may run Terragrunt, OpenTofu or Terraform directly, and terrace presents itself as the way to plan and apply (D3).
+- The agent never approves; the person approves in their own terminal, in `terrace watch`, from home, or with `terrace approve` typed there (D7).
+- `terrace setup` prints how a Claude session sets an estate up, `terrace init` writes a starting `terrace.hcl` and a CLAUDE.md section that points at `terrace agent`, and `terrace agent` prints how to use terrace; no skill, hook or permission rule (D2, D4, D5).
+- `terrace hook` stays as a hidden no-op, and `terrace init` removes 0.3.0's Claude Code wiring (D8 (Claude's call)).
+
+## The record before Ledger
+
+Until work first reaches an area, its record stays in these docs.
+
+- **The build spec and milestones:** what v1 is, one checkable point to a numbered line. See `specs/built/spec.md`, with its review in `specs/built/spec.review.md`.
 - **The design:** each point is marked agreed, proposed or open. See `docs/design.md`.
-- **The decision log, to date:** each decision with its context, why, and what else was considered. See `docs/decisions.md`.
+- **The decision log to 15 December 2026:** decisions 1 to 88, each with its context, why, and what else was considered. See `docs/decisions.md`.
 - **The terminal UI:** the run screen, the close, home, the lists, and the words every line follows. See `design/terminal-ui.md`, with the build's golden frames under `internal/*/testdata` as the record of what's drawn.
-- **Configuration:** `terrace.hcl`, tiers, the account guard, profiles and the delete sign-in. See `docs/config.md`, generated from `internal/guide/config.md`.
-- **Logins and the delete sign-in:** AWS logins, and the second sign-in that keeps deletes behind a person. See `docs/credentials.md`.
-- **The agent's side:** the use guide that `terrace agent` prints, the setup guide that `terrace setup` prints, and Claude Code's ask rules and hook. See `docs/guide.md`, `docs/setup.md` and `docs/agents.md`, generated from `internal/guide/`.
+- **Configuration:** `terrace.hcl`, tiers, the account guard and profiles. See `docs/config.md`, generated from `internal/guide/config.md`.
+- **Logins:** AWS logins, and the optional delete sign-in. See `docs/credentials.md`.
+- **The agent's guides:** what `terrace agent` and `terrace setup` print. See `docs/guide.md`, `docs/setup.md` and `docs/agents.md`, generated from `internal/guide/`.
 - **What terrace doesn't do yet:** see `docs/known-limits.md`.
 - **Releasing:** mint and press, from this Mac, with local gates and no CI. See `docs/releasing.md`.
 - **The demo world:** a throwaway acme estate for tapes and trying terrace. See `demo/README.md`.

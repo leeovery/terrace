@@ -1,16 +1,16 @@
 # terrace
 
-A Go tool over Terragrunt, which runs OpenTofu or Terraform: shared live runs for a human and an AI agent, tiered policy, and a real human approval gate. v1 is being built from `docs/spec.md`, milestone by milestone (its §13).
+A Go tool over Terragrunt, which runs OpenTofu or Terraform: shared live runs for a human and an AI agent, tiered policy, and a real human approval gate. v1 was built from its spec, milestone by milestone. Its design record is kept with Ledger, in `.ledger/` (see The design record below).
 
-- `docs/spec.md`: the build spec v1 is built from, one checkable point to a numbered line, with the milestones.
-- `docs/design.md`: the preliminary design. Each point is marked agreed, proposed or open.
+- `.ledger/specs/built/spec.md`: the build spec v1 was built from, one checkable point to a numbered line, with the milestones. Frozen: later decisions in Ledger replace its points.
+- `docs/design.md`: the preliminary design, as it stood before Ledger. Each point is marked agreed, proposed or open.
 - `design/terminal-ui.md`: the terminal UI. The run screen's look follows decision 70, signed off on a replay of real runs; its frames come from the build.
-- `docs/decisions.md`: the decision log. Add an entry whenever a decision is made: date, context, decision, why, and what else was considered. Reopened decisions get a new entry that points back to the old one.
+- `docs/decisions.md`: the decision log before Ledger, decisions 1 to 88. History: read it, but add nothing to it. New decisions go into Ledger.
 - `spikes/`: throwaway experiments. Not maintained.
 
 ## Working rules
 
-- Claude makes the product calls: what terrace shows, its words, and how it behaves for Lee or the agent (decision 71). Don't put design choices to Lee. Record each call in `docs/decisions.md` when it's made, marked as Claude's, with its source (an earlier decision, Lee's words, or the finding behind it) and its why. Update `docs/design.md` to match. Whenever Lee is handed something to try, list the calls made since the last one.
+- Claude makes the product calls: what terrace shows, its words, and how it behaves for Lee or the agent (decision 71). Don't put design choices to Lee. Record each call in Ledger the day it's made, as `ledger agent` says: as Claude's own call, with what it rests on (an earlier decision, Lee's words, or a finding) and its why. Whenever Lee is handed something to try, list the calls made since the last one.
 - Ask Lee only for what only he can do, such as a run in his own terminal, and for anything that touches a real estate. Implementation detail is the implementer's call.
 - terrace is Lee's open-source project, not his employer's. Keep the specifics of the estate it's proven on out of this repo: account IDs, account and repo names, and that estate's rules. Describe it only as "a real multi-account Terragrunt estate".
 - Never put "Terraform" or "Terragrunt" in terrace's name or branding.
