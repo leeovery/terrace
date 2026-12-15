@@ -288,3 +288,18 @@ func TestIgnoredFoldersReadsTheFoldersGitListsIgnored(t *testing.T) {
 		t.Errorf("IgnoredFolders(/srv/infra) = %q, %v, want %q", got, err, want)
 	}
 }
+
+// git lists the files of a name, tracked and untracked alike, each once,
+// as paths from the folder it's asked in.
+func TestFilesNamedReadsWhatGitLists(t *testing.T) {
+	fake := runnertest.New()
+	fake.Seed("/srv/infra", "git ls-files -z --cached --others --exclude-standard -- :(glob,icase)**/terrace.hcl",
+		runner.Result{Stdout: []byte("live/terrace.hcl\x00scratch/terrace.hcl\x00live/terrace.hcl\x00")}, nil)
+
+	got, err := git.Client{Runner: fake}.FilesNamed(t.Context(), "/srv/infra", "terrace.hcl")
+
+	want := []string{"/srv/infra/live/terrace.hcl", "/srv/infra/scratch/terrace.hcl"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("FilesNamed(/srv/infra) = %q, %v, want %q", got, err, want)
+	}
+}

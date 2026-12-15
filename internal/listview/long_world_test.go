@@ -47,17 +47,15 @@ func longRuns() []listview.Run {
 }
 
 // longAccounts are the long-names world's accounts: one signed out whose
-// delete sign-in assumes a role, so isn't set up, its credentials able to
-// delete.
+// delete sign-in assumes a role, so isn't set up.
 func longAccounts() []listview.Account {
 	deleting := config.ProfileName(longAccount + "-delete")
 	return []listview.Account{{
 		Units: 1200,
 		Name:  account.Name(longAccount), ID: "111122223333",
-		Tiers: []config.TierName{"production-critical"}, Gated: []config.TierName{"production-critical"},
+		Tiers: []config.TierName{"production-critical"},
 		Profiles: []lists.Profile{{Profile: config.ProfileName(longAccount), Phases: []config.Phase{config.PhasePlan},
-			Login: lists.Login{ExpiredAt: seamtest.At(13, 2, 0), Command: "aws sso login --profile " + longAccount},
-			Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}}},
+			Login: lists.Login{ExpiredAt: seamtest.At(13, 2, 0), Command: "aws sso login --profile " + longAccount}}},
 		DeleteSignins: []lists.DeleteSignin{{Profile: deleting, NotSetUp: lists.SigninAssumesRole, Session: "acme"}}, DeleteRole: "DeleteAccess"}}
 }
 

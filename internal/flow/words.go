@@ -151,6 +151,40 @@ func Plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
+// SignInMissing says a run's question can't be approved: the delete
+// sign-in its tier names wasn't set up when it started (5.1.6).
+const SignInMissing = "can't be approved: its delete sign-in wasn't set up"
+
+// signInMissingSteps are what get past SignInMissing for run, whose target
+// commands write as target: where to see how to set the sign-in up, then
+// the command that plans it again.
+func signInMissingSteps(run seam.RunStarted, target string) []step {
+	return []step{
+		{"see how to set it up", "terrace accounts"},
+		{"then plan it again", seam.StepCommand(seam.StepKindAgain, run, target)},
+	}
+}
+
+// purpose is what st is for, as a line above its command says it: to see
+// how, or then, to plan again.
+func (st step) purpose() string {
+	if rest, ok := strings.CutPrefix(st.lead, "then "); ok {
+		return "then, to " + rest
+	}
+	return "to " + st.lead
+}
+
+// Destroyed is what approving the round sum sums up destroys, which every
+// approval leads with: the resources its apply deletes, replacements
+// among them, counted; empty where it deletes none.
+func Destroyed(sum seam.Summary) string {
+	gone := len(sum.Applying().Deletions())
+	if gone == 0 {
+		return ""
+	}
+	return Plural(gone, "resource", "resources") + " will be destroyed"
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }
 
 // andList is items as a sentence lists them: a, b and c.

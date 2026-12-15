@@ -135,7 +135,11 @@ func reasonOf(err error, kind errkind.Kind) errkind.Reason {
 		if _, ok := itself[*terragrunt.FolderError](kinded); ok {
 			return errkind.ReasonFolder
 		}
-	case errkind.KindUsage, errkind.KindNoRepo, errkind.KindNoUnits, errkind.KindNever, errkind.KindProfiles,
+	case errkind.KindNever:
+		if _, ok := itself[*needsAPersonError](kinded); ok {
+			return errkind.ReasonNeedsAPerson
+		}
+	case errkind.KindUsage, errkind.KindNoRepo, errkind.KindNoUnits, errkind.KindProfiles,
 		errkind.KindOverlap, errkind.KindAccountMismatch, errkind.KindNoAccount, errkind.KindNotFound,
 		errkind.KindNotWaiting, errkind.KindCloud, errkind.KindInternal:
 	}
@@ -194,7 +198,7 @@ func versionReason(e errkind.Kinded) errkind.Reason {
 }
 
 // configReason is which config refuses the command, as e says it:
-// terrace.hcl, the units' config, or a delete sign-in none was set up for.
+// terrace.hcl, or the units' config.
 func configReason(e errkind.Kinded) errkind.Reason {
 	if d, ok := itself[*hcldiag.Error](e); ok {
 		if inTerraceHCL(d) {
@@ -210,8 +214,6 @@ func configReason(e errkind.Kinded) errkind.Reason {
 		return errkind.ReasonTerraceHCL
 	case *terragrunt.Error, *terragrunt.ChangedUnitsError:
 		return errkind.ReasonUnitConfig
-	case *record.SignInMissingError:
-		return errkind.ReasonSigninMissing
 	}
 	return ""
 }
@@ -339,7 +341,7 @@ func repoOf(err error) runs.Repo {
 }
 
 // runIn is the run err names: the run in the way, one with nothing to
-// approve, one nothing can approve, or one that started but couldn't be
+// approve, or one that started but couldn't be
 // followed. A run whose process never started is left out: its record
 // says what it was about to do, not what it's doing.
 func runIn(err error) (record.RunState, bool) {
@@ -347,9 +349,6 @@ func runIn(err error) (record.RunState, bool) {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*record.NotWaitingError](err); ok {
-		return e.Run, true
-	}
-	if e, ok := errors.AsType[*record.SignInMissingError](err); ok {
 		return e.Run, true
 	}
 	if e, ok := errors.AsType[*launch.RunError](err); ok && e.Started {

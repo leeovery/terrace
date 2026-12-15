@@ -1,1 +1,0 @@
-approved; k7f2 now waits for the user's delete sign-in, which they give in their own terminal: terrace watch k7f2

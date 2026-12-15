@@ -225,6 +225,25 @@ func (c Client) IgnoredFolders(ctx context.Context, dir string) ([]string, error
 	return c.folders(ctx, dir, "--ignored", "--exclude-standard", "--directory")
 }
 
+// FilesNamed are the files called name, in any case, as macOS finds them,
+// in dir's folder or below it, in its work tree, that git tracks or would
+// track, ignored ones left out, by their absolute paths: git stops at a
+// repo of its own, so none in another work tree is among them.
+func (c Client) FilesNamed(ctx context.Context, dir, name string) ([]string, error) {
+	out, err := c.run(ctx, dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(glob,icase)**/"+name)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		if entry != "" {
+			files = append(files, filepath.Join(dir, filepath.FromSlash(entry)))
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files), nil
+}
+
 // folders are the folders ls-files --others lists in dir with which, by
 // their absolute paths.
 func (c Client) folders(ctx context.Context, dir string, which ...string) ([]string, error) {

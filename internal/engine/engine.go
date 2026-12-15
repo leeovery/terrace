@@ -134,9 +134,9 @@ type Spec struct {
 	Holding plan.DataHolding
 	// DeleteSignIn is the delete sign-in, where it's set up: the run's tier
 	// names one, and the AWS config makes its profile one, as
-	// cloud.Profile.OwnSignIn says. Where it isn't, a round that needs it
-	// can't be approved, and waits until the run is cancelled or its plan
-	// expires (5.1.6).
+	// cloud.Profile.OwnSignIn says. Where the tier names one that isn't, a
+	// round that deletes asks for it all the same, and nothing can approve
+	// it (5.1.6): the gate the tier names never falls away.
 	DeleteSignIn DeleteSignIn
 }
 

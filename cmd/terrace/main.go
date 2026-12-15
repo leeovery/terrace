@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/app"
-	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cli"
 	"github.com/leeovery/terrace/internal/launch"
 	"github.com/leeovery/terrace/internal/terminal"
@@ -91,7 +90,6 @@ func run(ctx context.Context, p process) int {
 		Process:    a,
 		Lists:      a,
 		Getwd:      os.Getwd,
-		Claude:     claudecode.MachineFor(p.app.Getenv("CLAUDE_CONFIG_DIR"), p.app.Getenv("HOME")),
 		Git:        a.Git(),
 		Home:       p.app.Getenv("HOME"),
 		Now:        time.Now,

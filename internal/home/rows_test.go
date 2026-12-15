@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/frametest"
@@ -186,35 +185,23 @@ func TestALongNameIsCutSoEveryColumnKeepsItsRoom(t *testing.T) {
 	}
 }
 
-// Short of room, the logins count the accounts logged in, and how many of
-// them can delete where any can, and name those that aren't, each with its
-// own ▲ where its login can, the account whose login command shows under
-// the line leading to it. The accounts that aren't logged in, and every ▲,
-// never give way and are never cut: where no line naming them fits, both
-// are counted, each count with its ▲, and the line under points to the
-// list that names them.
-func TestTheShortLoginsMarkWhoCanDelete(t *testing.T) {
+// Short of room, the logins count the accounts logged in, and name those
+// that aren't, the account whose login command shows under the line
+// leading to it. The accounts that aren't logged in never give way and are
+// never cut: where no line naming them fits, both are counted, and the
+// line under points to the list that names them.
+func TestTheShortLoginsCountTheAccountsLoggedIn(t *testing.T) {
 	t.Parallel()
-	outDeleting := signedOut("acme-shared")
-	outDeleting.Write.CanDelete = cloud.CanDeleteYes
-	twoOut := []home.Login{login(signedIn("acme-prod")), login(signedOut("acme-staging")), login(outDeleting)}
-	threeOut := []home.Login{login(signedOut("acme-prod")), login(signedOut("acme-staging")), login(outDeleting)}
+	oneOut := []home.Login{login(signedIn("acme-prod")), login(signedIn("acme-staging")), login(signedOut("acme-shared"))}
+	threeOut := []home.Login{login(signedOut("acme-prod")), login(signedOut("acme-staging")), login(signedOut("acme-shared"))}
 	tests := []struct {
 		name   string
 		logins []home.Login
 		cols   int
 		want   []string
 	}{
-		{"one logged out can delete", []home.Login{login(signedIn("acme-prod")), login(signedIn("acme-staging")), login(outDeleting)}, 52,
-			[]string{" ✓ 2 accounts logged in  ✗ acme-shared logged out ▲"}},
-		{"one logged in can delete", []home.Login{login(deleting("acme-prod")), login(signedIn("acme-staging")), login(signedOut("acme-shared"))}, 52,
-			[]string{" ✓ 2 accounts logged in ▲  ✗ acme-shared logged out"}},
-		{"one logged in and one logged out can delete", []home.Login{login(deleting("acme-prod")), login(signedIn("acme-staging")), login(outDeleting)}, 52,
-			[]string{" ✓ 2 accounts logged in ▲  ✗ 1 account logged out ▲", "   terrace accounts to see which"}},
-		{"two logged out at 52", twoOut, 52, []string{" ✓ 1 account logged in  ✗ 2 accounts logged out ▲", "   terrace accounts to see which"}},
-		{"two logged out at 73", twoOut, 73, []string{" ✓ 1 account logged in  ✗ 2 accounts logged out ▲", "   terrace accounts to see which"}},
-		{"three logged out at 52", threeOut, 52, []string{" ✗ 3 accounts logged out ▲", "   terrace accounts to see which"}},
-		{"three logged out at 73", threeOut, 73, []string{" ✗ 3 accounts logged out ▲", "   terrace accounts to see which"}},
+		{"one logged out", oneOut, 52, []string{" ✓ 2 accounts logged in   ✗ acme-shared logged out:", "   aws sso login --profile acme-shared"}},
+		{"three logged out at 52", threeOut, 52, []string{" ✗ 3 accounts logged out", "   terrace accounts to see which"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -267,18 +254,102 @@ func TestTheTiersWordsWrapUnderIt(t *testing.T) {
 	}
 }
 
-// A waiting run's flags never give way, on one row at 90 columns: beside a
-// target so long that no word fits beside them, they stand alone, with no
-// separator before them; beside a longer one, the target is cut for them.
-func TestAWaitingRunsFlagsNeverGiveWay(t *testing.T) {
+// A waiting run's state leads with what approving it destroys, a replace
+// among it, counted; one that destroys nothing leads with what it waits
+// for.
+func TestAWaitingRunLeadsWithWhatItDestroys(t *testing.T) {
+	t.Parallel()
+	changed := k7f2()
+	changed.Summary.Units[0].Changes[2].Kind = seam.ChangeKindChange
+	tests := []struct {
+		name string
+		run  listview.Run
+		want string
+	}{
+		{"one that replaces a resource", k7f2(), "apply acme-prod/production       destroys 1 resource · waits for your approval, then your delete sign-in · flags"},
+		{"one that destroys nothing", changed, "apply acme-prod/production       waits for your approval, then your delete sign-in · flags"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := homeWorld()
+			w.Going = []listview.Run{tt.run}
+			lines := drawn(t, w, screen.Size{Cols: 173, Rows: 53})
+			if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, tt.want) }) {
+				t.Errorf("home reads\n%s\nwant the waiting run's row to hold %q", strings.Join(lines, "\n"), tt.want)
+			}
+		})
+	}
+}
+
+// Short of room, a waiting run's row lets the word "flags" go before its
+// words give way, then its words a clause at a time down to the shortest
+// that says it waits for you, at every width home draws.
+func TestAWaitingRunAlwaysSaysItWaitsForYou(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		cols int
+		want string
+	}{
+		{52, "destroys 1 resource · needs you · ✖1 ▲3"},
+		{73, "destroys 1 resource · waits for your approval · ✖1 ▲3"},
+		{108, "destroys 1 resource · waits for you · ✖1 ▲3"},
+		{138, "destroys 1 resource · waits for your approval · ✖1 ▲3"},
+		{173, "destroys 1 resource · waits for your approval, then your delete sign-in · flags ✖1 ▲3"},
+	}
+	for _, tt := range tests {
+		t.Run(strconv.Itoa(tt.cols), func(t *testing.T) {
+			t.Parallel()
+			if lines := drawn(t, homeWorld(), screen.Size{Cols: tt.cols, Rows: 40}); !has(lines, tt.want) {
+				t.Errorf("home reads\n%s\nwant the waiting run's row to hold %q", strings.Join(lines, "\n"), tt.want)
+			}
+		})
+	}
+}
+
+// A run whose delete sign-in wasn't set up says it can't be approved,
+// waiting or planned, never that it waits or can still be applied: in
+// full where there's room, and in short at 52 columns.
+func TestARunWhoseSignInIsntSetUpSaysItCantBeApproved(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		state seam.State
+		cols  int
+		want  string
+	}{
+		{"waiting, in full", seam.StateWaiting, 173, "destroys 1 resource · can't be approved: its delete sign-in wasn't set up · flags ✖1 ▲3"},
+		{"planned, in full", seam.StatePlanned, 173, "destroys 1 resource · planned · can't be approved: its delete sign-in wasn't set up · flags ✖1 ▲3"},
+		{"waiting, in short", seam.StateWaiting, 52, "destroys 1 resource · can't be approved"},
+		{"planned, in short", seam.StatePlanned, 52, "destroys 1 resource · can't be approved"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := homeWorld()
+			k := k7f2()
+			k.State, k.SignInMissing = tt.state, true
+			w.Going = []listview.Run{k}
+			lines := drawn(t, w, screen.Size{Cols: tt.cols, Rows: 40})
+			if !has(lines, tt.want) || has(lines, "waits for") || has(lines, "can still be applied") {
+				t.Errorf("home reads\n%s\nwant the run's row to hold %q, and nothing of waiting or applying later", strings.Join(lines, "\n"), tt.want)
+			}
+		})
+	}
+}
+
+// What a waiting run destroys, the shortest words that say it waits for
+// you, and its flags' counts never give way, on one row at 90 columns:
+// beside a long target, the target is cut for them.
+func TestAWaitingRunsWordsAndFlagsNeverGiveWay(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name, target, want string
 	}{
-		{"no word fits", "acme-prod/production/services/payments",
-			"? k7f2  apply acme-prod/production/services/payments  flags ✖1 ▲3    plan expires in 52m"},
-		{"not even the flags fit", "acme-prod/production/services/payments/gateway-eu-west-1",
-			"? k7f2  apply …/services/payments/gateway-eu-west-1     flags ✖1 ▲3  plan expires in 52m"},
+		{"a long target", "acme-prod/production/services/payments",
+			"? k7f2  apply …/payments    destroys 1 resource · needs you · ✖1 ▲3  plan expires in 52m"},
+		{"a longer one", "acme-prod/production/services/payments/gateway-eu-west-1",
+			"? k7f2  apply …y-eu-west-1  destroys 1 resource · needs you · ✖1 ▲3  plan expires in 52m"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

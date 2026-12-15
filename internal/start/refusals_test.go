@@ -426,3 +426,30 @@ func equalNeeds(got, want []config.ProfileNeed) bool {
 		return a.Account == b.Account && a.Profile == b.Profile && slices.Equal(a.Units, b.Units)
 	})
 }
+
+// 2.5.3, 5.1.3: a destroy a person approves checks the account of its apply
+// profile where its tier names no delete sign-in, as it runs under it, and
+// not where it names one.
+func TestStartChecksADestroysApplyProfileAccountWhereNoSignInIsNamed(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  string
+		refused bool
+	}{
+		{"no delete sign-in named", estate, true},
+		{"a delete sign-in named", signedEstate, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, tt.config)
+			w.discover(sharedDNS)
+			w.cloud.SetIdentity(cloud.Identity{Credentials: profile("acme-shared-apply"), Account: accountIDs["acme-prod"]})
+
+			_, err := w.start(t, config.VerbDestroy, sharedDNS.String())
+
+			if _, ok := errors.AsType[*cloud.AccountMismatchError](err); ok != tt.refused {
+				t.Errorf("Start(destroy %s) error = %v, want refused for the apply profile's account %t", sharedDNS, err, tt.refused)
+			}
+		})
+	}
+}

@@ -6,6 +6,9 @@ terrace is a Go CLI over Terragrunt, which runs OpenTofu or Terraform. It gives 
 
 - terrace uses the person's own AWS permissions, and never needs a profile, role or permission set made for it (D1).
 - In a tier where a person approves, deletes, replaces and destroys take the same approval as any change; every surface the person approves from leads with what gets destroyed or replaced; a delete sign-in is needed only where a tier names one (D6).
+- A tier that names a delete sign-in this Mac hasn't set up can't be approved, and every surface says so, pointing to `terrace accounts` and planning again (D12 (Claude's call)).
+- With no delete sign-in named, an approved destroy runs under the apply profile, whose login and account the start checks (D13 (Claude's call)).
+- Home's waiting row leads with what the run destroys and always says it waits for the person (D14 (Claude's call)).
 - terrace doesn't check or warn whether the everyday login can delete (D9 (Claude's call)).
 
 ## The agent's side
@@ -13,7 +16,9 @@ terrace is a Go CLI over Terragrunt, which runs OpenTofu or Terraform. It gives 
 - terrace blocks nothing outside itself: the agent may run Terragrunt, OpenTofu or Terraform directly, and terrace presents itself as the way to plan and apply (D3).
 - The agent never approves; the person approves in their own terminal, in `terrace watch`, from home, or with `terrace approve` typed there (D7).
 - `terrace setup` prints how a Claude session sets an estate up, `terrace init` writes a starting `terrace.hcl` and a CLAUDE.md section that points at `terrace agent`, and `terrace agent` prints how to use terrace; no skill, hook or permission rule (D2, D4, D5).
-- `terrace hook` stays as a hidden no-op, and `terrace init` removes 0.3.0's Claude Code wiring (D8 (Claude's call)).
+- The agent's `terrace approve`, and any with `--json`, is refused before a run is looked up (D10 (Claude's call)).
+- `terrace init` refuses where it would write a `terrace.hcl` above one git lists below, and adds its CLAUDE.md section only once (D11 (Claude's call)).
+- `terrace hook` stays as a hidden no-op, `terrace claude` refuses and points to `terrace init`, and `terrace init` removes 0.3.0's Claude Code wiring (D8 (Claude's call), D15 (Claude's call)).
 
 ## The record before Ledger
 

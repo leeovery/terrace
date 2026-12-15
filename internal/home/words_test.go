@@ -37,24 +37,29 @@ func TestTheLoginsSayHowEachAccountStands(t *testing.T) {
 }
 
 // Decision 86: the unit under the cursor says what the run that holds it
-// waits on the person for, or that its plan can still be applied.
+// waits on the person for, that it can't be approved, its delete sign-in
+// not set up, or that its plan can still be applied.
 func TestTheUnitUnderTheCursorSaysWhatItsRunWaitsFor(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		state seam.State
-		want  string
+		name    string
+		state   seam.State
+		missing bool
+		want    string
 	}{
-		{seam.StateWaiting, "run k7f2   +1 ~2 ±1 · waits for your approval"},
-		{seam.StateSigningIn, "run k7f2   +1 ~2 ±1 · waits for your delete sign-in"},
-		{seam.StatePlanned, "run k7f2   +1 ~2 ±1 · can still be applied"},
+		{"waiting", seam.StateWaiting, false, "run k7f2   +1 ~2 ±1 · waits for your approval"},
+		{"its sign-in not set up", seam.StateWaiting, true, "run k7f2   +1 ~2 ±1 · can't be approved: its delete sign-in wasn't set up"},
+		{"signing in", seam.StateSigningIn, false, "run k7f2   +1 ~2 ±1 · waits for your delete sign-in"},
+		{"planned", seam.StatePlanned, false, "run k7f2   +1 ~2 ±1 · can still be applied"},
+		{"planned, its sign-in not set up", seam.StatePlanned, true, "run k7f2   +1 ~2 ±1 · can't be approved: its delete sign-in wasn't set up"},
 	}
 	for _, tt := range tests {
-		t.Run(string(tt.state), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			w := homeWorld()
 			for i := range w.Units {
 				for k := range w.Units[i].Holding {
-					w.Units[i].Holding[k].State = tt.state
+					w.Units[i].Holding[k].State, w.Units[i].Holding[k].SignInMissing = tt.state, tt.missing
 				}
 			}
 			if lines := drawn(t, w, screen.Size{Cols: 173, Rows: 53}, toDatabase...); !has(lines, tt.want) {

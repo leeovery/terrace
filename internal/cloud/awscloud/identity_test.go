@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -61,11 +60,8 @@ func TestIdentityIsWhoseCredentialsAProfileHolds(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Identity(%s) error = %v", tt.profile, err)
 			}
-			if got.Fingerprint == "" {
-				t.Errorf("Identity(%s) has no fingerprint", tt.profile)
-			}
 			want := tt.want
-			want.Credentials, want.Fingerprint = named(tt.profile), got.Fingerprint
+			want.Credentials = named(tt.profile)
 			if got != want {
 				t.Errorf("Identity(%s) = %+v, want %+v", tt.profile, got, want)
 			}
@@ -83,6 +79,22 @@ func TestIdentityAsksSTSOnceWhereNoRoleIsAssumed(t *testing.T) {
 	want := []string{"sso:GetRoleCredentials", "sts:GetCallerIdentity"}
 	if got := f.requests(); !slices.Equal(got, want) {
 		t.Errorf("Identity(acme-prod) sent %v, want %v", got, want)
+	}
+}
+
+// A role assumed on top of a sign-in asks STS once, of the role's
+// credentials: never of the chain's base, so a base STS won't answer for
+// fails nothing.
+func TestIdentityAsksSTSOnceWhereARoleIsAssumed(t *testing.T) {
+	f := newFakeAWS(t)
+
+	if _, err := f.client(signedInHome(t)).Identity(t.Context(), named("acme-chain")); err != nil {
+		t.Fatalf("Identity(acme-chain) error = %v", err)
+	}
+
+	want := []string{"sso:GetRoleCredentials", "sts:AssumeRole", "sts:GetCallerIdentity"}
+	if got := f.requests(); !slices.Equal(got, want) {
+		t.Errorf("Identity(acme-chain) sent %v, want %v", got, want)
 	}
 }
 
@@ -453,19 +465,11 @@ func TestACacheFolderTerraceMayNotRead(t *testing.T) {
 	unreadable(t, filepath.Join(home, ".aws", "sso", "cache"))
 	a := f.client(home)
 
-	t.Run("fails no static keys' identity, and leaves no fingerprint", func(t *testing.T) {
+	t.Run("fails no static keys' identity", func(t *testing.T) {
 		got, err := a.Identity(t.Context(), named("acme-keys"))
 
-		if err != nil || got.Account != stagingID || got.Fingerprint != "" {
-			t.Errorf("Identity(acme-keys) = %+v, %v, want staging's, with no fingerprint", got, err)
-		}
-	})
-	t.Run("is a write-access check that couldn't tell", func(t *testing.T) {
-		got, err := a.WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: stagingID, Credentials: named("acme-keys")})
-
-		want := cloud.Unchecked{Reason: cloud.UncheckedSignIn, Detail: "the cached sign-ins"}
-		if err != nil || got.CanDelete != cloud.CanDeleteUnknown || got.Unchecked != want {
-			t.Errorf("WriteAccess(acme-keys) = %+v, %v, want unknown for %+v", got, err, want)
+		if err != nil || got.Account != stagingID {
+			t.Errorf("Identity(acme-keys) = %+v, %v, want staging's", got, err)
 		}
 	})
 	t.Run("is an Identity Center profile's local error", func(t *testing.T) {
@@ -620,137 +624,6 @@ func TestIdentityRefusesCredentialsNamingNothing(t *testing.T) {
 
 	if !errors.Is(err, cloud.ErrNoCredentialsNamed) {
 		t.Errorf(`Identity(ProfileCredentials("")) error = %v, want %v`, err, cloud.ErrNoCredentialsNamed)
-	}
-}
-
-// fingerprintOf is the fingerprint of profile's identity in home.
-func fingerprintOf(t *testing.T, f *fakeAWS, home string, profile config.ProfileName) string {
-	t.Helper()
-	id, err := f.client(home).Identity(t.Context(), named(profile))
-	if err != nil {
-		t.Fatalf("Identity(%s) error = %v", profile, err)
-	}
-	return id.Fingerprint
-}
-
-func TestTheFingerprintChangesWithWhatTheCredentialsResolveTo(t *testing.T) {
-	tests := []struct {
-		name    string
-		profile config.ProfileName
-		change  func(f *fakeAWS, home string)
-	}{
-		{"another user signs in to the profile", "acme-prod", func(f *fakeAWS, _ string) {
-			f.callers["AKIDPRODRO"] = strings.Replace(f.callers["AKIDPRODRO"], "/alex", "/sam", 1)
-		}},
-		{"the profile is edited to assume another role", "acme-chain", func(f *fakeAWS, home string) {
-			writeFile(f.t, filepath.Join(home, ".aws", "config"), strings.Replace(testConfig,
-				"role_arn = arn:aws:iam::111122223333:role/Deployer\nsource_profile = acme-prod",
-				"role_arn = arn:aws:iam::111122223333:role/Hop\nsource_profile = acme-prod", 1))
-		}},
-		{"the profile's region changes", "acme-keys", func(f *fakeAWS, home string) {
-			writeFile(f.t, filepath.Join(home, ".aws", "config"), strings.Replace(testConfig,
-				"[profile acme-keys]\nregion = eu-west-2", "[profile acme-keys]\nregion = us-east-1", 1))
-		}},
-		{"the keys are replaced", "acme-keys", func(f *fakeAWS, home string) {
-			f.callers["AKIDOTHER"] = f.callers["AKIDKEYS"]
-			writeFile(f.t, filepath.Join(home, ".aws", "credentials"), strings.Replace(testCredentials, "AKIDKEYS", "AKIDOTHER", 1))
-		}},
-		{"another sign-in is cached", "acme-keys", func(f *fakeAWS, home string) {
-			cacheSignIn(f.t, home, "another", signedIn("tok-another"))
-		}},
-		{"a cached sign-in ends", "acme-keys", func(f *fakeAWS, home string) {
-			cacheSignIn(f.t, home, legacyKey, ssoCache{AccessToken: "tok-legacy", ExpiresAt: longGone})
-		}},
-		{"a cached sign-in's file names another start URL", "acme-keys", func(f *fakeAWS, home string) {
-			other := signedIn("tok-legacy")
-			other.StartURL = "https://acme-other.awsapps.com/start"
-			cacheSignIn(f.t, home, legacyKey, other)
-		}},
-		{"a sign-in that won't parse is cached", "acme-keys", func(f *fakeAWS, home string) {
-			writeFile(f.t, filepath.Join(home, ".aws", "sso", "cache", cacheFile("broken")), "{not json")
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFakeAWS(t)
-			home := signedInHome(t)
-			before := fingerprintOf(t, f, home, tt.profile)
-			if again := fingerprintOf(t, f, home, tt.profile); again != before {
-				t.Fatalf("Identity(%s) fingerprint changed with nothing else: %s, then %s", tt.profile, before, again)
-			}
-
-			tt.change(f, home)
-
-			if after := fingerprintOf(t, f, home, tt.profile); after == before {
-				t.Errorf("Identity(%s) fingerprint stayed %s", tt.profile, after)
-			}
-		})
-	}
-}
-
-func TestTheFingerprintSurvivesARenewal(t *testing.T) {
-	f := newFakeAWS(t)
-	home := signedInHome(t)
-	cacheSignIn(t, home, sessionKey, renewable)
-	before := fingerprintOf(t, f, home, "acme-keys")
-	if _, err := f.client(home).Identity(t.Context(), named("acme-prod")); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(f.requests(), "sso-oidc:CreateToken") {
-		t.Fatalf("Identity(acme-prod) sent %v, want a renewal", f.requests())
-	}
-
-	if after := fingerprintOf(t, f, home, "acme-keys"); after != before {
-		t.Errorf("Identity(acme-keys) fingerprint changed with a renewal: %s, then %s", before, after)
-	}
-}
-
-// TestTheFingerprintSurvivesSigningInAgainToTheSameFile pins the day's lag
-// the docs name: a sign-in made again to the same file is seen once the
-// day's answer ages out.
-func TestTheFingerprintSurvivesSigningInAgainToTheSameFile(t *testing.T) {
-	f := newFakeAWS(t)
-	home := signedInHome(t)
-	before := fingerprintOf(t, f, home, "acme-keys")
-
-	cacheSignIn(t, home, sessionKey, signedIn("tok-acme-again"))
-
-	if after := fingerprintOf(t, f, home, "acme-keys"); after != before {
-		t.Errorf("Identity(acme-keys) fingerprint changed with a sign-in to the same file: %s, then %s", before, after)
-	}
-}
-
-func TestLastingDropsAnAssumedRolesSessionAlone(t *testing.T) {
-	tests := []struct {
-		name      string
-		arn, want cloud.ARN
-	}{
-		{"a role's session, which a role assumed afresh names anew",
-			"arn:aws:sts::111122223333:assumed-role/Deployer/run-1", "arn:aws:sts::111122223333:assumed-role/Deployer"},
-		{"another role's, which keeps its role's name",
-			"arn:aws:sts::111122223333:assumed-role/Builder/run-1", "arn:aws:sts::111122223333:assumed-role/Builder"},
-		{"a permission set's session, which names the user",
-			"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/alex",
-			"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_ReadOnly_1111111111111111/alex"},
-		{"a user", "arn:aws:iam::111122223333:user/ci/deployer", "arn:aws:iam::111122223333:user/ci/deployer"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := lasting(tt.arn); got != tt.want {
-				t.Errorf("lasting(%s) = %s, want %s", tt.arn, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTheFingerprintIgnoresTheSessionARoleIsAssumedIn(t *testing.T) {
-	f := newFakeAWS(t)
-	home := signedInHome(t)
-	before := fingerprintOf(t, f, home, "acme-chain")
-	f.callers["AKIDCHAIN"] = strings.Replace(f.callers["AKIDCHAIN"], "/terrace", "/aws-go-sdk-1", 1)
-
-	if after := fingerprintOf(t, f, home, "acme-chain"); after != before {
-		t.Errorf("Identity(acme-chain) fingerprint changed with the session's name: %s, then %s", before, after)
 	}
 }
 

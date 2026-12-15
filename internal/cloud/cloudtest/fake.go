@@ -5,10 +5,8 @@ package cloudtest
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
 
-	"github.com/leeovery/terrace/internal/account"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 )
@@ -16,11 +14,8 @@ import (
 // Fake answers from what its test set, failing as a driver does:
 // credentials it holds no identity for are cloud.ErrNoProfile, signed-out
 // credentials and an environment emptied of them are a
-// *cloud.SignedOutError, and the write-access check of an
-// account the credentials aren't in is a *cloud.AccountMismatchError. An
-// account it holds no write-access answer for is unknown, as a driver
-// answers what it couldn't read whole. Its methods are safe to call from
-// several goroutines.
+// *cloud.SignedOutError. Its methods are safe to call from several
+// goroutines.
 type Fake struct {
 	mu          sync.Mutex
 	empty       bool
@@ -28,10 +23,8 @@ type Fake struct {
 	signedOut   map[credKey]bool
 	unreachable map[credKey]bool
 	profiles    map[config.ProfileName]cloud.Profile
-	access      map[account.ID]cloud.WriteAccess
 	identityN   map[credKey]int
 	profileN    map[config.ProfileName]int
-	accessN     map[account.ID]int
 	signIns     map[config.ProfileName]func() (cloud.DeviceSignIn, error)
 	signInN     map[config.ProfileName]int
 }
@@ -43,10 +36,8 @@ func New() *Fake {
 		signedOut:   map[credKey]bool{},
 		unreachable: map[credKey]bool{},
 		profiles:    map[config.ProfileName]cloud.Profile{},
-		access:      map[account.ID]cloud.WriteAccess{},
 		identityN:   map[credKey]int{},
 		profileN:    map[config.ProfileName]int{},
-		accessN:     map[account.ID]int{},
 		signIns:     map[config.ProfileName]func() (cloud.DeviceSignIn, error){},
 		signInN:     map[config.ProfileName]int{},
 	}
@@ -104,14 +95,10 @@ func (f *Fake) SignInCalls(name config.ProfileName) int {
 	return f.signInN[name]
 }
 
-// SetIdentity signs id.Credentials in as id. An id with no fingerprint
-// gets one of its credentials, account and ARN.
+// SetIdentity signs id.Credentials in as id.
 func (f *Fake) SetIdentity(id cloud.Identity) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if id.Fingerprint == "" {
-		id.Fingerprint = fmt.Sprintf("%s|%s|%s", id.Credentials, id.Account, id.ARN)
-	}
 	f.identities[keyOf(id.Credentials)] = id
 	delete(f.signedOut, keyOf(id.Credentials))
 }
@@ -145,14 +132,6 @@ func (f *Fake) SetProfile(p cloud.Profile) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.profiles[p.Name] = p
-}
-
-// SetWriteAccess makes a the answer for a.Account.
-func (f *Fake) SetWriteAccess(a cloud.WriteAccess) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	a.Deleters = slices.Clone(a.Deleters)
-	f.access[a.Account] = a
 }
 
 // Identity is the identity set for c.
@@ -191,29 +170,6 @@ func (f *Fake) Profile(_ context.Context, name config.ProfileName) (cloud.Profil
 	return p, ok, nil
 }
 
-// WriteAccess is the answer set for q.Account, once q.Credentials are
-// signed in there.
-func (f *Fake) WriteAccess(_ context.Context, q cloud.WriteAccessQuery) (cloud.WriteAccess, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.accessN[q.Account]++
-	id, err := f.identity(q.Credentials)
-	if err != nil {
-		return cloud.WriteAccess{}, err
-	}
-	if id.Account != q.Account {
-		return cloud.WriteAccess{}, &cloud.AccountMismatchError{Credentials: q.Credentials, Expected: q.Account, Found: id.Account}
-	}
-	a, ok := f.access[q.Account]
-	if !ok {
-		a = cloud.WriteAccess{Account: q.Account, CanDelete: cloud.CanDeleteUnknown,
-			Unchecked: cloud.Unchecked{Reason: cloud.UncheckedPrincipal, Detail: "no answer set in the fake"}}
-	}
-	a.Credentials = q.Credentials
-	a.Deleters = slices.Clone(a.Deleters)
-	return a, nil
-}
-
 // IdentityCalls counts the calls of Identity with c.
 func (f *Fake) IdentityCalls(c cloud.Credentials) int {
 	f.mu.Lock()
@@ -226,11 +182,4 @@ func (f *Fake) ProfileCalls(name config.ProfileName) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.profileN[name]
-}
-
-// WriteAccessCalls counts the calls of WriteAccess for account.
-func (f *Fake) WriteAccessCalls(a account.ID) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.accessN[a]
 }

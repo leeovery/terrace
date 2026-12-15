@@ -166,13 +166,12 @@ func TestApproveInATerminalFollowsToTheSignIn(t *testing.T) {
 
 // 5.4.3, 5.5.3, 5.5.8, 4.4.10: while a sign-in is under way in the
 // person's terminal, nothing the agent is given holds its link or its
-// code: not any --json, not plain output, not approve's or the hook's
-// words, nor cancel's, which ends the run at once, and wait's after it.
+// code: not any --json, not plain output, not approve's words, nor
+// cancel's, which ends the run at once, and wait's after it.
 func TestNoAgentFacingOutputHoldsTheSignInsLinkOrCode(t *testing.T) {
 	w := newWorld(t)
-	w.setUp()
 	run, _ := w.askingForSignIn()
-	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaPrompt); err != nil {
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 		t.Fatal(err)
 	}
 	signsIn(w, make(chan struct{}))
@@ -182,7 +181,7 @@ func TestNoAgentFacingOutputHoldsTheSignInsLinkOrCode(t *testing.T) {
 	for _, args := range [][]string{
 		{"show", "k7f2", "--json"}, {"show", "k7f2"}, {"runs", "--json"}, {"runs"},
 		{"watch", "k7f2"},
-		{"approve", "k7f2", "--question", "r1q1"},
+		{"approve", "k7f2"},
 		{"show", "k7f2", "--log", "--json"},
 	} {
 		code, stdout, stderr := w.terrace(args...)
@@ -191,10 +190,6 @@ func TestNoAgentFacingOutputHoldsTheSignInsLinkOrCode(t *testing.T) {
 				t.Errorf("terrace %s = %d gave the agent %q:\n%s%s", strings.Join(args, " "), code, part, stdout, stderr)
 			}
 		}
-	}
-	w.stdin = `{"tool_name":"Bash","tool_input":{"command":"terrace approve k7f2"}}`
-	if _, stdout, stderr := w.terrace("hook"); strings.Contains(stdout+stderr, signInCode) || strings.Contains(stdout+stderr, signInBase) {
-		t.Errorf("the hook gave the agent the sign-in's link or code:\n%s%s", stdout, stderr)
 	}
 	alongside(t, func() { closeOnceCancelled(t, run) })
 	for _, args := range [][]string{{"cancel", "k7f2", "--json"}, {"wait", "k7f2", "--json"}} {

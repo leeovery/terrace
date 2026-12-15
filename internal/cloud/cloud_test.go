@@ -10,8 +10,11 @@ import (
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errkind"
+	"github.com/leeovery/terrace/internal/testguard"
 	"github.com/leeovery/terrace/internal/unit"
 )
+
+func TestMain(m *testing.M) { testguard.Main(m) }
 
 const (
 	prodID    account.ID = "111122223333"
@@ -217,18 +220,5 @@ func TestConfigCheckRefusesWhatADriverCantUse(t *testing.T) {
 				t.Errorf("Check() = %v, want %v", err, tt.want)
 			}
 		})
-	}
-}
-
-func TestOnlyTheReasonsAreKnown(t *testing.T) {
-	for _, r := range []cloud.UncheckedReason{
-		"", cloud.UncheckedDenied, cloud.UncheckedMissingContext, cloud.UncheckedNoRole, cloud.UncheckedPrincipal, cloud.UncheckedSignIn,
-	} {
-		if !r.Known() {
-			t.Errorf("UncheckedReason(%q).Known() = false, want true", r)
-		}
-	}
-	if r := cloud.UncheckedReason("scoped_grant"); r.Known() {
-		t.Errorf("UncheckedReason(%q).Known() = true, want false", r)
 	}
 }

@@ -28,8 +28,11 @@ func TestStartChecksTheLoginOfEachProfileTheRunUses(t *testing.T) {
 		{"an apply, its plan's and its apply's", estate, config.VerbApply, prodAPI, map[cloud.Credentials]int{
 			profile("acme-prod"): 1, profile("acme-prod-apply"): 1, profile("acme-prod-delete"): 0,
 		}},
-		{"5.1.3 a destroy waiting for a person, its plan's alone, the sign-in approval's", estate, config.VerbDestroy, sharedDNS, map[cloud.Credentials]int{
+		{"5.1.3 a destroy waiting for a person, its plan's alone, the sign-in approval's", signedEstate, config.VerbDestroy, sharedDNS, map[cloud.Credentials]int{
 			profile("acme-shared"): 1, profile("acme-shared-apply"): 0, profile("acme-shared-delete"): 0,
+		}},
+		{"5.1.3 a destroy waiting for a person, no sign-in named, its plan's and its apply's", estate, config.VerbDestroy, sharedDNS, map[cloud.Credentials]int{
+			profile("acme-shared"): 1, profile("acme-shared-apply"): 1,
 		}},
 		{"a destroy its tier allows, its plan's and its apply's", estate, config.VerbDestroy, sandboxApp, map[cloud.Credentials]int{
 			profile("acme-prod"): 1, profile("acme-prod-apply"): 1,
@@ -73,15 +76,29 @@ func TestStartAsksOnceForAnAccountsUnits(t *testing.T) {
 	}
 }
 
-// 5.1.3, 6.1.1: a destroy that waits for a person never uses its apply
-// profile, so one signed out doesn't refuse it.
-func TestStartDestroysWithItsApplyProfileSignedOutWhereAPersonApproves(t *testing.T) {
-	w := newWorld(t, estate)
-	w.discover(sharedDNS)
-	w.cloud.SignOut(profile("acme-shared-apply"))
+// 5.1.3, 6.1.1: a destroy that waits for a person, in a tier that names a
+// delete sign-in, never uses its apply profile, so one signed out doesn't
+// refuse it; where the tier names none, the destroy applies under its
+// apply profile, so one signed out refuses it.
+func TestADestroyAPersonApprovesChecksItsApplyLoginWhereNoSignInIsNamed(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  string
+		refused bool
+	}{
+		{"a delete sign-in named", signedEstate, false},
+		{"no delete sign-in named", estate, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, tt.config)
+			w.discover(sharedDNS)
+			w.cloud.SignOut(profile("acme-shared-apply"))
 
-	if _, err := w.start(t, config.VerbDestroy, sharedDNS.String()); err != nil {
-		t.Errorf("Start(destroy %s) with its apply profile signed out error = %v, want it started", sharedDNS, err)
+			if _, err := w.start(t, config.VerbDestroy, sharedDNS.String()); (err != nil) != tt.refused {
+				t.Errorf("Start(destroy %s) with its apply profile signed out error = %v, want refused %t", sharedDNS, err, tt.refused)
+			}
+		})
 	}
 }
 

@@ -2,7 +2,6 @@ package flow_test
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,29 +37,23 @@ func briefOf(t *testing.T, run seamtest.Run) flow.Brief {
 	return b
 }
 
-// TestTheTextsOutsideTheTerminal holds the compact summary, the one-line
-// summary and approve's answers to the agent to their text goldens, for
-// the frames' runs (7.7, 5.4.3; design/terminal-ui.md, "Testing"): the
-// compact summary sends the reader to answer a question that stands, or
-// else to see the run in full, and neither summary offers an approval
-// that can't be given, no delete sign-in set up (5.1.6).
+// TestTheTextsOutsideTheTerminal holds the compact summary to its text
+// goldens, for the frames' runs (7.7; design/terminal-ui.md, "Testing"):
+// it sends the reader to answer a question that stands, or else to see
+// the run in full, leads with what the run destroys, and offers no
+// approval that can't be given, its delete sign-in not set up (5.1.6).
 func TestTheTextsOutsideTheTerminal(t *testing.T) {
 	t.Parallel()
-	k7f2, h3w8, u3k9 := briefOf(t, seamtest.K7F2()), briefOf(t, seamtest.H3W8()), briefOf(t, seamtest.U3K9())
-	answered, unset := k7f2, briefOf(t, seamtest.R6D9())
+	k7f2, h3w8 := briefOf(t, seamtest.K7F2()), briefOf(t, seamtest.H3W8())
+	answered, r6d9, unset := k7f2, briefOf(t, seamtest.R6D9()), briefOf(t, seamtest.R6D9())
 	answered.Standing, unset.SignInMissing = false, true
 	answered.Answer, answered.AnsweredAt = seam.AnswerApproved, answered.Summary.PlannedAt.Add(8*time.Minute)
 	tests := map[string]string{
-		"compact-k7f2":               flow.Compact(k7f2),
-		"compact-h3w8":               flow.Compact(h3w8),
-		"compact-k7f2-answered":      flow.Compact(answered),
-		"compact-r6d9-signin-unset":  flow.Compact(unset),
-		"one-line-k7f2":              flow.OneLine(k7f2) + "\n",
-		"one-line-h3w8":              flow.OneLine(h3w8) + "\n",
-		"one-line-r6d9-signin-unset": flow.OneLine(unset) + "\n",
-		"approved-click-u3k9":        flow.Approved(u3k9.Run, seam.NeedClick) + "\n",
-		"approved-signin-k7f2":       flow.Approved(k7f2.Run, seam.NeedClickAndSignin) + "\n",
-		"approved-click-r6d9":        flow.Approved(unset.Run, seam.NeedClick) + "\n",
+		"compact-k7f2":              flow.Compact(k7f2),
+		"compact-h3w8":              flow.Compact(h3w8),
+		"compact-k7f2-answered":     flow.Compact(answered),
+		"compact-r6d9":              flow.Compact(r6d9),
+		"compact-r6d9-signin-unset": flow.Compact(unset),
 	}
 	for name, text := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -121,7 +114,7 @@ func TestTheCompactSummarysTimesSayWhereTheQuestionStands(t *testing.T) {
 			"planned 14:02 · expired 15:02 · waiting for the delete sign-in"},
 		{"a plan expired", expired(seam.LapsePlan), "planned 14:02 · plan expired 15:02, not applied"},
 		{"no longer standing, unanswered", gone, "planned 14:02"},
-		{"with no delete sign-in set up", unset, "planned 14:02 · plan expires 15:02 · can't be approved: no delete sign-in was set up"},
+		{"with no delete sign-in set up", unset, "planned 14:02 · plan expires 15:02 · can't be approved: its delete sign-in wasn't set up"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -191,81 +184,12 @@ func TestTheCompactSummaryCountsTheUnitsThatWillChange(t *testing.T) {
 	}
 }
 
-// 86.8: the one-line summary says what Yes does, as the question's own
-// sentence does: the apply's changes and where, what it destroys, and the
-// delete sign-in it then waits for; and where nothing can approve the run,
-// that it can't be approved, in place of a Yes that does nothing.
-func TestTheOneLineSummarySaysWhatYesDoes(t *testing.T) {
-	t.Parallel()
-	k7f2 := briefOf(t, seamtest.K7F2())
-	click, unset, outputs := k7f2, k7f2, k7f2
-	click.Needs, unset.SignInMissing = seam.NeedClick, true
-	outputs.Needs, outputs.Summary.Units, outputs.Summary.Flags = seam.NeedClick, nil, nil
-	destroy := briefOf(t, seamtest.R6D9())
-	destroy.Needs = seam.NeedClick
-	tests := []struct {
-		name string
-		b    flow.Brief
-		want string
-	}{
-		{"needing the delete sign-in", k7f2, " · Yes applies 39 changes across 23 units; 3 resources will be destroyed; then your delete sign-in, in terrace watch k7f2"},
-		{"needing the approval alone", click, " · Yes applies 39 changes across 23 units; 3 resources will be destroyed"},
-		{"with no delete sign-in set up", unset, " · it can't be approved: no delete sign-in was set up when it started"},
-		{"a destroy across several units", destroy, " · Yes destroys 28 resources across 4 units"},
-		{"output changes alone, in no unit", outputs, " · Yes applies the output changes"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := flow.OneLine(tt.b); !strings.HasSuffix(got, tt.want) {
-				t.Errorf("OneLine() = %q, want it to end %q", got, tt.want)
-			}
-		})
-	}
-}
-
-// 86.3, 86.11: the one-line summary counts amber flags verb first, each
-// count with its noun, its destroys "other" resources only beside a red
-// flag that deletes one already.
-func TestTheOneLineSummaryCountsAmberFlagsByWhatTheyDo(t *testing.T) {
-	t.Parallel()
-	k7f2 := briefOf(t, seamtest.K7F2())
-	amberOnly := k7f2
-	amberOnly.Summary.Flags = slices.DeleteFunc(slices.Clone(k7f2.Summary.Flags), func(f seam.Flag) bool { return f.Level == seam.FlagLevelRed })
-	tests := []struct {
-		name string
-		b    flow.Brief
-		want string
-	}{
-		{"beside a red replace", k7f2, " · ▲ destroys 2 other resources, reverts 1 resource changed outside OpenTofu · "},
-		{"alone", amberOnly, " · ▲ destroys 2 resources, reverts 1 resource changed outside OpenTofu · "},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := flow.OneLine(tt.b); !strings.Contains(got, tt.want) {
-				t.Errorf("OneLine() = %q, want it to hold %q", got, tt.want)
-			}
-		})
-	}
-}
-
-// 7.7.4: the one-line summary is one line, whatever the run holds.
-func TestTheOneLineSummaryIsOneLine(t *testing.T) {
-	t.Parallel()
-	for _, run := range []seamtest.Run{seamtest.K7F2(), seamtest.H3W8(), seamtest.R6D9(), seamtest.U3K9()} {
-		if line := flow.OneLine(briefOf(t, run)); strings.ContainsAny(line, "\n\r") {
-			t.Errorf("the one-line summary takes more than a line:\n%s", line)
-		}
-	}
-}
-
-// 5.5.3, decision 36: nothing approve tells the agent holds a link or a
-// code, and the compact summary, which joins --json, has none either.
+// 5.5.3, decision 36: the compact summary, which joins --json, holds no
+// sign-in link or code.
 func TestTheAgentsTextsHoldNoSignInLinkOrCode(t *testing.T) {
 	t.Parallel()
 	k7f2 := briefOf(t, seamtest.K7F2())
-	for _, text := range []string{flow.Approved(k7f2.Run, seam.NeedClickAndSignin), flow.Compact(k7f2), flow.OneLine(k7f2)} {
+	for _, text := range []string{flow.Compact(k7f2)} {
 		if strings.Contains(text, "https://") || strings.Contains(text, "user_code") {
 			t.Errorf("a text for the agent holds a sign-in's link or code:\n%s", text)
 		}

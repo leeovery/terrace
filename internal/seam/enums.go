@@ -219,8 +219,8 @@ func (b By) MarshalText() ([]byte, error) { return marshal(b, Bys()) }
 type Via string
 
 // Where an answer comes from: a run's view or watch in a terminal, the
-// approve command, Claude Code's prompt, or, for a cancel, the cancel
-// command.
+// approve command, or, for a cancel, the cancel command; or Claude Code's
+// prompt, which terrace 0.3.0 approved through, and its records hold.
 const (
 	ViaTerminal Via = "terminal"
 	ViaApprove  Via = "approve"

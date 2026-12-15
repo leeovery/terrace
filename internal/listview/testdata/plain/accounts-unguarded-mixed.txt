@@ -1,6 +1,6 @@
  terrace ─ accounts                                                                                 ~/infra · 1 account
 
- a delete sign-in is a second sign-in terrace asks for before a delete, replace or destroy in a tier where you approve
+ a delete sign-in is a second sign-in terrace asks for after your approval, before a delete, replace or destroy
 
  ✓ acme-prod   111122223333   logged in · 6h 49m left   tier production · 63 units
    delete sign-in  set up, as profile acme-prod-delete

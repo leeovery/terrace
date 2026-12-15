@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/runs"
@@ -164,31 +163,14 @@ type accountJSON struct {
 	// profile's are signed out, true where every one's are signed in, and
 	// null where a login couldn't be told.
 	SignedIn *bool `json:"signed_in"`
-	// CanDelete is whether its everyday credentials can delete, so the
-	// agent could delete without the person's sign-in (5.7.2): true where
-	// any of its profiles' can, false where every one checked can't, null
-	// where one couldn't be checked, or no tier of its has a human approve.
-	CanDelete *bool `json:"can_delete"`
 	// Profiles are the everyday profiles its tiers plan and apply with.
 	Profiles []profileJSON `json:"profiles"`
 	// DeleteSignins are the delete sign-ins its tiers name: profile, and
 	// set_up, whether the AWS config sets it up (5.7.1, 6.4.6).
 	DeleteSignins []deleteSigninJSON `json:"delete_sign_ins"`
-	// TiersWithoutDeleteSignin are those of its tiers where a human
-	// approves that name no delete sign-in (5.1.6): tier, and
-	// cannot_approve, what nothing can approve there, "deletes_and_replaces"
-	// where a human approves applies, "destroys" where one approves
-	// destroys alone. Optional.
-	TiersWithoutDeleteSignin []unsignedTierJSON `json:"tiers_without_delete_sign_in,omitzero"`
 }
 
-type unsignedTierJSON struct {
-	Tier          config.TierName    `json:"tier"`
-	CannotApprove lists.Unapprovable `json:"cannot_approve"`
-}
-
-// profileJSON is an everyday profile, its login and its write-access
-// check.
+// profileJSON is an everyday profile and its login.
 type profileJSON struct {
 	// Profile is the profile. Optional: absent for the environment's own
 	// credentials, where a tier names none (6.1.3).
@@ -219,24 +201,6 @@ type profileJSON struct {
 	// no credentials, the estate's own config choosing them (6.3.6).
 	// Optional.
 	LoginUnchecked *uncheckedJSON `json:"login_unchecked,omitzero"`
-	// CanDelete is whether it can delete: true, false, or null where
-	// terrace couldn't check.
-	CanDelete *bool `json:"can_delete"`
-	// Unchecked is why can_delete is null: reason, one of "no_gate" (no
-	// tier that names it has a human approve, so it isn't asked),
-	// "signed_out", "account_mismatch" (detail: the account its credentials
-	// reach), "out_of_reach" (the check failed; detail: its error),
-	// "environment_empty" (its login reads so), "denied"
-	// (AWS refused terrace a question; detail: the action or code),
-	// "missing_context", "no_role", "principal" or "sign_in"; and detail,
-	// what about. Optional.
-	Unchecked *uncheckedJSON `json:"unchecked,omitzero"`
-	// Deleters are what can delete, where can_delete is true: permission
-	// sets, or a role or user. Optional.
-	Deleters []string `json:"deleters,omitzero"`
-	// CheckedAt is when the cloud was asked, kept up to a day (5.7.3).
-	// Optional: absent where it wasn't.
-	CheckedAt time.Time `json:"checked_at,omitzero"`
 }
 
 type deleteSigninJSON struct {
@@ -298,7 +262,7 @@ func (sh shapes) accounts(accounts []lists.Account) accountsJSON {
 	j := accountsJSON{Accounts: make([]accountJSON, len(accounts))}
 	for i, a := range accounts {
 		l := accountJSON{
-			Name: a.Name, ID: a.ID, Tiers: a.Tiers, SignedIn: accountSignedIn(a), CanDelete: canDelete(a.CanDelete()),
+			Name: a.Name, ID: a.ID, Tiers: a.Tiers, SignedIn: accountSignedIn(a),
 			Profiles: make([]profileJSON, len(a.Profiles)), DeleteSignins: make([]deleteSigninJSON, len(a.DeleteSignins)),
 		}
 		for k, p := range a.Profiles {
@@ -306,9 +270,6 @@ func (sh shapes) accounts(accounts []lists.Account) accountsJSON {
 		}
 		for k, d := range a.DeleteSignins {
 			l.DeleteSignins[k] = deleteSigninJSON{Profile: d.Profile, SetUp: d.SetUp()}
-		}
-		for _, u := range a.Unsigned {
-			l.TiersWithoutDeleteSignin = append(l.TiersWithoutDeleteSignin, unsignedTierJSON{Tier: u.Tier, CannotApprove: u.Unapprovable})
 		}
 		j.Accounts[i] = l
 	}
@@ -320,10 +281,8 @@ func (sh shapes) profile(p lists.Profile) profileJSON {
 		Profile: p.Profile, Phases: p.Phases,
 		SignedIn: loginSignedIn(p.Login), SignedInUntil: sh.at(p.Login.Until), SignInRenews: p.Login.Renews,
 		ExpiredAt: sh.at(p.Login.ExpiredAt), Login: p.Login.Command, Reaches: p.Login.Reaches,
-		CanDelete: canDelete(p.Write.CanDelete), Deleters: p.Write.Deleters, CheckedAt: sh.at(p.Write.CheckedAt),
+		LoginUnchecked: uncheckedOf(p.Login.Unchecked),
 	}
-	j.LoginUnchecked = uncheckedOf(p.Login.Unchecked)
-	j.Unchecked = uncheckedOf(p.Write.Unchecked)
 	return j
 }
 
@@ -352,16 +311,4 @@ func uncheckedOf(u lists.Unchecked) *uncheckedJSON {
 		return nil
 	}
 	return &uncheckedJSON{Reason: u.Reason, Detail: u.Detail}
-}
-
-// canDelete is the check's answer as JSON's: nil where it couldn't tell,
-// or wasn't asked.
-func canDelete(c cloud.CanDelete) *bool {
-	switch c {
-	case cloud.CanDeleteYes, cloud.CanDeleteNo:
-		yes := c == cloud.CanDeleteYes
-		return &yes
-	case cloud.CanDeleteUnknown:
-	}
-	return nil
 }

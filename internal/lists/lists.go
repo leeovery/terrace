@@ -1,7 +1,7 @@
 // Package lists gathers what the lists print that no run holds (spec
 // 8.2.3): each unit's outputs (3.1.7), the units under a folder with their
 // tiers, last applies, drift and the runs that hold them (3.1.17), and each
-// account's logins, delete sign-ins and write access (3.1.16). Each reads
+// account's logins and delete sign-ins (3.1.16). Each reads
 // what the tools, the cloud and the kept runs say; none starts a run or
 // keeps a record of its own.
 package lists
@@ -34,8 +34,7 @@ type Terragrunt interface {
 type Lister struct {
 	Surveyor   Surveyor
 	Terragrunt Terragrunt
-	// Cloud answers the logins, the AWS config's profiles and the
-	// write-access check, which a cloud.Daily asks at most once a day.
+	// Cloud answers the logins and the AWS config's profiles.
 	Cloud cloud.Cloud
 	// Records says where runs are recorded, as a start's Records does.
 	Records record.Config
@@ -48,9 +47,6 @@ const (
 	// profile's login, its count the profiles; with the guard, accounts
 	// tells its logins as start.PartLogins, its count the accounts.
 	PartProfileLogins progress.Part = "profile_logins"
-	// PartWriteAccess is each account's write access and delete sign-ins,
-	// its count the accounts, or without the guard the everyday profiles.
-	PartWriteAccess progress.Part = "write_access"
 	// PartOutputs is the units' outputs read, its count the units.
 	PartOutputs progress.Part = "outputs"
 )

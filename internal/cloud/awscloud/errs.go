@@ -167,12 +167,3 @@ func hasCode(err error, codes ...string) bool {
 	}
 	return false
 }
-
-// codeOf is AWS's code for err, or the withheld words for an error AWS
-// didn't give.
-func codeOf(err error) string {
-	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
-		return apiErr.ErrorCode()
-	}
-	return withheld
-}

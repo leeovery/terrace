@@ -14,7 +14,6 @@ import (
 	"github.com/hashicorp/hcl/v2"
 
 	"github.com/leeovery/terrace/internal/account"
-	"github.com/leeovery/terrace/internal/claudecode"
 	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/errjoin"
@@ -29,6 +28,7 @@ import (
 	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runner"
 	"github.com/leeovery/terrace/internal/runs"
+	"github.com/leeovery/terrace/internal/scaffold"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/shellword"
 	"github.com/leeovery/terrace/internal/start"
@@ -234,9 +234,6 @@ func worded(err error, v voice) (said, bool) {
 	if e, ok := itself[*record.NotWaitingError](err); ok {
 		return said{lead: notWaiting(e, v.zone)}, true
 	}
-	if e, ok := itself[*planAgainError](err); ok {
-		return planAgainRefused(e, v), true
-	}
 	for _, word := range wordings {
 		if words, ok := word(err, v); ok {
 			return words, true
@@ -278,7 +275,6 @@ var wordings = []wording{
 	spoken(interrupted),
 	emptyTarget,
 	spoken(overlap),
-	as(signInMissing),
 	spoken(unreadable),
 	spoken(runFailed),
 	as(ambiguous),
@@ -311,11 +307,12 @@ var wordings = []wording{
 	as(changedUnits),
 	as(outside),
 	as(namedAlike),
-	as(unpinned),
-	spoken(notSetUp),
-	as(undone),
-	spoken(settingsUnread),
-	as(changedMeanwhile),
+	as(needsAPerson),
+	as(claudeGone),
+	as(configBelow),
+	spoken(cwdUnread),
+	spoken(initSettingsUnread),
+	spoken(initFileFailed),
 }
 
 // interrupted words a command an interrupt, or SIGTERM or SIGHUP, ended:
@@ -621,16 +618,7 @@ func diagnostics(e *hcldiag.Error, v voice) said {
 // fromRoot is e with the paths of its files written from root, as given
 // where root is empty or a path isn't under it.
 func fromRoot(e *hcldiag.Error, root string) *hcldiag.Error {
-	rel := func(path string) string {
-		if root == "" {
-			return path
-		}
-		r, err := filepath.Rel(root, path)
-		if err != nil || r == ".." || strings.HasPrefix(r, "../") {
-			return path
-		}
-		return r
-	}
+	rel := func(path string) string { return underRoot(root, path) }
 	out := &hcldiag.Error{Diagnostics: make([]*hcl.Diagnostic, len(e.Diagnostics)), Files: map[string]*hcl.File{}}
 	for name, f := range e.Files {
 		out.Files[rel(name)] = f
@@ -767,13 +755,6 @@ func namedAlike(e *terragrunt.NamedAlikeError) string {
 		"rename %s's folder, or run them separately", e.Unit, e.Unit)
 }
 
-// signInMissing words an approval of a run whose delete sign-in wasn't set
-// up when it started (5.1.6): nothing can approve it. Its next steps say
-// where to see how to set one up, and plan again.
-func signInMissing(e *record.SignInMissingError) string {
-	return "run " + string(e.Run.Code) + " can't be approved: it needs a delete sign-in, and none was set up when it started"
-}
-
 // overlap words a run in the way (4.2.2): what it's doing, or for one
 // whose record can't be read, why, as far as its facts say (10.3.5).
 func overlap(e *record.OverlapError, v voice) said {
@@ -794,8 +775,7 @@ func overlap(e *record.OverlapError, v voice) said {
 // question it was given against was answered, where it was, and what the
 // run has done since; where the run asks another question now, that it
 // has moved on; and else what the run is doing, or how and when it ended.
-// It's the one wording of a run with nothing to approve, which the hook
-// gives too (5.6.7).
+// It's the one wording of a run with nothing to approve.
 func notWaiting(e *record.NotWaitingError, zone *time.Location) string {
 	st := e.Run
 	switch {
@@ -1166,8 +1146,20 @@ func next(err error, r runs.Repo) []stepJSON {
 	if s, ok := errors.AsType[*stepsError](err); ok {
 		return s.next
 	}
-	if _, ok := errors.AsType[*claudecode.NotSetUpError](err); ok {
-		return []stepJSON{{Lead: "add terrace's ask rules and hook to the repo's Claude Code settings", Command: "terrace claude"}}
+	if e, ok := errors.AsType[*configBelowError](err); ok {
+		return []stepJSON{configBelowNext(e, r.Cwd)}
+	}
+	if _, ok := errors.AsType[*scaffold.SettingsError](err); ok {
+		return []stepJSON{initAgain}
+	}
+	if _, ok := errors.AsType[*scaffold.FileError](err); ok {
+		return []stepJSON{initAgain}
+	}
+	if _, ok := errors.AsType[*claudeGoneError](err); ok {
+		return []stepJSON{{Lead: "set the repo up for any agent", Command: "terrace init"}}
+	}
+	if e, ok := errors.AsType[*needsAPersonError](err); ok {
+		return []stepJSON{{Lead: "for the user to see the run, and approve it if it waits", Command: shellword.Join("terrace", "watch", string(e.code))}}
 	}
 	if _, ok := errors.AsType[*record.NotFoundError](err); ok {
 		return []stepJSON{{Lead: "see today's runs", Command: "terrace runs"}}
@@ -1195,12 +1187,6 @@ func runNext(err error, r runs.Repo) ([]stepJSON, bool) {
 			return []stepJSON{{Lead: "watch the run", Command: seam.StepCommand(seam.StepKindWatch, e.Run.RunStarted, "")}}, true
 		}
 		return []stepJSON{{Lead: "see what happened", Command: seam.StepCommand(seam.StepKindShow, e.Run.RunStarted, "")}}, true
-	}
-	if e, ok := errors.AsType[*record.SignInMissingError](err); ok {
-		return []stepJSON{
-			{Lead: "see how to set up a delete sign-in", Command: "terrace accounts"},
-			{Lead: "then plan it again", Command: seam.StepCommand(seam.StepKindAgain, e.Run.RunStarted, r.Target(e.Run.Target))},
-		}, true
 	}
 	return nil, false
 }

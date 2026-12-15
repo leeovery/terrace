@@ -29,8 +29,7 @@ func guarded(t *testing.T) *surveyor {
 
 // everyday is guarded's cloud: signedIn's, with acme-prod's apply and
 // sandbox profiles signed in to acme-prod, and the environment's own
-// credentials there too; acme-prod's everyday credentials can delete, and
-// acme-staging's can't.
+// credentials there too.
 func everyday() *cloudtest.Fake {
 	c := signedIn()
 	for _, creds := range []cloud.Credentials{
@@ -38,8 +37,6 @@ func everyday() *cloudtest.Fake {
 	} {
 		c.SetIdentity(cloud.Identity{Credentials: creds, Account: prod.ID})
 	}
-	c.SetWriteAccess(cloud.WriteAccess{Account: prod.ID, CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch})
-	c.SetWriteAccess(cloud.WriteAccess{Account: staging.ID, CanDelete: cloud.CanDeleteNo, CheckedAt: epoch})
 	return c
 }
 
@@ -52,12 +49,7 @@ func accounts(t *testing.T, s *surveyor, c cloud.Cloud) []lists.Account {
 	return got
 }
 
-var (
-	canDelete = lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch}
-	noGate    = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}
-)
-
-// design/terminal-ui.md, "The delete sign-in and write access": a delete
+// design/terminal-ui.md, "The delete sign-in": a delete
 // sign-in not set up names the sso-session its account's everyday profile
 // signs in with, the Identity Center it would sign in through; one set up
 // names none, as it needs no setting up.
@@ -125,9 +117,8 @@ func TestADeleteSigninSaysWhyItIsntSetUp(t *testing.T) {
 // 2.5.6, 3.4.13, 5.7: with the guard set, each account is listed once, in
 // the order its units come, with every everyday profile its tiers plan and
 // apply with, the environment's own credentials where a tier names none,
-// each with its login and, where a tier where a human approves names it,
-// the write-access check of it; and its delete sign-ins, and whether each
-// is set up, the whole repo surveyed. A unit with no guard file above it is
+// each with its login; and its delete sign-ins, and whether each is set
+// up, the whole repo surveyed. A unit with no guard file above it is
 // no account's, and credentials that reach another account than the guard
 // expects say so.
 func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
@@ -137,24 +128,22 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 	until := epoch.Add(8 * time.Hour)
 	want := []lists.Account{
 		{
-			Name: "acme-prod", Dir: prod.Dir, ID: prod.ID, Tiers: []config.TierName{"production", "sandbox"}, Gated: []config.TierName{"production"}, Units: 3,
+			Name: "acme-prod", Dir: prod.Dir, ID: prod.ID, Tiers: []config.TierName{"production", "sandbox"}, Units: 3,
 			Profiles: []lists.Profile{
 				{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan},
-					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"}, Write: canDelete},
-				{Profile: "acme-prod-apply", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true}, Write: canDelete},
-				{Profile: "acme-prod-sandbox", Phases: []config.Phase{config.PhasePlan}, Login: lists.Login{SignedIn: true}, Write: noGate},
-				{Profile: "", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true}, Write: noGate},
+					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"}},
+				{Profile: "acme-prod-apply", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true}},
+				{Profile: "acme-prod-sandbox", Phases: []config.Phase{config.PhasePlan}, Login: lists.Login{SignedIn: true}},
+				{Profile: "", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true}},
 			},
 			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete"}},
 		},
 		{
-			Name: "acme-staging", Dir: staging.Dir, ID: staging.ID, Tiers: []config.TierName{"staging"}, Gated: []config.TierName{"staging"}, Units: 1,
+			Name: "acme-staging", Dir: staging.Dir, ID: staging.ID, Tiers: []config.TierName{"staging"}, Units: 1,
 			Profiles: []lists.Profile{
 				{Profile: "acme-staging", Phases: []config.Phase{config.PhasePlan},
-					Login: lists.Login{SignedIn: true, Until: until, Command: "aws sso login --profile acme-staging"},
-					Write: lists.Write{CanDelete: cloud.CanDeleteNo, CheckedAt: epoch}},
-				{Profile: "", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true, Reaches: prod.ID},
-					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: string(prod.ID)}}},
+					Login: lists.Login{SignedIn: true, Until: until, Command: "aws sso login --profile acme-staging"}},
+				{Profile: "", Phases: []config.Phase{config.PhaseApply}, Login: lists.Login{SignedIn: true, Reaches: prod.ID}},
 			},
 			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-staging-delete", NotSetUp: lists.SigninMissing}},
 		},
@@ -165,30 +154,34 @@ func TestAccountsListsEachAccountWithEveryProfile(t *testing.T) {
 	if len(s.asked) != 1 || !s.asked[0].Whole || s.asked[0].Cwd != root {
 		t.Errorf("Accounts() surveyed %+v, want the whole repo, from %s", s.asked, root)
 	}
-	if got[0].CanDelete() != cloud.CanDeleteYes || got[1].CanDelete() != cloud.CanDeleteUnknown {
-		t.Errorf("can delete = %q and %q, want yes for acme-prod, unknown for acme-staging", got[0].CanDelete(), got[1].CanDelete())
-	}
 }
 
 // 2.4.2, 3.4.13, 5.1.3, 6.1.1: accounts lists the credentials a tier's
 // units run under, as config.Tier.Phases says: the apply profile where an
-// apply may run or a destroy runs with no person, and the delete sign-in
-// where a person approves an apply or a destroy; a tier that allows
-// neither lists its plan profile alone.
+// apply may run, or a destroy runs with no person or with no delete
+// sign-in named, and the delete sign-in, where it's named, where a person
+// approves an apply or a destroy; a tier that allows neither lists its
+// plan profile alone.
 func TestAccountsListsTheCredentialsATiersLevelsUse(t *testing.T) {
 	tests := []struct {
 		apply, destroy string
+		signs          bool
 		profiles       []config.ProfileName
 		deletes        []config.ProfileName
 	}{
-		{"never", "human", []config.ProfileName{"acme-prod"}, []config.ProfileName{"acme-prod-delete"}},
-		{"human", "never", []config.ProfileName{"acme-prod", "acme-prod-apply"}, []config.ProfileName{"acme-prod-delete"}},
-		{"never", "allow", []config.ProfileName{"acme-prod", "acme-prod-apply"}, nil},
-		{"never", "never", []config.ProfileName{"acme-prod"}, nil},
+		{"never", "human", true, []config.ProfileName{"acme-prod"}, []config.ProfileName{"acme-prod-delete"}},
+		{"never", "human", false, []config.ProfileName{"acme-prod", "acme-prod-apply"}, nil},
+		{"human", "never", true, []config.ProfileName{"acme-prod", "acme-prod-apply"}, []config.ProfileName{"acme-prod-delete"}},
+		{"never", "allow", true, []config.ProfileName{"acme-prod", "acme-prod-apply"}, nil},
+		{"never", "never", true, []config.ProfileName{"acme-prod"}, nil},
 	}
 	u := path("acme-prod/legacy/eu-west-1/ftp")
 	for _, tt := range tests {
-		t.Run(tt.apply+"/"+tt.destroy, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/%s/signs %t", tt.apply, tt.destroy, tt.signs), func(t *testing.T) {
+			signIn := ""
+			if tt.signs {
+				signIn = `delete_signin = "{account}-delete"`
+			}
 			conf := `
 tier "legacy" {
   match         = ["*/legacy/**"]
@@ -196,7 +189,7 @@ tier "legacy" {
   destroy       = "` + tt.destroy + `"
   plan_profile  = "{account}"
   apply_profile = "{account}-apply"
-  delete_signin = "{account}-delete"
+  ` + signIn + `
 }
 
 account_guard {
@@ -224,29 +217,11 @@ account_guard {
 	}
 }
 
-// 5.7.4, 5.S17: the write-access check is asked with each distinct
-// everyday profile a tier where a human approves names, plan and apply,
-// and never one no such tier names.
-func TestAccountsChecksEachProfileAGatedTierNames(t *testing.T) {
+// 6.3.4: each credentials' login costs one question of whose they are.
+func TestAccountsAsksEachLoginOnce(t *testing.T) {
 	c := everyday()
 
 	accounts(t, guarded(t), c)
-
-	if n := c.WriteAccessCalls(prod.ID); n != 2 {
-		t.Errorf("acme-prod's write access was asked %d times, want twice, for acme-prod and acme-prod-apply", n)
-	}
-}
-
-// 6.3.4: each credentials' login costs one question of whose they are,
-// which the write-access check, through Daily, asks no more.
-func TestAccountsAsksEachLoginOnceThroughDaily(t *testing.T) {
-	c := everyday()
-	d, err := cloud.NewDaily(cloud.DailyInput{Cloud: c, Dir: t.TempDir(), Now: func() time.Time { return epoch }})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	accounts(t, guarded(t), d)
 
 	for _, creds := range []cloud.Credentials{
 		cloud.ProfileCredentials("acme-prod"), cloud.ProfileCredentials("acme-prod-apply"),
@@ -260,7 +235,7 @@ func TestAccountsAsksEachLoginOnceThroughDaily(t *testing.T) {
 
 // 3.4.13, 6.3.5: a login signed out is a fact of its profile's, with the
 // command that signs it in, never a refusal, an apply profile's as much as
-// a plan profile's; its write access can't be asked.
+// a plan profile's.
 func TestAccountsGivesASignedOutLoginOnItsProfile(t *testing.T) {
 	c := everyday()
 	c.SetProfile(cloud.Profile{Name: "acme-prod-apply", IdentityCenter: &cloud.IdentityCenter{
@@ -273,68 +248,10 @@ func TestAccountsGivesASignedOutLoginOnItsProfile(t *testing.T) {
 	got := accounts(t, s, c)
 
 	want := lists.Profile{Profile: "acme-prod-apply", Phases: []config.Phase{config.PhaseApply},
-		Login: lists.Login{Command: "aws sso login --profile acme-prod-apply"},
-		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}}
+		Login: lists.Login{Command: "aws sso login --profile acme-prod-apply"}}
 	if len(got) != 1 || len(got[0].Profiles) != 2 || !reflect.DeepEqual(got[0].Profiles[1], want) {
 		t.Errorf("Accounts() = %+v, want acme-prod-apply signed out: %+v", got, want)
 	}
-	if n := c.WriteAccessCalls(prod.ID); n != 1 {
-		t.Errorf("acme-prod's write access was asked %d times, want once, for acme-prod alone", n)
-	}
-}
-
-// failingCheck is a cloud whose write-access check fails with err, ending
-// cancel's context first where it's set.
-type failingCheck struct {
-	*cloudtest.Fake
-	err    error
-	cancel context.CancelFunc
-}
-
-func (f failingCheck) WriteAccess(context.Context, cloud.WriteAccessQuery) (cloud.WriteAccess, error) {
-	if f.cancel != nil {
-		f.cancel()
-	}
-	return cloud.WriteAccess{}, f.err
-}
-
-// 5.7.3, 5.7.5: where the check couldn't tell, or failed, the profile says
-// why, and the list goes on; only the command's own end ends it.
-func TestAccountsSaysWhyTheWriteAccessCheckCouldntTell(t *testing.T) {
-	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: prod}, prodAPI)}
-
-	t.Run("couldn't tell", func(t *testing.T) {
-		c := everyday()
-		c.SetWriteAccess(cloud.WriteAccess{Account: prod.ID, CanDelete: cloud.CanDeleteUnknown,
-			Unchecked: cloud.Unchecked{Reason: cloud.UncheckedDenied, Detail: "iam:SimulatePrincipalPolicy"}})
-
-		got := accounts(t, s, c)
-
-		want := lists.Write{CanDelete: cloud.CanDeleteUnknown, Unchecked: lists.Unchecked{Reason: "denied", Detail: "iam:SimulatePrincipalPolicy"}}
-		if len(got) != 1 || !reflect.DeepEqual(got[0].Profiles[0].Write, want) {
-			t.Errorf("Accounts() write access = %+v, want %+v", got, want)
-		}
-	})
-
-	t.Run("failed", func(t *testing.T) {
-		got := accounts(t, s, failingCheck{Fake: everyday(), err: errors.New("throttled")})
-
-		want := lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "throttled"}}
-		if len(got) != 1 || !reflect.DeepEqual(got[0].Profiles[0].Write, want) || got[0].CanDelete() != cloud.CanDeleteUnknown {
-			t.Errorf("Accounts() write access = %+v, want %+v", got, want)
-		}
-	})
-
-	t.Run("its command ended", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		c := failingCheck{Fake: everyday(), err: context.Canceled, cancel: cancel}
-
-		_, err := lister(s, &tg{}, c, records(t, nil)).Accounts(ctx, root, nil)
-
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("Accounts() as its command ends = %v, want its context's error", err)
-		}
-	})
 }
 
 // failingLogin is a cloud whose question of whose credentials they are
@@ -353,9 +270,9 @@ func (f failingLogin) Identity(context.Context, cloud.Credentials) (cloud.Identi
 }
 
 // 5.7.5, 3.4.13: a login that couldn't be told, as with the cloud out of
-// reach, is a fact of its profile's, unchecked with its error, as is its
-// write-access check, and the list goes on; only an AWS config that can't
-// be read and the command's own end end it.
+// reach, is a fact of its profile's, unchecked with its error, and the
+// list goes on; only an AWS config that can't be read and the command's
+// own end end it.
 func TestAccountsSaysWhyALoginCouldntBeTold(t *testing.T) {
 	s := &surveyor{survey: surveyOf(t, estate, map[unit.Path]account.Account{prodAPI: prod}, prodAPI)}
 
@@ -366,9 +283,8 @@ func TestAccountsSaysWhyALoginCouldntBeTold(t *testing.T) {
 		got := accounts(t, s, c)
 
 		unchecked := lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-prod: AWS didn't answer"}
-		if len(got) != 1 || len(got[0].Profiles) == 0 || got[0].Profiles[0].Login != (lists.Login{Unchecked: unchecked}) ||
-			!reflect.DeepEqual(got[0].Profiles[0].Write, lists.Write{Unchecked: unchecked}) {
-			t.Errorf("Accounts() = %+v, want acme-prod's login and write access unchecked, %+v", got, unchecked)
+		if len(got) != 1 || len(got[0].Profiles) == 0 || got[0].Profiles[0].Login != (lists.Login{Unchecked: unchecked}) {
+			t.Errorf("Accounts() = %+v, want acme-prod's login unchecked, %+v", got, unchecked)
 		}
 	})
 
@@ -396,8 +312,8 @@ func TestAccountsSaysWhyALoginCouldntBeTold(t *testing.T) {
 
 // 6.3.6, 3.4.35: with no account guard, the environment holding no
 // credentials for a tier naming no profile is a login that couldn't be
-// told, as a start passes it, and so is its write-access check; with the
-// guard set, a start refuses it, and it's signed out.
+// told, as a start passes it; with the guard set, a start refuses it, and
+// it's signed out.
 func TestAccountsSaysTheEnvironmentHoldsNoCredentials(t *testing.T) {
 	const tiers = `
 tier "production" {
@@ -416,11 +332,9 @@ account_guard {
 		name      string
 		conf      string
 		wantLogin lists.Login
-		wantWrite lists.Write
 	}{
-		{name: "no guard", conf: tiers, wantLogin: lists.Login{Unchecked: empty}, wantWrite: lists.Write{Unchecked: empty}},
-		{name: "the guard set", conf: tiers + guard,
-			wantLogin: lists.Login{}, wantWrite: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}},
+		{name: "no guard", conf: tiers, wantLogin: lists.Login{Unchecked: empty}},
+		{name: "the guard set", conf: tiers + guard, wantLogin: lists.Login{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -430,10 +344,8 @@ account_guard {
 
 			got := accounts(t, s, c)
 
-			if len(got) != 1 || len(got[0].Profiles) != 1 || got[0].Profiles[0].Login != tt.wantLogin ||
-				!reflect.DeepEqual(got[0].Profiles[0].Write, tt.wantWrite) || got[0].CanDelete() != cloud.CanDeleteUnknown {
-				t.Errorf("Accounts() = %+v, want the environment's login %+v, its write access %+v, and can delete unknown",
-					got, tt.wantLogin, tt.wantWrite)
+			if len(got) != 1 || len(got[0].Profiles) != 1 || got[0].Profiles[0].Login != tt.wantLogin {
+				t.Errorf("Accounts() = %+v, want the environment's login %+v", got, tt.wantLogin)
 			}
 		})
 	}
@@ -531,47 +443,6 @@ func TestAnAccountIsSignedInAsItsProfilesSay(t *testing.T) {
 
 			if signedIn, told := a.SignedIn(); signedIn != tt.wantSignedIn || told != tt.wantTold {
 				t.Errorf("SignedIn() of %+v = %t, %t; want %t, %t", tt.logins, signedIn, told, tt.wantSignedIn, tt.wantTold)
-			}
-		})
-	}
-}
-
-// 5.7.2: an account's everyday credentials can delete where any profile's
-// check says so; can't where every profile a gated tier names was checked
-// and can't; are unknown where one couldn't be told, as for one signed out;
-// and are never asked where no tier where a human approves names one.
-func TestAnAccountCanDeleteAsItsProfilesSay(t *testing.T) {
-	var (
-		yes     = lists.Write{CanDelete: cloud.CanDeleteYes}
-		no      = lists.Write{CanDelete: cloud.CanDeleteNo}
-		unknown = lists.Write{CanDelete: cloud.CanDeleteUnknown, Unchecked: lists.Unchecked{Reason: "denied"}}
-		out     = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}
-		ungated = noGate
-	)
-	tests := []struct {
-		name   string
-		writes []lists.Write
-		want   cloud.CanDelete
-	}{
-		{"no profile", nil, ""},
-		{"none gated", []lists.Write{ungated, ungated}, ""},
-		{"one that can", []lists.Write{yes}, cloud.CanDeleteYes},
-		{"one that can beside one unknown", []lists.Write{unknown, yes}, cloud.CanDeleteYes},
-		{"one that can beside one that can't", []lists.Write{no, yes}, cloud.CanDeleteYes},
-		{"every one gated can't", []lists.Write{no, ungated, no}, cloud.CanDeleteNo},
-		{"one that can't, then one unknown", []lists.Write{no, unknown}, cloud.CanDeleteUnknown},
-		{"one unknown, then one that can't", []lists.Write{unknown, no}, cloud.CanDeleteUnknown},
-		{"one signed out beside one that can't", []lists.Write{no, out}, cloud.CanDeleteUnknown},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var a lists.Account
-			for _, w := range tt.writes {
-				a.Profiles = append(a.Profiles, lists.Profile{Write: w})
-			}
-
-			if got := a.CanDelete(); got != tt.want {
-				t.Errorf("CanDelete() of %+v = %q, want %q", tt.writes, got, tt.want)
 			}
 		})
 	}

@@ -30,6 +30,9 @@ func TestMain(m *testing.M) { testguard.Main(m) }
 // estate is the tests' terrace.hcl: an estate of three accounts, with a
 // tier that never applies, one that applies freely, one that needs a
 // person and a profile per account, and one that sets only destroy.
+// signedEstate is estate with its shared tier naming a delete sign-in.
+var signedEstate = strings.Replace(estate, "tier \"shared\" {\n", "tier \"shared\" {\n  delete_signin = \"{account}-delete\"\n", 1)
+
 const estate = `
 default {
   apply   = "allow"

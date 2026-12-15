@@ -359,23 +359,28 @@ func TestStartRemovesTerragruntsRoleWhereNoProfileIsNamed(t *testing.T) {
 	}
 }
 
-// 5.1.3, 6.1.1: a destroy that waits for a person runs under the delete
-// sign-in, so its record names the plan's credentials alone, and one its
-// tier allows names its apply's too.
+// 5.1.3, 6.1.1: a destroy that waits for a person, in a tier that names a
+// delete sign-in, runs under it, so its record names the plan's
+// credentials alone; one in a tier that names none, or one its tier
+// allows, names its apply's too.
 func TestStartRecordsTheCredentialsEachPhaseOfADestroyRunsWith(t *testing.T) {
 	tests := []struct {
 		name   string
+		config string
 		target unit.Path
 		want   []record.PhaseFacts
 	}{
-		{"waiting for a person", sharedDNS, []record.PhaseFacts{{Phase: config.PhasePlan, Profile: "acme-shared"}}},
-		{"its tier allows", sandboxApp, []record.PhaseFacts{
+		{"waiting for a person and a sign-in", signedEstate, sharedDNS, []record.PhaseFacts{{Phase: config.PhasePlan, Profile: "acme-shared"}}},
+		{"waiting for a person alone", estate, sharedDNS, []record.PhaseFacts{
+			{Phase: config.PhasePlan, Profile: "acme-shared"}, {Phase: config.PhaseApply, Profile: "acme-shared-apply"},
+		}},
+		{"its tier allows", estate, sandboxApp, []record.PhaseFacts{
 			{Phase: config.PhasePlan, Profile: "acme-prod"}, {Phase: config.PhaseApply, Profile: "acme-prod-apply"},
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := newWorld(t, estate)
+			w := newWorld(t, tt.config)
 			w.discover(tt.target)
 
 			started := w.started(t, config.VerbDestroy, tt.target.String())

@@ -1,10 +1,7 @@
 package awscloud
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"slices"
-	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -125,29 +122,4 @@ func (a *AWS) ssoCredentials(ic *cloud.IdentityCenter, client aws.HTTPClient) aw
 		return roles
 	}
 	return renewedSignIn{a: a, path: path, region: ic.Region, client: client, roles: roles}
-}
-
-// links describes the chain link by link, by what identifies each and
-// never a secret: the keys' ID, the sign-in's session, account and
-// permission set, and each role's ARN.
-func (ch chain) links() []string {
-	var out []string
-	switch b := ch.base; {
-	case b.keys != "":
-		out = append(out, b.keys)
-	case b.ic != nil:
-		out = append(out, strings.Join([]string{"sign-in", b.ic.Session, b.ic.StartURL, string(b.ic.AccountID), b.ic.RoleName}, " "))
-	default:
-		out = append(out, "source")
-	}
-	for _, r := range ch.roles {
-		out = append(out, "role "+string(r.arn))
-	}
-	return out
-}
-
-// fingerprint is parts, hashed.
-func fingerprint(parts []string) string {
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
-	return hex.EncodeToString(sum[:])
 }

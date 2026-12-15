@@ -11,11 +11,11 @@ import (
 	"github.com/leeovery/terrace/internal/seam"
 )
 
-// The texts say what the run's question asks for: the hook's one-line
-// lead, the compact summary and the summary's --json need take the
-// record's need while the run is live at the summary's round, and the
-// plan's own once the run has moved past it, or ended, when the record's
-// is the last need any round asked for (3.4.3).
+// The texts say what the run's question asks for: the compact summary
+// and the summary's --json need take the record's need while the run is
+// live at the summary's round, and the plan's own once the run has moved
+// past it, or ended, when the record's is the last need any round asked
+// for (3.4.3).
 func TestTheTextsSayWhatTheQuestionAsksFor(t *testing.T) {
 	asking := record.RunState{
 		Code: "k7f2", Verb: config.VerbApply,
@@ -23,9 +23,6 @@ func TestTheTextsSayWhatTheQuestionAsksFor(t *testing.T) {
 		Question: seam.Question{Round: 2, Seq: 1},
 	}
 	b := brief(asking, "acme-prod/production", time.UTC)
-	if line := flow.OneLine(b); strings.Contains(line, "delete sign-in") {
-		t.Errorf("the one-line summary = %q, want it to need no delete sign-in", line)
-	}
 	if compact := flow.Compact(b); !strings.Contains(compact, "needs your approval\n") {
 		t.Errorf("the compact summary =\n%s\nwant it to need the approval", compact)
 	}

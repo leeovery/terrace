@@ -33,7 +33,7 @@ func TestPlainHomePrintsTheRunsGoingAndTheLogins(t *testing.T) {
 		want  string
 	}{
 		{"runs going", homeWorld(), strings.Join([]string{
-			" ? k7f2  apply acme-prod/production       waits for your approval … · flags ✖1 ▲3                   plan expires in 52m",
+			" ? k7f2  apply acme-prod/production       destroys 1 resource · waits for your approval · ✖1 ▲3     plan expires in 52m",
 			" ⠋ m3q9  plan acme-staging/staging/api    started by the agent · 4 of 6 units planned                            1m 12s",
 			"",
 			" logins  ✓ acme-prod   ✓ acme-staging   ✗ acme-shared logged out; to log in:",
@@ -46,7 +46,7 @@ func TestPlainHomePrintsTheRunsGoingAndTheLogins(t *testing.T) {
 			"   aws sso login --profile acme-shared",
 		}, "\n")},
 		{"the logins unknown", noLogins, strings.Join([]string{
-			" ? k7f2  apply acme-prod/production       waits for your approval … · flags ✖1 ▲3                   plan expires in 52m",
+			" ? k7f2  apply acme-prod/production       destroys 1 resource · waits for your approval · ✖1 ▲3     plan expires in 52m",
 			" ⠋ m3q9  plan acme-staging/staging/api    started by the agent · 4 of 6 units planned                            1m 12s",
 		}, "\n")},
 	}

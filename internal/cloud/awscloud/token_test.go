@@ -13,15 +13,15 @@ import (
 func TestASecretNeverPrints(t *testing.T) {
 	s := cloud.NewSecret("tok-acme")
 	tok := ssoToken{value: s, signedInUntil: validUntil}
-	cached := cachedSignIn{path: "/cache/acme.json", token: cachedToken{AccessToken: s, RefreshToken: cloud.NewSecret("tok-acme"), ExpiresAt: validUntil}}
+	cached := cachedToken{AccessToken: s, RefreshToken: cloud.NewSecret("tok-acme"), ExpiresAt: validUntil}
 	holder := struct {
 		tok    ssoToken
-		cached cachedSignIn
+		cached cachedToken
 	}{tok, cached}
 	var logged bytes.Buffer
 	slog.New(slog.NewTextHandler(&logged, nil)).Info("token", "value", s, "token", tok, "cached", cached)
 
-	for _, v := range []any{s, tok, cached, cached.token, holder, &holder} {
+	for _, v := range []any{s, tok, cached, holder, &holder} {
 		for _, verb := range []string{"%s", "%v", "%+v", "%#v", "%q"} {
 			if got := fmt.Sprintf(verb, v); strings.Contains(got, "tok-acme") {
 				t.Errorf("Sprintf(%q, %T) = %q, which shows the secret", verb, v, got)

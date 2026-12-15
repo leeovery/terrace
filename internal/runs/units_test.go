@@ -327,6 +327,21 @@ func TestTheRunsThatHoldAUnitAreThoseTheRecordSays(t *testing.T) {
 	}
 }
 
+// 5.1.6: a run that holds a unit says its question can't be approved where
+// the delete sign-in its tier names wasn't set up.
+func TestARunThatHoldsAUnitSaysWhereItCantBeApproved(t *testing.T) {
+	s := openStore(t, &clock{now: epoch})
+	ask := asks(seam.NeedClickAndSignin)
+	ask.SignInMissing = true
+	startRun(t, s, started(config.VerbApply), planned(seam.NeedClickAndSignin), ask)
+
+	got := histories(t, s, vpc)
+
+	if hd := got[vpc].Holding; len(hd) != 1 || !hd[0].SignInMissing {
+		t.Errorf("the runs holding vpc = %+v, want the one that can't be approved, saying so", hd)
+	}
+}
+
 // 4.2.3: a run whose record can't be read whole, its lease held, still
 // holds the units it's known to hold, and says nothing more of them.
 func TestARunThatCantBeReadHoldsWhatItsKnownTo(t *testing.T) {

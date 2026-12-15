@@ -82,11 +82,12 @@ func TestADestroyDeletesThePlanJSONOfTheUnitsItDoesntDestroy(t *testing.T) {
 	})
 }
 
-// 5.1.3: any destroy needs the click and the sign-in, even one whose plan
-// deletes no resource, as a unit holding only outputs.
+// 5.1.3: any destroy in a tier that names a delete sign-in needs the click
+// and the sign-in, even one whose plan deletes no resource, as a unit
+// holding only outputs.
 func TestADestroyNeedsTheSignInThoughItDeletesNoResource(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t, config.VerbDestroy, []terragrunt.Unit{tgUnit(database)})
+		w := newWorld(t, config.VerbDestroy, []terragrunt.Unit{tgUnit(database)}, signInNamed)
 		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, nil, "endpoint")}, Results: succeeded(database)})
 		done := w.start()
 		settle(time.Second)

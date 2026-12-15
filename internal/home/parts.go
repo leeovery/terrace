@@ -156,7 +156,7 @@ func (h *Home) going(c *canvas, y int, now time.Time) {
 // as far left as they need, its target cut to make room.
 func (h *Home) goingOnOneRow(c *canvas, y int, r listview.Run, stateX, end int) {
 	if r.State.Asking() {
-		stateX = min(stateX, end-ink.SpansWidth(flagged(r.Summary)))
+		stateX = min(stateX, end-ink.SpansWidth(leastState(r)))
 	}
 	c.put(goingVerb, y, cutWhat(r, stateX-2-goingVerb), ink.Plain)
 	room := end - stateX
@@ -182,27 +182,35 @@ func (h *Home) goingAt(r listview.Run, now time.Time) string {
 	return flow.Elapsed(now.Sub(r.StartedAt))
 }
 
-// goingState is how r stands, in room cells: what it waits for, yellow,
-// and its flags counted by level after the word that says they're flags,
-// which goes first where it alone keeps the words from fitting whole; then
-// the words give way before the flags, going where no word fits beside
-// them. Or who started it and how far it's come, faint: "started by"
-// shortened to "by" where it alone keeps them from fitting, then cut
-// whole.
+// goingState is how r stands, in room cells. A run that asks: what it
+// will destroy, where it destroys anything, then what it waits for,
+// yellow, and its flags counted by level after the word that says they're
+// flags. Short of room, the word before the flags goes first, then the
+// words give way a clause at a time, down to their shortest form, which
+// still says the run waits for the person; what it destroys, those words
+// and the counts never give way. Or who started it and how far it's come,
+// faint: "started by" shortened to "by" where it alone keeps them from
+// fitting, then cut whole.
 func (h *Home) goingState(r listview.Run, room int) []ink.Span {
 	if r.State.Asking() {
 		words, pen := r.Stands(listview.When{})
-		flags := flagged(r.Summary)
-		if counts := flagCounts(r.Summary); fits(words, counts, room) && !fits(words, flags, room) {
-			flags = counts
+		lead := destroying(r)
+		forms := clauses(words)
+		if r.SignInMissing {
+			forms = forms[:1]
 		}
-		if len(flags) > 0 {
-			room -= ink.Width(sep.Text) + ink.SpansWidth(flags)
-			if room < 1 {
-				return flags
+		forms = append(forms, briefly(r)...)
+		for i, flags := range [][]ink.Span{flagged(r.Summary), flagCounts(r.Summary)} {
+			for _, w := range forms {
+				if s := joined(lead, []ink.Span{ink.S(w, pen)}, flags); ink.SpansWidth(s) <= room {
+					return s
+				}
+				if i == 0 {
+					break
+				}
 			}
 		}
-		return joined([]ink.Span{ink.S(cutWhole(words, room), pen)}, flags)
+		return leastState(r)
 	}
 	how := r.Progressed()
 	if how == "" && r.State == seam.StateCancelling {
@@ -217,6 +225,19 @@ func (h *Home) goingState(r listview.Run, room int) []ink.Span {
 	return []ink.Span{faint(cutWhole(words, room))}
 }
 
+// destroying is what approving r's question destroys, replacements among
+// it, counted, yellow, where it destroys anything, which its state leads
+// with in the flags' own words, as a row has room for few.
+func destroying(r listview.Run) []ink.Span {
+	if r.Summary == nil {
+		return nil
+	}
+	if gone := len(r.Summary.Applying().Deletions()); gone > 0 {
+		return []ink.Span{ink.S("destroys "+flow.Plural(gone, "resource", "resources"), ink.YellowPen)}
+	}
+	return nil
+}
+
 // joinedWords is words, then more after " · " where there's more.
 func joinedWords(words, more string) string {
 	if more == "" {
@@ -225,10 +246,38 @@ func joinedWords(words, more string) string {
 	return words + sep.Text + more
 }
 
-// fits reports whether words, whole, and flags after them fit in room
-// cells.
-func fits(words string, flags []ink.Span, room int) bool {
-	return ink.SpansWidth(joined([]ink.Span{ink.S(words, ink.Plain)}, flags)) <= room
+// clauses are words, then each shorter run of their whole clauses, longest
+// first: a clause cut short says nothing of what the run waits for.
+func clauses(words string) []string {
+	forms := []string{words}
+	for _, by := range []string{", ", sep.Text} {
+		parts := strings.Split(words, by)
+		for k := len(parts) - 1; k > 0; k-- {
+			forms = append(forms, strings.Join(parts[:k], by))
+		}
+	}
+	return forms
+}
+
+// briefly are the short words that say how r, which asks, stands, the
+// shortest last: that it waits for the person, that it can't be approved,
+// or that its plan can still be applied.
+func briefly(r listview.Run) []string {
+	switch {
+	case r.SignInMissing:
+		return []string{"can't be approved"}
+	case r.State == seam.StatePlanned:
+		return []string{"planned"}
+	}
+	return []string{"waits for you", "needs you"}
+}
+
+// leastState is the least a row of r, which asks, says of it: what it
+// destroys, the shortest words of how it stands, and its flags' counts.
+func leastState(r listview.Run) []ink.Span {
+	_, pen := r.Stands(listview.When{})
+	short := briefly(r)
+	return joined(destroying(r), []ink.Span{ink.S(short[len(short)-1], pen)}, flagCounts(r.Summary))
 }
 
 // cutWhole is words in room cells: whole where they fit, else cut at the

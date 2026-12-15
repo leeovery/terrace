@@ -11,7 +11,6 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/ec2/imds"
-	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/sso"
 	"github.com/aws/aws-sdk-go-v2/service/ssooidc"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
@@ -33,7 +32,6 @@ type signIn struct {
 	until  time.Time
 	http   aws.HTTPClient
 	sts    *sts.Client
-	iam    *iam.Client
 	chain  chain
 }
 
@@ -61,9 +59,7 @@ func (a *AWS) keyed(c cloud.Credentials, k cloud.Keys) (*signIn, error) {
 	static := credentials.NewStaticCredentialsProvider(id, key, token)
 	creds := aws.NewCredentialsCache(static)
 	s := &signIn{aws: a, creds: c, http: client, chain: chain{base: base{keys: keysLink(static.Value), creds: static}}}
-	s.sts, s.iam = a.stsClient(creds, "", client), iam.New(iam.Options{
-		Region: defaultRegion, Credentials: creds, HTTPClient: client, RetryMaxAttempts: a.retries,
-	})
+	s.sts = a.stsClient(creds, "", client)
 	return s, nil
 }
 
@@ -96,9 +92,7 @@ func (a *AWS) named(ctx context.Context, c cloud.Credentials, name config.Profil
 	if _, err := creds.Retrieve(ctx); err != nil {
 		return nil, s.refused(ctx, err)
 	}
-	s.sts, s.iam = a.stsClient(creds, s.region, client), iam.New(iam.Options{
-		Region: clientRegion(s.region), Credentials: creds, HTTPClient: client, RetryMaxAttempts: a.retries,
-	})
+	s.sts = a.stsClient(creds, s.region, client)
 	return s, nil
 }
 
@@ -142,7 +136,7 @@ func (a *AWS) environment(ctx context.Context) (*signIn, error) {
 	if err := a.retrieved(ctx, s, cfg.Credentials); err != nil {
 		return nil, err
 	}
-	s.sts, s.iam = sts.NewFromConfig(cfg), iam.NewFromConfig(cfg)
+	s.sts = sts.NewFromConfig(cfg)
 	return s, nil
 }
 
@@ -264,48 +258,16 @@ type caller struct {
 	account account.ID
 }
 
-// resolved is what a sign-in's credentials act as, and the principal its
-// chain's base acts as, known false where terrace can't ask it.
-type resolved struct {
-	id        cloud.Identity
-	base      caller
-	baseKnown bool
-}
-
-// resolve asks STS what the credentials act as, and what the chain's base
-// acts as where roles are assumed on top of it.
-func (s *signIn) resolve(ctx context.Context) (resolved, error) {
+// identity asks STS what the credentials act as.
+func (s *signIn) identity(ctx context.Context) (cloud.Identity, error) {
 	final, err := s.whoAmI(ctx, s.sts)
 	if err != nil {
-		return resolved{}, err
+		return cloud.Identity{}, err
 	}
-	r := resolved{
-		id: cloud.Identity{
-			Credentials: s.creds, Account: final.account, ARN: final.arn,
-			PermissionSet: permissionSetActedAs(final.arn), SignedInUntil: s.until,
-		},
-		base:      final,
-		baseKnown: true,
-	}
-	if len(s.chain.roles) == 0 {
-		return r, nil
-	}
-	if s.chain.base.creds == nil {
-		r.base, r.baseKnown = caller{}, false
-		return r, nil
-	}
-	r.base, err = s.whoAmI(ctx, s.aws.stsClient(aws.NewCredentialsCache(s.chain.base.creds), s.region, s.http))
-	return r, err
-}
-
-// resolvedAs is what the sign-in's credentials act as: as known says, where
-// it's whose they are and they assume no role on their chain's base, which
-// is then what they act as; else as resolve asks STS.
-func (s *signIn) resolvedAs(ctx context.Context, known *cloud.Identity) (resolved, error) {
-	if known == nil || known.Credentials != s.creds || len(s.chain.roles) > 0 {
-		return s.resolve(ctx)
-	}
-	return resolved{id: *known, base: caller{arn: known.ARN, account: known.Account}, baseKnown: true}, nil
+	return cloud.Identity{
+		Credentials: s.creds, Account: final.account, ARN: final.arn,
+		PermissionSet: permissionSetActedAs(final.arn), SignedInUntil: s.until,
+	}, nil
 }
 
 // permissionSetActedAs is the permission set whose role a session's ARN,
@@ -329,35 +291,6 @@ func (s *signIn) whoAmI(ctx context.Context, client *sts.Client) (caller, error)
 		return caller{}, fmt.Errorf("%s: %w: STS named no principal", s.creds, cloud.ErrOutOfReach)
 	}
 	return caller{arn: cloud.ARN(*out.Arn), account: account.ID(*out.Account)}, nil
-}
-
-// fingerprintVersion is the form of the fingerprint: a new one gives
-// every answer kept in an older form a new key, so it's asked again.
-const fingerprintVersion = "v3"
-
-// fingerprint is r's, with the sign-ins cached beside the credentials: the
-// chain link by link, the principal its base acts as, the region the check
-// simulates in, and each live sign-in, by its key.
-func (s *signIn) fingerprint(r resolved, cached signInCacheView) string {
-	parts := append([]string{fingerprintVersion, s.creds.String()}, s.chain.links()...)
-	if r.baseKnown {
-		parts = append(parts, "acts as "+string(lasting(r.base.arn)))
-	}
-	parts = append(parts, "region "+string(s.region))
-	return fingerprint(append(parts, cached.keys()...))
-}
-
-// lasting is a principal's ARN less what changes from one session to the
-// next: an assumed role's session name, which a role assumed afresh, or a
-// web identity, names anew. A permission set's session keeps it, as it
-// names the signed-in user.
-func lasting(a cloud.ARN) cloud.ARN {
-	_, kind, rest := parseARN(a)
-	role, _, _ := strings.Cut(rest, "/")
-	if kind != "assumed-role" || strings.HasPrefix(role, ssoRolePrefix) {
-		return a
-	}
-	return cloud.ARN(strings.TrimSuffix(string(a), strings.TrimPrefix(rest, role)))
 }
 
 // refused is err, from signing in or asking STS, as the contract's error.

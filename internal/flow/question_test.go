@@ -223,7 +223,7 @@ func TestAQuestionWhoseSignInIsntSetUpCantBeApproved(t *testing.T) {
 		at := seamtest.R6D9Asking
 		fw, got, ended, cancel := asked(t, seamtest.R6D9().SignInMissing(), at)
 		defer cancel()
-		if fw.out.shows("a approve") || !fw.out.shows("none was set up when it started") || !fw.out.shows("terrace accounts") || !fw.out.shows("r reject") {
+		if fw.out.shows("a approve") || !fw.out.shows("can't be approved: its delete sign-in wasn't set up when it started") || !fw.out.shows("terrace accounts") || !fw.out.shows("r reject") {
 			t.Errorf("the block reads %q, want the sign-in not set up as it started, how to set it up, and no approve key", fw.out.block)
 		}
 		fw.keys <- typed('a', at, time.Second)

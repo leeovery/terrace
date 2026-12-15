@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -61,9 +60,9 @@ func TestIdentityOfTheEnvironmentsOwnCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Identity(environment) error = %v", err)
 	}
-	want := cloud.Identity{Credentials: environment, Account: sharedID, ARN: "arn:aws:iam::777788889999:user/ci", Fingerprint: got.Fingerprint}
-	if got != want || got.Fingerprint == "" {
-		t.Errorf("Identity(environment) = %+v, want %+v with a fingerprint", got, want)
+	want := cloud.Identity{Credentials: environment, Account: sharedID, ARN: "arn:aws:iam::777788889999:user/ci"}
+	if got != want {
+		t.Errorf("Identity(environment) = %+v, want %+v", got, want)
 	}
 	if hosts := f.hostsAsked(); !slices.Equal(hosts, []string{"endpoint.environment.test"}) {
 		t.Errorf("Identity(environment) asked %v, want the environment's endpoint alone", hosts)
@@ -79,39 +78,6 @@ func TestIdentityOfTheEnvironmentsProfile(t *testing.T) {
 
 	if err != nil || got.Account != prodID || got.ARN != prodRO || !got.SignedInUntil.Equal(validUntil) {
 		t.Errorf("Identity(environment) = %+v, %v, want acme-prod's, signed in until %s", got, err, validUntil)
-	}
-}
-
-func TestTheEnvironmentsFingerprintIgnoresTheSessionOfARoleItActsAs(t *testing.T) {
-	tests := []struct {
-		name        string
-		first, then cloud.ARN
-		wantSame    bool
-	}{
-		{"a role assumed afresh, as by a web identity", "arn:aws:sts::777788889999:assumed-role/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/Deployer/run-2", true},
-		{"another role", "arn:aws:sts::777788889999:assumed-role/Deployer/run-1", "arn:aws:sts::777788889999:assumed-role/Builder/run-1", false},
-		{"a permission set, whose session names the user", "arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/alex",
-			"arn:aws:sts::777788889999:assumed-role/AWSReservedSSO_ReadOnly_3333333333333333/sam", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFakeAWS(t)
-			useEnvironment(t, "AKIDENV")
-			a := f.client(t.TempDir())
-			f.callers["AKIDENV"] = string(tt.first)
-			first, err := a.Identity(t.Context(), environment)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.callers["AKIDENV"] = string(tt.then)
-
-			then, err := a.Identity(t.Context(), environment)
-
-			if err != nil || (then.Fingerprint == first.Fingerprint) != tt.wantSame {
-				t.Errorf("Identity(environment) fingerprint acting as %s, then %s: %s, then %s, %v; want the same: %t",
-					tt.first, tt.then, first.Fingerprint, then.Fingerprint, err, tt.wantSame)
-			}
-		})
 	}
 }
 
@@ -352,40 +318,6 @@ func TestEnvironmentCredentialsRefusedAreAskedAgainWhereTheSignInIsLive(t *testi
 	}
 }
 
-func TestTheEnvironmentsKeysAreInTheFingerprintWhereTheyreLongTerm(t *testing.T) {
-	tests := []struct {
-		name         string
-		sessionToken string
-		wantSame     bool
-	}{
-		{"temporary keys refreshed, as aws-vault does", "session", true},
-		{"long-term keys replaced", "", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFakeAWS(t)
-			f.callers["AKIDENV1"] = "arn:aws:sts::777788889999:assumed-role/Deployer/ci"
-			f.callers["AKIDENV2"] = f.callers["AKIDENV1"]
-			a := f.client(t.TempDir())
-			useEnvironment(t, "AKIDENV1")
-			if tt.sessionToken != "" {
-				t.Setenv("AWS_SESSION_TOKEN", tt.sessionToken)
-			}
-			first, err := a.Identity(t.Context(), environment)
-			if err != nil {
-				t.Fatal(err)
-			}
-			useEnvironment(t, "AKIDENV2")
-
-			then, err := a.Identity(t.Context(), environment)
-
-			if err != nil || (then.Fingerprint == first.Fingerprint) != tt.wantSame {
-				t.Errorf("Identity(environment) fingerprint = %s, then %s, %v; want the same: %t", first.Fingerprint, then.Fingerprint, err, tt.wantSame)
-			}
-		})
-	}
-}
-
 // TestTheEnvironmentsProfileTrustsItsOwnCABundle sends every call over
 // TLS to a server whose certificate the profile's ca_bundle alone
 // trusts, so terrace's own calls succeed only on the client the SDK gave
@@ -397,9 +329,6 @@ func TestTheEnvironmentsProfileTrustsItsOwnCABundle(t *testing.T) {
 	bundle := filepath.Join(t.TempDir(), "ca.pem")
 	writeFile(t, bundle, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})))
 	home := signedInHome(t)
-	other := renewable
-	other.AccessToken = "tok-legacy-old"
-	cacheSignIn(t, home, legacyKey, other)
 	writeFile(t, filepath.Join(home, ".aws", "config"),
 		strings.Replace(testConfig, "[profile acme-prod]\n", "[profile acme-prod]\nca_bundle = "+bundle+"\n", 1))
 	useEnvironmentProfile(t, home, "acme-prod")
@@ -415,14 +344,14 @@ func TestTheEnvironmentsProfileTrustsItsOwnCABundle(t *testing.T) {
 		}), nil
 	}
 
-	_, err := a.WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: environment})
+	_, err := a.Identity(t.Context(), environment)
 
 	if err != nil {
-		t.Fatalf("WriteAccess(environment) error = %v", err)
+		t.Fatalf("Identity(environment) error = %v", err)
 	}
-	for _, call := range []string{"sso:ListAccountRoles", "sso-oidc:CreateToken"} {
+	for _, call := range []string{"sso:GetRoleCredentials", "sts:GetCallerIdentity"} {
 		if !slices.Contains(f.requests(), call) {
-			t.Errorf("WriteAccess(environment) sent %v, want %s among them", f.requests(), call)
+			t.Errorf("Identity(environment) sent %v, want %s among them", f.requests(), call)
 		}
 	}
 }
@@ -477,66 +406,5 @@ func TestTheEnvironmentTrustsTheCABundleNamed(t *testing.T) {
 
 	if !slices.Equal(f.caBundles, []string{"/acme/env.pem"}) {
 		t.Errorf("Identity(environment) asked for CA bundles %q, want the one Config names", f.caBundles)
-	}
-}
-
-func TestWriteAccessOfTheEnvironmentsCredentials(t *testing.T) {
-	yes := func(deleters ...string) cloud.WriteAccess {
-		return cloud.WriteAccess{CanDelete: cloud.CanDeleteYes, Deleters: deleters}
-	}
-	tests := []struct {
-		name    string
-		account cloud.WriteAccessQuery
-		setup   func(t *testing.T, f *fakeAWS) string
-		want    cloud.WriteAccess
-	}{
-		{name: "the environment's own role, which can delete", account: cloud.WriteAccessQuery{Account: sharedID},
-			setup: func(t *testing.T, f *fakeAWS) string {
-				f.callers["AKIDENV"] = "arn:aws:sts::777788889999:assumed-role/Deployer/ci"
-				f.deleters["arn:aws:iam::777788889999:role/Deployer"] = true
-				useEnvironment(t, "AKIDENV")
-				return t.TempDir()
-			}, want: yes("Deployer")},
-		{name: "a profile the environment names, whose sign-in reaches a write set", account: cloud.WriteAccessQuery{Account: prodID},
-			setup: func(t *testing.T, f *fakeAWS) string {
-				assignWriteSet(f, "tok-acme")
-				home := signedInHome(t)
-				useEnvironmentProfile(t, home, "acme-prod")
-				return home
-			}, want: yes("Write")},
-		{name: "the user a profile the environment names starts its chain from, which can delete", account: cloud.WriteAccessQuery{Account: prodID},
-			setup: func(t *testing.T, f *fakeAWS) string {
-				f.deleters[string(builderARN)] = true
-				home := newHome(t)
-				useEnvironmentProfile(t, home, "acme-hop")
-				return home
-			}, want: yes("builder")},
-		{name: "keys of a permission set whose sign-in terrace can't find", account: cloud.WriteAccessQuery{Account: prodID},
-			setup: func(t *testing.T, f *fakeAWS) string {
-				f.callers["AKIDENV"] = string(prodRO)
-				useEnvironment(t, "AKIDENV")
-				return t.TempDir()
-			}, want: cloud.WriteAccess{CanDelete: cloud.CanDeleteUnknown, Unchecked: cloud.Unchecked{
-				Reason: cloud.UncheckedSignIn, Detail: "AWSReservedSSO_ReadOnly_1111111111111111",
-			}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFakeAWS(t)
-			home := tt.setup(t, f)
-			q := tt.account
-			q.Credentials = environment
-
-			got, err := f.client(home).WriteAccess(t.Context(), q)
-
-			if err != nil {
-				t.Fatalf("WriteAccess(environment) error = %v", err)
-			}
-			want := tt.want
-			want.Account, want.Credentials, want.CheckedAt = q.Account, environment, testNow
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("WriteAccess(environment) = %+v, want %+v", got, want)
-			}
-		})
 	}
 }

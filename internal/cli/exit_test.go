@@ -268,8 +268,6 @@ func TestRefusalsAreWordedFromTheirFacts(t *testing.T) {
 			"  Unsupported OpenTofu Core version\n  unit acme-prod/vpc: failed\n  ran: terragrunt version in " + root + "/acme-prod/vpc\n" +
 			"  Unsupported OpenTofu Core version\n  unit acme-prod/db: failed\n  ran: terragrunt version in " + root + "/acme-prod/db"},
 		{"find's output unreadable", find, find.Error()},
-		{"an approval nothing can give", &record.SignInMissingError{Run: record.RunState{RunStarted: seam.RunStarted{Code: "k7f2"}}},
-			"run k7f2 can't be approved: it needs a delete sign-in, and none was set up when it started"},
 		{"an error that knows no kind", fmt.Errorf("run k7f2: detach its process: %w", errors.New("fork failed")),
 			"run k7f2: detach its process: fork failed"},
 	}

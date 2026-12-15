@@ -267,5 +267,7 @@
  k7f2 can't be approved: its delete sign-in wasn't set up when it started · plan expires 15:02
 
  next
-   see how to set up a delete sign-in, then plan again
+   see how to set it up
      terrace accounts
+   then plan it again
+     terrace plan acme-prod/production

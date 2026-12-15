@@ -111,8 +111,8 @@ func TestDemoIdentityIsTheProfilesAccount(t *testing.T) {
 			got, err := newDemo(t, tt.file).Identity(t.Context(), tt.creds)
 
 			want := tt.want
-			want.Credentials, want.Fingerprint = tt.creds, got.Fingerprint
-			if err != nil || got != want || got.Fingerprint == "" {
+			want.Credentials = tt.creds
+			if err != nil || got != want {
 				t.Errorf("Identity(%s) = %+v, %v, want %+v", tt.creds, got, err, want)
 			}
 		})
@@ -163,32 +163,6 @@ func TestDemoEnvironmentWithNoDefaultProfileHoldsNoCredentials(t *testing.T) {
 	}
 }
 
-func TestDemoFingerprintsDifferByProfile(t *testing.T) {
-	d := newDemo(t, "")
-
-	prod, errProd := d.Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
-	del, errDel := d.Identity(t.Context(), cloud.ProfileCredentials("acme-prod-delete"))
-
-	if errProd != nil || errDel != nil || prod.Fingerprint == del.Fingerprint {
-		t.Errorf("fingerprints = %q, %q (%v, %v), want two that differ", prod.Fingerprint, del.Fingerprint, errProd, errDel)
-	}
-}
-
-func TestADemoFingerprintChangesWithTheDemosFile(t *testing.T) {
-	d := newDemo(t, `{"can_delete": []}`)
-	before, err := d.Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(d.cfg.Home, ".aws", "terrace-demo.json"), `{"can_delete": ["111122223333"]}`)
-
-	after, err := d.Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
-
-	if err != nil || after.Fingerprint == before.Fingerprint {
-		t.Errorf("Identity(acme-prod) fingerprint = %q, then %q (%v), want a new one once can_delete changes", before.Fingerprint, after.Fingerprint, err)
-	}
-}
-
 func TestADemoWorldTerraceCantReadIsABadProfile(t *testing.T) {
 	_, err := newDemo(t, "{not json").Identity(t.Context(), cloud.ProfileCredentials("acme-prod"))
 
@@ -213,51 +187,5 @@ func TestDemoProfileReadsTheWorldsConfig(t *testing.T) {
 	}}
 	if err != nil || !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("Profile(acme-prod-delete) = %+v, %t, %v, want %+v", got, ok, err, want)
-	}
-}
-
-func TestDemoWriteAccessIsYesForTheAccountsTheFileNames(t *testing.T) {
-	tests := []struct {
-		name string
-		file string
-		want cloud.WriteAccess
-	}{
-		{"no file, which can't delete", "", cloud.WriteAccess{CanDelete: cloud.CanDeleteNo}},
-		{"an account the file names", `{"can_delete": ["111122223333"]}`, cloud.WriteAccess{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ReadOnly"}}},
-		{"an account the file doesn't name", `{"can_delete": ["444455556666"]}`, cloud.WriteAccess{CanDelete: cloud.CanDeleteNo}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			q := cloud.WriteAccessQuery{Account: prodID, Credentials: cloud.ProfileCredentials("acme-prod")}
-
-			got, err := newDemo(t, tt.file).WriteAccess(t.Context(), q)
-
-			want := tt.want
-			want.Account, want.Credentials, want.CheckedAt = prodID, q.Credentials, testNow
-			if err != nil || !reflect.DeepEqual(got, want) {
-				t.Errorf("WriteAccess(%+v) = %+v, %v, want %+v", q, got, err, want)
-			}
-		})
-	}
-}
-
-func TestDemoWriteAccessInAnotherAccount(t *testing.T) {
-	q := cloud.WriteAccessQuery{Account: prodID, Credentials: cloud.ProfileCredentials("acme-staging")}
-
-	_, err := newDemo(t, "").WriteAccess(t.Context(), q)
-
-	mismatch, ok := errors.AsType[*cloud.AccountMismatchError](err)
-	if !ok || mismatch.Found != stagingID {
-		t.Errorf("WriteAccess(%+v) error = %v, want a mismatch finding %s", q, err, stagingID)
-	}
-}
-
-func TestDemoWriteAccessOfASignedOutProfile(t *testing.T) {
-	q := cloud.WriteAccessQuery{Account: prodID, Credentials: cloud.ProfileCredentials("acme-prod")}
-
-	_, err := newDemo(t, `{"signed_out": ["acme-prod"]}`).WriteAccess(t.Context(), q)
-
-	if !errors.Is(err, cloud.ErrExpired) {
-		t.Errorf("WriteAccess(%+v) error = %v, want %v", q, err, cloud.ErrExpired)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/leeovery/terrace/internal/account"
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/home"
 	"github.com/leeovery/terrace/internal/lists"
@@ -321,20 +320,14 @@ func login(p lists.Profile) home.Login {
 	return home.LoginOf(acc, listview.When{Now: at1410, Zone: seamtest.Zone})
 }
 
-// signedIn, signedOut and deleting are a profile of name: signed in;
-// signed out; and signed in, with credentials that can delete.
+// signedIn and signedOut are a profile of name: signed in; and signed
+// out.
 func signedIn(name string) lists.Profile {
 	return lists.Profile{Profile: config.ProfileName(name), Login: lists.Login{SignedIn: true}}
 }
 
 func signedOut(name string) lists.Profile {
 	return lists.Profile{Profile: config.ProfileName(name), Login: lists.Login{Command: "aws sso login --profile " + name}}
-}
-
-func deleting(name string) lists.Profile {
-	p := signedIn(name)
-	p.Write.CanDelete = cloud.CanDeleteYes
-	return p
 }
 
 // logins are the frames' logins: acme-shared signed out.
@@ -351,11 +344,11 @@ func homeWorld() home.World {
 	}
 }
 
-// signedWorld is home at 14:10 with every account signed in, acme-prod's
-// everyday credentials able to delete (home-signed-*).
+// signedWorld is home at 14:10 with every account signed in
+// (home-signed-*).
 func signedWorld() home.World {
 	w := homeWorld()
-	w.Logins = []home.Login{login(deleting("acme-prod")), login(signedIn("acme-staging")), login(signedIn("acme-shared"))}
+	w.Logins = []home.Login{login(signedIn("acme-prod")), login(signedIn("acme-staging")), login(signedIn("acme-shared"))}
 	return w
 }
 

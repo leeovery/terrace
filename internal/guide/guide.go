@@ -1,8 +1,7 @@
 // Package guide holds the guides an agent reads, which ship inside the
 // binary so they always match the version (spec 9.1): the agent's guide,
-// as `terrace agent` prints it and as the Claude Code skill `terrace
-// claude` writes; and the setup guide, as `terrace setup` prints it, with
-// terrace.hcl's reference within it.
+// as `terrace agent` prints it; and the setup guide, as `terrace setup`
+// prints it, with terrace.hcl's reference within it.
 package guide
 
 import (
@@ -31,22 +30,10 @@ var configText string
 // line the link is on, where docs/setup.md's reader follows the link.
 const referenceLink = "[terrace.hcl](config.md)"
 
-// skillHead is the skill's front matter: its name, and when Claude Code
-// reaches for it.
-const skillHead = `---
-name: terrace
-description: How to plan, apply and destroy this repo's infrastructure through terrace, which runs Terragrunt and OpenTofu as shared runs the user approves. Use it for any plan, apply, destroy, import, move or state change here, and when a terrace run waits for approval.
----
-
-`
-
 var setupGuide = withReference(setupText, configText)
 
 // Agent is the agent's guide.
 func Agent() string { return agentText }
-
-// Skill is the agent's guide as a Claude Code skill's SKILL.md.
-func Skill() []byte { return []byte(skillHead + agentText) }
 
 // Setup is the setup guide, terrace.hcl's reference within it.
 func Setup() string { return setupGuide }

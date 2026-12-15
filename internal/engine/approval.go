@@ -28,7 +28,7 @@ func (l *life) approve(ctx context.Context, r *round) (seam.State, error) {
 	r.keyed = r.need == seam.NeedClickAndSignin
 	q := seam.ApprovalWaiting{Round: r.n, Needs: r.need, ExpiresAt: r.expiresAt}
 	if r.keyed {
-		q.SignInMissing, q.SignIn = !l.spec.DeleteSignIn.SetUp(), l.spec.DeleteSignIn.Profile
+		q.SignInMissing, q.SignIn = !l.spec.DeleteSignIn.SetUp(), l.signInNamed()
 	}
 	st, err := l.record(ctx, q)
 	if err != nil {
@@ -56,8 +56,7 @@ func (l *life) offers(r *round) bool { return l.st.Verb == config.VerbPlan && r.
 // approved is whether the run's question has been approved: its click
 // landed, and where the question asks for it, the delete sign-in, which
 // the run listens for once the click lands, and which only the keys it
-// takes record (5.5.8). Where the sign-in isn't set up, none can approve
-// it (5.1.6).
+// takes record (5.5.8).
 func (l *life) approved(ctx context.Context, st record.RunState) (bool, error) {
 	if st.State == seam.StateSigningIn {
 		return false, l.openDoor(ctx)

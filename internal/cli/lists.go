@@ -94,7 +94,7 @@ func (c commands) listPalette(ctx context.Context) (ink.Palette, error) {
 func (c commands) here(ctx context.Context) (string, runs.Repo, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
-		return "", runs.Repo{}, fmt.Errorf("couldn't read the folder you're in: %w", err)
+		return "", runs.Repo{}, &cwdError{err: err}
 	}
 	return cwd, c.locate(ctx, cwd), nil
 }
@@ -199,13 +199,13 @@ func (c commands) lsCommand() *cobra.Command {
 	return cmd
 }
 
-// accountsCommand lists the repo's accounts with their logins, delete
-// sign-ins and write access (3.1.16).
+// accountsCommand lists the repo's accounts with their logins and delete
+// sign-ins (3.1.16).
 func (c commands) accountsCommand() *cobra.Command {
 	var out format
 	cmd := &cobra.Command{
 		Use:   "accounts",
-		Short: "Show each AWS account: whether you're logged in, its delete sign-in, and whether your everyday login can delete",
+		Short: "Show each AWS account: whether you're logged in, and any delete sign-in its tiers name",
 		Args:  takes(0, 0, "", "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cwd, r, err := c.here(cmd.Context())

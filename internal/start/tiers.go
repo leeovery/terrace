@@ -69,7 +69,7 @@ type phase struct {
 func phasesOf(verb config.Verb, policy config.Policy) []phase {
 	var phases []phase
 	for _, n := range config.StartPhases() {
-		if n.Runs(verb, policy.Level) {
+		if n.Runs(verb, policy.Level, policy.Profiles[config.PhaseDeleteSignin] != "") {
 			phases = append(phases, phase{name: n, profile: policy.Profiles[n]})
 		}
 	}

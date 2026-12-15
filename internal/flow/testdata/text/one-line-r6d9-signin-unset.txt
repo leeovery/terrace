@@ -1,1 +1,0 @@
-terrace r6d9: destroy acme-staging/staging/data (tier staging) · ✖ destroys aws_s3_bucket.raw, which holds data · ✖ destroys aws_db_instance.main, which holds data · ✖ destroys aws_kms_key.db, which holds data · ✖ destroys aws_secretsmanager_secret.db_password, which holds data · ▲ destroys 24 other resources · it can't be approved: no delete sign-in was set up when it started

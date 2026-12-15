@@ -4,5 +4,6 @@
    repo uses
    name them in an account_guard block in
    terrace.hcl, and this will list each account,
-   whether you're logged in, and its delete sign-in
+   whether you're logged in, and any delete sign-in
+   its tiers name
    how: github.com/leeovery/terrace, docs/config.md

@@ -509,37 +509,33 @@ func TestLsOfAUnitListsTheUnit(t *testing.T) {
 }
 
 // someAccounts are acme-prod, its plan profile signed in through a sign-in
-// that renews itself, which can delete, and its apply profile signed out;
-// acme-shared, whose environment credentials reach another account, its
-// delete sign-in not set up; and acme-staging, whose staging tier names no
-// delete sign-in.
+// that renews itself, and its apply profile signed out; acme-shared, whose
+// environment credentials reach another account, its delete sign-in not
+// set up; and acme-staging, whose staging tier names no delete sign-in.
 func someAccounts() []lists.Account {
 	return []lists.Account{
 		{
-			Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"}, Gated: []config.TierName{"production"}, Units: 40,
+			Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"}, Units: 40,
 			Profiles: []lists.Profile{
 				{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan},
-					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"},
-					Write: lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}, CheckedAt: epoch}},
+					Login: lists.Login{SignedIn: true, Renews: true, Command: "aws sso login --profile acme-prod"}},
 				{Profile: "acme-prod-apply", Phases: []config.Phase{config.PhaseApply},
-					Login: lists.Login{ExpiredAt: epoch.Add(-time.Hour), Command: "aws sso login --profile acme-prod-apply"},
-					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}},
+					Login: lists.Login{ExpiredAt: epoch.Add(-time.Hour), Command: "aws sso login --profile acme-prod-apply"}},
 			},
 			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-prod-delete"}},
 		},
 		{
 			Name: "acme-shared", ID: "777788889999", Tiers: []config.TierName{"shared"},
 			Profiles: []lists.Profile{
-				{Phases: []config.Phase{config.PhasePlan, config.PhaseApply}, Login: lists.Login{SignedIn: true, Reaches: "444455556666"},
-					Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: "444455556666"}}},
+				{Phases: []config.Phase{config.PhasePlan, config.PhaseApply}, Login: lists.Login{SignedIn: true, Reaches: "444455556666"}},
 			},
 			DeleteSignins: []lists.DeleteSignin{{Profile: "acme-shared-delete", NotSetUp: lists.SigninMissing}},
 		},
 		{
-			Name: "acme-staging", ID: "444455556666", Tiers: []config.TierName{"staging"}, Unsigned: []lists.UnsignedTier{{Tier: "staging", Unapprovable: lists.UnapprovableDestroys}},
+			Name: "acme-staging", ID: "444455556666", Tiers: []config.TierName{"staging"},
 			Profiles: []lists.Profile{
 				{Profile: "acme-staging", Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
-					Login: lists.Login{Unchecked: outOfReach}, Write: lists.Write{Unchecked: outOfReach}},
+					Login: lists.Login{Unchecked: outOfReach}},
 			},
 		},
 	}
@@ -553,17 +549,15 @@ func unguardedAccounts() []lists.Account {
 	return []lists.Account{{
 		Tiers: []config.TierName{"production"},
 		Profiles: []lists.Profile{{Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
-			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}},
+			Login: lists.Login{Unchecked: empty}}},
 	}}
 }
 
-// outOfReach is a login, and a write-access check, the cloud out of reach
-// couldn't tell.
+// outOfReach is a login the cloud out of reach couldn't tell.
 var outOfReach = lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "profile acme-staging: AWS didn't answer"}
 
-// 3.4.13, 3.4.21, 5.7: accounts --json gives each account with every
-// everyday profile's login and write-access check, its delete sign-ins and
-// can_delete; a signed-out profile, and one whose login couldn't be told,
+// 3.4.13, 3.4.21: accounts --json gives each account with every everyday
+// profile's login, and its delete sign-ins; a signed-out profile, and one whose login couldn't be told,
 // is a fact on its row, and the command did what it was asked.
 func TestAccountsGivesEachAccount(t *testing.T) {
 	w := newWorld(t)

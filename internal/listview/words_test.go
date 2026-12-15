@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
@@ -56,6 +55,10 @@ func TestARunReadsAsItStands(t *testing.T) {
 			"waits for your approval, then your delete sign-in"},
 		{"waits for the delete sign-in", listview.Run{RunStarted: one, State: seam.StateSigningIn},
 			"waits for your delete sign-in"},
+		{"can't be approved, its delete sign-in not set up", listview.Run{RunStarted: one, State: seam.StateWaiting, Needs: seam.NeedClickAndSignin, SignInMissing: true},
+			"can't be approved: its delete sign-in wasn't set up"},
+		{"a plan that can't be approved, its delete sign-in not set up", listview.Run{RunStarted: plan, State: seam.StatePlanned, SignInMissing: true},
+			"planned · can't be approved: its delete sign-in wasn't set up"},
 		{"a plan that can still be applied", listview.Run{RunStarted: plan, State: seam.StatePlanned},
 			"planned · can still be applied"},
 		{"planning, as far as it's come", listview.Run{
@@ -336,9 +339,6 @@ func TestAnAccountsLoginReadsAsItsProfilesStand(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			for i := range tt.profiles {
-				tt.profiles[i].Write = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}
-			}
 			acc := listview.Account{Name: "acme-prod", ID: "111122223333", Profiles: tt.profiles}
 			got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120)) + "\n"
 			for _, want := range tt.want {
@@ -381,99 +381,15 @@ func TestAnAccountsLoginStandsAsItsRowSays(t *testing.T) {
 	}
 }
 
-// The write-access warning names the logins that can delete, and its fix
-// only the tiers where a human approves, where the gate holds (5.7.2);
-// where the check couldn't tell, the note says why, or where the login is
-// logged out, that it can tell once you log in; but nothing where the
-// account's row says why already.
-func TestTheWriteAccessWarningNamesTheGatedTiersAndWhyItCouldntCheck(t *testing.T) {
-	t.Parallel()
-	account := func(w lists.Write) listview.Account {
-		return listview.Account{Name: "acme-prod", ID: "111122223333",
-			Tiers: []config.TierName{"production", "sandbox"}, Gated: []config.TierName{"production"},
-			Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true}, Write: w}}}
-	}
-	unchecked := func(reason cloud.UncheckedReason, detail string) lists.Write {
-		return lists.Write{CanDelete: cloud.CanDeleteUnknown, Unchecked: lists.Unchecked{Reason: lists.UncheckedReason(reason), Detail: detail}}
-	}
-	tests := []struct {
-		name  string
-		write lists.Write
-		want  string
-	}{
-		{"can delete", lists.Write{CanDelete: cloud.CanDeleteYes},
-			"▲ acme-prod: your everyday login, acme-prod, can delete, so the agent could delete without your delete sign-in " +
-				"to fix: let that login plan and apply but not delete, so deletes in production need the delete sign-in ✓"},
-		{"denied", unchecked(cloud.UncheckedDenied, "iam:SimulatePrincipalPolicy"),
-			"acme-prod: can't tell whether your everyday login can delete: AWS refused terrace's check (iam:SimulatePrincipalPolicy) ✓"},
-		{"no role", unchecked(cloud.UncheckedNoRole, "ApplyAccess"),
-			"can delete: the permission set has no role in this account (ApplyAccess) ✓"},
-		{"AWS didn't answer", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach, Detail: "dial tcp: timeout"}},
-			"can delete: AWS didn't answer ✓"},
-		{"logged out", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}},
-			"can't tell whether your everyday login can delete until you log in ✓"},
-		{"in the wrong account", lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedAccountMismatch, Detail: "444455556666"}},
-			"can't tell whether your everyday login can delete: logged in to the wrong account (444455556666) ✓"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			rows := listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{account(tt.write)}, When: listedAt}.Rows(120)
-			got := strings.Join(strings.Fields(text(rows)), " ")
-			if !strings.Contains(got, tt.want) {
-				t.Errorf("accounts reads\n%s\nwant %q in it", got, tt.want)
-			}
-		})
-	}
-}
-
-// Decision 86: a tier where a human approves that names no delete sign-in
-// is flagged above the accounts, once however many accounts' units take
-// it, by what nothing can approve there, with what fixes it, and the line
-// that says what a delete sign-in is; with none, nothing is.
-func TestATierWithNoDeleteSigninIsFlagged(t *testing.T) {
-	t.Parallel()
-	fix := "\n     to fix: name a delete_signin profile for tier staging in terrace.hcl\n"
-	tests := []struct {
-		name         string
-		unapprovable lists.Unapprovable
-		want         string
-	}{
-		{"applies approved", lists.UnapprovableDeletes,
-			"▲ tier staging names no delete sign-in, so nothing can approve a delete or replace there" + fix},
-		{"destroys approved alone", lists.UnapprovableDestroys,
-			"▲ tier staging names no delete sign-in, so nothing can approve a destroy there" + fix},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			accs := frameAccounts()
-			for _, i := range []int{1, 2} {
-				accs[i].Unsigned = []lists.UnsignedTier{{Tier: "staging", Unapprovable: tt.unapprovable}}
-			}
-
-			got := text(listview.Accounts{Repo: "~/infra", Accounts: accs, When: listedAt}.Rows(120)) + "\n"
-
-			if n := strings.Count(got, tt.want); n != 1 || !strings.Contains(got, "a delete sign-in is a second sign-in") {
-				t.Errorf("accounts reads\n%s\nwant staging flagged once, not %d times, and what a delete sign-in is", got, n)
-			}
-		})
-	}
-	if got := text(listview.Accounts{Repo: "~/infra", Accounts: frameAccounts(), When: listedAt}.Rows(120)); strings.Contains(got, "names no delete sign-in") {
-		t.Errorf("accounts reads\n%s\nwant no tier flagged", got)
-	}
-}
-
 // An account whose login, its reason given, doesn't fit beside it goes
 // under it alone: the others keep their one line, their columns set by
 // themselves.
 func TestOnlyTheAccountWhoseLoginDoesntFitIsStacked(t *testing.T) {
 	t.Parallel()
-	noGate := lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}
 	in := listview.Account{Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"},
-		Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true}, Write: noGate}}}
+		Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true}}}}
 	far := listview.Account{Name: "acme-shared", ID: "777788889999", Tiers: []config.TierName{"shared"},
-		Profiles: []lists.Profile{{Profile: "acme-shared", Write: noGate,
+		Profiles: []lists.Profile{{Profile: "acme-shared",
 			Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedOutOfReach}}}}}
 
 	got := text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{in, far}, When: listedAt}.Rows(73))
@@ -486,27 +402,8 @@ func TestOnlyTheAccountWhoseLoginDoesntFitIsStacked(t *testing.T) {
 	}
 }
 
-// The write-access note's reason is the first profile's whose check could
-// be asked and couldn't tell, not one no tier where a human approves names.
-func TestTheWriteAccessNoteSkipsAProfileNoGateNames(t *testing.T) {
-	t.Parallel()
-	acc := listview.Account{Name: "acme-prod", ID: "111122223333", Tiers: []config.TierName{"production"},
-		Profiles: []lists.Profile{
-			{Profile: "acme-prod-sandbox", Login: lists.Login{SignedIn: true}, Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}},
-			{Profile: "acme-prod", Login: lists.Login{SignedIn: true}, Write: lists.Write{CanDelete: cloud.CanDeleteUnknown,
-				Unchecked: lists.Unchecked{Reason: lists.UncheckedReason(cloud.UncheckedSignIn)}}},
-		}}
-
-	got := strings.Join(strings.Fields(text(listview.Accounts{Repo: "~/infra", Accounts: []listview.Account{acc}, When: listedAt}.Rows(120))), " ")
-
-	if want := "can delete: terrace couldn't read the login"; !strings.Contains(got, want) {
-		t.Errorf("accounts reads %q, want %q", got, want)
-	}
-}
-
 // A delete sign-in not set up names the sso-session its account signs in
-// with where it's known (design/terminal-ui.md, "The delete sign-in and
-// write access").
+// with where it's known (design/terminal-ui.md, "The delete sign-in").
 func TestADeleteSigninNotSetUpNamesItsSession(t *testing.T) {
 	t.Parallel()
 	acc := listview.Account{
@@ -621,15 +518,13 @@ func TestAnAccountWithoutTheGuardIsNamedByItsProfile(t *testing.T) {
 // it was.
 func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 	t.Parallel()
-	empty := lists.Profile{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}},
-		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}}
-	chosen := listview.Account{Tiers: []config.TierName{"production"}, Gated: []config.TierName{"production"}, Profiles: []lists.Profile{empty}}
-	profiled := listview.Account{ID: "111122223333", Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true},
-		Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}
+	empty := lists.Profile{Login: lists.Login{Unchecked: lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}}}
+	chosen := listview.Account{Tiers: []config.TierName{"production"}, Profiles: []lists.Profile{empty}}
+	profiled := listview.Account{ID: "111122223333", Profiles: []lists.Profile{{Profile: "acme-prod", Login: lists.Login{SignedIn: true}}}}
 	pointer := "to list every account, name them in an account_guard block in terrace.hcl"
 	link := "\n   how: github.com/leeovery/terrace, docs/config.md\n"
 	unknownAll := " · terrace doesn't know which AWS accounts this repo uses\n"
-	gloss := " a delete sign-in is a second sign-in terrace asks for before a delete, replace or destroy in a tier where you approve\n"
+	gloss := " a delete sign-in is a second sign-in terrace asks for after your approval, before a delete, replace or destroy\n"
 	signin := []lists.DeleteSignin{{Profile: "acme-delete", NotSetUp: lists.SigninMissing}}
 	chosenDeleting := chosen
 	chosenDeleting.DeleteSignins = signin
@@ -678,7 +573,7 @@ func TestAccountsWithoutTheGuardPointAtIt(t *testing.T) {
 			[]string{"accounts terrace doesn't know"},
 			[]string{"as profile acme-delete\n", gloss}},
 		{"the guard set", deletingAccounts(),
-			[]string{"~/infra · 3 accounts\n\n" + gloss, "▲ acme-prod: your everyday login, acme-prod, can delete",
+			[]string{"~/infra · 3 accounts\n\n" + gloss,
 				"   delete sign-in  set up, as profile acme-prod-delete\n", "   delete sign-in  not set up, as profile acme-shared-delete\n"},
 			[]string{"account_guard", "docs/config.md", "doesn't know"}, nil},
 	}

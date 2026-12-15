@@ -63,13 +63,15 @@ type Excluded struct {
 // the unit's changes in its latest plan, nil where that plan doesn't
 // change the unit or it hasn't planned yet. Unreadable is why its record
 // can't be read in full, as record.RunState's is: one whose start can't be
-// read has no verb or state, and holds every unit.
+// read has no verb or state, and holds every unit. SignInMissing is
+// whether its question can't be approved, as record.RunState's says.
 type Holding struct {
-	Run        seam.Code
-	Verb       config.Verb
-	State      seam.State
-	Totals     *seam.Totals
-	Unreadable error
+	Run           seam.Code
+	Verb          config.Verb
+	State         seam.State
+	Totals        *seam.Totals
+	Unreadable    error
+	SignInMissing bool
 }
 
 // Histories are what the repo's kept runs in store say of each of units,
@@ -137,7 +139,8 @@ type histories struct {
 func (h histories) hold(st record.RunState) {
 	for _, u := range h.units {
 		if st.HoldsUnit(u) {
-			h.holding[u] = append(h.holding[u], Holding{Run: st.Code, Verb: st.Verb, State: st.State, Totals: totalsOf(st.Summary, u), Unreadable: st.Unreadable})
+			h.holding[u] = append(h.holding[u], Holding{Run: st.Code, Verb: st.Verb, State: st.State, Totals: totalsOf(st.Summary, u), Unreadable: st.Unreadable,
+				SignInMissing: st.SignInMissing && st.AwaitsApproval()})
 		}
 	}
 }

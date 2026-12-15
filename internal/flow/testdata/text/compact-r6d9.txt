@@ -1,0 +1,16 @@
+terrace r6d9 · destroy acme-staging/staging/data · tier staging
+planned 15:06 · plan expires 16:06 · needs your approval, then your delete sign-in
+
+28 resources will be destroyed
+
+✖ destroys aws_s3_bucket.raw (bucket): it holds data
+✖ destroys aws_db_instance.main (database): it holds data
+✖ destroys aws_kms_key.db (database): it holds data
+✖ destroys aws_secretsmanager_secret.db_password (database): it holds data
+▲ destroys 24 other resources
+
+28 to destroy
+4 units will change
+
+to see the plan and approve it:
+terrace watch r6d9

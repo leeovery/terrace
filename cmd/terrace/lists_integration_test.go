@@ -117,13 +117,13 @@ func TestE2EBareTerracePrintsTheLogins(t *testing.T) {
 	}
 }
 
-// 3.1.16, 3.4.13, 5.7, 5.S17: accounts lists each account with every
-// everyday profile's login and write-access check, a signed-out apply
-// profile a fact on its row, and its delete sign-in; the check's answers
-// are kept for the day in the state folder.
+// 3.1.16, 3.4.13: accounts lists each account with every everyday
+// profile's login, a signed-out apply profile a fact on its row, and its
+// delete sign-in; it asks nothing of whether a login can delete, and keeps
+// nothing in the state folder.
 func TestE2EAccounts(t *testing.T) {
 	w := newWorld(t, "fresh")
-	demo := `{"signed_out": ["acme-shared-apply"], "can_delete": ["111122223333"]}`
+	demo := `{"signed_out": ["acme-shared-apply"]}`
 	if err := os.WriteFile(filepath.Join(w.dir, "home", ".aws", "terrace-demo.json"), []byte(demo), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -131,15 +131,13 @@ func TestE2EAccounts(t *testing.T) {
 	code, out := w.terrace("accounts", "--json")
 
 	type profile struct {
-		Profile   string `json:"profile"`
-		SignedIn  bool   `json:"signed_in"`
-		CanDelete *bool  `json:"can_delete"`
+		Profile  string `json:"profile"`
+		SignedIn bool   `json:"signed_in"`
 	}
 	got := decode[struct {
 		Accounts []struct {
-			Name      string    `json:"name"`
-			CanDelete *bool     `json:"can_delete"`
-			Profiles  []profile `json:"profiles"`
+			Name     string    `json:"name"`
+			Profiles []profile `json:"profiles"`
 		} `json:"accounts"`
 	}](t, out)
 	if code != 0 || len(got.Accounts) != 3 {
@@ -149,26 +147,21 @@ func TestE2EAccounts(t *testing.T) {
 		names := make([]string, len(a.Profiles))
 		for i, p := range a.Profiles {
 			names[i] = p.Profile
-			if signedOut := p.Profile == "acme-shared-apply"; p.SignedIn == signedOut || signedOut != (p.CanDelete == nil) {
-				t.Errorf("%s signed in %t, can_delete %v; want signed in and checked but for acme-shared-apply", p.Profile, p.SignedIn, p.CanDelete)
+			if signedOut := p.Profile == "acme-shared-apply"; p.SignedIn == signedOut {
+				t.Errorf("%s signed in %t; want signed in but for acme-shared-apply", p.Profile, p.SignedIn)
 			}
 		}
 		if !slices.Equal(names, []string{a.Name, a.Name + "-apply"}) {
 			t.Errorf("%s's profiles = %v, want its plan and apply profiles", a.Name, names)
 		}
-		switch a.Name {
-		case "acme-prod":
-			if a.CanDelete == nil || !*a.CanDelete {
-				t.Errorf("acme-prod can_delete %v, want true", a.CanDelete)
-			}
-		case "acme-shared":
-			if a.CanDelete != nil {
-				t.Errorf("acme-shared can_delete %v, want null: its apply profile couldn't be checked", *a.CanDelete)
-			}
+	}
+	for _, gone := range []string{"can_delete", "tiers_without_delete_sign_in", "deleters"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("terrace accounts --json holds %q:\n%s", gone, out)
 		}
 	}
 	w.golden("accounts", out)
-	if _, err := os.Stat(filepath.Join(w.dir, "home", ".local", "state", "terrace", "write-access.json")); err != nil {
-		t.Errorf("the write-access check's answers aren't kept in the state folder: %v", err)
+	if _, err := os.Stat(filepath.Join(w.dir, "home", ".local", "state", "terrace", "write-access.json")); err == nil {
+		t.Error("accounts kept a write-access file in the state folder")
 	}
 }

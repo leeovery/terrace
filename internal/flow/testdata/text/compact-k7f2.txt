@@ -1,6 +1,8 @@
 terrace k7f2 · apply acme-prod/production · tier production
 planned 14:02 · plan expires 15:02 · needs your approval, then your delete sign-in
 
+3 resources will be destroyed
+
 ✖ replaces aws_db_instance.main (api/database): engine_version 15.4 → 16.1 forces replacement; it holds data
 ▲ destroys aws_lb_listener_rule.legacy_redirect (api/alb)
 ▲ destroys aws_route53_record.old_api (api/dns)

@@ -1,14 +1,15 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m [0;1maccounts[0m                         [0;2m~/infra
 
 [0m [0;2ma delete sign-in is a second sign-in terrace asks
-[0m [0;2mfor before a delete, replace or destroy in a tier
-[0m [0;2mwhere you approve
+[0m [0;2mfor after your approval, before a delete, replace
+[0m [0;2mor destroy
 
 [0m [0;36m·[0m terrace doesn't know which AWS accounts this
    repo uses
    [0;2mname them in an account_guard block in
 [0m   [0;2mterrace.hcl, and this will list each account,
-[0m   [0;2mwhether you're logged in, and its delete sign-in
+[0m   [0;2mwhether you're logged in, and any delete sign-in
+[0m   [0;2mits tiers name
 [0m   [0;2mhow: github.com/leeovery/terrace, docs/config.md
 
 [0m   [0;2mdelete sign-in
