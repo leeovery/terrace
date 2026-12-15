@@ -383,7 +383,7 @@ The sketch is round one's, kept as drawn. Its words have changed since: the summ
 
 ## 10. Plan of work — Superseded (2026-11-17)
 
-The build follows the milestones in `docs/spec.md` §13. The sketch below is kept as it was.
+The build follows the milestones in the spec's §13, `.ledger/specs/built/spec.md`. The sketch below is kept as it was.
 
 1. Settle the open decisions.
 2. Design the terminal UI in Paper, using the terminal-constrained design process from Lee's other terminal tools.

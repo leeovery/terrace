@@ -4,8 +4,8 @@
 # scripts/gate has recorded its tree as passing every gate, or the tree of a
 # commit before it from which only inert paths have changed: prose and
 # pictures, which no gate reads. They are Markdown files anywhere, but for
-# those a test or the build reads, named one by one; images under art/; and
-# LICENSE. Anything else, .mint.toml, .press.toml, the release shim, and
+# those a test or the build reads, named one by one; images under art/;
+# Ledger's design record, .ledger/ and .ledger.toml; and LICENSE. Anything else, .mint.toml, .press.toml, the release shim, and
 # any file under docs/ or design/ that isn't Markdown among them, runs the
 # gates in full: a config-only change costs a full gate, and that's rare.
 # The walk back, along first parents, stops at a commit that changes
@@ -33,6 +33,7 @@ inert() {
 	internal/guide/setup.md | docs/setup.md) return 1 ;;
 	internal/guide/config.md | docs/config.md) return 1 ;;
 	*.md | LICENSE) return 0 ;;
+	.ledger/* | .ledger.toml) return 0 ;;
 	art/*.webp | art/*.gif | art/*.png | art/*.jpg | art/*.jpeg | art/*.svg | art/*.mp4) return 0 ;;
 	esac
 	return 1
