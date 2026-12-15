@@ -44,8 +44,12 @@ pre_tag = ['scripts/gated', 'press run prepare "$MINT_NEW_VERSION"']
 # Once the tag and the release are up: press run publish uploads the kept
 # binaries to the release and fills the Homebrew formula from
 # packaging/homebrew/terrace.rb. mint only warns when it fails, so
-# press run publish <version>, run by hand, finishes the release.
-post_release = ['press run publish "$MINT_NEW_VERSION"']
+# press run publish <version>, run by hand, finishes the release. Then this
+# Mac's own terrace is brought up to the new formula.
+post_release = [
+    'press run publish "$MINT_NEW_VERSION"',
+    'brew update && brew upgrade leeovery/tools/terrace',
+]
 
 [release]
 # Out of the release notes alone: the demo world and its tapes, the art, the
