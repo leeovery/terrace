@@ -72,8 +72,8 @@ func (v *View) questionParts() []string {
 		return []string{"Destroy " + Plural(n, "resource", "resources"), where + "?"}
 	}
 	first := "Nothing will be destroyed."
-	if gone := len(applying.Deletions()); gone > 0 {
-		first = Plural(gone, "resource", "resources") + " will be destroyed."
+	if gone := Destroyed(*sum); gone != "" {
+		first = gone + "."
 	}
 	what := Plural(n, "change", "changes")
 	if n == 0 {
@@ -144,11 +144,13 @@ func (v *View) questionBlock(s *sheet) {
 		keys = nil
 	}
 	if v.question.SignInMissing {
-		wrapped(s, 1, "it needs a delete sign-in, and none was set up when it started, so it can't be approved", ink.YellowPen)
-		s.line().Put(3, "to see how to set one up, then plan again:", ink.Faint)
-		s.next()
-		s.line().Put(5, accountsCommand, ink.CyanPen)
-		s.next()
+		wrapped(s, 1, "it "+SignInMissing+" when it started", ink.YellowPen)
+		for _, st := range signInMissingSteps(v.run, v.target(v.run.Target)) {
+			s.line().Put(3, st.purpose()+":", ink.Faint)
+			s.next()
+			s.line().Put(5, st.command, ink.CyanPen)
+			s.next()
+		}
 	}
 	if v.heldBy != "" {
 		wrapped(s, 1, "run "+string(v.heldBy)+" is using some of these units: press a again once it's finished", ink.YellowPen)
@@ -162,9 +164,6 @@ func (v *View) questionBlock(s *sheet) {
 		s.keyLine(v.questionKeys())
 	}
 }
-
-// accountsCommand is where a person sees how to set the delete sign-in up.
-const accountsCommand = "terrace accounts"
 
 // HeldBy says, under the question up, that run code holds the units its
 // offer would apply, so taking it waits until that run is done (4.2.5).
@@ -212,8 +211,8 @@ func answerWord(a seam.Answer) string {
 }
 
 // takeAnswer takes the answer to the question up, given anywhere: in this
-// view, another, terrace approve, or Claude Code's prompt, or the plan's
-// expiry, alike (5.2.3). An approval settles the question with its answer
+// view, another, or terrace approve, or the plan's expiry, alike
+// (5.2.3). An approval settles the question with its answer
 // beside it, then goes on to wait for the sign-in where the question needs
 // it; any other answer ends the run, whose close takes the question's
 // place. A question settled as rows has its answer settle below its keys.
@@ -342,8 +341,8 @@ func (v *View) waitsLine(s *sheet, detached *time.Time) {
 	case v.signingIn:
 		steps = []step{{"give the delete sign-in there", watch}}
 	case v.question != nil && v.question.SignInMissing:
-		waits = code + " can't be approved: its delete sign-in wasn't set up when it started"
-		steps = []step{{"see how to set up a delete sign-in, then plan again", accountsCommand}}
+		waits = code + " " + SignInMissing + " when it started"
+		steps = signInMissingSteps(v.run, v.target(v.run.Target))
 		if !v.offer() {
 			steps = append(steps, step{"see the plan and reject it", watch})
 		}

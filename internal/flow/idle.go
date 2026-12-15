@@ -84,11 +84,10 @@ func (l LastRun) Groups(room int, times RunTimes) [][]ink.Span {
 // with how far its round had come.
 func (l LastRun) stands(times RunTimes) []string {
 	expires := "plan expires " + times.Expires(l.ExpiresAt)
-	const missing = "can't be approved: no delete sign-in was set up"
 	switch l.State {
 	case seam.StatePlanned:
 		if l.SignInMissing {
-			return []string{"planned", missing}
+			return []string{"planned", SignInMissing}
 		}
 		return []string{"planned", "can still be applied until " + times.Expires(l.ExpiresAt)}
 	case seam.StateWaiting:
@@ -96,7 +95,7 @@ func (l LastRun) stands(times RunTimes) []string {
 			return []string{"approved", "apply login logged out", expires}
 		}
 		if l.SignInMissing {
-			return []string{missing, expires}
+			return []string{SignInMissing, expires}
 		}
 		return []string{"waiting for approval", expires}
 	case seam.StateSigningIn:

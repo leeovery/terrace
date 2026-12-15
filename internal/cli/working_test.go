@@ -94,18 +94,18 @@ type step struct {
 }
 
 // checkingAccounts is accounts' work as the tests have it: Terragrunt's
-// version at once, its units in a second, seven accounts' logins in two,
-// then their write access in two.
+// version at once, its units in a second, then seven accounts' logins in
+// two.
 func checkingAccounts(ctx context.Context, tell progress.Tell) error {
 	return parts(ctx, tell, step{start.PartTerragrunt, 0, 0}, step{start.PartUnits, 0, time.Second},
-		step{start.PartLogins, 7, 2 * time.Second}, step{lists.PartWriteAccess, 7, 2 * time.Second})
+		step{start.PartLogins, 7, 2 * time.Second})
 }
 
 // checkingProfiles is accounts' work without the account guard: as
 // checkingAccounts, but its one profile's login counted as a profile's.
 func checkingProfiles(ctx context.Context, tell progress.Tell) error {
 	return parts(ctx, tell, step{start.PartTerragrunt, 0, 0}, step{start.PartUnits, 0, time.Second},
-		step{lists.PartProfileLogins, 1, 2 * time.Second}, step{lists.PartWriteAccess, 1, 2 * time.Second})
+		step{lists.PartProfileLogins, 1, 2 * time.Second})
 }
 
 // checkingStart is a start's checks as the tests have them: Terragrunt's
@@ -180,9 +180,8 @@ func TestAccountsShowsItsHeaderThenWhatItsChecking(t *testing.T) {
 			at   time.Duration
 			line string
 		}{
-			{flow80, " ⠋ checking · units · logins · whether they can delete"},
-			{1500 * time.Millisecond, spaced(" ⠋ checking · logins for 7 accounts · whether they can delete", "1s", 73)},
-			{3500 * time.Millisecond, spaced(" ⠋ checking · whether they can delete", "3s", 73)},
+			{flow80, " ⠋ checking · units · logins"},
+			{1500 * time.Millisecond, spaced(" ⠋ checking · logins for 7 accounts", "1s", 73)},
 		} {
 			sleepTo(since, at.at)
 			if got, want := shown(t, term), []string{header, "", at.line}; !slices.Equal(got, want) || !term.CursorHidden() {
@@ -218,7 +217,7 @@ func TestAccountsTerraceDoesntKnowSettleUnderTheWorkingLine(t *testing.T) {
 		header := spaced(" terrace ─ accounts", "/srv/infra", 73)
 
 		sleepTo(since, 1500*time.Millisecond)
-		want := []string{header, "", spaced(" ⠋ checking · logins for 1 profile · whether they can delete", "1s", 73)}
+		want := []string{header, "", spaced(" ⠋ checking · logins for 1 profile", "1s", 73)}
 		if got := shown(t, term); !slices.Equal(got, want) {
 			t.Errorf("as it checks, accounts shows\n%q\nwant\n%q", got, want)
 		}

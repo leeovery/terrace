@@ -97,9 +97,10 @@ const (
 	// ReasonUnitConfig is units' config that Terragrunt refuses:
 	// KindConfig.
 	ReasonUnitConfig Reason = "unit_config"
-	// ReasonSigninMissing is a run that needs a delete sign-in none was set
-	// up for: KindConfig.
-	ReasonSigninMissing Reason = "signin_missing"
+
+	// ReasonNeedsAPerson is an approve run without a terminal, which only
+	// a person gives, in their own: KindNever.
+	ReasonNeedsAPerson Reason = "needs_a_person"
 
 	// ReasonFolder is a run's files in terrace's state folder that
 	// couldn't be read or written: KindState.
@@ -119,10 +120,12 @@ func Reasons(kind Kind) []Reason {
 	case KindVersion:
 		return []Reason{ReasonToolMissing, ReasonToolOld, ReasonToolFailed, ReasonNewerRecord}
 	case KindConfig:
-		return []Reason{ReasonTerraceHCL, ReasonUnitConfig, ReasonSigninMissing}
+		return []Reason{ReasonTerraceHCL, ReasonUnitConfig}
 	case KindState:
 		return []Reason{ReasonFolder, ReasonLaunch, ReasonInterrupted}
-	case KindUsage, KindNoRepo, KindNoUnits, KindNever, KindProfiles, KindOverlap, KindAccountMismatch, KindNoAccount,
+	case KindNever:
+		return []Reason{ReasonNeedsAPerson}
+	case KindUsage, KindNoRepo, KindNoUnits, KindProfiles, KindOverlap, KindAccountMismatch, KindNoAccount,
 		KindNotFound, KindNotWaiting, KindCloud, KindInternal:
 	}
 	return nil

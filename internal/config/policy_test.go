@@ -582,8 +582,10 @@ func TestRunsWithEnvironmentWhereATierNamesNoProfileForAPhaseItRuns(t *testing.T
 			[]config.Verb{config.VerbPlan, config.VerbApply, config.VerbDestroy}, false},
 		{"a tier naming no apply profile, applying", everyNamed + tier("sandbox", "*/sandbox/**", `apply = "allow"`, `plan_profile = "acme-prod"`),
 			[]config.Verb{config.VerbApply}, true},
-		{"a tier naming no apply profile, destroying with a person", everyNamed + tier("sandbox", "*/sandbox/**", `destroy = "human"`, `plan_profile = "acme-prod"`),
+		{"a tier naming no apply profile, destroying with a person and a sign-in", everyNamed + tier("sandbox", "*/sandbox/**", `destroy = "human"`, `plan_profile = "acme-prod"`, `delete_signin = "acme-prod-delete"`),
 			[]config.Verb{config.VerbDestroy}, false},
+		{"a tier naming no apply profile, destroying with a person alone", everyNamed + tier("sandbox", "*/sandbox/**", `destroy = "human"`, `plan_profile = "acme-prod"`),
+			[]config.Verb{config.VerbDestroy}, true},
 		{"a tier naming no apply profile, destroying freely, among verbs", everyNamed + tier("sandbox", "*/sandbox/**", `apply = "never"`, `plan_profile = "acme-prod"`),
 			[]config.Verb{config.VerbApply, config.VerbDestroy}, true},
 	}

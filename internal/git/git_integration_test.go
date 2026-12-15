@@ -274,3 +274,27 @@ func TestIgnoredFoldersNameTheFoldersGitIgnores(t *testing.T) {
 		t.Errorf("IgnoredFolders(%s) = %q, %v, want %q", top, got, err, want)
 	}
 }
+
+// A file of the name, in any case, is listed where git tracks it or would,
+// in the folder asked or below it; one git ignores, one in a repo of its
+// own, and one above the folder aren't.
+func TestFilesNamedListsTrackedAndUntrackedFilesBelow(t *testing.T) {
+	env := gittest.Env(t)
+	top := gittest.TempDir(t)
+	newRepo(t, env, top)
+	writeFile(t, filepath.Join(top, ".gitignore"), "ignored/\n")
+	for _, f := range []string{"terrace.hcl", "estate/terrace.hcl", "estate/live/terrace.hcl", "estate/new/Terrace.hcl", "estate/ignored/terrace.hcl", "estate/other.hcl"} {
+		writeFile(t, filepath.Join(top, f), "")
+	}
+	gittest.Run(t, env, top, "add", "terrace.hcl", "estate/terrace.hcl", "estate/live/terrace.hcl")
+	newRepo(t, env, filepath.Join(top, "estate", "clone"))
+	writeFile(t, filepath.Join(top, "estate", "clone", "terrace.hcl"), "")
+	dir := filepath.Join(top, "estate")
+
+	got, err := gittest.Client(env).FilesNamed(t.Context(), dir, "terrace.hcl")
+
+	want := []string{filepath.Join(dir, "live", "terrace.hcl"), filepath.Join(dir, "new", "Terrace.hcl"), filepath.Join(dir, "terrace.hcl")}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("FilesNamed(%s) = %q, %v, want %q", dir, got, err, want)
+	}
+}

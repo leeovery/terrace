@@ -10,7 +10,6 @@ default {
   destroy       = "human"
   plan_profile  = "{account}"
   apply_profile = "{account}-apply"
-  delete_signin = "{account}-delete"
 }
 
 tier "production" {
@@ -41,8 +40,8 @@ parallelism  = 10
 
 With this file:
 
-- the agent applies anything outside production and legacy with no approval, and waits for your approval, then your delete sign-in, before any destroy there;
-- every apply under `acme-prod/production` waits for your approval, and any delete or replacement in it also needs your delete sign-in;
+- the agent applies anything outside production and legacy with no approval, and waits for your approval before any destroy there;
+- every apply under `acme-prod/production` waits for your approval, and one that deletes or replaces also needs your delete sign-in, as the tier names one;
 - nothing under `acme-shared/legacy` can be applied or destroyed, and its plans never lock state;
 - before it touches state, each run checks that its login reaches the account whose ID the account's `account.hcl` names.
 
@@ -58,7 +57,6 @@ Without `terrace.hcl`, terrace still runs:
 
 - `terrace plan` and `terrace output` run anywhere;
 - every apply and destroy waits for your approval;
-- a delete, a replace or a destroy can't be approved at all, because no tier names a delete sign-in;
 - there's no account check, though OpenTofu's own `allowed_account_ids` still holds wherever a provider sets it.
 
 So the agent can plan from the first minute, and applies nothing until the file opens a tier. A file that leaves something out is strict in the same way: a `default` block without `apply` or `destroy`, or no `default` block, gives `human`.
@@ -88,7 +86,7 @@ A run takes the strictest setting among all its units, so a folder that holds on
 | `human` | waits for your approval |
 | `never` | is refused before it starts |
 
-`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, both also need the delete sign-in, set up in [Logins and the delete sign-in](credentials.md). If the run's tiers name no `delete_signin`, the run can't be approved, and waits until it's rejected, cancelled or expires.
+`destroy` governs the `destroy` command. Deletes and replacements inside an apply are the `apply` setting's. In a `human` tier, a delete, a replace or a destroy takes the same approval as any change, and what you approve leads with what gets destroyed. Where the tier names a `delete_signin`, it also needs the delete sign-in after your approval, set up in [Logins and the delete sign-in](credentials.md).
 
 An approved apply uses exactly the saved plans you saw. An approved destroy doesn't: it runs Terragrunt's own destroy, which plans again as it goes. [Known limits](known-limits.md) says what that means.
 
@@ -109,7 +107,7 @@ Inside `default` and each `tier`:
 | `plan_expiry` | how long a plan lasts, as `"30m"` or `"2h"`; one hour if unset |
 | `plan_profile` | the AWS profile plans run with |
 | `apply_profile` | the AWS profile applies run with |
-| `delete_signin` | the profile of the delete sign-in, which unlocks deletes and destroys |
+| `delete_signin` | optional: the profile of a delete sign-in, which a delete, a replace or a destroy then also needs after your approval. Name one only where you already have a separate AWS role that can delete; terrace never needs one made for it |
 
 At the top of the file:
 
@@ -194,5 +192,5 @@ A file terrace can't read stops every command that starts a run or reads the est
 
 ## Related
 
-- [Logins and the delete sign-in](credentials.md): the profiles, the delete sign-in and the write-access check.
-- [Agents](agents.md): how the agent runs terrace, and what `terrace claude` guards in this file.
+- [Logins and the delete sign-in](credentials.md): the profiles and the delete sign-in.
+- [Agents](agents.md): how the agent runs terrace, and how you approve its runs.

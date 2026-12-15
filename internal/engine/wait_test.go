@@ -363,11 +363,82 @@ func TestADeleteWaitsForTheSignInAfterItsClick(t *testing.T) {
 	})
 }
 
-// 5.1.6: where the delete sign-in isn't set up, nothing approves the
-// round: its click is refused, and it waits until its plan expires.
-func TestARoundWithNoSignInSetUpIsNeverApproved(t *testing.T) {
+// 5.1.3: in a tier that names no delete sign-in, a plan that deletes or
+// replaces, or a destroy, takes the click alone, as any change does: it
+// asks for the click, and once that lands, applies.
+func TestADeleteWithNoSignInNamedTakesTheClickAlone(t *testing.T) {
+	tests := []struct {
+		name    string
+		verb    config.Verb
+		changes []resourceChange
+	}{
+		{"a delete", config.VerbApply, []resourceChange{destroy("aws_db_instance.main")}},
+		{"a replace", config.VerbApply, []resourceChange{replace("aws_db_instance.main")}},
+		{"a destroy", config.VerbDestroy, []resourceChange{destroy("aws_db_instance.main")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t, tt.verb, []terragrunt.Unit{tgUnit(database)})
+				w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, tt.changes)}, Results: succeeded(database)})
+				w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+				done := w.start()
+				settle(time.Second)
+				if st := w.state(); st.Needs != seam.NeedClick || st.Summary.Needs != seam.NeedClick {
+					t.Fatalf("the question needs %s, its plan %s, want the click alone", st.Needs, st.Summary.Needs)
+				}
+
+				w.approve()
+				close := w.finish(done)
+
+				if close.End != seam.StateDone || len(w.tg.Applied()) != 1 {
+					t.Errorf("the close = %s after %d applies, want done on the click alone", close.End, len(w.tg.Applied()))
+				}
+			})
+		})
+	}
+}
+
+// 5.1.3, 6.1.1, 2.5.3: a destroy a person approves, in a tier that names
+// no delete sign-in, runs under the apply profile with no keys of a
+// sign-in, the account guard checking that profile's credentials first.
+func TestAnApprovedDestroyWithNoSignInNamedRunsUnderTheApplyProfile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w, done := waitingWorldOf(t, []resourceChange{destroy("aws_db_instance.main")})
+		w := newWorld(t, config.VerbDestroy, []terragrunt.Unit{tgUnit(database)}, guarded)
+		w.tg.QueuePlan(terragrunttest.Run{Plans: plans{database: planJSON(t, []resourceChange{destroy("aws_db_instance.main")})}, Results: succeeded(database)})
+		w.tg.QueueApply(terragrunttest.Run{Results: succeeded(database)})
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		w.finish(done)
+
+		applied := w.tg.Applied()
+		if len(applied) != 1 || applied[0].Verb != config.VerbDestroy || applied[0].Profile != applyProfile || applied[0].Keyed != nil {
+			t.Fatalf("applied %+v, want one destroy under profile %s, with no sign-in's keys", applied, applyProfile)
+		}
+		if w.cloud.IdentityCalls(cloud.ProfileCredentials(applyProfile)) == 0 {
+			t.Errorf("nothing asked of %s's credentials before the destroy, want its login and the guard checked", applyProfile)
+		}
+	})
+}
+
+// 5.1.6: a tier that names a delete sign-in its AWS config hasn't set up
+// still asks for it, and says it isn't set up: its click is refused, never
+// taken as the approval alone, and the run waits until its plan expires,
+// applying nothing.
+func TestADeleteWhoseNamedSignInIsntSetUpIsNeverApproved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, done := waitingWorldOf(t, []resourceChange{destroy("aws_db_instance.main")}, signInNamed)
+		var asked seam.ApprovalWaiting
+		for _, e := range w.entries() {
+			if q, ok := e.Event.(seam.ApprovalWaiting); ok {
+				asked = q
+			}
+		}
+		if asked.Needs != seam.NeedClickAndSignin || asked.SignIn != deleteSignIn.Profile || !asked.SignInMissing {
+			t.Fatalf("the question = %+v, want the click and sign-in to %s, not set up", asked, deleteSignIn.Profile)
+		}
+
 		_, err := w.run.Approve(t.Context(), w.state().Question, seam.ByYou, seam.ViaTerminal)
 		if _, ok := errors.AsType[*record.SignInMissingError](err); !ok {
 			t.Fatalf("Approve() error = %v, want a *SignInMissingError", err)
@@ -380,9 +451,9 @@ func TestARoundWithNoSignInSetUpIsNeverApproved(t *testing.T) {
 	})
 }
 
-// 5.1.6: a question that needs the delete sign-in where none is set up
-// says so, so every view can say nothing approves it; one whose sign-in
-// is set up, or that needs the click alone, doesn't.
+// 5.1.6: a question says its sign-in isn't set up only where it asks for
+// one its tier names that isn't: not where the sign-in is set up, nor
+// where the tier names none, nor where it needs the click alone.
 func TestAQuestionSaysWhereItsSignInIsntSetUp(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -390,9 +461,10 @@ func TestAQuestionSaysWhereItsSignInIsntSetUp(t *testing.T) {
 		opts    []option
 		want    bool
 	}{
-		{"a delete with no sign-in set up", []resourceChange{destroy("aws_db_instance.main")}, nil, true},
+		{"a delete whose named sign-in isn't set up", []resourceChange{destroy("aws_db_instance.main")}, []option{signInNamed}, true},
 		{"a delete with its sign-in set up", []resourceChange{destroy("aws_db_instance.main")}, []option{signInSetUp}, false},
-		{"a change alone", []resourceChange{modify("aws_db_instance.main")}, nil, false},
+		{"a delete with no sign-in named", []resourceChange{destroy("aws_db_instance.main")}, nil, false},
+		{"a change alone", []resourceChange{modify("aws_db_instance.main")}, []option{signInNamed}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

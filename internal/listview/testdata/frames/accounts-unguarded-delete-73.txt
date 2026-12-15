@@ -1,11 +1,12 @@
  terrace ─ accounts                                              ~/infra
 
- a delete sign-in is a second sign-in terrace asks for before a delete,
- replace or destroy in a tier where you approve
+ a delete sign-in is a second sign-in terrace asks for after your
+ approval, before a delete, replace or destroy
 
  · terrace doesn't know which AWS accounts this repo uses
    name them in an account_guard block in terrace.hcl, and this will
-   list each account, whether you're logged in, and its delete sign-in
+   list each account, whether you're logged in, and any delete sign-in
+   its tiers name
    how: github.com/leeovery/terrace, docs/config.md
 
    delete sign-in  not set up, as profile acme-delete

@@ -28,11 +28,8 @@ type Account struct {
 	// ID is the account its guard file names, or without the guard, the
 	// one its profile reaches; empty where that's unknown.
 	ID account.ID
-	// Tiers are the tiers its units take, in the order its units come, and
-	// Gated those of them where a human approves, where the write-access
-	// check holds (5.7.2).
+	// Tiers are the tiers its units take, in the order its units come.
 	Tiers []config.TierName
-	Gated []config.TierName
 	// Units is how many of the surveyed units are its.
 	Units int
 	// Profiles are the everyday profiles its tiers plan and apply with,
@@ -40,50 +37,14 @@ type Account struct {
 	Profiles []Profile
 	// DeleteSignins are the delete sign-ins its tiers name, each once.
 	DeleteSignins []DeleteSignin
-	// Unsigned are those of its tiers where a human approves that name no
-	// delete sign-in, so nothing can approve what needs one there (5.1.6),
-	// in the order its units come.
-	Unsigned []UnsignedTier
-}
-
-// UnsignedTier is a tier where a human approves that names no delete
-// sign-in, and what nothing can approve there for it.
-type UnsignedTier struct {
-	Tier         config.TierName
-	Unapprovable Unapprovable
-}
-
-// Unapprovable is what nothing can approve in a tier with no delete
-// sign-in.
-type Unapprovable string
-
-// What a tier with no delete sign-in can't have approved (5.1.3).
-const (
-	// UnapprovableDeletes is a tier where a human approves applies, whose
-	// deletes and replaces, as any destroy a human approves, need the
-	// delete sign-in.
-	UnapprovableDeletes Unapprovable = "deletes_and_replaces"
-	// UnapprovableDestroys is a tier where a human approves destroys but
-	// not applies, which there run with no approval or not at all.
-	UnapprovableDestroys Unapprovable = "destroys"
-)
-
-// unsignedOf is tier, which names no delete sign-in, as an UnsignedTier.
-func unsignedOf(tier config.Tier) UnsignedTier {
-	if tier.Apply == config.LevelHuman {
-		return UnsignedTier{Tier: tier.Name, Unapprovable: UnapprovableDeletes}
-	}
-	return UnsignedTier{Tier: tier.Name, Unapprovable: UnapprovableDestroys}
 }
 
 // Profile is an everyday profile, the empty one the environment's own
-// credentials (6.1.3): the phases it's named for, its login, and the
-// write-access check of it.
+// credentials (6.1.3): the phases it's named for, and its login.
 type Profile struct {
 	Profile config.ProfileName
 	Phases  []config.Phase
 	Login   Login
-	Write   Write
 }
 
 // Login is whether a profile's credentials work, until when, and whether
@@ -153,40 +114,17 @@ const (
 	SigninIncomplete SigninGap = "incomplete"
 )
 
-// Write is the write-access check's answer for an everyday profile (5.7):
-// whether it can delete, or why that wasn't told.
-type Write struct {
-	// CanDelete is the answer; empty where the check wasn't asked.
-	CanDelete cloud.CanDelete
-	// Unchecked is why CanDelete is unknown or empty.
-	Unchecked Unchecked
-	// Deleters are what can delete, where CanDelete is yes.
-	Deleters []string
-	// CheckedAt is when the cloud was asked.
-	CheckedAt time.Time
-}
-
-// Unchecked is why the write-access check couldn't tell, or wasn't asked,
-// and what about.
+// Unchecked is why a login couldn't be told, and what about.
 type Unchecked struct {
 	Reason UncheckedReason
 	Detail string
 }
 
-// UncheckedReason is why the write-access check couldn't tell: one of
-// cloud.UncheckedReason's, or one of the reasons below.
+// UncheckedReason is why a login couldn't be told.
 type UncheckedReason string
 
-// The reasons a check isn't asked, or isn't answered.
+// The reasons a login isn't told.
 const (
-	// UncheckedNoGate is a profile no tier where a human approves names,
-	// where the gate doesn't hold and the check isn't asked (5.7.2).
-	UncheckedNoGate UncheckedReason = "no_gate"
-	// UncheckedSignedOut is everyday credentials that don't work.
-	UncheckedSignedOut UncheckedReason = "signed_out"
-	// UncheckedAccountMismatch is everyday credentials that reach another
-	// account; Detail names it.
-	UncheckedAccountMismatch UncheckedReason = "account_mismatch"
 	// UncheckedOutOfReach is a check that failed for any other reason, as
 	// the cloud out of reach; Detail is its error (5.7.5).
 	UncheckedOutOfReach UncheckedReason = "out_of_reach"
@@ -195,26 +133,6 @@ const (
 	// (6.3.6).
 	UncheckedEnvironmentEmpty UncheckedReason = "environment_empty"
 )
-
-// CanDelete is whether a's everyday credentials can delete: yes where any
-// profile's check says so, no where every profile a gated tier names was
-// checked and can't, unknown where one couldn't be told, and empty where
-// no tier where a human approves names one (5.7.2).
-func (a Account) CanDelete() cloud.CanDelete {
-	var got cloud.CanDelete
-	for _, p := range a.Profiles {
-		switch {
-		case p.Write.Unchecked.Reason == UncheckedNoGate:
-		case p.Write.CanDelete == cloud.CanDeleteYes:
-			return cloud.CanDeleteYes
-		case p.Write.CanDelete == cloud.CanDeleteNo && got != cloud.CanDeleteUnknown:
-			got = cloud.CanDeleteNo
-		default:
-			got = cloud.CanDeleteUnknown
-		}
-	}
-	return got
-}
 
 // SignedIn is whether a's everyday credentials work, and whether that's
 // told: not signed in where any profile is signed out, signed in where
@@ -237,12 +155,10 @@ func (a Account) SignedIn() (signedIn, told bool) {
 
 // Accounts lists the repo's accounts, as its units under the root find
 // them, each with the login of every everyday profile its tiers name,
-// asking whose credentials each holds once (6.3.4); its delete sign-ins,
-// read from the AWS config; and with each profile a tier where a human
-// approves names, whether it can delete (5.7.2, 5.7.4). A login signed out,
-// in the wrong account or that couldn't be told is a fact of its
-// account's, never a refusal, as an AWS config that can't be read alone
-// fails the list; the write-access check informs and never blocks (5.7.5).
+// asking whose credentials each holds once (6.3.4), and its delete
+// sign-ins, read from the AWS config. A login signed out, in the wrong
+// account or that couldn't be told is a fact of its account's, never a
+// refusal, as an AWS config that can't be read alone fails the list.
 // Profiles the config can't make are refused as a run's are, with a
 // *config.ProfilesError, and a check that refuses the list is a
 // *RefusedError. tell is told each part as it starts and lands: the
@@ -258,13 +174,12 @@ func (l Lister) Accounts(ctx context.Context, cwd string, tell progress.Tell) ([
 	return l.Logins(ctx, estateOf(sv), tell)
 }
 
-// Logins asks the cloud of e's accounts, as Accounts lists them: first
-// each everyday profile's login, told as start.PartLogins, counting the
+// Logins asks the cloud of e's accounts, as Accounts lists them: each
+// everyday profile's login, told as start.PartLogins, counting the
 // accounts, or without the guard as PartProfileLogins, counting the
-// profiles; then each account's write access and delete sign-ins, told as
-// PartWriteAccess. Each step asks cloud.AtOnce at a time, each account's
-// answers its own, in e's order. Asked again, it asks again, of the
-// accounts e found.
+// profiles; then reads each account's delete sign-ins from the AWS config.
+// Each step asks cloud.AtOnce at a time, each account's answers its own,
+// in e's order. Asked again, it asks again, of the accounts e found.
 func (l Lister) Logins(ctx context.Context, e Estate, tell progress.Tell) ([]Account, error) {
 	if e.refusal != nil {
 		return nil, e.refusal
@@ -274,7 +189,6 @@ func (l Lister) Logins(ctx context.Context, e Estate, tell progress.Tell) ([]Acc
 	if err != nil {
 		return nil, err
 	}
-	defer tell.Start(PartWriteAccess, len(e.groups))()
 	out := make([]Account, len(e.groups))
 	err = fanout.Each(ctx, len(e.groups), cloud.AtOnce, func(ctx context.Context, i int) error {
 		var err error
@@ -293,11 +207,9 @@ type group struct {
 	key      rowKey
 	account  account.Account
 	tiers    []config.TierName
-	gated    []config.TierName
 	units    int
 	everyday []everyday
 	deletes  []config.ProfileName
-	unsigned []UnsignedTier
 }
 
 // rowKey is what a row is of: an account's folder, or without the guard,
@@ -307,12 +219,11 @@ type rowKey struct {
 	profile config.ProfileName
 }
 
-// everyday is an everyday profile of a group's, the phases its tiers name
-// it for, and whether a tier where a human approves does.
+// everyday is an everyday profile of a group's, and the phases its tiers
+// name it for.
 type everyday struct {
 	profile config.ProfileName
 	phases  []config.Phase
-	gated   bool
 }
 
 // groupsOf are the survey's units' rows, in the order their units come:
@@ -375,18 +286,12 @@ func everydayPhases(tier config.Tier) []config.Phase {
 }
 
 // add adds to g tier's naming of profiles[phase] for phase, and its delete
-// sign-in where tier runs one, or that it names none where it runs one.
+// sign-in where tier names one and runs it.
 func (g *group) add(tier config.Tier, phase config.Phase, profiles map[config.Phase]config.ProfileName) {
 	s, named := profiles[config.PhaseDeleteSignin]
 	signs := slices.Contains(tier.Phases(), config.PhaseDeleteSignin)
 	if !slices.Contains(g.tiers, tier.Name) {
 		g.tiers = append(g.tiers, tier.Name)
-		if gates(tier) {
-			g.gated = append(g.gated, tier.Name)
-		}
-		if signs && !named {
-			g.unsigned = append(g.unsigned, unsignedOf(tier))
-		}
 	}
 	if named && signs && !slices.Contains(g.deletes, s) {
 		g.deletes = append(g.deletes, s)
@@ -399,13 +304,6 @@ func (g *group) add(tier config.Tier, phase config.Phase, profiles map[config.Ph
 	if !slices.Contains(g.everyday[i].phases, phase) {
 		g.everyday[i].phases = append(g.everyday[i].phases, phase)
 	}
-	g.everyday[i].gated = g.everyday[i].gated || gates(tier)
-}
-
-// gates reports whether a human approves anything in tier, where the gate
-// holds only if the everyday credentials can't delete (6.4.5).
-func gates(tier config.Tier) bool {
-	return tier.Apply == config.LevelHuman || tier.Destroy == config.LevelHuman
 }
 
 // asking asks the cloud of each group under the repo's account guard, nil
@@ -462,7 +360,7 @@ func (a asking) logins(ctx context.Context, groups []group, tell progress.Tell) 
 // them.
 func (a asking) account(ctx context.Context, g group, ids map[cloud.Credentials]login) (Account, error) {
 	out := Account{
-		Name: g.account.Name, Dir: g.account.Dir, ID: g.account.ID, Tiers: g.tiers, Gated: g.gated, Units: g.units, Unsigned: g.unsigned,
+		Name: g.account.Name, Dir: g.account.Dir, ID: g.account.ID, Tiers: g.tiers, Units: g.units,
 	}
 	for _, e := range g.everyday {
 		l := ids[cloud.CredentialsFor(e.profile)]
@@ -471,10 +369,6 @@ func (a asking) account(ctx context.Context, g group, ids map[cloud.Credentials]
 		}
 		p := Profile{Profile: e.profile, Phases: e.phases, Login: l.login}
 		p.Login.Reaches = reaches(l.id, g.account.ID)
-		var err error
-		if p.Write, err = a.write(ctx, e, out.ID, p.Login, l.id); err != nil {
-			return Account{}, err
-		}
 		out.Profiles = append(out.Profiles, p)
 	}
 	for _, s := range g.deletes {
@@ -584,47 +478,4 @@ func signinGap(p cloud.Profile) SigninGap {
 	default:
 		return SigninIncomplete
 	}
-}
-
-// write is the write-access check of e in the account with id, asked where
-// a tier where a human approves names it and its login, l, works there,
-// unasked for the reason l couldn't be told where it couldn't,
-// whose identity, where it's known, the check takes. Any error but ctx's
-// is the check's fact (5.7.5).
-func (a asking) write(ctx context.Context, e everyday, id account.ID, l Login, known *cloud.Identity) (Write, error) {
-	switch {
-	case !e.gated:
-		return Write{Unchecked: Unchecked{Reason: UncheckedNoGate}}, nil
-	case !l.Told():
-		return Write{Unchecked: l.Unchecked}, nil
-	case !l.SignedIn:
-		return Write{Unchecked: Unchecked{Reason: UncheckedSignedOut}}, nil
-	case l.Reaches != "":
-		return Write{Unchecked: Unchecked{Reason: UncheckedAccountMismatch, Detail: string(l.Reaches)}}, nil
-	}
-	answer, err := a.lister.Cloud.WriteAccess(ctx, cloud.WriteAccessQuery{Account: id, Credentials: cloud.CredentialsFor(e.profile), Identity: known})
-	if err != nil {
-		return unanswered(ctx, err)
-	}
-	return Write{
-		CanDelete: answer.CanDelete,
-		Unchecked: Unchecked{Reason: UncheckedReason(answer.Unchecked.Reason), Detail: answer.Unchecked.Detail},
-		Deleters:  answer.Deleters,
-		CheckedAt: answer.CheckedAt,
-	}, nil
-}
-
-// unanswered is the check that failed for err: an error of ctx's own, where
-// it ended, and else why it wasn't answered.
-func unanswered(ctx context.Context, err error) (Write, error) {
-	if ctx.Err() != nil {
-		return Write{}, err
-	}
-	if _, ok := errors.AsType[*cloud.SignedOutError](err); ok {
-		return Write{Unchecked: Unchecked{Reason: UncheckedSignedOut}}, nil
-	}
-	if mismatch, ok := errors.AsType[*cloud.AccountMismatchError](err); ok {
-		return Write{Unchecked: Unchecked{Reason: UncheckedAccountMismatch, Detail: string(mismatch.Found)}}, nil
-	}
-	return Write{Unchecked: Unchecked{Reason: UncheckedOutOfReach, Detail: err.Error()}}, nil
 }

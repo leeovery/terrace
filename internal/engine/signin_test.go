@@ -92,8 +92,8 @@ func TestTheDeleteSignInsKeysApplyTheRound(t *testing.T) {
 // its keys are its own.
 func TestTheAccountGuardChecksTheSignInsKeys(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		elsewhere := func(_ *seam.RunStarted, spec *engine.Spec) {
-			spec.DeleteSignIn = deleteSignIn
+		elsewhere := func(ev *seam.RunStarted, spec *engine.Spec) {
+			signInSetUp(ev, spec)
 			spec.DeleteSignIn.Account = otherAccount
 		}
 		w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(database)}, elsewhere, guarded)
@@ -212,7 +212,7 @@ func TestTheSignInsKeysNeverLandOnDisk(t *testing.T) {
 // takes a new set, and it applies with that set, never round 1's.
 func TestEachRoundThatDeletesAsksForASignInOfItsOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := twoDeletingRounds(t, nil)
+		w := twoDeletingRounds(t, nil, signInSetUp)
 		done := w.start()
 		settle(time.Second)
 		w.approve()
@@ -238,12 +238,34 @@ func TestEachRoundThatDeletesAsksForASignInOfItsOwn(t *testing.T) {
 	})
 }
 
+// 4.5.8, 5.1.6: with no delete sign-in named, a later round that deletes
+// asks for the click alone, as round 1 did, and applies on it.
+func TestALaterRoundThatDeletesWithNoSignInNamedTakesTheClickAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := twoDeletingRounds(t, nil)
+		done := w.start()
+		settle(time.Second)
+		w.approve()
+		settle(time.Second)
+		w.approve()
+		end := w.finish(done)
+
+		asked := events[seam.ApprovalWaiting](w)
+		if len(asked) != 2 || asked[1].Round != 2 || asked[1].Needs != seam.NeedClick || asked[1].SignInMissing {
+			t.Errorf("the questions put = %+v, want round 2's asking for the click alone", asked)
+		}
+		if end.End != seam.StateDone || len(w.tg.Applied()) != 2 {
+			t.Errorf("the close = %s after %d applies, want done, both rounds applied", end.End, len(w.tg.Applied()))
+		}
+	})
+}
+
 // 4.5.8: a round's keys go once its apply ends: round 2's sign-in landing
 // on the record with no keys taken for it applies nothing, though round
 // 1's keys would still last.
 func TestARoundsKeysGoOnceItsApplyEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := twoDeletingRounds(t, nil)
+		w := twoDeletingRounds(t, nil, signInSetUp)
 		done := w.start()
 		settle(time.Second)
 		w.approve()
@@ -285,11 +307,11 @@ func TestACancelWhileSigningInEndsTheRunAndItsListening(t *testing.T) {
 
 // twoDeletingRounds is a run of data/stream and data/etl, each replacing
 // a resource, data/etl planned against data/stream's mock outputs, so
-// each round's plan needs the delete sign-in. Round 1's apply goes on until
-// applying closes, where it's set.
-func twoDeletingRounds(t *testing.T, applying <-chan struct{}) *world {
+// each round's plan deletes, in a world with opts. Round 1's apply goes on
+// until applying closes, where it's set.
+func twoDeletingRounds(t *testing.T, applying <-chan struct{}, opts ...option) *world {
 	t.Helper()
-	w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)}, signInSetUp)
+	w := newWorld(t, config.VerbApply, []terragrunt.Unit{tgUnit(stream), tgUnit(etl, stream)}, opts...)
 	w.tg.QueuePlan(terragrunttest.Run{
 		Events:  []terragrunt.Event{mockRead(etl, stream)},
 		Plans:   plans{stream: planJSON(t, []resourceChange{replace("aws_kinesis_stream.events")}, "stream_arn"), etl: planJSON(t, []resourceChange{replace("aws_glue_job.etl")})},

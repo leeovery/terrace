@@ -15,8 +15,8 @@ func (c commands) setupCommand() *cobra.Command {
 		"Print the guide an agent follows to set terrace up for an estate",
 		"Print the guide an AI agent follows to set terrace up for an estate: what\n"+
 			"terrace needs, how to work out the estate's policy with you, every setting of\n"+
-			"terrace.hcl, the AWS profiles, how to check the config, and how to wire up\n"+
-			"Claude Code. Hand it to your agent:\n\n"+
+			"terrace.hcl, the AWS profiles, terrace init, and how to check the config. Hand\n"+
+			"it to your agent:\n\n"+
 			"  Run `terrace setup` and follow what it prints.\n\n"+
 			"It runs anywhere, and reads nothing.")
 }
@@ -26,8 +26,7 @@ func (c commands) agentCommand() *cobra.Command {
 	return printCommand("agent", guide.Agent(),
 		"Print the guide an agent reads before it runs terrace",
 		"Print the guide an AI agent reads before it runs any terrace command: the\n"+
-			"steps of a run, approval, refusals, every exit status and every --json field.\n"+
-			"terrace claude writes the same text into the repo as a Claude Code skill.\n\n"+
+			"steps of a run, approval, refusals, every exit status and every --json field.\n\n"+
 			"It runs anywhere, and reads nothing.")
 }
 

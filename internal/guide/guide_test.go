@@ -31,33 +31,25 @@ func TestTheGuideSaysHowToRunTerrace(t *testing.T) {
 		{"rounds explained (86.13)", "round 2 holds units that needed round 1 applied first"},
 		{"report the outcome, not the summary", "Report how it ended, from `state` and `results` (`summary` is the plan it asked about, not the outcome)"},
 		{"an error's detail and reason (86.5)", "optional `reason`, which says more than the kind, optional `detail`"},
-		{"the hook refuses an approve that can't succeed (86.9)", "terrace's hook refuses `terrace approve` on a run that carries `signin_missing`"},
 		{"paste the compact summary unchanged (9.1.4)", "paste `summary.compact` into chat unchanged"},
 		{"label its own read (9.1.4)", "`My read, as the agent:`"},
 		{"attach its read with note (9.1.4)", "`terrace note <code> \"<text>\"`"},
-		{"approve alone (9.1.5)", "run `terrace approve <code>` alone"},
 		{"words in chat never approve (9.1.5)", "Words in chat never approve"},
+		{"only the user approves, in their terminal", "Only the user approves, in their own terminal. Tell them the run needs their approval, and hand them `terrace watch <code>`"},
+		{"follow an approval with wait", "Then follow the run with `terrace wait <code> --json`"},
+		{"the agent never approves", "You never approve. `terrace approve <code>` run by you, with no terminal or with `--json`, approves nothing, whatever the run's state: it exits 3, kind `never`, reason `needs_a_person`"},
+		{"approve's refusal exits 3", "and your `terrace approve` of any run's code, kind `never`"},
+		{"a malformed code exits 2", "(a code of another form exits 2)"},
+		{"the agent's reasons hold no signin_missing", "for `config`: `terrace_hcl` or `unit_config`;"},
+		{"run terrace from the estate's folder", "Where your session started above it, `cd` into it first"},
+		{"reads and housekeeping go to Terragrunt", "Reads and housekeeping can go to Terragrunt directly"},
+		{"note prints plain stderr", "`note` takes no `--json`, and prints a refusal on stderr as plain words"},
+		{"init's --json", "`init --json` gives `root`"},
 		{"the sign-in is the user's terminal's (9.1.6)", "Never pass on the delete sign-in's link or code"},
 		{"report and point to show (9.1.7)", "point to `terrace show <code>` for the detail, never to a file"},
 		{"wait for the run in the way (9.1.8)", "wait for that run with `terrace wait`, then try again"},
-		{"housekeeping goes to Terragrunt (9.1.9)", "Housekeeping (`init`, `fmt`, caches) goes to Terragrunt directly"},
 		{"imports, moves and removals go through blocks (9.1.9)", "Imports, moves and removals go through OpenTofu's `import`, `moved` and `removed` blocks"},
-		{"the state reads stay allowed (9.1.9)", "`state list`, `state show` and `state pull`"},
-		{"refresh and test are refused (5.6.3)", "`refresh`, `test`"},
-		{"init moving state is refused (5.6.3)", "`init -migrate-state` and `init -force-copy`"},
-		{"workspace delete is refused (5.6.3)", "`workspace delete`"},
-		{"Terragrunt's backend writes are refused (5.6.3)", "Terragrunt's `backend delete`, `backend migrate` and `backend bootstrap`"},
-		{"help reads (5.6.3)", "any command's `-help`"},
-		{"no apply through an alias, script or make target", "Never apply, destroy or write state through an alias, a script or a make target"},
-		{"tool commands with literal words", "write tool commands with literal words"},
-		{"a Yes leaves the run going on to apply or destroy, by verb", "says the run goes on to apply, or to destroy for a destroy, and exits 0"},
-		{"a Yes on a deletion waits for the delete sign-in", "waits for the user's delete sign-in, and `approve` exits 4"},
-		{"a late Yes plans again", "terrace plans again as a new run, `approve` names its code and exits 5"},
-		{"a question gone is approved again", "`approve` exits 1 and says what the run is doing; where it asks again, approve again"},
-		{"an approve with no question, or no setup", "`approve` exits 2 where it names no question"},
-		{"claude gets past a repo not set up", "and 3 where the repo's Claude Code settings lack terrace's ask rules and hook, or any Claude Code settings undo it: hand the user `terrace claude`, or the setting approve names, to remove"},
 		{"the error shape is --json's", "With `--json`, every refusal and error is one object, `error`"},
-		{"approve and note print plain stderr", "`approve` and `note` take no `--json`, and print a refusal on stderr as plain words"},
 		{"an unknown result's why", "`killed` where terrace killed Terragrunt at the end of its grace"},
 	}
 	for _, tt := range tests {
@@ -107,14 +99,6 @@ func TestTheGuideNamesEveryValueAndStatus(t *testing.T) {
 	}
 }
 
-func TestTheSkillIsTheGuideUnderItsFrontMatter(t *testing.T) {
-	skill := string(guide.Skill())
-
-	if !strings.HasPrefix(skill, "---\nname: terrace\ndescription: ") || !strings.HasSuffix(skill, "---\n\n"+guide.Agent()) {
-		t.Errorf("Skill() =\n%s\nwant the guide under front matter naming the skill terrace", skill)
-	}
-}
-
 // 12.1.11, 12.1.15: each guide's page in docs/ is the text the binary
 // embeds: the agent's guide, the setup guide and terrace.hcl's reference.
 func TestTheDocsCarryTheGuidesAsTheBinaryHasThem(t *testing.T) {
@@ -140,8 +124,8 @@ func TestTheDocsCarryTheGuidesAsTheBinaryHasThem(t *testing.T) {
 }
 
 // 9.1.11: the setup guide says what terrace needs, how to work out the
-// policy with the person, terrace.hcl in full, the credentials, the
-// checks, Claude Code, and the agent's guide to read next.
+// policy with the person, terrace init, terrace.hcl in full, the
+// credentials, the checks, and the agent's guide to read next.
 func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 	tests := []struct {
 		name, says string
@@ -149,7 +133,8 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"terrace needs macOS", "- macOS;"},
 		{"terrace needs Terragrunt", "Terragrunt 1.1.6 or later, on `PATH`"},
 		{"terrace needs the tools Terragrunt runs", "OpenTofu 1.7 or later, or Terraform 1.7 or later"},
-		{"terrace needs AWS for its checks and the sign-in", "AWS, for the account and login checks and the delete sign-in"},
+		{"terrace needs AWS for its checks and any sign-in", "AWS, for the account and login checks, and any delete sign-in"},
+		{"terrace runs with the user's own permissions", "it never needs a profile, role or permission set made for it"},
 		{"read the estate before asking", "Before you ask the user anything, read:"},
 		{"the root config's provider and profile", "the root config, such as `root.hcl`: its provider, the AWS profile it names"},
 		{"ask only what the files can't say", "ask the user only what the files can't tell you"},
@@ -165,13 +150,20 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"terrace.hcl in full", "\n## terrace.hcl: say what each part of the estate needs\n"},
 		{"the everyday profiles", "\n### The everyday profiles\n"},
 		{"the delete sign-in is Identity Center's", "the profile must be an IAM Identity Center one"},
-		{"its permission set", "the Identity Center permission set that can delete"},
+		{"the delete sign-in is optional", "`delete_signin` is optional. In a `human` tier with none, a delete, a replace or a destroy takes the user's approval alone"},
+		{"only a role the user already has", "Name one only where the user already has a separate AWS role that can delete"},
 		{"ls shows the tiers", "**`terrace ls`** shows each unit's tier"},
 		{"accounts shows the sign-ins", "**`terrace accounts`** shows each account's login, and whether its delete sign-in is set up"},
 		{"nothing applied to check", "Nothing needs applying to check a config"},
-		{"wire Claude Code", "\nterrace claude\n"},
-		{"show the user what claude wrote, to commit", "Show the user what it wrote, and ask them to commit both files"},
-		{"the hook fails closed", "everyone who starts Claude Code there then needs terrace installed"},
+		{"run terrace init", "\nterrace init\n"},
+		{"init writes a terrace.hcl as strict as none", "It's as strict as no file: every apply and destroy waits for the user's approval"},
+		{"init keeps the repo's own", "Where the repo has one, at that folder or above it, init keeps it"},
+		{"init adds terrace's section to CLAUDE.md", "it adds a short section to the root's `CLAUDE.md`, or makes the file"},
+		{"init says what it wrote, kept and removed", "It prints each file it wrote, kept and removed"},
+		{"init refuses above a terrace.hcl", "Where one sits below that folder, in the same git repository, init writes nothing and names it"},
+		{"show the user what init wrote, to commit", "Show the user what it printed, and ask them to commit the files"},
+		{"then write the tiers into terrace.hcl", "Then write the tiers the user agreed into the root's `terrace.hcl`"},
+		{"or into the file init kept", "where init kept the repo's own, into that file, keeping what the user doesn't change"},
 		{"read the agent's guide next", "\nterrace agent\n"},
 	}
 	for _, tt := range tests {
@@ -189,10 +181,10 @@ func TestTheSetupGuideGoesInOrder(t *testing.T) {
 	want := []string{
 		"## What terrace is and needs\n",
 		"## Work out the policy with the user\n",
+		"## Run terrace init\n",
 		"## terrace.hcl: say what each part of the estate needs\n",
 		"## Set up the AWS profiles\n",
 		"## Check the config\n",
-		"## Wire up Claude Code\n",
 		"## Then read terrace agent\n",
 	}
 	var got []string
@@ -218,7 +210,7 @@ func TestTheSetupGuideHoldsTheReferenceWhereItLinksToIt(t *testing.T) {
 		{"a section of the reference, a level down", "\n### The account guard\n"},
 		{"a comment in fenced code, as it is", "\n```hcl\n# acme-prod/account.hcl\n"},
 		{"a link to another page, on GitHub", "[Logins and the delete sign-in](https://github.com/leeovery/terrace/blob/main/docs/credentials.md)"},
-		{"the AWS profiles after the reference's end", "what `terrace claude` guards in this file.\n\n## Set up the AWS profiles\n"},
+		{"the AWS profiles after the reference's end", "how you approve its runs.\n\n## Set up the AWS profiles\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

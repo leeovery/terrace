@@ -1,10 +1,12 @@
-# Logins and the delete sign-in: keep deletes behind a second sign-in
+# Logins and the delete sign-in: the profiles each tier runs with
 
-terrace never logs in for you. Each tier in `terrace.hcl` names the AWS profiles its runs use, and terrace checks their logins before a run starts. This page sets up those profiles so that the agent can plan and apply, while a delete in production needs your delete sign-in: a second sign-in, as a user allowed to delete.
+terrace never logs in for you, and runs with your own AWS permissions: it never needs a profile, role or permission set made for it. Each tier in `terrace.hcl` names the AWS profiles its runs use, and terrace checks their logins before a run starts.
+
+In a `human` tier, a delete, a replace or a destroy takes your approval, as any change does, and what you approve leads with what gets destroyed. If you already have a separate AWS role that can delete, a tier can name it as its delete sign-in, and such a run then also needs that second sign-in after your approval.
 
 The cloud checks support AWS only, with IAM Identity Center for the delete sign-in.
 
-## Three profiles a tier names
+## The profiles a tier names
 
 ```hcl
 tier "production" {
@@ -20,14 +22,14 @@ tier "production" {
 | Setting | Used for |
 |---|---|
 | `plan_profile` | plans and outputs |
-| `apply_profile` | applies, and destroys no one approves |
-| `delete_signin` | a round that deletes or replaces, and any destroy, once you approve it |
+| `apply_profile` | applies and destroys, except a delete, replace or destroy you approve in a tier that names a delete sign-in |
+| `delete_signin` | optional: a round that deletes or replaces, and any destroy, once you approve it |
 
 A round is one plan, its question and its apply. A run whose units wait on outputs from the same run goes in several, each asked on its own.
 
-`{account}` is the unit's account name, so in `acme-prod` the three are `acme-prod`, `acme-prod-apply` and `acme-prod-delete`. [terrace.hcl](config.md) covers the rules.
+`{account}` is the unit's account name, so in `acme-prod` they're `acme-prod`, `acme-prod-apply` and `acme-prod-delete`. [terrace.hcl](config.md) covers the rules.
 
-terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and the delete sign-in, so such a provider can delete without your delete sign-in.
+terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and any delete sign-in, so such a provider can delete without your delete sign-in.
 
 A tier that names no profile runs with the AWS login already in your environment, and terrace records that it did.
 
@@ -50,7 +52,9 @@ sso_account_id = 111122223333
 sso_role_name = DeleteAccess
 ```
 
-Each `sso_session` names an `[sso-session acme]` block, which holds your start URL and region. The delete profile must be an Identity Center profile, because terrace starts its sign-in itself: `sso_session`, `sso_account_id` and `sso_role_name`, or the older `sso_start_url` and `sso_region` in place of the session. A profile with `role_arn` is refused. `terrace accounts` shows each account's delete sign-in, and if one isn't set up, the lines to add.
+Each `sso_session` names an `[sso-session acme]` block, which holds your start URL and region. Name the profiles you already have: here, `DeleteAccess` stands for a permission set that can delete that you hold already. Leave `acme-prod-delete` out, and the tier's `delete_signin` with it, where you have none.
+
+A delete profile must be an Identity Center profile, because terrace starts its sign-in itself: `sso_session`, `sso_account_id` and `sso_role_name`, or the older `sso_start_url` and `sso_region` in place of the session. A profile with `role_arn` is refused. `terrace accounts` shows each delete sign-in a tier names, and if one isn't set up, the lines to add.
 
 For its own calls, terrace takes static keys and Identity Center sign-ins, with roles assumed on top. It refuses a profile that relies on `credential_process`, `credential_source`, web identity, `login_session`, or a role that needs an MFA code.
 
@@ -80,7 +84,7 @@ terrace records what it removed. Proxy and CA variables, such as `HTTPS_PROXY` a
 
 ## The delete sign-in
 
-In a `human` tier, a plan that deletes or replaces anything needs your approval, then your delete sign-in. So does any destroy there. If the run's tiers name no `delete_signin`, or one that isn't set up (`terrace accounts` says which), nothing can approve it. The run says it can't be approved, since its delete sign-in wasn't set up when it started, and waits until it's rejected, cancelled or expires.
+In a `human` tier that names a `delete_signin`, a plan that deletes or replaces anything needs your approval, then your delete sign-in. So does any destroy there. In one that names none, your approval alone applies it, under the apply profile. If the tier names a delete sign-in that isn't set up in your AWS config when the run starts (`terrace accounts` says which), the run says it can't be approved, and waits until it's rejected, cancelled or expires: set the sign-in up, then plan again.
 
 After your approval, your terminal shows the delete sign-in's block, `waiting for your delete sign-in`: why it's needed, a link and a code. You open the link and approve it in your browser as the user who holds the delete permission set, with whatever MFA Identity Center asks for. The run then applies that round with what that sign-in gives.
 
@@ -92,74 +96,9 @@ After your approval, your terminal shows the delete sign-in's block, `waiting fo
 
 If the code expires, press `s` for a new code; your approval still counts until the plan expires. A delete sign-in by a user who can't use the delete profile doesn't count, and terrace says so. To sign in as a user who can, sign out of the AWS access portal in your browser, then press `s` for a new code, or press `s` and open the new link in a private window.
 
-## A starting point for permissions
+## Your permissions are your own
 
-The identities and permission sets are yours to set up. This is the setup terrace is built around:
-
-- **The everyday user** has read-only, plus an apply permission set. It writes fully outside production, and can't delete in production.
-- **A second user** holds the permission set that can delete, and needs MFA at every sign-in to the access portal. Give that set the shortest session AWS allows, one hour.
-- **For an exception,** you assign a write permission set for that one job, and switch the agent to it. Remove it when the job is done.
-
-In the apply set, the no-delete part is an IAM deny on delete actions:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "NoDeletesInProduction",
-      "Effect": "Deny",
-      "Action": [
-        "rds:DeleteDBInstance",
-        "rds:DeleteDBCluster",
-        "redshift:DeleteCluster",
-        "dynamodb:DeleteTable",
-        "elasticache:DeleteCacheCluster",
-        "elasticache:DeleteReplicationGroup",
-        "es:DeleteDomain",
-        "kafka:DeleteCluster",
-        "eks:DeleteCluster",
-        "s3:DeleteBucket",
-        "ec2:DeleteVolume",
-        "elasticfilesystem:DeleteFileSystem",
-        "fsx:DeleteFileSystem",
-        "backup:DeleteBackupVault",
-        "kinesis:DeleteStream",
-        "kms:ScheduleKeyDeletion",
-        "secretsmanager:DeleteSecret",
-        "route53:DeleteHostedZone"
-      ],
-      "Resource": "*"
-    }
-  ]
-}
-```
-
-These are the actions the write-access check asks about. Deny them all in every set the everyday user holds there, and the check has nothing to warn about. Tune the list for your estate. Leave out actions that an ordinary update needs, such as `iam:DeletePolicyVersion`, which OpenTofu uses to clear old versions of a policy it updates.
-
-One Identity Center sign-in reaches every permission set assigned to its user, whichever profile a command names. So a write set assigned to the everyday user is the agent's for as long as it stays assigned.
-
-## The write-access check
-
-`terrace accounts` warns, with a yellow `▲`, about any account in a `human` tier whose everyday login can delete. There the agent could delete without your delete sign-in. Home shows the same mark on its logins line.
-
-The everyday login counts as every permission set it reaches in the account, not only the profiles the tier names. The check asks the AWS policy simulator whether they're allowed 18 delete actions, one or more for each data-holding kind. They're the ones the example above denies. The check is read-only, runs at most once a day, and never blocks a run.
-
-It needs these IAM permissions for the everyday login:
-
-- `iam:SimulatePrincipalPolicy`
-- `iam:ListRoles`
-- `iam:GetRole`
-
-If it can't ask, `accounts` says it can't tell, and why. The check is a tripwire, not a proof. It doesn't see:
-
-- roles in other accounts that can assume into this one, or roles beyond the chain the credentials come from;
-- trust policies and resource policies;
-- grants scoped to particular resources, and denies scoped with `NotResource` or conditions;
-- destructive actions beyond the 18 it asks about, such as deleting objects or terminating instances;
-- escalation through IAM or other services, such as `iam:PassRole`;
-- other cached credentials, such as static keys in other profiles and the AWS CLI role cache;
-- a change made since its last answer, which it keeps for a day.
+terrace prescribes no identities, permission sets or policies, and asks AWS nothing of what a login may do. Each phase runs with the profile its tier names, or with the AWS login already in your environment where the tier names none, and those credentials' own permissions are what limit it. Through terrace, the agent can delete what your apply login can: in a tier you approve that names no delete sign-in, once you approve the run; in a tier that allows applies or destroys, with no approval at all. One Identity Center sign-in reaches every permission set assigned to its user, whichever profile a command names.
 
 ## Known limits
 

@@ -36,8 +36,8 @@ func (r Run) ShownAt(e seam.Entry) time.Time {
 	return e.Time
 }
 
-// SignInMissing is the run where its tier names no delete sign-in: each
-// question that needs one says nothing can approve it (5.1.6).
+// SignInMissing is the run where the delete sign-in its tier names isn't
+// set up: each question that needs it says nothing can approve it (5.1.6).
 func (r Run) SignInMissing() Run {
 	return r.mapped(func(ev seam.Event) seam.Event {
 		if w, ok := ev.(seam.ApprovalWaiting); ok && w.Needs == seam.NeedClickAndSignin {

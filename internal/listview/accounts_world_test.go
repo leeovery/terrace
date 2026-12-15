@@ -2,7 +2,6 @@ package listview_test
 
 import (
 	"github.com/leeovery/terrace/internal/account"
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/listview"
@@ -11,8 +10,7 @@ import (
 
 // frameAccounts are the frames' accounts at 14:11 (accounts-*): acme-prod
 // and acme-staging signed in until 21:00, and acme-shared signed out since
-// 13:02, its login command given. No tier of theirs has a human approve,
-// so none is asked whether it can delete.
+// 13:02, its login command given.
 func frameAccounts() []listview.Account {
 	rows := []struct {
 		name, id, tier string
@@ -32,7 +30,7 @@ func frameAccounts() []listview.Account {
 		out[i] = listview.Account{Units: r.units,
 			Name: account.Name(r.name), ID: account.ID(r.id), Tiers: []config.TierName{config.TierName(r.tier)},
 			Profiles: []lists.Profile{{Profile: config.ProfileName(r.name), Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
-				Login: login, Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}
+				Login: login}}}
 	}
 	return out
 }
@@ -42,9 +40,9 @@ func frameAccounts() []listview.Account {
 // profile, so its own config chooses them (accounts-unguarded-*).
 func unguardedAccounts() []listview.Account {
 	empty := lists.Unchecked{Reason: lists.UncheckedEnvironmentEmpty}
-	return []listview.Account{{Units: 63, Tiers: []config.TierName{"production"}, Gated: []config.TierName{"production"},
+	return []listview.Account{{Units: 63, Tiers: []config.TierName{"production"},
 		Profiles: []lists.Profile{{Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
-			Login: lists.Login{Unchecked: empty}, Write: lists.Write{Unchecked: empty}}}}}
+			Login: lists.Login{Unchecked: empty}}}}}
 }
 
 // unguardedDeleteAccounts are unguardedAccounts with the production tier's
@@ -74,22 +72,14 @@ func unguardedMixedAccounts() []listview.Account {
 func unguardedProfileAccounts() []listview.Account {
 	return []listview.Account{{Units: 63, ID: "111122223333", Tiers: []config.TierName{"production"},
 		Profiles: []lists.Profile{{Profile: "acme-prod", Phases: []config.Phase{config.PhasePlan, config.PhaseApply},
-			Login: lists.Login{SignedIn: true, Until: seamtest.At(21, 0, 0), Command: "aws sso login --profile acme-prod"},
-			Write: lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedNoGate}}}}}}
+			Login: lists.Login{SignedIn: true, Until: seamtest.At(21, 0, 0), Command: "aws sso login --profile acme-prod"}}}}}
 }
 
 // deletingAccounts are the frames' accounts with their delete sign-ins
 // (accounts-delete-*): acme-shared's not set up, in the acme sso-session,
-// its permission set DeleteAccess; and acme-prod's and acme-shared's tiers
-// have a human approve, acme-prod's everyday credentials can delete, and
-// acme-shared's couldn't be checked, signed out.
+// its permission set DeleteAccess.
 func deletingAccounts() []listview.Account {
 	out := frameAccounts()
-	out[0].Profiles[0].Write = lists.Write{CanDelete: cloud.CanDeleteYes, Deleters: []string{"ApplyAccess"}}
-	out[2].Profiles[0].Write = lists.Write{Unchecked: lists.Unchecked{Reason: lists.UncheckedSignedOut}}
-	for _, i := range []int{0, 2} {
-		out[i].Gated = out[i].Tiers
-	}
 	for i, a := range out {
 		deleting := config.ProfileName(string(a.Name) + "-delete")
 		d := lists.DeleteSignin{Profile: deleting, Session: "acme"}
@@ -99,21 +89,5 @@ func deletingAccounts() []listview.Account {
 		out[i].DeleteSignins = []lists.DeleteSignin{d}
 		out[i].DeleteRole = "DeleteAccess"
 	}
-	return out
-}
-
-// unsignedAccounts are the frames' accounts where a human approves in
-// production and staging, neither's everyday login able to delete
-// (accounts-unsigned-*): acme-prod's production tier names its delete
-// sign-in, set up, but acme-staging's staging tier names none, so nothing
-// can approve a delete or replace there.
-func unsignedAccounts() []listview.Account {
-	out := frameAccounts()
-	for _, i := range []int{0, 1} {
-		out[i].Gated = out[i].Tiers
-		out[i].Profiles[0].Write = lists.Write{CanDelete: cloud.CanDeleteNo}
-	}
-	out[0].DeleteSignins = []lists.DeleteSignin{{Profile: "acme-prod-delete"}}
-	out[1].Unsigned = []lists.UnsignedTier{{Tier: "staging", Unapprovable: lists.UnapprovableDeletes}}
 	return out
 }

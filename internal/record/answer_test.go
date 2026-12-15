@@ -71,13 +71,13 @@ func TestApproveLandsTheClickOnTheQuestionItNames(t *testing.T) {
 	}
 }
 
-// 5.1.6: a question that needs the delete sign-in where none is set up
-// approves nothing: the refusal names the run, its kind config, and the
-// run still waits, to be rejected, cancelled or expire.
+// 5.1.6: a question that needs the delete sign-in its tier names, where
+// that isn't set up, approves nothing: the refusal names the run, its kind
+// config, and the run still waits, to be rejected, cancelled or expire.
 func TestApproveRefusesAQuestionWhoseSignInIsntSetUp(t *testing.T) {
 	run := startRun(t, openStore(t, newClock()), apply(api))
 	ask := asks(1, seam.NeedClickAndSignin)
-	ask.SignInMissing = true
+	ask.SignInMissing, ask.SignIn = true, "acme-prod-delete"
 	appendAll(t, run, summary(1, 1, seam.NeedClickAndSignin, api), ask)
 
 	_, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
@@ -91,6 +91,23 @@ func TestApproveRefusesAQuestionWhoseSignInIsntSetUp(t *testing.T) {
 	}
 	if st, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil || st.State != seam.StateRejected {
 		t.Errorf("Reject() after = %s, %v; want the run still waiting, and rejected", st.State, err)
+	}
+}
+
+// A question from a record 0.3.0 wrote where the tier named no delete
+// sign-in, carrying signin_missing and no profile, is refused as one whose
+// sign-in isn't set up: its need was fixed as the run started, so only a
+// new plan can be approved, never a sign-in to no profile.
+func TestApproveRefusesAnOldQuestionThatCarriesSignInMissing(t *testing.T) {
+	run := startRun(t, openStore(t, newClock()), apply(api))
+	appendAll(t, run, summary(1, 1, seam.NeedClickAndSignin, api))
+	writeRaw(t, eventsFile(run), `{"type":"ApprovalWaiting","time":"2026-11-17T14:01:00Z","payload":`+
+		`{"round":1,"needs":"click_and_signin","expires_at":"2026-11-17T15:00:00Z","signin_missing":true}}`+"\n")
+
+	st, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
+
+	if _, ok := errors.AsType[*record.SignInMissingError](err); !ok || st.State == seam.StateSigningIn {
+		t.Errorf("Approve() = %s, %v; want a *SignInMissingError, the run not signing in", st.State, err)
 	}
 }
 

@@ -10,8 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -192,72 +190,4 @@ func cachedTokenOf(w tokenWire) (cachedToken, error) {
 		return cachedToken{}, fmt.Errorf("%w: expiresAt: %w", errBadToken, err)
 	}
 	return cachedToken{AccessToken: w.AccessToken, ExpiresAt: expires, RefreshToken: w.RefreshToken, Region: cloud.Region(w.Region), StartURL: w.StartURL}, nil
-}
-
-// cachedSignIn is a sign-in the AWS CLI cached, and the file it's in.
-type cachedSignIn struct {
-	path  string
-	token cachedToken
-}
-
-// live reports whether the sign-in can be used at now: its access token
-// unexpired, or renewable.
-func (c cachedSignIn) live(now time.Time) bool {
-	return now.Before(c.token.ExpiresAt) || c.token.RefreshToken.Present()
-}
-
-// signInCacheView is what the cached sign-ins folder holds.
-type signInCacheView struct {
-	// live are the sign-ins live at now, in the order of their files'
-	// names.
-	live []cachedSignIn
-	// unreadable are the files, by name, that terrace can't read as
-	// sign-ins, beyond the ones that hold none.
-	unreadable []string
-}
-
-// cachedSignIns are the sign-ins cached under the home folder. A folder
-// terrace may not read is cloud.ErrUnreadable, wrapped.
-func (a *AWS) cachedSignIns() (signInCacheView, error) {
-	entries, err := os.ReadDir(a.signInCache())
-	if errors.Is(err, fs.ErrNotExist) {
-		return signInCacheView{}, nil
-	}
-	if err != nil {
-		return signInCacheView{}, fmt.Errorf("%w: %w", cloud.ErrUnreadable, err)
-	}
-	now := a.cfg.Now()
-	var view signInCacheView
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		path := filepath.Join(a.signInCache(), e.Name())
-		tok, err := readTokenFile(path)
-		c := cachedSignIn{path: path, token: tok}
-		switch {
-		case errors.Is(err, errNoAccessToken):
-		case err != nil:
-			view.unreadable = append(view.unreadable, e.Name())
-		case c.live(now):
-			view.live = append(view.live, c)
-		}
-	}
-	return view, nil
-}
-
-// keys identify what the folder holds, in order: each live sign-in by its
-// file's name and its start URL, and each unreadable file by name. A
-// renewal, which rewrites a sign-in's tokens, keeps them; so does signing
-// in again, as the same user or another, to the same file.
-func (v signInCacheView) keys() []string {
-	keys := make([]string, 0, len(v.live)+len(v.unreadable))
-	for _, c := range v.live {
-		keys = append(keys, "sign-in "+filepath.Base(c.path)+" "+c.token.StartURL)
-	}
-	for _, name := range v.unreadable {
-		keys = append(keys, "unreadable "+name)
-	}
-	slices.Sort(keys)
-	return keys
 }

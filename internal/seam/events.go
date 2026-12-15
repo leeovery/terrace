@@ -240,17 +240,18 @@ type NoteAttached struct {
 type ApprovalWaiting struct {
 	Round int `json:"round"`
 	// Needs is what this question asks for: what its plan's Summary needs,
-	// the delete sign-in each time a round deletes (4.5.8).
+	// the delete sign-in each time a round deletes where the tier names one
+	// (4.5.8).
 	Needs     Need      `json:"needs"`
 	ExpiresAt time.Time `json:"expires_at"`
-	// SignInMissing is whether the question asks for the delete sign-in and
-	// it isn't set up: the run's tier names none, or the AWS config lacks
-	// its profile. Nothing can approve such a question; it waits until it's
-	// rejected, cancelled or expired (5.1.6).
+	// SignInMissing is whether the question asks for the delete sign-in the
+	// run's tier names, and the AWS config didn't make it one as the run
+	// started. Nothing can approve such a question; it waits until it's
+	// rejected, cancelled or expired (5.1.6). A record from before 0.4.0
+	// carries it also where the tier named none.
 	SignInMissing bool `json:"signin_missing,omitzero"`
 	// SignIn is the delete sign-in's profile, which a view in the person's
-	// terminal signs in to, where the question asks for the sign-in and it's
-	// set up.
+	// terminal signs in to, where the question asks for the sign-in.
 	SignIn config.ProfileName `json:"signin,omitzero"`
 }
 

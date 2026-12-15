@@ -103,10 +103,7 @@ func (d *Demo) keyed(w world, c cloud.Credentials, k cloud.Keys) (cloud.Identity
 		if !k.Live(d.cfg.Now()) {
 			return cloud.Identity{}, nil, &cloud.SignedOutError{Credentials: c, ExpiredAt: k.Expires(), Err: cloud.ErrExpired}
 		}
-		return cloud.Identity{
-			Credentials: c, Account: ic.AccountID, ARN: roleSession(ic), PermissionSet: ic.RoleName,
-			Fingerprint: fmt.Sprintf("%s|%s|%s|%s", c, ic.Profile, ic.AccountID, ic.RoleName),
-		}, ic, nil
+		return cloud.Identity{Credentials: c, Account: ic.AccountID, ARN: roleSession(ic), PermissionSet: ic.RoleName}, ic, nil
 	}
 	return cloud.Identity{}, nil, &cloud.SignedOutError{Credentials: c, Err: cloud.ErrRefused}
 }

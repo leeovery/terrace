@@ -12,7 +12,6 @@ import (
 	"cmp"
 	"time"
 
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/lists"
 	"github.com/leeovery/terrace/internal/listview"
@@ -48,26 +47,24 @@ type World struct {
 // Login is an account's everyday login, as home's login line says it: the
 // account, and the folder its guard file is in, the zero path without the
 // guard; how it stands, as accounts marks it, and in a word or two where
-// it isn't logged in; whether its everyday login can delete where a person
-// approves (spec 5.7.2); and the command that logs it in, where it's
-// logged out. Unknown is a login of no account terrace knows, which
+// it isn't logged in; and the command that logs it in, where it's logged
+// out. Unknown is a login of no account terrace knows, which
 // accounts leaves out: without the guard, the estate's own config chooses
 // its credentials.
 type Login struct {
-	Account   string
-	Dir       unit.Path
-	Mark      ink.Span
-	Short     string
-	SignedIn  bool
-	CanDelete bool
-	Command   string
-	Unknown   bool
+	Account  string
+	Dir      unit.Path
+	Mark     ink.Span
+	Short    string
+	SignedIn bool
+	Command  string
+	Unknown  bool
 }
 
 // LoginOf is acc's login at w, as accounts says it.
 func LoginOf(acc listview.Account, w listview.When) Login {
 	l := acc.Login(w)
-	out := Login{Account: acc.Label(), Dir: acc.Dir, Mark: l.Mark, Short: l.Short, SignedIn: l.SignedIn, CanDelete: acc.CanDelete() == cloud.CanDeleteYes, Unknown: acc.Unknown()}
+	out := Login{Account: acc.Label(), Dir: acc.Dir, Mark: l.Mark, Short: l.Short, SignedIn: l.SignedIn, Unknown: acc.Unknown()}
 	if len(l.Logins) > 0 {
 		out.Command = l.Logins[0]
 	}

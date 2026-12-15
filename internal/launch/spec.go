@@ -35,11 +35,12 @@ func specOf(ctx context.Context, profiles Profiles, s start.Started) (engine.Spe
 // deleteSignIn is s's delete sign-in, where it's set up (5.1.6): the tier
 // its apply runs under names one, and the AWS config makes that profile an
 // Identity Center sign-in of its own, which names the account and
-// permission set its keys must act as. Any other profile is no sign-in at
-// all, as the view's sign-in refuses it, so nothing can approve the run.
-// The keys act in the region the apply profile names,
-// as a normal apply does, so a saved plan's deletes go where its apply
-// would have; failing that, in the delete sign-in profile's. An apply or
+// permission set its keys must act as. A tier that names any other
+// profile names no sign-in terrace can start, so a round that deletes asks
+// for it all the same and says it isn't set up: nothing can approve it.
+// The keys act in the region the apply profile names, as a normal apply
+// does, so a saved plan's deletes go where its apply would have; failing
+// that, in the delete sign-in profile's. An apply or
 // destroy's policy names it; a plan's, which reaches its plan profile
 // alone, never does, and its offer's does.
 func deleteSignIn(ctx context.Context, profiles Profiles, s start.Started) (engine.DeleteSignIn, error) {

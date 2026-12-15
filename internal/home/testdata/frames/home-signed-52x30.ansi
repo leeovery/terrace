@@ -1,7 +1,7 @@
  [0;1;38;2;98;163;251mterrace[0m [0;2m─[0m ~/infra            [0;2m3 accounts · 63 units[0m
 
  [0;1;33m?[0m [0;1mk7f2[0m  apply …/production     [0;2mplan expires in 52m[0m
-         [0;33mwaits for your approval …[0m[0;2m · flags [0m[0;31m✖1[0m [0;33m▲3[0m
+         [0;33mdestroys 1 resource[0m[0;2m · [0m[0;33mneeds you[0m[0;2m · [0m[0;31m✖1[0m [0;33m▲3[0m
  [0;38;2;98;163;251m⠋[0m [0;1mm3q9[0m  plan acme-staging/staging/api       [0;2m1m 12s[0m
          [0;2mby the agent · 4 of 6 units planned[0m
 
@@ -25,6 +25,6 @@
  [0;2mneeds[0m      platform/kms[0;2m, [0mplatform/vpc
  [0;2mneeded by[0m  api/service[0;2m, [0mops/alarms
 
- [0;32m✓[0m 3 accounts logged in   [0;33m▲ 1 can delete[0m
+ [0;32m✓[0m 3 accounts logged in
 
  [0;1;38;2;98;163;251m↑↓[0m [0;2mmove[0m   [0;1;38;2;98;163;251m←→[0m [0;2mcolumns[0m   [0;1;38;2;98;163;251m⏎[0m [0;2mopen[0m   [0;1;38;2;98;163;251m/[0m [0;2msearch[0m   [0;1;38;2;98;163;251mq[0m [0;2mquit[0m

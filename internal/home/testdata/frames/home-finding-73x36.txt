@@ -1,7 +1,7 @@
  terrace ─ ~/infra                                       ⠋ finding units
 
  ? k7f2  apply acme-prod/production                  plan expires in 52m
-         waits for your approval, then your delete sign-in · flags ✖1 ▲3
+         destroys 1 resource · waits for your approval · ✖1 ▲3
  ⠋ m3q9  plan acme-staging/staging/api                            1m 12s
          started by the agent · 4 of 6 units planned
 

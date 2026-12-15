@@ -32,8 +32,8 @@ func TestExecutePrintsTheVersion(t *testing.T) {
 	}
 }
 
-// The usage lists every command but the run's process and Claude Code's
-// hook, which people never run.
+// The usage lists every command but the run's process and the hook
+// terrace 0.3.0 wired into Claude Code, which people never run.
 func TestExecutePrintsUsage(t *testing.T) {
 	const usage = "Plan and apply with your AI agent, over Terragrunt, with your approval where it matters\n" +
 		"\n" +
@@ -42,14 +42,14 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  terrace [command]\n" +
 		"\n" +
 		"Available Commands:\n" +
-		"  accounts    Show each AWS account: whether you're logged in, its delete sign-in, and whether your everyday login can delete\n" +
+		"  accounts    Show each AWS account: whether you're logged in, and any delete sign-in its tiers name\n" +
 		"  agent       Print the guide an agent reads before it runs terrace\n" +
 		"  apply       Plan the units under a target folder, then apply them once approved\n" +
-		"  approve     Approve a waiting run's plan\n" +
+		"  approve     Approve a waiting run's plan, in your own terminal\n" +
 		"  cancel      Cancel a run: it stops once any units already running finish\n" +
-		"  claude      Set up Claude Code in this repo, so the agent asks you before it approves a run\n" +
 		"  destroy     Plan a destroy of the units under a target folder, then destroy them once approved\n" +
 		"  help        Help about any command\n" +
+		"  init        Set this folder up as terrace's root: a starting terrace.hcl, and terrace's section of CLAUDE.md\n" +
 		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +
 		"  note        Add the agent's note to a run, shown at approval\n" +
 		"  output      Print each unit's outputs\n" +

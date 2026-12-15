@@ -5,7 +5,6 @@
         "production"
       ],
       "signed_in": null,
-      "can_delete": null,
       "profiles": [
         {
           "phases": [
@@ -15,10 +14,6 @@
           "signed_in": null,
           "sign_in_renews": false,
           "login_unchecked": {
-            "reason": "environment_empty"
-          },
-          "can_delete": null,
-          "unchecked": {
             "reason": "environment_empty"
           }
         }

@@ -7,7 +7,6 @@
         "production"
       ],
       "signed_in": true,
-      "can_delete": true,
       "profiles": [
         {
           "profile": "acme-prod",
@@ -16,12 +15,7 @@
           ],
           "signed_in": true,
           "sign_in_renews": true,
-          "login": "aws sso login --profile acme-prod",
-          "can_delete": true,
-          "deleters": [
-            "ReadOnlyAccess"
-          ],
-          "checked_at": "<time>"
+          "login": "aws sso login --profile acme-prod"
         },
         {
           "profile": "acme-prod-apply",
@@ -30,12 +24,7 @@
           ],
           "signed_in": true,
           "sign_in_renews": true,
-          "login": "aws sso login --profile acme-prod-apply",
-          "can_delete": true,
-          "deleters": [
-            "ApplyAccess"
-          ],
-          "checked_at": "<time>"
+          "login": "aws sso login --profile acme-prod-apply"
         }
       ],
       "delete_sign_ins": [
@@ -53,7 +42,6 @@
         "shared"
       ],
       "signed_in": false,
-      "can_delete": null,
       "profiles": [
         {
           "profile": "acme-shared",
@@ -62,9 +50,7 @@
           ],
           "signed_in": true,
           "sign_in_renews": true,
-          "login": "aws sso login --profile acme-shared",
-          "can_delete": false,
-          "checked_at": "<time>"
+          "login": "aws sso login --profile acme-shared"
         },
         {
           "profile": "acme-shared-apply",
@@ -73,11 +59,7 @@
           ],
           "signed_in": false,
           "sign_in_renews": false,
-          "login": "aws sso login --profile acme-shared-apply",
-          "can_delete": null,
-          "unchecked": {
-            "reason": "signed_out"
-          }
+          "login": "aws sso login --profile acme-shared-apply"
         }
       ],
       "delete_sign_ins": [
@@ -94,7 +76,6 @@
         "staging"
       ],
       "signed_in": true,
-      "can_delete": false,
       "profiles": [
         {
           "profile": "acme-staging",
@@ -103,9 +84,7 @@
           ],
           "signed_in": true,
           "sign_in_renews": true,
-          "login": "aws sso login --profile acme-staging",
-          "can_delete": false,
-          "checked_at": "<time>"
+          "login": "aws sso login --profile acme-staging"
         },
         {
           "profile": "acme-staging-apply",
@@ -114,9 +93,7 @@
           ],
           "signed_in": true,
           "sign_in_renews": true,
-          "login": "aws sso login --profile acme-staging-apply",
-          "can_delete": false,
-          "checked_at": "<time>"
+          "login": "aws sso login --profile acme-staging-apply"
         }
       ],
       "delete_sign_ins": [

@@ -1,1 +1,0 @@
-terrace k7f2: apply acme-prod/production (tier production) · ✖ replaces aws_db_instance.main, which holds data · ▲ destroys 2 other resources, reverts 1 resource changed outside OpenTofu · Yes applies 39 changes across 23 units; 3 resources will be destroyed; then your delete sign-in, in terrace watch k7f2

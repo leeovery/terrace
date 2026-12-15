@@ -77,7 +77,6 @@ var (
 	loginsPart        = loginsFor(start.PartLogins, "account", "accounts")
 	profileLoginsPart = loginsFor(lists.PartProfileLogins, "profile", "profiles")
 	configPart        = called(start.PartConfig, "the units' config")
-	writeAccessPart   = called(lists.PartWriteAccess, "whether they can delete")
 )
 
 // loginsFor names the logins part, counting what it checks the logins of,
@@ -93,14 +92,14 @@ func loginsFor(part progress.Part, one, many string) naming {
 }
 
 // accountsDoing is what accounts is doing: checking its units, then each
-// account's login, then its write access. Without the account guard, the
+// account's login. Without the account guard, the
 // logins are the everyday profiles', counted as such.
 func accountsDoing(r reports) flow.Doing {
 	logins := loginsPart
 	if _, profiles := r[lists.PartProfileLogins]; profiles {
 		logins = profileLoginsPart
 	}
-	return flow.Doing{Verb: "checking", Parts: r.under(unitsPart, logins, writeAccessPart)}
+	return flow.Doing{Verb: "checking", Parts: r.under(unitsPart, logins)}
 }
 
 // lsDoing is what ls is doing.

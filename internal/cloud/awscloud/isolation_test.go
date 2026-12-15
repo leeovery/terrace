@@ -133,23 +133,6 @@ func TestNamedProfilesReachAWSItselfWhateverTheEnvironmentSays(t *testing.T) {
 	}
 }
 
-func TestTheWriteAccessCheckReachesAWSItselfWhateverTheEnvironmentSays(t *testing.T) {
-	f := newFakeAWS(t)
-	hits := strayEnvironment(t)
-
-	if _, err := f.client(signedInHome(t)).WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: named("acme-chain")}); err != nil {
-		t.Fatalf("WriteAccess(acme-chain) error = %v", err)
-	}
-
-	want := []string{"iam.amazonaws.com", "portal.sso.eu-west-2.amazonaws.com", "sts.eu-west-2.amazonaws.com"}
-	if got := f.hostsAsked(); !slices.Equal(got, want) {
-		t.Errorf("WriteAccess(acme-chain) asked %v, want %v", got, want)
-	}
-	if n := hits.Load(); n != 0 {
-		t.Errorf("WriteAccess(acme-chain) sent %d requests to the environment's decoy, want 0", n)
-	}
-}
-
 func TestNamedProfilesTakeNoCredentialsFromTheEnvironment(t *testing.T) {
 	tests := []struct {
 		name    string

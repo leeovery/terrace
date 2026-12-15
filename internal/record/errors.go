@@ -91,10 +91,11 @@ func (e *NotWaitingError) Error() string {
 func (e *NotWaitingError) Kind() errkind.Kind { return errkind.KindNotWaiting }
 
 // SignInMissingError refuses an approval of a question that needs the
-// delete sign-in where none was set up as the run started: the tier named
-// none, or the AWS config had no such profile, so nothing can approve the
-// run, which waits until it's rejected, cancelled or expires (5.1.6). Run
-// is the run as it stands.
+// delete sign-in where it wasn't set up as the run started: the AWS config
+// didn't make the profile the tier names one, or, in a record from before
+// 0.4.0, the tier named none. Nothing can approve the run, which waits
+// until it's rejected, cancelled or expires (5.1.6). Run is the run as it
+// stands.
 type SignInMissingError struct {
 	Run RunState
 }

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -249,15 +248,6 @@ func cleanEnvironment(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 }
 
-// simulation is one call of the policy simulator: its actions, resources
-// and context entries, as key=value.
-type simulation struct {
-	source    string
-	actions   []string
-	resources []string
-	context   []string
-}
-
 // fakeAWS stands in for STS, IAM, the Identity Center portal and its OIDC
 // service, and records each request it's sent and the host it was meant
 // for.
@@ -265,11 +255,10 @@ type fakeAWS struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu          sync.Mutex
-	asked       []string
-	hosts       []string
-	simulations []simulation
-	caBundles   []string
+	mu        sync.Mutex
+	asked     []string
+	hosts     []string
+	caBundles []string
 
 	// tokens are the access tokens the portal accepts.
 	tokens map[string]bool
@@ -284,23 +273,6 @@ type fakeAWS struct {
 	refusedKeys map[string]bool
 	// assumable are the access key each role ARN's credentials carry.
 	assumable map[string]string
-	// reach are the permission sets each access token's sign-in reaches
-	// in each account.
-	reach map[string]map[account.ID][]string
-	roles []fakeRole
-	// deleters are the role and user ARNs allowed to delete;
-	// regionLocked those allowed only where the region is given.
-	deleters     map[string]bool
-	regionLocked map[string]bool
-	// missingContext are the context keys each ARN's decision turns on.
-	missingContext map[string][]string
-	// denials are the decisions, over any other, the simulator takes for
-	// each ARN's every action.
-	denials map[string]denial
-	// refused are the IAM actions AWS refuses, with the code it refuses
-	// each with, and deniedFor the ARNs whose simulation it denies.
-	refused   map[string]string
-	deniedFor map[string]bool
 	// renewed is the access token a renewal hands out, and renewal, where
 	// it's set, the status a renewal fails with, after onRenewal, where
 	// it's set, has run. A refresh token renews once: spent are those
@@ -321,13 +293,6 @@ type fakeAWS struct {
 	// token is asked for with in turn before it hands one out, and every
 	// call it's had of it, with what the call sent.
 	device fakeDevice
-	// pageSize, where it's set, is how many items each page of a list
-	// holds; revokeAt, where it's set, the marker of the page of
-	// permission sets the portal refuses, and revokeCode the code it
-	// refuses it with, UnauthorizedException where that's unset.
-	pageSize   int
-	revokeAt   string
-	revokeCode string
 	// garbled are the requests, by name as recorded, answered with a 200
 	// and a page that isn't AWS's, as a TLS proxy's sign-in page is; and
 	// empty those answered with a 200 and no body.
@@ -343,37 +308,10 @@ type fakeAWS struct {
 	done    chan struct{}
 }
 
-// denial is a decision the simulator takes, with its detail.
-type denial struct{ decision, detail string }
-
-var (
-	// explicitDeny is a Deny statement of the principal's own.
-	explicitDeny = denial{decision: "explicitDeny"}
-	// orgDeny is an organization policy denying.
-	orgDeny = denial{
-		decision: "explicitDeny",
-		detail:   "<OrganizationsDecisionDetail><AllowedByOrganizations>false</AllowedByOrganizations></OrganizationsDecisionDetail>",
-	}
-	// boundaryDeny is a permissions boundary leaving the action out.
-	boundaryDeny = denial{
-		decision: "implicitDeny",
-		detail:   "<PermissionsBoundaryDecisionDetail><AllowedByPermissionsBoundary>false</AllowedByPermissionsBoundary></PermissionsBoundaryDecisionDetail>",
-	}
-)
-
-type fakeRole struct{ path, name, account string }
-
-func (r fakeRole) arn() string {
-	return fmt.Sprintf("arn:aws:iam::%s:role%s%s", r.account, r.path, r.name)
-}
-
-const ssoPath = "/aws-reserved/sso.amazonaws.com/eu-west-2/"
-
 // newFakeAWS is AWS for the test home's profiles, in a clean environment.
 func newFakeAWS(t *testing.T) *fakeAWS {
 	t.Helper()
 	cleanEnvironment(t)
-	prodSets := map[account.ID][]string{prodID: {"ReadOnly", "Apply"}}
 	f := &fakeAWS{
 		t:      t,
 		tokens: map[string]bool{"tok-acme": true, "tok-legacy": true},
@@ -400,31 +338,11 @@ func newFakeAWS(t *testing.T) *fakeAWS {
 			"arn:aws:iam::111122223333:role/Deployer": "AKIDCHAIN",
 			"arn:aws:iam::111122223333:role/Hop":      "AKIDHOP",
 		},
-		reach: map[string]map[account.ID][]string{
-			"tok-acme":    prodSets,
-			"tok-renewed": prodSets,
-			"tok-legacy":  {stagingID: {"ReadOnly"}},
-		},
-		roles: []fakeRole{
-			{path: ssoPath, name: "AWSReservedSSO_ReadOnly_1111111111111111", account: "111122223333"},
-			{path: ssoPath, name: "AWSReservedSSO_Apply_2222222222222222", account: "111122223333"},
-			{path: ssoPath, name: "AWSReservedSSO_Apply_Extra_4444444444444444", account: "111122223333"},
-			{path: ssoPath, name: "AWSReservedSSO_ReadOnly_3333333333333333", account: "444455556666"},
-			{path: "/", name: "Deployer", account: "111122223333"},
-			{path: "/", name: "Hop", account: "111122223333"},
-			{path: "/", name: "Deployer", account: "777788889999"},
-		},
-		deleters:       map[string]bool{},
-		regionLocked:   map[string]bool{},
-		missingContext: map[string][]string{},
-		denials:        map[string]denial{},
-		refused:        map[string]string{},
-		garbled:        map[string]bool{},
-		empty:          map[string]bool{},
-		deniedFor:      map[string]bool{},
-		renewed:        "tok-renewed",
-		spent:          map[string]bool{},
-		done:           make(chan struct{}),
+		garbled: map[string]bool{},
+		empty:   map[string]bool{},
+		renewed: "tok-renewed",
+		spent:   map[string]bool{},
+		done:    make(chan struct{}),
 	}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
@@ -477,12 +395,6 @@ func (f *fakeAWS) hostsAsked() []string {
 	hosts := slices.Clone(f.hosts)
 	slices.Sort(hosts)
 	return slices.Compact(hosts)
-}
-
-func (f *fakeAWS) simulated() []simulation {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.simulations)
 }
 
 func (f *fakeAWS) record(request string) {
@@ -544,8 +456,6 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	case name == "sso:GetRoleCredentials":
 		f.roleCredentials(w, r)
-	case name == "sso:ListAccountRoles":
-		f.listAccountRoles(w, r)
 	case name == "sso-oidc:CreateToken":
 		f.createToken(w, r)
 	case name == "sso-oidc:RegisterClient", name == "sso-oidc:StartDeviceAuthorization", name == "sso:Logout":
@@ -561,8 +471,6 @@ func (f *fakeAWS) requestName(r *http.Request) (string, bool) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/federation/credentials":
 		return "sso:GetRoleCredentials", true
-	case r.Method == http.MethodGet && r.URL.Path == "/assignment/roles":
-		return "sso:ListAccountRoles", true
 	case r.Method == http.MethodPost && r.URL.Path == "/token":
 		return "sso-oidc:CreateToken", true
 	case r.Method == http.MethodPost && r.URL.Path == "/client/register":
@@ -581,9 +489,8 @@ func (f *fakeAWS) requestName(r *http.Request) (string, bool) {
 	switch action := r.PostForm.Get("Action"); action {
 	case "GetCallerIdentity", "AssumeRole":
 		return "sts:" + action, true
-	default:
-		return "iam:" + action, true
 	}
+	return "", false
 }
 
 // dropMidAnswer starts an answer, then resets the connection, as a network
@@ -642,48 +549,6 @@ func (f *fakeAWS) roleCredentials(w http.ResponseWriter, r *http.Request) {
 	reply(w, `{"roleCredentials":{"accessKeyId":%q,"secretAccessKey":"secret","sessionToken":"session","expiration":4102444800000}}`, key)
 }
 
-// page is the part of n items a page starting at marker holds, and the
-// marker of the next, "" for none.
-func (f *fakeAWS) page(n int, marker string) (from, to int, next string) {
-	from, _ = strconv.Atoi(marker)
-	to = n
-	if f.pageSize > 0 && from+f.pageSize < n {
-		to = from + f.pageSize
-		next = strconv.Itoa(to)
-	}
-	return from, to, next
-}
-
-func (f *fakeAWS) listAccountRoles(w http.ResponseWriter, r *http.Request) {
-	token, ok := f.token(r)
-	if !ok {
-		portalError(w, http.StatusUnauthorized, "UnauthorizedException")
-		return
-	}
-	marker := r.URL.Query().Get("next_token")
-	if f.revokeAt != "" && marker == f.revokeAt {
-		code, status := f.revokeCode, http.StatusForbidden
-		if code == "" {
-			code, status = "UnauthorizedException", http.StatusUnauthorized
-		}
-		portalError(w, status, code)
-		return
-	}
-	acct := r.URL.Query().Get("account_id")
-	sets := f.reach[token][account.ID(acct)]
-	from, to, next := f.page(len(sets), marker)
-	var list []string
-	for _, set := range sets[from:to] {
-		list = append(list, fmt.Sprintf(`{"accountId":%q,"roleName":%q}`, acct, set))
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if next == "" {
-		reply(w, `{"roleList":[%s]}`, strings.Join(list, ","))
-		return
-	}
-	reply(w, `{"roleList":[%s],"nextToken":%q}`, strings.Join(list, ","), next)
-}
-
 // createToken hands out a device sign-in's token, or renews a sign-in, as
 // the request's grant asks.
 func (f *fakeAWS) createToken(w http.ResponseWriter, r *http.Request) {
@@ -740,22 +605,6 @@ func portalError(w http.ResponseWriter, status int, code string) {
 func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
 	action := r.PostForm.Get("Action")
 	key := accessKey(r)
-	switch action {
-	case "GetCallerIdentity", "AssumeRole":
-	default:
-		if code := f.refused["iam:"+action]; code != "" {
-			status := http.StatusBadRequest
-			if code == "AccessDenied" {
-				status = http.StatusForbidden
-			}
-			queryError(w, status, code)
-			return
-		}
-		if action == "SimulatePrincipalPolicy" && f.deniedFor[r.PostForm.Get("PolicySourceArn")] {
-			queryError(w, http.StatusForbidden, "AccessDenied")
-			return
-		}
-	}
 	if f.refusedKeys[key] {
 		queryError(w, http.StatusForbidden, "InvalidClientTokenId")
 		return
@@ -778,99 +627,7 @@ func (f *fakeAWS) query(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		queryResult(w, action, fmt.Sprintf(`<Credentials><AccessKeyId>%s</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>session</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials>`, assumed))
-	case "ListRoles":
-		f.listRoles(w, r, f.accountOf(key))
-	case "GetRole":
-		f.getRole(w, r, f.accountOf(key))
-	case "SimulatePrincipalPolicy":
-		f.simulate(w, r)
-	default:
-		f.t.Errorf("unexpected action %s", action)
 	}
-}
-
-func roleXML(r fakeRole) string {
-	return fmt.Sprintf(`<Path>%s</Path><RoleName>%s</RoleName><RoleId>AROA</RoleId><Arn>%s</Arn><CreateDate>2026-01-01T00:00:00Z</CreateDate>`, r.path, r.name, r.arn())
-}
-
-func (f *fakeAWS) listRoles(w http.ResponseWriter, r *http.Request, acct string) {
-	var roles []fakeRole
-	for _, role := range f.roles {
-		if role.account == acct && strings.HasPrefix(role.path, r.PostForm.Get("PathPrefix")) {
-			roles = append(roles, role)
-		}
-	}
-	from, to, next := f.page(len(roles), r.PostForm.Get("Marker"))
-	var members strings.Builder
-	for _, role := range roles[from:to] {
-		members.WriteString("<member>" + roleXML(role) + "</member>")
-	}
-	queryResult(w, "ListRoles", truncation(next)+`<Roles>`+members.String()+`</Roles>`)
-}
-
-func (f *fakeAWS) getRole(w http.ResponseWriter, r *http.Request, acct string) {
-	for _, role := range f.roles {
-		if role.account == acct && role.name == r.PostForm.Get("RoleName") {
-			queryResult(w, "GetRole", "<Role>"+roleXML(role)+"</Role>")
-			return
-		}
-	}
-	queryError(w, http.StatusNotFound, "NoSuchEntity")
-}
-
-func truncation(next string) string {
-	if next == "" {
-		return `<IsTruncated>false</IsTruncated>`
-	}
-	return `<IsTruncated>true</IsTruncated><Marker>` + next + `</Marker>`
-}
-
-// members are the values of the form's list name.member.1, .2, ….
-func members(r *http.Request, name string) []string {
-	var out []string
-	for i := 1; r.PostForm.Has(fmt.Sprintf("%s.member.%d", name, i)); i++ {
-		out = append(out, r.PostForm.Get(fmt.Sprintf("%s.member.%d", name, i)))
-	}
-	return out
-}
-
-func (f *fakeAWS) simulate(w http.ResponseWriter, r *http.Request) {
-	sim := simulation{source: r.PostForm.Get("PolicySourceArn"), actions: members(r, "ActionNames"), resources: members(r, "ResourceArns")}
-	for i := 1; r.PostForm.Has(fmt.Sprintf("ContextEntries.member.%d.ContextKeyName", i)); i++ {
-		prefix := fmt.Sprintf("ContextEntries.member.%d.", i)
-		sim.context = append(sim.context, r.PostForm.Get(prefix+"ContextKeyName")+"="+r.PostForm.Get(prefix+"ContextKeyValues.member.1"))
-	}
-	f.mu.Lock()
-	f.simulations = append(f.simulations, sim)
-	f.mu.Unlock()
-	from, to, next := f.page(len(sim.actions), r.PostForm.Get("Marker"))
-	var results strings.Builder
-	for i, a := range sim.actions[from:to] {
-		results.WriteString(f.evaluate(sim, a, from+i))
-	}
-	queryResult(w, "SimulatePrincipalPolicy", truncation(next)+`<EvaluationResults>`+results.String()+`</EvaluationResults>`)
-}
-
-// evaluate is the simulator's result for action, the call's i'th. A
-// deleter is allowed only the last delete action, so a page of the first
-// holds no allowed decision.
-func (f *fakeAWS) evaluate(sim simulation, action string, i int) string {
-	source, decision, detail := sim.source, "implicitDeny", ""
-	switch {
-	case len(sim.resources) != 0 || !slices.Equal(sim.actions, deleteActions()):
-		f.t.Errorf("simulated %v on %v, want %v on no resource", sim.actions, sim.resources, deleteActions())
-	case f.regionLocked[source] && len(sim.context) == 0:
-		detail = "<MissingContextValues><member>aws:RequestedRegion</member></MissingContextValues>"
-	case (f.deleters[source] || f.regionLocked[source]) && i == len(deleteActions())-1:
-		decision = "allowed"
-	}
-	if d, ok := f.denials[source]; ok {
-		decision, detail = d.decision, d.detail
-	}
-	if keys := f.missingContext[source]; len(keys) > 0 {
-		detail += "<MissingContextValues><member>" + strings.Join(keys, "</member><member>") + "</member></MissingContextValues>"
-	}
-	return fmt.Sprintf(`<member><EvalActionName>%s</EvalActionName><EvalResourceName>*</EvalResourceName><EvalDecision>%s</EvalDecision>%s</member>`, action, decision, detail)
 }
 
 func queryResult(w http.ResponseWriter, action, body string) {

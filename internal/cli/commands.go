@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/launch"
@@ -26,6 +27,21 @@ import (
 
 // jsonFlag is the flag that has a command print one JSON document (3.2.5).
 const jsonFlag = "json"
+
+// cwdError is the folder the command runs in, which couldn't be read.
+type cwdError struct {
+	err error
+}
+
+func (e *cwdError) Error() string { return "couldn't read the folder you're in: " + e.err.Error() }
+func (e *cwdError) Unwrap() error { return e.err }
+
+// Kind is errkind.KindState: the system refused it.
+func (e *cwdError) Kind() errkind.Kind { return errkind.KindState }
+
+func cwdUnread(e *cwdError, _ voice) said {
+	return said{lead: "couldn't read the folder you're in", detail: detailOf(osCause(e.err))}
+}
 
 // commands builds terrace's commands over deps.
 type commands struct {
@@ -122,7 +138,7 @@ func (c commands) launchShown(ctx context.Context, d display, in start.Input) (r
 func (c commands) launch(ctx context.Context, in start.Input) (runs.Repo, record.RunState, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
-		return runs.Repo{}, record.RunState{}, fmt.Errorf("couldn't read the folder you're in: %w", err)
+		return runs.Repo{}, record.RunState{}, &cwdError{err: err}
 	}
 	in.Cwd = cwd
 	st, err := c.deps.Launcher.Launch(ctx, in)
@@ -515,7 +531,7 @@ func (c commands) processCommand() *cobra.Command {
 func (c commands) open(ctx context.Context) (runs.Repo, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
-		return runs.Repo{}, fmt.Errorf("couldn't read the folder you're in: %w", err)
+		return runs.Repo{}, &cwdError{err: err}
 	}
 	return c.deps.Records.Open(ctx, cwd)
 }

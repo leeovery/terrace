@@ -6,17 +6,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leeovery/terrace/internal/cloud"
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/flow"
 	"github.com/leeovery/terrace/internal/ink"
 	"github.com/leeovery/terrace/internal/lists"
 )
 
-// Accounts is terrace accounts (design/terminal-ui.md, "The lists"): above
-// the accounts, the write-access warnings; then a row for each account,
-// with its login, how to sign in where it's signed out, and its delete
-// sign-ins, set up or not.
+// Accounts is terrace accounts (design/terminal-ui.md, "The lists"): a row
+// for each account, with its login, how to sign in where it's signed out,
+// and its delete sign-ins, set up or not.
 type Accounts struct {
 	// Repo is the repo's root as people read it, ~/infra.
 	Repo     string
@@ -54,7 +52,7 @@ const configDoc = "how: github.com/leeovery/terrace, docs/config.md"
 
 // signinGloss says once what a delete sign-in is, where the list shows
 // one.
-const signinGloss = "a delete sign-in is a second sign-in terrace asks for before a delete, replace or destroy in a tier where you approve"
+const signinGloss = "a delete sign-in is a second sign-in terrace asks for after your approval, before a delete, replace or destroy"
 
 // Rows are the list laid out at a terminal width columns wide. Without the
 // account guard, an account the estate's own config chooses credentials
@@ -62,28 +60,22 @@ const signinGloss = "a delete sign-in is a second sign-in terrace asks for befor
 // says terrace doesn't know the accounts, and where there are others, it
 // points under them at the account guard that would name them. A delete
 // sign-in of an account it leaves out still shows, where no row shows it.
-// Where any delete sign-in shows, or a tier is flagged for naming none, a
-// line under the header says what one is; above the accounts, each tier
-// where a human approves that names no delete sign-in is flagged,
-// whichever accounts its units are in.
+// Where any delete sign-in shows, a line under the header says what one
+// is.
 func (a Accounts) Rows(width int) []ink.Row {
 	p := flow.NewPage(width)
 	unguarded := slices.ContainsFunc(a.Accounts, func(acc Account) bool { return acc.Name == "" })
-	unsigned := a.unsigned()
 	unknown := slices.DeleteFunc(slices.Clone(a.Accounts), func(acc Account) bool { return !acc.Unknown() })
 	a.Accounts = slices.DeleteFunc(slices.Clone(a.Accounts), Account.Unknown)
 	loose := a.unshownSignins(unknown)
 	if unguarded && len(a.Accounts) == 0 {
 		header(p, a.title(), faint(ink.Verbatim(a.Repo)))
-		if len(loose) > 0 || len(unsigned) > 0 {
+		if len(loose) > 0 {
 			glossed(p)
-		}
-		if flagUnsigned(p, unsigned) {
-			p.Gap(1)
 		}
 		p.Line().Put(1, "·", ink.CyanPen)
 		wrapAt(p, 3, "terrace doesn't know which AWS accounts this repo uses", ink.Plain)
-		guardPointer(p, "name them in an account_guard block in terrace.hcl, and this will list each account, whether you're logged in, and its delete sign-in")
+		guardPointer(p, "name them in an account_guard block in terrace.hcl, and this will list each account, whether you're logged in, and any delete sign-in its tiers name")
 		if len(loose) > 0 {
 			p.Gap(1)
 			loose.draw(p)
@@ -92,15 +84,8 @@ func (a Accounts) Rows(width int) []ink.Row {
 	}
 	n := flow.Plural(len(a.Accounts), "account", "accounts")
 	header(p, a.title(), faint(ink.Verbatim(a.Repo)+" · "+n), faint(n))
-	if len(loose) > 0 || len(unsigned) > 0 || slices.ContainsFunc(a.Accounts, func(acc Account) bool { return len(acc.DeleteSignins) > 0 }) {
+	if len(loose) > 0 || slices.ContainsFunc(a.Accounts, func(acc Account) bool { return len(acc.DeleteSignins) > 0 }) {
 		glossed(p)
-	}
-	warned := flagUnsigned(p, unsigned)
-	for _, acc := range a.Accounts {
-		warned = acc.warn(p) || warned
-	}
-	if warned {
-		p.Gap(1)
 	}
 	cols := a.columns(p)
 	for _, acc := range a.Accounts {
@@ -124,40 +109,6 @@ func (a Accounts) Rows(width int) []ink.Row {
 func glossed(p *flow.Page) {
 	wrapAt(p, 1, signinGloss, ink.Faint)
 	p.Gap(1)
-}
-
-// unsigned are the tiers of a's accounts where a human approves that name
-// no delete sign-in, each once, in the order the accounts name them.
-func (a Accounts) unsigned() []lists.UnsignedTier {
-	var out []lists.UnsignedTier
-	for _, acc := range a.Accounts {
-		for _, t := range acc.Unsigned {
-			if !slices.ContainsFunc(out, func(u lists.UnsignedTier) bool { return u.Tier == t.Tier }) {
-				out = append(out, t)
-			}
-		}
-	}
-	return out
-}
-
-// unapprovable words what nothing can approve in a tier with no delete
-// sign-in.
-var unapprovable = map[lists.Unapprovable]string{
-	lists.UnapprovableDeletes:  "a delete or replace",
-	lists.UnapprovableDestroys: "a destroy",
-}
-
-// flagUnsigned writes a yellow ▲ for each of tiers, each naming no delete
-// sign-in where a human approves, so nothing can approve there what needs
-// one, and what fixes it (decision 86). It reports whether it wrote any.
-func flagUnsigned(p *flow.Page, tiers []lists.UnsignedTier) bool {
-	for _, t := range tiers {
-		name := ink.Verbatim(string(t.Tier))
-		p.Line().Put(1, "▲", ink.YellowPen)
-		wrapAt(p, 3, "tier "+name+" names no delete sign-in, so nothing can approve "+unapprovable[t.Unapprovable]+" there", ink.Plain)
-		wrapAt(p, 5, "to fix: name a delete_signin profile for tier "+name+" in terrace.hcl", ink.Faint)
-	}
-	return len(tiers) > 0
 }
 
 // looseSignin is a delete sign-in, and the account it's of.
@@ -213,99 +164,13 @@ func (acc Account) Unknown() bool {
 	})
 }
 
-// warn writes acc's write-access warning on p, where it has one: a yellow
-// ▲ where its everyday login can delete, naming the logins that can, and
-// what fixes it; a note where that couldn't be told. It reports whether it
-// wrote one.
-func (acc Account) warn(p *flow.Page) bool {
-	name := acc.Label()
-	switch acc.CanDelete() {
-	case cloud.CanDeleteYes:
-		logins, that := acc.deleting()
-		p.Line().Put(1, "▲", ink.YellowPen)
-		groups := [][]ink.Span{{ink.S(name+":", ink.Bold)}}
-		for w := range strings.SplitSeq(logins+" can delete, so the agent could delete without your delete sign-in", " ") {
-			groups = append(groups, []ink.Span{ink.S(w, ink.Plain)})
-		}
-		p.Groups(3, groups, flow.PartedBy(ink.S(" ", ink.Plain)))
-		fix := "to fix: let " + that + " plan and apply but not delete, so deletes in " +
-			strings.Join(tierNames(acc.Gated), " and ") + " need the delete sign-in"
-		wrapAt(p, 5, fix, ink.Faint)
-		return true
-	case cloud.CanDeleteUnknown:
-		words := name + ": can't tell whether your everyday login can delete"
-		if u := acc.unchecked(); u.Reason == lists.UncheckedSignedOut {
-			words += " until you log in"
-		} else {
-			words = because(words, u)
-		}
-		p.Line().Put(1, "·", ink.CyanPen)
-		wrapAt(p, 3, words, ink.Faint)
-		return true
-	case cloud.CanDeleteNo:
-	}
-	return false
-}
-
-// deleting are acc's everyday logins that can delete, as its warning names
-// them, each by its profile where it has one; and what its fix calls them.
-func (acc Account) deleting() (logins, that string) {
-	var names []string
-	n := 0
-	for _, p := range acc.Profiles {
-		if p.Write.CanDelete != cloud.CanDeleteYes {
-			continue
-		}
-		n++
-		if p.Profile != "" {
-			names = append(names, ink.Verbatim(string(p.Profile)))
-		}
-	}
-	logins, that = "your everyday login", "that login"
-	if n > 1 {
-		logins, that = "your everyday logins", "those logins"
-	}
-	if len(names) > 0 {
-		logins += ", " + strings.Join(names, " and ") + ","
-	}
-	return logins, that
-}
-
-// unchecked is why the write-access check of acc's first profile it
-// couldn't tell of couldn't, the zero Unchecked where none.
-func (acc Account) unchecked() lists.Unchecked {
-	for _, p := range acc.Profiles {
-		if w := p.Write; w.CanDelete != cloud.CanDeleteYes && w.CanDelete != cloud.CanDeleteNo && w.Unchecked.Reason != lists.UncheckedNoGate {
-			return w.Unchecked
-		}
-	}
-	return lists.Unchecked{}
-}
-
-// reasons word why a check couldn't tell, as a person reads it; a reason
-// the account's row says already, as signed out, has none.
-var reasons = map[lists.UncheckedReason]string{
-	lists.UncheckedOutOfReach:                            "AWS didn't answer",
-	lists.UncheckedReason(cloud.UncheckedDenied):         "AWS refused terrace's check",
-	lists.UncheckedReason(cloud.UncheckedMissingContext): "AWS's answer depends on details of each request, such as tags",
-	lists.UncheckedReason(cloud.UncheckedNoRole):         "the permission set has no role in this account",
-	lists.UncheckedReason(cloud.UncheckedPrincipal):      "terrace couldn't tell whose login it is",
-	lists.UncheckedReason(cloud.UncheckedSignIn):         "terrace couldn't read the login",
-	lists.UncheckedAccountMismatch:                       "logged in to the wrong account",
-}
-
-// because is words, then why u couldn't tell, where there's a reason to
-// give: the action, keys, permission set or principal it names after it,
-// but for AWS not answering, whose detail is an error's.
+// because is words, then why login u couldn't be told where AWS didn't
+// answer: its detail is an error's, which the row doesn't print.
 func because(words string, u lists.Unchecked) string {
-	why, ok := reasons[u.Reason]
-	if !ok {
+	if u.Reason != lists.UncheckedOutOfReach {
 		return words
 	}
-	if u.Detail != "" && u.Reason != lists.UncheckedOutOfReach {
-		why += " (" + ink.Verbatim(u.Detail) + ")"
-	}
-	return words + ": " + why
+	return words + ": AWS didn't answer"
 }
 
 // wrapAt writes text from column x, wrapping at its spaces within p's end.

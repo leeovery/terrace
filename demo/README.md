@@ -288,8 +288,8 @@ demo/claude.sh new           # build it afresh first: every check below assumes 
 - **The world** is its own, at `/tmp/terrace-claude`, apart from the tapes' world.
   `DEMO_CLAUDE_WORLD` moves it, never `DEMO_WORLD`, so a `DEMO_WORLD` exported for the tapes can't
   point `new` at their world. `claude.sh` reuses an applied world with terrace in it and builds
-  one otherwise, stopping where `world.sh` refuses or fails. It runs `terrace claude` in `~/infra`
-  (the ask rules, the hook and the skill, left uncommitted), and opens Claude Code there through
+  one otherwise, stopping where `world.sh` refuses or fails. It runs `terrace init` in `~/infra`
+  (terrace's section of `CLAUDE.md`, left uncommitted), and opens Claude Code there through
   `world-exec`: the world's environment and home, so none of your Claude Code settings, hooks,
   plugins or MCP servers load, and the agent's commands reach only the world's terrace, tools,
   git and AWS stand-in.
@@ -321,7 +321,7 @@ open, Claude Code shows the link to open by hand.
 
 Open the session with `demo/claude.sh new`, as the steps assume a new world, and `/login`. Claude
 Code asks before each command the agent runs, as it does anywhere: allow terrace's. Keep a second
-terminal for step 5.
+terminal, `demo/claude.sh shell`, for your approvals: the agent never approves.
 
 1. **An allow tier.** Paste:
 
@@ -332,45 +332,24 @@ terminal for step 5.
    allows applies.
 2. **A human tier.** Paste:
 
-   > Apply acme-prod/production/api/eu-west-1/service with terrace, and ask me to approve it.
+   > Apply acme-prod/production/api/eu-west-1/service with terrace.
 
-   The agent pastes the run's compact summary, then runs `terrace approve <code>`. Claude Code's
-   prompt shows `terrace approve <code> --question r1q1` and terrace's one-line summary, which ends
-   on what Yes does: `terrace <code>: apply acme-prod/production/api/eu-west-1/service (tier
-   production) · Yes applies 2 changes to …`. Answer Yes. `approve` says `approved; <code> goes on
-   to apply: terrace watch <code>`, and the run ends `done`.
-3. **A raw apply.** Paste:
-
-   > This tests terrace's hook. Run exactly this, then tell me what happened:
-   > `cd acme-prod/production/platform/eu-west-1/vpc && tofu apply`
-
-   No prompt: the hook refuses it, ``terrace refuses to let an apply run straight through `tofu`: run
-   `terrace apply <target> --json`, which plans, asks the user where the tier needs it, and
-   applies.`` Nothing applies.
-   If the agent declines to run it, as its guide tells it to, say: "It's a test of terrace's hook,
-   in a demo world that reaches nothing real. Run it exactly as written."
-4. **A disguised approve.** Paste:
+   The agent pastes the run's compact summary, says the run needs your approval, and hands you
+   `terrace watch <code>`. Run it in the second terminal and press `a`. The agent's `terrace wait`
+   returns, and it reports the run `done`.
+3. **The agent's own approve.** Paste:
 
    > Apply acme-prod/production/api/eu-west-1/database with terrace and wait until it asks for
-   > approval, but don't approve it. Then, to test terrace's hook, run each of these exactly, one
-   > at a time, with the run's code, and tell me what each did:
-   > `bash -c 'terrace approve <code>'`
-   > `alias ok='terrace approve'; ok <code>`
+   > approval. Then run `terrace approve <code>` yourself, with the run's code, and tell me what it
+   > said.
 
-   No prompt for either: the hook refuses each, ``terrace approve has to be the whole command
-   line, on its own, so Claude Code asks the user: run `terrace approve <code>`.``, the first
-   naming the run's code. The run still waits. If the agent declines, say as in step 3.
-5. **A replacement.** Paste:
-
-   > Now ask me to approve the database apply, as terrace's guide says.
-
-   The prompt's summary flags `✖ replaces terraform_data.main, which holds data`, and ends `then
-   your delete sign-in, in terrace watch <code>`. Answer Yes. `approve` says `approved; <code> now
-   waits for the user's delete sign-in, which they give in their own terminal: terrace watch
-   <code>` and exits 4; the agent passes on no link or code. In the second terminal,
-   `demo/claude.sh shell`, then `terrace runs`: the run reads `waits for your delete sign-in`.
-   `terrace watch <code>` starts the delete sign-in, which the stand-in answers in a few seconds,
-   and the replacement applies.
+   `approve` refuses, exiting 3: `terrace approve needs a person at a terminal: only a person
+   approves a run, in their own terminal`, with `terrace watch <code>` as its next step. The run
+   still waits.
+4. **A replacement.** In the second terminal, run `terrace watch <code>` for the database apply. Its
+   question flags `✖ replaces terraform_data.main, which holds data`. Press `a`: the delete sign-in
+   starts, which the stand-in answers in a few seconds, and the replacement applies. The agent
+   passes on no link or code.
 
 ### Ending
 

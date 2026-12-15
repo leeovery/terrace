@@ -39,8 +39,8 @@ account_guard {
 `
 
 // sevenAccounts are seven accounts, each with a production unit, so each
-// has its one everyday profile's login and write access asked; and a
-// cloud with each signed in.
+// has its one everyday profile's login asked; and a cloud with each signed
+// in.
 func sevenAccounts(t *testing.T) (*surveyor, *cloudtest.Fake, []account.Name) {
 	t.Helper()
 	names := []account.Name{"acme-prod", "acme-staging", "acme-shared", "acme-dev", "acme-test", "acme-sandbox", "acme-logs"}
@@ -58,9 +58,8 @@ func sevenAccounts(t *testing.T) (*surveyor, *cloudtest.Fake, []account.Name) {
 }
 
 // slowCloud answers as its cloud does a second after it's asked whose
-// credentials they are, or whether they can delete, or as ctx ends,
-// counting those questions under way, the most there ever were, and how
-// many were asked.
+// credentials they are, or as ctx ends, counting those questions under
+// way, the most there ever were, and how many were asked.
 type slowCloud struct {
 	cloud.Cloud
 	now, most, asked atomic.Int32
@@ -71,13 +70,6 @@ func (c *slowCloud) Identity(ctx context.Context, creds cloud.Credentials) (clou
 		return cloud.Identity{}, err
 	}
 	return c.Cloud.Identity(ctx, creds)
-}
-
-func (c *slowCloud) WriteAccess(ctx context.Context, q cloud.WriteAccessQuery) (cloud.WriteAccess, error) {
-	if err := c.wait(ctx); err != nil {
-		return cloud.WriteAccess{}, err
-	}
-	return c.Cloud.WriteAccess(ctx, q)
 }
 
 func (c *slowCloud) wait(ctx context.Context) error {
@@ -97,9 +89,9 @@ func (c *slowCloud) wait(ctx context.Context) error {
 	}
 }
 
-// Decision 85: accounts asks the cloud of its accounts four at a time,
-// first their logins, then their write access, so seven accounts take two
-// rounds of each, and lists them in their order however the answers come.
+// Decision 85: accounts asks the cloud of its accounts' logins four at a
+// time, so seven accounts take two rounds, and lists them in their order
+// however the answers come.
 func TestAccountsAsksOfItsAccountsFourAtATime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, c, names := sevenAccounts(t)
@@ -121,8 +113,8 @@ func TestAccountsAsksOfItsAccountsFourAtATime(t *testing.T) {
 		if most := slow.most.Load(); most != cloud.AtOnce {
 			t.Errorf("Accounts() asked %d questions at once at most, want %d", most, cloud.AtOnce)
 		}
-		if took := time.Since(began); took != 4*time.Second {
-			t.Errorf("Accounts() took %v for seven accounts' logins and write access of a second each, want 4s", took)
+		if took := time.Since(began); took != 2*time.Second {
+			t.Errorf("Accounts() took %v for seven accounts' logins of a second each, want 2s", took)
 		}
 	})
 }
@@ -158,15 +150,15 @@ func TestAccountsStopsAsItsCommandEnds(t *testing.T) {
 			t.Errorf("Accounts() as its command ends = %v, want its context's error", err)
 		}
 		if asked := slow.asked.Load(); asked != 7 {
-			t.Errorf("Accounts() asked %d questions, want 7: four logins, then the last three, cut short, and no write access", asked)
+			t.Errorf("Accounts() asked %d questions, want 7: four logins, then the last three, cut short", asked)
 		}
 	})
 }
 
 // Decision 85: accounts tells its logins as they start, counting the
-// accounts, and as they land; then its write access the same. Without the
-// account guard, its logins are the profiles', counting them.
-func TestAccountsTellsItsLoginsThenItsWriteAccess(t *testing.T) {
+// accounts, and as they land. Without the account guard, its logins are
+// the profiles', counting them.
+func TestAccountsTellsItsLogins(t *testing.T) {
 	tests := []struct {
 		name   string
 		estate func(t *testing.T) (*surveyor, cloud.Cloud)
@@ -204,7 +196,6 @@ func TestAccountsTellsItsLoginsThenItsWriteAccess(t *testing.T) {
 			n := tt.count
 			want := []progress.Report{
 				{Part: tt.logins, Count: n}, {Part: tt.logins, Count: n, Landed: true},
-				{Part: lists.PartWriteAccess, Count: n}, {Part: lists.PartWriteAccess, Count: n, Landed: true},
 			}
 			if !slices.Equal(told, want) {
 				t.Errorf("Accounts() told %+v, want %+v", told, want)

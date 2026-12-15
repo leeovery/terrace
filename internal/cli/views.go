@@ -371,9 +371,6 @@ func landed(st record.RunState, err error, q seam.Question, by seam.By) (*seam.E
 		}
 		return answerEntry(*lost.Answered), nil
 	}
-	if _, ok := errors.AsType[*record.SignInMissingError](err); ok {
-		return nil, nil
-	}
 	if overlap, ok := errors.AsType[*record.OverlapError](err); ok {
 		return nil, &flow.HeldError{By: overlap.Run.Code}
 	}

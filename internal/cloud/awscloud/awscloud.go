@@ -8,15 +8,6 @@
 // (spec 6.2.2). They do use the HTTP proxy the environment names, and the
 // CA bundle Config names, or else the profile's own, which corporate
 // networks need (see package cloud).
-//
-// The write-access check reads, with the everyday credentials,
-// sts:GetCallerIdentity, iam:ListRoles, iam:GetRole and
-// iam:SimulatePrincipalPolicy, all of which the AWS managed ReadOnlyAccess
-// policy grants; any it's denied makes the answer unknown. It lists each
-// cached sign-in's permission sets with sso:ListAccountRoles, which that
-// sign-in's own token authorises, and renews an expired one with
-// sso-oidc:CreateToken, which rewrites that sign-in's cache file, as the
-// AWS CLI does.
 package awscloud
 
 import (
@@ -92,23 +83,13 @@ func httpClient(caBundle string) (aws.HTTPClient, error) {
 	}), nil
 }
 
-// Identity asks STS's GetCallerIdentity, of the credentials and, where
-// they assume roles, of their chain's base.
+// Identity asks STS's GetCallerIdentity of the credentials.
 func (a *AWS) Identity(ctx context.Context, c cloud.Credentials) (cloud.Identity, error) {
 	s, err := a.signIn(ctx, c)
 	if err != nil {
 		return cloud.Identity{}, err
 	}
-	r, err := s.resolve(ctx)
-	if err != nil {
-		return cloud.Identity{}, err
-	}
-	// A cache folder terrace may not read leaves no fingerprint, so Daily
-	// asks every time, and fails no question that needs no sign-in.
-	if cached, err := a.cachedSignIns(); err == nil {
-		r.id.Fingerprint = s.fingerprint(r, cached)
-	}
-	return r.id, nil
+	return s.identity(ctx)
 }
 
 // Profile reads the AWS config and credentials files under the home folder.

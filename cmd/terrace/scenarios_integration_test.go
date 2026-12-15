@@ -165,6 +165,42 @@ func TestE2EAReplacementWhereDestroyIsNeverWaitsForTheSignIn(t *testing.T) {
 	w.golden("apply-replacement", waiting.doc, r.Code)
 }
 
+// 5.1.3: in a tier a person approves that names no delete sign-in, an
+// apply that deletes a resource, one that replaces one, and a destroy each
+// ask for the approval alone, as any change does, and once it lands, apply.
+func TestE2EADeleteWhereTheTierNamesNoSignInTakesTheApprovalAlone(t *testing.T) {
+	const (
+		prodALB        = "acme-prod/production/api/eu-west-1/alb"
+		stagingService = "acme-staging/staging/api/eu-west-1/service"
+		signIn         = "  delete_signin = \"{account}-delete\"\n}\n\ntier "
+	)
+	tests := []struct {
+		name, verb, target, nextTier string
+	}{
+		{"a delete", "apply", prodALB, `"staging"`},
+		{"a replace", "apply", prodDatabase, `"staging"`},
+		{"a destroy", "destroy", stagingService, `"shared"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, "applied")
+			w.edit("terrace.hcl", signIn+tt.nextTier, "}\n\ntier "+tt.nextTier)
+			r := w.start(tt.verb, tt.target)
+
+			waiting := w.asked(r.Code, 1)
+			if waiting.State != seam.StateWaiting || waiting.Needs != seam.NeedClick || waiting.Summary == nil {
+				t.Fatalf("the run = %s needing %s; want waiting for the approval alone", waiting.State, waiting.Needs)
+			}
+			w.approve(r.Code)
+			done := w.wait(r.Code, 0)
+
+			if done.State != seam.StateDone {
+				t.Errorf("the run once approved = %s; want done, with no delete sign-in", done.State)
+			}
+		})
+	}
+}
+
 // maskedJSON is a unit's part in a plan, as show gives it, as far as the
 // sensitive value's test reads it.
 type maskedJSON struct {

@@ -156,13 +156,13 @@ func (a App) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 	return o.Open(ctx, cwd)
 }
 
+// Git is git, as terrace runs it.
+func (a App) Git() git.Client { return a.git() }
+
 // Locate is the repo cwd is in, without its records.
 func (a App) Locate(ctx context.Context, cwd string) (runs.Repo, error) {
 	return runs.Opener{Finder: a.finder()}.Locate(ctx, cwd)
 }
-
-// Git is git, as terrace runs it.
-func (a App) Git() git.Client { return a.git() }
 
 func (a App) opener() (runs.Opener, error) {
 	records, err := a.records()
@@ -239,28 +239,13 @@ func (a App) AskPromptingFirst(ctx context.Context, cwd string, verbs ...config.
 	if err != nil {
 		return
 	}
-	if p, ok := c.(cloud.Prompter); ok {
-		p.AskPromptingFirst(ctx)
-	}
+	cloud.AskPromptingFirst(ctx, c)
 }
 
 // newCloud is the cloud the build picks, reading the AWS config under
-// HOME, its write-access answers kept in the state folder, so the check
-// asks the cloud at most once a day (spec 5.7.3).
+// HOME.
 func (a App) newCloud() (cloud.Cloud, error) {
-	c, err := cloudbuild.New(cloud.Config{Home: a.p.Getenv("HOME"), Now: time.Now, CABundle: a.p.Getenv("AWS_CA_BUNDLE")})
-	if err != nil {
-		return nil, err
-	}
-	dir, err := record.StateDir(a.p.Getenv)
-	if err != nil {
-		return nil, err
-	}
-	daily, err := cloud.NewDaily(cloud.DailyInput{Cloud: c, Dir: dir, Now: time.Now})
-	if err != nil {
-		return nil, err
-	}
-	return daily, nil
+	return cloudbuild.New(cloud.Config{Home: a.p.Getenv("HOME"), Now: time.Now, CABundle: a.p.Getenv("AWS_CA_BUNDLE")})
 }
 
 func (a App) git() git.Client { return git.Client{Runner: runner.Exec{}, Environ: a.p.Environ} }

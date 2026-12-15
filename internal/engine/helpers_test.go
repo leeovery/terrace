@@ -90,8 +90,20 @@ func withFlags(f seam.Flags) option {
 // the permission set it takes in the units' account, and its region.
 var deleteSignIn = engine.DeleteSignIn{Profile: "acme-prod-delete", Account: "111122223333", PermissionSet: "DeleteAccess", Region: "eu-west-1"}
 
-// signInSetUp is a run whose tier's delete sign-in is set up.
-func signInSetUp(_ *seam.RunStarted, spec *engine.Spec) { spec.DeleteSignIn = deleteSignIn }
+// signInSetUp is a run whose tier names a delete sign-in that's set up.
+func signInSetUp(ev *seam.RunStarted, spec *engine.Spec) {
+	signInNamed(ev, spec)
+	spec.DeleteSignIn = deleteSignIn
+}
+
+// signInNamed is a run whose tier names a delete sign-in, set up or not.
+func signInNamed(_ *seam.RunStarted, spec *engine.Spec) {
+	for _, p := range []*config.Policy{&spec.Policy, &spec.Apply} {
+		if p.Profiles != nil {
+			p.Profiles[config.PhaseDeleteSignin] = deleteSignIn.Profile
+		}
+	}
+}
 
 // door is the run's handoff as the tests fake it, in the bubble: the keys
 // given are taken as a view's would be over the socket, and each folder

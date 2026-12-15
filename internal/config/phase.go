@@ -50,19 +50,22 @@ func (p Phase) attribute() string {
 }
 
 // Runs reports whether a run of v whose strictest level is l runs under
-// p's credentials. A plan runs under the plan profile, whatever l is. The
-// apply profile runs an apply a tier allows, with or without a person, and
-// a destroy no person approves; a destroy a person approves runs under the
-// delete sign-in instead, as an apply's deletes do where a person approves
-// it (2.4.2, 5.1.3, 6.1.1). A verb l never allows runs only its plan.
-func (p Phase) Runs(v Verb, l Level) bool {
+// p's credentials, where signs is whether its tier names a delete sign-in.
+// A plan runs under the plan profile, whatever l is. The apply profile
+// runs an apply a tier allows, with or without a person, and a destroy,
+// but one a person approves where the tier names a delete sign-in: that
+// runs under the delete sign-in instead, as an apply's deletes do where a
+// person approves it (2.4.2, 5.1.3, 6.1.1). A verb l never allows runs
+// only its plan.
+func (p Phase) Runs(v Verb, l Level, signs bool) bool {
+	gated := (v == VerbApply || v == VerbDestroy) && l == LevelHuman
 	switch p {
 	case PhasePlan:
 		return true
 	case PhaseApply:
-		return v == VerbApply && l != LevelNever || v == VerbDestroy && l == LevelAllow
+		return v == VerbApply && l != LevelNever || v == VerbDestroy && (l == LevelAllow || gated && !signs)
 	case PhaseDeleteSignin:
-		return (v == VerbApply || v == VerbDestroy) && l == LevelHuman
+		return gated && signs
 	}
 	return false
 }
@@ -72,7 +75,7 @@ func (p Phase) Runs(v Verb, l Level) bool {
 func (t Tier) Phases() []Phase {
 	var phases []Phase
 	for _, p := range Phases() {
-		if p.Runs(VerbApply, t.Apply) || p.Runs(VerbDestroy, t.Destroy) {
+		if p.Runs(VerbApply, t.Apply, t.signs()) || p.Runs(VerbDestroy, t.Destroy, t.signs()) {
 			phases = append(phases, p)
 		}
 	}

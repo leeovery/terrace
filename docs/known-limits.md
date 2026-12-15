@@ -10,37 +10,13 @@ The question in `terrace watch` reads keys from a terminal. An agent can give it
 script -q /dev/null terrace watch k7f2
 ```
 
-Or it can run `watch` inside `tmux`. Each passes the hook, because neither is a form of `terrace approve`. A keypress sent that way approves the run, and the record says you approved it, in a terminal.
+Or it can run `watch` inside `tmux`. `terrace approve` refuses to run without a terminal, but a pseudo-terminal is one, so `script -q /dev/null terrace approve k7f2` opens the question too. A keypress sent that way approves the run, and the record says you approved it, in a terminal.
 
-The same route shows the agent the link and code of a delete sign-in. A delete still needs someone to approve that sign-in in a browser, as the delete user.
+The same route shows the agent the link and code of a delete sign-in. Where a tier names one, a delete still needs someone to approve that sign-in in a browser, as the delete user. Where it names none, that keypress alone applies a delete.
 
-## The hook reads the command line, not what it runs
+## terrace blocks nothing outside itself
 
-The hook refuses raw applies, destroys and state writes written on the command line the agent runs. It can't see inside what that line starts, so these pass:
-
-- a script, such as `./scripts/apply.sh`;
-- a make target, `npm run`, or `just`;
-- an interpreter given code, such as `python3 -c`;
-- an alias or a shell function;
-- a tool other than Bash, such as an MCP server.
-
-The same goes for edits. A script or an interpreter can rewrite `terrace.hcl` or `.claude/settings.json` with no ask, such as `python3 -c` opening `terrace.hcl` for writing, or `./scripts/loosen.sh`. The ask comes only for a write the hook can see on the line.
-
-The guide tells the agent never to apply this way. The hook stays bounded, so it doesn't follow wrappers such as these.
-
-## Agents other than Claude Code get no hook
-
-The ask rule and the hook are Claude Code settings. Another agent can run terrace and read the guide, but nothing refuses its raw applies. Its plain `terrace approve` with no terminal is refused, since it names no question. But in a repo set up for Claude Code, nothing refuses one that names its own `--question`, which only the hook would. Only its AWS login limits it.
-
-## Claude Code started outside terrace's root
-
-Claude Code reads `.claude/settings.json` only from the session's working folder, where it starts or moves to with `/cd`. Settings in a parent folder aren't inherited, and nor are settings below it. In any other folder, such as the git top when terrace's root sits below it, the ask rules and the hook don't load. Nothing then refuses a raw apply, or asks before an edit to `terrace.hcl`.
-
-A plain `terrace approve` with no terminal still refuses there, since it names no question. Nothing refuses one that names its question itself, which only the hook would. Start Claude Code in terrace's root: the folder holding `terrace.hcl`, or the repo's top without one.
-
-## A local settings file at the git top
-
-Started in a folder below the git top, Claude Code also reads `.claude/settings.local.json` at the top, from version 2.1.211. In a worktree, it reads the one at the main checkout's top. Where terrace's root sits below the git top, neither the ask rules nor the hook cover that file, so the agent can edit it with no ask. An edit there can undo the hook. `terrace approve` with no terminal reads that file too, so it refuses while the hook is undone.
+terrace runs only the runs it's asked to. Nothing stops the agent, or you, running Terragrunt, OpenTofu or Terraform directly, or a script, a make target or an interpreter that does. Nothing stops an edit to `terrace.hcl` that loosens a tier, either. The guide has the agent plan and apply through terrace, and your AWS permissions are what limit the rest.
 
 ## A destroy plans again as it runs
 
@@ -50,17 +26,13 @@ While the destroy waits for you, terrace holds its units, so no terrace run chan
 
 ## The delete credentials can be read while they're used
 
-While a delete applies, its credentials are in the environment of the tools that use them. Any process running as your user can read them, the agent included. Your MFA guards their issuing, not their use. Ending the delete sign-in doesn't revoke them: they stay valid until they expire, an hour at most with the session [Logins and the delete sign-in](credentials.md) recommends.
+While a delete applies, its credentials are in the environment of the tools that use them. Any process running as your user can read them, the agent included. Your MFA guards their issuing, not their use. Ending the delete sign-in doesn't revoke them: they stay valid until they expire, as the delete permission set's session length sets.
 
 ## The run records can be written
 
 The run records live in your state folder, which the agent can write. So a record can't be trusted to say who approved what. The record or socket in a run folder could also be used to send the credentials from a real delete sign-in to a listener the agent runs.
 
 Claude Code's sandbox doesn't close these. terrace starts Terragrunt and OpenTofu outside it, and they run code the agent can write, such as a `run_cmd` in a `terragrunt.hcl`. So terrace doesn't set up or recommend a sandbox.
-
-## `terrace approve` from a script
-
-Claude Code's prompt covers a `terrace approve` the agent runs alone on its line. An `approve` run from a script, or by another process of your user, reaches terrace with no prompt. This is why a delete needs your delete sign-in as well as your approval.
 
 ## Credentials terrace doesn't choose
 
@@ -70,14 +42,13 @@ Claude Code's prompt covers a `terrace approve` the agent runs alone on its line
 
 ## What the checks don't read
 
-- **Managed settings** delivered by a configuration profile, or by Claude's servers, aren't read when `approve` checks the settings. It reads only the settings files on disk.
-- **The write-access check** is a tripwire, not a proof. [Logins and the delete sign-in](credentials.md) lists what it doesn't see.
+- **What a login can delete** isn't checked. terrace doesn't ask AWS whether your everyday login can delete: that's your AWS permissions' to say.
 
 ## What still holds
 
-The delete sign-in holds until a delete is applying. Outside that window, the AWS login the agent holds is what limits it. So the setup in [Logins and the delete sign-in](credentials.md) keeps the everyday user from deleting in production, and the write-access check warns where it can.
+Where a tier names one, the delete sign-in holds until a delete is applying. Outside that window, and in a tier that names none, the AWS login the agent holds is what limits it: terrace runs with your own permissions, and sets none of them.
 
 ## Related
 
-- [Logins and the delete sign-in](credentials.md): the profiles, the delete sign-in and the recommended permissions.
-- [Agents](agents.md): the hook and approval from Claude Code.
+- [Logins and the delete sign-in](credentials.md): the profiles and the delete sign-in.
+- [Agents](agents.md): how the agent runs terrace, and how you approve its runs.

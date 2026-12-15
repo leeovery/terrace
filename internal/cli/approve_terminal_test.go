@@ -211,8 +211,6 @@ func TestAnAnswersOutcomeReadsTheRecordsRefusalsFirst(t *testing.T) {
 		{"lost to another answer", record.RunState{}, lost(&theirs), entry(theirs), "", false, false},
 		{"lost to an expiry whose write failed after", record.RunState{}, errors.Join(lost(&expired), beside(expired)), entry(expired), reported, false, false},
 		{"the question gone", record.RunState{}, lost(nil), nil, "", false, false},
-		{"nothing can approve it", record.RunState{}, &record.SignInMissingError{}, nil, "", false, false},
-		{"nothing can approve it, an expiry's write failing after", record.RunState{}, errors.Join(&record.SignInMissingError{}, beside(expired)), nil, reported, false, false},
 		{"held by another run", record.RunState{}, &record.OverlapError{Run: record.RunState{RunStarted: seam.RunStarted{Code: "m2x9"}}}, nil, "", true, false},
 		{"failed", record.RunState{}, failed, nil, "", false, true},
 	}

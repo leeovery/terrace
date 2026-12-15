@@ -6,14 +6,14 @@ If terrace already serves this repo, bring it up to date: check what's done, kee
 
 ## What terrace is and needs
 
-terrace runs Terragrunt for the user and an AI agent together. Every plan, apply and destroy becomes a shared run, with a code the user watches from any terminal. Tiers in `terrace.hcl` say which runs need the user's approval. A delete in a guarded tier also needs the user's delete sign-in.
+terrace runs Terragrunt for the user and an AI agent together. Every plan, apply and destroy becomes a shared run, with a code the user watches from any terminal. Tiers in `terrace.hcl` say which runs need the user's approval. Where a tier names a delete sign-in, a delete there also needs it.
 
 terrace needs:
 
 - macOS;
 - Terragrunt 1.1.6 or later, on `PATH`;
 - OpenTofu 1.7 or later, or Terraform 1.7 or later, for Terragrunt to run;
-- AWS, for the account and login checks and the delete sign-in.
+- AWS, for the account and login checks, and any delete sign-in.
 
 Check them with `terragrunt --version`, and `tofu --version` or `terraform --version`. If one is missing or too old, tell the user before you go on.
 
@@ -38,18 +38,31 @@ Propose a policy from what you read, and let the user correct it. Settle four th
 
 1. **Which parts are dangerous.** Production, legacy and anything shared are the usual ones. Each becomes a tier, matched by path.
 2. **What each verb needs there.** In each tier, `apply` and `destroy` each take `allow`, `human` or `never`. A common start is `human` for applies in production, and `never` for destroys there and anywhere legacy.
-3. **Which profiles each account uses.** A tier names one AWS profile for plans, one for applies, and one for the delete sign-in. A name with `{account}` in it serves every account.
+3. **Which profiles each account uses.** A tier names one AWS profile for plans and one for applies, and, only where the user already has a separate role that can delete, one for the delete sign-in. A name with `{account}` in it serves every account.
 4. **The account guard.** It names the file that holds each account's ID, and the attribute in it: the `account.hcl` you read, or its equivalent. With it, terrace knows the estate's accounts by name, checks that each run reaches the right account, and fills `{account}`. A profile with `{account}` in it needs the guard: without one, it's a config error.
 
 Keep to what the user agrees. A unit no tier matches takes the `default` block.
 
-Write what the user agrees into `terrace.hcl`, at the root of the estate. Its reference is [terrace.hcl](config.md).
+## Run terrace init
+
+Run this in the estate's root, the folder its accounts sit in:
+
+```bash
+terrace init
+```
+
+- **`terrace.hcl`:** where the repo has none, it writes a starting one in that folder. It's as strict as no file: every apply and destroy waits for the user's approval. Where the repo has one, at that folder or above it, init keeps it, and that file's folder is the root. Where one sits below that folder, in the same git repository, init writes nothing and names it: run init in its folder instead.
+- **`CLAUDE.md`:** it adds a short section to the root's `CLAUDE.md`, or makes the file. The section tells any agent working there to run `terrace agent` before any infrastructure command. Everything else in the file stays.
+
+It prints each file it wrote, kept and removed. Running it again changes nothing it already did. Show the user what it printed, and ask them to commit the files.
+
+Then write the tiers the user agreed into the root's `terrace.hcl`: in place of its example, where init wrote it; where init kept the repo's own, into that file, keeping what the user doesn't change. Its reference is [terrace.hcl](config.md).
 
 ## Set up the AWS profiles
 
-The profiles each tier names must exist in the user's AWS config. terrace never writes that file, and never logs in. Give the user the lines to add, and let them add them.
+The profiles each tier names must exist in the user's AWS config. terrace runs with the user's own AWS permissions: it never needs a profile, role or permission set made for it. It never writes that file, and never logs in. Name the profiles the user already has; where one is missing, give the user the lines to add, and let them add them.
 
-For `acme-prod`, account 111122223333, the three profiles look like this:
+For `acme-prod`, account 111122223333, a plan and an apply profile look like this:
 
 ```ini
 [profile acme-prod]
@@ -61,11 +74,6 @@ sso_role_name = ReadOnlyAccess
 sso_session = acme
 sso_account_id = 111122223333
 sso_role_name = ApplyAccess
-
-[profile acme-prod-delete]
-sso_session = acme
-sso_account_id = 111122223333
-sso_role_name = DeleteAccess
 ```
 
 Each `sso_session` names an `[sso-session acme]` block, which holds the start URL and region.
@@ -78,18 +86,25 @@ Each `sso_session` names an `[sso-session acme]` block, which holds the start UR
 - web identity or `login_session`;
 - a role that needs an MFA code.
 
-In a `human` tier, the apply profile should be unable to delete. An IAM deny on the delete actions does it. `terrace accounts` warns about any account in a `human` tier where the everyday login can delete.
-
 ### The delete sign-in
 
-`delete_signin` names the profile that unlocks a delete, a replace or a destroy, once the user approves it. terrace starts the delete sign-in itself, in the user's terminal. So the profile must be an IAM Identity Center one:
+`delete_signin` is optional. In a `human` tier with none, a delete, a replace or a destroy takes the user's approval alone, as any change does, and what they approve leads with what gets destroyed.
+
+Name one only where the user already has a separate AWS role that can delete, such as a second Identity Center permission set. Don't make one for terrace. Where a tier names one, a delete, a replace or a destroy there also needs it, after the user's approval. terrace starts the delete sign-in itself, in the user's terminal, so the profile must be an IAM Identity Center one of its own:
 
 - `sso_session`, `sso_account_id` and `sso_role_name`;
 - or `sso_start_url` and `sso_region` in place of the session.
 
-A profile with `role_arn` is refused. Its role is the Identity Center permission set that can delete. That set belongs to a second Identity Center user, not the everyday one. Suggest MFA at every delete sign-in, and the shortest session AWS allows, one hour.
+A profile with `role_arn` is refused. For `acme-prod`, with a `DeleteAccess` permission set the user already has:
 
-The user makes the identities and permission sets in Identity Center. terrace doesn't manage them. The full deny policy, and what the write-access check reads, are in `docs/credentials.md` of github.com/leeovery/terrace.
+```ini
+[profile acme-prod-delete]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = DeleteAccess
+```
+
+`docs/credentials.md` of github.com/leeovery/terrace covers the delete sign-in in full.
 
 ## Check the config
 
@@ -108,23 +123,6 @@ terrace accounts
 
 If a login has expired, hand the user the `aws sso login` command that `terrace accounts` gives.
 
-## Wire up Claude Code
-
-If the user works with Claude Code, run this in terrace's root, the folder that holds `terrace.hcl`:
-
-```bash
-terrace claude
-```
-
-It writes two files into the repo:
-
-- **`.claude/settings.json`** gets ask rules and a hook. Claude Code then asks the user before any `terrace approve`, and before an edit to `terrace.hcl` or the settings. The hook reads each command line you run, and refuses raw applies, destroys and state writes.
-- **`.claude/skills/terrace/SKILL.md`** is the agent's guide, as a skill.
-
-Show the user what it wrote, and ask them to commit both files, so every clone and worktree has them. Tell them first what that means: everyone who starts Claude Code there then needs terrace installed. If terrace isn't installed, the hook blocks every shell command the agent runs.
-
-Claude Code reads these settings only in a session started in terrace's root, and loads a new hook at the start of a session. Ask the user to start a new session there.
-
 ## Then read terrace agent
 
 Before you plan, apply or destroy anything, read the agent's guide:
@@ -133,4 +131,4 @@ Before you plan, apply or destroy anything, read the agent's guide:
 terrace agent
 ```
 
-It says how to start a run, hand it to the user, wait on it and ask for approval. It also lists every exit status and every `--json` field.
+It says how to start a run, hand it to the user and wait on it, and how the user approves it. It also lists every exit status and every `--json` field.

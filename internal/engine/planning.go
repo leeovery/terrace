@@ -192,16 +192,23 @@ func (l *life) prunePlans(r *round, o terragrunt.Outcome) {
 
 // need is the approval round r needs (5.1): none for nothing to apply or a
 // tier that allows the apply; the click and the delete sign-in for a
-// destroy, or a plan that deletes or replaces a resource; else the click.
+// destroy, or a plan that deletes or replaces a resource, where the tier
+// names a delete sign-in; else the click.
 func (l *life) need(r *round) seam.Need {
 	if len(r.applies) == 0 || l.applyPolicy().Level == config.LevelAllow {
 		return seam.NeedNone
 	}
 	deletes := slices.ContainsFunc(r.applies, func(u terragrunt.Unit) bool { return r.facts[u.Path].Deletes() })
-	if l.st.Verb == config.VerbDestroy || deletes {
+	if (l.st.Verb == config.VerbDestroy || deletes) && l.signInNamed() != "" {
 		return seam.NeedClickAndSignin
 	}
 	return seam.NeedClick
+}
+
+// signInNamed is the delete sign-in the run's apply tier names, set up or
+// not; empty where it names none.
+func (l *life) signInNamed() config.ProfileName {
+	return l.applyPolicy().Profiles[config.PhaseDeleteSignin]
 }
 
 // mayApply reports whether p is one of the run's units that Terragrunt has

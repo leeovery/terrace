@@ -25,26 +25,13 @@ var (
 
 func TestFakeIdentityIsTheOneSet(t *testing.T) {
 	f := cloudtest.New()
-	want := cloud.Identity{Credentials: prod, Account: prodID, ARN: "arn:aws:sts::111122223333:assumed-role/ReadOnly/terrace", Fingerprint: "fp"}
+	want := cloud.Identity{Credentials: prod, Account: prodID, ARN: "arn:aws:sts::111122223333:assumed-role/ReadOnly/terrace"}
 	f.SetIdentity(want)
 
 	got, err := f.Identity(t.Context(), prod)
 
 	if err != nil || got != want {
 		t.Errorf("Identity(acme-prod) = %+v, %v, want %+v", got, err, want)
-	}
-}
-
-func TestFakeIdentityHasAFingerprintOfItsOwn(t *testing.T) {
-	f := cloudtest.New()
-	f.SetIdentity(cloud.Identity{Credentials: prod, Account: prodID, ARN: "arn:aws:iam::111122223333:user/ci"})
-	f.SetIdentity(cloud.Identity{Credentials: shared, Account: prodID, ARN: "arn:aws:iam::111122223333:user/ci"})
-
-	a, errA := f.Identity(t.Context(), prod)
-	b, errB := f.Identity(t.Context(), shared)
-
-	if errA != nil || errB != nil || a.Fingerprint == "" || a.Fingerprint == b.Fingerprint {
-		t.Errorf("Identity fingerprints = %q, %q (%v, %v), want two that differ", a.Fingerprint, b.Fingerprint, errA, errB)
 	}
 }
 
@@ -114,62 +101,6 @@ func TestFakeIdentityFails(t *testing.T) {
 	}
 }
 
-func TestFakeWriteAccessIsTheAnswerSet(t *testing.T) {
-	tests := []struct {
-		name string
-		set  *cloud.WriteAccess
-		want cloud.WriteAccess
-	}{
-		{"can delete", &cloud.WriteAccess{Account: prodID, CanDelete: cloud.CanDeleteYes, Deleters: []string{"Write"}},
-			cloud.WriteAccess{Account: prodID, Credentials: prod, CanDelete: cloud.CanDeleteYes, Deleters: []string{"Write"}}},
-		{"can't delete", &cloud.WriteAccess{Account: prodID, CanDelete: cloud.CanDeleteNo},
-			cloud.WriteAccess{Account: prodID, Credentials: prod, CanDelete: cloud.CanDeleteNo}},
-		{"couldn't tell", &cloud.WriteAccess{Account: prodID, CanDelete: cloud.CanDeleteUnknown, Unchecked: cloud.Unchecked{Reason: cloud.UncheckedDenied, Detail: "iam:ListRoles"}},
-			cloud.WriteAccess{Account: prodID, Credentials: prod, CanDelete: cloud.CanDeleteUnknown, Unchecked: cloud.Unchecked{Reason: cloud.UncheckedDenied, Detail: "iam:ListRoles"}}},
-		{"none set, which is unknown, as a driver answers what it couldn't read whole", nil,
-			cloud.WriteAccess{Account: prodID, Credentials: prod, CanDelete: cloud.CanDeleteUnknown,
-				Unchecked: cloud.Unchecked{Reason: cloud.UncheckedPrincipal, Detail: "no answer set in the fake"}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := cloudtest.New()
-			f.SetIdentity(cloud.Identity{Credentials: prod, Account: prodID})
-			if tt.set != nil {
-				f.SetWriteAccess(*tt.set)
-			}
-
-			got, err := f.WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: prod})
-
-			if err != nil || !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("WriteAccess(%s) = %+v, %v, want %+v", prodID, got, err, tt.want)
-			}
-		})
-	}
-}
-
-func TestFakeWriteAccessOfSignedOutCredentials(t *testing.T) {
-	f := cloudtest.New()
-	f.SetIdentity(cloud.Identity{Credentials: prod, Account: prodID})
-	f.SignOut(prod)
-
-	_, err := f.WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: prod})
-
-	if _, ok := errors.AsType[*cloud.SignedOutError](err); !ok {
-		t.Errorf("WriteAccess(%s) error = %v, want a *SignedOutError", prodID, err)
-	}
-}
-
-func TestFakeWriteAccessInAnotherAccount(t *testing.T) {
-	f := cloudtest.New()
-	f.SetIdentity(cloud.Identity{Credentials: prod, Account: stagingID})
-
-	_, err := f.WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: prod})
-
-	if mismatch, ok := errors.AsType[*cloud.AccountMismatchError](err); !ok || mismatch.Found != stagingID {
-		t.Errorf("WriteAccess(%s) error = %v, want a mismatch finding %s", prodID, err, stagingID)
-	}
-}
-
 func TestFakeCountsItsCalls(t *testing.T) {
 	f := cloudtest.New()
 	staging := cloud.ProfileCredentials("acme-staging")
@@ -178,10 +109,9 @@ func TestFakeCountsItsCalls(t *testing.T) {
 		name, _ := c.Profile()
 		_, _, _ = f.Profile(t.Context(), name)
 	}
-	_, _ = f.WriteAccess(t.Context(), cloud.WriteAccessQuery{Account: prodID, Credentials: prod})
 
-	got := []int{f.IdentityCalls(prod), f.IdentityCalls(staging), f.ProfileCalls("acme-prod"), f.WriteAccessCalls(prodID), f.WriteAccessCalls(stagingID)}
-	if want := []int{2, 1, 2, 1, 0}; !reflect.DeepEqual(got, want) {
+	got := []int{f.IdentityCalls(prod), f.IdentityCalls(staging), f.ProfileCalls("acme-prod")}
+	if want := []int{2, 1, 2}; !reflect.DeepEqual(got, want) {
 		t.Errorf("calls counted %v, want %v", got, want)
 	}
 }

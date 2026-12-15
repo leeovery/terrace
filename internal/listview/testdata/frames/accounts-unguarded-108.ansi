@@ -2,5 +2,5 @@
 
 [0m [0;36m·[0m terrace doesn't know which AWS accounts this repo uses
    [0;2mname them in an account_guard block in terrace.hcl, and this will list each account, whether you're
-[0m   [0;2mlogged in, and its delete sign-in
+[0m   [0;2mlogged in, and any delete sign-in its tiers name
 [0m   [0;2mhow: github.com/leeovery/terrace, docs/config.md[0m

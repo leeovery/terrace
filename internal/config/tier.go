@@ -89,9 +89,12 @@ func (t Tier) Matches(u unit.Path) bool {
 // knows that t names no profile for.
 func (t Tier) namesNoProfileFor(v Verb) bool {
 	return slices.ContainsFunc(StartPhases(), func(p Phase) bool {
-		return p.Runs(v, t.LevelFor(v)) && t.Profiles[p] == ""
+		return p.Runs(v, t.LevelFor(v), t.signs()) && t.Profiles[p] == ""
 	})
 }
+
+// signs reports whether t names a delete sign-in.
+func (t Tier) signs() bool { return t.Profiles[PhaseDeleteSignin] != "" }
 
 // LevelFor is what v needs in the tier: plan and output are always allowed,
 // and a verb it doesn't know needs the unknown level, which ranks

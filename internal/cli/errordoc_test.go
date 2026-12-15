@@ -367,8 +367,6 @@ func TestARefusalNamesItsNextStep(t *testing.T) {
 	}{
 		{"a code no run has", &record.NotFoundError{Code: "z9z9"}, []string{"see today's runs", "terrace runs"}},
 		{"a folder in no repo", &repo.NoRepoError{Dir: "/srv"}, []string{"set terrace up", "terrace setup"}},
-		{"a run nothing can approve", &record.SignInMissingError{Run: waiting},
-			[]string{"see how to set up a delete sign-in", "terrace accounts", "then plan it again", "terrace apply acme-prod/production"}},
 		{"a run that started, followed no further", &launch.RunError{Run: waiting, Started: true, Err: errors.New("read its record: EOF")},
 			[]string{"watch the run", "terrace watch k7f2"}},
 	}
@@ -408,7 +406,7 @@ func TestACommandSaysWhatArgumentsItTakes(t *testing.T) {
 		{[]string{"approve"}, "approve needs a run's code: terrace approve <code>"},
 		{[]string{"approve", "k7f2", "b6m3"}, "approve takes one run's code, not 2: terrace approve <code>"},
 		{[]string{"hook", "x"}, "hook takes no arguments: terrace hook"},
-		{[]string{"claude", "x"}, "claude takes no arguments: terrace claude"},
+		{[]string{"init", "x"}, "init takes no arguments: terrace init"},
 		{[]string{"setup", "x"}, "setup takes no arguments: terrace setup"},
 	}
 	for _, tt := range tests {
@@ -440,7 +438,6 @@ func TestWaitsLineOfAnEndedPlanSaysItPlanned(t *testing.T) {
 // come, as its close does.
 func TestWaitsLineOfAnExpiredRunSaysHowFarItCame(t *testing.T) {
 	w := newWorld(t)
-	w.setUp()
 	run := w.waiting(seam.NeedClick)
 	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 		t.Fatal(err)
@@ -458,7 +455,6 @@ func TestWaitsLineOfAnExpiredRunSaysHowFarItCame(t *testing.T) {
 // line and in approve's refusal alike, never planned.
 func TestATakenOfferAppliedSaysItApplied(t *testing.T) {
 	w := newWorld(t)
-	w.setUp()
 	run := w.startAsked(startedOn(config.VerbPlan, "acme-prod/production"), epoch.Add(time.Hour))
 	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil {
 		t.Fatal(err)
@@ -467,12 +463,13 @@ func TestATakenOfferAppliedSaysItApplied(t *testing.T) {
 	w.append(run, seam.ApplyStarted{Round: 1}, seam.RoundFinished{Round: 1}, seam.RunFinished{End: seam.StateDone, Round: 1, Rounds: 1})
 
 	_, waited, _ := w.terrace("wait", "k7f2")
-	_, _, refused := w.terrace("approve", "k7f2", "--question", "r1q1")
+	w.screen, w.terminals = &screen{cols: 108, rows: 40}, cli.Terminals{Stdin: true, Stdout: true}
+	_, _, refused := w.terrace("approve", "k7f2")
 
 	if want := "run k7f2 applied 14:05 · see it: terrace show k7f2\n"; waited != want {
 		t.Errorf("terrace wait = %q, want %q", waited, want)
 	}
-	if want := "terrace: run k7f2 was already approved at 14:00, and it has ended: applied at 14:05\n"; refused != want {
+	if want := "terrace: run k7f2 has already ended: applied at 14:05\n"; refused != want {
 		t.Errorf("terrace approve = %q, want %q", refused, want)
 	}
 }

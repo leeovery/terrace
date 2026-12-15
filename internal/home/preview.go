@@ -141,27 +141,33 @@ func firstHolding(u lists.Unit) (runs.Holding, bool) {
 // on the person for, or that its plan can still be applied, yellow; or its
 // state, faint.
 func holding(hd runs.Holding) line {
-	l := line{label: runLabel + string(hd.Run), parts: []ink.Span{stands(hd.State)}}
+	l := line{label: runLabel + string(hd.Run), parts: []ink.Span{stands(hd)}}
 	if hd.Totals != nil && !hd.Totals.IsZero() {
 		l.parts, l.more = flow.CountSpans(*hd.Totals), l.parts
 	}
 	return l
 }
 
-// stands is where a run in state stands, as the unit under the cursor
-// says it.
-func stands(state seam.State) ink.Span {
-	switch state {
+// stands is where a run that holds a unit stands, as the unit under the
+// cursor says it.
+func stands(hd runs.Holding) ink.Span {
+	switch hd.State {
 	case seam.StateWaiting:
+		if hd.SignInMissing {
+			return ink.S(flow.SignInMissing, ink.YellowPen)
+		}
 		return ink.S("waits for your approval", ink.YellowPen)
 	case seam.StateSigningIn:
 		return ink.S("waits for your delete sign-in", ink.YellowPen)
 	case seam.StatePlanned:
+		if hd.SignInMissing {
+			return ink.S(flow.SignInMissing, ink.YellowPen)
+		}
 		return ink.S("can still be applied", ink.YellowPen)
 	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying, seam.StateCancelling, seam.StateDone,
 		seam.StateFailed, seam.StateCancelled, seam.StateRejected, seam.StateExpired:
 	}
-	return faint(string(state))
+	return faint(string(hd.State))
 }
 
 // changesIn are the unit at p's changes in the plan of run code, where

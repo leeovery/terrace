@@ -7,7 +7,6 @@
         "production"
       ],
       "signed_in": false,
-      "can_delete": true,
       "profiles": [
         {
           "profile": "acme-prod",
@@ -16,12 +15,7 @@
           ],
           "signed_in": true,
           "sign_in_renews": true,
-          "login": "aws sso login --profile acme-prod",
-          "can_delete": true,
-          "deleters": [
-            "ApplyAccess"
-          ],
-          "checked_at": "2026-11-17T14:00:00+01:00"
+          "login": "aws sso login --profile acme-prod"
         },
         {
           "profile": "acme-prod-apply",
@@ -31,11 +25,7 @@
           "signed_in": false,
           "sign_in_renews": false,
           "expired_at": "2026-11-17T13:00:00+01:00",
-          "login": "aws sso login --profile acme-prod-apply",
-          "can_delete": null,
-          "unchecked": {
-            "reason": "signed_out"
-          }
+          "login": "aws sso login --profile acme-prod-apply"
         }
       ],
       "delete_sign_ins": [
@@ -52,7 +42,6 @@
         "shared"
       ],
       "signed_in": true,
-      "can_delete": null,
       "profiles": [
         {
           "phases": [
@@ -61,12 +50,7 @@
           ],
           "signed_in": true,
           "sign_in_renews": false,
-          "reaches": "444455556666",
-          "can_delete": null,
-          "unchecked": {
-            "reason": "account_mismatch",
-            "detail": "444455556666"
-          }
+          "reaches": "444455556666"
         }
       ],
       "delete_sign_ins": [
@@ -83,7 +67,6 @@
         "staging"
       ],
       "signed_in": null,
-      "can_delete": null,
       "profiles": [
         {
           "profile": "acme-staging",
@@ -96,21 +79,10 @@
           "login_unchecked": {
             "reason": "out_of_reach",
             "detail": "profile acme-staging: AWS didn't answer"
-          },
-          "can_delete": null,
-          "unchecked": {
-            "reason": "out_of_reach",
-            "detail": "profile acme-staging: AWS didn't answer"
           }
         }
       ],
-      "delete_sign_ins": [],
-      "tiers_without_delete_sign_in": [
-        {
-          "tier": "staging",
-          "cannot_approve": "destroys"
-        }
-      ]
+      "delete_sign_ins": []
     }
   ]
 }

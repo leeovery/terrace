@@ -272,10 +272,16 @@ func (r Run) Stands(w When) (string, ink.Pen) {
 	}
 	switch r.State {
 	case seam.StateWaiting:
+		if r.SignInMissing {
+			return flow.SignInMissing, ink.YellowPen
+		}
 		return "waits for " + flow.NeedWords(r.Needs), ink.YellowPen
 	case seam.StateSigningIn:
 		return "waits for your delete sign-in", ink.YellowPen
 	case seam.StatePlanned:
+		if r.SignInMissing {
+			return "planned · " + flow.SignInMissing, ink.YellowPen
+		}
 		return "planned · can still be applied", ink.YellowPen
 	case seam.StatePlanning, seam.StateApplying, seam.StateDestroying:
 		return parted(string(r.State), r.Progressed()), ink.Plain

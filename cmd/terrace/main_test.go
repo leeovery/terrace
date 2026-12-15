@@ -46,8 +46,8 @@ func TestRunRefusesAnUnknownCommand(t *testing.T) {
 	}
 }
 
-// 5.6.1: the hook reads the tool call Claude Code sends on the process's
-// stdin.
+// The hook terrace 0.3.0 wired reads the tool call Claude Code sends on
+// the process's stdin, and lets it through, saying nothing.
 func TestRunGivesTheHookItsStdin(t *testing.T) {
 	var out, errOut bytes.Buffer
 	p := process{
@@ -59,8 +59,8 @@ func TestRunGivesTheHookItsStdin(t *testing.T) {
 
 	code := run(t.Context(), p)
 
-	if code != 0 || !strings.Contains(out.String(), `"permissionDecision": "deny"`) {
-		t.Errorf("run(hook) = %d, %q, %q; want 0 and a deny", code, out.String(), errOut.String())
+	if code != 0 || out.String() != "" || errOut.String() != "" {
+		t.Errorf("run(hook) = %d, %q, %q; want 0 and nothing written", code, out.String(), errOut.String())
 	}
 }
 
