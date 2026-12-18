@@ -211,7 +211,7 @@ func TestNoAgentFacingOutputHoldsTheSignInsLinkOrCode(t *testing.T) {
 func TestRAtTheSignInInTheViewRejectsTheRun(t *testing.T) {
 	w := newWorld(t)
 	run, _ := w.askingForSignIn()
-	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaPrompt); err != nil {
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaApprove); err != nil {
 		t.Fatal(err)
 	}
 	signsIn(w, make(chan struct{}))
@@ -316,7 +316,7 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newWorld(t)
 			run, _ := w.askingForSignIn()
-			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaPrompt); err != nil {
+			if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaApprove); err != nil {
 				t.Fatal(err)
 			}
 			w.cloud.SetSignIn(deleteProfile, func() (cloud.DeviceSignIn, error) {
@@ -349,7 +349,7 @@ func TestASignInThatComesToNothingSaysHow(t *testing.T) {
 func TestKeysTheRunCouldntCheckAreHandedOverAgain(t *testing.T) {
 	w := newWorld(t)
 	run, _ := w.askingForSignIn()
-	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaPrompt); err != nil {
+	if _, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaApprove); err != nil {
 		t.Fatal(err)
 	}
 	approved := make(chan struct{})

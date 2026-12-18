@@ -54,7 +54,7 @@ terrace init
 - **`terrace.hcl`:** where the repo has none, it writes a starting one in that folder. It's as strict as no file: every apply and destroy waits for the user's approval. Where the repo has one, at that folder or above it, init keeps it, and that file's folder is the root. Where one sits below that folder, in the same git repository, init writes nothing and names it: run init in its folder instead.
 - **`CLAUDE.md`:** it adds a short section to the root's `CLAUDE.md`, or makes the file. The section tells any agent working there to run `terrace agent` before any infrastructure command. Everything else in the file stays.
 
-It prints each file it wrote, kept and removed. Running it again changes nothing it already did. Show the user what it printed, and ask them to commit the files.
+It prints each file it wrote and kept. Running it again changes nothing it already did. Show the user what it printed, and ask them to commit the files.
 
 Then write the tiers the user agreed into the root's `terrace.hcl`: in place of its example, where init wrote it; where init kept the repo's own, into that file, keeping what the user doesn't change. Its reference is [terrace.hcl](https://github.com/leeovery/terrace/blob/main/docs/config.md).
 

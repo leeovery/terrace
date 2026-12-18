@@ -134,4 +134,4 @@ A change is a `kind`, an `address`, and optional `deposed`, `from` (where a move
 
 ### `init`
 
-`init --json` gives `root`, the folder it set up, and `wrote`, `kept` and `removed`, each a list of the files it wrote, kept and removed: `file`, a path from the root, and `what`, what of it, in words.
+`init --json` gives `root`, the folder it set up, and `wrote` and `kept`, each a list of the files it wrote and kept: `file`, a path from the root, and `what`, what of it, in words.

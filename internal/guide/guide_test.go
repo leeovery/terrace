@@ -159,7 +159,7 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"init writes a terrace.hcl as strict as none", "It's as strict as no file: every apply and destroy waits for the user's approval"},
 		{"init keeps the repo's own", "Where the repo has one, at that folder or above it, init keeps it"},
 		{"init adds terrace's section to CLAUDE.md", "it adds a short section to the root's `CLAUDE.md`, or makes the file"},
-		{"init says what it wrote, kept and removed", "It prints each file it wrote, kept and removed"},
+		{"init says what it wrote and kept", "It prints each file it wrote and kept"},
 		{"init refuses above a terrace.hcl", "Where one sits below that folder, in the same git repository, init writes nothing and names it"},
 		{"show the user what init wrote, to commit", "Show the user what it printed, and ask them to commit the files"},
 		{"then write the tiers into terrace.hcl", "Then write the tiers the user agreed into the root's `terrace.hcl`"},

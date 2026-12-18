@@ -131,7 +131,7 @@ func TestKeysTypedBeforeTheQuestionIsDrawnAreThrownAway(t *testing.T) {
 	})
 }
 
-// 5.2.3: an approval given anywhere else, Claude Code's prompt among them,
+// 5.2.3: an approval given anywhere else, the approve command among them,
 // answers the question in the view the same way, live: the keys go, the
 // question settles with its answer beside it, and the wait for the sign-in
 // follows.
@@ -141,7 +141,7 @@ func TestAnApprovalGivenElsewhereAnswersTheQuestionLive(t *testing.T) {
 		fw, got, ended, cancel := asked(t, seamtest.K7F2(), at)
 		defer cancel()
 		fw.events <- flow.Event{Entry: seam.Entry{Time: seamtest.At(14, 10, 0), Event: seam.Answered{
-			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt,
+			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaApprove,
 		}}}
 		synctest.Wait()
 		if want := "3 resources will be destroyed. Apply 39 changes across 23 units?  approved 14:10 by you"; !strings.Contains(fw.out.settledText(), want) {

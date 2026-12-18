@@ -1,21 +1,16 @@
 // Package scaffold makes what terrace init sets up in the folder that is,
 // or will be, terrace's root: a starting terrace.hcl where the repo has
-// none, terrace's section of the project's CLAUDE.md, and the removal of
-// what terrace 0.3.0 wrote into the root's .claude folder: its hook and ask
-// rules in .claude/settings.json, and its guide as a skill.
+// none, and terrace's section of the project's CLAUDE.md.
 package scaffold
 
 import (
 	"bytes"
-	"cmp"
 	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/leeovery/terrace/internal/errkind"
 	"github.com/leeovery/terrace/internal/repo"
@@ -27,11 +22,6 @@ const (
 	// other place, which init writes where it's the project's only one.
 	memoryFile       = "CLAUDE.md"
 	claudeMemoryFile = ".claude/CLAUDE.md"
-	// settingsFile is the project's Claude Code settings.
-	settingsFile = ".claude/settings.json"
-	// skillFile is the skill terrace 0.3.0 wrote, in its folder skillDir.
-	skillDir  = ".claude/skills/terrace"
-	skillFile = skillDir + "/SKILL.md"
 )
 
 // starter is the terrace.hcl init writes: as strict as none.
@@ -51,25 +41,20 @@ type Action string
 
 // The actions.
 const (
-	Wrote   Action = "wrote"
-	Kept    Action = "kept"
-	Removed Action = "removed"
+	Wrote Action = "wrote"
+	Kept  Action = "kept"
 )
 
 // What is what of a file an action is on.
 type What string
 
-// What init writes, keeps and removes.
+// What init writes and keeps.
 const (
 	// WhatConfig is terrace.hcl: a starting one written, or the repo's
 	// own kept.
 	WhatConfig What = "config"
 	// WhatSection is terrace's section of CLAUDE.md.
 	WhatSection What = "section"
-	// WhatWiring is terrace 0.3.0's hook and ask rules in the settings.
-	WhatWiring What = "wiring"
-	// WhatSkill is terrace 0.3.0's guide, as a skill.
-	WhatSkill What = "skill"
 )
 
 // Change is an action on a file, File its absolute path.
@@ -79,10 +64,6 @@ type Change struct {
 	File   string
 	// Created is whether Wrote made the file.
 	Created bool
-	// Hooks and AskRules count what WhatWiring removed of each, and Gone
-	// is whether the file went with them, as they were all it held.
-	Hooks, AskRules int
-	Gone            bool
 }
 
 // Plan is what init does in a root: its changes, in the order it makes
@@ -90,26 +71,15 @@ type Change struct {
 type Plan struct {
 	Changes []Change
 	writes  []file
-	removes []string
-	// emptied are folders Make removes where its removals leave them
-	// empty.
-	emptied []string
 }
 
 // Survey reads root and is what init does there, nothing written. config is
 // the repo's terrace.hcl, empty where it has none, which init then writes
-// in root. A settings file that isn't Claude Code's JSON is a
-// *SettingsError, and a file that can't be read a *FileError.
+// in root. A file that can't be read is a *FileError.
 func Survey(root, config string) (Plan, error) {
 	var p Plan
 	p.config(root, config)
 	if err := p.memory(root); err != nil {
-		return Plan{}, err
-	}
-	if err := p.settings(root); err != nil {
-		return Plan{}, err
-	}
-	if err := p.skill(root); err != nil {
 		return Plan{}, err
 	}
 	return p, nil
@@ -182,32 +152,7 @@ func withSection(doc []byte) []byte {
 	return append(append(out, "\n\n"...), section...)
 }
 
-// skill removes terrace 0.3.0's skill from root, where its SKILL.md is
-// terrace's, and the folders that leaves empty.
-func (p *Plan) skill(root string) error {
-	path := filepath.Join(root, filepath.FromSlash(skillFile))
-	doc, err := readFile(path)
-	if err != nil || !bytes.HasPrefix(doc, []byte(oldSkillHead)) {
-		return err
-	}
-	dir := filepath.Join(root, filepath.FromSlash(skillDir))
-	p.Changes = append(p.Changes, Change{Action: Removed, What: WhatSkill, File: path})
-	p.removes = append(p.removes, path)
-	p.emptied = append(p.emptied, dir, filepath.Dir(dir), filepath.Dir(filepath.Dir(dir)))
-	return nil
-}
-
-// oldSkillHead is how the skill of every terrace that wrote one begins:
-// its front matter, then the agent's guide's title.
-const oldSkillHead = `---
-name: terrace
-description: How to plan, apply and destroy this repo's infrastructure through terrace, which runs Terragrunt and OpenTofu as shared runs the user approves. Use it for any plan, apply, destroy, import, move or state change here, and when a terrace run waits for approval.
----
-
-# terrace: the agent's guide
-`
-
-// FileError is a file init can't read, write or remove, as Op says.
+// FileError is a file init can't read or write, as Op says.
 type FileError struct {
 	Op   Op
 	Path string
@@ -219,9 +164,8 @@ type Op string
 
 // The ops.
 const (
-	OpRead   Op = "read"
-	OpWrite  Op = "write"
-	OpRemove Op = "remove"
+	OpRead  Op = "read"
+	OpWrite Op = "write"
 )
 
 func (e *FileError) Error() string { return fmt.Sprintf("%s %s: %v", e.Op, e.Path, e.Err) }
@@ -242,42 +186,11 @@ func readFile(path string) ([]byte, error) {
 	return b, nil
 }
 
-// Make makes p's changes: the files it writes, then those it removes, then
-// the folders that leaves empty. It stops at the first that fails, a
-// *FileError.
+// Make writes p's files, and stops at the first that fails, a *FileError.
 func (p Plan) Make() error {
 	for _, f := range p.writes {
 		if err := f.write(); err != nil {
 			return &FileError{Op: OpWrite, Path: f.path, Err: err}
-		}
-	}
-	for _, path := range p.removes {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return &FileError{Op: OpRemove, Path: path, Err: err}
-		}
-	}
-	return removeEmptied(p.emptied)
-}
-
-// removeEmptied removes each of dirs that's a real folder left empty, a
-// folder below another first, and leaves the rest alone, links among them.
-func removeEmptied(dirs []string) error {
-	deepest := slices.SortedFunc(slices.Values(dirs), func(a, b string) int {
-		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
-	})
-	for _, dir := range slices.Compact(deepest) {
-		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-			continue // gone, or a link, which is never removed
-		}
-		entries, err := os.ReadDir(dir)
-		if err == nil && len(entries) > 0 {
-			continue
-		}
-		if err == nil {
-			err = os.Remove(dir)
-		}
-		if err != nil {
-			return &FileError{Op: OpRemove, Path: dir, Err: err}
 		}
 	}
 	return nil

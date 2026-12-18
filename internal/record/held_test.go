@@ -80,7 +80,7 @@ func overlaps(err error, run *record.Run) bool {
 func TestAHeldClickIsAlreadyApproved(t *testing.T) {
 	answers := map[string]func(*record.Run) (record.RunState, error){
 		"Approve": func(r *record.Run) (record.RunState, error) {
-			return r.Approve(t.Context(), q1, seam.ByAgent, seam.ViaPrompt)
+			return r.Approve(t.Context(), q1, seam.ByAgent, seam.ViaApprove)
 		},
 		"Reject": func(r *record.Run) (record.RunState, error) {
 			return r.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)

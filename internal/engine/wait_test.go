@@ -328,7 +328,7 @@ func TestALateAnswerToAPassedQuestionApprovesNothing(t *testing.T) {
 		q := w.state().Question
 		w.finish(done)
 
-		_, err := w.run.Approve(t.Context(), q, seam.ByYou, seam.ViaPrompt)
+		_, err := w.run.Approve(t.Context(), q, seam.ByYou, seam.ViaApprove)
 
 		if _, ok := errors.AsType[*record.NotWaitingError](err); !ok {
 			t.Errorf("Approve(%+v) after the expiry error = %v, want a *NotWaitingError", q, err)

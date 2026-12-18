@@ -181,7 +181,7 @@ func sampleEntries() []seam.Entry {
 		{Time: at(2), Event: seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: at(60), SignIn: "acme-prod-delete"}},
 		{Time: at(7), Event: seam.ApplyStarted{Round: 2}},
 		{Time: at(8), Event: seam.Answered{
-			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt,
+			Question: seam.Question{Round: 1, Seq: 1}, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaApprove,
 		}},
 		{Time: at(8), Event: seam.ClickHeld{
 			Question: seam.Question{Round: 1, Seq: 1}, Profile: "acme-prod",

@@ -32,8 +32,8 @@ func TestExecutePrintsTheVersion(t *testing.T) {
 	}
 }
 
-// The usage lists every command but the run's process and the hook
-// terrace 0.3.0 wired into Claude Code, which people never run.
+// The usage lists every command but the run's process, which people never
+// run.
 func TestExecutePrintsUsage(t *testing.T) {
 	const usage = "Plan and apply with your AI agent, over Terragrunt, with your approval where it matters\n" +
 		"\n" +

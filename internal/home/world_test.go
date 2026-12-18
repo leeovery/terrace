@@ -238,7 +238,8 @@ func k7f2() listview.Run {
 			change(seam.ChangeKindChange, "aws_security_group.db", "ingress"),
 			change(seam.ChangeKindReplace, "aws_db_instance.main", "engine_version", "parameter_group_name"),
 			change(seam.ChangeKindChange, "aws_iam_role_policy.snapshot_export", "policy"),
-		}}}}
+		}}},
+		Applies: []unit.Path{prod("api/database")}}
 	return listview.Run{Target: "acme-prod/production", RunStarted: run, StartedAt: seamtest.At(14, 0, 0),
 		State: seam.StateWaiting, Needs: seam.NeedClickAndSignin, ExpiresAt: summary.ExpiresAt, Summary: summary}
 }

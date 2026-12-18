@@ -74,6 +74,7 @@ func fullSummary() seam.Summary {
 				}},
 			}},
 		},
+		Applies: []unit.Path{vpc, database},
 		Flags: []seam.Flag{
 			{Level: seam.FlagLevelRed, Kind: seam.FlagKindReplace, Address: "aws_db_instance.main", Unit: database,
 				ForcedBy: []string{"engine_version"}, HoldsData: true},

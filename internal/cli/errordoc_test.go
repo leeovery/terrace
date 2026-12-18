@@ -405,7 +405,6 @@ func TestACommandSaysWhatArgumentsItTakes(t *testing.T) {
 		{[]string{"ls", "a", "b"}, "ls takes at most one path, not 2: terrace ls [path]"},
 		{[]string{"approve"}, "approve needs a run's code: terrace approve <code>"},
 		{[]string{"approve", "k7f2", "b6m3"}, "approve takes one run's code, not 2: terrace approve <code>"},
-		{[]string{"hook", "x"}, "hook takes no arguments: terrace hook"},
 		{[]string{"init", "x"}, "init takes no arguments: terrace init"},
 		{[]string{"setup", "x"}, "setup takes no arguments: terrace setup"},
 	}

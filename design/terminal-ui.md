@@ -505,7 +505,7 @@ Every command in `docs/design.md` §4.7, and the frames that draw it.
 | `Summary` | the round, n of m; when it was planned and when it expires; the approval it needs (`none`, `click` or `click_and_signin`: approval, or approval then the delete sign-in); the flags (level, kind, address, unit, the facts of the detail); the totals by kind; what's destroyed or replaced (kind, address, unit, why); the units with changes; the unchanged and excluded units |
 | `NoteAttached` | the agent's text and the time |
 | `ApprovalWaiting` | the round, the need, the expiry; where it asks for the delete sign-in, the sign-in's profile (`signin`), and that it isn't set up (`signin_missing`) where the tier names one the AWS config didn't make a sign-in as the run started |
-| `Answered` | approved, rejected or expired; when; by whom; from where (a terminal, `approve`, or, in terrace 0.3.0's records, Claude Code's prompt) |
+| `Answered` | approved, rejected or expired; when; by whom; from where (a terminal or `approve`) |
 | `SignInStarted` | the delete sign-in's user, what the plan deletes or replaces, and when the code expires. The link and code never enter the record: the sign-in view in the person's terminal gets them from the device sign-in it starts itself (decisions 36, 47) |
 | `SignedIn` | the time |
 | `RoundFinished` | the round, the units applied and their totals, its time, and the units that wait for the next round with the units they read from |

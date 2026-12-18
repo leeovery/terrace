@@ -289,11 +289,7 @@ func (v *View) noteRows(s *sheet, text string, at time.Time) {
 // wait for the next round, which says so on its own row, nor the changes
 // of a unit the round doesn't apply, raised with the round that does.
 func raises(sum seam.Summary) func(seam.Flag) bool {
-	applies := sum.Applies
-	if len(applies) == 0 && sum.Needs != seam.NeedNone {
-		applies = sum.ApplyUnits()
-	}
 	return func(f seam.Flag) bool {
-		return f.Kind != seam.FlagKindNextRound && (!f.Kind.OfChange() || f.Unit.IsZero() || slices.Contains(applies, f.Unit))
+		return f.Kind != seam.FlagKindNextRound && (!f.Kind.OfChange() || f.Unit.IsZero() || slices.Contains(sum.Applies, f.Unit))
 	}
 }

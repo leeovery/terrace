@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"slices"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -43,24 +42,6 @@ func TestRunRefusesAnUnknownCommand(t *testing.T) {
 
 	if want := "terrace: there's no command \"frobnicate\"\n\nnext\n  see the commands\n    terrace --help\n"; code != 2 || stdout != "" || stderr != want {
 		t.Errorf("run(frobnicate) = %d, stdout %q, stderr %q; want 2 and %q", code, stdout, stderr, want)
-	}
-}
-
-// The hook terrace 0.3.0 wired reads the tool call Claude Code sends on
-// the process's stdin, and lets it through, saying nothing.
-func TestRunGivesTheHookItsStdin(t *testing.T) {
-	var out, errOut bytes.Buffer
-	p := process{
-		args:   []string{"hook"},
-		stdin:  strings.NewReader(`{"tool_name": "Bash", "tool_input": {"command": "tofu apply"}}`),
-		stdout: &out, stderr: &errOut,
-	}
-	p.app.Getenv = noEnv
-
-	code := run(t.Context(), p)
-
-	if code != 0 || out.String() != "" || errOut.String() != "" {
-		t.Errorf("run(hook) = %d, %q, %q; want 0 and nothing written", code, out.String(), errOut.String())
 	}
 }
 

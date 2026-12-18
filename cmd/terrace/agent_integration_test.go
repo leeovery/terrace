@@ -12,50 +12,25 @@ import (
 	"github.com/leeovery/terrace/internal/seam"
 )
 
-// The agent's side end to end: terrace init in a demo world's estate,
-// the agent's approve refused, and the hook terrace 0.3.0 wired letting
-// every call through, each run as the agent runs it, with no terminal.
+// The agent's side end to end: terrace init in a demo world's estate, and
+// the agent's approve refused, each run as the agent runs it, with no
+// terminal.
 
-// 0.3.0's Claude Code wiring, as terrace claude wrote it, with a rule of
-// the estate's own beside it.
-const wired = `{
-  "permissions": {
-    "ask": ["Bash(git status)", "Bash(terrace approve *)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)", "Edit(/.claude/settings.local.json)"]
-  },
-  "hooks": {
-    "PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "onFailure": "block"}]}]
-  }
-}
-`
-
-// terrace init in the estate keeps its terrace.hcl, adds terrace's
-// section to a new CLAUDE.md, and takes 0.3.0's wiring out of its
-// settings, keeping the estate's own rule; run again, it keeps all it
-// wrote and changes nothing.
+// terrace init in the estate keeps its terrace.hcl and adds terrace's
+// section to a new CLAUDE.md; run again, it keeps all it wrote and
+// changes nothing.
 func TestE2EInitSetsTheEstateUp(t *testing.T) {
 	w := newWorld(t, "fresh")
-	settings := filepath.Join(w.root, ".claude", "settings.json")
-	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(settings, []byte(wired), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
 	code, out := w.terrace("init")
 
 	for _, want := range []string{
-		"\n  kept     terrace.hcl            the repo's own policy, left as it is\n",
-		"\n  wrote    CLAUDE.md              a new file, with terrace's section",
-		"\n  removed  .claude/settings.json  terrace 0.3.0's hook and 4 ask rules\n",
+		"\n  kept   terrace.hcl  the repo's own policy, left as it is\n",
+		"\n  wrote  CLAUDE.md    a new file, with terrace's section",
 	} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("terrace init = %d, %q; want 0, and %q", code, out, want)
 		}
-	}
-	first, err := os.ReadFile(settings)
-	if err != nil || strings.Contains(string(first), "terrace") || !strings.Contains(string(first), `"Bash(git status)"`) {
-		t.Errorf("the settings once set up =\n%s\n%v; want the estate's rule alone", first, err)
 	}
 	memory, err := os.ReadFile(filepath.Join(w.root, "CLAUDE.md"))
 	if err != nil || !strings.HasPrefix(string(memory), "## Infrastructure with terrace\n") {
@@ -97,24 +72,5 @@ func TestE2EAgentsApproveIsRefused(t *testing.T) {
 	}
 	if again := w.asked(r.Code, 1); again.State != seam.StateWaiting {
 		t.Errorf("the run after approve = %s, want still waiting", again.State)
-	}
-}
-
-// The hook 0.3.0 wired lets every call through: it reads the call, says
-// nothing and exits 0, even on a raw apply 0.3.0 refused.
-func TestE2EThe03HookLetsEveryCallThrough(t *testing.T) {
-	w := newWorld(t, "fresh")
-	call, err := json.Marshal(map[string]any{
-		"session_id": "4f1c2a9e", "cwd": w.root, "hook_event_name": "PreToolUse", "tool_name": "Bash",
-		"tool_input": map[string]any{"command": "terragrunt apply", "description": "Apply it"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	got := w.invokeOn(string(call), "hook")
-
-	if got.err != nil || got.code != 0 || got.stdout != "" || got.stderr != "" {
-		t.Errorf("terrace hook = %d, %q, %q, %v; want 0 and nothing written", got.code, got.stdout, got.stderr, got.err)
 	}
 }

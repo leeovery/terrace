@@ -60,12 +60,12 @@ func count(t *testing.T, run *record.Run, typ seam.Type) int {
 func TestApproveLandsTheClickOnTheQuestionItNames(t *testing.T) {
 	run := waitingRun(t, openStore(t, newClock()), seam.NeedClick, api)
 
-	st, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaPrompt)
+	st, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaApprove)
 
 	if err != nil {
 		t.Fatalf("Approve() error = %v", err)
 	}
-	want := seam.Answered{Question: q1, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}
+	want := seam.Answered{Question: q1, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaApprove}
 	if st.State != seam.StateApplying || st.Answer == nil || st.Answer.Answered != want {
 		t.Errorf("Approve() = %s answered %+v, want applying, answered %+v", st.State, st.Answer, want)
 	}
@@ -91,23 +91,6 @@ func TestApproveRefusesAQuestionWhoseSignInIsntSetUp(t *testing.T) {
 	}
 	if st, err := run.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal); err != nil || st.State != seam.StateRejected {
 		t.Errorf("Reject() after = %s, %v; want the run still waiting, and rejected", st.State, err)
-	}
-}
-
-// A question from a record 0.3.0 wrote where the tier named no delete
-// sign-in, carrying signin_missing and no profile, is refused as one whose
-// sign-in isn't set up: its need was fixed as the run started, so only a
-// new plan can be approved, never a sign-in to no profile.
-func TestApproveRefusesAnOldQuestionThatCarriesSignInMissing(t *testing.T) {
-	run := startRun(t, openStore(t, newClock()), apply(api))
-	appendAll(t, run, summary(1, 1, seam.NeedClickAndSignin, api))
-	writeRaw(t, eventsFile(run), `{"type":"ApprovalWaiting","time":"2026-11-17T14:01:00Z","payload":`+
-		`{"round":1,"needs":"click_and_signin","expires_at":"2026-11-17T15:00:00Z","signin_missing":true}}`+"\n")
-
-	st, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
-
-	if _, ok := errors.AsType[*record.SignInMissingError](err); !ok || st.State == seam.StateSigningIn {
-		t.Errorf("Approve() = %s, %v; want a *SignInMissingError, the run not signing in", st.State, err)
 	}
 }
 
@@ -160,7 +143,7 @@ func TestApproveRefusesARunThatIsntWaiting(t *testing.T) {
 			run := startRun(t, openStore(t, newClock()), apply(api))
 			tt.arrange(t, run)
 
-			_, err := run.Approve(t.Context(), q1, seam.ByAgent, seam.ViaPrompt)
+			_, err := run.Approve(t.Context(), q1, seam.ByAgent, seam.ViaApprove)
 
 			if got := notWaiting(t, err).Run.State; got != tt.want {
 				t.Errorf("Approve() refused a run that's %s, want it %s", got, tt.want)
@@ -177,7 +160,7 @@ func TestASecondApproveIsToldOfTheFirst(t *testing.T) {
 	approve(t, run, q1)
 	clk.advance(time.Minute)
 
-	_, err := run.Approve(t.Context(), q1, seam.ByAgent, seam.ViaPrompt)
+	_, err := run.Approve(t.Context(), q1, seam.ByAgent, seam.ViaApprove)
 
 	got := notWaiting(t, err).Answered
 	if got == nil || got.Answered.Answer != seam.AnswerApproved || !got.At.Equal(epoch.Add(10*time.Minute)) ||
@@ -197,7 +180,7 @@ func TestAnAnswerToAQuestionSincePassedIsRefused(t *testing.T) {
 	appendAll(t, run, seam.RoundFinished{Round: 1, Applied: []unit.Path{database}, Waiting: []seam.UnitWait{waits(etl)}},
 		summary(2, 2, seam.NeedClick, etl), asks(2, seam.NeedClick))
 
-	_, err := run.Approve(t.Context(), q1, seam.ByAgent, seam.ViaPrompt)
+	_, err := run.Approve(t.Context(), q1, seam.ByAgent, seam.ViaApprove)
 
 	refusal := notWaiting(t, err)
 	if refusal.Asked != q1 || refusal.Answered == nil || refusal.Answered.Answered.By != seam.ByYou ||
@@ -222,7 +205,7 @@ func TestALateApproveFindsTheRunExpired(t *testing.T) {
 	withPlan(t, run, api)
 	clk.advance(61 * time.Minute)
 
-	_, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaPrompt)
+	_, err := run.Approve(t.Context(), q1, seam.ByYou, seam.ViaApprove)
 
 	refusal := notWaiting(t, err)
 	expiry := epoch.Add(time.Hour)
@@ -731,7 +714,7 @@ func TestAnswersRacingLetTheFirstWin(t *testing.T) {
 					wg.Go(func() {
 						<-ready
 						if i%2 == 0 {
-							_, errs[i] = handle.Approve(t.Context(), q1, seam.ByAgent, seam.ViaPrompt)
+							_, errs[i] = handle.Approve(t.Context(), q1, seam.ByAgent, seam.ViaApprove)
 						} else {
 							_, errs[i] = handle.Reject(t.Context(), q1, seam.ByYou, seam.ViaTerminal)
 						}
