@@ -156,6 +156,16 @@ func (a App) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 	return o.Open(ctx, cwd)
 }
 
+// OpenExisting opens the run records of the repo cwd is in where they're
+// already kept, making no state folder.
+func (a App) OpenExisting(ctx context.Context, cwd string) (runs.Repo, error) {
+	o, err := a.opener()
+	if err != nil {
+		return runs.Repo{}, err
+	}
+	return o.OpenExisting(ctx, cwd)
+}
+
 // Git is git, as terrace runs it.
 func (a App) Git() git.Client { return a.git() }
 

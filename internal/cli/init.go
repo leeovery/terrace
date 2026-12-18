@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -75,19 +76,34 @@ func (c commands) initRoot(cmd *cobra.Command) (runs.Repo, error) {
 // it would nest them, which every command below refuses. A path git
 // tracks that's gone from the disk is none.
 func (c commands) noConfigBelow(cmd *cobra.Command, r runs.Repo) error {
-	if r.GitTop == "" || c.deps.Git == nil {
+	if r.GitTop == "" {
 		return nil
 	}
-	found, err := c.deps.Git.FilesNamed(cmd.Context(), r.Root, repo.ConfigFile)
-	if err != nil {
+	found, err := c.configsBelow(cmd.Context(), r.Root)
+	if err != nil || len(found) == 0 {
 		return err
 	}
-	for _, f := range found {
+	return &configBelowError{path: found[0]}
+}
+
+// configsBelow are the terrace.hcl files in dir or below it, in the git
+// work tree dir is in, as git lists them, in any case, as the file system
+// finds them: a path git tracks that's gone from the disk is none.
+func (c commands) configsBelow(ctx context.Context, dir string) ([]string, error) {
+	if c.deps.Git == nil {
+		return nil, nil
+	}
+	listed, err := c.deps.Git.FilesNamed(ctx, dir, repo.ConfigFile)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, f := range listed {
 		if _, err := os.Lstat(f); err == nil {
-			return &configBelowError{path: f}
+			found = append(found, f)
 		}
 	}
-	return nil
+	return found, nil
 }
 
 // configBelowError refuses init above a terrace.hcl in the same git work
@@ -118,6 +134,12 @@ func configBelowNext(e *configBelowError, cwd string) []stepJSON {
 		{Lead: "to work in that estate", Command: shellword.Join("cd", dir)},
 		{Lead: "to set up another estate in this folder, write its terrace.hcl here first", Command: "terrace init"},
 	}
+}
+
+// cdTo is the command that changes from cwd to dir.
+func cdTo(cwd, dir string) string {
+	rel, _ := fromCwd(dir, cwd)
+	return shellword.Join("cd", rel)
 }
 
 // fromCwd is dir as a folder from cwd, written from ./ where it's below,

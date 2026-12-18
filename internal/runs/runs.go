@@ -46,6 +46,18 @@ type Repo struct {
 // doesn't stop it: only a start refuses one, and a run under way must
 // still be read, waited on and cancelled (4.8.8).
 func (o Opener) Open(ctx context.Context, cwd string) (Repo, error) {
+	return o.open(ctx, cwd, record.Open)
+}
+
+// OpenExisting opens the run records of the repo cwd is in as Open does,
+// but only where they're already kept, making no state folder: its Store
+// is nil where there are none. Reading its runs settles them, as every
+// reader does.
+func (o Opener) OpenExisting(ctx context.Context, cwd string) (Repo, error) {
+	return o.open(ctx, cwd, record.OpenExisting)
+}
+
+func (o Opener) open(ctx context.Context, cwd string, opens func(record.Config) (*record.Store, error)) (Repo, error) {
 	where, r, err := o.locate(ctx, cwd)
 	if err != nil {
 		return Repo{}, err
@@ -55,7 +67,7 @@ func (o Opener) Open(ctx context.Context, cwd string) (Repo, error) {
 	if err != nil {
 		return Repo{}, err
 	}
-	where.Store, err = record.Open(o.Records.For(id, conf))
+	where.Store, err = opens(o.Records.For(id, conf))
 	if err != nil {
 		return Repo{}, err
 	}
