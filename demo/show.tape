@@ -16,11 +16,12 @@ Type 'a'
 Wait@3m
 Type `K="$(terrace runs --json | sed -n 's/^ *"code": "\(.*\)",$/\1/p' | head -n 1)"` Enter
 Wait
-Type 'clear' Enter
+Type 'clear; history -s "terrace show $K"' Enter
 Wait
 Show
 
-Type 'terrace show $K' Enter
+Up
+Enter
 Wait
 Wait+Screen /terrace  apply acme-shared\/shared\/ecr/
 Sleep 3s

@@ -30,7 +30,7 @@ An agent that runs Terragrunt itself can apply whatever its AWS login allows, an
 - **Policy by unit, not by command.** Tiers in `terrace.hcl` match units by path, and a folder run takes the strictest tier among its units. [terrace.hcl](docs/config.md)
 - **An approval only you give.** A run in a `human` tier waits for `a` in your own terminal, or your own `terrace approve`. The agent's approve is refused, and words in chat never approve. [Agents](docs/agents.md)
 - **What you approve is what applies.** The question shows each unit's plan as OpenTofu writes it, and an apply uses exactly those saved plan files. A stale plan never applies. A destroy is the exception: it plans again as it runs. [Known limits](docs/known-limits.md)
-- **Deletes lead what you approve.** A plan that deletes or replaces says how many resources it destroys before anything else. Where a tier names a delete sign-in, a delete there also needs a second AWS sign-in in your browser, as a user allowed to delete. [Logins and the delete sign-in](docs/credentials.md)
+- **Deletes lead what you approve.** A plan that deletes or replaces says how many resources it destroys before anything else. If a tier names a delete sign-in, a delete there also needs a second AWS sign-in in your browser, as a user allowed to delete. [Logins and the delete sign-in](docs/credentials.md)
 - **The wrong account is refused.** With the account guard set, terrace checks that a run's login reaches the account ID in the unit's `account.hcl`, before it touches state. [terrace.hcl](docs/config.md)
 
 With no `terrace.hcl` at all, plans run anywhere, and every apply and destroy waits for you.
@@ -62,23 +62,24 @@ To remove it, run `brew uninstall terrace`. For the `go install` route, delete `
 
 ## Quick start
 
-Paste this into Claude Code, in your estate:
+Paste this into a Claude Code session in your estate:
 
 ```text
-Set this estate up with terrace: run terrace
-setup and follow it. If terrace is missing,
-install it first with
+Set this estate up with terrace: run
+terrace setup and follow it. If terrace is
+missing, install it first with
 brew install leeovery/tools/terrace.
 ```
 
 Claude then sets terrace up with you, asking only what the estate's files can't tell it:
 
-- Claude checks that Terragrunt and OpenTofu or Terraform are installed, then reads the estate: its accounts, its root config and the files that hold each account's ID.
-- Claude proposes the tiers: which parts of the estate need your approval to apply or destroy, and which AWS profiles each one uses. You correct it, and Claude keeps to what you agree.
-- Claude runs `terrace init`. It writes a starting `terrace.hcl`, as strict as no file, and adds a short section to `CLAUDE.md` telling any agent there to read `terrace agent` first. Then Claude writes your tiers into `terrace.hcl`.
-- Claude checks every unit's tier with `terrace ls` and each login with `terrace accounts`, and asks you to commit both files.
+- Claude checks that Terragrunt and OpenTofu or Terraform are installed. Then it reads the estate: its accounts, its root config and where each account's ID is kept.
+- Claude proposes the tiers: which parts of the estate need your approval to apply or destroy, and which AWS profiles each one uses. It also proposes the account guard, which checks that each run reaches the account it should. You correct it, and Claude keeps to what you agree.
+- Claude runs `terrace init`. It writes a starting `terrace.hcl`, as strict as no file. It also adds a short section to `CLAUDE.md` telling any agent there to read `terrace agent` first. Then Claude writes your tiers into `terrace.hcl`.
+- If a profile a tier names isn't in your AWS config, Claude gives you the lines to add, and you add them. terrace never writes your AWS config.
+- Claude checks every unit's tier with `terrace ls` and each login with `terrace accounts`. Then it asks you to commit `terrace.hcl` and `CLAUDE.md`.
 
-To see the guide Claude follows, read [Setting up](docs/setup.md). To set up by hand instead, run `terrace init` in the estate's root, write your tiers into `terrace.hcl`, and commit both files. [terrace.hcl](docs/config.md) lists every setting.
+To see the guide Claude follows, read [Setting up](docs/setup.md). To set up by hand instead, run `terrace init` in the estate's root and write your tiers into `terrace.hcl`. Check them with `terrace ls` and `terrace accounts`, then commit both files. [terrace.hcl](docs/config.md) lists every setting.
 
 ## Your first plan
 
@@ -91,7 +92,7 @@ terrace plan acme-prod/production
 terrace
 ```
 
-A plan shows a small live block while its units run, a line each, with OpenTofu's latest words. Then it prints each changing unit's plan into your scrollback, with the risks under them. A question follows, such as `Nothing will be destroyed. Apply 11 changes across 5 units?` Press `a` to apply exactly the plan you read, or `q` for not now. Until it expires, the plan can still be applied with `terrace watch`.
+A plan shows a small live block while its units run, a line each, with OpenTofu's latest words. Then it prints each changing unit's plan into your scrollback, with the risks under them. A question follows, such as `2 resources will be destroyed. Apply 11 changes across 5 units?` Press `a` to apply exactly the plan you read, or `q` for not now. Until it expires, the plan can still be applied with `terrace watch`.
 
 ## The approval gate
 
