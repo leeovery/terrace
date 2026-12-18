@@ -19,13 +19,17 @@ import (
 // workTree answers as git does for the folders of one work tree, whose top
 // is top, every other folder in none; top empty, every folder in none. It
 // lists gone, paths git tracks that are gone from the disk, beside those
-// on it.
+// on it. Where failed is set, git fails with it.
 type workTree struct {
-	top  string
-	gone []string
+	top    string
+	gone   []string
+	failed error
 }
 
 func (g workTree) Tops(_ context.Context, dir string) (top, common string, err error) {
+	if g.failed != nil {
+		return "", "", g.failed
+	}
 	if g.top == "" || dir != g.top && !strings.HasPrefix(dir, g.top+"/") {
 		return "", "", fmt.Errorf("git rev-parse in %s: %w", dir, git.ErrNotRepository)
 	}

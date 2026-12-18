@@ -1,3 +1,3 @@
-# The estate you're in
+# This folder, as terrace reads it
 
 There's no `terrace.hcl` at or above this folder, and it isn't in a git work tree. terrace runs from an estate's folder: `cd` into the estate, or run `terrace setup`, which prints the guide to setting one up.

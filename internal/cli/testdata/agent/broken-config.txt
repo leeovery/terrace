@@ -1,4 +1,4 @@
-# The estate you're in
+# This folder, as terrace reads it
 
 This folder is the estate's root: it holds `terrace.hcl`. Run terrace here or in a folder below it.
 

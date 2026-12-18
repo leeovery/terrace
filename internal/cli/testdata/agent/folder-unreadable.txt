@@ -1,6 +1,6 @@
-# The estate you're in
+# This folder, as terrace reads it
 
-terrace can't tell which folder this is: couldn't read the folder you're in
+terrace can't tell which folder this is: couldn't read the folder you're in.
 
 ```text
 getwd: no such file or directory

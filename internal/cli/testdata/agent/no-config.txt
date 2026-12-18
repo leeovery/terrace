@@ -1,7 +1,3 @@
-# The estate you're in
+# This folder, as terrace reads it
 
-There's no `terrace.hcl` at or above this folder, or below it in this git work tree. terrace runs from an estate's folder: `cd` into the estate, or run `terrace setup`, which prints the guide to setting one up.
-
-## Tiers
-
-With no `terrace.hcl`, every apply and destroy here waits for the user's approval.
+There's no `terrace.hcl` at or above this folder, or below it in this git work tree. terrace takes the work tree's top, this folder, as the estate, with no policy, so every apply and destroy waits for the user's approval. If the estate is elsewhere, `cd` into it; to set terrace up, read the guide `terrace setup` prints.

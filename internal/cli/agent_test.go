@@ -3,20 +3,25 @@ package cli_test
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/leeovery/terrace/internal/config"
+	"github.com/leeovery/terrace/internal/git"
 	"github.com/leeovery/terrace/internal/guide"
 	"github.com/leeovery/terrace/internal/record"
+	"github.com/leeovery/terrace/internal/repo"
 	"github.com/leeovery/terrace/internal/runs"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
-// estateRecords finds the repo on disk, as the app does, its runs the
-// world's own.
+// estateRecords finds the repo on disk, as the app does, its runs those
+// kept in store.
 type estateRecords struct {
 	finder runs.Opener
 	store  *record.Store
@@ -32,8 +37,14 @@ func (e estateRecords) Open(ctx context.Context, cwd string) (runs.Repo, error) 
 	return r, err
 }
 
-// tiered is a terrace.hcl with tiers, one naming a delete sign-in and one
-// plan arguments.
+func (e estateRecords) OpenExisting(ctx context.Context, cwd string) (runs.Repo, error) {
+	return e.Open(ctx, cwd)
+}
+
+// tiered is a terrace.hcl with tiers: in file order, one whose destroy
+// never runs, one waiting for both verbs, one allowing an apply with two
+// globs, one allowing both, and one taking plan arguments; each but the
+// last naming a delete sign-in.
 const tiered = `default {
   apply   = "human"
   destroy = "human"
@@ -48,10 +59,28 @@ tier "production" {
   delete_signin = "{account}-delete"
 }
 
+tier "shared" {
+  match         = ["*/shared/**"]
+  apply         = "human"
+  destroy       = "human"
+  plan_profile  = "{account}"
+  apply_profile = "{account}-apply"
+  delete_signin = "{account}-delete"
+}
+
 tier "staging" {
-  match         = ["*/staging/**", "*/sandbox/**"]
+  match         = ["*/staging/**", "*/preview/**"]
   apply         = "allow"
   destroy       = "human"
+  plan_profile  = "{account}"
+  apply_profile = "{account}-apply"
+  delete_signin = "{account}-delete"
+}
+
+tier "sandbox" {
+  match         = ["*/sandbox/**"]
+  apply         = "allow"
+  destroy       = "allow"
   plan_profile  = "{account}"
   apply_profile = "{account}-apply"
   delete_signin = "{account}-delete"
@@ -101,7 +130,38 @@ func inEstate(t *testing.T, tree func(string) workTree, conf string, cwd ...stri
 	return w, dir
 }
 
-// Decision D7d9w9: terrace agent says where the estate it runs in stands,
+// gitFails is a work tree whose git fails, as it does in a repo another
+// user owns.
+func gitFails(dir string) workTree {
+	return workTree{failed: &git.Error{
+		Dir: dir, Args: []string{"rev-parse", "--show-toplevel", "--git-common-dir"},
+		Stderr: "fatal: detected dubious ownership in repository at '" + dir + "'", Err: errors.New("exit status 128"),
+	}}
+}
+
+// unlistable is a store in the state folder dir whose runs can't be
+// listed: its runs folder can't be read.
+func unlistable(w *world, dir string) *record.Store {
+	w.t.Helper()
+	s, err := record.Open(record.Config{
+		Dir: dir, Identity: repo.Identity{Origin: "github.com/acme/infra", Sub: unit.Root()},
+		Now: w.clock.Now, Host: here, LongestPlanExpiry: config.DefaultPlanExpiry,
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	runsDir, err := filepath.Glob(filepath.Join(dir, "*", "runs"))
+	if err != nil || len(runsDir) != 1 {
+		w.t.Fatalf("the store's runs folder = %v, %v", runsDir, err)
+	}
+	if err := os.Chmod(runsDir[0], 0); err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { _ = os.Chmod(runsDir[0], 0o700) })
+	return s
+}
+
+// Decision D7d9w9: terrace agent says where the folder it runs in stands,
 // from terrace.hcl, git and its runs alone, before the guide, which
 // follows it unchanged; and it never fails.
 func TestAgentSaysWhereTheEstateStands(t *testing.T) {
@@ -114,6 +174,7 @@ func TestAgentSaysWhereTheEstateStands(t *testing.T) {
 		arrange func(w *world, dir string)
 	}{
 		{name: "tiers", tree: inWorkTree, conf: tiered},
+		{name: "no-tiers", tree: inWorkTree, conf: "default {\n  apply   = \"allow\"\n  destroy = \"human\"\n}\n"},
 		{name: "runs", tree: inWorkTree, conf: tiered, cwd: []string{"acme-prod"}, arrange: func(w *world, _ string) {
 			w.start(started(config.VerbPlan), seam.RunFinished{End: seam.StateFailed, Round: 1, Rounds: 1})
 			w.clock.set(epoch.Add(time.Minute))
@@ -122,12 +183,25 @@ func TestAgentSaysWhereTheEstateStands(t *testing.T) {
 			w.start(stagingApply(), seam.ApplyStarted{Round: 1}, seam.Progress{Phase: seam.PhaseApply, Round: 1, Done: 1, Total: 2, Running: 1})
 			w.clock.set(epoch.Add(5 * time.Minute))
 		}},
+		{name: "planned", tree: inWorkTree, conf: tiered, arrange: func(w *world, _ string) {
+			w.planned(seam.NeedClick)
+		}},
+		{name: "runs-unlisted", tree: inWorkTree, conf: tiered, arrange: func(w *world, dir string) {
+			r := w.records.(estateRecords)
+			r.store = unlistable(w, filepath.Join(dir, "state"))
+			w.records = r
+		}},
 		{name: "no-config", tree: inWorkTree},
+		{name: "no-config-below-top", tree: inWorkTree, cwd: []string{"modules", "network"}},
 		{name: "config-below", tree: inWorkTree, arrange: func(w *world, dir string) {
 			writeFile(w.t, filepath.Join(dir, "estates", "acme", "terrace.hcl"), tiered)
 			writeFile(w.t, filepath.Join(dir, "estates", "acme-old", "terrace.hcl"), tiered)
 		}},
 		{name: "broken-config", tree: inWorkTree, conf: "tier \"production\" {\n  apply = \"sometimes\"\n"},
+		{name: "nested-config", tree: inWorkTree, conf: tiered, cwd: []string{"acme"}, arrange: func(w *world, dir string) {
+			writeFile(w.t, filepath.Join(dir, "acme", "terrace.hcl"), tiered)
+		}},
+		{name: "git-fails", tree: gitFails},
 		{name: "outside-git", tree: inNoWorkTree},
 		{name: "folder-unreadable", tree: inNoWorkTree, arrange: func(w *world, _ string) {
 			w.cwdErr = errors.New("getwd: no such file or directory")
@@ -146,8 +220,28 @@ func TestAgentSaysWhereTheEstateStands(t *testing.T) {
 			if code != 0 || stderr != "" || !isGuide {
 				t.Fatalf("terrace agent = %d, stderr %q, stdout %q; want 0, and the guide after the section", code, stderr, stdout)
 			}
-			golden(t, filepath.Join("agent", tt.name+".txt"), section)
+			golden(t, filepath.Join("agent", tt.name+".txt"), strings.ReplaceAll(section, dir, "<dir>"))
 		})
+	}
+}
+
+// terrace agent writes nothing: in an estate with no runs kept, it makes
+// no state folder, and lists no runs.
+func TestAgentMakesNoStateFolder(t *testing.T) {
+	w, _ := inEstate(t, inNoWorkTree, tiered)
+	state := filepath.Join(t.TempDir(), "state")
+	w.records = runs.Opener{
+		Finder:  w.records.(estateRecords).finder.Finder,
+		Records: record.Config{Dir: state, Now: w.clock.Now, Host: here},
+	}
+
+	code, stdout, _ := w.terrace("agent")
+
+	if code != 0 || !strings.Contains(stdout, "\n## Tiers\n") || strings.Contains(stdout, "## Runs") {
+		t.Errorf("terrace agent = %d, %q; want 0, the tiers, and no runs", code, stdout)
+	}
+	if _, err := os.Lstat(state); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the state folder after terrace agent = %v; want it absent", err)
 	}
 }
 
