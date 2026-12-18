@@ -58,7 +58,7 @@ go install \
   github.com/leeovery/terrace/cmd/terrace@latest
 ```
 
-To remove it, first delete the hook entry whose command is `terrace hook || exit 2` from `.claude/settings.json` in each repo terrace 0.3.0 set up for Claude Code: without terrace installed, it blocks every shell command there. Then run `brew uninstall terrace`. For the `go install` route, delete `terrace` from `$(go env GOBIN)`, or `$(go env GOPATH)/bin` where that's empty. Your run records stay in `~/.local/state/terrace`.
+To remove it, run `brew uninstall terrace`. For the `go install` route, delete `terrace` from `$(go env GOBIN)`, or `$(go env GOPATH)/bin` where that's empty. Your run records stay in `~/.local/state/terrace`.
 
 ## A first run
 

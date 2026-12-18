@@ -15,6 +15,7 @@ import (
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/terminal"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // press is the keys pressed at approve's question, one at a time, then
@@ -164,7 +165,8 @@ func TestAnAnswerThatTookThoughWhatFollowedFailedSaysSo(t *testing.T) {
 // again once it's done or left standing, as q leaves it, exiting 0.
 func TestAnOfferHeldByAnotherRunStaysUp(t *testing.T) {
 	w := newWorld(t)
-	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClick}
+	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClick,
+		Units: changes(), Applies: []unit.Path{vpc, database}}
 	run := w.start(started(config.VerbPlan), sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt})
 	holding := w.start(started(config.VerbApply))
 

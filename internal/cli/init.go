@@ -18,9 +18,8 @@ import (
 
 // initCommand sets up the folder it runs in as terrace's root, or the
 // root above it where the repo has its terrace.hcl: a starting
-// terrace.hcl where there's none, terrace's section of CLAUDE.md, and
-// terrace 0.3.0's Claude Code wiring removed. It reads every file before
-// it writes any, and says what it wrote, kept and removed.
+// terrace.hcl where there's none, and terrace's section of CLAUDE.md. It
+// reads every file before it writes any, and says what it wrote and kept.
 func (c commands) initCommand() *cobra.Command {
 	var out format
 	cmd := &cobra.Command{
@@ -127,21 +126,19 @@ func configBelowNext(e *configBelowError, cwd string) stepJSON {
 
 // initJSON is what init did, each file a path from root.
 type initJSON struct {
-	Root    string         `json:"root"`
-	Wrote   []initFileJSON `json:"wrote"`
-	Kept    []initFileJSON `json:"kept"`
-	Removed []initFileJSON `json:"removed"`
+	Root  string         `json:"root"`
+	Wrote []initFileJSON `json:"wrote"`
+	Kept  []initFileJSON `json:"kept"`
 }
 
-// initFileJSON is a file init wrote, kept or removed, and what of it, in
-// words.
+// initFileJSON is a file init wrote or kept, and what of it, in words.
 type initFileJSON struct {
 	File string `json:"file"`
 	What string `json:"what"`
 }
 
 func initShape(root string, changes []scaffold.Change) initJSON {
-	out := initJSON{Root: root, Wrote: []initFileJSON{}, Kept: []initFileJSON{}, Removed: []initFileJSON{}}
+	out := initJSON{Root: root, Wrote: []initFileJSON{}, Kept: []initFileJSON{}}
 	for _, ch := range changes {
 		f := initFileJSON{File: underRoot(root, ch.File), What: initWhat(ch)}
 		switch ch.Action {
@@ -149,8 +146,6 @@ func initShape(root string, changes []scaffold.Change) initJSON {
 			out.Wrote = append(out.Wrote, f)
 		case scaffold.Kept:
 			out.Kept = append(out.Kept, f)
-		case scaffold.Removed:
-			out.Removed = append(out.Removed, f)
 		}
 	}
 	return out
@@ -190,36 +185,8 @@ func initWhat(ch scaffold.Change) string {
 			return "a new file, with terrace's section: the agent runs `terrace agent` before any infrastructure command"
 		}
 		return "terrace's section, added at its end: the agent runs `terrace agent` before any infrastructure command"
-	case scaffold.WhatWiring:
-		return wiringRemoved(ch)
-	case scaffold.WhatSkill:
-		return "terrace 0.3.0's guide, as a Claude Code skill"
 	}
 	return string(ch.What)
-}
-
-// wiringRemoved says what of terrace 0.3.0's hook and ask rules init
-// removed from a settings file, and where it removed the file, that it
-// held nothing else.
-func wiringRemoved(ch scaffold.Change) string {
-	var parts []string
-	switch {
-	case ch.Hooks == 1:
-		parts = append(parts, "hook")
-	case ch.Hooks > 1:
-		parts = append(parts, fmt.Sprintf("%d hooks", ch.Hooks))
-	}
-	switch {
-	case ch.AskRules == 1:
-		parts = append(parts, "ask rule")
-	case ch.AskRules > 1:
-		parts = append(parts, fmt.Sprintf("%d ask rules", ch.AskRules))
-	}
-	what := "terrace 0.3.0's " + strings.Join(parts, " and ")
-	if ch.Gone {
-		return what + ", and the file, which held nothing else"
-	}
-	return what
 }
 
 // underRoot is path as a slash path from root, and as given where root is
@@ -235,16 +202,7 @@ func underRoot(root, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// initSettingsUnread words a settings file init can't read as Claude
-// Code's: what's wrong, with JSON's own words as detail.
-func initSettingsUnread(e *scaffold.SettingsError, _ voice) said {
-	return said{
-		lead:   fmt.Sprintf("%s isn't valid Claude Code settings, so terrace init changed nothing", e.Path),
-		detail: detailOf(e.Err.Error()),
-	}
-}
-
-// initFileFailed words a file init couldn't read, write or remove: what it
+// initFileFailed words a file init couldn't read or write: what it
 // was doing, with the system's words as detail.
 func initFileFailed(e *scaffold.FileError, _ voice) said {
 	lead := fmt.Sprintf("terrace init couldn't %s %s, so it stopped there", e.Op, e.Path)

@@ -11,7 +11,7 @@
 {"type":"NoteAttached","time":"2026-11-17T14:05:00Z","payload":{"text":"The upgrade is why this replaces the database."}}
 {"type":"ApprovalWaiting","time":"2026-11-17T14:04:00Z","payload":{"round":1,"needs":"click_and_signin","expires_at":"2026-11-17T15:02:00Z","signin":"acme-prod-delete"}}
 {"type":"ApplyStarted","time":"2026-11-17T14:09:00Z","payload":{"round":2}}
-{"type":"Answered","time":"2026-11-17T14:10:00Z","payload":{"question":{"round":1,"seq":1},"answer":"approved","by":"you","via":"claude_code_prompt"}}
+{"type":"Answered","time":"2026-11-17T14:10:00Z","payload":{"question":{"round":1,"seq":1},"answer":"approved","by":"you","via":"approve"}}
 {"type":"ClickHeld","time":"2026-11-17T14:10:00Z","payload":{"question":{"round":1,"seq":1},"profile":"acme-prod"}}
 {"type":"CancelRequested","time":"2026-11-17T14:17:00Z","payload":{"by":"agent","via":"terminal"}}
 {"type":"SignInStarted","time":"2026-11-17T14:10:00Z","payload":{"user":"acme-prod-delete","deletes":[{"unit":"acme-prod/production/api/database","change":{"kind":"replace","address":"aws_db_instance.main","why":"replace_because_cannot_update","attributes":[{"name":"engine_version","before":"15.4","after":"16.1","why":"forces_replacement","sensitive":false,"known_after_apply":false},{"name":"password","sensitive":true,"known_after_apply":false},{"name":"endpoint","before":"db.acme.internal","sensitive":false,"known_after_apply":true}]}}],"code_expires_at":"2026-11-17T14:20:00Z"}}

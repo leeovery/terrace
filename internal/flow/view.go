@@ -341,7 +341,7 @@ func (v *View) applying(round int) []unit.Path {
 	if v.summary == nil || v.summary.Round != round {
 		return v.paths()
 	}
-	return v.summary.ApplyUnits()
+	return v.summary.Applies
 }
 
 // roundFinished settles a round's apply where another round follows: its

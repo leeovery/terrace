@@ -12,6 +12,7 @@ import (
 	"github.com/leeovery/terrace/internal/config"
 	"github.com/leeovery/terrace/internal/record"
 	"github.com/leeovery/terrace/internal/seam"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // planned is a plan of vpc and database whose offer stands, at its first
@@ -20,7 +21,7 @@ func (w *world) planned(need seam.Need) *record.Run {
 	w.t.Helper()
 	run := w.start(started(config.VerbPlan))
 	w.append(run,
-		seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: need, Units: changes()},
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: need, Units: changes(), Applies: []unit.Path{vpc, database}},
 		seam.ApprovalWaiting{Round: 1, Needs: need, ExpiresAt: epoch.Add(time.Hour)},
 	)
 	return run

@@ -26,7 +26,7 @@ func TestTheLastRunCarriesAHeldApproval(t *testing.T) {
 	var st record.RunState
 	for i, ev := range []seam.Event{
 		seam.RunStarted{Code: "k7f2", Verb: config.VerbApply, Target: target, Tier: "production"},
-		seam.Summary{Round: 1, Rounds: 1, PlannedAt: at, ExpiresAt: expires, Needs: seam.NeedClick},
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: at, ExpiresAt: expires, Needs: seam.NeedClick, Units: vpcChange(target), Applies: []unit.Path{target}},
 		seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: expires},
 		seam.Answered{Question: q, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal},
 		seam.ClickHeld{Question: q, Profile: "acme-prod"},
@@ -57,7 +57,7 @@ func TestTheLastRunCarriesAnExpiredRoundsLapse(t *testing.T) {
 	var st record.RunState
 	for i, ev := range []seam.Event{
 		seam.RunStarted{Code: "k7f2", Verb: config.VerbApply, Target: target, Tier: "production"},
-		seam.Summary{Round: 1, Rounds: 1, PlannedAt: at, ExpiresAt: expires, Needs: seam.NeedClickAndSignin},
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: at, ExpiresAt: expires, Needs: seam.NeedClickAndSignin, Units: vpcChange(target), Applies: []unit.Path{target}},
 		seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClickAndSignin, ExpiresAt: expires},
 		seam.Answered{Question: q, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaTerminal},
 		seam.Answered{Question: q, Answer: seam.AnswerExpired},
@@ -73,4 +73,9 @@ func TestTheLastRunCarriesAnExpiredRoundsLapse(t *testing.T) {
 	if last == nil || last.State != seam.StateExpired || last.Lapse != seam.LapseSigningIn {
 		t.Errorf("lastRun = %+v, want expired, waiting for the delete sign-in", last)
 	}
+}
+
+// vpcChange is a round's changes: one of u's, which its round applies.
+func vpcChange(u unit.Path) []seam.UnitChanges {
+	return []seam.UnitChanges{{Unit: u, Changes: []seam.Change{{Kind: seam.ChangeKindChange, Address: "aws_vpc.main"}}}}
 }

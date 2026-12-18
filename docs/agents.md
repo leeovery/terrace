@@ -21,12 +21,6 @@ terrace init, in /srv/infra:
 
 Run again, it changes nothing it already did. Commit both files, so every clone has them.
 
-### Coming from terrace 0.3.0
-
-terrace 0.3.0's `terrace claude` wrote ask rules and a hook into `.claude/settings.json`, and the agent's guide as a skill. terrace no longer uses them. `terrace init` removes them where it finds them in the root's `.claude` folder: the hook whose command is `terrace hook || exit 2`, the four ask rules terrace wrote, and `.claude/skills/terrace/` where its `SKILL.md` is terrace's. Every other setting stays. Commit what it changed.
-
-Until then, `terrace hook` lets every tool call through, so a repo still wired that way blocks nothing.
-
 ## How the agent runs a plan
 
 ```bash

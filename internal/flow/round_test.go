@@ -507,8 +507,7 @@ func TestAnApplyWithNoApprovalKeepsItsUnitsWithNoChanges(t *testing.T) {
 }
 
 // Decision 74: a round that applies nothing, its summary needing nothing,
-// names no applies, yet isn't an old record's round of every unit: it
-// raises no change, as none of its units applies one.
+// names no applies: it raises no change, as none of its units applies one.
 func TestARoundApplyingNothingRaisesNoChange(t *testing.T) {
 	t.Parallel()
 	run := seamtest.K7F2Started()
@@ -585,27 +584,6 @@ func TestARoundsLineCountsEachResourceItApplied(t *testing.T) {
 			Waiting: []seam.UnitWait{{Unit: b, Wait: wait}}})
 	if out := plainOf(t, e.entries); !strings.Contains(out, "✓ round 1 of 2 applied · 1 change · 5s") {
 		t.Errorf("a round applying a resource moved and changed drew\n%s\nwant its line to count the one resource", out)
-	}
-}
-
-// A record written before summaries named the units their round applies
-// applies as it always did: every unit its round changes takes its turn,
-// data/etl's among them.
-func TestAnOldRecordsApplyTakesEveryUnitItChanges(t *testing.T) {
-	t.Parallel()
-	v := flow.NewView(flow.Options{Zone: seamtest.Zone})
-	for _, e := range seamtest.K7F2().Until(seamtest.K7F2Applying) {
-		if s, ok := e.Event.(seam.Summary); ok {
-			s.Applies = nil
-			e.Event = s
-		}
-		v.Settle(e, flow.MostWidth)
-	}
-	got := blockText(v, seamtest.K7F2Applying)
-	for _, want := range []string{"applying across 24 units…", "data/etl"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("an old record's apply reads\n%s\nwant %q", got, want)
-		}
 	}
 }
 

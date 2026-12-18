@@ -41,6 +41,9 @@ func TestAnAskedApplyPlansAsksAndAppliesItsSavedPlans(t *testing.T) {
 		if st := w.state(); st.State != seam.StateWaiting || st.Needs != seam.NeedClick {
 			t.Fatalf("the run once planned is %s needing %s, want waiting for the click", st.State, st.Needs)
 		}
+		if got := w.state().Summary.Applies; !slices.Equal(got, []unit.Path{database}) {
+			t.Errorf("the summary applies %v, want database alone, the unit that changes", got)
+		}
 		if got := w.tg.Applied(); len(got) != 0 {
 			t.Fatalf("applied %d times before the click, want none", len(got))
 		}

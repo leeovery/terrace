@@ -182,25 +182,10 @@ type UnitNotPlanned struct {
 	Needs unit.Path `json:"needs,omitzero"`
 }
 
-// ApplyUnits are the units s's round applies: its Applies, or, in a record
-// written before summaries named them, every unit of its Units. A round
-// that applies nothing asks nothing, so no question reads it as all.
-func (s Summary) ApplyUnits() []unit.Path {
-	if len(s.Applies) > 0 {
-		return s.Applies
-	}
-	out := make([]unit.Path, len(s.Units))
-	for i, u := range s.Units {
-		out[i] = u.Unit
-	}
-	return out
-}
-
 // Applying is s of the units its round applies alone: its Units narrowed
-// to its ApplyUnits.
+// to its Applies.
 func (s Summary) Applying() Summary {
-	applies := s.ApplyUnits()
-	s.Units = slices.DeleteFunc(slices.Clone(s.Units), func(u UnitChanges) bool { return !slices.Contains(applies, u.Unit) })
+	s.Units = slices.DeleteFunc(slices.Clone(s.Units), func(u UnitChanges) bool { return !slices.Contains(s.Applies, u.Unit) })
 	return s
 }
 
@@ -247,8 +232,7 @@ type ApprovalWaiting struct {
 	// SignInMissing is whether the question asks for the delete sign-in the
 	// run's tier names, and the AWS config didn't make it one as the run
 	// started. Nothing can approve such a question; it waits until it's
-	// rejected, cancelled or expired (5.1.6). A record from before 0.4.0
-	// carries it also where the tier named none.
+	// rejected, cancelled or expired (5.1.6).
 	SignInMissing bool `json:"signin_missing,omitzero"`
 	// SignIn is the delete sign-in's profile, which a view in the person's
 	// terminal signs in to, where the question asks for the sign-in.

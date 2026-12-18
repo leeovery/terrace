@@ -308,10 +308,8 @@ var wordings = []wording{
 	as(outside),
 	as(namedAlike),
 	as(needsAPerson),
-	as(claudeGone),
 	as(configBelow),
 	spoken(cwdUnread),
-	spoken(initSettingsUnread),
 	spoken(initFileFailed),
 }
 
@@ -1149,14 +1147,8 @@ func next(err error, r runs.Repo) []stepJSON {
 	if e, ok := errors.AsType[*configBelowError](err); ok {
 		return []stepJSON{configBelowNext(e, r.Cwd)}
 	}
-	if _, ok := errors.AsType[*scaffold.SettingsError](err); ok {
-		return []stepJSON{initAgain}
-	}
 	if _, ok := errors.AsType[*scaffold.FileError](err); ok {
 		return []stepJSON{initAgain}
-	}
-	if _, ok := errors.AsType[*claudeGoneError](err); ok {
-		return []stepJSON{{Lead: "set the repo up for any agent", Command: "terrace init"}}
 	}
 	if e, ok := errors.AsType[*needsAPersonError](err); ok {
 		return []stepJSON{{Lead: "for the user to see the run, and approve it if it waits", Command: shellword.Join("terrace", "watch", string(e.code))}}

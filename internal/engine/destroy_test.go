@@ -38,6 +38,9 @@ func TestADestroyThatAsksRunsTerragruntsDestroyFromItsPlan(t *testing.T) {
 		if st := w.state(); st.Needs != seam.NeedClickAndSignin || len(events[seam.UnitPlanned](w)[1:2]) != 1 || events[seam.UnitPlanned](w)[1].Wait != nil {
 			t.Fatalf("the destroy's question needs %s, want the click and sign-in, and no unit waiting", st.Needs)
 		}
+		if got := w.state().Summary.Applies; !slices.Equal(got, []unit.Path{database, service}) {
+			t.Errorf("the destroy's summary applies %v, want every unit it destroys", got)
+		}
 		json := terragrunt.SavedPlanOf(terragrunt.PlanDir(planned[0].Dir), database).JSON
 		if _, err := os.Stat(json); err != nil {
 			t.Fatalf("the destroy's plan JSON before its destroy: %v, want it kept for the destroy's guard", err)

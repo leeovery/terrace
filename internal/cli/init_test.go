@@ -228,107 +228,12 @@ func TestInitAddsTheSectionToClaudesOwnCLAUDEmd(t *testing.T) {
 	}
 }
 
-// oldSettings are the settings terrace 0.3.0 wrote, with a hook and an ask
-// rule of the person's own beside them.
-const oldSettings = `{
-  "permissions": {
-    "ask": ["Bash(git push *)", "Bash(terrace approve *)", "Edit(/terrace.hcl)", "Edit(/.claude/settings.json)", "Edit(/.claude/settings.local.json)"]
-  },
-  "hooks": {
-    "PreToolUse": [
-      {"matcher": "Bash", "hooks": [{"type": "command", "command": "./scripts/check.sh"}]},
-      {"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2", "onFailure": "block"}]}
-    ]
-  },
-  "model": "opus"
-}
-`
-
-// oldSkill is the skill terrace 0.3.0 wrote.
-const oldSkill = "---\nname: terrace\n" +
-	"description: How to plan, apply and destroy this repo's infrastructure through terrace, which runs Terragrunt and OpenTofu as shared runs the user approves. " +
-	"Use it for any plan, apply, destroy, import, move or state change here, and when a terrace run waits for approval.\n" +
-	"---\n\n# terrace: the agent's guide\n\nterrace runs this repo's Terragrunt.\n"
-
-// terrace 0.3.0's wiring, where it's in the root's .claude folder, goes:
-// its hook and four ask rules, each other hook and rule kept; and its
-// skill, with the folders that leaves empty.
-func TestInitRemovesTerrace03sWiring(t *testing.T) {
-	w := newWorld(t)
-	dir := w.onDisk(inWorkTree)
-	writeFile(t, filepath.Join(dir, ".claude", "settings.json"), oldSettings)
-	writeFile(t, filepath.Join(dir, ".claude", "skills", "terrace", "SKILL.md"), oldSkill)
-	writeFile(t, filepath.Join(dir, ".claude", "skills", "lint", "SKILL.md"), "---\nname: lint\n---\n")
-
-	code, stdout, stderr := w.terrace("init")
-
-	want := "terrace init, in " + dir + ":\n" +
-		"  wrote    terrace.hcl                      a starting policy: every apply and destroy waits for approval until tiers are added\n" +
-		"  wrote    CLAUDE.md                        a new file, with terrace's section: the agent runs `terrace agent` before any infrastructure command\n" +
-		"  removed  .claude/settings.json            terrace 0.3.0's hook and 4 ask rules\n" +
-		"  removed  .claude/skills/terrace/SKILL.md  terrace 0.3.0's guide, as a Claude Code skill\n"
-	if code != 0 || stdout != want || stderr != "" {
-		t.Errorf("terrace init = %d, %q, %q; want 0 and\n%s", code, stdout, stderr, want)
-	}
-	wantSettings := `{
-  "permissions": {
-    "ask": [
-      "Bash(git push *)"
-    ]
-  },
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "./scripts/check.sh"
-          }
-        ]
-      }
-    ]
-  },
-  "model": "opus"
-}
-`
-	if got := readFile(t, filepath.Join(dir, ".claude", "settings.json")); got != wantSettings {
-		t.Errorf(".claude/settings.json =\n%s\nwant\n%s", got, wantSettings)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".claude", "skills", "terrace")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the skill's folder is still there: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".claude", "skills", "lint", "SKILL.md")); err != nil {
-		t.Errorf("init removed another skill: %v", err)
-	}
-}
-
-// Settings that held only terrace 0.3.0's wiring go whole, and so does the
-// .claude folder that leaves empty.
-func TestInitRemovesSettingsThatHeldOnlyTerracesWiring(t *testing.T) {
-	w := newWorld(t)
-	dir := w.onDisk(inWorkTree)
-	writeFile(t, filepath.Join(dir, ".claude", "settings.json"),
-		`{"permissions": {"ask": ["Bash(terrace approve *)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": "terrace hook || exit 2"}]}]}}`)
-	writeFile(t, filepath.Join(dir, ".claude", "skills", "terrace", "SKILL.md"), oldSkill)
-
-	code, stdout, _ := w.terrace("init")
-
-	if want := "  removed  .claude/settings.json            terrace 0.3.0's hook and ask rule, and the file, which held nothing else\n"; code != 0 || !strings.Contains(stdout, want) {
-		t.Errorf("terrace init = %d, %q; want 0 and %q", code, stdout, want)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".claude")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the emptied .claude folder is still there: %v", err)
-	}
-}
-
-// --json gives what init wrote, kept and removed, each file a path from
-// the root, and the root in full.
+// --json gives what init wrote and kept, each file a path from the root,
+// and the root in full.
 func TestInitAsJSON(t *testing.T) {
 	w := newWorld(t)
 	dir := w.onDisk(inWorkTree)
 	writeFile(t, filepath.Join(dir, "terrace.hcl"), "")
-	writeFile(t, filepath.Join(dir, ".claude", "skills", "terrace", "SKILL.md"), oldSkill)
 
 	code, stdout, stderr := w.terrace("init", "--json")
 
@@ -337,41 +242,17 @@ func TestInitAsJSON(t *testing.T) {
 		What string `json:"what"`
 	}
 	var got struct {
-		Root    string `json:"root"`
-		Wrote   []file `json:"wrote"`
-		Kept    []file `json:"kept"`
-		Removed []file `json:"removed"`
+		Root  string `json:"root"`
+		Wrote []file `json:"wrote"`
+		Kept  []file `json:"kept"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 		t.Fatalf("terrace init --json printed %q, not one JSON document: %v", stdout, err)
 	}
 	if code != 0 || stderr != "" || got.Root != dir ||
 		len(got.Wrote) != 1 || got.Wrote[0].File != "CLAUDE.md" ||
-		len(got.Kept) != 1 || got.Kept[0] != (file{"terrace.hcl", "the repo's own policy, left as it is"}) ||
-		len(got.Removed) != 1 || got.Removed[0] != (file{".claude/skills/terrace/SKILL.md", "terrace 0.3.0's guide, as a Claude Code skill"}) {
+		len(got.Kept) != 1 || got.Kept[0] != (file{"terrace.hcl", "the repo's own policy, left as it is"}) {
 		t.Errorf("terrace init --json = %d, %s, stderr %q", code, stdout, stderr)
-	}
-}
-
-// Settings init can't read as Claude Code's refuse it before it writes
-// anything, naming the file, with JSON's words as detail, and init again
-// as the next step.
-func TestInitRefusesSettingsItCantReadWritingNothing(t *testing.T) {
-	w := newWorld(t)
-	dir := w.onDisk(inWorkTree)
-	settings := filepath.Join(dir, ".claude", "settings.json")
-	writeFile(t, settings, `{"hooks": `)
-
-	code, stdout, stderr := w.terrace("init")
-
-	if want := "terrace: " + settings + " isn't valid Claude Code settings, so terrace init changed nothing\n"; code != 3 || stdout != "" ||
-		!strings.HasPrefix(stderr, want) || !strings.HasSuffix(stderr, "\nnext\n  once that's fixed, run it again\n    terrace init\n") {
-		t.Errorf("terrace init = %d, %q, %q; want 3 and %q, then its detail and next step", code, stdout, stderr, want)
-	}
-	for _, f := range []string{"terrace.hcl", "CLAUDE.md"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("init wrote %s though it refused: %v", f, err)
-		}
 	}
 }
 

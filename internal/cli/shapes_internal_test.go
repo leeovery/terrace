@@ -56,7 +56,7 @@ func TestTheTextsSayWhatTheQuestionAsksFor(t *testing.T) {
 func TestTheTextsTakeTheAnswerToTheSummarysQuestion(t *testing.T) {
 	at := time.Date(2026, 1, 2, 14, 10, 0, 0, time.UTC)
 	approvedOf := func(q seam.Question) []record.Answer {
-		return []record.Answer{{Answered: seam.Answered{Question: q, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaPrompt}, At: at}}
+		return []record.Answer{{Answered: seam.Answered{Question: q, Answer: seam.AnswerApproved, By: seam.ByYou, Via: seam.ViaApprove}, At: at}}
 	}
 	r1, r2 := seam.Question{Round: 1, Seq: 1}, seam.Question{Round: 2, Seq: 2}
 	tests := []struct {
