@@ -1,6 +1,5 @@
 # Now
 
-build: terrace v1 is released to 0.3.0; Lee's own runs on a real estate are still to come.
+build: terrace v1 is released to 0.4.0; setting it up on a real estate is under way, and what it finds comes back as fixes.
 
-- terrace 0.4.0: built and reviewed from D4, D5, D6, D7, D9 (Claude's call), D10 (Claude's call), D11 (Claude's call), D12 (Claude's call), D13 (Claude's call), D14 (Claude's call) and D9wjrn, no spec; built on main, next Lee's release, then setting terrace up in a real estate.
-- terrace agent's estate summary: building D7d9w9 (Claude's call), no spec.
+- terrace 0.5.0: built and reviewed from D7d9w9 (Claude's call), D35m32 (Claude's call), D32w9r (Claude's call), D25qmu (Claude's call), D6678x (Claude's call), D7squx (Claude's call) and D4vn6u (Claude's call), no spec; next its full gate, its merge and Lee's release.
