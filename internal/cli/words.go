@@ -1145,7 +1145,7 @@ func next(err error, r runs.Repo) []stepJSON {
 		return s.next
 	}
 	if e, ok := errors.AsType[*configBelowError](err); ok {
-		return []stepJSON{configBelowNext(e, r.Cwd)}
+		return configBelowNext(e, r.Cwd)
 	}
 	if _, ok := errors.AsType[*scaffold.FileError](err); ok {
 		return []stepJSON{initAgain}

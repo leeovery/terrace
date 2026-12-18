@@ -49,7 +49,7 @@ func TestExecutePrintsUsage(t *testing.T) {
 		"  cancel      Cancel a run: it stops once any units already running finish\n" +
 		"  destroy     Plan a destroy of the units under a target folder, then destroy them once approved\n" +
 		"  help        Help about any command\n" +
-		"  init        Set this folder up as terrace's root: a starting terrace.hcl, and terrace's section of CLAUDE.md\n" +
+		"  init        Set terrace up for the estate you're in: a starting terrace.hcl, and terrace's section of CLAUDE.md\n" +
 		"  ls          List the units under a path with their tiers, last applies, drift and the runs that hold them\n" +
 		"  note        Add the agent's note to a run, shown at approval\n" +
 		"  output      Print each unit's outputs\n" +

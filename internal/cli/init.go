@@ -16,15 +16,16 @@ import (
 	"github.com/leeovery/terrace/internal/shellword"
 )
 
-// initCommand sets up the folder it runs in as terrace's root, or the
-// root above it where the repo has its terrace.hcl: a starting
+// initCommand sets up terrace's root as every other command finds it: the
+// folder of the terrace.hcl at or above cwd, else the top of cwd's git work
+// tree, else, outside git, cwd itself. There it writes a starting
 // terrace.hcl where there's none, and terrace's section of CLAUDE.md. It
 // reads every file before it writes any, and says what it wrote and kept.
 func (c commands) initCommand() *cobra.Command {
 	var out format
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Set this folder up as terrace's root: a starting terrace.hcl, and terrace's section of CLAUDE.md",
+		Short: "Set terrace up for the estate you're in: a starting terrace.hcl, and terrace's section of CLAUDE.md",
 		Args:  takes(0, 0, "", "takes no arguments"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r, err := c.initRoot(cmd)
@@ -54,8 +55,8 @@ func (c commands) initCommand() *cobra.Command {
 	return cmd
 }
 
-// initRoot is the repo init sets up: the one cwd is in where it has a
-// terrace.hcl, and else one whose root is cwd.
+// initRoot is the repo init sets up: the one cwd is in, as every command
+// finds it, and outside git, where it finds none, one whose root is cwd.
 func (c commands) initRoot(cmd *cobra.Command) (runs.Repo, error) {
 	cwd, err := c.deps.Getwd()
 	if err != nil {
@@ -65,17 +66,11 @@ func (c commands) initRoot(cmd *cobra.Command) (runs.Repo, error) {
 	if _, ok := errors.AsType[*repo.NoRepoError](err); ok {
 		return runs.Repo{Root: cwd, Cwd: cwd}, nil
 	}
-	if err != nil {
-		return runs.Repo{}, err
-	}
-	if !r.Configured {
-		r.Root = r.Cwd
-	}
-	return r, nil
+	return r, err
 }
 
-// noConfigBelow refuses init where it would write a terrace.hcl at r's
-// root, in a git work tree, and one sits below the root there, as git
+// noConfigBelow refuses init where it would write a terrace.hcl at the top
+// of a git work tree, r's root, and one sits below it there, as git
 // lists them, in any case, as the file system finds it: writing one above
 // it would nest them, which every command below refuses. A path git
 // tracks that's gone from the disk is none.
@@ -107,21 +102,41 @@ func (e *configBelowError) Error() string { return "a terrace.hcl below: " + e.p
 func (e *configBelowError) Kind() errkind.Kind { return errkind.KindConfig }
 
 func configBelow(e *configBelowError) string {
-	return fmt.Sprintf("%s already sits below this folder, and a second terrace.hcl above it in the same git repository would stop every command there, so terrace init wrote nothing", e.path)
+	return fmt.Sprintf("%s already sits in this git repository, and a second terrace.hcl at its top, above that one, would stop every command there, so terrace init wrote nothing", e.path)
 }
 
-// configBelowNext is the step past e: init in the folder of the
-// terrace.hcl found, from cwd, a relative folder written from ./, so none
-// reads as an option of cd's.
-func configBelowNext(e *configBelowError, cwd string) stepJSON {
-	dir := filepath.Dir(e.path)
-	if rel, err := filepath.Rel(cwd, dir); err == nil && cwd != "" {
-		dir = rel
+// configBelowNext are the steps past e, its folder written from cwd: where
+// cwd is at or above the terrace.hcl found, init in that folder; else, cwd
+// beside it, work in that estate, or write cwd's own terrace.hcl first,
+// which init then keeps, as a second estate.
+func configBelowNext(e *configBelowError, cwd string) []stepJSON {
+	dir, above := fromCwd(filepath.Dir(e.path), cwd)
+	if above {
+		return []stepJSON{{Lead: "set terrace up in that folder instead", Command: shellword.Join("cd", dir) + " && terrace init"}}
 	}
-	if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, ".") {
-		dir = "./" + dir
+	return []stepJSON{
+		{Lead: "to work in that estate", Command: shellword.Join("cd", dir)},
+		{Lead: "to set up another estate in this folder, write its terrace.hcl here first", Command: "terrace init"},
 	}
-	return stepJSON{Lead: "set terrace up in that folder instead", Command: shellword.Join("cd", dir) + " && terrace init"}
+}
+
+// fromCwd is dir as a folder from cwd, written from ./ where it's below,
+// so none reads as an option of cd's, and whether cwd is at or above it.
+func fromCwd(dir, cwd string) (string, bool) {
+	if cwd == "" {
+		return dir, true
+	}
+	rel, err := filepath.Rel(cwd, dir)
+	if err != nil {
+		return dir, true
+	}
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return rel, false
+	}
+	if !strings.HasPrefix(rel, ".") {
+		rel = "./" + rel
+	}
+	return rel, true
 }
 
 // initJSON is what init did, each file a path from root.
