@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-18
+
+Approval now stays with you: the agent can never approve a run, and deletes no longer need a second sign-in unless a tier asks for one.
+
+💥 Breaking
+- `terrace claude` and the hidden `terrace hook` are gone, so Claude Code's ask rules, hook and skill are no longer written or checked — run `terrace init` instead.
+- `terrace approve` run by the agent, with no terminal or with `--json`, is refused for every run (exit 3, kind `never`, reason `needs_a_person`) — approve in your own terminal with `terrace watch <code>` or `terrace approve <code>`.
+- A delete, replace or destroy in a `human` tier no longer needs a delete sign-in unless the tier names a `delete_signin` — your approval alone now applies it, so name one in tiers where you want the second sign-in kept.
+- `accounts --json` no longer gives `can_delete`, `tiers_without_delete_sign_in`, or the profiles' `can_delete`, `unchecked`, `deleters` and `checked_at`, and the `signin_missing` error reason is gone.
+- Progress output no longer reports a `write_access` part.
+
+✨ Added
+- `terrace init` writes a starting `terrace.hcl` where the repo has none, and adds a section to `CLAUDE.md` that points the agent at `terrace agent` — safe to run again, with `--json` output.
+
+🔧 Changed
+- What you approve now leads with how many resources will be destroyed, in the question, the compact summary and Home's run rows.
+- Runs whose tier names a delete sign-in that isn't set up now say "can't be approved: its delete sign-in wasn't set up" and give the steps to fix it and plan again.
+- `terrace accounts` and Home no longer show write-access warnings, and `accounts` lists only the delete sign-ins that tiers name.
+- `terrace setup` and the agent guide describe approval in your own terminal, with `terrace init` replacing the Claude Code wiring.
+
+🗑️ Removed
+- The daily write-access check, which asked AWS whether your everyday login could delete, no longer runs, and needs no IAM permissions.
+- Records whose approval came via `claude_code_prompt` are no longer read.
+
 ## [0.3.0] - 2026-12-15
 
 Every error, message and ending in terrace now leads with terrace's own words, with the raw text of tools and AWS kept as detail.
