@@ -17,6 +17,12 @@ terrace needs:
 
 Check them with `terragrunt --version`, and `tofu --version` or `terraform --version`. If one is missing or too old, tell the user before you go on.
 
+## Find the estate
+
+terrace works in one Terragrunt estate: the folder that holds its units and its root config, such as `root.hcl`, often a git repository of its own. If your session started there, carry on.
+
+If it started above the estate, in a workspace that holds it, find the estate below. Where there's more than one, ask the user which. Then work in the estate's folder for every step that follows, and run terrace there: terrace finds its estate by looking up from the folder it runs in.
+
 ## Work out the policy with the user
 
 `terrace.hcl` holds only policy. Terragrunt already knows the units and their order, so the file never lists them.
@@ -55,6 +61,8 @@ terrace init
 - **`CLAUDE.md`:** it adds a short section to the root's `CLAUDE.md`, or makes the file. The section tells any agent working there to run `terrace agent` before any infrastructure command. Everything else in the file stays.
 
 It prints each file it wrote and kept. Running it again changes nothing it already did. Show the user what it printed.
+
+If your session started above the estate, add a line to that folder's `CLAUDE.md` too: the estate's folder, and to `cd` into it and run `terrace agent` before any infrastructure command. A session started there reads the estate's own `CLAUDE.md` only once it opens a file inside the estate, so without the line it may never learn terrace is there.
 
 Then write the tiers the user agreed into the root's `terrace.hcl`: in place of its example, where init wrote it; where init kept the repo's own, into that file, keeping what the user doesn't change. Its reference is [terrace.hcl](https://github.com/leeovery/terrace/blob/main/docs/config.md).
 
@@ -320,7 +328,7 @@ terrace accounts
 
 If a login has expired, hand the user the `aws sso login` command that `terrace accounts` gives.
 
-Once both read right, ask the user to commit `terrace.hcl` and `CLAUDE.md`.
+Once both read right, ask the user to commit `terrace.hcl` and `CLAUDE.md`, and the line in the workspace's `CLAUDE.md` where you added one.
 
 ## Then read terrace agent
 

@@ -62,20 +62,20 @@ To remove it, run `brew uninstall terrace`. For the `go install` route, delete `
 
 ## Quick start
 
-Paste this into a Claude Code session in your estate:
+Paste this into Claude Code, in your estate or a workspace that holds it:
 
 ```text
-Set this estate up with terrace: run
-terrace setup and follow it. If terrace is
+Set terrace up for the Terragrunt estate here:
+run terrace setup and follow it. If terrace is
 missing, install it first with
 brew install leeovery/tools/terrace.
 ```
 
 Claude then sets terrace up with you, asking only what the estate's files can't tell it:
 
-- Claude checks that Terragrunt and OpenTofu or Terraform are installed. Then it reads the estate: its accounts, its root config and where each account's ID is kept.
+- Claude checks that Terragrunt and OpenTofu or Terraform are installed. Then it finds the estate, from a workspace above it too, and reads it: its accounts, its root config and where each account's ID is kept.
 - Claude proposes the tiers: which parts of the estate need your approval to apply or destroy, and which AWS profiles each one uses. It also proposes the account guard, which checks that each run reaches the account it should. You correct it, and Claude keeps to what you agree.
-- Claude runs `terrace init`. It writes a starting `terrace.hcl`, as strict as no file. It also adds a short section to `CLAUDE.md` telling any agent there to read `terrace agent` first. Then Claude writes your tiers into `terrace.hcl`.
+- Claude runs `terrace init`. It writes a starting `terrace.hcl`, as strict as no file. It also adds a short section to `CLAUDE.md` telling any agent there to read `terrace agent` first. Started in a workspace, Claude adds a line to the workspace's `CLAUDE.md` pointing to the estate. Then Claude writes your tiers into `terrace.hcl`.
 - If a profile a tier names isn't in your AWS config, Claude gives you the lines to add, and you add them. terrace never writes your AWS config.
 - Claude checks every unit's tier with `terrace ls` and each login with `terrace accounts`. Then it asks you to commit `terrace.hcl` and `CLAUDE.md`.
 

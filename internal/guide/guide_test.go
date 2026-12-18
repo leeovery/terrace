@@ -162,7 +162,9 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 		{"init says what it wrote and kept", "It prints each file it wrote and kept"},
 		{"init refuses above a terrace.hcl", "Where one sits below that folder, in the same git repository, init writes nothing and names it"},
 		{"show the user what init wrote", "Show the user what it printed."},
-		{"ask for the commit once the checks read right", "Once both read right, ask the user to commit `terrace.hcl` and `CLAUDE.md`."},
+		{"ask for the commit once the checks read right", "Once both read right, ask the user to commit `terrace.hcl` and `CLAUDE.md`, and the line in the workspace's `CLAUDE.md` where you added one."},
+		{"find the estate from a workspace above it", "If it started above the estate, in a workspace that holds it, find the estate below"},
+		{"point the workspace at the estate", "add a line to that folder's `CLAUDE.md` too"},
 		{"then write the tiers into terrace.hcl", "Then write the tiers the user agreed into the root's `terrace.hcl`"},
 		{"or into the file init kept", "where init kept the repo's own, into that file, keeping what the user doesn't change"},
 		{"read the agent's guide next", "\nterrace agent\n"},
@@ -181,6 +183,7 @@ func TestTheSetupGuideSaysHowToSetTerraceUp(t *testing.T) {
 func TestTheSetupGuideGoesInOrder(t *testing.T) {
 	want := []string{
 		"## What terrace is and needs\n",
+		"## Find the estate\n",
 		"## Work out the policy with the user\n",
 		"## Run terrace init\n",
 		"## terrace.hcl: say what each part of the estate needs\n",
