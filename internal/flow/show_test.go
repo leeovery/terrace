@@ -83,7 +83,8 @@ func linesOf(t *testing.T, rows []ink.Row) string {
 
 // Decision 72.1: show and the run's own view agree line for line for the
 // same record, colour aside: what watch prints of it with no live block,
-// following it from its first entry until it closes or waits on a person.
+// following it from its first entry until it closes or waits on a person,
+// its view told it is show's.
 func TestShowAgreesWithTheRunsOwnView(t *testing.T) {
 	t.Parallel()
 	for stem, run := range shownRuns() {
@@ -91,7 +92,7 @@ func TestShowAgreesWithTheRunsOwnView(t *testing.T) {
 			t.Parallel()
 			var watched bytes.Buffer
 			f := flow.Follower{
-				View:   flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true}),
+				View:   flow.NewView(flow.Options{Zone: seamtest.Zone, KeysUnread: true, Showing: true}),
 				Out:    flow.NewLines(&watched, ink.None),
 				Screen: func() flow.Screen { return flow.Screen{Width: flow.MostWidth} },
 				Now:    func() time.Time { return seamtest.At(16, 0, 0) },
