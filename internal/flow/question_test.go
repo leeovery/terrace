@@ -13,6 +13,7 @@ import (
 	"github.com/leeovery/terrace/internal/seam"
 	"github.com/leeovery/terrace/internal/seam/seamtest"
 	"github.com/leeovery/terrace/internal/terminal"
+	"github.com/leeovery/terrace/internal/unit"
 )
 
 // answered is a question and the answer a key gave it.
@@ -332,6 +333,11 @@ func TestTheHintsDropInTheirOrder(t *testing.T) {
 	}
 }
 
+// added is a round's changes in u: one resource added.
+func added(u unit.Path) seam.UnitChanges {
+	return seam.UnitChanges{Unit: u, Changes: []seam.Change{{Kind: seam.ChangeKindAdd, Address: "terraform_data.x"}}}
+}
+
 // Whenever the view asks, its block is the question: one that follows a
 // summary with nothing to print, the round's rows still live, shows in
 // their place, so a is never answered unseen.
@@ -343,7 +349,9 @@ func TestTheBlockIsTheQuestionWheneverItAsks(t *testing.T) {
 	for _, ev := range []seam.Event{
 		run,
 		seam.UnitStarted{Unit: run.Units[0].Path, Phase: seam.PhasePlan, Round: 1},
-		seam.Summary{Round: 1, Rounds: 1, PlannedAt: at, ExpiresAt: at.Add(time.Hour), Needs: seam.NeedNone},
+		seam.Summary{Round: 1, Rounds: 1, PlannedAt: at, ExpiresAt: at.Add(time.Hour), Needs: seam.NeedClick,
+			Units:   []seam.UnitChanges{added(run.Units[1].Path), added(run.Units[2].Path)},
+			Applies: []unit.Path{run.Units[1].Path, run.Units[2].Path}},
 		seam.ApprovalWaiting{Round: 1, Needs: seam.NeedClick, ExpiresAt: at.Add(time.Hour)},
 	} {
 		v.Settle(seam.Entry{Time: at, Event: ev}, flow.MostWidth)
