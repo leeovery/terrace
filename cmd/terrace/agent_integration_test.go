@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/guide"
 	"github.com/leeovery/terrace/internal/seam"
 )
 
@@ -72,5 +73,30 @@ func TestE2EAgentsApproveIsRefused(t *testing.T) {
 	}
 	if again := w.asked(r.Code, 1); again.State != seam.StateWaiting {
 		t.Errorf("the run after approve = %s, want still waiting", again.State)
+	}
+}
+
+// terrace agent, in the estate, says where it stands before the guide,
+// from the estate's terrace.hcl, git and its runs: its tiers, and a run
+// waiting for the user; then the guide, unchanged.
+func TestE2EAgentSaysWhereTheEstateStands(t *testing.T) {
+	w := newWorld(t, "fresh")
+	r := w.start("apply", prodVPC)
+	w.asked(r.Code, 1)
+
+	code, out := w.terrace("agent")
+
+	for _, want := range []string{
+		"# The estate you're in\n\nThis folder is the estate's root: it holds `terrace.hcl`.",
+		"\n- `production`, units matching `*/production/**`: apply waits for the user's approval, then their delete sign-in where it deletes or replaces; destroy never runs here.\n",
+		"\n- `legacy`, units matching `*/legacy/**`: apply and destroy never run here. Plans run with `-lock=false`.\n",
+		"\n## Runs going or waiting for the user\n\n- `" + string(r.Code) + "` apply `" + prodVPC + "`: waits for your approval",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("terrace agent = %q; want %q in it", out, want)
+		}
+	}
+	if code != 0 || !strings.HasSuffix(out, "\n\n"+guide.Agent()) {
+		t.Errorf("terrace agent = %d, %q; want 0, ending in the guide", code, out)
 	}
 }

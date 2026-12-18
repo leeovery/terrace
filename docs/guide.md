@@ -7,6 +7,7 @@ terrace runs this repo's Terragrunt and OpenTofu for you and the user together. 
 - Run terrace from the estate's folder: the one that holds `terrace.hcl`, or a folder below it. Where your session started above it, `cd` into it first.
 - Plan, apply and destroy through terrace, so each run is shared with the user and its tier decides whether it waits for their approval.
 - Imports, moves and removals go through OpenTofu's `import`, `moved` and `removed` blocks, applied with terrace.
+- `terrace ls --json` lists every unit and its tier, and `terrace accounts --json` each account's login.
 - Reads and housekeeping can go to Terragrunt directly: `validate`, `output`, `state list`, `state show`, `fmt`, `init` and caches.
 
 ## A run

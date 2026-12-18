@@ -1,0 +1,6 @@
+# The estate you're in
+
+There's no `terrace.hcl` at or above this folder. terrace runs from an estate's folder, and git lists these below this one:
+
+- `estates/acme/terrace.hcl`: `cd ./estates/acme`
+- `estates/acme-old/terrace.hcl`: `cd ./estates/acme-old`

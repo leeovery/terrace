@@ -1,0 +1,15 @@
+# The estate you're in
+
+The estate's root is `..`, which holds `terrace.hcl`. Run terrace there or in a folder below it, as this one is.
+
+## Tiers, in the order a unit's path is matched
+
+- `production`, units matching `*/production/**`: apply waits for the user's approval, then their delete sign-in where it deletes or replaces; destroy never runs here.
+- `staging`, units matching `*/staging/**` and `*/sandbox/**`: apply runs without approval; destroy waits for the user's approval, then their delete sign-in.
+- `legacy`, units matching `*/legacy/**`: apply and destroy never run here. Plans run with `-lock=false`.
+- `default`, every other unit: apply and destroy wait for the user's approval.
+
+## Runs going or waiting for the user
+
+- `u3k9` apply `../acme-staging/staging`: applying · 1 of 2 units applied
+- `b6m3` apply `production`: waits for your approval, then your delete sign-in

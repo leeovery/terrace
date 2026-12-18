@@ -1,0 +1,16 @@
+# The estate you're in
+
+This folder is the estate's root: it holds `terrace.hcl`. Run terrace here or in a folder below it.
+
+## Tiers
+
+`terrace.hcl` can't be read, so every run refuses to start until it's fixed:
+
+```text
+Error: Unclosed configuration block
+
+  on terrace.hcl line 1, in tier "production":
+   1: tier "production" {
+
+There is no closing brace for this block before the end of the file. This may be caused by incorrect brace nesting elsewhere in this file.
+```
