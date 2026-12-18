@@ -72,4 +72,6 @@ diff_exclude = [
     ".golangci.yml",
     ".gitignore",
     "mise.toml",
+    "docs/spec.md",
+    "docs/spec.review.md",
 ]
