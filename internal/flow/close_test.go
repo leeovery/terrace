@@ -12,7 +12,8 @@ import (
 )
 
 // Decision 86.7, amending 70.3: every ending closes on one line, then
-// next, each step's lead and, under it, its command, as a detach does.
+// next, each step's lead and, under it, its command, as a detach does, in
+// the run's own view, as watch and the live run print it.
 func TestEachEndingClosesOnItsLineThenItsNextStepsWithTheirLeads(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -63,9 +64,47 @@ func TestEachEndingClosesOnItsLineThenItsNextStepsWithTheirLeads(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			out := linesOf(t, record(tt.run.Entries).Rows(flow.MostWidth))
+			out := plainOf(t, tt.run.Entries)
 			if want := strings.Join(tt.want, "\n") + "\n"; !strings.HasSuffix(out, want) {
 				t.Errorf("the run ends\n%s\nwant it to end\n%s", tail(out, len(tt.want)+2), want)
+			}
+		})
+	}
+}
+
+// Words rule 8: show's close leaves out the step that shows the run, the
+// page it prints, and keeps each step that leads somewhere new: the log,
+// and the run again. Where none is left, no next follows.
+func TestShowsCloseLeavesOutTheStepThatShowsTheRun(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		run  seamtest.Run
+		want []string
+	}{
+		{"done", seamtest.K7F2(), []string{
+			"", " ✓ applied 14:26 · 41 changes · 15m 02s",
+		}},
+		{"failed", seamtest.K7F2Failure(), []string{
+			" next",
+			"   read the whole log",
+			"     terrace show k7f2 --log",
+			"   once it's fixed, run it again: it plans the whole target afresh",
+			"     terrace apply acme-prod/production",
+		}},
+		{"cancelled", seamtest.K7F2Cancelled(), []string{
+			" ■ cancelled 14:17 by you · 24 changes applied · 9m 52s", "",
+			" next",
+			"   run it again: it plans the whole target afresh",
+			"     terrace apply acme-prod/production",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			out := linesOf(t, record(tt.run.Entries).Rows(flow.MostWidth))
+			if want := strings.Join(tt.want, "\n") + "\n"; !strings.HasSuffix(out, want) {
+				t.Errorf("show ends\n%s\nwant it to end\n%s", tail(out, len(tt.want)+2), want)
 			}
 		})
 	}

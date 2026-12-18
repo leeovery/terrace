@@ -19,10 +19,11 @@ type Record struct {
 	Options Options
 }
 
-// view is a view of the run that reads no keys, as plain output's does.
+// view is show's view of the run, which reads no keys, as plain output's
+// does.
 func (r Record) view() *View {
 	opt := r.Options
-	opt.KeysUnread = true
+	opt.KeysUnread, opt.Showing = true, true
 	return NewView(opt)
 }
 

@@ -48,6 +48,9 @@ type Options struct {
 	// Approving is whether the view is approve's: it ends once the run is
 	// approved and needs no more of the person, on how to follow it.
 	Approving bool
+	// Showing is whether the view is show's, printing a run from its
+	// record: its close leaves out the step that shows the run.
+	Showing bool
 }
 
 // Tick is the moment a block is drawn at: the clock, and the spinner's
