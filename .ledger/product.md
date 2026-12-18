@@ -18,7 +18,7 @@ terrace is a Go CLI over Terragrunt, which runs OpenTofu or Terraform. It gives 
 - `terrace setup` prints how a Claude session sets an estate up, `terrace init` writes a starting `terrace.hcl` and a CLAUDE.md section that points at `terrace agent`, and `terrace agent` prints how to use terrace; no skill, hook or permission rule (D2, D4, D5).
 - The agent's `terrace approve`, and any with `--json`, is refused before a run is looked up (D10 (Claude's call)).
 - `terrace init` refuses where it would write a `terrace.hcl` above one git lists below, and adds its CLAUDE.md section only once (D11 (Claude's call)).
-- `terrace hook` stays as a hidden no-op, `terrace claude` refuses and points to `terrace init`, and `terrace init` removes 0.3.0's Claude Code wiring (D8 (Claude's call), D15 (Claude's call)).
+- terrace keeps no code whose only job is an earlier release: no commands kept for habit, no cleanup of what an earlier release wrote, no reading of its records (D9wjrn).
 
 ## The record before Ledger
 
