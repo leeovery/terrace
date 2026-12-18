@@ -4,7 +4,7 @@ terrace is built for an AI agent to run your plans and applies, and for you to a
 
 ## Set up a repo
 
-To set terrace up for an estate from the start, ask your agent to run `terrace setup` and follow what it prints. [Setting up](setup.md) is the same guide. On the way, the agent runs `terrace init` in the estate's root, which you can also run yourself:
+To set terrace up for an estate from the start, ask your agent to run `terrace setup` and follow what it prints. [Setting up](setup.md) is the same guide. On the way, the agent runs `terrace init` in the estate's repository, which you can also run yourself:
 
 ```bash
 terrace init
@@ -16,7 +16,7 @@ terrace init, in /srv/infra:
   wrote  CLAUDE.md    a new file, with terrace's section: the agent runs `terrace agent` before any infrastructure command
 ```
 
-- **`terrace.hcl`** is written where the repo has none, as strict as no file. Where the repo has one, at that folder or above it, init keeps it.
+- **`terrace.hcl`** is written where the repo has none, at the git repository's top, as strict as no file. Where the repo has one, at the folder init runs in or above it, init keeps it.
 - **`CLAUDE.md`** gets a short section, added at its end, or made where there's none. It tells any agent working in the repo to read `terrace agent` before any infrastructure command. Everything else in the file stays. Where `.claude/CLAUDE.md` is the project's only one, the section goes there.
 
 Run again, it changes nothing it already did. Commit both files, so every clone has them.

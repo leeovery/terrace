@@ -29,7 +29,7 @@ A round is one plan, its question and its apply. A run whose units wait on outpu
 
 `{account}` is the unit's account name, so in `acme-prod` they're `acme-prod`, `acme-prod-apply` and `acme-prod-delete`. [terrace.hcl](config.md) covers the rules.
 
-terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and any delete sign-in, so such a provider can delete without your delete sign-in.
+terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and any delete sign-in, so such a provider can delete without your delete sign-in. Where the estate's root config does this, name the profile the provider uses in the tiers, one for plans and applies alike, so terrace's login and account checks test the credentials that really run. A separate plan profile only takes effect where the root config takes its profile from the environment.
 
 A tier that names no profile runs with the AWS login already in your environment, and terrace records that it did.
 
@@ -55,6 +55,14 @@ sso_role_name = DeleteAccess
 Each `sso_session` names an `[sso-session acme]` block, which holds your start URL and region. Name the profiles you already have: here, `DeleteAccess` stands for a permission set that can delete that you hold already. Leave `acme-prod-delete` out, and the tier's `delete_signin` with it, where you have none.
 
 A delete profile must be an Identity Center profile, because terrace starts its sign-in itself: `sso_session`, `sso_account_id` and `sso_role_name`, or the older `sso_start_url` and `sso_region` in place of the session. A profile with `role_arn` is refused. `terrace accounts` shows each delete sign-in a tier names, and if one isn't set up, the lines to add.
+
+An account with no profile of its own, whose provider assumes a role there with another account's profile, such as an organisation's log-archive account, still needs one for the account guard, which checks the account a profile logs in to. Give it `role_arn` and `source_profile`, and terrace follows the chain:
+
+```ini
+[profile acme-logs]
+role_arn = arn:aws:iam::999988887777:role/OrganizationAccountAccessRole
+source_profile = acme-shared
+```
 
 For its own calls, terrace takes static keys and Identity Center sign-ins, with roles assumed on top. It refuses a profile that relies on `credential_process`, `credential_source`, web identity, `login_session`, or a role that needs an MFA code.
 

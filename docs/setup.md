@@ -33,7 +33,7 @@ Before you ask the user anything, read:
 
 - the layout: which folders are accounts, environments and regions;
 - each account's `account.hcl`, or whichever file holds its account ID, because it gives the account guard;
-- the root config, such as `root.hcl`: its provider, the AWS profile it names, and any `allowed_account_ids`;
+- the root config, such as `root.hcl`: the provider and backend it generates, any AWS `profile` they name or role they assume, and any `allowed_account_ids`;
 - any notes in the repo on which parts are production or shared.
 
 Then run `terrace ls` in the estate. It lists every unit terrace finds, with its tier. With no `terrace.hcl` yet, every unit is in the `default` tier.
@@ -47,17 +47,19 @@ Propose a policy from what you read, and let the user correct it. Settle four th
 3. **Which profiles each account uses.** A tier names one AWS profile for plans and one for applies, and, only where the user already has a separate role that can delete, one for the delete sign-in. A name with `{account}` in it serves every account.
 4. **The account guard.** It names the file that holds each account's ID, and the attribute in it: the `account.hcl` you read, or its equivalent. With it, terrace knows the estate's accounts by name, checks that each run reaches the right account, and fills `{account}`. A profile with `{account}` in it needs the guard: without one, it's a config error.
 
+Where the root config's provider or backend names its own `profile`, or assumes a role, those credentials are the provider's own: terrace's `AWS_PROFILE` doesn't reach them. Tell the user so, plainly. terrace's login and account checks should test the credentials the provider really uses, so name that same per-account profile in the tiers, as one profile for plans and applies, typically through `{account}`. A separate plan profile only takes effect if the root config takes its profile from the environment, and that's the estate's choice to make, not terrace's.
+
 Keep to what the user agrees. A unit no tier matches takes the `default` block.
 
 ## Run terrace init
 
-Run this in the estate's root, the folder its accounts sit in:
+Run this anywhere in the estate's repository:
 
 ```bash
 terrace init
 ```
 
-- **`terrace.hcl`:** where the repo has none, it writes a starting one in that folder. It's as strict as no file: every apply and destroy waits for the user's approval. Where the repo has one, at that folder or above it, init keeps it, and that file's folder is the root. Where one sits below that folder, in the same git repository, init writes nothing and names it: run init in its folder instead.
+- **`terrace.hcl`:** where the repo has none, it writes a starting one at the git repository's top, wherever in it init runs, as every terrace command takes the top as the root; outside git, in the folder it runs in. It's as strict as no file: every apply and destroy waits for the user's approval. Where the repo has one, at the folder init runs in or above it, init keeps it, and that file's folder is the root. Where one sits elsewhere below the repository's top, init writes nothing and names it: run init in its folder instead.
 - **`CLAUDE.md`:** it adds a short section to the root's `CLAUDE.md`, or makes the file. The section tells any agent working there to run `terrace agent` before any infrastructure command. Everything else in the file stays.
 
 It prints each file it wrote and kept. Running it again changes nothing it already did. Show the user what it printed.
@@ -93,6 +95,16 @@ Each `sso_session` names an `[sso-session acme]` block, which holds the start UR
 - `credential_process` or `credential_source`;
 - web identity or `login_session`;
 - a role that needs an MFA code.
+
+### An account reached through another account's role
+
+Some accounts have no profile of their own: their provider assumes a role there with another account's profile, as is common for an organisation's log-archive account. terrace's account guard checks the account a profile logs in to, so such an account needs a profile of its own: `role_arn`, the role the provider assumes, and `source_profile`, the profile that reaches it. terrace follows the chain. For `acme-logs`, account 999988887777, reached through `acme-shared`:
+
+```ini
+[profile acme-logs]
+role_arn = arn:aws:iam::999988887777:role/OrganizationAccountAccessRole
+source_profile = acme-shared
+```
 
 ### The delete sign-in
 
