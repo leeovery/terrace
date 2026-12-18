@@ -1,0 +1,8 @@
+# This folder, as terrace reads it
+
+terrace can't tell which estate this folder is in.
+
+```text
+couldn't find the repo: git rev-parse --show-toplevel --git-common-dir in <dir>: fatal: detected dubious ownership in repository at '<dir>'
+exit status 128
+```

@@ -17,6 +17,12 @@ terrace needs:
 
 Check them with `terragrunt --version`, and `tofu --version` or `terraform --version`. If one is missing or too old, tell the user before you go on.
 
+## Find the estate
+
+terrace works in one Terragrunt estate: the folder that holds its units and its root config, such as `root.hcl`, often a git repository of its own. If your session started there, carry on.
+
+If it started above the estate, in a workspace that holds it, find the estate below. Where there's more than one, ask the user which. Then work in the estate's folder for every step that follows, and run terrace there: terrace finds its estate by looking up from the folder it runs in.
+
 ## Work out the policy with the user
 
 `terrace.hcl` holds only policy. Terragrunt already knows the units and their order, so the file never lists them.
@@ -27,7 +33,7 @@ Before you ask the user anything, read:
 
 - the layout: which folders are accounts, environments and regions;
 - each account's `account.hcl`, or whichever file holds its account ID, because it gives the account guard;
-- the root config, such as `root.hcl`: its provider, the AWS profile it names, and any `allowed_account_ids`;
+- the root config, such as `root.hcl`: the provider and backend it generates, any AWS `profile` they name or role they assume, and any `allowed_account_ids`;
 - any notes in the repo on which parts are production or shared.
 
 Then run `terrace ls` in the estate. It lists every unit terrace finds, with its tier. With no `terrace.hcl` yet, every unit is in the `default` tier.
@@ -41,20 +47,31 @@ Propose a policy from what you read, and let the user correct it. Settle four th
 3. **Which profiles each account uses.** A tier names one AWS profile for plans and one for applies, and, only where the user already has a separate role that can delete, one for the delete sign-in. A name with `{account}` in it serves every account.
 4. **The account guard.** It names the file that holds each account's ID, and the attribute in it: the `account.hcl` you read, or its equivalent. With it, terrace knows the estate's accounts by name, checks that each run reaches the right account, and fills `{account}`. A profile with `{account}` in it needs the guard: without one, it's a config error.
 
+Where the root config's provider or backend names its own `profile`, or assumes a role, terrace's `AWS_PROFILE` doesn't choose the credentials it runs with. terrace's login and account checks should test the credentials the provider really uses. Tell the user so, plainly, and name in the tiers, as one profile for plans and applies:
+
+- **where it names its own `profile` and assumes no role:** that same profile, typically through `{account}`;
+- **where it names its own `profile` and assumes a role into another account:** a profile that reaches the role's account, as the AWS profiles step shows for an account with no profile of its own. The provider still runs with its own; this profile is what terrace's checks test;
+- **where it assumes a role and names no `profile`:** the profile it assumes the role from, since that's terrace's profile. The account guard then checks that profile's own account, not the one the role lands in, so it would refuse every run. Leave the guard out, and tell the user why.
+
+A separate plan profile only takes effect if the root config takes its profile from the environment, and that's the estate's choice to make, not terrace's.
+
 Keep to what the user agrees. A unit no tier matches takes the `default` block.
 
 ## Run terrace init
 
-Run this in the estate's root, the folder its accounts sit in:
+Run this anywhere in the estate's repository:
 
 ```bash
 terrace init
 ```
 
-- **`terrace.hcl`:** where the repo has none, it writes a starting one in that folder. It's as strict as no file: every apply and destroy waits for the user's approval. Where the repo has one, at that folder or above it, init keeps it, and that file's folder is the root. Where one sits below that folder, in the same git repository, init writes nothing and names it: run init in its folder instead.
+- **`terrace.hcl`:** where the repo has none, it writes a starting one at the git repository's top, wherever in it init runs, as every terrace command takes the top as the root; outside git, in the folder it runs in. It's as strict as no file: every apply and destroy waits for the user's approval. Where the repo has one, at the folder init runs in or above it, init keeps it, and that file's folder is the root. Where one sits below the repository's top, but not at or above the folder init runs in, init writes nothing and names it: run init in its folder instead.
+- **An estate below the repository's top:** where the estate is one folder of a larger repository, or a second estate beside one already set up, write its `terrace.hcl` in that folder first. init then keeps it, and adds terrace's section to the `CLAUDE.md` beside it.
 - **`CLAUDE.md`:** it adds a short section to the root's `CLAUDE.md`, or makes the file. The section tells any agent working there to run `terrace agent` before any infrastructure command. Everything else in the file stays.
 
-It prints each file it wrote and kept. Running it again changes nothing it already did. Show the user what it printed, and ask them to commit the files.
+It prints each file it wrote and kept. Running it again changes nothing it already did. Show the user what it printed.
+
+If your session started above the estate, add a line to that folder's `CLAUDE.md` too: the estate's folder, and to `cd` into it and run `terrace agent` before any infrastructure command. A session started there reads the estate's own `CLAUDE.md` only once it opens a file inside the estate, so without the line it may never learn terrace is there.
 
 Then write the tiers the user agreed into the root's `terrace.hcl`: in place of its example, where init wrote it; where init kept the repo's own, into that file, keeping what the user doesn't change. Its reference is [terrace.hcl](config.md).
 
@@ -85,6 +102,16 @@ Each `sso_session` names an `[sso-session acme]` block, which holds the start UR
 - `credential_process` or `credential_source`;
 - web identity or `login_session`;
 - a role that needs an MFA code.
+
+### An account reached through another account's role
+
+Some accounts have no profile of their own: their provider assumes a role there with another account's profile, as is common for an organisation's log-archive account. terrace's account guard checks the account a profile logs in to, so such an account needs a profile of its own: `role_arn`, the role the provider assumes, and `source_profile`, the profile that reaches it. terrace follows the chain. For `acme-logs`, account 999988887777, reached through `acme-shared`:
+
+```ini
+[profile acme-logs]
+role_arn = arn:aws:iam::999988887777:role/OrganizationAccountAccessRole
+source_profile = acme-shared
+```
 
 ### The delete sign-in
 
@@ -122,6 +149,8 @@ terrace accounts
 - **A mistake in `terrace.hcl`** stops both. They print HCL's own message, at the file and line.
 
 If a login has expired, hand the user the `aws sso login` command that `terrace accounts` gives.
+
+Once both read right, ask the user to commit `terrace.hcl` and `CLAUDE.md`, and the line in the workspace's `CLAUDE.md` where you added one.
 
 ## Then read terrace agent
 

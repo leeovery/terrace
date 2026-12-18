@@ -210,15 +210,19 @@ func (v *View) answeredAt(at time.Time) (time.Time, seam.By) {
 }
 
 // commands are a close's next steps, each its lead and its command, as
-// every ending writes them (decision 86).
+// every ending writes them (decision 86). Show's view leaves out the step
+// that shows the run, the page it is.
 func (v *View) commands(s *sheet, ev seam.RunFinished) {
 	run := v.run
 	if v.offerTaken() {
 		run.Verb = config.VerbApply
 	}
-	steps := make([]step, len(ev.Next))
-	for i, st := range ev.Next {
-		steps[i] = step{Lead(ev.End, st.Kind, Applied(ev.Results)), seam.StepCommand(st.Kind, run, v.target(v.run.Target))}
+	steps := make([]step, 0, len(ev.Next))
+	for _, st := range ev.Next {
+		if v.opt.Showing && st.Kind == seam.StepKindShow {
+			continue
+		}
+		steps = append(steps, step{Lead(ev.End, st.Kind, Applied(ev.Results)), seam.StepCommand(st.Kind, run, v.target(v.run.Target))})
 	}
 	writeSteps(s, steps)
 }

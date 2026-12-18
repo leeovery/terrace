@@ -155,12 +155,44 @@ func Open(cfg Config) (*Store, error) {
 	return s, stateFailed(err)
 }
 
-func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store, error) {
+// OpenExisting opens the repo's records as Open does, but only where its
+// folder already holds them, and makes, tightens and claims nothing: nil,
+// with no error, where there are none.
+func OpenExisting(cfg Config) (*Store, error) {
+	s, err := openExisting(cfg, fileSystemOf)
+	return s, stateFailed(err)
+}
+
+func openExisting(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store, error) {
+	s, err := storeFor(cfg)
+	if err != nil {
+		return nil, err
+	}
+	runs := filepath.Join(s.dir, runsDir)
+	if _, err := os.Lstat(runs); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	for _, dir := range []string{cfg.Dir, s.dir, runs} {
+		if err := checkFolder(dir, fileSystemOf); err != nil {
+			return nil, fmt.Errorf("open run records: %w", err)
+		}
+	}
+	claimed, err := claimedBy(s.dir)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("open run records: %w", err)
+	case claimed == "":
+		return nil, nil
+	case claimed != identityKey(cfg.Identity):
+		return nil, fmt.Errorf("open run records: %s holds another repo's runs", s.dir)
+	}
+	return s, nil
+}
+
+// storeFor is the store cfg names, before its folder is opened.
+func storeFor(cfg Config) (*Store, error) {
 	if cfg.Dir == "" || cfg.Identity.Origin == "" || cfg.Identity.Sub.IsZero() || cfg.Host.Boot == "" || cfg.LongestPlanExpiry <= 0 {
 		return nil, errors.New("open run records: a state folder, the repo's identity, this machine's boot and the longest plan expiry are needed")
-	}
-	if err := checkFolder(cfg.Dir, fileSystemOf); err != nil {
-		return nil, fmt.Errorf("open run records: %w", err)
 	}
 	now := cfg.Now
 	if now == nil {
@@ -175,6 +207,17 @@ func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store
 	}
 	if s.newCode == nil {
 		s.newCode = seam.RandomCode
+	}
+	return s, nil
+}
+
+func open(cfg Config, fileSystemOf func(dir string) (fileSystem, error)) (*Store, error) {
+	s, err := storeFor(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkFolder(cfg.Dir, fileSystemOf); err != nil {
+		return nil, fmt.Errorf("open run records: %w", err)
 	}
 	runs := filepath.Join(s.dir, runsDir)
 	for _, dir := range []string{cfg.Dir, s.dir, runs} {
@@ -234,18 +277,26 @@ func slug(id string) string {
 // a folder never holds two repos' runs. An empty identity file, which a
 // claim cut short leaves, claims nothing.
 func claim(dir, identity string) error {
-	path := filepath.Join(dir, identityFile)
-	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(b) == 0) {
-		return writeFile(path, []byte(identity+"\n"))
-	}
-	if err != nil {
+	held, err := claimedBy(dir)
+	switch {
+	case err != nil:
 		return err
-	}
-	if held := strings.TrimSuffix(string(b), "\n"); held != identity {
+	case held == "":
+		return writeFile(filepath.Join(dir, identityFile), []byte(identity+"\n"))
+	case held != identity:
 		return fmt.Errorf("%s holds another repo's runs", dir)
 	}
 	return nil
+}
+
+// claimedBy is the identity the repo's folder dir is claimed by, empty
+// where none claims it: no identity file, or an empty one.
+func claimedBy(dir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, identityFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return strings.TrimSuffix(string(b), "\n"), err
 }
 
 // ensureDir makes dir where there's none, and the folders above it that are

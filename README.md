@@ -8,7 +8,7 @@
 
 Working on a Terragrunt estate with an AI agent? Every plan and apply becomes a shared run you can watch live from any terminal. The agent applies only where your tiers allow, and the rest waits for an approval it can't give by mistake.
 
-You approve the plan in OpenTofu's own words, with every deletion of data flagged, and an apply uses exactly the plan you saw. What you approve leads with what gets destroyed, and where you already have a separate AWS role that can delete, a delete can also need that second sign-in. Terragrunt still does the work: terrace adds the record, the policy and the gate.
+You approve the plan in OpenTofu's own words, with every deletion of data flagged, and an apply uses exactly the plan you saw. What you approve leads with what gets destroyed. Where you already have a separate AWS role that can delete, a delete can also need you to sign in as it. Terragrunt still does the work: terrace adds the record, the policy and the gate.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8.svg)](https://go.dev)
@@ -30,8 +30,8 @@ An agent that runs Terragrunt itself can apply whatever its AWS login allows, an
 - **Policy by unit, not by command.** Tiers in `terrace.hcl` match units by path, and a folder run takes the strictest tier among its units. [terrace.hcl](docs/config.md)
 - **An approval only you give.** A run in a `human` tier waits for `a` in your own terminal, or your own `terrace approve`. The agent's approve is refused, and words in chat never approve. [Agents](docs/agents.md)
 - **What you approve is what applies.** The question shows each unit's plan as OpenTofu writes it, and an apply uses exactly those saved plan files. A stale plan never applies. A destroy is the exception: it plans again as it runs. [Known limits](docs/known-limits.md)
-- **Deletes lead what you approve.** A plan that deletes or replaces says how many resources it destroys before anything else. Where a tier names a delete sign-in, it also needs a second AWS sign-in, as a user allowed to delete, in your browser, with whatever MFA Identity Center asks for. [Logins and the delete sign-in](docs/credentials.md)
-- **The wrong account is refused.** With the account guard set, terrace checks the account a run's login reaches against the account ID in the unit's `account.hcl` before it touches state. [terrace.hcl](docs/config.md)
+- **Deletes lead what you approve.** A plan that deletes or replaces says how many resources it destroys before anything else. If a tier names a delete sign-in, a delete there also needs a second AWS sign-in in your browser, as a user allowed to delete. [Logins and the delete sign-in](docs/credentials.md)
+- **The wrong account is refused.** With the account guard set, terrace checks that a run's login reaches the account ID in the unit's `account.hcl`, before it touches state. [terrace.hcl](docs/config.md)
 
 With no `terrace.hcl` at all, plans run anywhere, and every apply and destroy waits for you.
 
@@ -60,22 +60,39 @@ go install \
 
 To remove it, run `brew uninstall terrace`. For the `go install` route, delete `terrace` from `$(go env GOBIN)`, or `$(go env GOPATH)/bin` where that's empty. Your run records stay in `~/.local/state/terrace`.
 
-## A first run
+## Quick start
 
-To set terrace up for an estate, ask your agent to run `terrace setup` and follow what it prints. The agent reads the estate, works out its tiers and profiles with you, runs `terrace init`, writes the tiers into `terrace.hcl` and checks it.
+Paste this into Claude Code, in your estate or a workspace that holds it:
+
+```text
+Set terrace up for the Terragrunt estate here:
+run terrace setup and follow it. If terrace is
+missing, install it first with
+brew install leeovery/tools/terrace.
+```
+
+Claude then sets terrace up with you, asking only what the estate's files can't tell it:
+
+- Claude checks that Terragrunt and OpenTofu or Terraform are installed. Then it finds the estate, from a workspace above it too, and reads it: its accounts, its root config and where each account's ID is kept.
+- Claude proposes the tiers: which parts of the estate need your approval to apply or destroy, and which AWS profiles each one uses. It also proposes the account guard, which checks that each run reaches the account it should. You correct it, and Claude keeps to what you agree.
+- Claude runs `terrace init`. It writes a starting `terrace.hcl`, as strict as no file. It also adds a short section to `CLAUDE.md` telling any agent there to read `terrace agent` first. Started in a workspace, Claude adds a line to the workspace's `CLAUDE.md` pointing to the estate. Then Claude writes your tiers into `terrace.hcl`.
+- If a profile a tier names isn't in your AWS config, Claude gives you the lines to add, and you add them. terrace never writes your AWS config.
+- Claude checks every unit's tier with `terrace ls` and each login with `terrace accounts`. Then it asks you to commit `terrace.hcl` and `CLAUDE.md`.
+
+To see the guide Claude follows, read [Setting up](docs/setup.md). To set up by hand instead, run `terrace init` anywhere in the estate's repository and write your tiers into `terrace.hcl`. Check them with `terrace ls` and `terrace accounts`, then commit both files. [terrace.hcl](docs/config.md) lists every setting.
+
+## Your first plan
+
+Ask Claude to plan something, or plan it yourself:
 
 ```bash
-# In your estate: a starting terrace.hcl, and terrace's section of CLAUDE.md
-terrace init
 # Plan a folder, and watch it run
 terrace plan acme-prod/production
 # Browse the estate, its runs and logins
 terrace
 ```
 
-`terrace init` writes a starting `terrace.hcl` where the repo has none, as strict as no file, and adds a short section to the repo's `CLAUDE.md` that has the agent read `terrace agent` before any infrastructure command. Commit both.
-
-A plan shows a small live block while its units run, a line each, with OpenTofu's latest words. Then it prints each changing unit's plan into your scrollback, with the risks under them. A question follows, such as `Nothing will be destroyed. Apply 11 changes across 5 units?` Press `a` to apply exactly the plan you read, or `q` for not now: the plan can still be applied, with `terrace watch`, until it expires.
+A plan shows a small live block while its units run, a line each, with OpenTofu's latest words. Then it prints each changing unit's plan into your scrollback, with the risks under them. A question follows, such as `2 resources will be destroyed. Apply 11 changes across 5 units?` Press `a` to apply exactly the plan you read, or `q` for not now. Until it expires, the plan can still be applied with `terrace watch`.
 
 ## The approval gate
 
@@ -89,11 +106,11 @@ What a run needs comes from its tiers and from the plan itself:
 | a delete, replace or destroy, in a `human` tier that names a `delete_signin` | your approval, then your delete sign-in |
 | in a `never` tier | it's refused |
 
-An apply goes in rounds. A unit planned against mock outputs, or one that reads outputs the apply changes, waits for a second round, which plans it again, and asks again where its tier needs you. Tiers are set in [terrace.hcl](docs/config.md), and the delete sign-in is set up as [Logins and the delete sign-in](docs/credentials.md) says.
+An apply goes in rounds. A unit planned against mock outputs, or one that reads outputs the apply changes, waits for round 2. Round 2 plans it again, and asks again where its tier needs you. Tiers are set in [terrace.hcl](docs/config.md), and the delete sign-in is set up as [Logins and the delete sign-in](docs/credentials.md) says.
 
 ## The agent's side
 
-The agent starts each run with `--json`, gets its code back at once, and waits in the background with `terrace wait`. When a run needs you, it pastes the summary terrace gives, unchanged, adds its own read, and hands you `terrace watch <code>`, where you approve it. The agent never approves: its `terrace approve` is refused, whatever the run's state.
+The agent starts each run with `--json`, gets its code back at once, and waits in the background with `terrace wait`. When a run needs you, it pastes the summary terrace gives, unchanged, and adds its own read. Then it hands you `terrace watch <code>`, where you approve it. The agent never approves: its `terrace approve` is refused, whatever the run's state.
 
 terrace blocks nothing outside itself: the agent can run Terragrunt or OpenTofu directly, and your AWS permissions limit it. The guide has it plan and apply through terrace. [Agents](docs/agents.md) covers it, and [the guide](docs/guide.md) is what the agent reads.
 

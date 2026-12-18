@@ -4,11 +4,16 @@ package main
 
 import (
 	"encoding/json/v2"
+	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/leeovery/terrace/internal/git/gittest"
+	"github.com/leeovery/terrace/internal/guide"
 	"github.com/leeovery/terrace/internal/seam"
 )
 
@@ -72,5 +77,54 @@ func TestE2EAgentsApproveIsRefused(t *testing.T) {
 	}
 	if again := w.asked(r.Code, 1); again.State != seam.StateWaiting {
 		t.Errorf("the run after approve = %s, want still waiting", again.State)
+	}
+}
+
+// terrace agent, in the estate, says where it stands before the guide,
+// from the estate's terrace.hcl, git and its runs: its tiers, and a run
+// waiting for the user; then the guide, unchanged.
+func TestE2EAgentSaysWhereTheEstateStands(t *testing.T) {
+	w := newWorld(t, "fresh")
+	r := w.start("apply", prodVPC)
+	w.asked(r.Code, 1)
+
+	code, out := w.terrace("agent")
+
+	for _, want := range []string{
+		"# This folder, as terrace reads it\n\nThis folder is the estate's root: it holds `terrace.hcl`.",
+		"\n- `production`, units matching `*/production/**`: apply waits for the user's approval, then their delete sign-in where it deletes or replaces; destroy never runs here.\n",
+		"\n- `legacy`, units matching `*/legacy/**`: apply and destroy never run here. Plans run with `-lock=false`.\n",
+		"\n## Runs going or waiting for the user\n\n- `" + string(r.Code) + "` apply `" + prodVPC + "`: waits for the user's approval",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("terrace agent = %q; want %q in it", out, want)
+		}
+	}
+	if code != 0 || !strings.HasSuffix(out, "\n\n"+guide.Agent()) {
+		t.Errorf("terrace agent = %d, %q; want 0, ending in the guide", code, out)
+	}
+}
+
+// terrace agent in a fresh git repo, with no terrace.hcl, says terrace
+// takes the work tree's top as the estate, and makes no state folder.
+func TestE2EAgentInAFreshGitRepoMakesNoStateFolder(t *testing.T) {
+	bin := once(t, "terrace", buildTerrace)
+	dir := gittest.TempDir(t)
+	env := gittest.Env(t)
+	gittest.Run(t, env, dir, "init", "-q")
+	state := filepath.Join(gittest.TempDir(t), "state")
+	cmd := exec.CommandContext(t.Context(), bin, "agent")
+	cmd.Dir = dir
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "XDG_STATE_HOME=" + state}, env...)
+
+	out, err := cmd.Output()
+
+	want := "# This folder, as terrace reads it\n\nThere's no `terrace.hcl` at or above this folder, or below it in this git work tree. " +
+		"terrace takes the work tree's top, this folder, as the estate, with no policy, so every apply and destroy waits for the user's approval."
+	if err != nil || !strings.HasPrefix(string(out), want) || !strings.HasSuffix(string(out), "\n\n"+guide.Agent()) {
+		t.Errorf("terrace agent = %v, %q; want it to begin %q, and end in the guide", err, out, want)
+	}
+	if _, err := os.Lstat(state); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the state folder after terrace agent = %v; want it absent", err)
 	}
 }

@@ -19,13 +19,17 @@ import (
 // workTree answers as git does for the folders of one work tree, whose top
 // is top, every other folder in none; top empty, every folder in none. It
 // lists gone, paths git tracks that are gone from the disk, beside those
-// on it.
+// on it. Where failed is set, git fails with it.
 type workTree struct {
-	top  string
-	gone []string
+	top    string
+	gone   []string
+	failed error
 }
 
 func (g workTree) Tops(_ context.Context, dir string) (top, common string, err error) {
+	if g.failed != nil {
+		return "", "", g.failed
+	}
 	if g.top == "" || dir != g.top && !strings.HasPrefix(dir, g.top+"/") {
 		return "", "", fmt.Errorf("git rev-parse in %s: %w", dir, git.ErrNotRepository)
 	}
@@ -104,15 +108,25 @@ const section = "## Infrastructure with terrace\n\n" +
 	"Plans, applies and destroys in this repo go through terrace, which runs Terragrunt as shared runs the user can watch and approve. " +
 	"Before any infrastructure command, run `terrace agent` and follow the guide it prints.\n"
 
-// A fresh folder, inside a git work tree or in none: init writes a
-// starting terrace.hcl and CLAUDE.md there, with terrace's section, and
-// says what it wrote.
-func TestInitSetsAFreshFolderUp(t *testing.T) {
-	for name, tree := range map[string]func(string) workTree{"in a work tree": inWorkTree, "in none": inNoWorkTree} {
-		t.Run(name, func(t *testing.T) {
+// With no terrace.hcl at or above the folder, init sets up the root every
+// other command takes: in a git work tree, its top, wherever below it init
+// runs; outside git, the folder it runs in, not one above it. It writes
+// a starting terrace.hcl and CLAUDE.md there alone, with terrace's
+// section, and says what it wrote.
+func TestInitSetsAFreshRootUp(t *testing.T) {
+	tests := []struct {
+		name string
+		tree func(string) workTree
+		root []string
+	}{
+		{"in a work tree, at its top", inWorkTree, nil},
+		{"outside git, in the folder it runs in", inNoWorkTree, []string{"aws", "acme-prod"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			w := newWorld(t)
-			dir := w.onDisk(tree, "estate")
-			root := filepath.Join(dir, "estate")
+			dir := w.onDisk(tt.tree, "aws", "acme-prod")
+			root := filepath.Join(append([]string{dir}, tt.root...)...)
 
 			code, stdout, stderr := w.terrace("init")
 
@@ -128,7 +142,34 @@ func TestInitSetsAFreshFolderUp(t *testing.T) {
 			if got := readFile(t, filepath.Join(root, "terrace.hcl")); !strings.Contains(got, "default {\n  apply   = \"human\"\n  destroy = \"human\"\n}\n") {
 				t.Errorf("terrace.hcl = %q, want the starting policy", got)
 			}
+			for _, at := range []string{dir, filepath.Join(dir, "aws"), w.cwd} {
+				for _, f := range []string{"terrace.hcl", "CLAUDE.md"} {
+					if _, err := os.Stat(filepath.Join(at, f)); at != root && !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("init wrote %s in %s, not the root %s: %v", f, at, root, err)
+					}
+				}
+			}
 		})
+	}
+}
+
+// Where a terrace.hcl sits above the folder, below the work tree's top,
+// its folder is the root: init keeps it and writes nothing at the top.
+func TestInitKeepsATerraceHCLBelowTheWorkTreesTop(t *testing.T) {
+	w := newWorld(t)
+	dir := w.onDisk(inWorkTree, "aws", "acme-prod")
+	root := filepath.Join(dir, "aws")
+	writeFile(t, filepath.Join(root, "terrace.hcl"), "")
+
+	code, stdout, stderr := w.terrace("init")
+
+	if want := "terrace init, in " + root + ":\n  kept   terrace.hcl"; code != 0 || !strings.HasPrefix(stdout, want) {
+		t.Errorf("terrace init = %d, %q, %q; want 0, starting %q", code, stdout, stderr, want)
+	}
+	for _, f := range []string{"terrace.hcl", "CLAUDE.md"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("init wrote %s at the work tree's top: %v", f, err)
+		}
 	}
 }
 
@@ -256,26 +297,43 @@ func TestInitAsJSON(t *testing.T) {
 	}
 }
 
-// In a git work tree, a terrace.hcl below the folder refuses init before
-// it writes anything: a second above it would nest them, which every
-// command below refuses. It names the file, and init in its folder next.
+// In a git work tree, a terrace.hcl below its top, and not at or above
+// the folder, refuses init before it writes anything: a second at the top
+// would nest them, which every command below refuses. It names the file,
+// and the steps next, from the folder init ran in: from the top, init in
+// its folder; from a folder beside it, work in that estate, or write this
+// folder's own terrace.hcl first, for another estate.
 func TestInitRefusesAboveATerraceHCLInTheSameWorkTree(t *testing.T) {
-	w := newWorld(t)
-	dir := w.onDisk(inWorkTree)
-	below := filepath.Join(dir, "live", "terrace.hcl")
-	writeFile(t, below, "")
-
-	code, stdout, stderr := w.terrace("init")
-
-	want := "terrace: " + below + " already sits below this folder, and a second terrace.hcl above it in the same git repository would stop every command there, so terrace init wrote nothing\n" +
-		"\nnext\n  set terrace up in that folder instead\n    cd ./live && terrace init\n"
-	if code != 3 || stdout != "" || stderr != want {
-		t.Errorf("terrace init = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
+	tests := []struct {
+		name string
+		cwd  []string
+		next string
+	}{
+		{"run at the top", nil, "\nnext\n  set terrace up in that folder instead\n    cd ./live && terrace init\n"},
+		{"run in a folder beside it", []string{"aws"}, "\nnext\n  to work in that estate\n    cd ../live\n" +
+			"  to set up another estate in this folder, write its terrace.hcl here first\n    terrace init\n"},
 	}
-	for _, f := range []string{"terrace.hcl", "CLAUDE.md"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("init wrote %s though it refused: %v", f, err)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			dir := w.onDisk(inWorkTree, tt.cwd...)
+			below := filepath.Join(dir, "live", "terrace.hcl")
+			writeFile(t, below, "")
+
+			code, stdout, stderr := w.terrace("init")
+
+			want := "terrace: " + below + " already sits in this git repository, and a second terrace.hcl at its top, above that one, would stop every command there, so terrace init wrote nothing\n" + tt.next
+			if code != 3 || stdout != "" || stderr != want {
+				t.Errorf("terrace init = %d, %q, %q; want 3 and %q", code, stdout, stderr, want)
+			}
+			for _, f := range []string{"terrace.hcl", "CLAUDE.md"} {
+				for _, at := range []string{dir, w.cwd} {
+					if _, err := os.Stat(filepath.Join(at, f)); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("init wrote %s in %s though it refused: %v", f, at, err)
+					}
+				}
+			}
+		})
 	}
 }
 

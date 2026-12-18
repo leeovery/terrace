@@ -120,6 +120,11 @@ func (w *world) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 	return r, err
 }
 
+// OpenExisting is Open: the world's records are kept from the start.
+func (w *world) OpenExisting(ctx context.Context, cwd string) (runs.Repo, error) {
+	return w.Open(ctx, cwd)
+}
+
 // Locate is the world's repo, from cwd.
 func (w *world) Locate(_ context.Context, cwd string) (runs.Repo, error) {
 	return runs.Repo{Root: w.root, Cwd: cwd, Configured: true}, nil
