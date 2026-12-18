@@ -16,6 +16,7 @@ terrace is a Go CLI over Terragrunt, which runs OpenTofu or Terraform. It gives 
 - terrace blocks nothing outside itself: the agent may run Terragrunt, OpenTofu or Terraform directly, and terrace presents itself as the way to plan and apply (D3).
 - The agent never approves; the person approves in their own terminal, in `terrace watch`, from home, or with `terrace approve` typed there (D7).
 - `terrace setup` prints how a Claude session sets an estate up, `terrace init` writes a starting `terrace.hcl` and a CLAUDE.md section that points at `terrace agent`, and `terrace agent` prints how to use terrace; no skill, hook or permission rule (D2, D4, D5).
+- `terrace agent` opens with where the estate stands: its folder, its tiers and what each needs, and the runs going or waiting, read locally (D7d9w9 (Claude's call)).
 - The agent's `terrace approve`, and any with `--json`, is refused before a run is looked up (D10 (Claude's call)).
 - `terrace init` refuses where it would write a `terrace.hcl` above one git lists below, and adds its CLAUDE.md section only once (D11 (Claude's call)).
 - terrace keeps no code whose only job is an earlier release: no commands kept for habit, no cleanup of what an earlier release wrote, no reading of its records (D9wjrn).
