@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,10 +22,11 @@ import (
 )
 
 // estateRecords finds the repo on disk, as the app does, its runs those
-// kept in store.
+// kept in store; or, where failed is set, fails to open them with it.
 type estateRecords struct {
 	finder runs.Opener
 	store  *record.Store
+	failed error
 }
 
 func (e estateRecords) Locate(ctx context.Context, cwd string) (runs.Repo, error) {
@@ -32,6 +34,9 @@ func (e estateRecords) Locate(ctx context.Context, cwd string) (runs.Repo, error
 }
 
 func (e estateRecords) Open(ctx context.Context, cwd string) (runs.Repo, error) {
+	if e.failed != nil {
+		return runs.Repo{}, e.failed
+	}
 	r, err := e.Locate(ctx, cwd)
 	r.Store = e.store
 	return r, err
@@ -186,6 +191,11 @@ func TestAgentSaysWhereTheEstateStands(t *testing.T) {
 		{name: "planned", tree: inWorkTree, conf: tiered, arrange: func(w *world, _ string) {
 			w.planned(seam.NeedClick)
 		}},
+		{name: "state-folder-unusable", tree: inWorkTree, conf: tiered, arrange: func(w *world, _ string) {
+			r := w.records.(estateRecords)
+			r.failed = fmt.Errorf("open run records: %w", &record.StateFolderError{Dir: "/Volumes/share/state/terrace", FileSystem: "smbfs"})
+			w.records = r
+		}},
 		{name: "runs-unlisted", tree: inWorkTree, conf: tiered, arrange: func(w *world, dir string) {
 			r := w.records.(estateRecords)
 			r.store = unlistable(w, filepath.Join(dir, "state"))
@@ -225,8 +235,62 @@ func TestAgentSaysWhereTheEstateStands(t *testing.T) {
 	}
 }
 
-// terrace agent writes nothing: in an estate with no runs kept, it makes
-// no state folder, and lists no runs.
+// inState is the arrange of inEveryState's run in state.
+func inState(t *testing.T, state seam.State) func(w *world) *record.Run {
+	t.Helper()
+	for _, s := range inEveryState {
+		if s.state == state {
+			return s.arrange
+		}
+	}
+	t.Fatalf("no run in state %s", state)
+	return nil
+}
+
+// signInUnset is a question of run's whose delete sign-in wasn't set up.
+func signInUnset(w *world, ev seam.RunStarted) *record.Run {
+	sum := seam.Summary{Round: 1, Rounds: 1, PlannedAt: epoch, ExpiresAt: epoch.Add(time.Hour), Needs: seam.NeedClickAndSignin, Units: changes(), Applies: []unit.Path{vpc, database}}
+	return w.start(ev, sum, seam.ApprovalWaiting{Round: 1, Needs: sum.Needs, ExpiresAt: sum.ExpiresAt, SignInMissing: true})
+}
+
+// Each run going or waiting is worded for the agent: what it waits on the
+// user for, or what it's doing.
+func TestAgentWordsEachRunForTheAgent(t *testing.T) {
+	const at = "`k7f2` apply `acme-prod/production`: "
+	tests := []struct {
+		name    string
+		arrange func(w *world) *record.Run
+		want    string
+	}{
+		{"waiting for a login", func(w *world) *record.Run { return heldFor(w.t, w, "acme-prod-apply") }, at + "approved, and waits for the user to log in"},
+		{"waiting for the delete sign-in", inState(t, seam.StateSigningIn), at + "approved, and waits for the user's delete sign-in"},
+		{"waiting, its sign-in unset", func(w *world) *record.Run { return signInUnset(w, started(config.VerbApply)) },
+			at + "can't be approved: its delete sign-in wasn't set up"},
+		{"planned, its sign-in unset", func(w *world) *record.Run { return signInUnset(w, started(config.VerbPlan)) },
+			"`k7f2` plan `acme-prod/production`: planned; it can't be approved: its delete sign-in wasn't set up"},
+		{"cancelling", inState(t, seam.StateCancelling), at + "cancelling, once the units already running finish"},
+		{"a record that can't be read", func(w *world) *record.Run { return noStart(w.t, w.start(started(config.VerbApply))) },
+			"`k7f2`: its record can't be read"},
+		{"planning", inState(t, seam.StatePlanning), at + "planning"},
+		{"applying", inState(t, seam.StateApplying), at + "applying"},
+		{"destroying", inState(t, seam.StateDestroying), "`k7f2` destroy `acme-prod/production`: destroying"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w, _ := inEstate(t, inWorkTree, tiered)
+			tt.arrange(w)
+
+			_, stdout, _ := w.terrace("agent")
+
+			if want := "## Runs going or waiting for the user\n\n- " + tt.want + "\n\n"; !strings.Contains(stdout, want) {
+				t.Errorf("terrace agent = %q; want %q in it", stdout, want)
+			}
+		})
+	}
+}
+
+// In an estate with no runs kept, terrace agent makes no state folder,
+// and lists no runs.
 func TestAgentMakesNoStateFolder(t *testing.T) {
 	w, _ := inEstate(t, inNoWorkTree, tiered)
 	state := filepath.Join(t.TempDir(), "state")

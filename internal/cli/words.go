@@ -158,12 +158,22 @@ func message(err error, zone *time.Location) string {
 // producers' words carrying every fact: where the walk meets an error that
 // wraps none, or several, or wraps any in words of its own, as git's do.
 func explain(err error, v voice) said {
-	for e := err; e != nil; e = wrapped(e) {
-		if words, ok := worded(e, v); ok {
-			return words
-		}
+	if words, ok := knownWords(err, v); ok {
+		return words
 	}
 	return lines(err.Error())
+}
+
+// knownWords are terrace's own words for err, in v, from the first of its
+// wrappers the wordings know, as explain walks them; false where none
+// knows one.
+func knownWords(err error, v voice) (said, bool) {
+	for e := err; e != nil; e = wrapped(e) {
+		if words, ok := worded(e, v); ok {
+			return words, true
+		}
+	}
+	return said{}, false
 }
 
 // lines is text as an error says itself: its first line the lead, the rest
@@ -293,6 +303,7 @@ var wordings = []wording{
 	listProfiles,
 	as(profiles),
 	spoken(noRepo),
+	spoken(stateFolder),
 	loginUnchecked,
 	awsConfigInTheWay,
 	spoken(signedOut),
@@ -539,6 +550,17 @@ func guardName(f account.GuardFile) string {
 		return "guard file"
 	}
 	return string(f)
+}
+
+// stateFolder words a state folder terrace can't keep runs in: why, and
+// how to move it.
+func stateFolder(e *record.StateFolderError, v voice) said {
+	if e.IgnoresOwnership {
+		return said{lead: fmt.Sprintf("terrace's state folder %s is on a %s volume that ignores ownership, so its files can't be kept yours alone; "+
+			"set XDG_STATE_HOME to a folder on a local disk that keeps it", homed(e.Dir, v.home), e.FileSystem)}
+	}
+	return said{lead: fmt.Sprintf("terrace's state folder %s is on %s, not a local disk; set XDG_STATE_HOME to a folder on a local disk",
+		homed(e.Dir, v.home), e.FileSystem)}
 }
 
 func noRepo(e *repo.NoRepoError, v voice) said {

@@ -21,7 +21,8 @@ import (
 // reads it before its guide, in the guide's Markdown: its estate, the
 // estate's tiers and the runs going or waiting for the user. It reads
 // terrace.hcl, git and the run records already kept alone, never AWS,
-// and writes nothing; what it can't read, it says so of, and goes on.
+// and makes no state folder; reading the runs settles them, as every
+// reader does. What it can't read, it says so of, and goes on.
 func (c commands) standing(ctx context.Context) string {
 	blocks := append([]string{"# This folder, as terrace reads it"}, c.estateBlocks(ctx)...)
 	return strings.Join(blocks, "\n\n") + "\n"
@@ -40,6 +41,9 @@ func (c commands) estateBlocks(ctx context.Context) []string {
 	r, err := c.deps.Records.Locate(ctx, cwd)
 	if _, ok := errors.AsType[*repo.NoRepoError](err); ok {
 		return []string{"There's no `terrace.hcl` at or above this folder, and it isn't in a git work tree. " + toEstate}
+	}
+	if nested, ok := errors.AsType[*repo.NestedConfigError](err); ok {
+		return []string{c.nestedBlock(cwd, nested)}
 	}
 	if err != nil {
 		return []string{c.cantTell("which estate this folder is in", err, "")}
@@ -77,6 +81,23 @@ func (c commands) unconfiguredBlock(r runs.Repo) string {
 	return "There's no `terrace.hcl` at or above this folder, or below it in this git work tree. " +
 		"terrace takes the work tree's top, " + top + ", as the estate, with no policy, so every apply and destroy waits for the user's approval. " +
 		"If the estate is elsewhere, `cd` into it; to set terrace up, read the guide `terrace setup` prints."
+}
+
+// nestedBlock says which two folders, one inside the other, hold the
+// terrace.hcl files e found, so terrace can't tell the estate.
+func (c commands) nestedBlock(cwd string, e *repo.NestedConfigError) string {
+	if physical, err := repo.Physical(cwd); err == nil {
+		cwd = physical
+	}
+	folder := func(file string) string {
+		dir := filepath.Dir(file)
+		if dir == cwd {
+			return "this folder"
+		}
+		return "`" + c.nearer(cwd, dir) + "`"
+	}
+	return "terrace can't tell which estate this folder is in: " + folder(e.Inner) + " and " + folder(e.Outer) +
+		" both hold a `terrace.hcl`, one inside the other. Keep one."
 }
 
 // nearer is dir as written from cwd, or from ~, whichever is shorter.
@@ -290,10 +311,8 @@ func waitsFor(st record.RunState) string {
 func (c commands) cantTell(what string, err error, root string) string {
 	lead := "terrace can't tell " + what
 	v := voice{zone: c.deps.Now().Location(), home: c.getenv()("HOME"), root: root}
-	for e := err; e != nil; e = wrapped(e) {
-		if s, ok := worded(e, v); ok {
-			return lead + ": " + strings.TrimSuffix(s.lead, ".") + "." + fenced(s.detail)
-		}
+	if s, ok := knownWords(err, v); ok {
+		return lead + ": " + strings.TrimSuffix(s.lead, ".") + "." + fenced(s.detail)
 	}
 	return lead + "." + fenced(detailOf(err.Error()))
 }

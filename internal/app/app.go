@@ -157,7 +157,7 @@ func (a App) Open(ctx context.Context, cwd string) (runs.Repo, error) {
 }
 
 // OpenExisting opens the run records of the repo cwd is in where they're
-// already kept, making nothing.
+// already kept, making no state folder.
 func (a App) OpenExisting(ctx context.Context, cwd string) (runs.Repo, error) {
 	o, err := a.opener()
 	if err != nil {

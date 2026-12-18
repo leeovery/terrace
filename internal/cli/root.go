@@ -107,8 +107,8 @@ type Launcher interface {
 }
 
 // Records opens a repo's kept runs from a folder in it, or locates the repo
-// alone, as runs.Opener does; or opens those already kept, making nothing,
-// for terrace agent, which writes nothing.
+// alone, as runs.Opener does; or opens those already kept, making no state
+// folder, for terrace agent.
 type Records interface {
 	Open(ctx context.Context, cwd string) (runs.Repo, error)
 	OpenExisting(ctx context.Context, cwd string) (runs.Repo, error)

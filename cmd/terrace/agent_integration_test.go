@@ -106,9 +106,8 @@ func TestE2EAgentSaysWhereTheEstateStands(t *testing.T) {
 }
 
 // terrace agent in a fresh git repo, with no terrace.hcl, says terrace
-// takes the work tree's top as the estate, and writes nothing: no state
-// folder is made.
-func TestE2EAgentInAFreshGitRepoWritesNothing(t *testing.T) {
+// takes the work tree's top as the estate, and makes no state folder.
+func TestE2EAgentInAFreshGitRepoMakesNoStateFolder(t *testing.T) {
 	bin := once(t, "terrace", buildTerrace)
 	dir := gittest.TempDir(t)
 	env := gittest.Env(t)

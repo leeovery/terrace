@@ -1,3 +1,3 @@
 # This folder, as terrace reads it
 
-terrace can't tell which estate this folder is in: there are two terrace.hcl files in one git repository, <dir>/terrace.hcl and <dir>/acme/terrace.hcl below it, so terrace can't tell which sets the rules: keep one.
+terrace can't tell which estate this folder is in: this folder and `..` both hold a `terrace.hcl`, one inside the other. Keep one.

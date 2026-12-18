@@ -50,8 +50,9 @@ func (o Opener) Open(ctx context.Context, cwd string) (Repo, error) {
 }
 
 // OpenExisting opens the run records of the repo cwd is in as Open does,
-// but only where they're already kept, making nothing: its Store is nil
-// where there are none.
+// but only where they're already kept, making no state folder: its Store
+// is nil where there are none. Reading its runs settles them, as every
+// reader does.
 func (o Opener) OpenExisting(ctx context.Context, cwd string) (Repo, error) {
 	return o.open(ctx, cwd, record.OpenExisting)
 }
