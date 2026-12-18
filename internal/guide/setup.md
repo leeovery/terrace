@@ -49,8 +49,9 @@ Propose a policy from what you read, and let the user correct it. Settle four th
 
 Where the root config's provider or backend names its own `profile`, or assumes a role, terrace's `AWS_PROFILE` doesn't choose the credentials it runs with. terrace's login and account checks should test the credentials the provider really uses. Tell the user so, plainly, and name in the tiers, as one profile for plans and applies:
 
-- **where it names its own `profile`:** that same profile, typically through `{account}`;
-- **where it assumes a role:** a profile that reaches the account the role lands in, which an account with no profile of its own gets as the AWS profiles step shows. Where it assumes the role with no `profile` of its own, terrace's profile is the source it assumes the role from.
+- **where it names its own `profile` and assumes no role:** that same profile, typically through `{account}`;
+- **where it names its own `profile` and assumes a role into another account:** a profile that reaches the role's account, as the AWS profiles step shows for an account with no profile of its own. The provider still runs with its own; this profile is what terrace's checks test;
+- **where it assumes a role and names no `profile`:** the profile it assumes the role from, since that's terrace's profile. The account guard then checks that profile's own account, not the one the role lands in, so it would refuse every run. Leave the guard out, and tell the user why.
 
 A separate plan profile only takes effect if the root config takes its profile from the environment, and that's the estate's choice to make, not terrace's.
 

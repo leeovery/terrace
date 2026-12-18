@@ -31,8 +31,9 @@ A round is one plan, its question and its apply. A run whose units wait on outpu
 
 terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and any delete sign-in, so such a provider can delete without your delete sign-in. Where the estate's root config does this, name in the tiers, one profile for plans and applies alike, so terrace's login and account checks test the credentials that really run:
 
-- where the provider names its own `profile`, that same profile;
-- where it assumes a role, a profile that reaches the account the role lands in, as below for an account with no profile of its own. Where it assumes the role with no `profile` of its own, terrace's profile is the source it assumes the role from.
+- where the provider names its own `profile` and assumes no role, that same profile;
+- where it names its own `profile` and assumes a role into another account, a profile that reaches the role's account, as below for an account with no profile of its own. The provider still runs with its own; this profile is what terrace's checks test;
+- where it assumes a role and names no `profile`, the profile it assumes the role from, since that's terrace's profile. The account guard then checks that profile's own account, not the one the role lands in, so it would refuse every run: leave the guard out.
 
 A separate plan profile only takes effect where the root config takes its profile from the environment.
 

@@ -37,6 +37,7 @@ Claude Code's sandbox doesn't close these. terrace starts Terragrunt and OpenTof
 ## Credentials terrace doesn't choose
 
 - **A provider that names its own profile, or assumes its own role,** picks its credentials itself. Those are outside the profiles terrace sets, the account guard and the delete sign-in, so it can delete without your delete sign-in.
+- **The account guard checks the account a profile logs in to.** Where a provider assumes a role into another account from terrace's profile, the guard can't check that account, and an estate built that way runs without the guard.
 - **Your browser may stay signed in** to the AWS access portal after a delete sign-in. A later delete sign-in may then not ask for MFA again.
 - **A write permission set** assigned to the everyday user is open to the agent for as long as it's assigned, whichever profile the agent names.
 
