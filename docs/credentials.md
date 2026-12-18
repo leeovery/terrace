@@ -29,7 +29,12 @@ A round is one plan, its question and its apply. A run whose units wait on outpu
 
 `{account}` is the unit's account name, so in `acme-prod` they're `acme-prod`, `acme-prod-apply` and `acme-prod-delete`. [terrace.hcl](config.md) covers the rules.
 
-terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and any delete sign-in, so such a provider can delete without your delete sign-in. Where the estate's root config does this, name the profile the provider uses in the tiers, one for plans and applies alike, so terrace's login and account checks test the credentials that really run. A separate plan profile only takes effect where the root config takes its profile from the environment.
+terrace passes the profile to Terragrunt and OpenTofu as `AWS_PROFILE`. If a provider block names a profile, or assumes a role, it picks those credentials itself. They're then outside terrace's profiles, the account guard and any delete sign-in, so such a provider can delete without your delete sign-in. Where the estate's root config does this, name in the tiers, one profile for plans and applies alike, so terrace's login and account checks test the credentials that really run:
+
+- where the provider names its own `profile`, that same profile;
+- where it assumes a role, a profile that reaches the account the role lands in, as below for an account with no profile of its own. Where it assumes the role with no `profile` of its own, terrace's profile is the source it assumes the role from.
+
+A separate plan profile only takes effect where the root config takes its profile from the environment.
 
 A tier that names no profile runs with the AWS login already in your environment, and terrace records that it did.
 

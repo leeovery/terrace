@@ -79,7 +79,7 @@ Claude then sets terrace up with you, asking only what the estate's files can't 
 - If a profile a tier names isn't in your AWS config, Claude gives you the lines to add, and you add them. terrace never writes your AWS config.
 - Claude checks every unit's tier with `terrace ls` and each login with `terrace accounts`. Then it asks you to commit `terrace.hcl` and `CLAUDE.md`.
 
-To see the guide Claude follows, read [Setting up](docs/setup.md). To set up by hand instead, run `terrace init` in the estate's root and write your tiers into `terrace.hcl`. Check them with `terrace ls` and `terrace accounts`, then commit both files. [terrace.hcl](docs/config.md) lists every setting.
+To see the guide Claude follows, read [Setting up](docs/setup.md). To set up by hand instead, run `terrace init` anywhere in the estate's repository and write your tiers into `terrace.hcl`. Check them with `terrace ls` and `terrace accounts`, then commit both files. [terrace.hcl](docs/config.md) lists every setting.
 
 ## Your first plan
 

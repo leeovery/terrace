@@ -47,7 +47,12 @@ Propose a policy from what you read, and let the user correct it. Settle four th
 3. **Which profiles each account uses.** A tier names one AWS profile for plans and one for applies, and, only where the user already has a separate role that can delete, one for the delete sign-in. A name with `{account}` in it serves every account.
 4. **The account guard.** It names the file that holds each account's ID, and the attribute in it: the `account.hcl` you read, or its equivalent. With it, terrace knows the estate's accounts by name, checks that each run reaches the right account, and fills `{account}`. A profile with `{account}` in it needs the guard: without one, it's a config error.
 
-Where the root config's provider or backend names its own `profile`, or assumes a role, those credentials are the provider's own: terrace's `AWS_PROFILE` doesn't reach them. Tell the user so, plainly. terrace's login and account checks should test the credentials the provider really uses, so name that same per-account profile in the tiers, as one profile for plans and applies, typically through `{account}`. A separate plan profile only takes effect if the root config takes its profile from the environment, and that's the estate's choice to make, not terrace's.
+Where the root config's provider or backend names its own `profile`, or assumes a role, terrace's `AWS_PROFILE` doesn't choose the credentials it runs with. terrace's login and account checks should test the credentials the provider really uses. Tell the user so, plainly, and name in the tiers, as one profile for plans and applies:
+
+- **where it names its own `profile`:** that same profile, typically through `{account}`;
+- **where it assumes a role:** a profile that reaches the account the role lands in, which an account with no profile of its own gets as the AWS profiles step shows. Where it assumes the role with no `profile` of its own, terrace's profile is the source it assumes the role from.
+
+A separate plan profile only takes effect if the root config takes its profile from the environment, and that's the estate's choice to make, not terrace's.
 
 Keep to what the user agrees. A unit no tier matches takes the `default` block.
 
@@ -59,7 +64,8 @@ Run this anywhere in the estate's repository:
 terrace init
 ```
 
-- **`terrace.hcl`:** where the repo has none, it writes a starting one at the git repository's top, wherever in it init runs, as every terrace command takes the top as the root; outside git, in the folder it runs in. It's as strict as no file: every apply and destroy waits for the user's approval. Where the repo has one, at the folder init runs in or above it, init keeps it, and that file's folder is the root. Where one sits elsewhere below the repository's top, init writes nothing and names it: run init in its folder instead.
+- **`terrace.hcl`:** where the repo has none, it writes a starting one at the git repository's top, wherever in it init runs, as every terrace command takes the top as the root; outside git, in the folder it runs in. It's as strict as no file: every apply and destroy waits for the user's approval. Where the repo has one, at the folder init runs in or above it, init keeps it, and that file's folder is the root. Where one sits below the repository's top, but not at or above the folder init runs in, init writes nothing and names it: run init in its folder instead.
+- **An estate below the repository's top:** where the estate is one folder of a larger repository, or a second estate beside one already set up, write its `terrace.hcl` in that folder first. init then keeps it, and adds terrace's section to the `CLAUDE.md` beside it.
 - **`CLAUDE.md`:** it adds a short section to the root's `CLAUDE.md`, or makes the file. The section tells any agent working there to run `terrace agent` before any infrastructure command. Everything else in the file stays.
 
 It prints each file it wrote and kept. Running it again changes nothing it already did. Show the user what it printed.

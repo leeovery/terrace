@@ -105,18 +105,38 @@ func configBelow(e *configBelowError) string {
 	return fmt.Sprintf("%s already sits in this git repository, and a second terrace.hcl at its top, above that one, would stop every command there, so terrace init wrote nothing", e.path)
 }
 
-// configBelowNext is the step past e: init in the folder of the
-// terrace.hcl found, from cwd, a relative folder written from ./, so none
-// reads as an option of cd's.
-func configBelowNext(e *configBelowError, cwd string) stepJSON {
-	dir := filepath.Dir(e.path)
-	if rel, err := filepath.Rel(cwd, dir); err == nil && cwd != "" {
-		dir = rel
+// configBelowNext are the steps past e, its folder written from cwd: where
+// cwd is at or above the terrace.hcl found, init in that folder; else, cwd
+// beside it, work in that estate, or write cwd's own terrace.hcl first,
+// which init then keeps, as a second estate.
+func configBelowNext(e *configBelowError, cwd string) []stepJSON {
+	dir, above := fromCwd(filepath.Dir(e.path), cwd)
+	if above {
+		return []stepJSON{{Lead: "set terrace up in that folder instead", Command: shellword.Join("cd", dir) + " && terrace init"}}
 	}
-	if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, ".") {
-		dir = "./" + dir
+	return []stepJSON{
+		{Lead: "to work in that estate", Command: shellword.Join("cd", dir)},
+		{Lead: "to set up another estate in this folder, write its terrace.hcl here first", Command: "terrace init"},
 	}
-	return stepJSON{Lead: "set terrace up in that folder instead", Command: shellword.Join("cd", dir) + " && terrace init"}
+}
+
+// fromCwd is dir as a folder from cwd, written from ./ where it's below,
+// so none reads as an option of cd's, and whether cwd is at or above it.
+func fromCwd(dir, cwd string) (string, bool) {
+	if cwd == "" {
+		return dir, true
+	}
+	rel, err := filepath.Rel(cwd, dir)
+	if err != nil {
+		return dir, true
+	}
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return rel, false
+	}
+	if !strings.HasPrefix(rel, ".") {
+		rel = "./" + rel
+	}
+	return rel, true
 }
 
 // initJSON is what init did, each file a path from root.
